@@ -17,9 +17,9 @@ Base64 is not encryption. Do not commit the keystore or passwords or use an onli
 
 ## Verify redistribution terms
 
-The source export and release APK include stock JetBrains Mono 2.304 and D2Coding Ligature 1.4.0, with the other bundled fonts and their notices listed in [font provenance](../app/src/main/assets/fonts/PROVENANCE.txt). Keep the OFL notices and the MIT notice for the basic Powerline symbols. The Nerd Fonts composite and its glyph notices are removed from the source tree, not merely excluded from the export. Do not add the composite to the source, APK, or any bundled fixture; direct users to the [local font import instructions](../README.md#terminal-fonts).
+The source export and release APK include stock JetBrains Mono 2.304 and D2Coding Ligature 1.4.0, with the other bundled fonts and their notices listed in [font provenance](../app/src/main/assets/fonts/PROVENANCE.txt). Keep the OFL notices and the MIT notice for the basic Powerline symbols. The Nerd Fonts composite and its glyph notices are removed from the source tree, not merely excluded from the export. Do not add the composite to the source, APK, or any bundled fixture; direct users to the [local font import instructions](fonts.md).
 
-Velo uses ZXing Core for [on-device QR scanning](../README.md#qr-scanning-and-privacy). Before publishing, compare the exact signed candidate and its resolved release runtime with [NOTICE](../NOTICE) and the [Android runtime inventory](../licenses/android/RELEASE-RUNTIME.md). Verify the packaged ZXing license and copyright notices and confirm that the APK contains no Barhopper library or barcode models, and that the resolved runtime contains no ML Kit, Play services, or scanner metrics dependencies.
+Velo uses ZXing Core for [on-device QR scanning](connect.md#qr-scanning-and-privacy). Before publishing, compare the exact signed candidate and its resolved release runtime with [NOTICE](../NOTICE) and the [Android runtime inventory](../licenses/android/RELEASE-RUNTIME.md). Verify the packaged ZXing license and copyright notices and confirm that the APK contains no Barhopper library or barcode models, and that the resolved runtime contains no ML Kit, Play services, or scanner metrics dependencies.
 
 ## Write the changelog
 
