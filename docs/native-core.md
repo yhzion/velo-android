@@ -504,6 +504,22 @@ Behaviour:
     `ratio`; retab → the new tab flow, then `session.set_window_label` with `label` and
     `session.move_window` before `before`, each when given. An Undo, and the next move,
     end what can be undone: an Undo has no redo.
+- Split sizes. Both ops send `session.resize_pane` (`protocol.resizePane`: `session_id`,
+  `direction`, `before_block_id`, `after_block_id`, `ratio`). The server moves the
+  innermost split in `direction` that has `before` on its left or top side and `after` on
+  its right or bottom side; `vertical` is a split between top and bottom. Every answer
+  raises the revision, even when nothing changed, and the server has no batch call.
+  - `{"op":"resizePane","before":A,"after":B,"direction":"horizontal"|"vertical","ratio":R}`
+    is the drag handle's request, sent as it is. Another `direction`, or R outside (0, 1),
+    parses as `unknown` and sends nothing.
+  - `{"op":"balanceSplits","window":W}` (Balance Splits, rule in `rex/Balance.zig`) gives
+    every tiled pane of tab W the same area. Each split's target is
+    `leaves(first) / (leaves(first) + leaves(second))`, counting every tiled pane under a
+    side whatever its direction, so N tiled panes get 1/N each. One `session.resize_pane`
+    goes out per split more than 0.001 from its target, a parent before its children, with
+    `before` the first side's last pane and `after` the second side's first pane; each
+    ratio is the split's own share, so the order does not matter. Floating panes are left
+    out. Nothing is sent for a zoomed tab, a tab not in the held view, or an even one.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the

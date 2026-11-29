@@ -5,7 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
-- Balance Splits, in the command palette and a pane's menu, gives every pane of the tab the same area.
+- Balance Splits, in the command palette and a pane's menu, gives every docked pane of the tab the same area; floating panes keep their size.
 - Sidebar tiles now identify Antigravity, Copilot, Cursor, Kiro, Amp, Kimi, Bash, Vim, Node.js, GitHub CLI, fish, Bun and pnpm. Codex shows the OpenAI knot.
 - Settings › Appearance › Rail position puts the rail on the left or right edge, or lets you move it between them; the sidebar and the window wheel's names follow it, and the palette moves it too.
 - With Rail position set to Dynamic, a double tap on the rail's free strip or a long press on its Sidebar button, as Switch action picks, moves the rail to the other edge.
