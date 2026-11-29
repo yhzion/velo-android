@@ -21,4 +21,6 @@ test {
     _ = @import("input/DoubleTap.zig");
     // Pure horizontal shake detection and gravity filtering for the Dynamic rail (#301).
     _ = @import("input/RailShake.zig");
+    // Its pure part only: the sensor thread needs the Android library.
+    _ = @import("sys/shake.zig");
 }

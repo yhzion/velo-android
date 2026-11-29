@@ -1163,3 +1163,34 @@ export fn Java_io_github_yhzion_velo_RailNative_tapFree(_: Env, _: c.jclass, han
 fn tapFrom(handle: c.jlong) ?*tap.Detector {
     return @ptrFromInt(@as(usize, @intCast(@as(u64, @bitCast(handle)))));
 }
+
+// ---- io.github.yhzion.velo.RailNative: the shake that moves the rail (sys/shake.zig) ----
+//
+// The core reads the motion sensor on a thread of its own and judges each sample there
+// (input/RailShake.zig); Kotlin starts and stops it with the workspace and hears only a whole
+// shake, as one `onShake()` call on its listener's object, from that thread. A sensor crosses as
+// its code: 0 none, 1 linear acceleration, 2 accelerometer (with the core's gravity filter).
+
+const shake_sensor = @import("sys/shake.zig");
+
+/// shakeSensor(): Int  The code of the sensor a shake is felt with on this device.
+export fn Java_io_github_yhzion_velo_RailNative_shakeSensor(_: Env, _: c.jclass) callconv(.c) c.jint {
+    return @backingInt(shake_sensor.sensorKind());
+}
+
+/// shakeStart(listener: RailShakeListener, rotation: Int): Boolean  Starts feeling shakes with
+/// the screen at `rotation` (`Display.getRotation()`), stopping one already started. True once
+/// the sensor is on; false without a sensor or when it would not turn on.
+export fn Java_io_github_yhzion_velo_RailNative_shakeStart(env: Env, _: c.jclass, listener: c.jobject, rotation: c.jint) callconv(.c) c.jboolean {
+    return if (shake_sensor.start(env, listener, rotation)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// shakeRotate(rotation: Int)  The screen turned: samples are read along its new axes.
+export fn Java_io_github_yhzion_velo_RailNative_shakeRotate(_: Env, _: c.jclass, rotation: c.jint) callconv(.c) void {
+    shake_sensor.rotate(rotation);
+}
+
+/// shakeStop()  Turns the sensor off and ends the thread; no `onShake()` comes after it returns.
+export fn Java_io_github_yhzion_velo_RailNative_shakeStop(env: Env, _: c.jclass) callconv(.c) void {
+    shake_sensor.stop(env);
+}

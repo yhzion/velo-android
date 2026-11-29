@@ -864,6 +864,31 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
 (`input/RailSide.zig`, `input/DoubleTap.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
 script exports these prefixes and `JNI_OnLoad` only.
 
+## `sys/shake.zig` (the shake that moves the rail)
+
+The NDK sensor queue read on a thread of the core (#301), so the samples (50 a second) never
+reach the JVM. NDK calls are `extern "android"` (sensor.h, looper.h); `ASensorEvent` is declared
+with its 104-byte layout checked at compile time. One thread at most, for the process:
+
+- Sensor: `TYPE_LINEAR_ACCELERATION` (10), else `TYPE_ACCELEROMETER` (1) through
+  `GravityFilter`, from `ASensorManager_getInstanceForPackage` with the process name of
+  `/proc/self/cmdline` (null, the caller's UID, when it cannot be read).
+- `start(env, listener, rotation)`: stops a running thread, then spawns `velo-shake`, which
+  `ALooper_prepare(ALLOW_NON_CALLBACKS)`s, creates the queue with ident 1, enables the sensor and
+  sets 20 ms (`setEventRate`), and acquires its looper; `start` waits for that and returns
+  whether the sensor is on. The thread waits in `ALooper_pollOnce(-1)`, reads batches of 16 with
+  `ASensorEventQueue_getEvents`, and calls the listener's `onShake()` (attached with
+  `jni.attach`) for each sample `Detector.offer` completes.
+- `rotate(rotation)`: an atomic the thread reads per batch. `stop(env)`: sets the stop flag,
+  `ALooper_wake`s the looper, joins, releases the looper and drops the listener's global ref.
+- Pure parts, host-tested in the file (`tests.zig`): `choose`, `rotationOf`, `packageOf`, and
+  `Feel.sample` (gravity out in device axes, then `toScreen`, then `Detector.offer`).
+
+JNI (`RailNative`): `shakeSensor(): Int` (0 none, 1 linear acceleration, 2 accelerometer),
+`shakeStart(listener: ui.RailShakeListener, rotation: Int): Boolean`, `shakeRotate(rotation: Int)`,
+`shakeStop()`. The app reaches them through `ui.RailShakeSource` (`ui.NativeRailShake`, which
+posts each shake to the main thread and drops one posted before a stop); a JVM test passes its own.
+
 ## `sys/ssh.zig` (the app's SSH pool)
 
 Package rexssh in `libtailscale.so` (`native/tailscale/ssh.go`), one pool per process,
