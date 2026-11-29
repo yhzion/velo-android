@@ -324,6 +324,7 @@ internal fun WorkspaceFrame(
             val host = SidebarHost(Remote("remote:studio", Host, "https://studio-mac.example.ts.net"), basis.state, basis.readState, active = true, removed = false)
             CompositionLocalProvider(
                 LocalRemoteTapRules provides SceneRemoteTaps,
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
                     // Only the docked board's window can dock: its pin is on (WsOpenDocked).
@@ -589,6 +590,7 @@ internal fun RowCasesSidebar() {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -613,6 +615,7 @@ internal fun ProgressSidebar() {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -632,6 +635,7 @@ internal fun RemoteStatesSidebar() {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -702,6 +706,7 @@ internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),
                 hosts, sidebarSlot(SidebarPlace.Covers), BoardActions,

@@ -101,7 +101,7 @@ class RemoteIconTest {
     @Composable
     private fun Frame(content: @Composable () -> Unit) {
         val layer = remember { OverlayLayer() }
-        CompositionLocalProvider(LocalRemoteIconRules provides iconRules) {
+        CompositionLocalProvider(LocalRemoteIconRules provides iconRules, LocalRemoteTapRules provides FakeRemoteTapRules()) {
             VeloTheme(size) { OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black), content = content) }
         }
     }

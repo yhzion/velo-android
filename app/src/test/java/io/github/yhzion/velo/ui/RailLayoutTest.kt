@@ -105,7 +105,7 @@ class RailLayoutTest {
         app.setUp()
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            CompositionLocalProvider(LocalLayoutDirection provides direction, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
                         Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
@@ -280,11 +280,13 @@ class RailLayoutTest {
         var settingsShown by mutableStateOf(false)
         compose.setContent {
             view = LocalView.current
-            VeloTheme(UiSize.Medium) {
-                Box(Modifier.semantics { testTagsAsResourceId = true }) {
-                    if (settingsShown) GroupCard { RailPositionSetting(app.settings, app.railRules, app.shakeSensor) }
-                    else Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
-                        settingsOpen = false, onSettings = {}, onTailscale = {})
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    Box(Modifier.semantics { testTagsAsResourceId = true }) {
+                        if (settingsShown) GroupCard { RailPositionSetting(app.settings, app.railRules, app.shakeSensor) }
+                        else Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                            settingsOpen = false, onSettings = {}, onTailscale = {})
+                    }
                 }
             }
         }

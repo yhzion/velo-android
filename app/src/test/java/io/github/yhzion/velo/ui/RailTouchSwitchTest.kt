@@ -4,6 +4,7 @@ import android.app.Application
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -96,10 +97,12 @@ class RailTouchSwitchTest {
         app.settings.saveHaptics(haptics)
         compose.setContent {
             view = LocalView.current
-            VeloTheme(UiSize.Medium) {
-                Box(Modifier.semantics { testTagsAsResourceId = true }) {
-                    Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
-                        settingsOpen = false, onSettings = {}, onTailscale = {})
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    Box(Modifier.semantics { testTagsAsResourceId = true }) {
+                        Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                            settingsOpen = false, onSettings = {}, onTailscale = {})
+                    }
                 }
             }
         }
