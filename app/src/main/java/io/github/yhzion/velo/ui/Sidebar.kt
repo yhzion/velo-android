@@ -209,8 +209,8 @@ internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
     var collapsed by mutableStateOf(emptySet<String>())
     var collapsedSessions by mutableStateOf(collapsedSessions)
     var revealed by mutableStateOf<String?>(null)
-    /** The session whose header's `…` menu is open, by the server's id; null while none is. */
-    var sessionMenu by mutableStateOf<String?>(null)
+    /** The session whose header's `…` menu is open: its remote's id and the server's id of it; null while none is. */
+    var sessionMenu by mutableStateOf<Pair<String, String>?>(null)
 }
 
 /**
@@ -261,15 +261,15 @@ internal fun Sidebar(
     // again for a change made while it measures.
     var headHeight by remember { mutableIntStateOf(-1) }
     val motion = rememberAnimatorScale()
-    // Reordering sessions (#316): the rules, the long-press drag, the orders held after a move until the server lists
-    // them again ([HeldOrder]), and what a screen reader hears after a move.
+    // Reordering sessions (#316): the rules, the long-press drag, each remote's order held after a move until the server
+    // lists it so ([heldOrder]), and what a screen reader hears after a move.
     val rules = LocalReorderRules.current
     val feel = rememberFeel()
-    var holds by remember { mutableStateOf(emptyMap<String, HeldOrder>()) }
+    var holds by remember { mutableStateOf(emptyMap<String, List<String>>()) }
     var said by remember { mutableStateOf<String?>(null) }
     fun sendMove(host: SidebarHost, order: List<String>, move: SessionMove, name: String?) {
         val next = movedSessions(rules, order, move)
-        holds = holds + (host.remote.id to HeldOrder(host.state.sessions.map { it.id }, next))
+        holds = holds + (host.remote.id to next)
         actions.moveSession(host.remote, move)
         if (name != null) said = sessionMovedNote(name, next.indexOf(move.session) + 1, next.size)
     }
@@ -294,18 +294,19 @@ internal fun Sidebar(
     val edge = with(LocalDensity.current) { 56.bd.toPx() }
     val speed = with(LocalDensity.current) { AutoScrollStep.bd.toPx() }
     LaunchedEffect(lift) { lift?.let { drag.hold(it, edge, speed) { list.layoutInfo.viewportEndOffset - band } } }
-    // Each change of a remote's sessions: a held order the server's list replaced goes. Activity, the filter, a
-    // session made or closed meanwhile, or the connection gone take a drag away: the places it moves among changed.
+    // Each change of a remote's sessions: a held order the server's list now shows, or no longer can, goes. A drag goes
+    // where the rules would not lift it now (Activity, the filter, the connection), or as a session is made or closed.
     LaunchedEffect(hosts, drag) {
         snapshotFlow {
             Triple(hosts.associate { h -> h.remote.id to (h.state.sessions.map { it.id } to (h.state.status == "connected" && !h.removed)) },
                 state.activityOnly, state.query)
         }.collect { (live, activity, filter) ->
-            val stale = holds.filter { (id, held) -> live[id]?.first != held.base }.keys
-            if (stale.isNotEmpty()) holds = holds - stale
+            val done = holds.filter { (id, held) -> heldOrder(live[id]?.first.orEmpty(), held) == null }.keys
+            if (done.isNotEmpty()) holds = holds - done
             val l = drag.lift ?: return@collect
             val group = live[l.group]
-            if (group == null || !group.second || activity || filter.isNotBlank() || group.first.toSet() != l.target.order.toSet()) drag.cancel()
+            if (group == null || !rules.liftable(activity, filter.isNotBlank(), group.second, group.first.size) ||
+                group.first.toSet() != l.target.order.toSet()) drag.cancel()
         }
     }
     // Activity's list shares no row with the remotes' but the head and the foot: it opens at its top, where Blocked is.
@@ -410,7 +411,7 @@ internal fun Sidebar(
                     if (expanded) {
                         // The server's order, the one held after a move until the server lists it, or the one a drag shows.
                         val serverOrder = state.sessions.map { it.id }
-                        val order = holds[key]?.takeIf { it.base == serverOrder }?.order ?: serverOrder
+                        val order = heldOrder(serverOrder, holds[key]) ?: serverOrder
                         val lifted = lift?.takeIf { it.group == key }
                         val shown = lifted?.shown ?: order
                         // While a header is lifted every session of its remote shows folded; their own fold states stay.
@@ -443,7 +444,7 @@ internal fun Sidebar(
                                     onClose = { actions.closeSession(remote, group) },
                                     onMoveUp = up?.let { { sendMove(host, shown, it, group.label) } },
                                     onMoveDown = down?.let { { sendMove(host, shown, it, group.label) } },
-                                    menu = kept.sessionMenu == group.id, onMenu = { open -> kept.sessionMenu = if (open) group.id else null },
+                                    menu = kept.sessionMenu == key to group.id, onMenu = { open -> kept.sessionMenu = if (open) key to group.id else null },
                                     modifier = if (lifted != null) Modifier.reorderItem(this, motion) else Modifier)
                             }
                             group.rows.forEach(::tabRow)

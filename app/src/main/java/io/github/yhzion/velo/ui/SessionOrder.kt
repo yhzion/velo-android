@@ -34,12 +34,9 @@ fun movedSessions(rules: ReorderRules, order: List<String>, move: SessionMove): 
 fun sessionMovedNote(name: String, place: Int, count: Int): String = "$name, $place of $count"
 
 /**
- * The order the sidebar shows for a remote's sessions after a move it sent ([order]), until the server's list differs
- * from the one it had then ([base]): the next `session.list` after the move, or one after another change.
+ * How long the sidebar holds the order a move makes, waiting for the server's list to show it ([heldOrder]), at most:
+ * a move the server refused shows the server's order again.
  */
-data class HeldOrder(val base: List<String>, val order: List<String>)
-
-/** How long a held order waits for the server's list at most: a move the server refused shows the old order again. */
 const val SESSION_ORDER_HOLD_MS = 3_000L
 
 /** Sends [move]; the server tells every client (`session_moved`) and the core lists the sessions again. */

@@ -6,8 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
@@ -20,6 +25,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -66,15 +72,21 @@ class SessionReorderTest {
         SessionInfo("session:ops", "ops", emptyList()),
     )
     private val moves = mutableListOf<Pair<Remote, SessionMove>>()
+    /** The sessions the server lists now: a test changes them while a header is lifted. */
+    private var listed by mutableStateOf(sessions)
+    private var back: OnBackPressedDispatcher? = null
 
     private fun show(rules: FakeReorderRules, status: String = "connected") {
-        val host = SidebarHost(remote, UiState(status = status, server = "studio-mac", sessions = sessions, session = "session:agents", window = "a1"),
-            ActivityReadState(), active = true, removed = false)
         compose.setContent {
             CompositionLocalProvider(
                 LocalReorderRules provides rules,
             ) {
                 view = LocalView.current
+                back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                val host = remember(listed) {
+                    SidebarHost(remote, UiState(status = status, server = "studio-mac", sessions = listed, session = "session:agents", window = "a1"),
+                        ActivityReadState(), active = true, removed = false)
+                }
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.width(393.dp).height(894.dp)) {
                         Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), listOf(host),
@@ -84,6 +96,26 @@ class SessionReorderTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    /** Lifts review with rules that would drop it before ops, and has it crossed down two slots. */
+    private fun liftReview(): FakeReorderRules {
+        val rules = FakeReorderRules(lifts = true, slotAt = 2, drop = RowPlace(3), order = listOf(0, 2, 1, 3))
+        show(rules)
+        compose.onNodeWithTag("session-header-review").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithTag("drop-slot").performTouchInput { moveBy(Offset(0f, 60f)) }
+        compose.onNodeWithTag("drop-slot").assertExists()
+        return rules
+    }
+
+    /** The drag went with nothing sent: the slot is gone, the siblings unfolded, the server's order shows. */
+    private fun assertNothingSent() {
+        compose.waitForIdle()
+        assertTrue(moves.isEmpty())
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onNodeWithTag("tab-row-a1").assertExists()
+        assertEquals(listOf("agents", "review", "dev", "ops"), headerOrder())
     }
 
     private fun top(label: String) = compose.onNodeWithTag("session-header-$label").getBoundsInRoot().top
@@ -200,6 +232,46 @@ class SessionReorderTest {
         compose.waitForIdle()
         compose.onNodeWithTag("drop-slot").assertDoesNotExist()
         assertTrue(moves.isEmpty())
+    }
+
+    @Test fun aTouchTheWindowLosesSendsNothing() {
+        liftReview()
+        // The window lost the touch (the screen went off, another window took it): Compose sends a cancel.
+        compose.onNodeWithTag("drop-slot").performTouchInput { cancel() }
+        assertNothingSent()
+    }
+
+    @Test fun backPutsTheLiftedHeaderBackAndSendsNothing() {
+        liftReview()
+        compose.runOnIdle { back!!.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onNodeWithTag("session-header-review").performTouchInput { up() }
+        assertNothingSent()
+    }
+
+    @Test fun aSecondFingerPutsTheLiftedHeaderBackAndSendsNothing() {
+        liftReview()
+        compose.onNodeWithTag("drop-slot").performTouchInput { down(1, center) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onRoot().performTouchInput {
+            up(1)
+            up(0)
+        }
+        assertNothingSent()
+    }
+
+    @Test fun aSessionClosedMeanwhilePutsTheLiftedHeaderBack() {
+        liftReview()
+        // Another client closed ops: the places changed under the finger.
+        listed = sessions.dropLast(1)
+        compose.waitForIdle()
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue(moves.isEmpty())
+        assertEquals(listOf("agents", "review", "dev"), listOf("agents", "review", "dev").sortedBy { top(it).value })
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsNow() = assertExists()

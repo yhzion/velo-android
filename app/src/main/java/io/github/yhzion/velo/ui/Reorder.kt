@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -14,8 +16,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +42,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import io.github.yhzion.velo.R
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -84,8 +87,11 @@ interface ReorderRules {
     fun slot(rows: List<RowSpan>, lifted: Int, current: Int, middle: Float): Int
     /** [middle] kept within the group's places: the lifted row goes no farther than its first and last. */
     fun within(rows: List<RowSpan>, lifted: Int, middle: Float): Float
-    /** The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or [bottom]. */
-    fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float): Float
+    /**
+     * The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or
+     * [bottom]. It never scrolls past the group's places, from its top ([first]) to its bottom ([last]).
+     */
+    fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
     /**
      * Whether a long press may lift a row of a group of [count] rows: not while [activity] is on, while [filtering],
      * while the order cannot be kept ([keepable]: a session needs its remote's connection), or with one row.
@@ -111,7 +117,8 @@ object NativeReorderRules : ReorderRules {
         ReorderNative.slot(FloatArray(rows.size) { rows[it].top }, FloatArray(rows.size) { rows[it].height }, lifted, current, middle)
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) =
         ReorderNative.within(FloatArray(rows.size) { rows[it].top }, FloatArray(rows.size) { rows[it].height }, lifted, middle)
-    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float) = ReorderNative.autoScroll(y, top, bottom, edge, max)
+    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) =
+        ReorderNative.autoScroll(y, top, bottom, edge, max, first, last)
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int) =
         ReorderNative.liftable(activity, filtering, keepable, count)
 }
@@ -155,7 +162,7 @@ class RowDrag(private val list: LazyListState) {
             internal set
         /** Where the finger is, px from the list's top. */
         internal var finger by mutableFloatStateOf(0f)
-        /** The finger's distance from the row's middle; set once the fold has laid the group out. */
+        /** The finger's distance from the row's middle: from where it was lifted, then from its slot once the fold has laid the group out. */
         internal var hold = grab
         internal var settled = false
         internal val heights = HashMap<String, Float>()
@@ -239,20 +246,29 @@ class RowDrag(private val list: LazyListState) {
         // Two frames: the fold's composition, then its layout.
         repeat(2) { withFrameNanos { } }
         if (lift !== l) return
+        // Where the list could not keep the slot under the finger (its top was in view), the lifted row glides from the
+        // finger to its slot, so that a drop in place stays in place; still while animations are off.
         val slot = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == l.target.keyOf(l.id) }
-        if (slot != null) l.hold = l.finger - (slot.offset + slot.size / 2f)
+        if (slot != null) animate(l.hold, l.finger - (slot.offset + slot.size / 2f), animationSpec = spring(LiftDamping, LiftStiffness)) { value, _ ->
+            l.hold = value
+            l.middle = l.finger - value
+        }
+        if (lift !== l) return
         l.settled = true
         follow(l)
         while (lift === l) {
             val at = l.finger
-            val dy = rules.autoScroll(at, 0f, bottom(), edge, max)
-            if (dy == 0f) {
-                snapshotFlow { l.finger to (lift === l) }.first { (finger, held) -> finger != at || !held }
-                continue
+            val dy = rows(l)?.let { rules.autoScroll(at, 0f, bottom(), edge, max, it.first().top, it.last().top + it.last().height) } ?: 0f
+            if (dy != 0f) {
+                withFrameNanos { }
+                if (lift !== l) return
+                if (list.scrollBy(dy) != 0f) {
+                    follow(l)
+                    continue
+                }
             }
-            withFrameNanos { }
-            if (lift !== l) return
-            if (list.scrollBy(dy) != 0f) follow(l)
+            // Nothing to scroll, or the list is at its end: the finger has to move first.
+            snapshotFlow { l.finger to (lift === l) }.first { (finger, held) -> finger != at || !held }
         }
     }
 
@@ -272,7 +288,7 @@ class RowDrag(private val list: LazyListState) {
 
     private fun follow(l: Lift) {
         if (!l.settled) {
-            l.middle = l.finger - l.grab
+            l.middle = l.finger - l.hold
             return
         }
         val rows = rows(l) ?: return
@@ -300,10 +316,13 @@ fun Modifier.rowDrag(drag: RowDrag): Modifier = pointerInput(drag) {
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                event.changes.forEach { it.consume() }
-                if (event.changes.count { it.pressed } > 1) return@awaitEachGesture drag.cancel()
                 val change = event.changes.firstOrNull { it.id == down.id }
-                if (change == null || !change.pressed) return@awaitEachGesture drag.drop()
+                // The window lost the touch (a cancel): Compose lifts every finger with the change already consumed.
+                // Only a finger let go that no one took is a drop.
+                val lost = change == null || (!change.pressed && change.isConsumed)
+                event.changes.forEach { it.consume() }
+                if (lost || event.changes.count { it.pressed } > 1) return@awaitEachGesture drag.cancel()
+                if (!change.pressed) return@awaitEachGesture drag.drop()
                 drag.moveTo(change.position.y)
             }
         } catch (e: CancellationException) {
@@ -358,15 +377,25 @@ fun LiftedRow(lift: RowDrag.Lift, height: Dp, modifier: Modifier = Modifier, sta
     val density = LocalDensity.current
     val above = with(density) { (height / 2 + LiftRaise.bd).toPx() }
     Row(modifier.offset { IntOffset(0, (lift.middle - above).roundToInt()) }.padding(horizontal = 7.bd).fillMaxWidth().height(height)
-        .dropShadow(shape, Shadow(radius = 24.bd, color = Color.Black, offset = DpOffset(0.dp, 8.bd), alpha = 0.45f))
+        .dropShadow(shape, Shadow(radius = LiftShadowBlur.bd, color = Color.Black, offset = DpOffset(0.dp, 8.bd), alpha = 0.45f))
         .glass(shape).clearAndSetSemantics { }.padding(start = start, end = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
         content()
         Box(Modifier.size(40.bd), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.DragHandle, null, Modifier.size(20.bd), tint = VeloTheme.surface.secondary)
+            Icon(ImageVector.vectorResource(R.drawable.ic_drag_handle), null, Modifier.size(20.bd), tint = VeloTheme.surface.secondary)
         }
     }
 }
 
 /** How far a lifted row rises above its slot, in the board's dp. */
 private const val LiftRaise = 9
+
+/**
+ * The blur of a lifted row's shadow, in the board's dp. The board's CSS blur of 24 is a Gaussian of sigma 12; Android
+ * turns a blur radius r into a sigma of 0.57735 r + 0.5, so 20 draws the board's spread.
+ */
+private const val LiftShadowBlur = 20
+
+/** The spring a lifted row glides to its slot on: Activity's (Rex for Mac's sidebar, #247). */
+private const val LiftDamping = 0.98f
+private const val LiftStiffness = 784f

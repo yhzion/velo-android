@@ -128,7 +128,7 @@ private fun SessionMenuScene(open: Boolean) = SceneLayer {
             LocalReorderRules provides remember { FakeReorderRules(steps = mapOf((0 to false) to RowPlace(null), (1 to true) to RowPlace(0))) },
         ) {
             Sidebar(device, remember { boardHosts(sessions, now) }, Modifier.fillMaxSize(), OrderActions,
-                state = remember { boardState(setOf("session:dev")).apply { if (open) sessionMenu = "session:agents" } })
+                state = remember { boardState(setOf("session:dev")).apply { if (open) sessionMenu = studio.id to "session:agents" } })
         }
     }
 }

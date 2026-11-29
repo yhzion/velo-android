@@ -102,12 +102,14 @@ pub fn within(rows: []const Row, lifted: usize, middle: f32) f32 {
 /// toward its start (negative) within `edge` of the list's `top`, toward its end within
 /// `edge` of its `bottom` (the top of the Filter band), faster the nearer the edge, up to
 /// `max` at or past it; 0 between. A list too short for both bands takes the nearer edge.
-pub fn autoScroll(y: f32, top: f32, bottom: f32, edge: f32, max: f32) f32 {
+/// It never scrolls past the group's places, `first` its top and `last` its bottom: toward
+/// the start once the group's top is in view, toward the end once its bottom is.
+pub fn autoScroll(y: f32, top: f32, bottom: f32, edge: f32, max: f32, first: f32, last: f32) f32 {
     if (!(edge > 0) or !(max > 0) or !(bottom > top)) return 0;
     const from_top = y - top;
     const from_bottom = bottom - y;
-    if (from_top < edge and from_top <= from_bottom) return -max * depth(from_top, edge);
-    if (from_bottom < edge) return max * depth(from_bottom, edge);
+    if (from_top < edge and from_top <= from_bottom) return if (first >= top) 0 else -max * depth(from_top, edge);
+    if (from_bottom < edge) return if (last <= bottom) 0 else max * depth(from_bottom, edge);
     return 0;
 }
 
@@ -271,22 +273,38 @@ test "within: the lifted row stays among its group" {
 }
 
 test "autoScroll: within 56 of the top or the Filter band, faster at the edge" {
-    // A list from 0 to 600, the Filter band's top at 600.
-    try testing.expectEqual(@as(f32, 0), autoScroll(300, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, 0), autoScroll(56, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, -10), autoScroll(28, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, -20), autoScroll(0, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, -20), autoScroll(-30, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, 10), autoScroll(572, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, 20), autoScroll(640, 0, 600, 56, 20));
-    try testing.expectEqual(@as(f32, 0), autoScroll(544, 0, 600, 56, 20));
+    // A list from 0 to 600, the Filter band's top at 600; a group from -300 to 900, out of view both ways.
+    const a: f32 = -300;
+    const z: f32 = 900;
+    try testing.expectEqual(@as(f32, 0), autoScroll(300, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(56, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(28, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -20), autoScroll(0, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -20), autoScroll(-30, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 10), autoScroll(572, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 20), autoScroll(640, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(544, 0, 600, 56, 20, a, z));
     // Too short for both bands: the nearer edge.
-    try testing.expectEqual(@as(f32, -10), autoScroll(28, 0, 80, 56, 20));
-    try testing.expectEqual(@as(f32, 10), autoScroll(52, 0, 80, 56, 20));
+    try testing.expectEqual(@as(f32, -10), autoScroll(28, 0, 80, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 10), autoScroll(52, 0, 80, 56, 20, a, z));
     // Nothing for a list with no height, no band or no speed.
-    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 0, 56, 20));
-    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 0, 20));
-    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 56, 0));
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 0, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 0, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 56, 0, a, z));
+}
+
+test "autoScroll: not past the group's places" {
+    // The group's top in view: no scroll toward the start; its bottom still below the band.
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 56, 20, 0, 900));
+    try testing.expectEqual(@as(f32, 0), autoScroll(10, 0, 600, 56, 20, 120, 900));
+    try testing.expectEqual(@as(f32, 20), autoScroll(600, 0, 600, 56, 20, 120, 900));
+    // The group's bottom in view: no scroll toward the end; its top still above the list.
+    try testing.expectEqual(@as(f32, 0), autoScroll(600, 0, 600, 56, 20, -300, 600));
+    try testing.expectEqual(@as(f32, 0), autoScroll(590, 0, 600, 56, 20, -300, 420));
+    try testing.expectEqual(@as(f32, -20), autoScroll(0, 0, 600, 56, 20, -300, 420));
+    // A group wholly in view never scrolls.
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 56, 20, 100, 300));
+    try testing.expectEqual(@as(f32, 0), autoScroll(600, 0, 600, 56, 20, 100, 300));
 }
 
 test "liftable: not with Activity, a filter, no connection or one row" {

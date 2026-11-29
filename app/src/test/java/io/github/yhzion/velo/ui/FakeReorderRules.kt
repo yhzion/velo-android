@@ -34,7 +34,7 @@ class FakeReorderRules(
         return slotAt ?: current
     }
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) = middle
-    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float) = 0f
+    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) = 0f
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean {
         liftAsked += listOf(activity, filtering, keepable, count)
         return lifts
