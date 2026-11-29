@@ -34,7 +34,7 @@ object ReorderNative {
     /**
      * How the list shows a row Move Up or Move Down moved, its top [top] px along the list and [height] tall, in a view
      * from [viewTop] to [viewBottom]: [KEEP_STAY], [KEEP_TOP] or [KEEP_BOTTOM]. A row not laid out has a top of minus
-     * or plus infinity.
+     * or plus infinity, and one never laid out a [height] of NaN.
      */
     @JvmStatic external fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): Int
 

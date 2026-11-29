@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -110,7 +112,8 @@ interface ReorderRules {
     /**
      * How the list shows a row Move Up or Move Down moved (#334), its top [top] px along the list after the move and
      * [height] tall, in a view from [viewTop] to [viewBottom] (the Filter band's top). A row the list did not lay out
-     * lies before the view (a [top] of minus infinity) or after it (plus infinity), with the height it had.
+     * lies before the view (a [top] of minus infinity) or after it (plus infinity), with the height it had, or a
+     * [height] of NaN where it was never laid out.
      */
     fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): KeepInView
 }
@@ -432,12 +435,18 @@ private const val LiftStiffness = 784f
  */
 class ItemIndex {
     internal val keys = HashMap<Any, Int>()
+    /** How many times the content has listed its items: once more after each change the list measures. */
+    internal var lists = 0
     operator fun get(key: Any): Int? = keys[key]
 }
 
-/** A list's content ([content]) that notes each item's index by its key in [index] as it lists them. */
+/**
+ * A list's content ([content]) that notes each item's index by its key in [index] as it lists them. The list runs it as
+ * it measures, where it reads the state the content does; [index] is plain memory, read after that measure.
+ */
 fun LazyListScope.indexed(index: ItemIndex, content: LazyListScope.() -> Unit) {
     index.keys.clear()
+    index.lists++
     IndexingScope(this, index.keys).content()
 }
 
@@ -456,6 +465,14 @@ private class IndexingScope(private val scope: LazyListScope, private val keys: 
         scope.items(count, key, contentType, itemContent)
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
+    @Deprecated("The list's own deprecation", level = DeprecationLevel.WARNING)
+    override fun stickyHeader(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
+        if (key != null) keys[key] = next
+        next++
+        scope.stickyHeader(key, contentType) { content() }
+    }
+
     override fun stickyHeader(key: Any?, contentType: Any?, content: @Composable LazyItemScope.(Int) -> Unit) {
         if (key != null) keys[key] = next
         next++
@@ -465,49 +482,53 @@ private class IndexingScope(private val scope: LazyListScope, private val keys: 
 
 /**
  * A row Move Up or Move Down moved, from its menu or a screen reader's action, that the list keeps in view (#334): its
- * item's [key], the index it had before the move ([from]) and its height then in px, null where it was not laid out.
- * A drag keeps its row under the finger and has none.
+ * item's [key], how many times the content had listed its items before the move ([ItemIndex.lists]), and its height
+ * then in px, null where it was not laid out. A drag keeps its row under the finger and has none.
  */
-class KeptRow(val key: Any, val from: Int, val height: Float?)
+class KeptRow(val key: Any, val lists: Int, val height: Float?)
 
 /** The [KeptRow] of the item of [key] as [list] and [index] have it now, before its move. */
 fun keptRow(list: LazyListState, index: ItemIndex, key: Any): KeptRow? {
-    val from = index[key] ?: return null
-    return KeptRow(key, from, list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size?.toFloat())
+    if (index[key] == null) return null
+    return KeptRow(key, index.lists, list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size?.toFloat())
 }
 
 /**
- * Keeps [row] in view once its move has changed the order: when the list's content lists it at another index, by
- * [timeoutMs] at most (a session's move waits for the server's list). The rules ([ReorderRules.keepInView]) say whether
- * the list scrolls and to which edge, in a view from the list's top to [bottom] (the Filter band's top).
+ * Keeps [row] in view once its move has changed the order: in the first layout of the list's content listed again after
+ * the move, by [timeoutMs] at most. A remote's order changes at once, and a session's shows as the sidebar holds it
+ * until the server lists it. The rules ([ReorderRules.keepInView]) say whether the list scrolls and to which edge, in a
+ * view from the list's top to [bottom] (the Filter band's top).
  */
 suspend fun keepInView(list: LazyListState, index: ItemIndex, row: KeptRow, rules: ReorderRules, timeoutMs: Long, bottom: () -> Float) {
-    val layout = withTimeoutOrNull(timeoutMs) {
-        snapshotFlow { list.layoutInfo }.first { index[row.key].let { it != null && it != row.from } }
+    // The layout and the row's index in it, from the same measure.
+    val (layout, at) = withTimeoutOrNull(timeoutMs) {
+        snapshotFlow { list.layoutInfo }.first { index.lists != row.lists }.let { it to index[row.key] }
     } ?: return
-    val at = index[row.key] ?: return
+    at ?: return
     val item = layout.visibleItemsInfo.firstOrNull { it.key == row.key }
     val first = layout.visibleItemsInfo.firstOrNull()?.index ?: 0
     // A row the list did not lay out is above the view or below it, with the height it had.
     val top = item?.offset?.toFloat() ?: if (at < first) Float.NEGATIVE_INFINITY else Float.POSITIVE_INFINITY
-    val height = item?.size?.toFloat() ?: row.height
+    val height = item?.size?.toFloat() ?: row.height ?: Float.NaN
     val end = bottom()
-    when (rules.keepInView(top, height ?: 0f, 0f, end)) {
+    when (rules.keepInView(top, height, 0f, end)) {
         KeepInView.Stay -> return
         KeepInView.Top -> list.requestScrollToItem(at, 0)
-        // Its bottom at the view's: the item starts that much above the bottom. With no height known, its top shows.
-        KeepInView.Bottom -> list.requestScrollToItem(at, if (height == null) 0 else -(end - height).roundToInt())
+        // Its bottom at the view's: the item starts that much above the bottom. The rules give no bottom without a height.
+        KeepInView.Bottom -> list.requestScrollToItem(at, if (height.isNaN()) 0 else -(end - height).roundToInt())
     }
     // The scroll lands in the next layout; until then the row stays composed ([KeepComposed]).
     snapshotFlow { list.layoutInfo }.first { it !== layout }
 }
 
 /**
- * Keeps the item it is composed in composed while [kept], also out of view: a screen reader's focus stays on a row the
- * list scrolls back to after a move (#334), since its node stays the same.
+ * Keeps the item of [key] it is composed in composed while it is the row [keeping] gives, also out of view: a screen
+ * reader's focus stays on a row the list scrolls back to after a move (#334), since its node stays the same. Only the
+ * item it names is composed again as [keeping] changes.
  */
 @Composable
-fun KeepComposed(kept: Boolean) {
+fun KeepComposed(key: Any, keeping: () -> KeptRow?) {
+    val kept by remember(key) { derivedStateOf { keeping()?.key == key } }
     if (!kept) return
     val container = LocalPinnableContainer.current
     DisposableEffect(container) {

@@ -139,10 +139,13 @@ pub const Keep = enum(u8) { stay, top, bottom };
 /// The `Keep` of a moved row whose top is `top` px along the list after the move, `height` px
 /// tall, in a view from `view_top` to `view_bottom` (the Filter band's top). A row the list did
 /// not lay out lies before it (`top` of minus infinity) or after it (plus infinity), with the
-/// height it had. A view with no height, or a position that is no number, stays.
+/// height it had, or no number (NaN) when it was never laid out: below the view it then shows its
+/// top, the one edge it can be put at without a height. A view with no height, or a top that is
+/// no number, stays.
 pub fn keepInView(top: f32, height: f32, view_top: f32, view_bottom: f32) Keep {
     if (!(view_bottom > view_top)) return .stay;
     if (top < view_top) return .top;
+    if (std.math.isNan(height)) return if (top >= view_bottom) .top else .stay;
     if (top + height > view_bottom) return if (height > view_bottom - view_top) .top else .bottom;
     return .stay;
 }
@@ -383,6 +386,15 @@ test "keepInView: a row the list did not lay out, and a row taller than the view
     try testing.expectEqual(Keep.top, keepInView(-50, 640, 0, 600));
     // Its top in view but its bottom under the band: still its top, the least it can show.
     try testing.expectEqual(Keep.top, keepInView(10, 640, 0, 600));
+}
+
+test "keepInView: a row of no known height shows its top" {
+    const inf = std.math.inf(f32);
+    const nan = std.math.nan(f32);
+    try testing.expectEqual(Keep.top, keepInView(inf, nan, 0, 600));
+    try testing.expectEqual(Keep.top, keepInView(-inf, nan, 0, 600));
+    try testing.expectEqual(Keep.top, keepInView(600, nan, 0, 600));
+    try testing.expectEqual(Keep.stay, keepInView(100, nan, 0, 600));
 }
 
 test "keepInView: no view, or no number, stays" {

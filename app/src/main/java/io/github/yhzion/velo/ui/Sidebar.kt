@@ -310,7 +310,11 @@ internal fun Sidebar(
     val band = with(LocalDensity.current) { (searchFieldHeight + 24.bd).toPx() }
     val edge = with(LocalDensity.current) { 56.bd.toPx() }
     val speed = with(LocalDensity.current) { AutoScrollStep.bd.toPx() }
-    LaunchedEffect(lift) { lift?.let { drag.hold(it, edge, speed) { list.layoutInfo.viewportEndOffset - band } } }
+    LaunchedEffect(lift) {
+        // A lift ends the wait of a row moved before it: the drag shows its own order.
+        if (lift != null) keeping = null
+        lift?.let { drag.hold(it, edge, speed) { list.layoutInfo.viewportEndOffset - band } }
+    }
     // The moved row waits for its new order to show: a remote's at once, a session's as held or by the server's list,
     // as long as an order is held at most.
     LaunchedEffect(keeping) {
@@ -437,7 +441,7 @@ internal fun Sidebar(
                         foldedAt = remoteOrder.indexOf(key) + (if (headRow) 1 else 0)) else null
                     item(key = "h:$key") {
                         Offer(drag, "h:$key", remoteTarget)
-                        KeepComposed(keeping?.key == "h:$key")
+                        KeepComposed("h:$key") { keeping }
                         val up = if (host.removed) null else remoteStep(rules, savedOrder, key, up = true)
                         val down = if (host.removed) null else remoteStep(rules, savedOrder, key, up = false)
                         val name = remote.label.ifEmpty { "Remote" }
@@ -486,7 +490,7 @@ internal fun Sidebar(
                             }
                             item(key = itemKey) {
                                 Offer(drag, itemKey, target)
-                                KeepComposed(keeping?.key == itemKey)
+                                KeepComposed(itemKey) { keeping }
                                 val up = if (connected) sessionStep(rules, shown, group.id, up = true) else null
                                 val down = if (connected) sessionStep(rules, shown, group.id, up = false) else null
                                 SessionHeader(group, connected,

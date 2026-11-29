@@ -73,9 +73,11 @@ class KeepMovedRowInViewTest {
 
     /** studio-mac's sessions as the server lists them: a session move lists them again. */
     private var listed by mutableStateOf(sessions("s", 6))
+    /** build-server's sessions. */
+    private var buildListed by mutableStateOf(listOf(SessionInfo("session:ci", "ci", listOf(tab("c1")))))
     private fun states() = mapOf(
         studio.id to UiState(status = "connected", server = "studio-mac", sessions = listed, session = "session:s0", window = "s0-a"),
-        build.id to UiState(status = "connected", server = "build-server", sessions = listOf(SessionInfo("session:ci", "ci", listOf(tab("c1"))))),
+        build.id to UiState(status = "connected", server = "build-server", sessions = buildListed),
         fold8.id to UiState(status = "connected", server = "fold8-rex"),
         nas.id to UiState(status = "error", server = "home-nas"),
     )
@@ -212,6 +214,29 @@ class KeepMovedRowInViewTest {
         compose.waitForIdle()
         assertEquals(shown, position())
         assertEquals(1, rules.keepAsked.size)
+    }
+
+    @Test fun aSessionMovedFarDownShowsItsBottomAtTheFilterBand() {
+        // build-server's first session goes to the end of its ten, far below the rows the list shows.
+        listed = sessions("s", 1)
+        buildListed = sessions("b", 10)
+        val rules = FakeReorderRules(steps = mapOf((0 to false) to RowPlace(null)), order = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0),
+            keep = KeepInView.Bottom)
+        show(rules)
+        val key = "s:${build.id}session:b0"
+        // From the list's top, where b0 shows.
+        assertTrue(key in visible())
+        val id = focusWithScreenReader("session-header-b0")
+        act("session-header-b0", MoveDownCommand)
+        assertEquals(listOf(SessionMove("session:b0", null)), sessionMoves)
+        // It was below the view after the move, with the height it had.
+        val (top, height, _, viewBottom) = rules.keepAsked.single()
+        assertEquals(Float.POSITIVE_INFINITY, top)
+        assertTrue(height > 0f)
+        val item = compose.runOnIdle { list.layoutInfo.visibleItemsInfo.first { it.key == key } }
+        assertEquals(viewBottom, (item.offset + item.size).toFloat(), 1.5f)
+        assertEquals(id, compose.onNodeWithTag("session-header-b0").fetchSemanticsNode().id)
+        assertTrue("the moved header keeps the screen reader's focus", focused(id))
     }
 
     @Test fun aMoveThatStaysInViewDoesNotScroll() {
