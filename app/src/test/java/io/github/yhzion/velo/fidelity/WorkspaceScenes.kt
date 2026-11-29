@@ -234,7 +234,7 @@ internal fun WorkspaceFrame(
     Row(Modifier.testTag("screen-workspace").fillMaxSize().background(VeloTheme.colors.backdrop.surface).padding(gap)) {
         if (sidebar != null) {
             val host = SidebarHost(Remote("remote:studio", Host, "https://studio-mac.example.ts.net"), basis.state, basis.readState, active = true, removed = false)
-            Sidebar(deviceRow(TailnetState.Running("velo-phone", listOf("100.101.12.7")), paused = false), listOf(host), sidebarSlot(sidebar), NoActions,
+            Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
                 // Only the docked board's window can dock: its pin is on (WsOpenDocked).
                 settingsBadge = true, docked = if (sidebar == SidebarPlace.Beside) true else null,
                 notices = if (notices) { { UploadToast(conn); ErrorNotice(conn) } } else null,
@@ -490,7 +490,7 @@ internal fun RowCasesSidebar() {
     val offline = host("offline", "disconnected", TabInfo("watch", label = "Watch the logs", panes = 5, program = "htop", cwd = "~/var/log",
         activity = "working", since = now - 3_000, block = "block:watch", active = true))
     Row(Modifier.fillMaxSize()) {
-        Sidebar(deviceRow(TailnetState.Running("velo-phone", listOf("100.101.12.7")), paused = false), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
+        Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
     }
 }
 
@@ -510,7 +510,7 @@ internal fun ProgressSidebar() {
         UiState(status = "connected", server = "live", sessions = listOf(SessionInfo("session:live", "live", tabs)), session = "session:live", window = "index"),
         ActivityReadState(), active = true, removed = false)
     Row(Modifier.fillMaxSize()) {
-        Sidebar(deviceRow(TailnetState.Running("velo-phone", listOf("100.101.12.7")), paused = false), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
+        Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
     }
 }
 
@@ -525,6 +525,6 @@ internal fun RemoteStatesSidebar() {
     val hosts = listOf(host("live", "connected"), host("failed", "error"), host("again", "reconnecting"), host("away", "disconnected"),
         host("dialing", "connecting"), host("asking", "connecting", needsAnswer = true))
     Row(Modifier.fillMaxSize()) {
-        Sidebar(deviceRow(TailnetState.Running("velo-phone", listOf("100.101.12.7")), paused = false), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
+        Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
     }
 }

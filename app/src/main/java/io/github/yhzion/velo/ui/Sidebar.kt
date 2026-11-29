@@ -105,17 +105,19 @@ data class DeviceRow(val name: String, val line: String, val state: String, val 
 }
 
 /**
- * The This Device row of the node's [state]. Its line says the dot's word, the Tailscale page's
- * chip ([tailnetChip]), except that a running node says Running; so while Android holds the network
+ * The This Device row of the node's [state] and configurable [nodeName]
+ * ([io.github.yhzion.velo.Settings.tailnetName]). Shows the trimmed [nodeName] in every state,
+ * falling back to "This Device" only when blank, rather than the MagicDNS address on
+ * [TailnetState.Running] (#319). Its line says the dot's word, the Tailscale page's chip
+ * ([tailnetChip]), except that a running node says Running; so while Android holds the network
  * back ([paused]) both say Paused, unless the node is off.
  */
-fun deviceRow(state: TailnetState, paused: Boolean): DeviceRow {
+fun deviceRow(state: TailnetState, paused: Boolean, nodeName: String): DeviceRow {
     // The dot is the Tailscale page's chip, so its words and colour agree with that page in every state.
     val chip = tailnetChip(state, paused)
     val running = state as? TailnetState.Running
     val word = if (running != null && !paused) "Running" else chip.text
-    val name = running?.name?.trim()?.takeUnless { it.isEmpty() }
-        ?: "This Device"
+    val name = nodeName.trim().ifEmpty { "This Device" }
     val ip = running?.ips?.firstOrNull()
     return DeviceRow(name, if (ip.isNullOrBlank()) word else "$ip · $word", word, chip)
 }
