@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
@@ -53,8 +54,9 @@ import org.robolectric.annotation.GraphicsMode
  * Each resize divider in a split tab is read by a screen reader between the two sides it separates —
  * after the preceding pane (and its Move button) and before the following pane — never first in the
  * window (#337). Covers left-right splits (with the rail on either edge and in RTL), top-bottom
- * splits (including a short top pane), mixed splits of three or more panes, and squeezed panes
- * under the keyboard.
+ * splits (including a short top pane), narrow panes (both gap-only and full hit area), mixed splits
+ * of three or more panes, squeezed panes under the keyboard, and the input-paused cover over a
+ * disconnected split.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -97,9 +99,10 @@ class PaneDividerOrderTest {
         direction: LayoutDirection = LayoutDirection.Ltr,
         size: UiSize = UiSize.Medium,
         focused: String = layout.blocks().first(),
+        status: String = "connected",
     ) {
         val state = UiState(
-            status = "connected",
+            status = status,
             server = "velo",
             session = "s",
             window = "w1",
@@ -151,6 +154,8 @@ class PaneDividerOrderTest {
         found
     }
 
+    private data class PendingPane(val pane: PaneSurfaceView, val prev: Int, val next: Int)
+
     /**
      * The complete screen-reader traversal chain of the workspace window, including both Compose virtual nodes
      * (Move buttons, resize dividers, caption, key bar, rail) and the real AndroidViews (PaneSurfaceViews),
@@ -179,21 +184,40 @@ class PaneDividerOrderTest {
         walk(AccessibilityNodeProvider.HOST_VIEW_ID)
 
         // Include each PaneSurfaceView's AndroidViewHolder, which carries Compose's traversal extras via AndroidComposeView.
-        val panes = (view as ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().toList()
-        for (pane in panes) {
-            val holder = pane.parent as? View ?: continue
-            val holderInfo = holder.createAccessibilityNodeInfo() ?: continue
-            val next = holderInfo.extras.getInt(TraversalBefore, -1)
-            val prev = holderInfo.extras.getInt(TraversalAfter, -1)
-            val ownId = when {
-                prev >= 0 && before[prev] != null -> before.getValue(prev)
-                next >= 0 && after[next] != null -> after.getValue(next)
-                else -> continue
+        // Resolve iteratively until a fixed point: when no Compose virtual node (such as a Move button) sits beside a pane,
+        // its ID can only be learned once its neighbouring AndroidViewHolder is resolved.
+        val pending = (view as ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().map { pane ->
+            val holder = checkNotNull(pane.parent as? View) { "PaneSurfaceView '${pane.contentDescription}' has no parent holder" }
+            val holderInfo = checkNotNull(holder.createAccessibilityNodeInfo()) { "PaneSurfaceView '${pane.contentDescription}' holder has no AccessibilityNodeInfo" }
+            PendingPane(
+                pane = pane,
+                prev = holderInfo.extras.getInt(TraversalAfter, -1),
+                next = holderInfo.extras.getInt(TraversalBefore, -1),
+            )
+        }.toMutableList()
+        while (pending.isNotEmpty()) {
+            var resolvedAny = false
+            val it = pending.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                val fromPrev = entry.prev.takeIf { id -> id >= 0 }?.let(before::get)
+                val fromNext = entry.next.takeIf { id -> id >= 0 }?.let(after::get)
+                if (fromPrev != null && fromNext != null) {
+                    assertEquals("conflicting traversal IDs for '${entry.pane.contentDescription}'", fromPrev, fromNext)
+                }
+                val ownId = fromPrev ?: fromNext ?: continue
+                labels[ownId] = entry.pane.contentDescription?.toString() ?: "Pane#$ownId"
+                if (entry.next >= 0) before[ownId] = entry.next
+                if (entry.prev >= 0) after[ownId] = entry.prev
+                it.remove()
+                resolvedAny = true
             }
-            labels[ownId] = pane.contentDescription?.toString() ?: "Pane#$ownId"
-            if (next >= 0) before[ownId] = next
-            if (prev >= 0) after[ownId] = prev
+            if (!resolvedAny) break
         }
+        assertTrue(
+            "unresolved PaneSurfaceView(s) in traversal chain: ${pending.map { "${it.pane.contentDescription}(prev=${it.prev}, next=${it.next})" }}",
+            pending.isEmpty(),
+        )
 
         val heads = before.keys - before.values.toSet()
         assertEquals("single traversal chain head (heads=$heads, labels=$labels)", 1, heads.size)
@@ -368,12 +392,44 @@ class PaneDividerOrderTest {
     }
 
     @Test fun narrowLeftPaneKeepsDividerAfterMoveButton() {
+        // ratio = 0.05f puts the divider in gapOnly mode (bounds narrower than the 32dp hit area).
         workspace(row(leaf("a"), leaf("b"), ratio = 0.05f), railOnLeft = false)
         val order = readingOrder()
         assertEquals("narrow left pane:\n${order.joinToString("\n")}",
             listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2"),
             paneStops(order))
         assertAllDividersFocusable(1)
+        val bounds = Rect().also(dividerNodes().single()::getBoundsInScreen)
+        assertTrue("ratio 0.05f divider should be gapOnly (< 32dp), was ${bounds.width()}px",
+            bounds.width() < 32f * view.resources.displayMetrics.density - 2f)
+    }
+
+    @Test fun narrowLeftPaneWithFullHitAreaKeepsDividerAfterMoveButton() {
+        // Same narrow-left-pane layout with ratio just above the gapOnly threshold: the divider keeps its full 32dp hit area.
+        workspace(row(leaf("a"), leaf("b"), ratio = 0.12f), railOnLeft = false)
+        val order = readingOrder()
+        assertEquals("narrow left pane (non-gapOnly):\n${order.joinToString("\n")}",
+            listOf("Pane 1, input target", "Move Pane 1", LeftRight, "Pane 2", "Move Pane 2"),
+            paneStops(order))
+        assertAllDividersFocusable(1)
+        val bounds = Rect().also(dividerNodes().single()::getBoundsInScreen)
+        assertEquals("ratio 0.12f divider should keep its full 32dp hit area (not gapOnly)",
+            32f * view.resources.displayMetrics.density, bounds.width().toFloat(), 1f)
+    }
+
+    @Test fun pausedInputCoverReadsAfterSplitPanes() {
+        // While disconnected, panes stay readable with no Move buttons or dividers, and the input-paused capsule reads after the split group.
+        // The capsule says the state once, from its text; its mark is silent (#343).
+        workspace(row(leaf("a"), leaf("b")), railOnLeft = false, status = "reconnecting")
+        val order = readingOrder()
+        val expected = listOf(
+            "Pane 1, input target",
+            "Pane 2",
+            inputPausedText("reconnecting"),
+        )
+        assertEquals("paused input cover follows all panes:\n${order.joinToString("\n")}",
+            expected, order.take(expected.size))
+        assertEquals("no resize dividers while controls are off", 0, dividerNodes().size)
     }
 
     @Config(qualifiers = "w895dp-h393dp-land-440dpi")
