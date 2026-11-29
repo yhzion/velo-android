@@ -258,7 +258,9 @@ sidebar button (`rail-sidebar`), or a horizontal wrist shake (`native/src/input/
 `velo-shake` NDK sensor thread in `native/src/sys/shake.zig`). The sensor is on while the workspace
 is resumed and the settings are closed. A shake is dropped while a workspace overlay is open, the
 window has lost focus, a finger holds the window wheel or pinches the overview, or any finger is
-down on the workspace; a long press is dropped while the wheel is held or the overview pinched.
+down on the workspace's window, its system bars, cut-out and outer margin included (an observer
+outside the insets and the margin sees it). A finger on the soft keyboard is not seen: the keyboard
+is a window of its own. A long press is dropped while the wheel is held or the overview pinched.
 `AppController` asks which sensor the device has on a thread of its own at start-up, and until the
 answer comes the core counts a sensor as present. The command palette also exposes **Move Rail to
 Left** or **Move Rail to Right** (only the move to the other side), which keeps a covering sidebar

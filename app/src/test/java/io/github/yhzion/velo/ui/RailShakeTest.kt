@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -316,6 +317,31 @@ class RailShakeTest {
         assertEquals(1, shake.startedAt.size)
     }
 
+    @Test fun aFingerOnTheWorkspacesOuterMarginDropsTheShake() {
+        val shake = FakeRailShake()
+        val rules = FakeRailRules(active = RailSwitchAction.Shake, flipped = RailFlip(RailPosition.Dynamic, onLeft = true))
+        val app = workspace(rules, shake)
+        // The rail is on the right: the window's left edge is the outer margin, outside the panes, the key bar and the rail.
+        val window = compose.onNodeWithTag("screen-workspace").fetchSemanticsNode().boundsInRoot
+        val pane = compose.onNodeWithTag("pane-area").fetchSemanticsNode().boundsInRoot
+        assertTrue("the margin is left of the pane: $window, $pane", pane.left > window.left + 2f)
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(Offset(window.left + 1f, window.center.y)) }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        compose.runOnUiThread { shake.shake() }
+        assertEquals("the rail stays beside the thumb on the edge", emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        assertFalse("no feel for a dropped shake", confirmed())
+
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        shake.shake()
+        settle()
+        assertEquals(listOf(RailFlip(RailPosition.Dynamic, false)), rules.flipsAsked)
+        assertTrue(app.settings.railOnLeft)
+    }
+
     @Test fun aPausedWorkspaceFeelsNoShake() {
         val shake = FakeRailShake()
         workspace(FakeRailRules(active = RailSwitchAction.Shake), shake)
@@ -363,3 +389,4 @@ class RailShakeTest {
 }
 
 private const val DialogTitle = "Trust this host?"
+

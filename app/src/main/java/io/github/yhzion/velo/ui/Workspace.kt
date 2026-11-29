@@ -541,7 +541,9 @@ internal fun Workspace(
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
     // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
     // the root's view, so the count rises with each finger that lands and pressedNow follows them all (#384).
-    // Nothing in composition reads pressedNow, so keeping it costs no recomposition.
+    // The count is of the panes, key bar and rail; pressedNow also sees the system bars, the cut-out and the
+    // outer margin, where a thumb rests as a hand holds the phone. Nothing in composition reads pressedNow,
+    // so keeping it costs no recomposition.
     var touchEpoch by remember { mutableIntStateOf(0) }
     var pressedNow by remember { mutableStateOf(false) }
     // The shake that moves the rail (#301). The core feels it on a sensor thread of its own while the core's rules say it
@@ -550,7 +552,8 @@ internal fun Workspace(
     // binder call is made as an overlay opens or closes. Each shake moves the rail once, unless something holds the
     // workspace then: an overlay of it, a window over it that took the focus (an app dialog, a popup, the pulled-down
     // notification shade; the soft keyboard takes none), a finger on the window wheel or pinching the overview, or any
-    // finger down on the workspace (a thumb on a pane as the hand shakes the phone: [pressedNow]). That shake is
+    // finger down on the workspace's window, its edges too (a thumb on a pane as the hand shakes the phone: [pressedNow];
+    // a finger on the soft keyboard is in the keyboard's window, which this one cannot see). That shake is
     // dropped, with no feel, and not kept for later: the rail would move under the finger, or long after.
     val feelShakes = !settingsOpen && railAction == RailSwitchAction.Shake
     val windowInfo = LocalWindowInfo.current
@@ -680,16 +683,22 @@ internal fun Workspace(
 
     // Edge to edge: keep panes, key bar and rail clear of the soft keyboard and system bars.
     WorkspaceRow(railOnLeft, gap,
-        Modifier.testTag("screen-workspace").fillMaxSize().background(backdrop.surface).windowInsetsPadding(WindowInsets.screenSafeDrawing)
+        Modifier.testTag("screen-workspace").fillMaxSize()
+            // The Initial pass sees every event before a child consumes it. Outside the insets and the outer margin,
+            // pressedNow says whether any finger is down now on the whole window, the system bars and the margin too.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) pressedNow = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                }
+            }
+            .background(backdrop.surface).windowInsetsPadding(WindowInsets.screenSafeDrawing)
             .padding(horizontal = outerX, vertical = outerY)
-            // The Initial pass sees every event before a child consumes it: any finger that lands raises the
-            // count, whatever else is on the glass, and pressedNow says whether any of them is down now.
+            // Inside them, any finger that lands on the panes, the key bar or the rail raises the count, whatever
+            // else is on the glass.
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.any { it.changedToDownIgnoreConsumed() }) touchEpoch++
-                        pressedNow = event.changes.any { it.pressed }
+                        if (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.changedToDownIgnoreConsumed() }) touchEpoch++
                     }
                 }
             },
@@ -1036,8 +1045,8 @@ internal fun Workspace(
                     pane = { focused },
                     // Every new touch in the workspace raises this; a coast ends when it has.
                     touchEpoch = { touchEpoch },
-                    // Whether a finger is down anywhere in the workspace: the strip's coast starts only while
-                    // none is — the strip cannot see the panes' own fingers, the root can.
+                    // Whether a finger is down anywhere in the workspace's window, its edges too: the strip's coast
+                    // starts only while none is — the strip cannot see the panes' own fingers, the root can.
                     pressed = { pressedNow },
                     haptics = s.haptics,
                     onScroll = { block, dy ->
