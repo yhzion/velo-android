@@ -100,6 +100,8 @@ interface RailRules {
     fun shownAction(action: RailSwitchAction, shakeSensor: Int): RailSwitchAction
     /** Why the Switch action menu cannot pick [action] on this device, or [RailUnselectable.None] when it can. */
     fun unselectable(action: RailSwitchAction, shakeSensor: Int): RailUnselectable
+    /** Whether picking [picked] in the Switch action menu saves it over the [saved] action. */
+    fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int): Boolean
 }
 
 /**
@@ -122,6 +124,8 @@ object NativeRailRules : RailRules {
         RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeSensor))
     override fun unselectable(action: RailSwitchAction, shakeSensor: Int) =
         RailUnselectable.ofCode(RailNative.unselectable(action.code, shakeSensor))
+    override fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int) =
+        RailNative.savesPick(saved.code, picked.code, shakeSensor)
 }
 
 /** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */
@@ -130,8 +134,8 @@ const val NoMotionSensorNote = "No motion sensor on this device"
 /**
  * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
  * The [rules] say which action the button shows and which choices can be picked on this device ([shakeSensor]); one
- * that cannot is listed but cannot be picked, with the reason's note under it ([RailUnselectable.note]). The choices are
- * kept on this phone only.
+ * that cannot is listed but cannot be picked, with the reason's note under it ([RailUnselectable.note]). They also say
+ * whether a picked action is saved ([RailRules.savesPick]). The choices are kept on this phone only.
  */
 @Composable
 internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeSensor: Int) {
@@ -142,15 +146,15 @@ internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeSensor: Int
     if (s.railPosition == RailPosition.Dynamic) {
         GroupDivider()
         RailSwitchActionRow(rules.shownAction(s.railSwitchAction, shakeSensor), { rules.unselectable(it, shakeSensor) },
-            s::saveRailSwitchAction)
+            onPick = { if (rules.savesPick(s.railSwitchAction, it, shakeSensor)) s.saveRailSwitchAction(it) })
     }
 }
 
 /**
  * The Switch action row: its name and the [shown] action, which a menu changes. A choice the core says is
- * [unselectable] is listed but cannot be picked, with the reason's note under it. Only another action than the shown
- * one reaches [onPick], so a saved action shown as another (a Shake without a sensor) is kept until another action is
- * picked.
+ * [unselectable] is listed but cannot be picked, with the reason's note under it. Every choice picked reaches [onPick],
+ * which saves it only when the core says so (a saved Shake shown as the double tap stays saved when the double tap is
+ * picked).
  */
 @Composable
 private fun RailSwitchActionRow(shown: RailSwitchAction, unselectable: (RailSwitchAction) -> RailUnselectable, onPick: (RailSwitchAction) -> Unit) {
@@ -162,7 +166,7 @@ private fun RailSwitchActionRow(shown: RailSwitchAction, unselectable: (RailSwit
             MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}", tag = "appearance-rail-switch-action-menu")
             SelectMenu(choosing, { choosing = false }, RailSwitchAction.entries, shown, { it.label },
                 modifier = Modifier.testTag("select-menu"),
-                onPick = { choice -> if (choice != shown) onPick(choice) },
+                onPick = onPick,
                 optionTag = { "select-menu-option-${it.saved}" },
                 enabled = { unselectable(it) == RailUnselectable.None },
                 note = { unselectable(it).note })

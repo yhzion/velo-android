@@ -200,7 +200,9 @@ class RailPositionSettingTest {
     @Test fun theButtonShowsWhatTheRulesShowAndTheSavedActionIsKept() {
         val settings = dynamicSettings(saved = RailSwitchAction.Shake)
         val rules = FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
-            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor))
+            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor),
+            // The core's answer without a sensor: picking the double tap the saved Shake shows as saves nothing.
+            unsavedPicks = setOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail))
         showRow(settings, rules, shakeSensor = 0)
         menuButton().assertContentDescriptionEquals("Switch action: Double tap rail")
         // Picking the action already shown changes nothing, so the saved Shake stays.
@@ -210,5 +212,15 @@ class RailPositionSettingTest {
         pickAction(RailSwitchAction.LongPressSidebar)
         assertEquals(RailSwitchAction.LongPressSidebar, settings.railSwitchAction)
         assertTrue("asked with the sensor: ${rules.askedWithSensor}", rules.askedWithSensor.all { it == 0 })
+    }
+
+    @Test fun aPickIsSavedOnlyWhenTheRulesSaySo() {
+        val settings = dynamicSettings(saved = RailSwitchAction.DoubleTapRail)
+        // Whether a pick is saved is the rules' answer, not read from what the button shows.
+        showRow(settings, FakeRailRules(unsavedPicks = setOf(RailSwitchAction.DoubleTapRail to RailSwitchAction.LongPressSidebar)), shakeSensor = 1)
+        pickAction(RailSwitchAction.LongPressSidebar)
+        assertEquals(RailSwitchAction.DoubleTapRail, settings.railSwitchAction)
+        pickAction(RailSwitchAction.Shake)
+        assertEquals(RailSwitchAction.Shake, settings.railSwitchAction)
     }
 }

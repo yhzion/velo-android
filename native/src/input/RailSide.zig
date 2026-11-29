@@ -169,6 +169,15 @@ pub fn selectable(action: Action, shake_available: bool) bool {
     return unselectable(action, shake_available) == .none;
 }
 
+/// Whether picking [picked] in the Switch action menu saves it over the [saved] action: only
+/// an action the menu can pick (`selectable`) that is not the one its button shows for the
+/// saved one (`shownAction`). So picking what the button shows saves nothing, and a saved
+/// Shake that a device without a sensor shows as the double tap stays saved when the double
+/// tap is picked, for the next device that has one.
+pub fn savesPick(saved: Action, picked: Action, shake_available: bool) bool {
+    return selectable(picked, shake_available) and picked != shownAction(saved, shake_available);
+}
+
 const testing = @import("std").testing;
 
 const all_positions = [_]Position{ .left, .right, .dynamic };
@@ -310,6 +319,8 @@ test "RailSide: an action can be picked exactly when the menu shows it as itself
     }
 }
 
+const all_sensors = [_]Sensor{ .unknown, .none, .present };
+
 test "RailSide: a sensor's code reads as none, not known yet, or a sensor" {
     try testing.expectEqual(@as(i32, -1), Sensor.unknown_code);
     try testing.expectEqual(Sensor.unknown, Sensor.fromCode(Sensor.unknown_code));
@@ -332,4 +343,32 @@ test "RailSide: a sensor not known yet counts as one, so a saved shake stays as 
         for (all_positions) |position| try testing.expectEqual(activeAction(position, action, true), activeAction(position, action, unknown));
     }
     try testing.expectEqual(Unselectable.none, unselectable(.shake, Sensor.unknown.feels()));
+}
+
+test "RailSide: picking what the button shows saves nothing, and another action is saved" {
+    for (all_actions) |saved| {
+        for (all_actions) |picked| {
+            try testing.expectEqual(picked != saved, savesPick(saved, picked, true));
+        }
+    }
+}
+
+test "RailSide: without a sensor a saved shake stays saved when the double tap it shows as is picked" {
+    try testing.expect(!savesPick(.shake, .double_tap_rail, false));
+    try testing.expect(savesPick(.shake, .long_press_sidebar, false));
+    // A shake cannot be picked there, so it is never saved over another action.
+    for (all_actions) |saved| try testing.expect(!savesPick(saved, .shake, false));
+    try testing.expect(savesPick(.double_tap_rail, .long_press_sidebar, false));
+    try testing.expect(savesPick(.long_press_sidebar, .double_tap_rail, false));
+}
+
+test "RailSide: a pick is saved exactly when it can be picked and the button shows another" {
+    for (all_actions) |saved| {
+        for (all_actions) |picked| {
+            for (all_sensors) |sensor| {
+                const felt = sensor.feels();
+                try testing.expectEqual(selectable(picked, felt) and shownAction(saved, felt) != picked, savesPick(saved, picked, felt));
+            }
+        }
+    }
 }

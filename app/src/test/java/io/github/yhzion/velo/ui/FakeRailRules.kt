@@ -15,8 +15,10 @@ class FakeRailRules(
     var active: RailSwitchAction? = null,
     /** What [unselectable] gives for an action; one not listed can be picked. */
     var unselectable: Map<RailSwitchAction, RailUnselectable> = emptyMap(),
+    /** The picks [savesPick] says are not saved, as (saved, picked); every other pick is saved. */
+    var unsavedPicks: Set<Pair<RailSwitchAction, RailSwitchAction>> = emptySet(),
 ) : RailRules {
-    /** The `shakeSensor` of each [shownAction], [activeAction] and [unselectable] question, in order. */
+    /** The `shakeSensor` of each [shownAction], [activeAction], [unselectable] and [savesPick] question, in order. */
     val askedWithSensor = mutableListOf<Int>()
     /** The settings each [flip] was asked for, in order. */
     val flipsAsked = mutableListOf<RailFlip>()
@@ -37,5 +39,9 @@ class FakeRailRules(
     override fun unselectable(action: RailSwitchAction, shakeSensor: Int): RailUnselectable {
         askedWithSensor += shakeSensor
         return unselectable[action] ?: RailUnselectable.None
+    }
+    override fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int): Boolean {
+        askedWithSensor += shakeSensor
+        return (saved to picked) !in unsavedPicks
     }
 }

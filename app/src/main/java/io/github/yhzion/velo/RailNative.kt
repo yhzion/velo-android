@@ -34,6 +34,8 @@ object RailNative {
     @JvmStatic external fun shownAction(action: Int, shakeSensor: Int): Int
     /** The code of why the Switch action menu cannot pick [action] on this device: 0 when it can, 1 for no motion sensor (a shake). */
     @JvmStatic external fun unselectable(action: Int, shakeSensor: Int): Int
+    /** Whether picking [picked] in the Switch action menu saves it over the [saved] action: not when the button shows it already. */
+    @JvmStatic external fun savesPick(saved: Int, picked: Int, shakeSensor: Int): Boolean
 
     /** The bits of a packed [flip] that hold the position's code (`Flipped.position_mask` in RailSide.zig). */
     const val FLIP_POSITION_MASK = 0xFF

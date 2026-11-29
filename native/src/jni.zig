@@ -1120,6 +1120,12 @@ export fn Java_io_github_yhzion_velo_RailNative_unselectable(_: Env, _: c.jclass
     return @backingInt(rail.unselectable(rail.Action.fromCode(action), feels(sensor)));
 }
 
+/// savesPick(saved: Int, picked: Int, shakeSensor: Int): Boolean  Whether picking `picked` in the
+/// Switch action menu saves it over the `saved` action (rail.savesPick).
+export fn Java_io_github_yhzion_velo_RailNative_savesPick(_: Env, _: c.jclass, saved: c.jint, picked: c.jint, sensor: c.jint) callconv(.c) c.jboolean {
+    return if (rail.savesPick(rail.Action.fromCode(saved), rail.Action.fromCode(picked), feels(sensor))) c.JNI_TRUE else c.JNI_FALSE;
+}
+
 // ---- io.github.yhzion.velo.RailNative: the double tap on the rail's free strip (input/DoubleTap.zig) ----
 //
 // The detector's state lives here; Kotlin holds only its handle. Kind codes are tap.ChangeKind's
