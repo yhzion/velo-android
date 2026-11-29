@@ -1,7 +1,7 @@
 //! Root of libvelocore.so: the JNI functions of io.github.yhzion.velo.core.VeloCore
 //! (app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt) and the CoreListener callbacks,
 //! and those of io.github.yhzion.velo.TailnetNative, io.github.yhzion.velo.SshNative and
-//! io.github.yhzion.velo.RailNative.
+//! io.github.yhzion.velo.RailNative (those that take no JNIEnv through jni_rail.zig).
 //! Network work runs on Core's threads, except sendComposer on its caller's worker.
 const std = @import("std");
 const core_mod = @import("rex/Core.zig");
@@ -10,8 +10,6 @@ const glyphs = @import("sys/glyphs.zig");
 const png = @import("sys/png.zig");
 const tailnet = @import("sys/tailnet.zig");
 const ssh = @import("sys/ssh.zig");
-const rail = @import("input/RailSide.zig");
-const tap = @import("input/DoubleTap.zig");
 
 const Core = core_mod.Core;
 const c = jni.c;
@@ -1078,113 +1076,23 @@ export fn Java_io_github_yhzion_velo_SshNative_forget(env: Env, _: c.jclass, loc
     return a.forget(target.bytes);
 }
 
-// ---- io.github.yhzion.velo.RailNative: the rail side rules (input/RailSide.zig) ----
+// ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
-// Positions and actions cross as the codes of rail.Position (left 0, right 1, dynamic 2) and
-// rail.Action (double tap rail 0, long press sidebar 1, shake 2); an unknown code is the default.
-// The sensor crosses as the code `shakeSensor` gave (0 none, 1 linear acceleration,
-// 2 accelerometer), or -1 (rail.Sensor.unknown_code) before the app has it.
+// The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the
+// VM does (tests.zig); this reference exports them from the library. There JNI's types are spelled
+// as plain Zig ones: they must be jni.h's.
 
-/// The sensor code as the rules read it (`rail.Sensor.feels`).
-fn feels(sensor: c.jint) bool {
-    return rail.Sensor.fromCode(sensor).feels();
-}
+const jni_rail = @import("jni_rail.zig");
 
-/// effectiveOnLeft(position: Int, savedOnLeft: Boolean): Boolean  Whether the rail is on the left.
-export fn Java_io_github_yhzion_velo_RailNative_effectiveOnLeft(_: Env, _: c.jclass, position: c.jint, saved_on_left: c.jboolean) callconv(.c) c.jboolean {
-    return if (rail.effectiveOnLeft(rail.Position.fromCode(position), saved_on_left != 0)) c.JNI_TRUE else c.JNI_FALSE;
-}
-
-/// flip(position: Int, onLeft: Boolean): Int  The settings that put the rail on the other side,
-/// in one Int (rail.Flipped.pack): the position's code in bits 0-7, and bit 8 (0x100) set when
-/// the side is the left.
-export fn Java_io_github_yhzion_velo_RailNative_flip(_: Env, _: c.jclass, position: c.jint, on_left: c.jboolean) callconv(.c) c.jint {
-    return rail.flip(rail.Position.fromCode(position), on_left != 0).pack();
-}
-
-/// activeAction(position: Int, action: Int, shakeSensor: Int): Int  The code of the action that
-/// moves the rail now, or -1 (rail.no_action) for none (a fixed position).
-export fn Java_io_github_yhzion_velo_RailNative_activeAction(_: Env, _: c.jclass, position: c.jint, action: c.jint, sensor: c.jint) callconv(.c) c.jint {
-    return rail.activeActionCode(rail.Position.fromCode(position), rail.Action.fromCode(action), feels(sensor));
-}
-
-/// shownAction(action: Int, shakeSensor: Int): Int  The code of the action the setting's menu
-/// button shows for the saved one.
-export fn Java_io_github_yhzion_velo_RailNative_shownAction(_: Env, _: c.jclass, action: c.jint, sensor: c.jint) callconv(.c) c.jint {
-    return @backingInt(rail.shownAction(rail.Action.fromCode(action), feels(sensor)));
-}
-
-/// unselectable(action: Int, shakeSensor: Int): Int  The code of why the Switch action menu cannot
-/// pick the action on this device (rail.Unselectable): 0 when it can, 1 for no motion sensor.
-export fn Java_io_github_yhzion_velo_RailNative_unselectable(_: Env, _: c.jclass, action: c.jint, sensor: c.jint) callconv(.c) c.jint {
-    return @backingInt(rail.unselectable(rail.Action.fromCode(action), feels(sensor)));
-}
-
-/// savesPick(saved: Int, picked: Int, shakeSensor: Int): Boolean  Whether picking `picked` in the
-/// Switch action menu saves it over the `saved` action (rail.savesPick).
-export fn Java_io_github_yhzion_velo_RailNative_savesPick(_: Env, _: c.jclass, saved: c.jint, picked: c.jint, sensor: c.jint) callconv(.c) c.jboolean {
-    return if (rail.savesPick(rail.Action.fromCode(saved), rail.Action.fromCode(picked), feels(sensor))) c.JNI_TRUE else c.JNI_FALSE;
-}
-
-/// enter(from: Int, to: Int, savedOnLeft: Boolean): Boolean  The side to save as the user changes
-/// the Rail position from `from` to `to` (rail.enter): true for the left.
-export fn Java_io_github_yhzion_velo_RailNative_enter(_: Env, _: c.jclass, from: c.jint, to: c.jint, saved_on_left: c.jboolean) callconv(.c) c.jboolean {
-    return if (rail.enter(rail.Position.fromCode(from), rail.Position.fromCode(to), saved_on_left != 0)) c.JNI_TRUE else c.JNI_FALSE;
-}
-
-// ---- io.github.yhzion.velo.RailNative: the double tap on the rail's free strip (input/DoubleTap.zig) ----
-//
-// The detector's state lives here; Kotlin holds only its handle. Kind codes are tap.ChangeKind's
-// (down 0, move 1, up 2) and the result is tap.resultCode's (none 0, double tap 1).
-
-/// tapNew(): Long  A fresh detector's handle, or 0 when it cannot be made.
-export fn Java_io_github_yhzion_velo_RailNative_tapNew(_: Env, _: c.jclass) callconv(.c) c.jlong {
-    const d = gpa.create(tap.Detector) catch return 0;
-    d.* = .{};
-    return @bitCast(@as(u64, @intFromPtr(d)));
-}
-
-/// tapStep(handle: Long, kind: Int, pointer: Long, x: Float, y: Float, tMs: Long, pressed: Int,
-/// consumed: Boolean, doubleTapTimeoutMs: Long, doubleTapMinTimeMs: Long, doubleTapSlopPx: Float,
-/// touchSlopPx: Float, longPressTimeoutMs: Long): Int
-/// Feeds the detector one pointer's change as the platform reported it (tap.Detector.feed) and
-/// gives the result's code. Handle 0 and an unknown kind give 0.
-export fn Java_io_github_yhzion_velo_RailNative_tapStep(
-    _: Env,
-    _: c.jclass,
-    handle: c.jlong,
-    kind: c.jint,
-    pointer: c.jlong,
-    x: c.jfloat,
-    y: c.jfloat,
-    t_ms: c.jlong,
-    pressed: c.jint,
-    consumed: c.jboolean,
-    double_tap_timeout_ms: c.jlong,
-    double_tap_min_time_ms: c.jlong,
-    double_tap_slop_px: c.jfloat,
-    touch_slop_px: c.jfloat,
-    long_press_timeout_ms: c.jlong,
-) callconv(.c) c.jint {
-    const d = tapFrom(handle) orelse return 0;
-    const change = tap.changeFromCode(kind, pointer, x, y, t_ms, pressed, consumed != 0) orelse return 0;
-    return tap.resultCode(d.feed(.{
-        .double_tap_timeout_ms = double_tap_timeout_ms,
-        .double_tap_min_time_ms = double_tap_min_time_ms,
-        .double_tap_slop_px = double_tap_slop_px,
-        .touch_slop_px = touch_slop_px,
-        .long_press_timeout_ms = long_press_timeout_ms,
-    }, change));
-}
-
-/// tapFree(handle: Long)  Frees the detector; handle 0 is nothing to free.
-export fn Java_io_github_yhzion_velo_RailNative_tapFree(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
-    const d = tapFrom(handle) orelse return;
-    gpa.destroy(d);
-}
-
-fn tapFrom(handle: c.jlong) ?*tap.Detector {
-    return @ptrFromInt(@as(usize, @intCast(@as(u64, @bitCast(handle)))));
+comptime {
+    _ = jni_rail;
+    for (.{ .{ jni_rail.jint, c.jint }, .{ jni_rail.jlong, c.jlong }, .{ jni_rail.jboolean, c.jboolean } }) |pair| {
+        const ours = @typeInfo(pair[0]).int;
+        const theirs = @typeInfo(pair[1]).int;
+        if (ours.bits != theirs.bits or ours.signedness != theirs.signedness)
+            @compileError("jni_rail.zig spells " ++ @typeName(pair[1]) ++ " as " ++ @typeName(pair[0]));
+    }
+    if (jni_rail.jfloat != c.jfloat) @compileError("jni_rail.zig spells jfloat as " ++ @typeName(jni_rail.jfloat));
 }
 
 // ---- io.github.yhzion.velo.RailNative: the shake that moves the rail (sys/shake.zig) ----

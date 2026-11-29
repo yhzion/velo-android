@@ -1,4 +1,4 @@
-//! Root of the host unit tests for net/, rex/ and input/ (`zig build test`). It lives in src/
+//! Root of the host unit tests for net/, rex/, input/ and jni_rail.zig (`zig build test`). It lives in src/
 //! so that rex/Core.zig can reach ../net: a module only imports files below the
 //! directory of its root file. term/ has its own root (term/test_pane.zig).
 test {
@@ -19,6 +19,10 @@ test {
     _ = @import("rex/Tunnel.zig");
     _ = @import("input/RailSide.zig");
     _ = @import("input/DoubleTap.zig");
+    // The RailNative functions that take no JNIEnv, called as the VM calls them. They are here,
+    // not in test-jni (sys/test_jni.zig): that root sits in sys/ and cannot reach input/, and they
+    // need no `jni_c`, so they are tested without the NDK too.
+    _ = @import("jni_rail.zig");
     // Pure horizontal shake detection and gravity filtering for the Dynamic rail (#301).
     _ = @import("input/RailShake.zig");
     // Its pure part only: the sensor thread needs the Android library.

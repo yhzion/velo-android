@@ -2,7 +2,7 @@ package io.github.yhzion.velo
 
 /**
  * JNI bridge to the rail side rules of the core (`native/src/input/RailSide.zig`, through
- * libvelocore.so, `native/src/jni.zig`). Pure decisions with no state: the app keeps the settings.
+ * libvelocore.so, `native/src/jni_rail.zig`). Pure decisions with no state: the app keeps the settings.
  * It also holds the strip's double-tap detectors (`native/src/input/DoubleTap.zig`): their state lives in the core,
  * the app keeps only a handle ([tapNew], [tapStep], [tapFree]).
  * It also starts and stops the core's shake sensor (`native/src/sys/shake.zig`), which hears only a whole shake
