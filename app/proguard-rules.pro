@@ -9,3 +9,4 @@
 -keep class * implements io.github.yhzion.velo.ui.RailShakeListener { *; }
 -keep class io.github.yhzion.velo.SidebarNative { *; }
 -keep class io.github.yhzion.velo.RemoteIconNative { *; }
+-keep class io.github.yhzion.velo.ReorderNative { *; }

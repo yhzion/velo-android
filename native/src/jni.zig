@@ -1193,3 +1193,105 @@ export fn Java_io_github_yhzion_velo_RemoteIconNative_parse(env: Env, _: c.jclas
     defer gpa.free(text);
     return remote_icon.parseOr(text, fallback).code();
 }
+
+// ---- io.github.yhzion.velo.ReorderNative: the sidebar's reorder rules (sidebar/Reorder.zig) ----
+//
+// Pure decisions with no state. A row is its index among its siblings. A place crosses as
+// one Int: the index of the row it goes before (0 or more), `place_end` for the end, or
+// `place_none` for no move. An index below 0 is outside the order.
+
+const reorder = @import("sidebar/Reorder.zig");
+
+const place_end: c.jint = -1;
+const place_none: c.jint = -2;
+
+fn placeCode(place: ?reorder.Place) c.jint {
+    const p = place orelse return place_none;
+    return switch (p) {
+        .end => place_end,
+        .before => |b| @intCast(b),
+    };
+}
+
+/// A count or an index from Kotlin; one below 0 is as far outside any order as can be.
+fn indexOf(value: c.jint) usize {
+    return if (value < 0) std.math.maxInt(usize) else @intCast(value);
+}
+
+/// The rows of `tops` and `heights` (px), as many as both hold; null without memory.
+fn readRows(env: Env, tops: c.jfloatArray, heights: c.jfloatArray) ?[]reorder.Row {
+    const n_tops: usize = if (tops == null) 0 else @intCast(env.*.*.GetArrayLength.?(env, tops));
+    const n_heights: usize = if (heights == null) 0 else @intCast(env.*.*.GetArrayLength.?(env, heights));
+    const n = @min(n_tops, n_heights);
+    const rows = gpa.alloc(reorder.Row, n) catch return null;
+    const values = gpa.alloc(f32, n * 2) catch {
+        gpa.free(rows);
+        return null;
+    };
+    defer gpa.free(values);
+    if (n > 0) {
+        env.*.*.GetFloatArrayRegion.?(env, tops, 0, @intCast(n), values[0..n].ptr);
+        env.*.*.GetFloatArrayRegion.?(env, heights, 0, @intCast(n), values[n..].ptr);
+    }
+    for (rows, 0..) |*row, i| row.* = .{ .top = values[i], .height = values[n + i] };
+    return rows;
+}
+
+/// step(count: Int, index: Int, up: Boolean): Int  Move Up or Move Down of the row at index:
+/// the place it goes to, or place_none at the end it faces.
+export fn Java_io_github_yhzion_velo_ReorderNative_step(_: Env, _: c.jclass, count: c.jint, index: c.jint, up: c.jboolean) callconv(.c) c.jint {
+    if (count < 0) return place_none;
+    return placeCode(reorder.step(@intCast(count), indexOf(index), up != 0));
+}
+
+/// before(count: Int, moving: Int, target: Int): Int  The place a drop of the row at moving
+/// on index target sends, or place_none at its own place.
+export fn Java_io_github_yhzion_velo_ReorderNative_before(_: Env, _: c.jclass, count: c.jint, moving: c.jint, target: c.jint) callconv(.c) c.jint {
+    if (count < 0) return place_none;
+    return placeCode(reorder.before(@intCast(count), indexOf(moving), indexOf(target)));
+}
+
+/// moved(count: Int, moving: Int, place: Int): IntArray?  The order after the move, as the
+/// indices of the order it leaves; null without memory. place_none leaves it as it is.
+export fn Java_io_github_yhzion_velo_ReorderNative_moved(env: Env, _: c.jclass, count: c.jint, moving: c.jint, place: c.jint) callconv(.c) c.jintArray {
+    const n: usize = if (count < 0) 0 else @intCast(count);
+    const order = gpa.alloc(usize, n) catch return null;
+    defer gpa.free(order);
+    const p: reorder.Place = if (place == place_end) .end else if (place >= 0) .{ .before = @intCast(place) } else .{ .before = std.math.maxInt(usize) };
+    reorder.moved(order, indexOf(moving), p);
+    const ints = gpa.alloc(c.jint, n) catch return null;
+    defer gpa.free(ints);
+    for (ints, order) |*o, i| o.* = @intCast(i);
+    const out = env.*.*.NewIntArray.?(env, @intCast(n)) orelse return null;
+    if (n > 0) env.*.*.SetIntArrayRegion.?(env, out, 0, @intCast(n), ints.ptr);
+    return out;
+}
+
+/// slot(tops: FloatArray, heights: FloatArray, lifted: Int, current: Int, middle: Float): Int
+/// The index the lifted row lands at with its middle at middle (px), from the slot current.
+export fn Java_io_github_yhzion_velo_ReorderNative_slot(env: Env, _: c.jclass, tops: c.jfloatArray, heights: c.jfloatArray, lifted: c.jint, current: c.jint, middle: c.jfloat) callconv(.c) c.jint {
+    const rows = readRows(env, tops, heights) orelse return @max(current, 0);
+    defer gpa.free(rows);
+    return @intCast(reorder.slot(rows, indexOf(lifted), if (current < 0) 0 else @intCast(current), middle));
+}
+
+/// within(tops: FloatArray, heights: FloatArray, lifted: Int, middle: Float): Float  The
+/// middle kept within the group's places.
+export fn Java_io_github_yhzion_velo_ReorderNative_within(env: Env, _: c.jclass, tops: c.jfloatArray, heights: c.jfloatArray, lifted: c.jint, middle: c.jfloat) callconv(.c) c.jfloat {
+    const rows = readRows(env, tops, heights) orelse return middle;
+    defer gpa.free(rows);
+    return reorder.within(rows, indexOf(lifted), middle);
+}
+
+/// autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float): Float  The px
+/// the list scrolls this frame with the finger at y: below 0 toward its start.
+export fn Java_io_github_yhzion_velo_ReorderNative_autoScroll(_: Env, _: c.jclass, y: c.jfloat, top: c.jfloat, bottom: c.jfloat, edge: c.jfloat, max: c.jfloat) callconv(.c) c.jfloat {
+    return reorder.autoScroll(y, top, bottom, edge, max);
+}
+
+/// liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean
+/// Whether a long press may lift a row of the group.
+export fn Java_io_github_yhzion_velo_ReorderNative_liftable(_: Env, _: c.jclass, activity: c.jboolean, filtering: c.jboolean, keepable: c.jboolean, count: c.jint) callconv(.c) c.jboolean {
+    const n: usize = if (count < 0) 0 else @intCast(count);
+    return if (reorder.liftable(activity != 0, filtering != 0, keepable != 0, n)) c.JNI_TRUE else c.JNI_FALSE;
+}

@@ -1,0 +1,299 @@
+//! The sidebar's reorder rules, shared by a remote's sessions (#316) and the saved remotes
+//! (#317): Move Up and Move Down, the slot a lifted row lands in while it is dragged, the
+//! move a drop makes, and when a row may be lifted at all. Pure, std only: a row is its index
+//! in the order of its siblings (0 is the first), and a move names the row it goes before by
+//! its index in the order it leaves, or the end, as `session.move` names `before_session_id`.
+//! Kotlin reports the gesture and draws the rows; these rules decide.
+
+const std = @import("std");
+
+/// Where a moved row goes: just before the row at `before` of the order it leaves, or after
+/// every row (`end`).
+pub const Place = union(enum) {
+    before: usize,
+    end,
+};
+
+/// Move Up (toward index 0, `up`) or Move Down of the row at `index` among `len` rows: where
+/// it goes. Null at the end it faces, and for an index outside the order.
+pub fn step(len: usize, index: usize, up: bool) ?Place {
+    if (index >= len) return null;
+    if (up) return if (index == 0) null else .{ .before = index - 1 };
+    if (index + 1 >= len) return null;
+    // One place down is before the row after the next one, or the end past it.
+    return if (index + 2 < len) .{ .before = index + 2 } else .end;
+}
+
+/// The move a drop makes: the row at `moving` lands at index `target` of the order after the
+/// move. Null when that is its own place, so that nothing is sent, and for an index outside
+/// the order.
+pub fn before(len: usize, moving: usize, target: usize) ?Place {
+    if (moving >= len or target >= len or target == moving) return null;
+    // Up: it takes the target's place, before the row there. Down: it follows the target's
+    // row, so it goes before the next one, or to the end.
+    if (target < moving) return .{ .before = target };
+    return if (target + 1 < len) .{ .before = target + 1 } else .end;
+}
+
+/// The order after the row at `moving` goes to `place`, as the indices of the order it
+/// leaves, written to `out` (`len` of them; `out.len` must be `len`). The server's rule:
+/// the row leaves its place, then goes before the row `place` names, or last. A `place` that
+/// names the row itself, or no row, leaves the order as it is.
+pub fn moved(out: []usize, moving: usize, place: Place) void {
+    const len = out.len;
+    for (out, 0..) |*o, i| o.* = i;
+    if (moving >= len) return;
+    const at: usize = switch (place) {
+        .end => len,
+        .before => |b| if (b >= len or b == moving) return else b,
+    };
+    var w: usize = 0;
+    for (0..len) |i| {
+        if (i == moving) continue;
+        if (i == at) {
+            out[w] = moving;
+            w += 1;
+        }
+        out[w] = i;
+        w += 1;
+    }
+    if (at == len) out[w] = moving;
+}
+
+/// One row of a group as it lay when a row was lifted, in px along the list.
+pub const Row = struct { top: f32, height: f32 };
+
+/// Where the middle of the lifted row (`rows[lifted]`) is when it lands at index `target`:
+/// above its own place it takes the top of the row there, below it the bottom.
+fn middleAt(rows: []const Row, lifted: usize, target: usize) f32 {
+    const half = rows[lifted].height / 2;
+    const row = rows[target];
+    return if (target <= lifted) row.top + half else row.top + row.height - half;
+}
+
+/// The index the lifted row (`rows[lifted]`) lands at while its middle is at `middle`: the
+/// place whose middle is nearest. `rows` are the group's rows in order as they lay when it
+/// was lifted, the lifted one among them. The slot moves on from `current`, the one shown
+/// now, only once the middle is a quarter of the lifted row's height past the half-way
+/// point to the next place, and back only as far past it the other way, so that a finger
+/// that rests on the boundary does not make it flicker. A jump of several places moves it
+/// as far at once. Empty rows give 0, and a lifted index outside them keeps `current`.
+pub fn slot(rows: []const Row, lifted: usize, current: usize, middle: f32) usize {
+    if (rows.len == 0) return 0;
+    var at = @min(current, rows.len - 1);
+    if (lifted >= rows.len) return at;
+    const margin = rows[lifted].height / 4;
+    while (at + 1 < rows.len and middle > (middleAt(rows, lifted, at) + middleAt(rows, lifted, at + 1)) / 2 + margin) at += 1;
+    while (at > 0 and middle < (middleAt(rows, lifted, at - 1) + middleAt(rows, lifted, at)) / 2 - margin) at -= 1;
+    return at;
+}
+
+/// `middle` kept within the group: the lifted row (`rows[lifted]`) follows the finger from
+/// its first place to its last and no farther. Empty rows, or a lifted index outside them,
+/// give `middle` as it is.
+pub fn within(rows: []const Row, lifted: usize, middle: f32) f32 {
+    if (lifted >= rows.len) return middle;
+    const first = middleAt(rows, lifted, 0);
+    const last = middleAt(rows, lifted, rows.len - 1);
+    return std.math.clamp(middle, @min(first, last), @max(first, last));
+}
+
+/// How far the list scrolls this frame while a lifted row is held with the finger at `y`:
+/// toward its start (negative) within `edge` of the list's `top`, toward its end within
+/// `edge` of its `bottom` (the top of the Filter band), faster the nearer the edge, up to
+/// `max` at or past it; 0 between. A list too short for both bands takes the nearer edge.
+pub fn autoScroll(y: f32, top: f32, bottom: f32, edge: f32, max: f32) f32 {
+    if (!(edge > 0) or !(max > 0) or !(bottom > top)) return 0;
+    const from_top = y - top;
+    const from_bottom = bottom - y;
+    if (from_top < edge and from_top <= from_bottom) return -max * depth(from_top, edge);
+    if (from_bottom < edge) return max * depth(from_bottom, edge);
+    return 0;
+}
+
+/// How deep into a band of width `edge` a point `inside` from its outer edge is: 0 at its
+/// inner edge, 1 at or past its outer edge.
+fn depth(inside: f32, edge: f32) f32 {
+    return std.math.clamp(1 - inside / edge, 0, 1);
+}
+
+/// Whether a long press may lift a row of a group of `count` rows: not while Activity is on
+/// (it lists tabs, not the group), not while the filter has text (it hides rows that are
+/// still places), not while the order cannot be kept (`keepable`: a session needs its
+/// remote's connection, a remote never does), and not with one row, which has nowhere to go.
+/// Move Up and Move Down still work on the whole order while the filter has text.
+pub fn liftable(activity: bool, filtering: bool, keepable: bool, count: usize) bool {
+    return !activity and !filtering and keepable and count > 1;
+}
+
+// --- tests ------------------------------------------------------------------------------
+
+const testing = std.testing;
+
+test "step: one place up or down, nothing past the ends" {
+    // Four rows a b c d.
+    try testing.expectEqual(@as(?Place, null), step(4, 0, true));
+    try testing.expectEqual(@as(?Place, .{ .before = 0 }), step(4, 1, true));
+    try testing.expectEqual(@as(?Place, .{ .before = 2 }), step(4, 3, true));
+    // b down goes before d; c down goes to the end; d has no place down.
+    try testing.expectEqual(@as(?Place, .{ .before = 3 }), step(4, 1, false));
+    try testing.expectEqual(@as(?Place, .end), step(4, 2, false));
+    try testing.expectEqual(@as(?Place, null), step(4, 3, false));
+    try testing.expectEqual(@as(?Place, .{ .before = 2 }), step(4, 0, false));
+}
+
+test "step: one row, no rows and an index outside the order" {
+    try testing.expectEqual(@as(?Place, null), step(1, 0, true));
+    try testing.expectEqual(@as(?Place, null), step(1, 0, false));
+    try testing.expectEqual(@as(?Place, null), step(0, 0, true));
+    try testing.expectEqual(@as(?Place, null), step(0, 0, false));
+    try testing.expectEqual(@as(?Place, null), step(3, 3, true));
+    try testing.expectEqual(@as(?Place, null), step(3, 7, false));
+    // Two rows: each has the one move toward the other.
+    try testing.expectEqual(@as(?Place, .end), step(2, 0, false));
+    try testing.expectEqual(@as(?Place, .{ .before = 0 }), step(2, 1, true));
+}
+
+test "before: the move a drop makes, none at its own place" {
+    // b (1) of a b c d.
+    try testing.expectEqual(@as(?Place, null), before(4, 1, 1));
+    try testing.expectEqual(@as(?Place, .{ .before = 0 }), before(4, 1, 0));
+    try testing.expectEqual(@as(?Place, .{ .before = 3 }), before(4, 1, 2));
+    try testing.expectEqual(@as(?Place, .end), before(4, 1, 3));
+    // The last row up to the first, the first down to the last.
+    try testing.expectEqual(@as(?Place, .{ .before = 0 }), before(4, 3, 0));
+    try testing.expectEqual(@as(?Place, .end), before(4, 0, 3));
+    // Outside the order, and an empty one.
+    try testing.expectEqual(@as(?Place, null), before(4, 4, 0));
+    try testing.expectEqual(@as(?Place, null), before(4, 0, 4));
+    try testing.expectEqual(@as(?Place, null), before(0, 0, 0));
+    try testing.expectEqual(@as(?Place, null), before(1, 0, 0));
+}
+
+test "moved: the order after a move, by the server's rule" {
+    var out: [4]usize = undefined;
+    moved(&out, 1, .{ .before = 3 });
+    try testing.expectEqualSlices(usize, &.{ 0, 2, 1, 3 }, &out);
+    moved(&out, 1, .end);
+    try testing.expectEqualSlices(usize, &.{ 0, 2, 3, 1 }, &out);
+    moved(&out, 3, .{ .before = 0 });
+    try testing.expectEqualSlices(usize, &.{ 3, 0, 1, 2 }, &out);
+    moved(&out, 2, .{ .before = 1 });
+    try testing.expectEqualSlices(usize, &.{ 0, 2, 1, 3 }, &out);
+    // Before itself, or before the row after it: its own place.
+    moved(&out, 2, .{ .before = 2 });
+    try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, &out);
+    moved(&out, 2, .{ .before = 3 });
+    try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, &out);
+    // A row or a place outside the order changes nothing.
+    moved(&out, 4, .end);
+    try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, &out);
+    moved(&out, 0, .{ .before = 9 });
+    try testing.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, &out);
+    var none: [0]usize = .{};
+    moved(&none, 0, .end);
+}
+
+test "moved: each step and drop lands where it says" {
+    // Every move `step` and `before` give lands the row one place over, or at the target.
+    var out: [5]usize = undefined;
+    for (0..5) |i| {
+        if (step(5, i, true)) |p| {
+            moved(&out, i, p);
+            try testing.expectEqual(i, out[i - 1]);
+        }
+        if (step(5, i, false)) |p| {
+            moved(&out, i, p);
+            try testing.expectEqual(i, out[i + 1]);
+        }
+        for (0..5) |t| if (before(5, i, t)) |p| {
+            moved(&out, i, p);
+            try testing.expectEqual(i, out[t]);
+        };
+    }
+}
+
+/// Four session headers of 44 from y 100, as a drag folds them.
+const headers = [_]Row{
+    .{ .top = 100, .height = 44 },
+    .{ .top = 144, .height = 44 },
+    .{ .top = 188, .height = 44 },
+    .{ .top = 232, .height = 44 },
+};
+
+test "slot: the nearest place, a quarter row past the boundary" {
+    // b (1) lifted, its middle at 166 (its own place). The boundary with c's place is at 188.
+    try testing.expectEqual(@as(usize, 1), slot(&headers, 1, 1, 166));
+    try testing.expectEqual(@as(usize, 1), slot(&headers, 1, 1, 188));
+    try testing.expectEqual(@as(usize, 1), slot(&headers, 1, 1, 199));
+    try testing.expectEqual(@as(usize, 2), slot(&headers, 1, 1, 199.5));
+    // Back from c's place: only a quarter row above the boundary.
+    try testing.expectEqual(@as(usize, 2), slot(&headers, 1, 2, 188));
+    try testing.expectEqual(@as(usize, 2), slot(&headers, 1, 2, 177));
+    try testing.expectEqual(@as(usize, 1), slot(&headers, 1, 2, 176.5));
+    // Up to a's place: the boundary at 144.
+    try testing.expectEqual(@as(usize, 1), slot(&headers, 1, 1, 133.5));
+    try testing.expectEqual(@as(usize, 0), slot(&headers, 1, 1, 132.5));
+}
+
+test "slot: a jump of several places, the ends and past them" {
+    try testing.expectEqual(@as(usize, 3), slot(&headers, 0, 0, 254));
+    try testing.expectEqual(@as(usize, 3), slot(&headers, 0, 0, 900));
+    try testing.expectEqual(@as(usize, 0), slot(&headers, 3, 3, 122));
+    try testing.expectEqual(@as(usize, 0), slot(&headers, 3, 3, -900));
+    // A slot shown past the rows starts from the last.
+    try testing.expectEqual(@as(usize, 3), slot(&headers, 3, 9, 254));
+}
+
+test "slot: rows of other heights, as remotes with a note line" {
+    // a 56, b 72 (two lines), c 56; a (56) lifted. Its places' middles: 128, 200 (b's bottom
+    // less 28) and 256, so the boundaries are at 164 and 228, and a quarter row is 14.
+    const rows = [_]Row{ .{ .top = 100, .height = 56 }, .{ .top = 156, .height = 72 }, .{ .top = 228, .height = 56 } };
+    try testing.expectEqual(@as(usize, 0), slot(&rows, 0, 0, 164 + 14));
+    try testing.expectEqual(@as(usize, 1), slot(&rows, 0, 0, 164 + 14.5));
+    try testing.expectEqual(@as(usize, 1), slot(&rows, 0, 1, 228 + 14));
+    try testing.expectEqual(@as(usize, 2), slot(&rows, 0, 1, 228 + 14.5));
+}
+
+test "slot: one row, no rows and a lifted index outside them" {
+    const one = [_]Row{.{ .top = 0, .height = 44 }};
+    try testing.expectEqual(@as(usize, 0), slot(&one, 0, 0, 500));
+    try testing.expectEqual(@as(usize, 0), slot(&.{}, 0, 0, 10));
+    try testing.expectEqual(@as(usize, 2), slot(&headers, 7, 2, 100));
+}
+
+test "within: the lifted row stays among its group" {
+    try testing.expectEqual(@as(f32, 122), within(&headers, 1, 40));
+    try testing.expectEqual(@as(f32, 254), within(&headers, 1, 400));
+    try testing.expectEqual(@as(f32, 190), within(&headers, 1, 190));
+    try testing.expectEqual(@as(f32, 70), within(&.{}, 0, 70));
+    try testing.expectEqual(@as(f32, 70), within(&headers, 4, 70));
+}
+
+test "autoScroll: within 56 of the top or the Filter band, faster at the edge" {
+    // A list from 0 to 600, the Filter band's top at 600.
+    try testing.expectEqual(@as(f32, 0), autoScroll(300, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, 0), autoScroll(56, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, -10), autoScroll(28, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, -20), autoScroll(0, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, -20), autoScroll(-30, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, 10), autoScroll(572, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, 20), autoScroll(640, 0, 600, 56, 20));
+    try testing.expectEqual(@as(f32, 0), autoScroll(544, 0, 600, 56, 20));
+    // Too short for both bands: the nearer edge.
+    try testing.expectEqual(@as(f32, -10), autoScroll(28, 0, 80, 56, 20));
+    try testing.expectEqual(@as(f32, 10), autoScroll(52, 0, 80, 56, 20));
+    // Nothing for a list with no height, no band or no speed.
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 0, 56, 20));
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 0, 20));
+    try testing.expectEqual(@as(f32, 0), autoScroll(0, 0, 600, 56, 0));
+}
+
+test "liftable: not with Activity, a filter, no connection or one row" {
+    try testing.expect(liftable(false, false, true, 2));
+    try testing.expect(!liftable(true, false, true, 4));
+    try testing.expect(!liftable(false, true, true, 4));
+    try testing.expect(!liftable(false, false, false, 4));
+    try testing.expect(!liftable(false, false, true, 1));
+    try testing.expect(!liftable(false, false, true, 0));
+}

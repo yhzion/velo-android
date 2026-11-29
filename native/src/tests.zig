@@ -32,4 +32,5 @@ test {
     // The sidebar's remote row rules (#314, #315).
     _ = @import("sidebar/RemoteTap.zig");
     _ = @import("sidebar/RemoteIcon.zig");
+    _ = @import("sidebar/Reorder.zig");
 }
