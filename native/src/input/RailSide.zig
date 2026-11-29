@@ -125,9 +125,9 @@ pub fn effectiveOnLeft(position: Position, saved_on_left: bool) bool {
 }
 
 /// The settings that put the rail on the other side. In `dynamic` only the side changes,
-/// so the user stays in `dynamic`. A fixed position becomes the other fixed one, and the
-/// side `dynamic` keeps is left alone for the next return to it. The command palette and
-/// the switch actions both move the rail this way.
+/// so the user stays in `dynamic`. A fixed position becomes the other fixed one and does not
+/// erase the saved side; going back to `dynamic` saves the side the rail is on then (`enter`).
+/// The command palette and the switch actions both move the rail this way.
 pub fn flip(position: Position, on_left: bool) Flipped {
     return switch (position) {
         .dynamic => .{ .position = .dynamic, .on_left = !on_left },
@@ -181,8 +181,8 @@ pub fn savesPick(saved: Action, picked: Action, shake_available: bool) bool {
 /// The side to save as the user changes the Rail position from [from] to [to], with
 /// [saved_on_left] the side saved now. Entering `dynamic` from a fixed position saves the side
 /// the rail is on then, so it stays where the user saw it and only a switch action moves it.
-/// Any other change keeps the saved side: leaving `dynamic` for a fixed position keeps it for
-/// the next return, as `flip` does.
+/// Any other change keeps the saved side: a fixed position does not erase it, as `flip` does
+/// not, and going back to `dynamic` replaces it with the side the rail is on then.
 pub fn enter(from: Position, to: Position, saved_on_left: bool) bool {
     if (to == .dynamic and from != .dynamic) return effectiveOnLeft(from, saved_on_left);
     return saved_on_left;
