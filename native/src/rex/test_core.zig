@@ -8714,12 +8714,21 @@ test "Core: balanceSplits sends nothing for a zoomed tab, an unknown tab or a ba
 test "Core: balanceSplits leaves floating panes out" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // Uneven, so a floating pane counted as a third pane would move the border to a third
+    // or two thirds, and a tab skipped for its floating pane would send nothing.
     const tiled =
-        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+        \\{"split":{"direction":"horizontal","ratio":0.7,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
     ;
     const floating = ",{\"kind\":\"floating\",\"layer_id\":\"layer:f\",\"bounds\":[0.1,0.1,0.5,0.5],\"layout\":{\"block_id\":\"block:f\"},\"blocks\":[{\"block_id\":\"block:f\"}]}";
     const core = try withBalanceView(&recorder, tiled, "", floating);
     defer core.destroy();
     core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
-    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    const sent_now = try sentResizes(core, arena.allocator());
+    try testing.expectEqual(@as(usize, 1), sent_now.len);
+    try testing.expectEqualStrings("block:a", sent_now[0].before);
+    try testing.expectEqualStrings("block:b", sent_now[0].after);
+    try testing.expectEqualStrings("horizontal", sent_now[0].direction);
+    try testing.expectApproxEqAbs(@as(f64, 0.5), sent_now[0].ratio, 1e-9);
 }
