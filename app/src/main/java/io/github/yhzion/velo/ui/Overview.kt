@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1952,11 +1953,11 @@ internal fun TabStage(
                             alpha = if (drum == null) drawn else drawn * drumLabelAlpha(drumOffset(slot, anchor, overview.scroll)) *
                                 tabTransform(slot, anchor, 1f, overview.scroll, stage).alpha
                         }.padding(horizontal = 8.dp).clearAndSetSemantics {},
-                        // On the drum the name keeps to its card's side.
+                        // On the drum the name keeps to its card's side, the screen's as the card and its box are.
                         contentAlignment = when {
                             drum == null -> Alignment.Center
-                            drum.railOnLeft -> Alignment.CenterStart
-                            else -> Alignment.CenterEnd
+                            drum.railOnLeft -> AbsoluteAlignment.CenterLeft
+                            else -> AbsoluteAlignment.CenterRight
                         },
                     ) {
                         val bright = if (drum != null) slot == front else w.id == selected.id

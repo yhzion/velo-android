@@ -11,6 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 - The sidebar's top device row now shows the configurable Tailscale node name instead of the MagicDNS address, in every connection state.
 - On Android 12 and later, tapping Install update updates Velo without a second confirmation unless Android requires one.
+- A screen reader reads the workspace a part at a time: the sidebar, the panes, then the rail (the rail first when it is on the left), not rows of each at the same height in turn.
 
 ## 2.16.2 - 2026-11-28
 
