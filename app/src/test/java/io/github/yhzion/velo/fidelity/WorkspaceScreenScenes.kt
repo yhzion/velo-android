@@ -88,6 +88,10 @@ val WorkspaceScreenScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-move-undo" to { ScreenScene(SceneView.Moved) },
     "workspace-zoom-covered" to { ScreenScene(SceneView.Covered) },
     "workspace-pane-picker" to { ScreenScene(SceneView.Picker) },
+    // The rail's window wheel boards (#297, #299): the drum of the Drum board's tabs, with the rail on the right, and
+    // mirrored with the rail on the left, the side the rail rules give ([SceneRail]).
+    "workspace-wheel-right" to { ScreenScene(SceneView.Drum, rail = RightRail, drumTabs = true) },
+    "workspace-wheel-left" to { ScreenScene(SceneView.Drum, rail = LeftRail, drumTabs = true) },
 )
 
 /**
@@ -128,9 +132,10 @@ private enum class SceneView {
  * pane column shows [view], and the rail's strip is the window wheel as the workspace draws it.
  */
 @Composable
-private fun ScreenScene(view: SceneView) = SceneLayer {
+private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: Boolean = false) = SceneLayer {
     VeloTheme(UiSize.Medium) {
-        val basis = rememberSceneBasis(sidebar = null)
+        val basis = rememberSceneBasis(sidebar = null, drumTabs = drumTabs)
+        val onLeft = rail.onLeft
         val shown = basis.shown
         val panes = remember(basis, view) {
             val tabs = withTabs(basis.state, basis.count, basis.now).let {
@@ -167,12 +172,13 @@ private fun ScreenScene(view: SceneView) = SceneLayer {
         val focused = panes.windows.single { it.id == shown }.layout!!.blocks().first()
         // As the workspace hands the rail its state: from the overview, not from the scene's view.
         WorkspaceFrame(basis, sidebar = null, panes, conn, down = false, paneMenu = false, overviewOpen = overview.showing && !overview.wheel,
+            railOnLeft = onLeft,
             // The shown tab's place among the session's, or the drum's front tab's.
             page = railPage(panes.windows.map { it.id }, shown, front = if (overview.wheel) overview.wheelFront else -1),
             paneArea = {
                 when {
                     view.overview -> Box(Modifier.weight(1f).fillMaxWidth()) {
-                        if (conn.connected) SceneStage(conn, overview, basis.state, grid = view == SceneView.Grid)
+                        if (conn.connected) SceneStage(conn, overview, basis.state, grid = view == SceneView.Grid, railOnLeft = onLeft)
                     }
                     view.zoomed -> ZoomedPane(basis.shape)
                     view == SceneView.Moved -> MovedPanes(basis, conn, panes)
@@ -307,13 +313,14 @@ private fun withTabs(state: UiState, count: Int, now: Long): UiState {
  * as a [grid]: its strip has [state]'s sessions and build-server's ([rememberSceneStrip]). A tap or a move sends nothing.
  */
 @Composable
-private fun SceneStage(conn: HostConnection, overview: OverviewState, state: UiState, grid: Boolean) {
+private fun SceneStage(conn: HostConnection, overview: OverviewState, state: UiState, grid: Boolean, railOnLeft: Boolean = false) {
     val live = conn.state
     val selected = live.windows.firstOrNull { it.id == live.window } ?: return
     val context = LocalContext.current
     val input = remember(context) { TerminalInputView(context) }
     TabStage(conn, live, selected, overview, live.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input, controls = true, haptics = false,
-        handles = null, strip = rememberSceneStrip(state), onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> }, grid = grid, fontSize = 13f)
+        handles = null, strip = rememberSceneStrip(state), onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> }, grid = grid, fontSize = 13f,
+        railOnLeft = railOnLeft)
 }
 
 /** The zoomed pane, alone in the pane area: a card with the Pane board's agent text. */

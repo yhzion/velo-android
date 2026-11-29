@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.fidelity
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -54,12 +55,18 @@ import io.github.yhzion.velo.ui.ComposerDraft
 import io.github.yhzion.velo.ui.ComposerTarget
 import io.github.yhzion.velo.ui.DeviceNetwork
 import io.github.yhzion.velo.ui.ErrorNotice
+import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.deviceRow
 import io.github.yhzion.velo.ui.KeyBar
 import io.github.yhzion.velo.ui.PaneCaption
 import io.github.yhzion.velo.ui.PaneMenu
+import io.github.yhzion.velo.ui.PaletteCommand
 import io.github.yhzion.velo.ui.RailColumn
 import io.github.yhzion.velo.ui.RailPage
+import io.github.yhzion.velo.ui.RailPosition
+import io.github.yhzion.velo.ui.RailRules
+import io.github.yhzion.velo.ui.WorkspaceRow
+import io.github.yhzion.velo.ui.moveRailCommand
 import io.github.yhzion.velo.ui.row
 import io.github.yhzion.velo.ui.Sidebar
 import io.github.yhzion.velo.ui.SidebarActions
@@ -77,6 +84,8 @@ import io.github.yhzion.velo.ui.tabOf
 import io.github.yhzion.velo.ui.UploadToast
 import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
+import io.github.yhzion.velo.ui.theme.PaletteRow
+import io.github.yhzion.velo.ui.theme.VeloPalette
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.flow.first
@@ -109,9 +118,28 @@ val WorkspaceScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-pane-menu" to { WorkspaceScene(sidebar = null, paneMenu = !LocalMenusShut.current) },
     "workspace-offline" to { WorkspaceScene(sidebar = null, down = true) },
     "workspace-compose" to { ComposeScene() },
+    // The rail's workspace boards (#297, #299): the rail at the left edge, which side the core's rules say ([RailRules]; a
+    // FakeRailRules answers here), and the palette's Move Rail command. The boards show the Codex tab's two panes on
+    // every device, and their own page counters. The wheel boards are in WorkspaceScreenScenes.kt.
+    "workspace-rail-left" to { WorkspaceScene(sidebar = null, rail = LeftRail, twoPanes = true, page = { if (it == Shape.Closed) RailPage(2, 4) else RailPage(1, 4) }) },
+    "workspace-rail-left-sidebar" to { WorkspaceScene(sidebar = SidebarPlace.Covers, rail = LeftRail, allDevRows = true) },
+    "workspace-rail-left-docked" to { WorkspaceScene(sidebar = SidebarPlace.Beside, rail = LeftRail) },
+    "workspace-palette-rail" to { WorkspaceScene(sidebar = null, rail = RightRail, palette = "rail") },
     "compose-attachment" to { AttachmentScene() },
     *WorkspaceScreenScenes.toList().toTypedArray(),
 )
+
+/**
+ * A scene's rail at a fixed [position]: its side is what the rail rules answer for it, as the workspace asks them
+ * ([RailRules.effectiveOnLeft]). A JVM test cannot load the core, so a [FakeRailRules] gives the side the core gives.
+ */
+internal class SceneRail(val position: RailPosition) {
+    val rules: RailRules = FakeRailRules(onLeft = position == RailPosition.Left)
+    val onLeft: Boolean get() = rules.effectiveOnLeft(position, savedOnLeft = false)
+}
+
+internal val LeftRail = SceneRail(RailPosition.Left)
+internal val RightRail = SceneRail(RailPosition.Right)
 
 /** The device shape a capture is drawn for, told by its width (393, 475, 821 dp). */
 internal enum class Shape { Bar, Closed, Open }
@@ -152,14 +180,32 @@ private fun sampleState(shown: String, devRows: Int, now: Long): UiState {
 }
 
 /**
+ * The Drum board's tabs (#297's window wheel boards), one session of them: the Claude tab, the Codex tab shown, nvim and
+ * zsh, with the panes the board's tiles have. None reports an activity: the board's names carry no marks.
+ */
+private fun drumState(now: Long): UiState {
+    fun tab(id: String, label: String, program: String, panes: Int, cwd: String) =
+        TabInfo(id, label = label, panes = panes, program = program, cwd = cwd, activity = "idle", since = now, block = "block:$id",
+            active = id == "port-parser-tests")
+    val tabs = listOf(
+        tab("refactor-sync-queue", "Refactor the sync queue", "claude", 1, "~/src/api"),
+        tab("port-parser-tests", "Port the parser tests", "codex", 2, "~/src/cli"),
+        tab("nvim", "nvim", "nvim", 2, "~/src/api"),
+        tab("zsh", "zsh", "zsh", 4, "~/src/web"),
+    )
+    return UiState(status = "connected", server = Host, sessions = listOf(SessionInfo(Agents, "agents", tabs)), session = Agents,
+        window = "port-parser-tests")
+}
+
+/**
  * What every workspace scene starts from at the current [shape]: the tab it shows, the sidebar's sessions ([sampleState])
  * and their read receipts. [threePanes]: the shown tab is the Claude tab with three panes; the bar phone's and the docked
  * boards show the Codex tab with two.
  */
-internal class SceneBasis(val shape: Shape, val threePanes: Boolean, val now: Long) {
+internal class SceneBasis(val shape: Shape, val threePanes: Boolean, val now: Long, val drumTabs: Boolean = false, val allDevRows: Boolean = false) {
     val shown = if (threePanes) "review-release-notes" else "port-parser-tests"
     val count = if (threePanes) 3 else 2
-    val state = sampleState(shown, devRows = if (shape == Shape.Bar) 2 else 4, now)
+    val state = if (drumTabs) drumState(now) else sampleState(shown, devRows = if (shape == Shape.Bar && !allDevRows) 2 else 4, now)
     val readState = ActivityReadState().apply {
         // The waiting tab's report has been seen: its row says it waits, its tile has no dot (Sidebar board).
         show(Any(), mapOf(PaneAddress(Agents, "review-release-notes", "block:review-release-notes") to
@@ -168,11 +214,12 @@ internal class SceneBasis(val shape: Shape, val threePanes: Boolean, val now: Lo
 }
 
 @Composable
-internal fun rememberSceneBasis(sidebar: SidebarPlace?): SceneBasis {
+internal fun rememberSceneBasis(sidebar: SidebarPlace?, twoPanes: Boolean = false, drumTabs: Boolean = false, allDevRows: Boolean = false): SceneBasis {
     val shape = shape()
     val now = remember { System.currentTimeMillis() }
-    val threePanes = shape != Shape.Bar && sidebar == null
-    return remember(shape, threePanes) { SceneBasis(shape, threePanes, now) }
+    // [twoPanes]: the board shows the Codex tab's two panes on every device (the rail's boards, #297).
+    val threePanes = !twoPanes && shape != Shape.Bar && sidebar == null
+    return remember(shape, threePanes, drumTabs, allDevRows) { SceneBasis(shape, threePanes && !drumTabs, now, drumTabs, allDevRows) }
 }
 
 /** A scene over a layer of its own, as the settings scenes have: a menu or dialog opens in this window, where the scans read it. */
@@ -188,9 +235,21 @@ internal fun SceneLayer(content: @Composable () -> Unit) {
  * Copy command. These scenes are compared with the boards, so their captures change only with the boards.
  */
 @Composable
-private fun WorkspaceScene(sidebar: SidebarPlace?, paneMenu: Boolean = false, down: Boolean = false, notices: Boolean = false) = SceneLayer {
+private fun WorkspaceScene(
+    sidebar: SidebarPlace?, paneMenu: Boolean = false, down: Boolean = false, notices: Boolean = false,
+    /** The rail's position, and the side the rail rules give it. */
+    rail: SceneRail = RightRail,
+    twoPanes: Boolean = false,
+    /** The sidebar lists all four of the dev session's tabs on the bar phone too (WsBarRailLeftSidebar; WsBarSidebar shows two). */
+    allDevRows: Boolean = false,
+    /** The rail's page counter at a device shape; by default the shown tab's place the boards of page 3 give. */
+    page: ((Shape) -> RailPage)? = null,
+    /** The command palette open with this query typed, over the workspace ([CommandPalette]'s matches of the app's commands). */
+    palette: String? = null,
+) = SceneLayer {
     VeloTheme(UiSize.Medium) {
-        val basis = rememberSceneBasis(sidebar)
+        val basis = rememberSceneBasis(sidebar, twoPanes, allDevRows = allDevRows)
+        val onLeft = rail.onLeft
         // The core's state of the same sessions, with the shown tab alone and its panes as the scene splits them.
         val panes = remember(basis) { withPanes(basis.state, basis.count) }
         val conn = rememberFakeConnection(if (down) panes.copy(status = "error") else panes)
@@ -201,12 +260,27 @@ private fun WorkspaceScene(sidebar: SidebarPlace?, paneMenu: Boolean = false, do
             conn.uploading = SidebarUpload
         }
         WorkspaceFrame(basis, sidebar, panes, conn, down = down, paneMenu = paneMenu, overviewOpen = false, notices = notices,
-            page = RailPage(if (basis.threePanes) 2 else 1, 4),
+            page = page?.invoke(basis.shape) ?: RailPage(if (basis.threePanes) 2 else 1, 4), railOnLeft = onLeft,
             paneArea = { ScenePanes(basis.shape, basis.threePanes, sidebar == SidebarPlace.Beside) },
             caption = { modifier ->
                 PaneCaption(tabOf(basis.state, Agents, basis.shown), connected = !down, basis.readState, host = Host, modifier = modifier)
             },
             strip = { Spacer(Modifier.weight(1f)) })
+        // Shut while MenuSpeechTest scans: the palette holds the window, and the scan opens the rail's buttons under it.
+        if (palette != null && !LocalMenusShut.current) ScenePalette(palette, onLeft)
+    }
+}
+
+/**
+ * The command palette as the workspace opens it ([CommandPalette]), with [query] typed: its rows are the matches among
+ * the commands that name the rail, of which the workspace lists only the move to the other side ([moveRailCommand]).
+ */
+@Composable
+private fun ScenePalette(query: String, railOnLeft: Boolean) {
+    val commands = listOf(PaletteCommand(moveRailCommand(railOnLeft)) {})
+    val matches = commands.filter { it.title.contains(query.trim(), true) }
+    VeloPalette(query, {}, onGo = {}, onDismissRequest = {}) {
+        items(matches) { c -> PaletteRow(c.title, onClick = {}) }
     }
 }
 
@@ -219,6 +293,8 @@ private fun WorkspaceScene(sidebar: SidebarPlace?, paneMenu: Boolean = false, do
 internal fun WorkspaceFrame(
     basis: SceneBasis, sidebar: SidebarPlace?, panes: UiState, conn: HostConnection, down: Boolean, paneMenu: Boolean,
     overviewOpen: Boolean, page: RailPage?,
+    /** The rail is at the left edge: the workspace's row ([WorkspaceRow]) places it there, the sidebar and panes after it. */
+    railOnLeft: Boolean = false,
     /** The sidebar holds [conn]'s notices, as the workspace's does while it covers the panes. */
     notices: Boolean = false,
     paneArea: @Composable ColumnScope.() -> Unit,
@@ -231,7 +307,7 @@ internal fun WorkspaceFrame(
     var composer by remember { mutableStateOf<ComposerTarget?>(null) }
     val shape = basis.shape
     val gap = VeloTheme.sizes.gap
-    Row(Modifier.testTag("screen-workspace").fillMaxSize().background(VeloTheme.colors.backdrop.surface).padding(gap)) {
+    WorkspaceRow(railOnLeft, gap, Modifier.testTag("screen-workspace").fillMaxSize().background(VeloTheme.colors.backdrop.surface).padding(gap), content = {
         if (sidebar != null) {
             val host = SidebarHost(Remote("remote:studio", Host, "https://studio-mac.example.ts.net"), basis.state, basis.readState, active = true, removed = false)
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
@@ -246,7 +322,7 @@ internal fun WorkspaceFrame(
             caption(captionSlot(gap))
             KeyBar(Settings.DEFAULT_KEY_BAR.split(','), emptySet(), keyBarSlot(gap)) { _, _ -> }
         }
-        Spacer(Modifier.width(gap))
+    }) {
         val window = panes.windows.single { it.id == basis.shown }
         val focused = window.layout!!.blocks().first()
         RailColumn("9:41", BatteryState(80, charging = true, powerSave = false), DeviceNetwork.Wifi,
@@ -262,7 +338,7 @@ internal fun WorkspaceFrame(
                     onClose = {}, onCompose = { session, block -> composer = ComposerTarget(conn, session, block, 1L, composerTargetLabel(Host, panes)) },
                     showing = { it }, expanded = menuOpen, onMoveToTab = {}, onMoveToNewTab = {})
             },
-            page = page, strip = strip)
+            page = page, railOnLeft = railOnLeft, strip = strip)
     }
     composer?.let { target -> ComposerDialog(target, notificationPending = false, isCurrent = { true }, onClose = { composer = null }) }
 }
@@ -343,9 +419,14 @@ internal fun ColumnScope.ScenePanes(shape: Shape, threePanes: Boolean, docked: B
         }
     }
     if (!threePanes) {
-        // WsBarTerminal 460 over 298, WsOpenDocked 560 over 392.
-        val (top, bottom) = if (docked) 560f to 392f else 460f to 298f
-        val fs = if (docked) 12.5f else 12f
+        // WsBarTerminal 460 over 298, WsOpenDocked 560 over 392; the rail's boards (#297) WsClosedRailLeft 380 over 235
+        // and WsOpenRailLeft 560 over 392.
+        val (top, bottom) = when {
+            docked || shape == Shape.Open -> 560f to 392f
+            shape == Shape.Closed -> 380f to 235f
+            else -> 460f to 298f
+        }
+        val fs = if (docked || shape == Shape.Open) 12.5f else 12f
         Column(Modifier.weight(1f).fillMaxWidth()) {
             Pane(1, AgentLines, true, fs, Modifier.weight(top).fillMaxWidth())
             Spacer(Modifier.height(gap))
