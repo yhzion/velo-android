@@ -178,6 +178,16 @@ pub fn savesPick(saved: Action, picked: Action, shake_available: bool) bool {
     return selectable(picked, shake_available) and picked != shownAction(saved, shake_available);
 }
 
+/// The side to save as the user changes the Rail position from [from] to [to], with
+/// [saved_on_left] the side saved now. Entering `dynamic` from a fixed position saves the side
+/// the rail is on then, so it stays where the user saw it and only a switch action moves it.
+/// Any other change keeps the saved side: leaving `dynamic` for a fixed position keeps it for
+/// the next return, as `flip` does.
+pub fn enter(from: Position, to: Position, saved_on_left: bool) bool {
+    if (to == .dynamic and from != .dynamic) return effectiveOnLeft(from, saved_on_left);
+    return saved_on_left;
+}
+
 const testing = @import("std").testing;
 
 const all_positions = [_]Position{ .left, .right, .dynamic };
@@ -371,4 +381,45 @@ test "RailSide: a pick is saved exactly when it can be picked and the button sho
             }
         }
     }
+}
+
+test "RailSide: entering dynamic from a fixed position saves the side the rail is on" {
+    for ([_]bool{ false, true }) |saved| {
+        try testing.expect(enter(.left, .dynamic, saved));
+        try testing.expect(!enter(.right, .dynamic, saved));
+    }
+}
+
+test "RailSide: leaving dynamic, or any other change, keeps the saved side" {
+    for ([_]bool{ false, true }) |saved| {
+        try testing.expectEqual(saved, enter(.dynamic, .left, saved));
+        try testing.expectEqual(saved, enter(.dynamic, .right, saved));
+        try testing.expectEqual(saved, enter(.dynamic, .dynamic, saved));
+        try testing.expectEqual(saved, enter(.left, .right, saved));
+        try testing.expectEqual(saved, enter(.right, .left, saved));
+        try testing.expectEqual(saved, enter(.left, .left, saved));
+        try testing.expectEqual(saved, enter(.right, .right, saved));
+    }
+}
+
+test "RailSide: after entering dynamic the rail is on the side it was on" {
+    for (all_positions) |from| {
+        for ([_]bool{ false, true }) |saved| {
+            const on_left = enter(from, .dynamic, saved);
+            try testing.expectEqual(effectiveOnLeft(from, saved), effectiveOnLeft(.dynamic, on_left));
+        }
+    }
+}
+
+test "RailSide: Left, then Dynamic, then Right and back to Dynamic keeps the rail where it was seen" {
+    var position: Position = .left;
+    var on_left = false;
+    for ([_]Position{ .dynamic, .right, .dynamic, .left, .dynamic }) |to| {
+        const before = effectiveOnLeft(position, on_left);
+        on_left = enter(position, to, on_left);
+        if (to == .dynamic) try testing.expectEqual(before, effectiveOnLeft(to, on_left));
+        position = to;
+    }
+    // Last seen on the left (Left), so Dynamic keeps it there.
+    try testing.expect(effectiveOnLeft(position, on_left));
 }

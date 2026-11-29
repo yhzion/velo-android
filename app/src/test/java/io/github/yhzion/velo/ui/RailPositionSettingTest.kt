@@ -223,4 +223,26 @@ class RailPositionSettingTest {
         pickAction(RailSwitchAction.Shake)
         assertEquals(RailSwitchAction.Shake, settings.railSwitchAction)
     }
+
+    @Test fun changingThePositionSavesTheSideTheRulesGive() {
+        val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("rail-enter", Context.MODE_PRIVATE)).apply {
+            saveRailPosition(RailPosition.Left)
+            saveRailOnLeft(false)
+        }
+        val rules = FakeRailRules(entered = true)
+        showRow(settings, rules, shakeSensor = 1)
+        // The row alone has nothing to scroll.
+        option(RailPosition.Dynamic).performClick()
+        compose.waitForIdle()
+        assertEquals(RailPosition.Dynamic, settings.railPosition)
+        assertTrue("the side the core gave is saved", settings.railOnLeft)
+        assertEquals(listOf(Triple(RailPosition.Left, RailPosition.Dynamic, false)), rules.entersAsked)
+        // Leaving Dynamic asks again, with the side saved now.
+        rules.entered = null
+        option(RailPosition.Right).performClick()
+        compose.waitForIdle()
+        assertEquals(RailPosition.Right, settings.railPosition)
+        assertTrue(settings.railOnLeft)
+        assertEquals(Triple(RailPosition.Dynamic, RailPosition.Right, true), rules.entersAsked.last())
+    }
 }

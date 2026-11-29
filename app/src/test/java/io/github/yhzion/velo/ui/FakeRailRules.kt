@@ -17,11 +17,15 @@ class FakeRailRules(
     var unselectable: Map<RailSwitchAction, RailUnselectable> = emptyMap(),
     /** The picks [savesPick] says are not saved, as (saved, picked); every other pick is saved. */
     var unsavedPicks: Set<Pair<RailSwitchAction, RailSwitchAction>> = emptySet(),
+    /** What [enter] gives; null gives back the saved side. */
+    var entered: Boolean? = null,
 ) : RailRules {
     /** The `shakeSensor` of each [shownAction], [activeAction], [unselectable] and [savesPick] question, in order. */
     val askedWithSensor = mutableListOf<Int>()
     /** The settings each [flip] was asked for, in order. */
     val flipsAsked = mutableListOf<RailFlip>()
+    /** The (from, to, saved side) of each [enter] question, in order. */
+    val entersAsked = mutableListOf<Triple<RailPosition, RailPosition, Boolean>>()
 
     override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = sides[RailFlip(position, savedOnLeft)] ?: onLeft
     override fun flip(position: RailPosition, onLeft: Boolean): RailFlip {
@@ -43,5 +47,9 @@ class FakeRailRules(
     override fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int): Boolean {
         askedWithSensor += shakeSensor
         return (saved to picked) !in unsavedPicks
+    }
+    override fun enter(from: RailPosition, to: RailPosition, savedOnLeft: Boolean): Boolean {
+        entersAsked += Triple(from, to, savedOnLeft)
+        return entered ?: savedOnLeft
     }
 }

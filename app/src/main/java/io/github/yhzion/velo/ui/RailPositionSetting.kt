@@ -102,6 +102,8 @@ interface RailRules {
     fun unselectable(action: RailSwitchAction, shakeSensor: Int): RailUnselectable
     /** Whether picking [picked] in the Switch action menu saves it over the [saved] action. */
     fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int): Boolean
+    /** The side to save, true for the left, as the user changes the Rail position [from] one [to] another. */
+    fun enter(from: RailPosition, to: RailPosition, savedOnLeft: Boolean): Boolean
 }
 
 /**
@@ -126,6 +128,7 @@ object NativeRailRules : RailRules {
         RailUnselectable.ofCode(RailNative.unselectable(action.code, shakeSensor))
     override fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int) =
         RailNative.savesPick(saved.code, picked.code, shakeSensor)
+    override fun enter(from: RailPosition, to: RailPosition, savedOnLeft: Boolean) = RailNative.enter(from.code, to.code, savedOnLeft)
 }
 
 /** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */
@@ -135,13 +138,17 @@ const val NoMotionSensorNote = "No motion sensor on this device"
  * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
  * The [rules] say which action the button shows and which choices can be picked on this device ([shakeSensor]); one
  * that cannot is listed but cannot be picked, with the reason's note under it ([RailUnselectable.note]). They also say
- * whether a picked action is saved ([RailRules.savesPick]). The choices are kept on this phone only.
+ * what a choice saves: the side to keep as the position changes ([RailRules.enter]: entering Dynamic keeps the rail
+ * where it is), and whether a picked action is saved ([RailRules.savesPick]). The choices are kept on this phone only.
  */
 @Composable
 internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeSensor: Int) {
     SettingRow("Rail position", tag = "appearance-rail-position") {
         VeloSegmented(RailPosition.entries, s.railPosition, { it.label }, Modifier.testTag("appearance-rail-position-options"),
-            optionTag = { "appearance-rail-position-${it.saved}-option" }, onPick = s::saveRailPosition)
+            optionTag = { "appearance-rail-position-${it.saved}-option" }, onPick = { to ->
+                s.saveRailOnLeft(rules.enter(s.railPosition, to, s.railOnLeft))
+                s.saveRailPosition(to)
+            })
     }
     if (s.railPosition == RailPosition.Dynamic) {
         GroupDivider()

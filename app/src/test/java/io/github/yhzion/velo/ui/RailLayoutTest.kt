@@ -23,9 +23,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -47,6 +50,7 @@ import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
+import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
@@ -260,6 +264,43 @@ class RailLayoutTest {
         compose.waitForIdle()
         assertEquals("the rail made once and kept", 1 to 0, railMade to railGone)
         assertEquals("the panes made once and kept", 1 to 0, contentMade to contentGone)
+    }
+
+    /**
+     * Left, then Dynamic picked in the settings: the rail stays on the left, where the user saw it (#297). The setting
+     * saves the side the core's `enter` gives (here the left, as the core gives it), and the workspace reads it back.
+     */
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun enteringDynamicFromTheLeftLeavesTheRailOnTheLeft() {
+        val rules = FakeRailRules(sides = mapOf(RailFlip(RailPosition.Left, false) to true, RailFlip(RailPosition.Dynamic, true) to true),
+            entered = true)
+        val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
+        app.settings.saveRailPosition(RailPosition.Left)
+        var settingsShown by mutableStateOf(false)
+        compose.setContent {
+            view = LocalView.current
+            VeloTheme(UiSize.Medium) {
+                Box(Modifier.semantics { testTagsAsResourceId = true }) {
+                    if (settingsShown) GroupCard { RailPositionSetting(app.settings, app.railRules, app.shakeSensor) }
+                    else Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                        settingsOpen = false, onSettings = {}, onTailscale = {})
+                }
+            }
+        }
+        settle()
+        assertPlace("rail", 8f, 60f)
+        settingsShown = true
+        settle()
+        compose.onNode(isSelectable() and hasAnyDescendant(hasTestTag("appearance-rail-position-dynamic-option")), useUnmergedTree = true)
+            .performClick()
+        settle()
+        settingsShown = false
+        settle()
+        assertEquals(listOf(Triple(RailPosition.Left, RailPosition.Dynamic, false)), rules.entersAsked)
+        assertEquals(RailPosition.Dynamic, app.settings.railPosition)
+        assertTrue(app.settings.railOnLeft)
+        assertPlace("rail", 8f, 60f)
     }
 
     /** Whether the rail shows its strip: while a finger holds the wheel, the wheel is up in its place. */

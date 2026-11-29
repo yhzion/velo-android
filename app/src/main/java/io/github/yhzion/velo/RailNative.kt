@@ -36,6 +36,8 @@ object RailNative {
     @JvmStatic external fun unselectable(action: Int, shakeSensor: Int): Int
     /** Whether picking [picked] in the Switch action menu saves it over the [saved] action: not when the button shows it already. */
     @JvmStatic external fun savesPick(saved: Int, picked: Int, shakeSensor: Int): Boolean
+    /** The side to save, true for the left, as the user changes the Rail position from [from] to [to]: entering Dynamic keeps the rail where it is. */
+    @JvmStatic external fun enter(from: Int, to: Int, savedOnLeft: Boolean): Boolean
 
     /** The bits of a packed [flip] that hold the position's code (`Flipped.position_mask` in RailSide.zig). */
     const val FLIP_POSITION_MASK = 0xFF

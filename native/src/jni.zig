@@ -1126,6 +1126,12 @@ export fn Java_io_github_yhzion_velo_RailNative_savesPick(_: Env, _: c.jclass, s
     return if (rail.savesPick(rail.Action.fromCode(saved), rail.Action.fromCode(picked), feels(sensor))) c.JNI_TRUE else c.JNI_FALSE;
 }
 
+/// enter(from: Int, to: Int, savedOnLeft: Boolean): Boolean  The side to save as the user changes
+/// the Rail position from `from` to `to` (rail.enter): true for the left.
+export fn Java_io_github_yhzion_velo_RailNative_enter(_: Env, _: c.jclass, from: c.jint, to: c.jint, saved_on_left: c.jboolean) callconv(.c) c.jboolean {
+    return if (rail.enter(rail.Position.fromCode(from), rail.Position.fromCode(to), saved_on_left != 0)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
 // ---- io.github.yhzion.velo.RailNative: the double tap on the rail's free strip (input/DoubleTap.zig) ----
 //
 // The detector's state lives here; Kotlin holds only its handle. Kind codes are tap.ChangeKind's
