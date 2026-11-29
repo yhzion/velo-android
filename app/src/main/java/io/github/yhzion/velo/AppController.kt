@@ -196,7 +196,11 @@ class Settings(
  * [HostConnection] per remote saved on the phone. One remote is active and drawn by the
  * workspace. Main thread only.
  */
-class AppController(context: Context) {
+class AppController(
+    context: Context,
+    /** The rail side rules: the core's (`native/src/input/RailSide.zig`); a JVM test, which cannot load the core, passes its own. */
+    val railRules: RailRules = NativeRailRules,
+) {
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
     // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it runs on
@@ -215,8 +219,6 @@ class AppController(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val fonts = TerminalFonts(context.applicationContext)
     val settings = Settings(prefs, fonts::restore)
-    /** The rail side rules: the core's (`native/src/input/RailSide.zig`). */
-    val railRules: RailRules = NativeRailRules
     /** Whether this device can feel a shake ([hasMotionSensor]): asked here once, for the setting and the rail. */
     val shakeAvailable: Boolean = hasMotionSensor(context)
     val store = HostStore(prefs).also { it.migrate() }
