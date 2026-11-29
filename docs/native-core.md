@@ -1,14 +1,15 @@
 # libvelocore: core modules contract
 
-`native/src/` minus `term/` (see `native-internal.md` for `term/Pane.zig`). Four owners,
+`native/src/` minus `term/` (see `native-internal.md` for `term/Pane.zig`). Five owners,
 file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig` | `rex/Core.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig` | `rex/Core.zig`, `input/RailSide.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`) | std only |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
 `pane` (root `src/term/Pane.zig`, import `c`), `jni_c` (host translate-c of NDK `jni.h`).
@@ -739,6 +740,31 @@ feeds it and sends what it returns through the request queue, the take before th
   when the session is attached again.
 - While another client owns a shown block the pane draws the server's grid as before.
 
+## `input/RailSide.zig` (Input)
+
+The rail side rules (#297): where the workspace rail is and what moves it. Pure decisions,
+no I/O and no state; the app keeps the settings (`railPosition`, `railSwitchAction`,
+`railOnLeft`) and asks what they mean. Its tests are in the file (`zig build test
+-Dtest-filter=RailSide`).
+
+- `Position` (`left` 0, `right` 1, `dynamic` 2) and `Action` (`double_tap_rail` 0,
+  `long_press_sidebar` 1, `shake` 2); the codes cross JNI, and `fromCode` reads an unknown
+  one as the default (`right`, `double_tap_rail`).
+- `effectiveOnLeft(position, saved_on_left)`: left is the left, right the right, dynamic
+  the side saved last.
+- `flip(position, on_left)`: dynamic changes only the side; left and right become the
+  other fixed position and keep the side dynamic saved. The command palette and the
+  switch actions both use it.
+- `activeAction(position, action, shake_available)`: null unless dynamic; a shake without
+  a motion sensor is `double_tap_rail`. `shownAction(action, shake_available)`: what the
+  Switch action button shows, the same substitution; the saved value is not changed.
+
+JNI (`RailNative`, `io.github.yhzion.velo`): `effectiveOnLeft(position: Int, savedOnLeft:
+Boolean): Boolean`, `flip(position: Int, onLeft: Boolean): Int` (the position's code in bits
+0-7, bit 8 set for the left), `activeAction(position: Int, action: Int, shakeAvailable:
+Boolean): Int` (-1 for none), `shownAction(action: Int, shakeAvailable: Boolean): Int`. The app
+reaches them through `ui.RailRules` (`ui.NativeRailRules`); a JVM test passes its own.
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -773,7 +799,9 @@ and `__android_log_write` are declared `extern`.
 
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
-(`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`). The build's version
+(`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`), and
+`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction}`
+(`input/RailSide.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
 script exports these prefixes and `JNI_OnLoad` only.
 
 ## `sys/ssh.zig` (the app's SSH pool)

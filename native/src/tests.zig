@@ -1,4 +1,4 @@
-//! Root of the host unit tests for net/ and rex/ (`zig build test`). It lives in src/
+//! Root of the host unit tests for net/, rex/ and input/ (`zig build test`). It lives in src/
 //! so that rex/Core.zig can reach ../net: a module only imports files below the
 //! directory of its root file. term/ has its own root (term/test_pane.zig).
 test {
@@ -17,4 +17,5 @@ test {
     // Its pure part only: the node needs the Android library.
     _ = @import("sys/tailnet.zig");
     _ = @import("rex/Tunnel.zig");
+    _ = @import("input/RailSide.zig");
 }

@@ -1,0 +1,166 @@
+//! The rail side rules: which side of the screen the workspace rail is on, what moving it
+//! to the other side does, and which action moves it. See docs/native-core.md, "Input".
+//! Pure decisions, no I/O and no state: the app keeps the settings (Appearance →
+//! Interface → Rail position) and asks what they mean here.
+//!
+//! The user picks a position. Left and Right fix the rail on that side. Dynamic keeps the
+//! side it was last moved to (`on_left`, saved by the app across restarts), and a switch
+//! action moves it: a double tap on the rail, a long press on the sidebar button, or a
+//! shake. A shake needs a motion sensor; on a device without one it is never the action,
+//! and the action the user saved stays saved for a device that has one.
+//!
+//! The values cross JNI as the integer codes of these enums (`Position`, `Action`); an
+//! unknown code is the default (`fromCode`), as an unknown saved string is in the app.
+
+/// Where the user put the rail. Its code is what crosses JNI.
+pub const Position = enum(u8) {
+    left = 0,
+    right = 1,
+    dynamic = 2,
+
+    /// The position a code stands for; an unknown one is `right`, the default.
+    pub fn fromCode(code: i32) Position {
+        return switch (code) {
+            0 => .left,
+            2 => .dynamic,
+            else => .right,
+        };
+    }
+};
+
+/// What moves the rail to the other side in `dynamic`. Its code is what crosses JNI.
+pub const Action = enum(u8) {
+    double_tap_rail = 0,
+    long_press_sidebar = 1,
+    shake = 2,
+
+    /// The action a code stands for; an unknown one is `double_tap_rail`, the default.
+    pub fn fromCode(code: i32) Action {
+        return switch (code) {
+            1 => .long_press_sidebar,
+            2 => .shake,
+            else => .double_tap_rail,
+        };
+    }
+};
+
+/// The settings after the rail moved to the other side (`flip`).
+pub const Flipped = struct {
+    position: Position,
+    on_left: bool,
+};
+
+/// Whether the rail is on the left: `left` and `right` say so, `dynamic` keeps the side
+/// it was last moved to.
+pub fn effectiveOnLeft(position: Position, saved_on_left: bool) bool {
+    return switch (position) {
+        .left => true,
+        .right => false,
+        .dynamic => saved_on_left,
+    };
+}
+
+/// The settings that put the rail on the other side. In `dynamic` only the side changes,
+/// so the user stays in `dynamic`. A fixed position becomes the other fixed one, and the
+/// side `dynamic` keeps is left alone for the next return to it. The command palette and
+/// the switch actions both move the rail this way.
+pub fn flip(position: Position, on_left: bool) Flipped {
+    return switch (position) {
+        .dynamic => .{ .position = .dynamic, .on_left = !on_left },
+        .left => .{ .position = .right, .on_left = on_left },
+        .right => .{ .position = .left, .on_left = on_left },
+    };
+}
+
+/// The action that moves the rail now: none unless the position is `dynamic`; the saved
+/// one otherwise, but `double_tap_rail` for a shake without a motion sensor.
+pub fn activeAction(position: Position, action: Action, shake_available: bool) ?Action {
+    if (position != .dynamic) return null;
+    return shownAction(action, shake_available);
+}
+
+/// The action the setting's menu button shows for the saved one: a shake without a
+/// motion sensor shows as `double_tap_rail`, the default. The saved value is not changed.
+pub fn shownAction(action: Action, shake_available: bool) Action {
+    if (action == .shake and !shake_available) return .double_tap_rail;
+    return action;
+}
+
+const testing = @import("std").testing;
+
+const all_positions = [_]Position{ .left, .right, .dynamic };
+const all_actions = [_]Action{ .double_tap_rail, .long_press_sidebar, .shake };
+
+test "RailSide: the codes are the ones the app saves and sends" {
+    try testing.expectEqual(@as(u8, 0), @backingInt(Position.left));
+    try testing.expectEqual(@as(u8, 1), @backingInt(Position.right));
+    try testing.expectEqual(@as(u8, 2), @backingInt(Position.dynamic));
+    try testing.expectEqual(@as(u8, 0), @backingInt(Action.double_tap_rail));
+    try testing.expectEqual(@as(u8, 1), @backingInt(Action.long_press_sidebar));
+    try testing.expectEqual(@as(u8, 2), @backingInt(Action.shake));
+}
+
+test "RailSide: a code reads back, and an unknown one is the default" {
+    for (all_positions) |position| try testing.expectEqual(position, Position.fromCode(@backingInt(position)));
+    for (all_actions) |action| try testing.expectEqual(action, Action.fromCode(@backingInt(action)));
+    for ([_]i32{ -1, 3, 255, 1 << 20 }) |code| {
+        try testing.expectEqual(Position.right, Position.fromCode(code));
+        try testing.expectEqual(Action.double_tap_rail, Action.fromCode(code));
+    }
+}
+
+test "RailSide: a fixed position says the side, and dynamic keeps the saved one" {
+    for ([_]bool{ false, true }) |saved| {
+        try testing.expect(effectiveOnLeft(.left, saved));
+        try testing.expect(!effectiveOnLeft(.right, saved));
+        try testing.expectEqual(saved, effectiveOnLeft(.dynamic, saved));
+    }
+}
+
+test "RailSide: flipping dynamic changes only the side" {
+    try testing.expectEqual(Flipped{ .position = .dynamic, .on_left = true }, flip(.dynamic, false));
+    try testing.expectEqual(Flipped{ .position = .dynamic, .on_left = false }, flip(.dynamic, true));
+}
+
+test "RailSide: flipping a fixed position takes the other one and keeps dynamic's side" {
+    for ([_]bool{ false, true }) |saved| {
+        try testing.expectEqual(Flipped{ .position = .right, .on_left = saved }, flip(.left, saved));
+        try testing.expectEqual(Flipped{ .position = .left, .on_left = saved }, flip(.right, saved));
+    }
+}
+
+test "RailSide: a flip always puts the rail on the other side" {
+    for (all_positions) |position| {
+        for ([_]bool{ false, true }) |saved| {
+            const after = flip(position, saved);
+            try testing.expectEqual(!effectiveOnLeft(position, saved), effectiveOnLeft(after.position, after.on_left));
+        }
+    }
+}
+
+test "RailSide: no action moves a fixed rail" {
+    for (all_actions) |action| {
+        for ([_]bool{ false, true }) |sensor| {
+            try testing.expectEqual(@as(?Action, null), activeAction(.left, action, sensor));
+            try testing.expectEqual(@as(?Action, null), activeAction(.right, action, sensor));
+        }
+    }
+}
+
+test "RailSide: in dynamic the saved action moves the rail, and a shake only with a sensor" {
+    for ([_]bool{ false, true }) |sensor| {
+        try testing.expectEqual(@as(?Action, .double_tap_rail), activeAction(.dynamic, .double_tap_rail, sensor));
+        try testing.expectEqual(@as(?Action, .long_press_sidebar), activeAction(.dynamic, .long_press_sidebar, sensor));
+    }
+    try testing.expectEqual(@as(?Action, .shake), activeAction(.dynamic, .shake, true));
+    try testing.expectEqual(@as(?Action, .double_tap_rail), activeAction(.dynamic, .shake, false));
+}
+
+test "RailSide: the menu shows a shake without a sensor as the double tap" {
+    for ([_]bool{ false, true }) |sensor| {
+        try testing.expectEqual(Action.double_tap_rail, shownAction(.double_tap_rail, sensor));
+        try testing.expectEqual(Action.long_press_sidebar, shownAction(.long_press_sidebar, sensor));
+    }
+    try testing.expectEqual(Action.shake, shownAction(.shake, true));
+    try testing.expectEqual(Action.double_tap_rail, shownAction(.shake, false));
+}

@@ -1,6 +1,7 @@
 //! Root of libvelocore.so: the JNI functions of io.github.yhzion.velo.core.VeloCore
 //! (app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt) and the CoreListener callbacks,
-//! and those of io.github.yhzion.velo.TailnetNative and io.github.yhzion.velo.SshNative.
+//! and those of io.github.yhzion.velo.TailnetNative, io.github.yhzion.velo.SshNative and
+//! io.github.yhzion.velo.RailNative.
 //! Network work runs on Core's threads, except sendComposer on its caller's worker.
 const std = @import("std");
 const core_mod = @import("rex/Core.zig");
@@ -9,6 +10,7 @@ const glyphs = @import("sys/glyphs.zig");
 const png = @import("sys/png.zig");
 const tailnet = @import("sys/tailnet.zig");
 const ssh = @import("sys/ssh.zig");
+const rail = @import("input/RailSide.zig");
 
 const Core = core_mod.Core;
 const c = jni.c;
@@ -1073,4 +1075,34 @@ export fn Java_io_github_yhzion_velo_SshNative_forget(env: Env, _: c.jclass, loc
     const target = CText.init(gpa, env, locator) catch |err| return CText.errno(err);
     defer target.deinit(gpa);
     return a.forget(target.bytes);
+}
+
+// ---- io.github.yhzion.velo.RailNative: the rail side rules (input/RailSide.zig) ----
+//
+// Positions and actions cross as the codes of rail.Position (left 0, right 1, dynamic 2) and
+// rail.Action (double tap rail 0, long press sidebar 1, shake 2); an unknown code is the default.
+
+/// effectiveOnLeft(position: Int, savedOnLeft: Boolean): Boolean  Whether the rail is on the left.
+export fn Java_io_github_yhzion_velo_RailNative_effectiveOnLeft(_: Env, _: c.jclass, position: c.jint, saved_on_left: c.jboolean) callconv(.c) c.jboolean {
+    return if (rail.effectiveOnLeft(rail.Position.fromCode(position), saved_on_left != 0)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// flip(position: Int, onLeft: Boolean): Int  The settings that put the rail on the other side,
+/// in one Int: the position's code in bits 0-7, and bit 8 (0x100) set when the side is the left.
+export fn Java_io_github_yhzion_velo_RailNative_flip(_: Env, _: c.jclass, position: c.jint, on_left: c.jboolean) callconv(.c) c.jint {
+    const after = rail.flip(rail.Position.fromCode(position), on_left != 0);
+    return @as(c.jint, @backingInt(after.position)) | (@as(c.jint, @intFromBool(after.on_left)) << 8);
+}
+
+/// activeAction(position: Int, action: Int, shakeAvailable: Boolean): Int  The code of the
+/// action that moves the rail now, or -1 for none (a fixed position).
+export fn Java_io_github_yhzion_velo_RailNative_activeAction(_: Env, _: c.jclass, position: c.jint, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
+    const active = rail.activeAction(rail.Position.fromCode(position), rail.Action.fromCode(action), shake_available != 0) orelse return -1;
+    return @backingInt(active);
+}
+
+/// shownAction(action: Int, shakeAvailable: Boolean): Int  The code of the action the
+/// setting's menu button shows for the saved one.
+export fn Java_io_github_yhzion_velo_RailNative_shownAction(_: Env, _: c.jclass, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
+    return @backingInt(rail.shownAction(rail.Action.fromCode(action), shake_available != 0));
 }

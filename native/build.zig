@@ -102,6 +102,7 @@ pub fn build(b: *std.Build) !void {
             \\    Java_io_github_yhzion_velo_core_VeloCore_*;
             \\    Java_io_github_yhzion_velo_TailnetNative_*;
             \\    Java_io_github_yhzion_velo_SshNative_*;
+            \\    Java_io_github_yhzion_velo_RailNative_*;
             \\  local:
             \\    *;
             \\};
