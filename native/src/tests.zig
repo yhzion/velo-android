@@ -19,4 +19,6 @@ test {
     _ = @import("rex/Tunnel.zig");
     _ = @import("input/RailSide.zig");
     _ = @import("input/DoubleTap.zig");
+    // Pure horizontal shake detection and gravity filtering for the Dynamic rail (#301).
+    _ = @import("input/RailShake.zig");
 }

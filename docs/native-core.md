@@ -9,7 +9,7 @@ file-disjoint. Every file imports only what its row lists.
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`) | std only |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`) | std only |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
 `pane` (root `src/term/Pane.zig`, import `c`), `jni_c` (host translate-c of NDK `jni.h`).
@@ -815,6 +815,15 @@ and an unknown kind give 0. `tapFree(handle: Long)` frees it, and handle 0 is no
 free. Every `tapNew` handle is freed once with `tapFree`. The app reaches them through
 `ui.RailTapJudge` (`ui.NativeRailTapJudge`, which sets its handle to 0 on `close`); a JVM
 test passes its own, and `AppController` takes a maker (`railTaps`).
+
+## `input/RailShake.zig` (Input)
+
+Pure horizontal wrist-shake detector and accelerometer helpers for the Dynamic rail (#301), with no I/O, no clock and no global state. The caller rotates raw sensor axes into screen axes (`toScreen`), strips static gravity on devices without `TYPE_LINEAR_ACCELERATION` (`GravityFilter.apply`), and feeds linear acceleration samples to `Detector.offer`.
+
+- `Detector.offer(ax, ay, az, t_ns) → bool`: consumes one screen-aligned linear acceleration sample in m/s² at `t_ns` ns and returns true on the sample that completes a horizontal back-and-forth shake (a dominant `|ax|` peak followed by an opposing dominant `|ax|` peak within `reversal_window_ns`). Samples inside `cooldown_ns` after a trigger are ignored and cannot arm the next shake. `Detector.reset()` clears pending state and cooldown.
+- `Config` defaults: `threshold = 10.0` m/s² (~1 g, above walking/transit vibration and below a deliberate wrist flick), `dominance_ratio = 1.5` (`|ax|` at least 1.5× each of `|ay|` and `|az|`, keeping motion within ~34° of screen X), `reversal_window_ns = 400 ms`, `cooldown_ns = 750 ms`.
+- `GravityFilter.apply(ax, ay, az, t_ns) → [3]f32`: first-order high-pass filter seeded from the first sample so a resting device reads zero immediately in any orientation, then tracking gravity with `exp(-dt / tau_ns)` so behavior stays consistent across variable sampling intervals. Default `tau_ns = 300 ms` (~0.53 Hz cutoff, `alpha ≈ 0.94` at 50 Hz). `GravityFilter.reset()` clears the estimate.
+- `toScreen(rotation: u2, x, y) → [2]f32`: maps device-frame `(x, y)` to screen-aligned `{ screen_x, screen_y }` for Android `Display.getRotation()` values 0 (0°), 1 (90°), 2 (180°) and 3 (270°).
 
 ## `jni.zig` (Build + JNI)
 
