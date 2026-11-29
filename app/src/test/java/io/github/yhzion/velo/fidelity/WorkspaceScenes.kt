@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -56,8 +57,10 @@ import io.github.yhzion.velo.ui.ComposerTarget
 import io.github.yhzion.velo.ui.DeviceNetwork
 import io.github.yhzion.velo.ui.ErrorNotice
 import io.github.yhzion.velo.ui.FakeRailRules
+import io.github.yhzion.velo.ui.FakeRemoteTapRules
 import io.github.yhzion.velo.ui.deviceRow
 import io.github.yhzion.velo.ui.KeyBar
+import io.github.yhzion.velo.ui.LocalRemoteTapRules
 import io.github.yhzion.velo.ui.PaneCaption
 import io.github.yhzion.velo.ui.PaneMenu
 import io.github.yhzion.velo.ui.PaletteCommand
@@ -67,6 +70,8 @@ import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.WorkspaceRow
 import io.github.yhzion.velo.ui.moveRailCommand
+import io.github.yhzion.velo.ui.RemoteRowFacts
+import io.github.yhzion.velo.ui.RemoteTap
 import io.github.yhzion.velo.ui.row
 import io.github.yhzion.velo.ui.Sidebar
 import io.github.yhzion.velo.ui.SidebarActions
@@ -126,6 +131,8 @@ val WorkspaceScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-rail-left-docked" to { WorkspaceScene(sidebar = SidebarPlace.Beside, rail = LeftRail) },
     "workspace-palette-rail" to { WorkspaceScene(sidebar = null, rail = RightRail, palette = "rail") },
     "compose-attachment" to { AttachmentScene() },
+    // The sidebar board of #313: a tap on a remote's row folds it (SbFold).
+    "sidebar-fold" to { BoardSidebar(folded = setOf("remote:build-server", "remote:fold8-rex")) },
     *WorkspaceScreenScenes.toList().toTypedArray(),
 )
 
@@ -310,11 +317,15 @@ internal fun WorkspaceFrame(
     WorkspaceRow(railOnLeft, gap, Modifier.testTag("screen-workspace").fillMaxSize().background(VeloTheme.colors.backdrop.surface).padding(gap), content = {
         if (sidebar != null) {
             val host = SidebarHost(Remote("remote:studio", Host, "https://studio-mac.example.ts.net"), basis.state, basis.readState, active = true, removed = false)
-            Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
-                // Only the docked board's window can dock: its pin is on (WsOpenDocked).
-                settingsBadge = true, docked = if (sidebar == SidebarPlace.Beside) true else null,
-                notices = if (notices) { { UploadToast(conn); ErrorNotice(conn) } } else null,
-                state = remember(shape) { SidebarState(if (shape == Shape.Closed) setOf(Dev) else emptySet()) })
+            CompositionLocalProvider(
+                LocalRemoteTapRules provides SceneRemoteTaps,
+            ) {
+                Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
+                    // Only the docked board's window can dock: its pin is on (WsOpenDocked).
+                    settingsBadge = true, docked = if (sidebar == SidebarPlace.Beside) true else null,
+                    notices = if (notices) { { UploadToast(conn); ErrorNotice(conn) } } else null,
+                    state = remember(shape) { SidebarState(if (shape == Shape.Closed) setOf(Dev) else emptySet()) })
+            }
             if (sidebar == SidebarPlace.Beside) Spacer(Modifier.width(gap))
         }
         if (sidebar != SidebarPlace.Covers) Column(paneColumnSlot()) {
@@ -571,7 +582,11 @@ internal fun RowCasesSidebar() {
     val offline = host("offline", "disconnected", TabInfo("watch", label = "Watch the logs", panes = 5, program = "htop", cwd = "~/var/log",
         activity = "working", since = now - 3_000, block = "block:watch", active = true))
     Row(Modifier.fillMaxSize()) {
-        Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
+        CompositionLocalProvider(
+            LocalRemoteTapRules provides SceneRemoteTaps,
+        ) {
+            Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
+        }
     }
 }
 
@@ -591,7 +606,11 @@ internal fun ProgressSidebar() {
         UiState(status = "connected", server = "live", sessions = listOf(SessionInfo("session:live", "live", tabs)), session = "session:live", window = "index"),
         ActivityReadState(), active = true, removed = false)
     Row(Modifier.fillMaxSize()) {
-        Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
+        CompositionLocalProvider(
+            LocalRemoteTapRules provides SceneRemoteTaps,
+        ) {
+            Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
+        }
     }
 }
 
@@ -606,6 +625,80 @@ internal fun RemoteStatesSidebar() {
     val hosts = listOf(host("live", "connected"), host("failed", "error"), host("again", "reconnecting"), host("away", "disconnected"),
         host("dialing", "connecting"), host("asking", "connecting", needsAnswer = true))
     Row(Modifier.fillMaxSize()) {
-        Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
+        CompositionLocalProvider(
+            LocalRemoteTapRules provides SceneRemoteTaps,
+        ) {
+            Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
+        }
+    }
+}
+
+/**
+ * The answers of the core's remote row rules (`native/src/sidebar/RemoteTap.zig`) for the scenes' remotes, which a JVM
+ * test cannot ask the core: a connected remote's row folds, as does an offline one that still lists sessions; one with
+ * nothing listed (failed, connecting, offline, an SSH login waiting for its answer) selects.
+ */
+internal val SceneRemoteTaps = FakeRemoteTapRules(
+    tap = RemoteTap.Collapse,
+    taps = mapOf(
+        RemoteRowFacts(connected = false, listed = 0, needsAnswer = false, removed = false) to RemoteTap.Select,
+        RemoteRowFacts(connected = false, listed = 0, needsAnswer = true, removed = false) to RemoteTap.Select,
+    ),
+)
+
+/** The Sidebar board's actions: none acts, and nothing is found on the tailnet (the boards list nothing there). */
+private val BoardActions = SidebarActions(
+    toggleSidebar = {}, openSettings = {}, openPalette = {}, openDevice = {},
+    selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, sshDetails = {}, addRemote = {},
+    found = emptyList(), addFound = {},
+    selectSession = { _, _ -> }, newTab = { _, _ -> }, renameSession = { _, _ -> }, closeSession = { _, _ -> },
+    selectTab = { _, _ -> }, renameTab = { _, _ -> }, moveTab = { _, _, _ -> }, closeTab = { _, _ -> },
+)
+
+/**
+ * The sidebar of the #313 board SbFold with the remotes of [folded] folded: studio-mac, active, with agents
+ * unfolded and dev folded; build-server with two sessions whose tabs are not known; fold8-rex, connected with no session;
+ * home-nas, whose connection failed with nothing listed. A remote row's tap is the core's rule's ([SceneRemoteTaps]).
+ */
+@Composable
+internal fun BoardSidebar(folded: Set<String>) {
+    val now = remember { System.currentTimeMillis() }
+    fun tab(id: String, label: String, program: String, panes: Int, cwd: String, activity: String = "idle", ago: Long? = null, active: Boolean = false,
+        kind: String? = null) =
+        TabInfo(id, label = label, panes = panes, program = program, cwd = cwd, activity = activity, since = ago?.let { now - it },
+            kind = kind, block = "block:$id", active = active)
+    val agents = listOf(
+        tab("refactor-sync-queue", "Refactor the sync queue", "claude", 1, "~/src/api", "working", 2_000),
+        tab("review-release-notes", "Review the release notes", "claude", 3, "~/src/web", "blocked", 40_000, kind = "question"),
+        tab("port-parser-tests", "Port the parser tests", "codex", 2, "~/src/cli", "working", 12_000, active = true),
+        tab("draft-migration-plan", "Draft the migration plan", "gemini", 1, "~/notes", "done", 26_000),
+    )
+    val dev = listOf(tab("nvim", "nvim", "nvim", 2, "~/src/api", active = true), tab("zsh", "zsh", "zsh", 4, "~/src/web"))
+    // The waiting tab's report has been seen, as in the workspace scenes: its tile does not bounce.
+    val seen = remember {
+        ActivityReadState().apply {
+            show(Any(), mapOf(PaneAddress("session:agents", "review-release-notes", "block:review-release-notes") to
+                BlockInfo(activity = "blocked", since = now - 40_000, kind = "question")))
+        }
+    }
+    fun host(id: String, status: String, sessions: List<SessionInfo>, active: Boolean = false, shown: String? = null) =
+        SidebarHost(Remote("remote:$id", id, "https://$id.example.ts.net"),
+            UiState(status = status, server = id, sessions = sessions, session = sessions.firstOrNull()?.id, window = shown),
+            if (active) seen else ActivityReadState(), active = active, removed = false)
+    val hosts = listOf(
+        host("studio-mac", "connected", listOf(SessionInfo("session:agents", "agents", agents), SessionInfo("session:dev", "dev", dev)),
+            active = true, shown = "port-parser-tests"),
+        host("build-server", "connected", listOf(SessionInfo("session:ci", "ci", null), SessionInfo("session:nightly", "nightly", null))),
+        host("fold8-rex", "connected", emptyList()),
+        host("home-nas", "error", emptyList()),
+    )
+    Row(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalRemoteTapRules provides SceneRemoteTaps,
+        ) {
+            Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),
+                hosts, sidebarSlot(SidebarPlace.Covers), BoardActions,
+                state = remember { SidebarState(setOf("session:dev")).apply { collapsed = folded } })
+        }
     }
 }

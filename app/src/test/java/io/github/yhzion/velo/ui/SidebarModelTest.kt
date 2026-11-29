@@ -830,15 +830,12 @@ class SidebarModelTest {
     }
 
     @Test
-    fun aRemotesButtonsNameTheRemoteAndSayWhichWayTheChevronGoes() {
-        assertEquals("Collapse workstation", remoteFoldDescription(expanded = true, remote = "workstation"))
-        assertEquals("Expand workstation", remoteFoldDescription(expanded = false, remote = "workstation"))
+    fun aRemotesButtonsNameTheRemote() {
         assertEquals("Menu of remote workstation", remoteMenuDescription("workstation"))
     }
 
     @Test
     fun aRemoteWithoutALabelIsNamedAsTheRowAndThePaletteNameIt() {
-        assertEquals("Expand Remote", remoteFoldDescription(expanded = false, remote = ""))
         assertEquals("Menu of remote Remote", remoteMenuDescription(""))
     }
 }

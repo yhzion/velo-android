@@ -1125,3 +1125,25 @@ export fn Java_io_github_yhzion_velo_RailNative_shakeRotate(_: Env, _: c.jclass,
 export fn Java_io_github_yhzion_velo_RailNative_shakeStop(env: Env, _: c.jclass) callconv(.c) void {
     shake_sensor.stop(env);
 }
+
+// ---- io.github.yhzion.velo.SidebarNative: the sidebar's remote row rules (sidebar/RemoteTap.zig) ----
+//
+// Pure decisions with no state: the app keeps the fold state and the filter's text. The answers
+// cross as the codes of remote_tap.Tap (none 0, collapse 1, select 2). A negative count is read as 0.
+
+const remote_tap = @import("sidebar/RemoteTap.zig");
+
+fn sidebarCount(n: c.jint) u32 {
+    return if (n < 0) 0 else @intCast(n);
+}
+
+/// remoteTap(connected: Boolean, listed: Int, needsAnswer: Boolean, removed: Boolean): Int
+/// What a tap on a remote's row does: none 0, collapse 1, select 2.
+export fn Java_io_github_yhzion_velo_SidebarNative_remoteTap(_: Env, _: c.jclass, connected: c.jboolean, listed: c.jint, needs_answer: c.jboolean, removed: c.jboolean) callconv(.c) c.jint {
+    return @intFromEnum(remote_tap.tap(.{
+        .connected = connected != 0,
+        .listed = sidebarCount(listed),
+        .needs_answer = needs_answer != 0,
+        .removed = removed != 0,
+    }));
+}

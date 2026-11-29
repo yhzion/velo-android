@@ -199,6 +199,12 @@ internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
     var revealed by mutableStateOf<String?>(null)
 }
 
+/**
+ * The sidebar's remote row rules ([RemoteTapRules]): the core's in the app. A JVM test, which cannot load the core,
+ * provides its own.
+ */
+internal val LocalRemoteTapRules = staticCompositionLocalOf<RemoteTapRules> { NativeRemoteTapRules }
+
 /** A length the Sidebar board gives, at the current size ([VeloTheme.medium]). */
 private val Int.bd: Dp @Composable @ReadOnlyComposable get() = VeloTheme.medium(this.dp)
 
@@ -229,6 +235,7 @@ internal fun Sidebar(
     var collapsed by state::collapsed
     var collapsedSessions by state::collapsedSessions
     var revealed by state::revealed
+    val rules = LocalRemoteTapRules.current
 
     // The head's height in px wherever it was last laid out, above the list or folded into it, -1 before that: the
     // column folds it by this (#209). Read here, not where the column measures: a node being measured does not measure
@@ -310,12 +317,16 @@ internal fun Sidebar(
                     // A remote's id is its row key: distinct for every row, the removed one included.
                     val key = remote.id
                     val expanded = key !in collapsed
-                    item(key = "h:$key") {
-                        RemoteHeader(host, expanded, actions) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
-                    }
-                    if (!expanded || host.removed) continue
                     val state = host.state
                     val connected = state.status == "connected"
+                    // What it lists when unfolded, whether it is folded or not: the core's rule folds a row only over
+                    // something (RemoteTap.zig).
+                    val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, collapsedSessions, false, query)
+                    val tap = rules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
+                    item(key = "h:$key") {
+                        RemoteHeader(host, expanded, tap, actions) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
+                    }
+                    if (!expanded || host.removed) continue
                     val readState = host.readState
                     fun tabRow(row: TabRow) = item(key = "t:$key${row.session}${row.tab}") {
                         val id = "$key${row.session}${row.tab}"
@@ -329,27 +340,23 @@ internal fun Sidebar(
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
                             onClose = { revealed = null; actions.closeTab(remote, row) })
                     }
-                    val empty = run {
-                        val groups = sessionGroups(state, host.active, collapsedSessions, false, query)
-                        for (group in groups) {
-                            item(key = "s:$key${group.id}") {
-                                SessionHeader(group, connected,
-                                    onTap = {
-                                        when (headerTap(group)) {
-                                            HeaderTap.Collapse -> collapsedSessions = if (group.collapsed) collapsedSessions - group.id else collapsedSessions + group.id
-                                            HeaderTap.Select -> actions.selectSession(remote, group.id)
-                                        }
-                                    },
-                                    onNewTab = { actions.newTab(remote, group.id) },
-                                    onRename = { actions.renameSession(remote, group) },
-                                    onClose = { actions.closeSession(remote, group) })
-                            }
-                            group.rows.forEach(::tabRow)
+                    for (group in groups) {
+                        item(key = "s:$key${group.id}") {
+                            SessionHeader(group, connected,
+                                onTap = {
+                                    when (headerTap(group)) {
+                                        HeaderTap.Collapse -> collapsedSessions = if (group.collapsed) collapsedSessions - group.id else collapsedSessions + group.id
+                                        HeaderTap.Select -> actions.selectSession(remote, group.id)
+                                    }
+                                },
+                                onNewTab = { actions.newTab(remote, group.id) },
+                                onRename = { actions.renameSession(remote, group) },
+                                onClose = { actions.closeSession(remote, group) })
                         }
-                        groups.isEmpty()
+                        group.rows.forEach(::tabRow)
                     }
                     // An offline row says so on its own line; under it only what it still has is listed.
-                    if (connected && empty) item(key = "e:$key") {
+                    if (connected && groups.isEmpty()) item(key = "e:$key") {
                         Text(when {
                             state.sessions.isEmpty() -> "No sessions"
                             else -> "No matching tab"
@@ -802,11 +809,14 @@ internal fun DeviceHeader(device: DeviceRow, onClick: () -> Unit) {
 
 /**
  * A remote's row (Sidebar board, remote-row): icon, label, connection dot, chevron and a `…` menu
- * ([remoteMenu]). A remote that is not connected is dimmed with its note ([remoteRowNote]); it can
- * still be selected, renamed and removed, and an ssh remote shows its SSH details.
+ * ([remoteMenu]). A tap does what the core's rule says ([tap], RemoteTap.zig): it folds or unfolds what is
+ * listed under the row ([onFold]), as a session's header does, or, with nothing listed, selects the remote
+ * (#314). The chevron is drawn only while the row folds, to say which way; the row takes the tap. A remote that
+ * is not connected is dimmed with its note ([remoteRowNote]); it can still be renamed and removed, and an ssh
+ * remote shows its SSH details.
  */
 @Composable
-private fun RemoteHeader(host: SidebarHost, expanded: Boolean, actions: SidebarActions, onChevron: () -> Unit) {
+private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, actions: SidebarActions, onFold: () -> Unit) {
     val remote = host.remote
     val status = host.state.status
     val note = remoteRowNote(status, host.removed, host.needsAnswer)
@@ -818,8 +828,15 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, actions: SidebarA
     val dot = if (host.removed) null else connectionMark(status, removed = false).word
     // The row's pill is for the tab the panes show; the active remote is marked by its icon's colour, and says so here.
     // The row says its words itself, its parts hidden, so that they stay with it half under the Filter field (#238).
+    val folds = tap == RemoteTap.Collapse
     Row(Modifier.testTag("remote-row-$name").fillMaxWidth()
-        .clickable(enabled = !host.removed) { actions.selectRemote(remote) }
+        .clickable(enabled = tap != RemoteTap.None, onClickLabel = if (!folds) "Select" else if (expanded) "Collapse" else "Expand") {
+            when (tap) {
+                RemoteTap.Collapse -> onFold()
+                RemoteTap.Select -> actions.selectRemote(remote)
+                RemoteTap.None -> Unit
+            }
+        }
         .semantics { contentDescription = remoteRowDescription(name, note, dot); if (host.active) selected = true }
         .heightIn(min = 56.bd).padding(start = 18.bd, end = 4.bd, top = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
@@ -838,10 +855,10 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, actions: SidebarA
             if (note != null) Text(note, Modifier.saidBy(note), style = VeloTheme.type.caption.naturalLines(), color = if (host.removed) c.disabled else c.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (!host.removed) {
-            ConnectionDot(status, Modifier.testTag("remote-dot-$name"))
-            RowIconButton(if (expanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
-                remoteFoldDescription(expanded, name), onChevron, button.testTag("remote-collapse-$name"))
+        if (!host.removed) ConnectionDot(status, Modifier.testTag("remote-dot-$name"))
+        // The chevron says what a tap on the row does; the row takes the tap.
+        if (folds) Box(button.testTag("remote-collapse-$name"), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.ExpandMore, null, Modifier.size(20.bd).rotate(if (expanded) 0f else -90f), tint = c.secondary)
         }
         if (items.isNotEmpty()) Box {
             RowIconButton(Icons.Default.MoreHoriz, remoteMenuDescription(name), { menu = true }, button.testTag("remote-menu-$name"))

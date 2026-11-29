@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -139,10 +140,14 @@ class SidebarRowNameTest {
         activity: Boolean = false) {
         compose.setContent {
             view = LocalView.current
-            VeloTheme {
-                Box(Modifier.width(393.dp).height(600.dp)) {
-                    Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), hosts,
-                        Modifier.fillMaxSize(), actions(), state = remember { SidebarState().apply { activityOnly = activity } })
+            CompositionLocalProvider(
+                LocalRemoteTapRules provides FakeRemoteTapRules(tap = RemoteTap.Collapse),
+            ) {
+                VeloTheme {
+                    Box(Modifier.width(393.dp).height(600.dp)) {
+                        Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), hosts,
+                            Modifier.fillMaxSize(), actions(), state = remember { SidebarState().apply { activityOnly = activity } })
+                    }
                 }
             }
         }

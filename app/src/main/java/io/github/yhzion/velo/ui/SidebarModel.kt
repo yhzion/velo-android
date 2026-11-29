@@ -385,6 +385,43 @@ enum class HeaderTap { Collapse, Select }
  */
 fun headerTap(group: SessionGroup): HeaderTap = if ((group.tabs ?: 0) > 0) HeaderTap.Collapse else HeaderTap.Select
 
+/** What a tap on a remote's row does ([RemoteTapRules.remoteTap]). [code] is what crosses JNI (`Tap` in `sidebar/RemoteTap.zig`). */
+enum class RemoteTap(val code: Int) {
+    /** Nothing: the removed active remote. */
+    None(0),
+    /** Fold or unfold what is listed under the row, as a session's header does. */
+    Collapse(1),
+    /** Select the remote: nothing is listed under it, and the workspace shows its connection or its question. */
+    Select(2);
+
+    companion object {
+        /** The tap a code stands for; an unknown one is [None]. */
+        fun ofCode(code: Int) = entries.firstOrNull { it.code == code } ?: None
+    }
+}
+
+/**
+ * What a remote's row stands for, as [RemoteTapRules.remoteTap] reads it: its connection is up ([connected]), the
+ * sessions it lists when unfolded with the filter's text ([listed]), its SSH login waits for an answer
+ * ([needsAnswer]), and it is the removed active remote ([removed]).
+ */
+data class RemoteRowFacts(val connected: Boolean, val listed: Int, val needsAnswer: Boolean, val removed: Boolean)
+
+/**
+ * The sidebar's remote row rules. The app's are the core's ([NativeRemoteTapRules]); a JVM test, which cannot load the
+ * core, gives one that answers as the test chose.
+ */
+interface RemoteTapRules {
+    /** What a tap on the row of a remote with [facts] does. */
+    fun remoteTap(facts: RemoteRowFacts): RemoteTap
+}
+
+/** The core's sidebar rules ([io.github.yhzion.velo.SidebarNative]). */
+object NativeRemoteTapRules : RemoteTapRules {
+    override fun remoteTap(facts: RemoteRowFacts) = RemoteTap.ofCode(
+        io.github.yhzion.velo.SidebarNative.remoteTap(facts.connected, facts.listed, facts.needsAnswer, facts.removed))
+}
+
 /** Shells: a tab that holds one of these and nothing else has only its history to lose. */
 private val Shells = setOf("sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "pwsh")
 
@@ -531,9 +568,6 @@ fun sessionMenuDescription(session: String): String = "Menu of session ${session
 /** What the X of a tab's row says; [tab] is the name its row shows ([tabName]). */
 fun closeTabDescription(tab: String): String = "Close tab ${tab.ifEmpty { "Tab" }}"
 
-/** What the chevron of a remote's row says: where it goes from its [expanded] state, and for which remote. */
-fun remoteFoldDescription(expanded: Boolean, remote: String): String =
-    "${if (expanded) "Collapse" else "Expand"} ${remote.ifEmpty { "Remote" }}"
 
 /** What `…` of a remote's row says. */
 fun remoteMenuDescription(remote: String): String = "Menu of remote ${remote.ifEmpty { "Remote" }}"

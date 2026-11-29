@@ -29,4 +29,6 @@ test {
     _ = @import("input/RailShake.zig");
     // Its pure part only: the sensor thread needs the Android library.
     _ = @import("sys/shake.zig");
+    // The sidebar's remote row rules (#314, #315).
+    _ = @import("sidebar/RemoteTap.zig");
 }
