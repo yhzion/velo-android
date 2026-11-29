@@ -466,9 +466,8 @@ class PaneSurfaceView(
 
     private fun paneTap(x: Float, y: Float, at: Long) {
         // A program that takes the mouse (opencode, htop, Claude Code) gets the tap as a click at
-        // its cell: its buttons and rows work by touch. The pane takes the focus and shows the
-        // keyboard first, as every tap does, so the program hears of the focus before the click,
-        // as on a desktop. Tap gestures count in such a pane too (#307): the click is part of the
+        // its cell: its buttons and rows work by touch. Focus is requested before the click.
+        // Tap gestures count in such a pane too (#307): the click is part of the
         // single, which waits for a second tap and is not made when the taps become a key.
         val tapped = block
         val single: () -> Unit = {
