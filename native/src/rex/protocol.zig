@@ -53,6 +53,8 @@ pub const methods = struct {
     /// Takes `blockCall`.
     pub const terminalTitle = "com.superlogical.terminal.title";
     pub const terminalProcess = "com.superlogical.terminal.process";
+    /// Takes `blockCall`. The directory a program in the terminal last reported.
+    pub const terminalPwd = "com.superlogical.terminal.pwd";
     pub const terminalProgramStatus = "com.superlogical.terminal.program_status";
     /// Takes `terminalFormat`.
     pub const terminalFormat = "com.superlogical.terminal.format";

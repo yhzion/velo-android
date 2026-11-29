@@ -930,6 +930,33 @@ pub fn absolutePath(buf: []u8, path: []const u8, home: []const u8) ?[]const u8 {
     return buf[0 .. home.len + rest.len];
 }
 
+/// The directory a `com.superlogical.terminal.pwd` answer names, as an absolute path. The
+/// server gives a `file://` URL, percent-encoded, when the program reported with OSC 7, and
+/// a plain path otherwise. Anything else, or nothing, gives null. The result is `pwd` itself
+/// or lives in `buf`.
+pub fn reportedPath(buf: []u8, pwd: []const u8) ?[]const u8 {
+    if (pwd.len == 0) return null;
+    const scheme = "file://";
+    if (!std.mem.startsWith(u8, pwd, scheme)) return if (pwd[0] == '/') pwd else null;
+    var rest = pwd[scheme.len..];
+    if (std.mem.startsWith(u8, rest, "localhost")) rest = rest["localhost".len..];
+    if (rest.len == 0 or rest[0] != '/') return null;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < rest.len) : (i += 1) {
+        if (n >= buf.len) return null;
+        if (rest[i] == '%') {
+            if (i + 2 >= rest.len) return null;
+            const hi = std.fmt.charToDigit(rest[i + 1], 16) catch return null;
+            const lo = std.fmt.charToDigit(rest[i + 2], 16) catch return null;
+            buf[n] = @as(u8, hi) << 4 | lo;
+            i += 2;
+        } else buf[n] = rest[i];
+        n += 1;
+    }
+    return buf[0..n];
+}
+
 /// True when block `id` already appeared earlier in the view, so the `blocks` object
 /// never repeats a key.
 fn seenBefore(windows: []const Window, wi: usize, bi: usize, id: Id) bool {

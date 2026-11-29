@@ -3472,6 +3472,7 @@ fn field(v: std.json.Value, name: []const u8) []const u8 {
 
 const view_method = protocol.methods.sessionView;
 const process_method = protocol.methods.terminalProcess;
+const pwd_method = protocol.methods.terminalPwd;
 
 test "Core: a selected terminal's process supplies the same tab and window icon hint" {
     var recorder: Recorder = .{};
@@ -3498,7 +3499,7 @@ test "Core: a selected terminal's process supplies the same tab and window icon 
     }
 }
 
-test "Core: a new tab starts in the directory of the focused pane of the active tab" {
+test "Core: a new tab starts where the focused pane's shell last reported it was" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -3506,26 +3507,44 @@ test "Core: a new tab starts in the directory of the focused pane of the active 
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
     const shell = "{\"session_id\":\"session:a\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+    const term = "\"" ++ term_block ++ "\"";
 
-    // Nothing is known about the pane yet: no directory, and the server starts in the home directory.
+    // The pane is asked first. With no report and nothing known, the server starts in the home directory.
     core.command("{\"op\":\"newWindow\"}");
+    try expectTail(core, &.{pwd_method});
+    try answer(core, try requestId(core, pwd_method, term), "{}");
     try expectRequest(core, "session.new_window", shell ++ "}},\"focus\":true}");
 
-    // The directory the tab shows as ~/… goes absolute: the server does not expand `~`.
-    try answer(core, try requestId(core, process_method, "\"" ++ term_block ++ "\""),
+    // With no report, the directory the tab shows as ~/… goes absolute: the server does not expand `~`.
+    try answer(core, try requestId(core, process_method, term),
         \\{"last_exit":null,"foreground":{"name":"zsh","cwd":"/fixture/home/src/app"},"home":"/fixture/home"}
     );
     core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{}");
     try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/fixture/home/src/app\"}}},\"focus\":true}");
 
-    // A directory outside the home goes as it is.
+    // A report as a file URL is decoded, and wins over what the tab shows.
+    core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, term),
+        \\{"pwd":"file://localhost/fixture/home/my%20docs","owner":{"pid":7,"name":"zsh"}}
+    );
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/fixture/home/my docs\"}}},\"focus\":true}");
+
+    // A program that moved itself elsewhere: the shell's report says where the tab starts,
+    // as in the desktop app (#354).
     try blockEvent(core, "session:a", term_block, "process_changed", "{\"generation\":2}");
-    try answer(core, try requestId(core, process_method, "\"" ++ term_block ++ "\""),
-        \\{"foreground":{"name":"make","cwd":"/srv/app"},"home":"/fixture/home"}
+    try answer(core, try requestId(core, process_method, term),
+        \\{"foreground":{"name":"python3","cwd":"/srv/app"},"home":"/fixture/home"}
     );
     core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{\"pwd\":\"/fixture/home/src/app\"}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/fixture/home/src/app\"}}},\"focus\":true}");
+
+    // A pane that cannot answer any more: its tab's directory is sent all the same.
+    core.command("{\"op\":\"newWindow\"}");
+    try answerError(core, try requestId(core, pwd_method, term), "not_found");
     try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/srv/app\"}}},\"focus\":true}");
-    try testing.expectEqual(@as(usize, 3), queued(core, "session.new_window"));
+    try testing.expectEqual(@as(usize, 5), queued(core, "session.new_window"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
@@ -3546,9 +3565,10 @@ test "Core: a new tab in a followed session starts where that session's active t
     try answer(core, try requestId(core, process_method, "\"block:b1\""),
         \\{"foreground":{"name":"zsh","cwd":"/srv"}}
     );
-    // Its directory is read before the session is selected, which ends its follow.
+    // Its pane is asked first, before the session is selected, which ends its follow.
     core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
-    try expectTail(core, &.{ "session.detach", "session.attach", "session.new_window" });
+    try expectTail(core, &.{ "session.detach", "session.attach", pwd_method });
+    try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
@@ -3568,7 +3588,8 @@ test "Core: a new tab right after selecting a followed session starts where that
     // Selecting the session clears the shown view; its follow stays until the attach answers.
     core.selectSession("session:b");
     core.command("{\"op\":\"newWindow\"}");
-    try expectTail(core, &.{ "session.detach", "session.attach", "session.new_window" });
+    try expectTail(core, &.{ "session.detach", "session.attach", pwd_method });
+    try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
@@ -4229,11 +4250,13 @@ test "Core: the tab and session intents send these requests" {
     try testing.expectEqual(@as(usize, 1), queued(core, "session.attach"));
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
 
-    // A new tab in another session: that session is selected first.
+    // A new tab in another session: that session is selected first, then the lead of its
+    // active tab is asked where its shell is, before the tab is made.
     core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
-    try expectTail(core, &.{ "session.detach", "session.attach", "session.new_window" });
+    try expectTail(core, &.{ "session.detach", "session.attach", pwd_method });
     try expectRequest(core, "session.detach", "{\"session_id\":\"session:a\"}");
     try expectRequest(core, "session.attach", "{\"session_id\":\"session:b\"}");
+    try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}},\"focus\":true}");
     try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
