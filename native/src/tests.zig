@@ -12,6 +12,8 @@ test {
     _ = @import("rex/Download.zig");
     // Its own tests: an import from Core.zig alone does not run them.
     _ = @import("rex/TabMetadata.zig");
+    // Its own tests: the rule Balance Splits sends.
+    _ = @import("rex/Balance.zig");
     // Its pure part only: the rest needs the Android library.
     _ = @import("sys/ssh.zig");
     // Its pure part only: the node needs the Android library.
