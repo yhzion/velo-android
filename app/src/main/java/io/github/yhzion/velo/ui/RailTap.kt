@@ -39,8 +39,12 @@ class NativeRailTapJudge : RailTapJudge {
     private var handle = RailNative.tapNew()
 
     override fun step(touch: RailTouch, pointer: Long, x: Float, y: Float, tMs: Long, pressed: Int, consumed: Boolean, config: RailTapConfig): Boolean =
-        handle != 0L && RailNative.tapStep(handle, touch.code, pointer, x, y, tMs, pressed, consumed,
-            config.doubleTapTimeoutMs, config.doubleTapMinTimeMs, config.doubleTapSlopPx, config.touchSlopPx, config.longPressTimeoutMs) == 1
+        // Named, so the compiler keeps each value in its place: the JNI call takes them by position alone.
+        handle != 0L && RailNative.tapStep(
+            handle = handle, kind = touch.code, pointer = pointer, x = x, y = y, tMs = tMs, pressed = pressed, consumed = consumed,
+            doubleTapTimeoutMs = config.doubleTapTimeoutMs, doubleTapMinTimeMs = config.doubleTapMinTimeMs,
+            doubleTapSlopPx = config.doubleTapSlopPx, touchSlopPx = config.touchSlopPx, longPressTimeoutMs = config.longPressTimeoutMs,
+        ) == 1
 
     override fun close() {
         if (handle == 0L) return

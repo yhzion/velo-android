@@ -116,19 +116,20 @@ internal fun unpackRailFlip(packed: Int) =
 /** The action of a code [RailNative.activeAction] gave, or null for [RailNative.NO_ACTION]. */
 internal fun railActionOfCode(code: Int): RailSwitchAction? = if (code == RailNative.NO_ACTION) null else RailSwitchAction.ofCode(code)
 
-/** The core's rail side rules ([RailNative]). */
+/** The core's rail side rules ([RailNative]). A call whose values share a type names them: JNI takes them by position alone. */
 object NativeRailRules : RailRules {
     override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = RailNative.effectiveOnLeft(position.code, savedOnLeft)
     override fun flip(position: RailPosition, onLeft: Boolean) = unpackRailFlip(RailNative.flip(position.code, onLeft))
     override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeSensor: Int) =
-        railActionOfCode(RailNative.activeAction(position.code, action.code, shakeSensor))
+        railActionOfCode(RailNative.activeAction(position = position.code, action = action.code, shakeSensor = shakeSensor))
     override fun shownAction(action: RailSwitchAction, shakeSensor: Int) =
-        RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeSensor))
+        RailSwitchAction.ofCode(RailNative.shownAction(action = action.code, shakeSensor = shakeSensor))
     override fun unselectable(action: RailSwitchAction, shakeSensor: Int) =
-        RailUnselectable.ofCode(RailNative.unselectable(action.code, shakeSensor))
+        RailUnselectable.ofCode(RailNative.unselectable(action = action.code, shakeSensor = shakeSensor))
     override fun savesPick(saved: RailSwitchAction, picked: RailSwitchAction, shakeSensor: Int) =
-        RailNative.savesPick(saved.code, picked.code, shakeSensor)
-    override fun enter(from: RailPosition, to: RailPosition, savedOnLeft: Boolean) = RailNative.enter(from.code, to.code, savedOnLeft)
+        RailNative.savesPick(saved = saved.code, picked = picked.code, shakeSensor = shakeSensor)
+    override fun enter(from: RailPosition, to: RailPosition, savedOnLeft: Boolean) =
+        RailNative.enter(from = from.code, to = to.code, savedOnLeft = savedOnLeft)
 }
 
 /** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */

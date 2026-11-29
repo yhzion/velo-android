@@ -892,8 +892,12 @@ types as plain Zig ones (`jint` i32, `jlong` i64, `jfloat` f32, `jboolean` u8, `
 the unused `JNIEnv*` and `jclass`), and `jni.zig` checks at compile time that these have jni.h's
 sizes and signs. That way `tests.zig` (test-core, which needs no NDK) reaches the file and calls
 the exported functions as the VM does: every code, and `tapStep`'s thresholds each on its own
-edge, so swapped arguments fail a test. test-jni's root (`sys/test_jni.zig`) cannot reach
-`input/`.
+edge, so arguments swapped inside a Zig function fail a test. test-jni's root (`sys/test_jni.zig`)
+cannot reach `input/`. The Kotlin side is checked apart: the JVM test `RailNativeSignatureTest`
+compares each `external fun` of `RailNative` (its JNI types from the compiled class, its
+parameter names from the source) with the `export fn` in `jni_rail.zig` and `jni.zig`, in order,
+with the return type; and the app calls each function whose values share a type with named
+arguments, so the compiler keeps each value in its place.
 
 ## `sys/shake.zig` (the shake that moves the rail)
 
