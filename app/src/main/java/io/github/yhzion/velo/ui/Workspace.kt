@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -155,6 +157,23 @@ internal fun Workspace(
     val dockable = fit.dockable
     val covers = fit.place == SidebarPlace.Covers
     val panesHidden = covers && sidebar
+    // The rail's side, as the core reads the Rail position setting: Left and Right are the screen's own edges.
+    val railOnLeft = app.railRules.effectiveOnLeft(s.railPosition, s.railOnLeft)
+    /**
+     * Moves the rail to the other side, the one way it moves: it saves the settings the core's [RailRules.flip] gives
+     * for the saved ones (Dynamic keeps Dynamic and changes its side, Left and Right become each other). The rail and
+     * the panes swap places at once, with no slide; the pane area keeps its width, so no pane is resized.
+     *
+     * The palette's Move Rail command calls it, and so do the switch actions: the double tap on the rail and the long
+     * press on its sidebar button (#300), and the shake (#301), each only while [RailRules.activeAction] says it is
+     * the action now. It feels nothing itself: the caller does (`haptic(Feel.Confirm)` after a gesture, nothing
+     * from the palette).
+     */
+    fun onFlipRail() {
+        val flipped = app.railRules.flip(s.railPosition, s.railOnLeft)
+        s.saveRailPosition(flipped.position)
+        s.saveRailOnLeft(flipped.onLeft)
+    }
     // Whether the sidebar that covers the panes holds notices ([Sidebar]'s notices), with the keyboard up or not (#195).
     // Read as whether some notice shows, so that a new upload or error text composes the notices and not the workspace (#335).
     val anyNotice by remember(conn) { derivedStateOf { conn.uploading != null || conn.error != null } }
@@ -633,7 +652,7 @@ internal fun Workspace(
     var touchEpoch by remember { mutableIntStateOf(0) }
     var pressedNow by remember { mutableStateOf(false) }
     // Edge to edge: keep panes, key bar and rail clear of the soft keyboard and system bars.
-    Row(
+    WorkspaceRow(railOnLeft, gap,
         Modifier.testTag("screen-workspace").fillMaxSize().background(backdrop.surface).windowInsetsPadding(WindowInsets.screenSafeDrawing)
             .padding(horizontal = outerX, vertical = outerY)
             // The Initial pass sees every event before a child consumes it: any finger that lands raises the
@@ -647,7 +666,7 @@ internal fun Workspace(
                     }
                 }
             },
-    ) {
+        content = {
         // A new tab needs a session to live in; without one, make the session.
         // From the overview left open on an empty session (#247), the overview goes: the new tab is what to see.
         val newTab = {
@@ -838,7 +857,7 @@ internal fun Workspace(
                             }
                             CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow) {
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
-                                    grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize,
+                                    grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
                                     // A card flown away replaces the move's notice: its own Undo (#228) shows in the same place.
                                     onDismiss = { id ->
@@ -938,8 +957,9 @@ internal fun Workspace(
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
             }
         }
-        Spacer(Modifier.width(gap))
-        RightRail(mark, remoteName, notice?.text, keyboard,
+        },
+    ) {
+        WorkspaceRail(mark, remoteName, notice?.text, keyboard,
             onReconnect = { app.reconnect(conn) },
             fix = notice?.fix, onCopyCommand = ::copyFix,
             // The rail's `…` is the focused pane's menu: without a pane there is nothing for it to act on.
@@ -1089,6 +1109,8 @@ internal fun Workspace(
         ) + listOfNotNull(dockCommand(dockable, s.sidebarDocked)?.let { title ->
             PaletteCommand(title, run = ::toggleDock)
         }) + listOf(
+            // Only the move to the other side: the side the rail is on now is no command.
+            PaletteCommand(moveRailCommand(railOnLeft), run = ::onFlipRail),
             PaletteCommand("Show Tab Overview", state.windows.isNotEmpty()) { overview.open() },
         ) + listOfNotNull(if (focused != null && focused in terminalPanes) {
             PaletteCommand(if (terminalKeyboardBeforePalette) "Hide Keyboard" else "Show Keyboard") {
@@ -1243,12 +1265,45 @@ private fun ShownCaption(
         onZoom = { notification?.leave?.invoke(); conn.op("zoom", "block" to it) })
 }
 
+/**
+ * The workspace's row: the rail at the left edge ([railOnLeft]) or the right one, [gap] from what [content] lays out
+ * beside it (the open sidebar, then the pane column). On the left: rail, gap, sidebar, panes, so that the sidebar
+ * opens next to the rail's sidebar button whether it covers the panes or sits beside them, and a screen reader goes
+ * from the rail to the sidebar to the panes (each a traversal group; on the right: sidebar, panes, rail). Left and
+ * right are the screen's: the row itself is laid out left to right in either layout direction, and what it holds in
+ * the layout direction it is in.
+ */
+@Composable
+internal fun WorkspaceRow(
+    railOnLeft: Boolean, gap: Dp, modifier: Modifier, content: @Composable RowScope.() -> Unit, rail: @Composable () -> Unit,
+) {
+    val direction = LocalLayoutDirection.current
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(modifier) {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                if (railOnLeft) {
+                    rail()
+                    Spacer(Modifier.width(gap))
+                }
+                content()
+                if (!railOnLeft) {
+                    Spacer(Modifier.width(gap))
+                    rail()
+                }
+            }
+        }
+    }
+}
+
+// The rail, the sidebar and the pane column are each one traversal group: a screen reader reads each whole, in the
+// row's order, and does not go from a sidebar row to the caption at the same height and back.
 @Composable
 internal fun RowScope.sidebarSlot(place: SidebarPlace): Modifier =
-    if (place == SidebarPlace.Covers) Modifier.weight(1f).fillMaxHeight() else Modifier.width(VeloTheme.sizes.sidebar).fillMaxHeight()
+    (if (place == SidebarPlace.Covers) Modifier.weight(1f).fillMaxHeight() else Modifier.width(VeloTheme.sizes.sidebar).fillMaxHeight())
+        .semantics { isTraversalGroup = true }
 
 /** The pane column (pane-area): the panes, the caption and the key bar, in what the sidebar and the rail leave. */
-internal fun RowScope.paneColumnSlot(): Modifier = Modifier.testTag("pane-area").weight(1f).fillMaxHeight()
+internal fun RowScope.paneColumnSlot(): Modifier = Modifier.testTag("pane-area").weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }
 
 /**
  * The least height the panes keep under the caption with the keyboard up (#232): the shortest pane a board draws
@@ -1366,10 +1421,15 @@ fun sidebarPlace(widthDp: Float, heightDp: Float, sidebarDp: Float, railDp: Floa
 }
 
 const val ToggleSidebarCommand = "Toggle Sidebar"
+const val MoveRailLeftCommand = "Move Rail to Left"
+const val MoveRailRightCommand = "Move Rail to Right"
 const val DockSidebarCommand = "Dock Sidebar Beside Panes"
 const val UndockSidebarCommand = "Undock Sidebar"
 /** The name of the sidebar's pin, an on/off switch: the same whether it is on or off. */
 const val DockSidebarSwitch = "Dock Sidebar"
+
+/** The palette's command that moves the rail ([railOnLeft]: where it is now): the move to the other side. */
+fun moveRailCommand(railOnLeft: Boolean): String = if (railOnLeft) MoveRailRightCommand else MoveRailLeftCommand
 
 /** The palette's docking command: only where the window can dock ([sidebarDockable]), the one that changes what is [docked]. */
 fun dockCommand(dockable: Boolean, docked: Boolean): String? = when {
@@ -1406,10 +1466,10 @@ internal fun sidebarFit(docked: Boolean, gap: Dp, outerX: Dp): SidebarFit {
 
 /**
  * Palette commands that leave the sidebar that covers the panes open: the toggle itself, docking
- * it (it moves beside the panes) and the commands that open a dialog about one of the sidebar's
- * rows (a remote, a session or a tab).
+ * it (it moves beside the panes), moving the rail (the sidebar moves with it, in sight) and the
+ * commands that open a dialog about one of the sidebar's rows (a remote, a session or a tab).
  */
-val SidebarKeepingCommands = setOf(ToggleSidebarCommand, DockSidebarCommand, AddRemoteCommand, RemoveRemoteCommand, RenameSessionCommand, RenameTabCommand)
+val SidebarKeepingCommands = setOf(ToggleSidebarCommand, DockSidebarCommand, MoveRailLeftCommand, MoveRailRightCommand, AddRemoteCommand, RemoveRemoteCommand, RenameSessionCommand, RenameTabCommand)
 
 /** [commands] with [close] run after each one not in [SidebarKeepingCommands]: what they change is behind the sidebar that covers the panes. */
 fun closingSidebarAfter(commands: List<PaletteCommand>, close: () -> Unit): List<PaletteCommand> =

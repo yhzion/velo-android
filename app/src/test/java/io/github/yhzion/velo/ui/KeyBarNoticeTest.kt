@@ -73,7 +73,7 @@ class KeyBarNoticeTest {
     /** The workspace at the app's default size, Medium, the bar's keys the default ones. */
     private fun workspace(): HostConnection {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules()).also { this.app = it }
         compose.setContent {
             view = LocalView.current
             VeloTheme(UiSize.Medium) {

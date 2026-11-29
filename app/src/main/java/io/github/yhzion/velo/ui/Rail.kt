@@ -26,6 +26,8 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import io.github.yhzion.velo.ui.theme.naturalLines
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -64,7 +66,8 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
     maxOf(least, statusBar + clearance - railTop)
 
 /**
- * The rail beside the panes (Rail board): the clock, the device's battery and network
+ * The rail beside the panes (Rail board), at the edge the Rail position setting puts it ([Workspace] places it; its
+ * look and its buttons' order are the same on either side): the clock, the device's battery and network
  * ([BatteryGauge]), the active remote's connection mark ([mark], a status that opens a popover
  * naming [remote] and the [failure] that keeps it down, with "Copy command" for its one-line [fix]),
  * the focused pane's menu (off while [menuEnabled] is false: no pane is focused), the keyboard, the
@@ -74,7 +77,7 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
  * itself and draws them with [RailColumn].
  */
 @Composable
-internal fun RightRail(
+internal fun WorkspaceRail(
     mark: ConnectionMark, remote: String, failure: String?, keyboard: Boolean, onReconnect: () -> Unit, menuEnabled: Boolean,
     fix: String? = null, onCopyCommand: () -> Unit = {},
     overviewOpen: Boolean, sidebarOpen: Boolean, keepScreenOn: Boolean, onKeepScreenOn: () -> Unit,
@@ -114,7 +117,7 @@ internal fun railPage(tabs: List<String>, shown: String?, front: Int = -1): Rail
 /** A length the Rail board gives, at the current size ([VeloTheme.medium]). */
 private val Int.rd: Dp @Composable @ReadOnlyComposable get() = VeloTheme.medium(this.dp)
 
-/** The rail as [RightRail] describes it, with the [clock]'s text, the [battery] (null: not known yet) and the [network] given. */
+/** The rail as [WorkspaceRail] describes it, with the [clock]'s text, the [battery] (null: not known yet) and the [network] given. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RailColumn(
@@ -141,7 +144,7 @@ internal fun RailColumn(
     val top = with(density) {
         railTopPadding(statusBar, railTop, StatusBarClearance.toPx(), 16.rd.toPx()).toDp()
     }
-    BoxWithConstraints(Modifier.testTag("rail").width(sizes.rail).fillMaxHeight().onGloballyPositioned { railTop = it.positionInWindow().y }
+    BoxWithConstraints(Modifier.testTag("rail").semantics { isTraversalGroup = true }.width(sizes.rail).fillMaxHeight().onGloballyPositioned { railTop = it.positionInWindow().y }
         .clip(rounded(30.rd)).background(VeloTheme.surface.surface)) {
         // With the IME up the rail can be shorter than its controls. Keep the bottom actions reachable.
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(top = top, bottom = 6.rd),

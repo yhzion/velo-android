@@ -7,7 +7,10 @@ package io.github.yhzion.velo.ui
 class FakeRailRules(
     /** What [shownAction] gives for a saved action; one not listed is given back as it is. */
     var shown: Map<RailSwitchAction, RailSwitchAction> = emptyMap(),
+    /** What [effectiveOnLeft] gives for settings not in [sides]. */
     var onLeft: Boolean = false,
+    /** What [effectiveOnLeft] gives for the settings listed: a position and the saved side, as a [RailFlip]. */
+    var sides: Map<RailFlip, Boolean> = emptyMap(),
     var flipped: RailFlip = RailFlip(RailPosition.Right, onLeft = false),
     var active: RailSwitchAction? = null,
     /** What [unselectable] gives for an action; one not listed can be picked. */
@@ -15,9 +18,14 @@ class FakeRailRules(
 ) : RailRules {
     /** The `shakeAvailable` of each [shownAction], [activeAction] and [unselectable] question, in order. */
     val askedWithSensor = mutableListOf<Boolean>()
+    /** The settings each [flip] was asked for, in order. */
+    val flipsAsked = mutableListOf<RailFlip>()
 
-    override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = onLeft
-    override fun flip(position: RailPosition, onLeft: Boolean) = flipped
+    override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = sides[RailFlip(position, savedOnLeft)] ?: onLeft
+    override fun flip(position: RailPosition, onLeft: Boolean): RailFlip {
+        flipsAsked += RailFlip(position, onLeft)
+        return flipped
+    }
     override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction? {
         askedWithSensor += shakeAvailable
         return active
