@@ -415,4 +415,50 @@ class RemoteConnectionsTest {
         assertEquals(fifth.url, f.store.activeUrl)
         assertTrue(f.link(urls[3]).parked)
     }
+    @Test
+    fun movingARemoteKeepsItsConnectionAndTheActiveRow() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.add("pc", pc)
+        f.remotes.activate(mac)
+        val links = f.opened.toList()
+
+        f.remotes.move(f.remotes.rows[2].id, before = f.remotes.rows[0].id)
+
+        assertEquals(listOf("pc", "workstation", "mac"), f.remotes.rows.map { it.label })
+        assertEquals(listOf("pc", "workstation", "mac"), f.store.remotes().map { it.label })
+        assertEquals(f.store.remotes(), f.remotes.saved)
+        // No connection is made or lost, and the workspace draws the remote it drew.
+        assertEquals(links, f.opened)
+        assertTrue(links.none { it.destroyed })
+        assertEquals("mac", f.remotes.activeRemote?.label)
+        assertSame(f.link(mac), f.remotes.active)
+    }
+
+    @Test
+    fun theRemovedRowStaysWhereItShowsAsTheOthersMove() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.add("pc", pc)
+        f.remotes.activate(mac)
+        val gone = f.remotes.activeRemote!!
+        f.remotes.remove(gone.id)
+        val (w, p) = f.store.remotes()
+
+        // pc goes above the removed row; workstation, then, below it.
+        f.remotes.move(p.id, before = gone.id)
+        assertEquals(listOf("workstation", "pc", "mac"), f.remotes.rows.map { it.label })
+        assertEquals(listOf("workstation", "pc"), f.store.remotes().map { it.label })
+
+        f.remotes.move(w.id, before = null)
+        assertEquals(listOf("pc", "mac", "workstation"), f.remotes.rows.map { it.label })
+        assertEquals(listOf("pc", "workstation"), f.store.remotes().map { it.label })
+
+        // The removed row itself does not move.
+        f.remotes.move(gone.id, before = null)
+        assertEquals(listOf("pc", "mac", "workstation"), f.remotes.rows.map { it.label })
+        assertEquals(gone, f.remotes.activeRemote)
+    }
 }

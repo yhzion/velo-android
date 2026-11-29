@@ -238,4 +238,48 @@ class HostStoreTest {
         assertTrue(rowsToPark(order = listOf("u1", "u2", "u3", "u4")).isEmpty())
         assertTrue(rowsToPark(order = listOf("u1")).isEmpty())
     }
+    @Test
+    fun movingARemoteChangesOnlyTheOrderAndKeepsWhatIsStoredByItsUrl() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        val p = store.saveRemote("pc", "https://pc.tailnet.example")!!
+        store.saveToken(mac, "M")
+        store.saveLastSession(mac, "session:m")
+        store.saveActivityReadReceipts(mac, "{\"read\":1}")
+        store.saveActive(mac)
+
+        store.moveRemote(m.id, before = w.id)
+
+        assertEquals(listOf(m, w, p), store.remotes())
+        // Its token, last session and the reports it has seen stay, stored by its URL; so does the active row.
+        assertEquals("M", store.token(mac))
+        assertEquals("session:m", store.lastSession(mac))
+        assertEquals("{\"read\":1}", store.activityReadReceipts(mac))
+        assertEquals(mac, store.activeUrl)
+        // And it is what a restarted app reads.
+        assertEquals(listOf(m, w, p), HostStore(prefs).remotes())
+
+        store.moveRemote(m.id, before = null)
+
+        assertEquals(listOf(w, p, m), store.remotes())
+    }
+
+    @Test
+    fun anUnknownRemoteOrPlaceMovesNothing() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        val before = prefs.all
+
+        store.moveRemote("remote:gone", before = w.id)
+        store.moveRemote(m.id, before = "remote:gone")
+        store.moveRemote(m.id, before = m.id)
+        store.moveRemote(m.id, before = null)
+
+        assertEquals(listOf(w, m), store.remotes())
+        assertEquals(before, prefs.all)
+    }
 }

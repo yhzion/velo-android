@@ -143,6 +143,27 @@ class RemoteConnections<C : RemoteLink>(
         applyParking()
     }
 
+    /**
+     * Move the saved remote [id] just before the row [before] of [rows], or to the end when [before] is null (#317):
+     * the sidebar's order, the removed row's place included. The saved list ([HostStore.moveRemote]) takes the new
+     * order; the removed row stays where it shows, so the rows it had before it are the ones it has now. The removed row
+     * itself does not move. Connections, tokens and last sessions stay. No server is told.
+     */
+    fun move(id: String, before: String?) {
+        val shown = rows
+        val moving = shown.firstOrNull { it.id == id && it != removed } ?: return
+        if (before == id || (before != null && shown.none { it.id == before })) return
+        val rest = shown - moving
+        val at = before?.let { b -> rest.indexOfFirst { it.id == b } } ?: rest.size
+        val next = rest.take(at) + moving + rest.drop(at)
+        if (next == shown) return
+        val kept = removed?.takeIf { it in shown }
+        val savedNext = next.filter { it != kept }
+        store.moveRemote(id, savedNext.getOrNull(savedNext.indexOf(moving) + 1)?.id)
+        saved = store.remotes()
+        if (kept != null) removedBefore = next.takeWhile { it != kept }.map { it.id }.toSet()
+    }
+
     fun destroy() {
         links.values.forEach { it.destroy() }
         links.clear()

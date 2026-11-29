@@ -15,7 +15,7 @@ import java.util.UUID
  * [SharedPreferences], so the JVM tests run it on a fake.
  */
 class HostStore(private val prefs: SharedPreferences) {
-    /** The saved remotes, in the order saved. */
+    /** The saved remotes, in the order saved or as the user moved them ([moveRemote]). */
     fun remotes(): List<Remote> {
         val text = prefs.getString(REMOTES, null) ?: return emptyList()
         return runCatching { json.decodeFromString(remoteList, text) }.getOrNull() ?: emptyList()
@@ -52,6 +52,21 @@ class HostStore(private val prefs: SharedPreferences) {
         val saved = remotes()
         if (saved.none { it.id == id }) return
         writeRemotes(saved.map { if (it.id == id) it.copy(icon = icon) else it })
+    }
+
+    /**
+     * Move the remote [id] just before the remote [before], or to the end when [before] is null (#317). Only the saved
+     * list's order changes: what is stored by the URL (its reconnect token, last session and reports seen) stays. An
+     * unknown [id] or [before], or [before] the same remote, changes nothing; no server is told.
+     */
+    fun moveRemote(id: String, before: String?) {
+        val saved = remotes()
+        val moving = saved.firstOrNull { it.id == id } ?: return
+        if (before == id || (before != null && saved.none { it.id == before })) return
+        val rest = saved - moving
+        val at = before?.let { b -> rest.indexOfFirst { it.id == b } } ?: rest.size
+        val next = rest.take(at) + moving + rest.drop(at)
+        if (next != saved) writeRemotes(next)
     }
 
     /** Forget the remote [id]: it, its reconnect token and its last session. Other remotes stay. */

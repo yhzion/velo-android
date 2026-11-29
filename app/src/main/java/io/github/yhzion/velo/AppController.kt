@@ -490,6 +490,9 @@ class AppController(
     /** Make the saved remote at [url] the one the workspace draws. */
     fun activate(url: String) = remotes.activate(url)
 
+    /** Move the saved remote [id] just before the row [before], or to the end for null (#317). No server is told. */
+    fun moveRemote(id: String, before: String?) = remotes.move(id, before)
+
     /**
      * Save a remote on the phone and connect to it: a server found on the tailnet, a typed
      * URL or a scanned QR code. Returns the label of the saved remote that already has [url]
