@@ -97,7 +97,8 @@ class RailTouchSwitchTest {
         app.settings.saveHaptics(haptics)
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
                         Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },

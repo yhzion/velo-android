@@ -94,9 +94,16 @@ class RemoteReorderTest {
         return rest.take(at) + moving + rest.drop(at)
     }
 
+    /**
+     * A remote row's tap as the core answers here (#314): a connected remote with sessions folds; home-nas, offline with
+     * nothing listed, is selected.
+     */
+    private val taps = FakeRemoteTapRules(tap = RemoteTap.Collapse, taps = mapOf(RemoteRowFacts(false, 0, false, false) to RemoteTap.Select))
+
     private fun show(rules: FakeReorderRules, state: SidebarState = SidebarState()) {
         compose.setContent {
-            CompositionLocalProvider(LocalReorderRules provides rules) {
+            CompositionLocalProvider(LocalReorderRules provides rules, LocalRemoteTapRules provides taps,
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 val hosts = (saved + listOfNotNull(removed)).map { r ->
                     SidebarHost(r, states.getValue(r.id), ActivityReadState(), active = r == studio, removed = r == removed)
@@ -234,9 +241,16 @@ class RemoteReorderTest {
 
     @Test fun aTapOnARemoteRowIsStillATap() {
         show(FakeReorderRules(lifts = true))
+        // Since #314 a tap on a row with sessions under it folds them; it lifts nothing.
+        compose.onNodeWithTag("session-header-ci").assertExists()
         compose.onNodeWithTag("remote-row-build-server").performClick()
         compose.waitForIdle()
-        assertEquals(listOf(build), selected)
+        compose.onNodeWithTag("session-header-ci").assertDoesNotExist()
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        // With nothing to fold the tap selects, as before.
+        compose.onNodeWithTag("remote-row-home-nas").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(nas), selected)
         compose.onNodeWithTag("drop-slot").assertDoesNotExist()
     }
 
@@ -328,9 +342,11 @@ class RemoteReorderTest {
                 }
             }
             val layer = remember { OverlayLayer() }
-            VeloTheme(UiSize.Medium) {
-                OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Remotes))
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Remotes))
+                    }
                 }
             }
         }
