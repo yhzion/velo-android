@@ -539,16 +539,24 @@ internal fun Workspace(
         confirm != null || composer != null || renaming != null || adding || removing != null || keyboardPaste != null ||
         linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
-    // The shake that moves the rail (#301). The core feels it on a sensor thread of its own, only while the core's rules
-    // say it is the switch action now, the workspace is resumed, and nothing covers it: the settings, an overlay of the
-    // workspace, or a notification's screen (which leaves this composition above). Each shake moves the rail once.
-    val shakeMovesRail = !settingsOpen && !overlayOpen && railAction == RailSwitchAction.Shake
+    // The shake that moves the rail (#301). The core feels it on a sensor thread of its own while the core's rules say it
+    // is the switch action now, the workspace is resumed and the settings are closed (a notification's screen leaves this
+    // composition above). The sensor stays on under everything else, so the core's quiet after a shake goes on and no
+    // binder call is made as an overlay opens or closes. Each shake moves the rail once, unless something holds the
+    // workspace then: an overlay of it, a window over it that took the focus (an app dialog, a popup, the pulled-down
+    // notification shade; the soft keyboard takes none), or a finger on the window wheel or pinching the overview. That
+    // shake is dropped, with no feel, and not kept for later: the rail would move under the finger, or long after.
+    val feelShakes = !settingsOpen && railAction == RailSwitchAction.Shake
+    val windowInfo = LocalWindowInfo.current
     val onShake by rememberUpdatedState {
-        onFlipRail()
-        haptic(Feel.Confirm)
+        val held = overlayOpen || !windowInfo.isWindowFocused || overview.wheel || overview.pinching
+        if (!held) {
+            onFlipRail()
+            haptic(Feel.Confirm)
+        }
     }
-    LifecycleResumeEffect(shakeMovesRail, app.railShake, view) {
-        val stopShakes = if (shakeMovesRail) feelRailShakes(view, app.railShake) { onShake() } else null
+    LifecycleResumeEffect(feelShakes, app.railShake, view) {
+        val stopShakes = if (feelShakes) feelRailShakes(view, app.railShake) { onShake() } else null
         onPauseOrDispose { stopShakes?.invoke() }
     }
     SideEffect {

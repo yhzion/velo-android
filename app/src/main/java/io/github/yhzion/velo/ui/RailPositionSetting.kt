@@ -1,8 +1,5 @@
 package io.github.yhzion.velo.ui
 
-import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -127,15 +124,6 @@ object NativeRailRules : RailRules {
 
 /** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */
 const val NoMotionSensorNote = "No motion sensor on this device"
-
-/**
- * Whether the device has a motion sensor a shake can be felt with: linear acceleration, or else the accelerometer.
- * The app asks it once ([io.github.yhzion.velo.AppController.shakeAvailable]).
- */
-fun hasMotionSensor(context: Context): Boolean {
-    val sensors = context.getSystemService(SensorManager::class.java) ?: return false
-    return sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) != null || sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
-}
 
 /**
  * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.

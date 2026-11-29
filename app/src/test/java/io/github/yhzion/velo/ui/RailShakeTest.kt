@@ -12,9 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -31,10 +34,12 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,11 +49,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowViewRootImpl
 
 /**
  * The shake that moves the rail (#301): the workspace feels shakes only while the core's rules say the shake is the
- * switch action now ([RailRules.activeAction], here a [FakeRailRules]), the workspace is resumed and nothing covers it,
- * and each shake moves the rail once. The sensor is the core's; here a [FakeRailShake] is shaken by the test.
+ * switch action now ([RailRules.activeAction], here a [FakeRailRules]), the workspace is resumed and the settings are
+ * closed. Each shake moves the rail once, unless an overlay, a window that took the focus or a finger on the window
+ * wheel holds the workspace: then it is dropped, and the sensor stays on. The sensor is the core's; here a
+ * [FakeRailShake] is shaken by the test.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,9 +70,11 @@ class RailShakeTest {
     private var conn: HostConnection? = null
     private var app: AppController? = null
     private var settingsOpen by mutableStateOf(false)
+    /** Whether an app dialog is up beside the workspace, as MainActivity puts the SSH questions over it. */
+    private var dialogShown by mutableStateOf(false)
     private val lifecycle = TestLifecycle()
 
-    private val state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
+    private var state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
         windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))))
 
     /** The workspace's lifecycle, which the test pauses and resumes. */
@@ -96,6 +107,7 @@ class RailShakeTest {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = settingsOpen, onSettings = {}, onTailscale = {})
+                    if (dialogShown) VeloDialog(DialogTitle, onDismissRequest = {}, confirmText = "Trust", onConfirm = {})
                 }
             }
         }
@@ -165,17 +177,94 @@ class RailShakeTest {
         assertEquals(2, shake.startedAt.size)
     }
 
-    @Test fun anOverlayOfTheWorkspaceStopsTheShake() {
+    /**
+     * The workspace's window gaining or losing the focus to a window over it. On a device the window manager does it as
+     * a dialog opens and closes; Robolectric moves no focus, so the test hands it over.
+     */
+    private fun workspaceWindowFocused(focused: Boolean) {
+        Shadow.extract<ShadowViewRootImpl>(view.rootView.parent).callWindowFocusChanged(focused)
+    }
+
+    /** Whether the last haptic of the workspace was the confirm a moved rail gives. */
+    private fun confirmed() = shadowOf(view).lastHapticFeedbackPerformed() == HapticFeedbackConstants.CONFIRM
+
+    @Test fun anOverlayOfTheWorkspaceDropsTheShakeAndKeepsTheSensorOn() {
         val shake = FakeRailShake()
-        workspace(FakeRailRules(active = RailSwitchAction.Shake), shake)
-        // The sidebar covers no pane on its own: the shake goes on.
+        val rules = FakeRailRules(active = RailSwitchAction.Shake, flipped = RailFlip(RailPosition.Dynamic, onLeft = true))
+        val app = workspace(rules, shake)
+        // The sidebar covers no pane on its own: a shake moves the rail.
         compose.onNodeWithTag("rail-sidebar").performClick()
         settle()
-        assertTrue(shake.running)
         compose.onNodeWithTag("command-palette-button").performClick()
         settle()
         assertTrue("the palette is open", compose.onAllNodes(hasSetTextAction() and hasContentDescription("Command Palette")).fetchSemanticsNodes().isNotEmpty())
-        assertFalse(shake.running)
+        shake.shake()
+        settle()
+        assertEquals(emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        assertFalse("no feel for a dropped shake", confirmed())
+        // The sensor stayed on through it: not stopped, not started again.
+        assertTrue(shake.running)
+        assertEquals(0, shake.stops)
+        assertEquals(1, shake.startedAt.size)
+    }
+
+    @Test fun aDialogOverTheWorkspaceDropsTheShake() {
+        val shake = FakeRailShake()
+        val rules = FakeRailRules(active = RailSwitchAction.Shake, flipped = RailFlip(RailPosition.Dynamic, onLeft = true))
+        val app = workspace(rules, shake)
+        // An app dialog is a window of its own over the workspace's, and takes the focus from it.
+        dialogShown = true
+        workspaceWindowFocused(false)
+        settle()
+        assertTrue("the dialog is up", compose.onAllNodes(hasText(DialogTitle)).fetchSemanticsNodes().isNotEmpty())
+        shake.shake()
+        settle()
+        assertEquals(emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        assertFalse("no feel for a dropped shake", confirmed())
+        assertTrue(shake.running)
+        assertEquals(1, shake.startedAt.size)
+
+        // Closed, the next shake moves the rail.
+        dialogShown = false
+        workspaceWindowFocused(true)
+        settle()
+        shake.shake()
+        settle()
+        assertEquals(listOf(RailFlip(RailPosition.Dynamic, false)), rules.flipsAsked)
+        assertTrue(app.settings.railOnLeft)
+        assertTrue(confirmed())
+    }
+
+    @Test fun aFingerHoldingTheWindowWheelDropsTheShake() {
+        state = state.copy(windows = state.windows + WindowInfo("w2", layout = LayoutNode(block = "b")))
+        val shake = FakeRailShake()
+        val rules = FakeRailRules(active = RailSwitchAction.Shake, flipped = RailFlip(RailPosition.Dynamic, onLeft = true))
+        val app = workspace(rules, shake)
+        val strip = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().single().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(strip.center) }
+        repeat(80) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue("held, the wheel is up in the strip's place", compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().isEmpty())
+        compose.runOnUiThread { shake.shake() }
+        repeat(40) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("the rail stays under the finger", emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        assertFalse("no feel for a dropped shake", confirmed())
+
+        // Let go, the wheel picks and closes; the dropped shake is not kept for later, and the next one moves the rail.
+        compose.onRoot().performTouchInput { up() }
+        repeat(120) { compose.mainClock.advanceTimeByFrame() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        shake.shake()
+        settle()
+        assertEquals(listOf(RailFlip(RailPosition.Dynamic, false)), rules.flipsAsked)
+        assertTrue(app.settings.railOnLeft)
+        assertTrue(confirmed())
     }
 
     @Test fun aPausedWorkspaceFeelsNoShake() {
@@ -223,3 +312,5 @@ class RailShakeTest {
         assertEquals(1, shake.startedAt.size)
     }
 }
+
+private const val DialogTitle = "Trust this host?"
