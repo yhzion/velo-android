@@ -666,7 +666,7 @@ private val BoardActions = SidebarActions(
  * home-nas, whose connection failed with nothing listed. A remote row's tap is the core's rule's ([SceneRemoteTaps]).
  */
 @Composable
-internal fun BoardSidebar(folded: Set<String>) {
+internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
     val now = remember { System.currentTimeMillis() }
     fun tab(id: String, label: String, program: String, panes: Int, cwd: String, activity: String = "idle", ago: Long? = null, active: Boolean = false,
         kind: String? = null) =
