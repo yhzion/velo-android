@@ -266,6 +266,31 @@ class RailTouchSwitchTest {
         assertEquals(listOf(RailFlip(RailPosition.Dynamic, onLeft = false)), rules.flipsAsked)
     }
 
+    @Test fun aLongPressWhileTwoFingersPinchTheOverviewLeavesTheRailBesideThem() {
+        val rules = workspace(RailSwitchAction.LongPressSidebar)
+        val pane = compose.onNodeWithTag("pane-area").fetchSemanticsNode().boundsInRoot
+        val button = compose.onNodeWithTag("rail-sidebar").fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        // Two fingers come together past the smallest text size: the overview opens part way under them, and they hold it.
+        compose.onRoot().performTouchInput { pinchIn(pane.center, from = pane.width * 0.4f, to = pane.width * 0.16f) }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue("the overview is part way open, the text on its way back", conn!!.scaleOf("a") < 1f)
+        forgetHaptic()
+        // A third finger holds the sidebar button past the long press.
+        compose.onRoot().performTouchInput { down(2, button.center) }
+        repeat(80) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("the rail stays beside the pinch", emptyList<RailFlip>(), rules.flipsAsked)
+        assertNotEquals("no feel for a dropped long press", HapticFeedbackConstants.CONFIRM, lastHaptic())
+        compose.onRoot().performTouchInput { up(2); up(1); up(0) }
+        repeat(120) { compose.mainClock.advanceTimeByFrame() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(emptyList<RailFlip>(), rules.flipsAsked)
+        // With the fingers lifted, the long press moves the rail again.
+        longPressSidebar()
+        assertEquals(listOf(RailFlip(RailPosition.Dynamic, onLeft = false)), rules.flipsAsked)
+    }
+
     @Test fun theLongPressFeelsNothingWithHapticsOff() {
         val rules = workspace(RailSwitchAction.LongPressSidebar, haptics = false)
         forgetHaptic()

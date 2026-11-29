@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -342,6 +343,27 @@ class RailShakeTest {
         assertTrue(app.settings.railOnLeft)
     }
 
+    /** The pinch's fingers are down as well, so the finger down on the workspace drops this shake too, not only the pinch. */
+    @Test fun aPinchOfTheOverviewDropsTheShake() {
+        val shake = FakeRailShake()
+        val rules = FakeRailRules(active = RailSwitchAction.Shake, flipped = RailFlip(RailPosition.Dynamic, onLeft = true))
+        val app = workspace(rules, shake)
+        val pane = compose.onNodeWithTag("pane-area").fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        // Two fingers come together past the smallest text size: the pinch opens the overview part way, and holds it.
+        compose.onRoot().performTouchInput { pinchIn(pane.center, from = pane.width * 0.4f, to = pane.width * 0.16f) }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue("the overview is part way open, the text on its way back", conn!!.scaleOf("a") < 1f)
+        compose.runOnUiThread { shake.shake() }
+        assertEquals("the rail stays beside the pinch", emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        assertFalse("no feel for a dropped shake", confirmed())
+        compose.onRoot().performTouchInput { up(0); up(1) }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals("the dropped shake is not kept", emptyList<RailFlip>(), rules.flipsAsked)
+    }
+
     @Test fun aPausedWorkspaceFeelsNoShake() {
         val shake = FakeRailShake()
         workspace(FakeRailRules(active = RailSwitchAction.Shake), shake)
@@ -390,3 +412,18 @@ class RailShakeTest {
 
 private const val DialogTitle = "Trust this host?"
 
+/**
+ * Two fingers (pointers 0 and 1) land [from] px either side of [center] and come in to [to] px in ten moves, and stay
+ * down: a pinch in, which past the smallest text size opens the overview. The first move is the touch slop's: the
+ * pinch's ratio counts from the second.
+ */
+internal fun TouchInjectionScope.pinchIn(center: Offset, from: Float, to: Float) {
+    down(0, center - Offset(from, 0f))
+    down(1, center + Offset(from, 0f))
+    for (i in 1..10) {
+        val half = from + (to - from) * i / 10
+        updatePointerTo(0, center - Offset(half, 0f))
+        updatePointerTo(1, center + Offset(half, 0f))
+        move()
+    }
+}
