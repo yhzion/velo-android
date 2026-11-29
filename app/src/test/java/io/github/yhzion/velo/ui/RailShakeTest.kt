@@ -56,8 +56,8 @@ import org.robolectric.shadows.ShadowViewRootImpl
 /**
  * The shake that moves the rail (#301): the workspace feels shakes only while the core's rules say the shake is the
  * switch action now ([RailRules.activeAction], here a [FakeRailRules]), the workspace is resumed and the settings are
- * closed. Each shake moves the rail once, unless an overlay, a window that took the focus or a finger on the window
- * wheel holds the workspace: then it is dropped, and the sensor stays on. The sensor is the core's; here a
+ * closed. Each shake moves the rail once, unless an overlay, a window that took the focus, a finger on the window
+ * wheel or any finger down on the workspace holds it: then it is dropped, and the sensor stays on. The sensor is the core's; here a
  * [FakeRailShake] is shaken by the test.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -285,6 +285,35 @@ class RailShakeTest {
         assertEquals(listOf(RailFlip(RailPosition.Dynamic, false)), rules.flipsAsked)
         assertTrue(app.settings.railOnLeft)
         assertTrue(confirmed())
+    }
+
+    @Test fun aFingerOnAPaneDropsTheShakeAndItsLiftLetsTheNextOneMove() {
+        val shake = FakeRailShake()
+        val rules = FakeRailRules(active = RailSwitchAction.Shake, flipped = RailFlip(RailPosition.Dynamic, onLeft = true))
+        val app = workspace(rules, shake)
+        // The rail is on the right: the middle of the workspace is the pane's.
+        val panes = compose.onNodeWithTag("screen-workspace").fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(panes.center) }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        compose.runOnUiThread { shake.shake() }
+        assertEquals("the rail stays beside the thumb", emptyList<RailFlip>(), rules.flipsAsked)
+        assertFalse(app.settings.railOnLeft)
+        assertFalse("no feel for a dropped shake", confirmed())
+        // Not for an overlay: the press is too short for the pane's menu.
+        assertTrue("no overlay is up", compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals("the dropped shake is not kept", emptyList<RailFlip>(), rules.flipsAsked)
+        shake.shake()
+        settle()
+        assertEquals(listOf(RailFlip(RailPosition.Dynamic, false)), rules.flipsAsked)
+        assertTrue(app.settings.railOnLeft)
+        assertTrue(confirmed())
+        assertTrue(shake.running)
+        assertEquals(1, shake.startedAt.size)
     }
 
     @Test fun aPausedWorkspaceFeelsNoShake() {

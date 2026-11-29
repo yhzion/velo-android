@@ -539,17 +539,23 @@ internal fun Workspace(
         confirm != null || composer != null || renaming != null || adding || removing != null || keyboardPaste != null ||
         linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
+    // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
+    // the root's view, so the count rises with each finger that lands and pressedNow follows them all (#384).
+    // Nothing in composition reads pressedNow, so keeping it costs no recomposition.
+    var touchEpoch by remember { mutableIntStateOf(0) }
+    var pressedNow by remember { mutableStateOf(false) }
     // The shake that moves the rail (#301). The core feels it on a sensor thread of its own while the core's rules say it
     // is the switch action now, the workspace is resumed and the settings are closed (a notification's screen leaves this
     // composition above). The sensor stays on under everything else, so the core's quiet after a shake goes on and no
     // binder call is made as an overlay opens or closes. Each shake moves the rail once, unless something holds the
     // workspace then: an overlay of it, a window over it that took the focus (an app dialog, a popup, the pulled-down
-    // notification shade; the soft keyboard takes none), or a finger on the window wheel or pinching the overview. That
-    // shake is dropped, with no feel, and not kept for later: the rail would move under the finger, or long after.
+    // notification shade; the soft keyboard takes none), a finger on the window wheel or pinching the overview, or any
+    // finger down on the workspace (a thumb on a pane as the hand shakes the phone: [pressedNow]). That shake is
+    // dropped, with no feel, and not kept for later: the rail would move under the finger, or long after.
     val feelShakes = !settingsOpen && railAction == RailSwitchAction.Shake
     val windowInfo = LocalWindowInfo.current
     val onShake by rememberUpdatedState {
-        val held = overlayOpen || !windowInfo.isWindowFocused || overview.wheel || overview.pinching
+        val held = overlayOpen || !windowInfo.isWindowFocused || overview.wheel || overview.pinching || pressedNow
         if (!held) {
             onFlipRail()
             haptic(Feel.Confirm)
@@ -672,11 +678,6 @@ internal fun Workspace(
         if (keyboard) input.hideTerminalKeyboard() else if (canType) input.showTerminalKeyboard()
     }
 
-    // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
-    // the root's view, so the count rises with each finger that lands and pressedNow follows them all (#384).
-    // Nothing in composition reads pressedNow, so keeping it costs no recomposition.
-    var touchEpoch by remember { mutableIntStateOf(0) }
-    var pressedNow by remember { mutableStateOf(false) }
     // Edge to edge: keep panes, key bar and rail clear of the soft keyboard and system bars.
     WorkspaceRow(railOnLeft, gap,
         Modifier.testTag("screen-workspace").fillMaxSize().background(backdrop.surface).windowInsetsPadding(WindowInsets.screenSafeDrawing)
@@ -999,8 +1000,10 @@ internal fun Workspace(
             onSidebar = { sidebar = !sidebar; haptic() },
             page = railPage(state.windows.map { it.id }, window?.id, front = if (overview.wheel) overview.wheelFront else -1),
             // The long press on the sidebar button moves the rail while it is the switch action; a tap is still the sidebar's.
+            // As with the shake, a long press while another finger holds the window wheel or pinches the overview is
+            // dropped, with no feel: the rail would slip from under that finger.
             onLongPressSidebar = if (railAction == RailSwitchAction.LongPressSidebar) {
-                { onFlipRail(); haptic(Feel.Confirm) }
+                { if (!overview.wheel && !overview.pinching) { onFlipRail(); haptic(Feel.Confirm) } }
             } else null,
             railOnLeft = railOnLeft,
             // Behind the sidebar that covers the panes the overview is not seen: the button shows it.

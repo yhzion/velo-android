@@ -12,7 +12,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.doubleClick
@@ -35,6 +37,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -64,7 +67,7 @@ class RailTouchSwitchTest {
     private var app: AppController? = null
     private val judges = FakeRailTapJudges(FakeRailTapJudges.onTheSecondLift)
 
-    private val state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
+    private var state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
         windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))))
 
     @After fun destroy() {
@@ -233,6 +236,32 @@ class RailTouchSwitchTest {
         compose.onNodeWithTag("sidebar").assertDoesNotExist()
         assertEquals(1, rules.flipsAsked.size)
         assertEquals(NoHaptic, lastHaptic())
+    }
+
+    @Test fun aLongPressWhileAFingerHoldsTheWindowWheelLeavesTheRailUnderIt() {
+        state = state.copy(windows = state.windows + WindowInfo("w2", layout = LayoutNode(block = "b")))
+        val rules = workspace(RailSwitchAction.LongPressSidebar)
+        val strip = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().single().boundsInRoot
+        val button = compose.onNodeWithTag("rail-sidebar").fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(0, strip.center) }
+        repeat(80) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue("held, the wheel is up", compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().isEmpty())
+        forgetHaptic()
+        // A second finger holds the sidebar button past the long press.
+        compose.onRoot().performTouchInput { down(1, button.center) }
+        repeat(80) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("the rail stays under the wheel's finger", emptyList<RailFlip>(), rules.flipsAsked)
+        assertNotEquals("no feel for a dropped long press", HapticFeedbackConstants.CONFIRM, lastHaptic())
+        compose.onRoot().performTouchInput { up(1) }
+        compose.onRoot().performTouchInput { up(0) }
+        repeat(120) { compose.mainClock.advanceTimeByFrame() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(emptyList<RailFlip>(), rules.flipsAsked)
+        // With the wheel let go, the long press moves the rail again.
+        longPressSidebar()
+        assertEquals(listOf(RailFlip(RailPosition.Dynamic, onLeft = false)), rules.flipsAsked)
     }
 
     @Test fun theLongPressFeelsNothingWithHapticsOff() {

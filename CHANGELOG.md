@@ -8,7 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Sidebar tiles now identify Antigravity, Copilot, Cursor, Kiro, Amp, Kimi, Bash, Vim, Node.js, GitHub CLI, fish, Bun and pnpm. Codex shows the OpenAI knot.
 - Settings › Appearance › Rail position puts the rail on the left or right edge, or lets you move it between them; the sidebar and the window wheel's names follow it, and the palette moves it too.
 - With Rail position set to Dynamic, a double tap on the rail's free strip or a long press on its Sidebar button, as Switch action picks, moves the rail to the other edge.
-- In Dynamic, the Shake switch action moves the rail to the other edge once each time you shake the phone side to side, but not while a dialog, a menu or the window wheel is up.
+- In Dynamic, the Shake switch action moves the rail to the other edge once each time you shake the phone side to side, but not while you touch the screen or a dialog, a menu or the window wheel is up.
 
 ### Changed
 - The sidebar's top device row now shows the configurable Tailscale node name instead of the MagicDNS address, in every connection state.
