@@ -4130,6 +4130,12 @@ test "Core: the tab and session intents send these requests" {
     // An empty label restores the server's own name.
     core.command("{\"op\":\"renameWindow\",\"session\":\"session:b\",\"window\":\"window:b1\",\"label\":\"\"}");
     try expectRequest(core, "session.set_window_label", "{\"session_id\":\"session:b\",\"window_id\":\"window:b1\",\"label\":\"\"}");
+    // A session that is not selected moves as it is: the bootstrap lets the connection move any.
+    core.command("{\"op\":\"moveSession\",\"session\":\"session:b\",\"before\":\"session:a\"}");
+    try expectRequest(core, "session.move", "{\"session_id\":\"session:b\",\"before_session_id\":\"session:a\"}");
+    core.command("{\"op\":\"moveSession\",\"session\":\"session:a\"}");
+    try expectRequest(core, "session.move", "{\"session_id\":\"session:a\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, "session.move"));
     try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
     try testing.expectEqual(@as(usize, 1), queued(core, "session.attach"));
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
@@ -4170,6 +4176,7 @@ test "Core: the session intents without a connection report not_connected" {
         "{\"op\":\"renameWindow\",\"session\":\"session:b\",\"window\":\"window:b1\",\"label\":\"logs\"}",
         "{\"op\":\"newWindow\",\"session\":\"session:b\"}",
         "{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}",
+        "{\"op\":\"moveSession\",\"session\":\"session:b\",\"before\":\"session:a\"}",
     };
     for (intents) |text| core.command(text);
     try testing.expectEqual(intents.len, recorder.errors.items.len);

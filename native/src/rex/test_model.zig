@@ -1270,6 +1270,12 @@ test "payload builders: documented field names" {
             "{\"session_id\":\"" ++ session_id ++ "\",\"window_id\":\"" ++ window_id ++ "\",\"label\":\"\"}",
             try protocol.setWindowLabel(a, session_id, window_id, ""),
         );
+        // A session moves before another, or to the end with no `before_session_id`.
+        try testing.expectEqualStrings(
+            "{\"session_id\":\"" ++ session_id ++ "\",\"before_session_id\":\"session:b\"}",
+            try protocol.moveSession(a, session_id, "session:b"),
+        );
+        try testing.expectEqualStrings("{\"session_id\":\"" ++ session_id ++ "\"}", try protocol.moveSession(a, session_id, null));
     }
     {
         // Exact text: the server reads these names, and `mode` must be `take`.
@@ -1464,10 +1470,17 @@ test "parseIntent: every op Kotlin sends" {
     try testing.expectEqualStrings("window:v", move_tab.move_window.before.?);
     const move_tab_last = try protocol.parseIntent(a, "{\"op\":\"moveWindow\",\"session\":\"session:s\",\"window\":\"window:w\"}");
     try testing.expect(move_tab_last.move_window.before == null);
+    const move_session = try protocol.parseIntent(a, "{\"op\":\"moveSession\",\"session\":\"session:s\",\"before\":\"session:t\"}");
+    try testing.expectEqualStrings("session:s", move_session.move_session.session);
+    try testing.expectEqualStrings("session:t", move_session.move_session.before.?);
+    const move_session_last = try protocol.parseIntent(a, "{\"op\":\"moveSession\",\"session\":\"session:s\",\"before\":null}");
+    try testing.expectEqualStrings("session:s", move_session_last.move_session.session);
+    try testing.expect(move_session_last.move_session.before == null);
     // Closing, renaming and moving never guess their target.
     for ([_][]const u8{
         "{\"op\":\"moveWindow\",\"session\":\"session:s\"}",
         "{\"op\":\"moveWindow\",\"window\":\"window:w\"}",
+        "{\"op\":\"moveSession\",\"before\":\"session:t\"}",
         "{\"op\":\"closeWindow\",\"window\":\"window:w\"}",
         "{\"op\":\"closeWindow\",\"session\":\"session:s\"}",
         "{\"op\":\"closeSession\"}",

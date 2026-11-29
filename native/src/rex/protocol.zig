@@ -69,6 +69,7 @@ pub const methods = struct {
     pub const hostsList = "hosts.list";
     pub const hostsPut = "hosts.put";
     pub const hostsRemove = "hosts.remove";
+    pub const moveSession = "session.move";
 };
 
 // --- control messages -----------------------------------------------------------------
@@ -485,6 +486,20 @@ pub fn moveWindow(gpa: Allocator, session: Id, window: Id, before: ?Id) Allocato
     b.field("session_id", session);
     b.field("window_id", window);
     if (before) |w| b.field("before_window_id", w);
+    b.end();
+    return b.finish();
+}
+
+/// `session.move`: put `session` before session `before` in the order every client lists;
+/// null puts it at the end. The bootstrap's `event_scope` lets this connection move any
+/// session, attached or not (the server answers `conflict` only on a connection that
+/// never attached).
+pub fn moveSession(gpa: Allocator, session: Id, before: ?Id) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    if (before) |s| b.field("before_session_id", s);
     b.end();
     return b.finish();
 }
@@ -1000,6 +1015,8 @@ pub const Intent = union(enum) {
     resume_session: ?[]const u8,
     /// The label prefix of the sessions that exist for this core; "" is no fence.
     fence: []const u8,
+    /// Put `session` before session `before` in the server's order; null puts it at the end.
+    move_session: struct { session: Id, before: ?Id },
     unknown,
 };
 
@@ -1028,7 +1045,8 @@ pub const UndoMove = union(enum) {
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
-/// hostsPut{id,label,url}, hostsRemove{id}, detach, resumeSession{session?}, fence{prefix?}.
+/// hostsPut{id,label,url}, hostsRemove{id}, detach, resumeSession{session?}, fence{prefix?},
+/// moveSession{session,before?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1); a paste without `confirmed` is not confirmed. Everything returned
 /// lives in `arena`.
@@ -1039,7 +1057,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, hostsPut, hostsRemove, detach, resumeSession, fence };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, hostsPut, hostsRemove, detach, resumeSession, fence, moveSession };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1186,5 +1204,9 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             const prefix = model.get(root, "prefix") orelse return .{ .fence = "" };
             return .{ .fence = model.str(prefix) orelse return .unknown };
         },
+        .moveSession => return .{ .move_session = .{
+            .session = session orelse return .unknown,
+            .before = model.str(model.get(root, "before")),
+        } },
     }
 }
