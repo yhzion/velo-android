@@ -250,15 +250,17 @@ private fun LayoutTree(
         if (own != null) local[split] = own
         onDispose { local.remove(split) }
     }
-    BoxWithConstraints(modifier) {
+    // Each split is a traversal group whose children read in layout order (first side, divider, second side),
+    // so nested splits and narrow or squeezed panes cannot interleave panes or pull a divider out of place (#337).
+    BoxWithConstraints(modifier.semantics { isTraversalGroup = true }) {
         if (node.dir == "column") Column(Modifier.fillMaxSize()) {
-            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxWidth())
+            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxWidth().semantics { traversalIndex = 0f })
             Spacer(Modifier.height(gap))
-            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxWidth())
+            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxWidth().semantics { traversalIndex = 2f })
         } else Row(Modifier.fillMaxSize()) {
-            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxHeight())
+            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxHeight().semantics { traversalIndex = 0f })
             Spacer(Modifier.width(gap))
-            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxHeight())
+            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxHeight().semantics { traversalIndex = 2f })
         }
         // No handle while the panes draw no controls: a drag is a command to a core that is down.
         if (!preview && controls && before != null && after != null) {
@@ -282,6 +284,7 @@ private fun LayoutTree(
             val handleSays: SemanticsPropertyReceiver.() -> Unit = {
                 contentDescription = if (column) "Resize panes above and below" else "Resize panes left and right"
                 progressBarRangeInfo = ProgressBarRangeInfo(r, 0.05f..0.95f)
+                traversalIndex = 1f
                 setProgress { value ->
                     currentCommit(value.coerceIn(0.05f, 0.95f))
                     true
@@ -340,19 +343,14 @@ private fun LayoutTree(
                     dragged = null
                 }
             }, contentAlignment = Alignment.Center) {
-                val grip = @Composable {
-                    Spacer((if (column) Modifier.size(32.dp, 3.dp) else Modifier.size(3.dp, 32.dp))
-                        .background(VeloTheme.paneFocus.copy(alpha = if (dragged == null) 0.5f else 1f), androidx.compose.foundation.shape.CircleShape))
-                }
-                // One node says the handle's name and takes its action: on the whole hit area with the grip in it, as
-                // before, or on the gap alone. So a screen reader's focus on it stays as the panes beside it are squeezed
-                // or given room. The grip is drawn where it was either way.
-                Box((if (column) Modifier.offset(y = saidAt).fillMaxWidth().height(saidAcross)
-                    else Modifier.offset(x = saidAt).width(saidAcross).fillMaxHeight()).align(Alignment.TopStart).semantics(properties = handleSays),
-                    contentAlignment = Alignment.Center) {
-                    if (!gapOnly) grip()
-                }
-                if (gapOnly) grip()
+                Spacer((if (column) Modifier.size(32.dp, 3.dp) else Modifier.size(3.dp, 32.dp))
+                    .background(VeloTheme.paneFocus.copy(alpha = if (dragged == null) 0.5f else 1f), androidx.compose.foundation.shape.CircleShape))
+                // One leaf node says the handle's name and takes its action, on the whole hit area or on the gap alone,
+                // so a screen reader's focus stays as panes are squeezed (#272). Keeping the grip beside it instead of
+                // inside it leaves this node a leaf, so Compose marks it screen-reader focusable and includes it in its
+                // traversal order rather than letting TalkBack read it first in the window (#337).
+                Spacer((if (column) Modifier.offset(y = saidAt).fillMaxWidth().height(saidAcross)
+                    else Modifier.offset(x = saidAt).width(saidAcross).fillMaxHeight()).align(Alignment.TopStart).semantics(properties = handleSays))
             }
         }
     }
@@ -440,7 +438,8 @@ private fun PaneCard(
     // A preview of the overview is a still while the row moves ([PaneStill]); a pane of the workspace never is.
     val card = LocalPaneStill.current
     var paneView by remember { mutableStateOf<PaneSurfaceView?>(null) }
-    Box(modifier.then(if (!preview && number > 0) Modifier.testTag("pane-$number") else Modifier).paneFrame(focused, radius, focusMark)) {
+    // Each pane card is a traversal group so its terminal surface and Move button stay paired, surface first (#337).
+    Box(modifier.then(if (!preview && number > 0) Modifier.testTag("pane-$number") else Modifier).semantics { isTraversalGroup = true }.paneFrame(focused, radius, focusMark)) {
         AndroidView(
             factory = { ctx -> PaneSurfaceView(ctx, conn, floating).also { paneView = it } },
             update = { v ->
@@ -478,7 +477,7 @@ private fun PaneCard(
                 }
             },
             onRelease = { v -> v.block = "" },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f },
         )
         if (card != null) PaneStillOver(paneView, preview, card)
         // The last child, so that it lies above the terminal view and takes its touches. A preview draws none.

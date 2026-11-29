@@ -27,6 +27,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A waiting tab's scrolling words in the sidebar now use the row's whole title width instead of the width of the tab's name.
 - After Move Up or Move Down from a menu or TalkBack, the moved session or remote stays in view in the sidebar, and TalkBack's focus stays on it.
 - A screen reader reads the connection state once in the capsule over paused panes, not again from the icon beside it, and still hears it change while input stays paused.
+- A screen reader now reads each pane resize divider between the sides it separates, after the preceding pane and its Move button, instead of first in the window.
 
 ## 2.16.2 - 2026-11-28
 

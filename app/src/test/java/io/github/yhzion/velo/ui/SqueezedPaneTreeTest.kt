@@ -204,9 +204,9 @@ class SqueezedPaneTreeTest {
             val along = if (said.endsWith("left and right")) bounds.width() else bounds.height()
             assertEquals("$said on $bounds", px(32f), along.toFloat(), 1f)
             assertTrue("$said can be set", info.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS))
-            // The node as before: the grip in it, a child of no words, so not a stop of its own.
-            assertEquals("$said holds the grip", 1, info.childCount)
-            assertFalse("$said as before", info.isScreenReaderFocusable)
+            // A leaf without the grip inside it, so Compose marks it screen-reader focusable and keeps it in traversal order (#337).
+            assertEquals("$said is a leaf", 0, info.childCount)
+            assertTrue("$said is in traversal order", info.isScreenReaderFocusable)
         }
     }
 
