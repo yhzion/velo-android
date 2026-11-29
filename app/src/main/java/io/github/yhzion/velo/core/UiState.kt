@@ -3,6 +3,7 @@ package io.github.yhzion.velo.core
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Transient
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.nullable
@@ -29,9 +30,32 @@ data class UiState(
     /** The remote's ports this phone forwards (#226), in the order they were made. */
     val forwards: List<ForwardInfo> = emptyList(),
 ) {
+    /**
+     * What the UI derives from this state and keeps with it ([StateMemo], #358): not on the wire. Main thread only.
+     * [copy] does not carry it: a copied state, [steady]'s for one, holds other titles and derives its own.
+     */
+    @Transient
+    internal val memo: StateMemo = StateMemo()
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
         fun decode(text: String): UiState = json.decodeFromString(serializer(), text)
+    }
+}
+
+/**
+ * What the UI derives from one [UiState] and keeps with it (#358): every consumer of that state gets the same
+ * result, a new state derives anew, and a state that is gone takes its results with it. The core keeps it and does
+ * not type what it holds. Main thread only: nothing guards the slots.
+ */
+internal class StateMemo {
+    private var slots: HashMap<Any, Any>? = null
+
+    /** What [key] derives, made once per state by [derive] and then the same instance. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> getOrPut(key: Any, derive: () -> T): T {
+        val held = (slots?.get(key)) as T?
+        if (held != null) return held
+        return derive().also { value -> (slots ?: HashMap<Any, Any>(32).also { slots = it })[key] = value }
     }
 }
 
