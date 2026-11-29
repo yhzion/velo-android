@@ -1,10 +1,7 @@
 package io.github.yhzion.velo.ui
 
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.view.View
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -50,6 +47,7 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.LiveSpeech
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.Speech
 import io.github.yhzion.velo.fidelity.fakeConnection
@@ -64,7 +62,6 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -84,7 +81,7 @@ import org.robolectric.annotation.GraphicsMode
 class NoticeSpeechTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
-    private val manager = ApplicationProvider.getApplicationContext<Application>().getSystemService(AccessibilityManager::class.java)
+    private val live = LiveSpeech(compose)
     private lateinit var view: View
     private var conn: HostConnection? = null
 
@@ -93,11 +90,7 @@ class NoticeSpeechTest {
     private val missing = "The remote has no file at /data/local/nosuch/missing-file.txt."
 
     /** A screen reader is on, before anything is composed: Compose sends its events only then. */
-    @Before fun screenReaderOn() {
-        shadowOf(manager).setEnabled(true)
-        shadowOf(manager).setTouchExplorationEnabled(true)
-        shadowOf(manager).setEnabledAccessibilityServiceList(listOf(AccessibilityServiceInfo()))
-    }
+    @Before fun screenReaderOn() = live.enableScreenReader()
 
     private var app: AppController? = null
 
@@ -108,46 +101,11 @@ class NoticeSpeechTest {
 
     private fun connection() = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
 
-    /** Lets Compose send the events it holds back (it sends them at most every 100 ms). */
-    private fun settle() {
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
-    }
+    private fun settle() = live.settle()
 
-    private fun mark() = shadowOf(manager).sentAccessibilityEvents.size
+    private fun mark() = live.mark()
 
-    /**
-     * What TalkBack reads out of the events sent since [from]: each content change whose source node is a live
-     * region, as the words of that node and of all its descendants (TalkBack reads a live region's whole subtree).
-     * The same words twice are read once: TalkBack skips words it says, has queued or said less than a second ago,
-     * and Compose sends the events of one change within a few hundred ms. A move comes seconds after the notice
-     * was first read, so that window does not hide it on the phone; here it starts after [from].
-     */
-    private fun readOut(from: Int): List<List<String>> = compose.runOnIdle {
-        val provider = view.accessibilityNodeProvider
-        shadowOf(manager).sentAccessibilityEvents.drop(from)
-            .filter { it.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED }
-            .mapNotNull { e -> sourceId(e).takeIf { it != Int.MAX_VALUE }?.let(provider::createAccessibilityNodeInfo) }
-            .filter { it.liveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE }
-            .map { subtreeWords(it) }
-            .distinct()
-    }
-
-    /** The words of [info] and of every node under it, in tree order. */
-    private fun subtreeWords(info: AccessibilityNodeInfo): List<String> {
-        val provider = view.accessibilityNodeProvider
-        val words = Speech.words(info).toMutableList()
-        for (c in 0 until info.childCount) {
-            val id = (AccessibilityNodeInfo::class.java.getMethod("getChildId", Int::class.javaPrimitiveType).invoke(info, c) as Long ushr 32).toInt()
-            provider.createAccessibilityNodeInfo(id)?.let { words += subtreeWords(it) }
-        }
-        return words
-    }
-
-    /** The virtual view id of [event]'s source: the high half of its hidden source node id (Int.MAX_VALUE for none). */
-    private fun sourceId(event: AccessibilityEvent): Int =
-        (AccessibilityEvent::class.java.getMethod("getSourceNodeId").invoke(event) as Long ushr 32).toInt()
+    private fun readOut(from: Int): List<List<String>> = live.readOut(from)
 
     private val device = DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok))
 
@@ -161,7 +119,7 @@ class NoticeSpeechTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
-                view = LocalView.current
+                view = live.attach(LocalView.current)
                 VeloTheme {
                     val heard = remember { HeardNotices() }
                     if (inSidebar.value) Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
@@ -252,7 +210,7 @@ class NoticeSpeechTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
-                view = LocalView.current
+                view = live.attach(LocalView.current)
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                     VeloTheme {
@@ -389,7 +347,7 @@ class NoticeSpeechTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
-                view = LocalView.current
+                view = live.attach(LocalView.current)
                 VeloTheme {
                     val heard = remember { HeardNotices() }
                     Box(Modifier.fillMaxWidth().height(tall.value.dp)) {
@@ -476,7 +434,7 @@ class NoticeSpeechTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
-                view = LocalView.current
+                view = live.attach(LocalView.current)
                 keyboardShown = WindowInsets.isImeVisible
                 VeloTheme {
                     Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
@@ -546,7 +504,7 @@ class NoticeSpeechTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
-                view = LocalView.current
+                view = live.attach(LocalView.current)
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                     VeloTheme { Box(Modifier.width(300.dp)) { ErrorNotice(c) } }
@@ -573,7 +531,7 @@ class NoticeSpeechTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
-                view = LocalView.current
+                view = live.attach(LocalView.current)
                 VeloTheme { ErrorNotice(c, text = { needsAnswerText("studio") }) }
             }
         }
