@@ -196,8 +196,71 @@ internal fun firstDialWaits(url: String, nodeStarting: Boolean, sshReady: Boolea
 internal fun dialsWhenSshReady(url: String, nodeStarting: Boolean): Boolean = isSshLocator(url) && !nodeStarting
 
 /**
+ * Reads the SSH pool's questions off the main thread and gives the main thread each list that
+ * differs from the last one it gave (#364): the read (JNI, into Go) and the decoding of its JSON
+ * were the main thread's at every poll, where only the answers need it ([SshQuestions.handle]).
+ * An unchanged list would change nothing there, so it is not posted. The pool is read once per
+ * [poll], one read at a time: one asked for while another runs follows it. [close] stops it for
+ * good: a read asked for before is not made, and a list posted before is not given. [poll] and
+ * [close] on the main thread; [handle] where [post] runs it.
+ */
+internal class SshQuestionReader(
+    private val pool: SshPool,
+    private val background: (Runnable) -> Unit,
+    private val post: (Runnable) -> Unit,
+    private val handle: (List<SshQuestion>) -> Unit,
+) {
+    private val lock = Any()
+    /** [close] was called: nothing of this reader runs any more. */
+    @Volatile private var closed = false
+    /** A read runs on [background] or waits there. Under [lock]. */
+    private var reading = false
+    /** [poll] came while [reading]: one more read follows the one under way. Under [lock]. */
+    private var again = false
+    /** The last list the main thread was given; null until one was. Under [lock]. */
+    private var given: List<SshQuestion>? = null
+    private val read = Runnable { readNow() }
+
+    /** Read the pool now, or right after the read under way. */
+    fun poll() {
+        synchronized(lock) {
+            if (closed) return
+            if (reading) {
+                again = true
+                return
+            }
+            reading = true
+            background(read)
+        }
+    }
+
+    private fun readNow() {
+        if (closed) return
+        // Not under [lock]: the main thread's [poll] does not wait for the pool.
+        val live = parseQuestions(pool.questions())
+        synchronized(lock) {
+            // Nothing to read (no pool yet, JSON this app cannot read) is no news: the queue is not "empty".
+            if (!closed && live != null && live != given) {
+                given = live
+                post { if (!closed) handle(live) }
+            }
+            if (again) {
+                again = false
+                background(read)
+            } else reading = false
+        }
+    }
+
+    /** The controller was destroyed: nothing of this reader runs later, and no list it read is given. */
+    fun close() {
+        synchronized(lock) { closed = true }
+    }
+}
+
+/**
  * The SSH pool's questions, answered from [secrets] or by the user. [poll] reads the pool's
- * queue (the app polls as [questionPollMs] says); a question the stores answer
+ * queue; the app reads it off the main thread ([SshQuestionReader], as [questionPollMs] says)
+ * and gives what it read to [handle]. A question the stores answer
  * never reaches the user. One the user must answer is [pending] (the oldest), and its login is
  * in [needsAnswer] until the user answers it or reconnects, or the remote connects or goes:
  * a question the pool dropped unanswered (120 s) leaves the remote waiting for the user, and
@@ -262,7 +325,15 @@ class SshQuestions(
 
     /** Read the pool's queue: answer what the stores can, ask the user the rest, drop what left. */
     fun poll() {
-        val live = parseQuestions(pool.questions()) ?: return
+        handle(parseQuestions(pool.questions()) ?: return)
+    }
+
+    /**
+     * What [poll] does with the pool's questions [live], which the app reads and decodes off the
+     * main thread ([SshQuestionReader]): answer what the stores can, ask the user the rest, drop
+     * what left. The same list again changes nothing. Main thread only.
+     */
+    fun handle(live: List<SshQuestion>) {
         val ids = live.mapTo(HashSet()) { it.id }
         // Timed out or withdrawn: no dialog can answer it any more. Its login stays in needsAnswer.
         asked.keys.retainAll(ids)

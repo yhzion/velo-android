@@ -84,3 +84,23 @@ internal class FakeKeys : SshKeyTool {
         }
     }
 }
+
+/**
+ * An [SshPool] whose queue is whatever [next] says, the pool's JSON: a test gives it in order.
+ * [reads] counts the reads; it answers nothing and installs nothing.
+ */
+internal class ScriptedPool(var next: String? = null) : SshPool {
+    var reads = 0
+    override fun questions(): String? { reads++; return next }
+    override fun answer(id: Long, answer: String, ok: Boolean): Boolean = false
+    override fun installKey(target: String, publicLine: String, timeoutMs: Int): Int = 0
+}
+
+/** A [SshQuestionReader]'s background that keeps what it is given: [run] runs the first, as its thread would. */
+internal class QueuedBackground : (Runnable) -> Unit {
+    private val queued = ArrayDeque<Runnable>()
+    /** The work waiting to run. */
+    val waiting: Int get() = queued.size
+    override fun invoke(r: Runnable) { queued.addLast(r) }
+    fun run() { queued.removeFirst().run() }
+}

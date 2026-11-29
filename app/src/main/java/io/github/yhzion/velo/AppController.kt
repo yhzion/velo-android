@@ -43,6 +43,7 @@ import io.github.yhzion.velo.ui.TapKey
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 
 /** Client-local appearance and keyboard settings, global to every host, persisted in private SharedPreferences. */
 class Settings(
@@ -323,6 +324,15 @@ class AppController(
         },
         reconnect = { target -> sshConnection(target)?.reconnect() },
         log = { Log.i(SSH_LOG, it) },
+    )
+
+    /** Reads the pool's questions, one at a time ([SshQuestionReader]); [destroy] shuts it. */
+    private val sshReads = Executors.newSingleThreadExecutor { Thread(it, "ssh-questions").apply { isDaemon = true } }
+    private val sshQuestionReader = SshQuestionReader(
+        pool = NativeSshPool,
+        background = { sshReads.execute(it) },
+        post = { main.post(it) },
+        handle = sshQuestions::handle,
     )
 
     /** [SshNative.init] succeeded: a change of the keys goes to the pool. Set on the setup thread. */
@@ -655,7 +665,7 @@ class AppController(
     private val sshPoll = object : Runnable {
         override fun run() {
             // One read after the last reason to poll ends: a question the pool dropped leaves the screen.
-            sshQuestions.poll()
+            sshQuestionReader.poll()
             val next = sshPollMs()
             sshPollDelay = next
             if (next != null) main.postDelayed(this, next)
@@ -673,7 +683,8 @@ class AppController(
     /**
      * Read the pool's questions as often as [questionPollMs] says: often while an ssh remote
      * dials or a question waits, seldom while they only retry, not at all otherwise. A reason to
-     * read sooner than the read already scheduled reads now.
+     * read sooner than the read already scheduled reads now. The read itself runs off the main
+     * thread ([SshQuestionReader]).
      */
     private fun pollSshQuestions() {
         val wanted = sshPollMs() ?: return
@@ -753,6 +764,9 @@ class AppController(
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.
         sshKeys.close()
+        // Nor a read of its questions, and no list it read is given later.
+        sshQuestionReader.close()
+        sshReads.shutdown()
         sshPollDelay = null
         remotes.destroy()
         notifications.release()
