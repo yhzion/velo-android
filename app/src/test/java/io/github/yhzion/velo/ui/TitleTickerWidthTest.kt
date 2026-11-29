@@ -67,7 +67,7 @@ class TitleTickerWidthTest {
         val words = title("ticker")
         val ink = words.inkColumns()
         assertTrue("no words drawn", ink.isNotEmpty())
-        // Before #320 the ink stopped a fade's width past "agy": about a sixth of the place.
+        // Before #320 the ink stopped a fade's width past "agy": about a tenth of the place.
         assertTrue("words end at ${ink.last()} of ${words.width}", ink.last() > words.width * 9 / 10)
     }
 

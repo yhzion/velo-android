@@ -232,7 +232,8 @@ internal fun TitleTicker(title: String, message: String, style: TextStyle, color
     // The place is the whole width it is given, as the row's title is (#320), and reaches [TickerInset] past it on
     // each side, as Rex for Mac's ticker does; the name inside it stands where the row's title would.
     Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-        val extra = (inset * 2).roundToPx()
+        // Twice the name's own pad, rounded the same, so the name stands on the title's pixel at any density.
+        val extra = inset.roundToPx() * 2
         val placeable = measurable.measure(constraints.copy(
             minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra))
         titleWidth = (placeable.width - extra).toDp().value
