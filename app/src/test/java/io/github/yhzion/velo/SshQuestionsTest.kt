@@ -276,6 +276,121 @@ class SshQuestionsTest {
         assertNull(parseQuestions("{"))
     }
 
+    // #364: the app reads the pool off the main thread and gives each list it read to
+    // [SshQuestions.handle], which does what a poll that read the list itself does.
+    @Test
+    fun aListGivenToBeHandledDoesWhatAPollReadingItDoes() {
+        val clock = longArrayOf(0L)
+        val polled = FakePool { clock[0] }
+        val given = FakePool { clock[0] }
+        val polledSecrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()).also { it.savePassword(target, "hunter2") }
+        val givenSecrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()).also { it.savePassword(target, "hunter2") }
+        val polledNotices = RecordingNotices()
+        val givenNotices = RecordingNotices()
+        val byPoll = SshQuestions(polled, polledSecrets, polledNotices)
+        val byList = SshQuestions(given, givenSecrets, givenNotices)
+
+        // An unknown host key, a password the host refused before, a prompt and a kind this app does not know.
+        val questions = listOf(hostKeyQuestion(), passwordQuestion(retry = true), SshQuestion(1, "prompt", target, "Code:"), SshQuestion(1, "agent", target, "t"))
+        for (q in questions) { polled.ask(q); given.ask(q) }
+        byPoll.poll()
+        byList.handle(parseQuestions(given.questions())!!)
+
+        assertEquals(byPoll.waiting(), byList.waiting())
+        assertEquals(byPoll.pending.value, byList.pending.value)
+        assertEquals(polled.answers, given.answers)
+        assertEquals(polledNotices.asked, givenNotices.asked)
+        assertEquals(polledSecrets.hasPassword(target), givenSecrets.hasPassword(target))
+        assertFalse(givenSecrets.hasPassword(target))
+
+        // The pool dropped the questions unanswered: they leave the screen, and the login still waits for the user.
+        clock[0] = 120_000
+        byPoll.poll()
+        byList.handle(parseQuestions(given.questions())!!)
+
+        assertNull(byList.pending.value)
+        assertEquals(byPoll.needsAnswer.value, byList.needsAnswer.value)
+        assertEquals(setOf(target), byList.needsAnswer.value)
+        assertEquals(polledNotices.cleared, givenNotices.cleared)
+    }
+
+    // #364: the pool is read off the main thread, which is given a list only when it differs from
+    // the last one it was given: an unchanged one changes nothing there, so it is not even posted.
+    @Test
+    fun theReaderGivesTheMainThreadOnlyAListThatChanged() {
+        val pool = ScriptedPool()
+        val main = FakeMain()
+        var posted = 0
+        val given = mutableListOf<List<SshQuestion>>()
+        val reader = SshQuestionReader(pool, background = { it.run() }, post = { posted++; main.post(it) }, handle = { given += it })
+
+        // Nothing to read (no pool yet): nothing is given, and nothing was learned of the queue.
+        reader.poll()
+        assertEquals(0, posted)
+
+        val key = hostKeyQuestion(7)
+        pool.next = Json.encodeToString(listOf(key))
+        reader.poll()
+        assertEquals(1, posted)
+        main.run()
+        assertEquals(listOf(listOf(key)), given)
+
+        // The same list: not posted.
+        reader.poll()
+        assertEquals(1, posted)
+
+        // The pool dropped the question: the empty list is a change, and it leaves the screen.
+        pool.next = "[]"
+        reader.poll()
+        main.run()
+        assertEquals(listOf(listOf(key), emptyList<SshQuestion>()), given)
+    }
+
+    @Test
+    fun aReaderReadsOneAtATimeAndNothingOnceClosed() {
+        val pool = ScriptedPool("[]")
+        val background = QueuedBackground()
+        val main = FakeMain()
+        var posted = 0
+        var given = 0
+        val reader = SshQuestionReader(pool, background, { posted++; main.post(it) }, { given++ })
+
+        // A poll asked for while a read waits is read after it: never two at once.
+        reader.poll()
+        reader.poll()
+        assertEquals(1, background.waiting)
+        assertEquals(0, pool.reads)
+        background.run()
+        assertEquals(1, pool.reads)
+        assertEquals(1, background.waiting)
+        assertEquals(1, posted)
+        background.run()
+        assertEquals(2, pool.reads)
+        assertEquals(0, background.waiting)
+        // The list did not change: the second read reached no thread.
+        assertEquals(1, posted)
+        main.run()
+        assertEquals(1, given)
+
+        // Closed: a read asked for before is not read, and nothing is read later.
+        pool.next = Json.encodeToString(listOf(hostKeyQuestion(1)))
+        reader.poll()
+        reader.close()
+        background.run()
+        assertEquals(2, pool.reads)
+        assertEquals(1, posted)
+        reader.poll()
+        assertEquals(0, background.waiting)
+
+        // A list posted before the close is not given after it.
+        val late = SshQuestionReader(pool, background, { main.post(it) }, { given++ })
+        late.poll()
+        background.run()
+        late.close()
+        main.run()
+        assertEquals(1, given)
+    }
+
     @Test
     fun secretsAreSealedAndThePublicLineIsNot() {
         val prefs = FakePrefs()
