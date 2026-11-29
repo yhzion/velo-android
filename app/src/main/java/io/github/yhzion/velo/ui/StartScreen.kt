@@ -409,7 +409,10 @@ fun StartScreen(
     // Above the layouts: folding or turning the phone while a login waits for its page, or for the browser, must not drop it.
     val login = rememberTailnetLogin(app)
     val uri = LocalUriHandler.current
-    val found = notYetRows(Tailnet.discovered, app.saved.filterNot { it.url == keep })
+    // Parsed once per change of the found servers, the saved remotes or the kept one, not once per frame of the opening.
+    val found = remember(Tailnet.discovered, app.saved, keep) {
+        notYetRows(Tailnet.discovered, app.saved.filterNot { it.url == keep })
+    }
     val progress by produceState(openingProgress(0), opening) {
         if (opening == null) return@produceState
         val start = withFrameMillis { it }

@@ -199,7 +199,24 @@ fun sshHostPort(url: String): String? {
 fun usableUrl(raw: String): String? = checkLocator(raw).url
 
 /** One machine, one key, however its URL is spelled: what remotes, tokens, sessions and connections are keyed by. */
-fun hostKey(url: String): String = usableUrl(url) ?: normalizeEndpoint(url)
+fun hostKey(url: String): String = hostKeys.get(url)
+
+/** The one [HostKeyCache] behind [hostKey]: a remote's URL is parsed on first use and remembered after that. */
+private val hostKeys = HostKeyCache(512) { usableUrl(it) ?: normalizeEndpoint(it) }
+
+/**
+ * Remembers what [compute] made of each input, up to [limit] entries, forgetting the one used
+ * longest ago first. Safe from any thread: the callers of [hostKey] are on the main thread, on
+ * the state thread and in the SSH pool. An unusable locator is remembered too, since
+ * [hostKey] gives it a key as well and that key must stay the same ([HostStore] files by it).
+ */
+internal class HostKeyCache(private val limit: Int, private val compute: (String) -> String) {
+    private val entries = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > limit
+    }
+
+    fun get(raw: String): String = synchronized(entries) { entries.getOrPut(raw) { compute(raw) } }
+}
 
 /** The remote that already reaches [url], however it is spelled; null when none does. */
 fun remoteWithUrl(remotes: List<Remote>, url: String): Remote? {
