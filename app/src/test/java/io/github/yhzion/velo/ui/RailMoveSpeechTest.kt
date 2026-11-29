@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
@@ -77,6 +78,7 @@ class RailMoveSpeechTest {
     private var conn: HostConnection? = null
     private var app: AppController? = null
     private var settingsOpen by mutableStateOf(false)
+    private var notification by mutableStateOf<PaneNotificationGate?>(null)
     private val lifecycle = TestLifecycle()
 
     private val state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
@@ -123,7 +125,7 @@ class RailMoveSpeechTest {
             ) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
-                        Workspace(controller, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                        Workspace(controller, c, remember { TerminalInputView(view.context) }, FoldInfo(), notification, remember { PaneNotificationLaunches() },
                             settingsOpen = settingsOpen, onSettings = { settingsOpen = true }, onTailscale = {})
                         if (settingsOpen) GroupCard { RailPositionSetting(controller.settings, controller.railRules, controller.shakeSensor) }
                     }
@@ -366,6 +368,53 @@ class RailMoveSpeechTest {
         compose.onNodeWithTag("rail-sidebar").performTouchInput { longClick(center) }
         settle()
         assertEquals(listOf(listOf("Rail moved to the right")), readOut(second))
+    }
+
+    @Test fun openingSettingsWithinTheWindowClearsTheAnnouncementNode() {
+        val railRules = FakeRailRules(sides = dynamicSides(), flipped = RailFlip(RailPosition.Dynamic, onLeft = true),
+            active = RailSwitchAction.LongPressSidebar)
+        workspace(railRules) { settings.saveRailPosition(RailPosition.Dynamic) }
+
+        val first = mark()
+        compose.onNodeWithTag("rail-sidebar").performTouchInput { longClick(center) }
+        settle()
+        assertEquals(listOf(listOf("Rail moved to the left")), readOut(first))
+        assertEquals(1, compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().size)
+
+        // Still well inside the 2 s window: opening Settings clears the node immediately so it does not linger under the sheet.
+        val settingsToggle = mark()
+        settingsOpen = true
+        settle()
+        assertTrue(compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().isEmpty())
+
+        settingsOpen = false
+        settle()
+        assertTrue(compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().isEmpty())
+        assertEquals(emptyList<List<String>>(), readOut(settingsToggle))
+    }
+
+    @Test fun leavingForANotificationWithinTheWindowClearsTheAnnouncementWithoutRepeating() {
+        val railRules = FakeRailRules(sides = dynamicSides(), flipped = RailFlip(RailPosition.Dynamic, onLeft = true),
+            active = RailSwitchAction.LongPressSidebar)
+        workspace(railRules) { settings.saveRailPosition(RailPosition.Dynamic) }
+
+        val first = mark()
+        compose.onNodeWithTag("rail-sidebar").performTouchInput { longClick(center) }
+        settle()
+        assertEquals(listOf(listOf("Rail moved to the left")), readOut(first))
+        assertEquals(1, compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().size)
+
+        // Entering the notification notice disposes RailMoveAnnouncement, whose DisposableEffect clears railMoved.
+        val away = mark()
+        notification = PaneNotificationGate(opened = false, opening = true, targetIsOpen = { false }, leave = {})
+        settle()
+        assertTrue(compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().isEmpty())
+
+        // Returning to the workspace well within 2 s neither remounts the node nor repeats the announcement.
+        notification = null
+        settle()
+        assertTrue(compose.onAllNodesWithTag("rail-moved-note").fetchSemanticsNodes().isEmpty())
+        assertEquals(emptyList<List<String>>(), readOut(away))
     }
 
     @Test fun openingTheSidebarOrSettingsAfterAMoveDoesNotRepeatTheAnnouncement() {
