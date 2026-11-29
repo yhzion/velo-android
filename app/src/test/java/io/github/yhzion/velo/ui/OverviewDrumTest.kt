@@ -238,4 +238,79 @@ class OverviewDrumTest {
             assertEquals(at, 250f, st.drum!!.labelWidth, 1f)
         }
     }
+
+    /**
+     * Whether [actual] is the number whose bits are written in [hex], within the last of them ([at] names the input):
+     * `Math.cos` and `Math.pow` may differ there by platform or JDK, and [drumMiddle] adds such differences up.
+     */
+    private fun assertClose(hex: String, actual: Float, at: String) {
+        val expected = Float.fromBits(hex.toLong(16).toInt())
+        assertTrue("$at: expected $expected, written $hex; got $actual", abs(actual - expected) <= 1e-6f * maxOf(1f, abs(expected)))
+    }
+
+    /** [assertClose] for a transform and for a box: their numbers written in [hex] in their order, apart by spaces. */
+    private fun assertClose(hex: String, actual: TabTransform, at: String) {
+        val (scale, dx, dy, squash, alpha) = hex.split(' ')
+        assertClose(scale, actual.scale, "$at, scale")
+        assertClose(dx, actual.dx, "$at, dx")
+        assertClose(dy, actual.dy, "$at, dy")
+        assertClose(squash, actual.squash, "$at, squash")
+        assertClose(alpha, actual.alpha, "$at, alpha")
+    }
+
+    private fun assertClose(hex: String, actual: CardBox, at: String) {
+        val (left, top, right, bottom) = hex.split(' ')
+        assertClose(left, actual.left, "$at, left")
+        assertClose(top, actual.top, "$at, top")
+        assertClose(right, actual.right, "$at, right")
+        assertClose(bottom, actual.bottom, "$at, bottom")
+    }
+
+    /**
+     * #361 makes a card's transform once for a frame and without a Pair, and the drum gives what it gave: no lookup table
+     * and no interpolation. The numbers are what the drum gave before #361, the row built around tab 3, as their bits: a
+     * transform's scale, dx, dy, squash and alpha, and its box's left, top, right and bottom.
+     */
+    @Test
+    fun theDrumGivesTheCardsTheTransformsItGave() {
+        val left = stage.copy(drum = drum.copy(railOnLeft = true))
+        // Tab 3 at progress 0 and scroll 0, the rail on the right: the page before the wheel opens.
+        gave("3f800000 0 0 3f800000 3f800000", "0 0 450b4000 44c72000", 3, 0f, 0f, stage)
+        // Tab 3 open at scroll 0, the rail on the right: the front card.
+        gave("3ec30c30 4478e79e 43f68925 3f800000 3f800000", "4478e79e 43f68925 44e68c30 44897db7", 3, 1f, 0f, stage)
+        // Tab 4 open, the drum turned by 0.3 of a card: the card below the front, pressed and dimmer.
+        gave("3eaa09b0 4483411d 446f1bd3 3f76cef5 3f6c368f", "4483411d 446f1bd3 44dfbee2 44b74f76", 4, 1f, 0.3f, stage)
+        // Tab 1 half open, the drum turned by 0.3 of a card: the card above the front, fading as it turns away.
+        gave("3f23ce4e 440a8c10 -3b20e623 3f513eda 3f1d0990", "440a8c10 -3b20e623 44f779f8 -3b9215aa", 1, 0.5f, 0.3f, stage)
+        // Tab 33 open at scroll 0: thirty cards below the front, turned out of sight.
+        gave("3e893582 448c2ed2 450f1254 3f000000 0", "448c2ed2 450f1254 44d6d12d 451c698c", 33, 1f, 0f, stage)
+        // Tab 2 open at scroll 0, the rail on the left: the card above the front, mirrored.
+        gave("3e9e48bc 43e7cde1 -407ff800 3f6d5bec 3f58c5d9", "43e7cde1 -407ff800 44900c89 43e3ce88", 2, 1f, 0f, left)
+        // Tab 5 half open, the drum turned by 1.7 cards, the rail on the left: a card a third of a card below the front,
+        // between its page and its place.
+        gave("3f2e35f2 434ae940 44f59a02 3f7f26d6 3f7e2424", "434ae940 44f59a02 44d6e2d8 453e5462", 5, 0.5f, 1.7f, left)
+    }
+
+    /** Tab [index] around tab 3 at [progress] and [scroll] on [st]: its transform ([hex]) and its box ([box]) as they were. */
+    private fun gave(hex: String, box: String, index: Int, progress: Float, scroll: Float, st: Stage) {
+        val at = "tab $index at progress $progress, scroll $scroll, the rail on the ${if (st.drum?.railOnLeft == true) "left" else "right"}"
+        assertClose(hex, tabTransform(index, 3, progress, scroll, st), at)
+        assertClose(box, cardBox(index, 3, progress, scroll, st), "$at, its box")
+    }
+
+    /** The sum that stands the cards back to back ([drumMiddle]), in pane-area heights: as it was before #361, as its bits. */
+    @Test
+    fun theDrumGivesTheSumBehindTheCardsItGave() {
+        // d = 0.3: a third of a card below the front.
+        assertClose("3def3cee", drumMiddle(0.3f, drum), "drumMiddle at d 0.3")
+        // d = 1.5: between the next card and the one after it.
+        assertClose("3f0073fc", drumMiddle(1.5f, drum), "drumMiddle at d 1.5")
+        // d = 2.6: the last card still in sight.
+        assertClose("3f3e7547", drumMiddle(2.6f, drum), "drumMiddle at d 2.6")
+        // d = 30: thirty cards below the front, as far as a row goes.
+        assertClose("3f808315", drumMiddle(30f, drum), "drumMiddle at d 30")
+        // d = -0.3 and d = -30: the same ways above the front.
+        assertClose("-4210c312", drumMiddle(-0.3f, drum), "drumMiddle at d -0.3")
+        assertClose("-407f7ceb", drumMiddle(-30f, drum), "drumMiddle at d -30")
+    }
 }
