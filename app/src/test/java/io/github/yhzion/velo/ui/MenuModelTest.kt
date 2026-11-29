@@ -176,6 +176,9 @@ class MenuModelTest {
         assertFalse(paneMenu(false, false, 3, tiledPanes = 3, connected = false).single { it.action == PaneAction.Balance }.enabled)
         // One tiled pane and a floating one: nothing to balance.
         assertTrue(PaneAction.Balance !in paneMenu(true, false, 2, tiledPanes = 1).map { it.action })
+        // A floating pane drawn over a zoomed tab is not zoomed itself, but its tab is.
+        val overZoomed = paneMenu(floating = true, zoomed = false, paneCount = 3, tiledPanes = 2, tabZoomed = true)
+        assertFalse(overZoomed.single { it.action == PaneAction.Balance }.enabled)
     }
 
     @Test
@@ -185,9 +188,12 @@ class MenuModelTest {
         assertEquals(listed.indexOf(PaletteAction.Zoom) + 1, listed.indexOf(PaletteAction.BalanceSplits))
         assertEquals(BalanceSplitsCommand, paletteItems(units).single { it.action == PaletteAction.BalanceSplits }.label)
         assertTrue(PaletteAction.BalanceSplits in units.enabled())
-        assertTrue(PaletteAction.BalanceSplits in units.copy(zoomed = true).listed())
-        assertFalse(PaletteAction.BalanceSplits in units.copy(zoomed = true).enabled())
+        // The focused pane is zoomed, so its tab is too: `copy` keeps the default it was made with.
+        assertTrue(PaletteAction.BalanceSplits in units.copy(zoomed = true, tabZoomed = true).listed())
+        assertFalse(PaletteAction.BalanceSplits in units.copy(zoomed = true, tabZoomed = true).enabled())
         assertFalse(PaletteAction.BalanceSplits in units.copy(connected = false).enabled())
+        // The tab is zoomed while the focused pane is not (a floating one over it).
+        assertFalse(PaletteAction.BalanceSplits in units.copy(zoomed = false, tabZoomed = true).enabled())
         assertFalse(PaletteAction.BalanceSplits in full.copy(tiledPanes = 1).listed())
     }
 

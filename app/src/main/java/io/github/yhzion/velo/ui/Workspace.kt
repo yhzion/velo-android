@@ -1096,7 +1096,7 @@ internal fun Workspace(
             moves = if (pane != null && window != null) {
                 PaneDirection.entries.filter { paneToward(window, pane, it, rtl) != null }.toSet()
             } else emptySet(),
-            tiledPanes = window?.layout?.blocks()?.size ?: 0,
+            tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun run(action: PaletteAction) {

@@ -112,13 +112,14 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * pane alone in its tab has `Restore Pane in New Tab` for that, so it is not listed twice.
  * `Float and Minimize` (`Minimize Floating Window` for a floating pane) follows Float or Dock: it is
  * enabled when the pane can be [canStash]ed, and a connected menu that cannot says why in a note.
- * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]; a zoomed tab, which shows
- * one pane, cannot use it.
+ * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]. A [tabZoomed] tab shows one
+ * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
+ * is not [zoomed] itself.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
-    tiledPanes: Int = 0,
+    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -136,7 +137,7 @@ fun paneMenu(
         paneCount > 1 -> MenuItem(PaneAction.Zoom, "Zoom", connected)
         else -> null
     },
-    if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !zoomed) else null,
+    if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !tabZoomed) else null,
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
@@ -251,6 +252,8 @@ data class PaletteUnits(
     val capsuleCorner: CapsuleCorner = DefaultCapsuleCorner,
     /** The shown tab's tiled panes, which `Balance Splits` gives the same area. */
     val tiledPanes: Int = 0,
+    /** The shown tab is zoomed, whichever pane has the focus. */
+    val tabZoomed: Boolean = zoomed,
 )
 
 sealed interface PaletteAction {
@@ -321,7 +324,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         if (u.zoomed || u.paneCount != 1) {
             MenuItem(PaletteAction.Zoom, if (u.zoomed) "Exit Full Screen" else "Zoom Pane", pane && (u.zoomed || u.paneCount > 1))
         } else null,
-        if (u.tiledPanes >= 2) MenuItem(PaletteAction.BalanceSplits, BalanceSplitsCommand, tab && !u.zoomed) else null,
+        if (u.tiledPanes >= 2) MenuItem(PaletteAction.BalanceSplits, BalanceSplitsCommand, tab && !u.tabZoomed) else null,
         MenuItem(
             PaletteAction.Float,
             when {
