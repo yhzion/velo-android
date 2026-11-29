@@ -71,6 +71,7 @@ import io.github.yhzion.velo.ui.theme.StatusMark
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloSurface
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.saidElsewhere
 import io.github.yhzion.velo.ui.theme.rounded
 import kotlin.math.exp
 import kotlin.math.round
@@ -625,7 +626,7 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
     CssColumn(VeloTheme.medium(12.dp), modifier.testTag("start-action")) {
         // The steps' description says the same to TalkBack.
         LineText(startStepLine(current), 13f, c.secondary, Modifier.fillMaxWidth().testTag("start-step-line")
-            .semantics { hideFromAccessibility() }.padding(horizontal = VeloTheme.medium(4.dp)))
+            .saidElsewhere().padding(horizontal = VeloTheme.medium(4.dp)))
         val opening = model.opening
         if (opening != null) {
             OpeningCard(opening, model.openingProgress, model.cancelOpening)

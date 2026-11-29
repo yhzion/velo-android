@@ -51,6 +51,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidBy
+import io.github.yhzion.velo.ui.theme.saidElsewhere
 import io.github.yhzion.velo.ui.theme.textAt
 import kotlin.math.roundToInt
 
@@ -125,8 +126,8 @@ private fun VolumeSetting(volume: Float, onChange: (Float) -> Unit) {
         Modifier.groupBleed().testTag("notifications-volume-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text("Sound volume", Modifier.testTag("notifications-volume-label").saidBy(VolumeName), style = VeloTheme.type.body, color = VeloTheme.surface.text)
-        Text(value, Modifier.testTag("notifications-volume-value").saidBy(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+        Text("Sound volume", Modifier.testTag("notifications-volume-label").saidElsewhere(), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+        Text(value, Modifier.testTag("notifications-volume-value").saidElsewhere(), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
     }
     VeloSlider(
         volume, onChange,

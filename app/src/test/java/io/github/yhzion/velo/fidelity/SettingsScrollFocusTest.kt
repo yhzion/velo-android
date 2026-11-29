@@ -1,0 +1,291 @@
+package io.github.yhzion.velo.fidelity
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Application
+import android.view.View
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
+import io.github.yhzion.velo.ui.RailPosition
+import io.github.yhzion.velo.ui.SettingsPanel
+import io.github.yhzion.velo.ui.SettingsRoute
+import io.github.yhzion.velo.ui.theme.OverlayLayer
+import io.github.yhzion.velo.ui.theme.OverlayLayerBox
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * No direct child of a scrollable container becomes an unintended TalkBack focus stop (#336).
+ *
+ * TalkBack treats a direct child of a scrollable `ScrollView` as a top-level scroll item and makes
+ * it accessibility-focusable whenever `hasNonActionableSpeakingChildren` returns true. That helper
+ * falls back to inspecting invisible non-actionable children for `text` or `contentDescription`
+ * without checking `isImportantForAccessibility`. A standalone `Text` hidden with only
+ * `semantics { hideFromAccessibility() }` (not inside a focusable or merging control) keeps its
+ * `text` on the `AccessibilityNodeInfo`, so TalkBack focuses the whole scrollable page wrapper
+ * (`settings-detail` / `appearance-content`), places it last out of traversal order, and scrolls
+ * the page to the bottom when moving forward from it.
+ */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+class SettingsScrollFocusTest(private val width: ScanWidth) {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    @Before fun screenReaderOn() {
+        width.apply()
+        val manager = ApplicationProvider.getApplicationContext<Application>().getSystemService(AccessibilityManager::class.java)
+        shadowOf(manager).setEnabled(true)
+        shadowOf(manager).setTouchExplorationEnabled(true)
+        shadowOf(manager).setEnabledAccessibilityServiceList(listOf(AccessibilityServiceInfo()))
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun noSceneHasNonActionableHiddenTextThatMakesAScrollItemFocusable() {
+        val names = FidelityScenes.keys.toList()
+        var current by mutableStateOf(names.first())
+        lateinit var view: View
+        compose.setContent {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                view = LocalView.current
+                Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                    key(current) { FidelityScenes.getValue(current)() }
+                }
+            }
+        }
+        val focusableScrollChildren = linkedSetOf<String>()
+        val unownedSpeaking = linkedSetOf<String>()
+        for (name in names) {
+            current = name
+            ScrollSweep(compose, view).sweep {
+                focusableScrollChildren += scrollChildrenWithSpeakingDescendants(view).map { "$name: $it" }
+                unownedSpeaking += unownedNonActionableSpeakingNodes(view).map { "$name: $it" }
+            }
+        }
+        assertTrue(
+            "Direct child of a ScrollView becomes a TalkBack focus stop at $width:\n" + focusableScrollChildren.joinToString("\n"),
+            focusableScrollChildren.isEmpty(),
+        )
+        assertTrue(
+            "Non-actionable node outside a focus stop still carries text/description at $width:\n" + unownedSpeaking.joinToString("\n"),
+            unownedSpeaking.isEmpty(),
+        )
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun openingAppearanceStartsAtTheTopAndFollowsReadingOrder() {
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            val context = LocalContext.current
+            val host = remember {
+                FakeSettingsHost(context).apply {
+                    settings.saveRailPosition(RailPosition.Dynamic)
+                }
+            }
+            val layer = remember { OverlayLayer() }
+            VeloTheme(UiSize.Medium) {
+                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                    OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black).semantics { testTagsAsResourceId = true }) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute())
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        if (width == ScanWidth.Phone) {
+            compose.onNodeWithTag("settings-nav-appearance").performClick()
+            compose.waitForIdle()
+        }
+        val scrollNodes = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes()
+        assertTrue("Appearance has a vertical scroll container", scrollNodes.isNotEmpty())
+        val detailScroll = scrollNodes.last()
+        val axis = detailScroll.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)!!
+        assertEquals("Appearance opens scrolled to the top at $width", 0f, axis.value(), 0.01f)
+
+        val badScrollChildren = compose.runOnIdle { scrollChildrenWithSpeakingDescendants(view) }
+        assertTrue("No ScrollView child is a TalkBack focus stop at $width:\n${badScrollChildren.joinToString("\n")}", badScrollChildren.isEmpty())
+
+        val order = compose.runOnIdle { readingOrder(view) }
+        assertFalse("settings-detail is never in the reading order", "settings-detail" in order)
+        assertFalse("appearance-content is never in the reading order", "appearance-content" in order)
+        val expected = if (width == ScanWidth.Phone) {
+            listOf(
+                "settings-back",
+                "settings-page-title",
+                "settings-close",
+                "appearance-interface-header",
+                "appearance-size-label",
+            )
+        } else {
+            listOf(
+                "settings-page-title",
+                "appearance-interface-header",
+                "appearance-size-label",
+            )
+        }
+        val start = order.indexOf(expected.first())
+        assertTrue("Expected prefix $expected at $width in:\n${order.joinToString("\n")}",
+            start >= 0 && order.subList(start, minOf(start + expected.size, order.size)) == expected)
+        if (width == ScanWidth.Phone) {
+            assertEquals("Back is the very first stop on phone", "settings-back", order.first())
+        }
+        // Interface rows precede Minimized windows in reading order.
+        val railLabel = order.indexOf("appearance-rail-position-label")
+        val switchAction = order.indexOf("appearance-rail-switch-action-menu")
+        val minimized = order.indexOf("appearance-minimized-menu")
+        assertTrue("Rail position ($railLabel) -> Switch action ($switchAction) -> Minimized windows ($minimized) in $order",
+            railLabel in 0 until switchAction && switchAction < minimized)
+        // Test tags on hidden standalone labels stay intact for layout checks.
+        compose.onNodeWithTag("appearance-rail-switch-action-label", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("appearance-minimized-label", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("appearance-highlight-value", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("appearance-font-size-label", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("appearance-font-size-value", useUnmergedTree = true).assertExists()
+    }
+
+    /** Matches TalkBack's check that stops recursion into focusable/clickable/screen-reader-focusable subtrees. */
+    private fun isActionableOrFocusable(info: AccessibilityNodeInfo): Boolean =
+        info.isScreenReaderFocusable || info.isFocusable || info.isClickable || info.isLongClickable || info.isCheckable
+
+    private fun hasAnySpokenField(info: AccessibilityNodeInfo): Boolean =
+        !info.text.isNullOrEmpty() || !info.contentDescription.isNullOrEmpty() || !info.stateDescription.isNullOrEmpty()
+
+    /**
+     * Replicates TalkBack's `AccessibilityNodeInfoUtils.hasNonActionableSpeakingChildren`:
+     * first walks visible non-actionable children, then falls back to invisible non-actionable
+     * children with non-empty text/contentDescription regardless of `isImportantForAccessibility`.
+     */
+    private fun nonActionableSpeakingDescendants(view: View, id: Int, path: String): List<String> {
+        val provider = view.accessibilityNodeProvider ?: return emptyList()
+        val info = provider.createAccessibilityNodeInfo(id) ?: return emptyList()
+        val found = mutableListOf<String>()
+        val children = (0 until info.childCount).mapNotNull { c ->
+            Speech.childVirtualId(info, c)?.let { cid -> provider.createAccessibilityNodeInfo(cid)?.let { cid to it } }
+        }
+        for ((cid, child) in children) {
+            if (!child.isVisibleToUser || isActionableOrFocusable(child)) continue
+            val name = child.viewIdResourceName ?: "#$cid"
+            if (hasAnySpokenField(child)) {
+                found += "visible $path/$name (text=${child.text}, desc=${child.contentDescription})"
+            } else {
+                found += nonActionableSpeakingDescendants(view, cid, "$path/$name")
+            }
+        }
+        if (found.isNotEmpty()) return found
+        for ((cid, child) in children) {
+            if (child.isVisibleToUser || isActionableOrFocusable(child)) continue
+            val name = child.viewIdResourceName ?: "#$cid"
+            if (hasAnySpokenField(child)) {
+                found += "invisible $path/$name (text=${child.text}, desc=${child.contentDescription})"
+            }
+        }
+        return found
+    }
+
+    /** Direct children of any scrollable container that TalkBack would treat as focusable top-level scroll items. */
+    private fun scrollChildrenWithSpeakingDescendants(view: View): List<String> {
+        val provider = view.accessibilityNodeProvider ?: return emptyList()
+        val bad = mutableListOf<String>()
+        fun walk(id: Int) {
+            val info = provider.createAccessibilityNodeInfo(id) ?: return
+            if (info.isScrollable) {
+                for (c in 0 until info.childCount) {
+                    val cid = Speech.childVirtualId(info, c) ?: continue
+                    val child = provider.createAccessibilityNodeInfo(cid) ?: continue
+                    if (child.isVisibleToUser && !isActionableOrFocusable(child)) {
+                        val childName = child.viewIdResourceName ?: "#$cid"
+                        val hits = nonActionableSpeakingDescendants(view, cid, childName)
+                        if (hits.isNotEmpty()) {
+                            bad += "${info.viewIdResourceName ?: info.className} -> $childName via ${hits.joinToString(", ")}"
+                        }
+                    }
+                }
+            }
+            for (c in 0 until info.childCount) Speech.childVirtualId(info, c)?.let(::walk)
+        }
+        walk(AccessibilityNodeProvider.HOST_VIEW_ID)
+        return bad
+    }
+
+    /** Any non-actionable node outside a focus stop that still exposes text/description/state on its AccessibilityNodeInfo. */
+    private fun unownedNonActionableSpeakingNodes(view: View): List<String> {
+        val provider = view.accessibilityNodeProvider ?: return emptyList()
+        val found = mutableListOf<String>()
+        fun walk(id: Int, underStop: Boolean) {
+            val info = provider.createAccessibilityNodeInfo(id) ?: return
+            val stop = isActionableOrFocusable(info)
+            if (!underStop && !stop && hasAnySpokenField(info)) {
+                found += "${info.viewIdResourceName ?: "#$id"} (vis=${info.isVisibleToUser}, imp=${info.isImportantForAccessibility}, text=${info.text}, desc=${info.contentDescription})"
+            }
+            if (stop) return
+            for (c in 0 until info.childCount) Speech.childVirtualId(info, c)?.let { walk(it, false) }
+        }
+        walk(AccessibilityNodeProvider.HOST_VIEW_ID, false)
+        return found
+    }
+
+    /** The tags of nodes in Compose's screen-reader traversal chain (`EXTRA_DATA_TEST_TRAVERSALBEFORE_VAL`). */
+    private fun readingOrder(view: View): List<String> {
+        val provider = view.accessibilityNodeProvider ?: return emptyList()
+        val before = mutableMapOf<Int, Int>()
+        val tags = mutableMapOf<Int, String>()
+        fun walk(id: Int) {
+            val info = provider.createAccessibilityNodeInfo(id) ?: return
+            tags[id] = info.viewIdResourceName ?: "#$id"
+            info.extras.getInt(TraversalBefore, -1).takeIf { it >= 0 }?.let { before[id] = it }
+            for (c in 0 until info.childCount) Speech.childVirtualId(info, c)?.let(::walk)
+        }
+        walk(AccessibilityNodeProvider.HOST_VIEW_ID)
+        var node = (before.keys - before.values.toSet()).singleOrNull() ?: return emptyList()
+        val order = mutableListOf(node)
+        while (true) node = before[node]?.takeIf { it !in order }?.also(order::add) ?: break
+        return order.map { tags[it] ?: "#$it" }
+    }
+
+    companion object {
+        private const val TraversalBefore = "android.view.accessibility.extra.EXTRA_DATA_TEST_TRAVERSALBEFORE_VAL"
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun widths() = ScanWidth.parameters()
+    }
+}

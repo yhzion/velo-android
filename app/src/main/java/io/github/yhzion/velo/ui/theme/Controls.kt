@@ -225,7 +225,7 @@ fun SettingRow(
     val gapDp = VeloTheme.medium(14.dp)
     Layout(
         content = {
-            Text(label, tagged(tag, "label").saidBy(label.takeIf { saidByControl }), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+            Text(label, tagged(tag, "label").saidElsewhere(saidByControl), style = VeloTheme.type.body, color = VeloTheme.surface.text)
             Box { control() }
         },
         modifier = modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = s.row).groupInset().padding(vertical = VeloTheme.medium(6.dp)),
@@ -571,12 +571,22 @@ private fun <T> SettingsChoices(
 }
 
 /**
- * Hides visible words from a screen reader when [description], set on the control around them
- * or on a control beside them, says them already: Compose gives a merging control's description as a child beside its texts,
- * so a service would say both (#134, #148). The words stay in the semantics tree for tests. It
- * hides only the node it is set on, whose children are still said: set it on each text.
+ * Hides visible words from a screen reader when [description], set on the control around them, says
+ * them already: Compose gives a merging control's description as a child beside its texts, so a
+ * service would say both (#134, #148). The words stay in the semantics tree for tests. Use only
+ * inside a focusable or merging control; for words beside a separate control use [saidElsewhere] (#336).
  */
 fun Modifier.saidBy(description: String?): Modifier = if (description == null) this else semantics { hideFromAccessibility() }
+
+/**
+ * Hides standalone visible words from a screen reader when another control beside them says the same
+ * words (#197, #200, #230). Unlike [saidBy], this clears the node's text semantics too: Compose
+ * keeps `text` on a `hideFromAccessibility()` node, and TalkBack's `hasNonActionableSpeakingChildren`
+ * falls back to invisible non-actionable children with text, turning an enclosing `ScrollView` child
+ * into an out-of-order focus stop that scrolls the page to the bottom (#336). Place after any
+ * `testTag` so the tag stays on the node.
+ */
+fun Modifier.saidElsewhere(hidden: Boolean = true): Modifier = if (!hidden) this else clearAndSetSemantics { hideFromAccessibility() }
 
 /**
  * A button that opens a menu of choices ([SelectMenu]) and shows the current one: a glass pill

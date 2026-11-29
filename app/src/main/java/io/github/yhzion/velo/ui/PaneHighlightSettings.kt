@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidBy
+import io.github.yhzion.velo.ui.theme.saidElsewhere
 import io.github.yhzion.velo.ui.theme.Capsule
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -112,7 +113,7 @@ internal fun PaneHighlightSettings(settings: Settings) {
             Text("Highlight color", Modifier.testTag("appearance-highlight-label"), style = VeloTheme.type.body, color = VeloTheme.surface.text)
             // The chosen swatch says the choice, so a screen reader hears it there once (#230).
             val chosen = highlight.preset?.label ?: "Custom"
-            Text(chosen, Modifier.testTag("appearance-highlight-value").saidBy(chosen), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+            Text(chosen, Modifier.testTag("appearance-highlight-value").saidElsewhere(), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
         }
         // The picture and the swatches keep 16 from both sides of the group, its rows 12 at the end.
         Column(Modifier.padding(end = space.s4, bottom = space.s16)) {
