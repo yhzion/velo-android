@@ -111,7 +111,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
-    @Test fun openingAppearanceStartsAtTheTopAndFollowsReadingOrder() {
+    @Test fun openingAppearanceFollowsReadingOrder() {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
@@ -139,12 +139,14 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         assertTrue("Appearance has a vertical scroll container", scrollNodes.isNotEmpty())
         val detailScroll = scrollNodes.last()
         val axis = detailScroll.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)!!
+        // Auxiliary regression guard: Robolectric has no TalkBack service to trigger auto-scroll, so this check alone would not fail for #336.
         assertEquals("Appearance opens scrolled to the top at $width", 0f, axis.value(), 0.01f)
 
         val badScrollChildren = compose.runOnIdle { scrollChildrenWithSpeakingDescendants(view) }
         assertTrue("No ScrollView child is a TalkBack focus stop at $width:\n${badScrollChildren.joinToString("\n")}", badScrollChildren.isEmpty())
 
         val order = compose.runOnIdle { readingOrder(view) }
+        // Auxiliary regression guard: Compose already omits non-screenReaderFocusable wrappers from traversalBefore, so Robolectric alone would not fail here for #336.
         assertFalse("settings-detail is never in the reading order", "settings-detail" in order)
         assertFalse("appearance-content is never in the reading order", "appearance-content" in order)
         val expected = if (width == ScanWidth.Phone) {
@@ -174,12 +176,25 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         val minimized = order.indexOf("appearance-minimized-menu")
         assertTrue("Rail position ($railLabel) -> Switch action ($switchAction) -> Minimized windows ($minimized) in $order",
             railLabel in 0 until switchAction && switchAction < minimized)
-        // Test tags on hidden standalone labels stay intact for layout checks.
-        compose.onNodeWithTag("appearance-rail-switch-action-label", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("appearance-minimized-label", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("appearance-highlight-value", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("appearance-font-size-label", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("appearance-font-size-value", useUnmergedTree = true).assertExists()
+        // Hidden standalone labels keep their testTag and fidelity-capture text (so testTag must precede saidElsewhere),
+        // while exposing no text on their AccessibilityNodeInfo for TalkBack.
+        val capturedByTag = compose.taggedNodes().associateBy { it.tag }
+        val expectedHiddenLabels = mapOf(
+            "appearance-rail-switch-action-label" to "Switch action",
+            "appearance-minimized-label" to "Minimized windows",
+            "appearance-highlight-value" to "Accent",
+            "appearance-font-size-label" to "Font size",
+            "appearance-font-size-value" to "13",
+        )
+        for ((tag, words) in expectedHiddenLabels) {
+            assertEquals("$tag keeps its fidelity-capture text at $width", words, capturedByTag[tag]?.text)
+            val id = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().id
+            val info = compose.runOnIdle { view.accessibilityNodeProvider?.createAccessibilityNodeInfo(id) }
+            assertTrue(
+                "$tag exposes no AccessibilityNodeInfo text at $width, got text=${info?.text}, desc=${info?.contentDescription}",
+                info == null || !hasAnySpokenField(info),
+            )
+        }
     }
 
     /** Matches TalkBack's check that stops recursion into focusable/clickable/screen-reader-focusable subtrees. */
@@ -250,16 +265,15 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
     private fun unownedNonActionableSpeakingNodes(view: View): List<String> {
         val provider = view.accessibilityNodeProvider ?: return emptyList()
         val found = mutableListOf<String>()
-        fun walk(id: Int, underStop: Boolean) {
+        fun walk(id: Int) {
             val info = provider.createAccessibilityNodeInfo(id) ?: return
-            val stop = isActionableOrFocusable(info)
-            if (!underStop && !stop && hasAnySpokenField(info)) {
+            if (isActionableOrFocusable(info)) return
+            if (hasAnySpokenField(info)) {
                 found += "${info.viewIdResourceName ?: "#$id"} (vis=${info.isVisibleToUser}, imp=${info.isImportantForAccessibility}, text=${info.text}, desc=${info.contentDescription})"
             }
-            if (stop) return
-            for (c in 0 until info.childCount) Speech.childVirtualId(info, c)?.let { walk(it, false) }
+            for (c in 0 until info.childCount) Speech.childVirtualId(info, c)?.let(::walk)
         }
-        walk(AccessibilityNodeProvider.HOST_VIEW_ID, false)
+        walk(AccessibilityNodeProvider.HOST_VIEW_ID)
         return found
     }
 
