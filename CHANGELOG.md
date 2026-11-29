@@ -24,6 +24,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 - A waiting tab's scrolling words in the sidebar now use the row's whole title width instead of the width of the tab's name.
+- After Move Up or Move Down from a menu or TalkBack, the moved session or remote stays in view in the sidebar, and TalkBack's focus stays on it.
 
 ## 2.16.2 - 2026-11-28
 

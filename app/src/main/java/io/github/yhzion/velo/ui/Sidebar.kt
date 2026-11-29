@@ -271,8 +271,13 @@ internal fun Sidebar(
     val feel = rememberFeel()
     var holds by remember { mutableStateOf(emptyMap<String, List<String>>()) }
     var said by remember { mutableStateOf<String?>(null) }
+    // A row moved from its menu or by a screen reader (a [name] to say) stays in view once the order changes (#334).
+    // A drag says nothing and keeps its row under the finger.
+    val itemIndex = remember { ItemIndex() }
+    var keeping by remember { mutableStateOf<KeptRow?>(null) }
     fun sendMove(host: SidebarHost, order: List<String>, move: SessionMove, name: String?) {
         val next = movedSessions(rules, order, move)
+        if (name != null) keeping = keptRow(list, itemIndex, "s:${host.remote.id}${move.session}")
         holds = holds + (host.remote.id to next)
         actions.moveSession(host.remote, move)
         if (name != null) said = sessionMovedNote(name, next.indexOf(move.session) + 1, next.size)
@@ -280,6 +285,7 @@ internal fun Sidebar(
     // The remotes' order is the phone's (#317): it changes at once, so no order is held.
     fun sendRemoteMove(order: List<String>, move: RemoteMove, name: String?) {
         val remote = hosts.firstOrNull { it.remote.id == move.remote }?.remote ?: return
+        if (name != null) keeping = keptRow(list, itemIndex, "h:${move.remote}")
         actions.moveRemote(remote, move)
         if (name != null) movedRemotes(rules, order, move).let { next -> said = sessionMovedNote(name, next.indexOf(move.remote) + 1, next.size) }
     }
@@ -305,6 +311,13 @@ internal fun Sidebar(
     val edge = with(LocalDensity.current) { 56.bd.toPx() }
     val speed = with(LocalDensity.current) { AutoScrollStep.bd.toPx() }
     LaunchedEffect(lift) { lift?.let { drag.hold(it, edge, speed) { list.layoutInfo.viewportEndOffset - band } } }
+    // The moved row waits for its new order to show: a remote's at once, a session's as held or by the server's list,
+    // as long as an order is held at most.
+    LaunchedEffect(keeping) {
+        val row = keeping ?: return@LaunchedEffect
+        keepInView(list, itemIndex, row, rules, SESSION_ORDER_HOLD_MS) { list.layoutInfo.viewportEndOffset - band }
+        if (keeping === row) keeping = null
+    }
     // Each change of a remote's sessions: a held order the server's list now shows, or no longer can, goes. A drag goes
     // where the rules would not lift it now (Activity, the filter, the connection), or as a session is made or closed.
     LaunchedEffect(hosts, drag) {
@@ -391,7 +404,7 @@ internal fun Sidebar(
         }
         seen[1] = headRow
         Box {
-            LazyColumn(Modifier.fillMaxSize().rowDrag(drag), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) {
+            LazyColumn(Modifier.fillMaxSize().rowDrag(drag), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) { indexed(itemIndex) {
                 if (headRow) item(key = "head:${folds[0]}", contentType = if (folded) HeadRow.Head else HeadRow.Left) { if (folded) head() }
                 // Activity on: Rex for Mac lists every remote's reporting tabs in one list, by priority (#247).
                 // Reordering the remotes (#317): the sidebar's rows, the removed one in its place. While one is lifted every
@@ -424,6 +437,7 @@ internal fun Sidebar(
                         foldedAt = remoteOrder.indexOf(key) + (if (headRow) 1 else 0)) else null
                     item(key = "h:$key") {
                         Offer(drag, "h:$key", remoteTarget)
+                        KeepComposed(keeping?.key == "h:$key")
                         val up = if (host.removed) null else remoteStep(rules, savedOrder, key, up = true)
                         val down = if (host.removed) null else remoteStep(rules, savedOrder, key, up = false)
                         val name = remote.label.ifEmpty { "Remote" }
@@ -472,6 +486,7 @@ internal fun Sidebar(
                             }
                             item(key = itemKey) {
                                 Offer(drag, itemKey, target)
+                                KeepComposed(keeping?.key == itemKey)
                                 val up = if (connected) sessionStep(rules, shown, group.id, up = true) else null
                                 val down = if (connected) sessionStep(rules, shown, group.id, up = false) else null
                                 SessionHeader(group, connected,
@@ -518,7 +533,7 @@ internal fun Sidebar(
                     ListRow(AddRemoteCommand, actions.addRemote, Modifier.testTag("add-remote-row"), minHeight = 48.bd,
                         leading = { Icon(Icons.Default.Add, null, Modifier.size(20.bd), tint = c.text) })
                 }
-            }
+            } }
             // The lifted header follows the finger over the list, under the Filter band.
             lift?.takeIf { it.group == REMOTES_GROUP }?.let { l ->
                 val lifted = hosts.firstOrNull { it.remote.id == l.id }?.remote

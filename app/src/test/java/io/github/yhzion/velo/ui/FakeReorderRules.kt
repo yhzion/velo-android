@@ -15,6 +15,8 @@ class FakeReorderRules(
     var slotAt: Int? = null,
     /** What [liftable] gives. */
     var lifts: Boolean = false,
+    /** What [keepInView] gives. */
+    var keep: KeepInView = KeepInView.Stay,
 ) : ReorderRules {
     /** The (moving, target) of each [before], in order. */
     val drops = mutableListOf<Pair<Int, Int>>()
@@ -22,6 +24,8 @@ class FakeReorderRules(
     val liftAsked = mutableListOf<List<Any>>()
     /** The rows of each [slot], in order. */
     val slotRows = mutableListOf<List<RowSpan>>()
+    /** The (top, height, viewTop, viewBottom) of each [keepInView], in order. */
+    val keepAsked = mutableListOf<List<Float>>()
 
     override fun step(count: Int, index: Int, up: Boolean) = steps[index to up]
     override fun before(count: Int, moving: Int, target: Int): RowPlace? {
@@ -38,5 +42,9 @@ class FakeReorderRules(
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean {
         liftAsked += listOf(activity, filtering, keepable, count)
         return lifts
+    }
+    override fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): KeepInView {
+        keepAsked += listOf(top, height, viewTop, viewBottom)
+        return keep
     }
 }
