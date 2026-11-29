@@ -102,7 +102,14 @@ data class Stage(
     val grid: GridSpec? = null,
     /** The drum of the rail's window wheel (#304); null is the row or the grid. It wins over [grid]. */
     val drum: DrumSpec? = null,
-)
+) {
+    /**
+     * What the overview derives from the stage, made once with it (#362): the stage changes only when the pane area is
+     * laid out again, and a frame used to ask for these again for every card. Not a parameter of the constructor, so an
+     * equal stage is still one; a copy measures itself anew.
+     */
+    val measures: StageMeasures = StageMeasures(width, height, cardGap, labelRoom, stripRoom, noteRoom, peek, rowPad, grid)
+}
 
 /**
  * The drum the rail's window wheel turns (#304): the tabs' cards stand up and down on it, the one in front largest, the
@@ -304,46 +311,56 @@ private const val SPEED_WINDOW_MS = 100L
 
 private fun blend(from: Float, to: Float, progress: Float) = from + (to - from) * progress
 
-/** The card's scale as it has been: [CARD_SCALE], less where the strip and the name leave less height. */
-private fun todaysScale(stage: Stage) = minOf(CARD_SCALE, (stage.height - stage.labelRoom - stage.stripRoom) / stage.height)
+/**
+ * The measures of the row of cards that a [Stage] fixes, in shares of the pane area and in px: [todaysScale] the card's
+ * scale as it has been ([CARD_SCALE], less where the strip and the name leave less height); [heightFill] the scale at which
+ * a card fills the height the strip and the Undo note leave; [widthFill] the scale at which both neighbours still show
+ * [Stage.peek] at the sides; [heightLimits] whether the row's own height is what limits the cards that fill it, not the
+ * width; [cardScale] a card's scale in the overview: as large as the pane area allows, never smaller than the card has
+ * been; [pitch] from one card's left edge to the next one's. A grid's measures are [grid], made for its [GridSpec].
+ */
+class StageMeasures(
+    width: Float, height: Float, cardGap: Float, labelRoom: Float, stripRoom: Float, noteRoom: Float, peek: Float, rowPad: Float,
+    grid: GridSpec?,
+) {
+    val todaysScale = minOf(CARD_SCALE, (height - labelRoom - stripRoom) / height)
+    val heightFill = (height - stripRoom - rowPad - noteRoom) / height
+    val widthFill = (width - 2 * (cardGap + peek)) / width
+    val heightLimits = heightFill <= widthFill
+    val cardScale = maxOf(todaysScale, minOf(heightFill, widthFill)).coerceAtLeast(0.1f)
+    val pitch = width * cardScale + cardGap
 
-/** The scale at which a card fills the height the strip and the Undo note leave. */
-private fun heightFill(stage: Stage) = (stage.height - stage.stripRoom - stage.rowPad - stage.noteRoom) / stage.height
+    /** Where the grid centres a card vertically: the middle of what the strip above and the note below leave. */
+    val gridMiddle = stripRoom + (height - stripRoom - noteRoom) / 2
 
-/** The scale at which both neighbours still show [Stage.peek] at the sides. */
-private fun widthFill(stage: Stage) = (stage.width - 2 * (stage.cardGap + stage.peek)) / stage.width
-
-/** Whether the row's own height is what limits the cards that fill it, not the width. */
-private fun heightLimits(stage: Stage) = heightFill(stage) <= widthFill(stage)
+    val grid: GridMeasures? = grid?.let { GridMeasures(it, cardScale, width, height, labelRoom, stripRoom, noteRoom) }
+}
 
 /**
- * A card's scale in the overview: as large as the pane area allows (the height the strip and the note leave, the
- * neighbours' peek at the sides), never smaller than the card has been.
+ * The measures of the overview's grid for a [Stage] and its [GridSpec]: [cell] the width of one column in px (what the
+ * sides' padding and the gaps leave, shared by the columns); [scale] a grid card's, filling its column and never larger
+ * than the row's card; [cardHeight] a card's height in px; [rowStep] from one grid row's top to the next one's (a card,
+ * its name and the gap); [maxTop] how far the grid can scroll from its first rows: the content, to the Undo note's room
+ * under it, less the pane area.
  */
-private fun cardScale(stage: Stage) =
-    maxOf(todaysScale(stage), minOf(heightFill(stage), widthFill(stage))).coerceAtLeast(0.1f)
+class GridMeasures(
+    private val grid: GridSpec, cardScale: Float, width: Float, height: Float, labelRoom: Float, stripRoom: Float, noteRoom: Float,
+) {
+    val cell = (width - 2 * grid.pad - grid.gap * (grid.columns - 1)) / grid.columns
+    val scale = minOf(cell / width, cardScale).coerceAtLeast(0.1f)
+    val cardHeight = height * scale
+    val rowStep = cardHeight + labelRoom + grid.gap
 
-/** The width of one grid column, in px: what the sides' padding and the gaps leave, shared by the columns. */
-private fun gridCell(stage: Stage, grid: GridSpec) = (stage.width - 2 * grid.pad - grid.gap * (grid.columns - 1)) / grid.columns
+    /** Where a grid card's top is at scroll 0 with no home, from the pane area's top, for its [row]. */
+    fun rowTop(row: Int, stripRoom: Float) = stripRoom + grid.top + row * rowStep
 
-/** Where the grid centres a card vertically: the middle of what the strip above and the note below leave. */
-private fun gridMiddle(stage: Stage) = stage.stripRoom + (stage.height - stage.stripRoom - stage.noteRoom) / 2
+    val maxTop: Float
 
-/** A grid card's scale: it fills its column, and is never larger than the row's card ([cardScale]). */
-private fun gridScale(stage: Stage, grid: GridSpec): Float =
-    minOf(gridCell(stage, grid) / stage.width, cardScale(stage)).coerceAtLeast(0.1f)
-
-/** From one grid row's top to the next one's: a card, its name and the gap. */
-private fun gridRowStep(stage: Stage, grid: GridSpec) = stage.height * gridScale(stage, grid) + stage.labelRoom + grid.gap
-
-/** Where a grid card's top is at scroll 0 with no home, from the pane area's top, for the place's row. */
-private fun gridRowTop(row: Int, stage: Stage, grid: GridSpec) = stage.stripRoom + grid.top + row * gridRowStep(stage, grid)
-
-/** How far the grid can scroll from its first rows: the content, to the Undo note's room under it, less the pane area. */
-private fun gridMaxTop(stage: Stage, grid: GridSpec): Float {
-    val rows = ((grid.places + grid.columns - 1) / grid.columns).coerceAtLeast(1)
-    val contentBottom = gridRowTop(rows - 1, stage, grid) + stage.height * gridScale(stage, grid) + stage.labelRoom + stage.noteRoom
-    return maxOf(0f, contentBottom - stage.height)
+    init {
+        val rows = ((grid.places + grid.columns - 1) / grid.columns).coerceAtLeast(1)
+        val contentBottom = rowTop(rows - 1, stripRoom) + cardHeight + labelRoom + noteRoom
+        maxTop = maxOf(0f, contentBottom - height)
+    }
 }
 
 /**
@@ -352,18 +369,15 @@ private fun gridMaxTop(stage: Stage, grid: GridSpec): Float {
  * first row's is, under the strip, instead: centred, its top would be hidden by the strip (the Velvet in landscape).
  */
 private fun gridHome(index: Int, stage: Stage, grid: GridSpec): Float {
-    val cardH = stage.height * gridScale(stage, grid)
-    val rowTop = gridRowTop(index.coerceAtLeast(0) / grid.columns, stage, grid)
-    val home = if (cardH > stage.height - stage.stripRoom - stage.noteRoom) rowTop - stage.stripRoom - grid.top
-    else rowTop + cardH / 2 - gridMiddle(stage)
-    return home.coerceIn(0f, gridMaxTop(stage, grid))
+    val cells = stage.measures.grid!!
+    val rowTop = cells.rowTop(index.coerceAtLeast(0) / grid.columns, stage.stripRoom)
+    val home = if (cells.cardHeight > stage.height - stage.stripRoom - stage.noteRoom) rowTop - stage.stripRoom - grid.top
+    else rowTop + cells.cardHeight / 2 - stage.measures.gridMiddle
+    return home.coerceIn(0f, cells.maxTop)
 }
 
-/** From one card's left edge to the next one's, in the overview. */
-private fun pitch(stage: Stage) = stage.width * cardScale(stage) + stage.cardGap
-
 /** From one tab's left edge to the next one's, at [progress]. */
-private fun step(progress: Float, stage: Stage) = blend(stage.width + stage.pageGap, pitch(stage), progress)
+private fun step(progress: Float, stage: Stage) = blend(stage.width + stage.pageGap, stage.measures.pitch, progress)
 
 /**
  * The tab at [index] when the tab at [selected] is the one of the workspace. At progress 0
@@ -374,15 +388,15 @@ fun tabTransform(index: Int, selected: Int, progress: Float, scroll: Float, stag
     stage.drum?.let { return drumTransform(index, selected, progress, scroll, stage, it) }
     val grid = stage.grid
     if (grid != null) return gridTransform(index, selected, progress, scroll, stage, grid)
-    val scale = cardScale(stage)
+    val scale = stage.measures.cardScale
     val offset = (index - selected).toFloat()
-    val cardLeft = stage.width * (1 - scale) / 2 + offset * pitch(stage) - scroll
+    val cardLeft = stage.width * (1 - scale) / 2 + offset * stage.measures.pitch - scroll
     val cardTop = when {
         // As it has been: in the middle of what the session strip above and the names below leave.
-        todaysScale(stage) >= minOf(heightFill(stage), widthFill(stage)) ->
+        stage.measures.todaysScale >= minOf(stage.measures.heightFill, stage.measures.widthFill) ->
             stage.stripRoom + (stage.height * (1 - scale) - stage.labelRoom - stage.stripRoom) / 2
         // A card that fills the height starts just under the strip.
-        heightLimits(stage) -> stage.stripRoom + stage.rowPad
+        stage.measures.heightLimits -> stage.stripRoom + stage.rowPad
         // A card the width limits is centred between the strip and the note.
         else -> stage.stripRoom + (stage.height - stage.noteRoom - stage.stripRoom - stage.height * scale) / 2
     }
@@ -398,12 +412,13 @@ fun tabTransform(index: Int, selected: Int, progress: Float, scroll: Float, stag
  * [scroll] is the grid's position relative to the one that centres [selected] ([gridHome]); it moves the cards up.
  */
 private fun gridTransform(index: Int, selected: Int, progress: Float, scroll: Float, stage: Stage, grid: GridSpec): TabTransform {
-    val scale = gridScale(stage, grid)
-    val cell = gridCell(stage, grid)
+    val cells = stage.measures.grid!!
+    val scale = cells.scale
+    val cell = cells.cell
     val place = index.coerceAtLeast(0)
     // A column wider than its card centres the card.
     val cardLeft = grid.pad + place % grid.columns * (cell + grid.gap) + (cell - stage.width * scale) / 2
-    val cardTop = gridRowTop(place / grid.columns, stage, grid) - gridHome(selected, stage, grid) - scroll
+    val cardTop = cells.rowTop(place / grid.columns, stage.stripRoom) - gridHome(selected, stage, grid) - scroll
     return TabTransform(
         scale = blend(1f, scale, progress),
         dx = blend((index - selected) * (stage.width + stage.pageGap), cardLeft, progress),
@@ -436,7 +451,10 @@ fun scrollBounds(count: Int, selected: Int, stage: Stage): ClosedFloatingPointRa
     // The drum turns by whole cards: from its first to its last in front.
     if (stage.drum != null) return -selected.toFloat()..(count - 1 - selected).coerceAtLeast(-selected).toFloat()
     val grid = stage.grid
-    if (grid != null) return -gridHome(selected, stage, grid)..(gridMaxTop(stage, grid) - gridHome(selected, stage, grid))
+    if (grid != null) {
+        val cells = stage.measures.grid!!
+        return -gridHome(selected, stage, grid)..(cells.maxTop - gridHome(selected, stage, grid))
+    }
     return cardScroll(0, selected, stage)..cardScroll((count - 1).coerceAtLeast(0), selected, stage)
 }
 
@@ -445,7 +463,7 @@ fun cardScroll(index: Int, selected: Int, stage: Stage): Float {
     if (stage.drum != null) return (index - selected).toFloat()
     val grid = stage.grid
     if (grid != null) return gridHome(index, stage, grid) - gridHome(selected, stage, grid)
-    return (index - selected) * pitch(stage)
+    return (index - selected) * stage.measures.pitch
 }
 
 /**
@@ -456,8 +474,8 @@ fun restingScroll(scroll: Float, velocity: Float, count: Int, selected: Int, sta
     // The rail turns the drum and lets it rest; nothing throws it.
     if (stage.drum != null) return Math.round(scroll).toFloat().coerceIn(scrollBounds(count, selected, stage))
     if (stage.grid != null) return (scroll + velocity * GRID_THROW_SECONDS).coerceIn(scrollBounds(count, selected, stage))
-    val cards = Math.round((scroll + velocity * ROW_THROW_SECONDS) / pitch(stage))
-    return (cards * pitch(stage)).coerceIn(scrollBounds(count, selected, stage))
+    val cards = Math.round((scroll + velocity * ROW_THROW_SECONDS) / stage.measures.pitch)
+    return (cards * stage.measures.pitch).coerceIn(scrollBounds(count, selected, stage))
 }
 
 /**
@@ -1204,7 +1222,7 @@ fun keptPlaces(count: Int, anchor: Int, progress: Float, scroll: Float, stage: S
     if (grid == null) return keptTabs(count, anchor, centredTab(count, anchor, progress, scroll, stage))
     // The workspace shows the anchor's page whatever the layout, and its neighbours are the pages next to it.
     if (progress <= 0f) return keptTabs(count, anchor, anchor)
-    val room = gridRowStep(stage, grid)
+    val room = stage.measures.grid!!.rowStep
     val cells = (0 until count).filter { place ->
         val box = cardBox(place, anchor, 1f, scroll, stage)
         box.right > 0f && box.left < stage.width && box.bottom > -room && box.top < stage.height + room
