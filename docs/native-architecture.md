@@ -7,7 +7,7 @@ It connects directly to the Rex server, without a bridge process.
 
 | Layer | Language | Owns |
 |---|---|---|
-| `native/` → `libvelocore.so` | Zig 0.17.1 (+ C ABI of libghostty-vt 1.0.1, statically linked) | TLS (std.crypto.tls, Android system CAs), WebSocket client, Rex control/data protocol, session/window/layout/block state, events, reconnect/resume, terminal emulation, Kitty images, OpenGL ES 3 rendering, key encoding, selection/copy text, rail side rules, double-tap and shake judgement, motion sensor thread |
+| `native/` → `libvelocore.so` | Zig 0.17.1 (+ C ABI of libghostty-vt 1.0.1, statically linked) | TLS (std.crypto.tls, Android system CAs), WebSocket client, Rex control/data protocol, session/window/layout/block state, events, reconnect/resume, terminal emulation, Kitty images, OpenGL ES 3 rendering, key encoding, selection/copy text, rail side rules, double-tap and shake judgement, motion sensor thread, sidebar remote-tap, reorder, and icon rules |
 | `app/` | Kotlin + Jetpack Compose | Activity, Compose screens (start screen, add by QR scan, sidebar, workspace rail, overview, menus, settings), SurfaceView hosting, forwarding touch/keyboard/IME events, persisting settings and the remotes saved on the phone (with each one's reconnect token and last session), one core per saved remote, the app's Tailscale node, glyph rasterization (Android fonts) on request |
 
 Kotlin renders the state the core publishes and sends user intents back. Business logic runs in the
@@ -17,9 +17,15 @@ Zig core first and Kotlin acts as the Android wrapper: the rail side rules
 (`native/src/input/RailShake.zig`), and its NDK `ASensorManager` thread
 (`native/src/sys/shake.zig`) live in `libvelocore.so` behind `RailNative` (`RailNative.kt`), while
 Kotlin owns preferences, Compose layout, lifecycle, and haptics (`ui/RailPositionSetting.kt`,
-`ui/RailTap.kt`, `ui/RailShake.kt`). Rex protocol I/O, sensor polling, and parsing run on
-core-owned Zig threads; Android-specific services such as the app's release checker run separately
-in Kotlin.
+`ui/RailTap.kt`, `ui/RailShake.kt`). Likewise, the sidebar's remote row tap and empty-row rules
+(`native/src/sidebar/RemoteTap.zig`, behind `SidebarNative`), its session and remote reorder rules
+(`native/src/sidebar/Reorder.zig`, behind `ReorderNative`), and its remote and This Device icon
+catalog (`native/src/sidebar/RemoteIcon.zig`, behind `RemoteIconNative`) live in `libvelocore.so`,
+while Kotlin owns fold state, drag gesture and layout tracking, drawables, persistence, and Compose
+UI (`ui/SidebarModel.kt`, `ui/Reorder.kt`, `ui/SessionOrder.kt`, `ui/RemoteOrder.kt`,
+`ui/RemoteIcons.kt`, `ui/Sidebar.kt`, `HostStore.kt`). Rex protocol I/O, sensor polling, and
+parsing run on core-owned Zig threads; Android-specific services such as the app's release checker
+run separately in Kotlin.
 
 ## Connection (implemented in Zig)
 
@@ -82,7 +88,7 @@ Handles are opaque `Long`s. Every call returns quickly; work happens on core thr
 | `connect(core, url: String, reconnectToken: String?)` | Pair/connect to a server URL. |
 | `disconnect(core)` / `destroy(core)` | |
 | `selectSession(core, sessionId: String)` | Attach to a session. Called before the first `connect`, it names the session the connection attaches, so the server does not pick one (the app does this with the remote's saved session: a shown terminal is taken and sized). |
-| `command(core, json: String)` | User intent as JSON, e.g. `{"op":"split","block":"…","dir":"right"}`, `{"op":"float",…}`, `{"op":"zoom",…}`, `{"op":"close",…}`, `{"op":"focus",…}`, `{"op":"newWindow"}`, `{"op":"selectWindow","window":"…"}`, `{"op":"sendText","block":"…","text":"…"}`. The core maps intents to Rex methods. Two ops report what happened to a pane: `{"op":"fit","block":"…"}` (its surface size has settled, or a pinch on it ended: the terminal is fitted to the pane again) and `{"op":"touch","block":"…"}` (a finger went down on it: the terminal follows this device). Ops that name a session act on any session of the server: `{"op":"newWindow","session":"…"}` and `{"op":"selectWindow","session":"…","window":"…"}` select that session first when it is not the selected one; `{"op":"closeWindow","session":"…","window":"…"}`, `{"op":"closeSession","session":"…"}`, `{"op":"renameSession","session":"…","label":"…"}` and `{"op":"renameWindow","session":"…","window":"…","label":"…"}` select nothing (an empty label restores the server's name). A close whose target is already gone reports no error. `{"op":"detach"}` parks the core: no session selected, no panes, no tabs, until `selectSession` or an op that selects one. `{"op":"fence","prefix":"…"}` (debug builds, before `connect`; it replaces the prefix, and no prefix or `""` is no fence) leaves the core only the sessions whose label starts with the prefix and the ones it created itself: no other session is in the state, nothing attaches or follows one, `selectSession` and ops that name one do nothing, and no request names one, also not a session made later or renamed out of the prefix. With a fence the session named by `selectSession` before `connect` is attached once the session list has arrived, if it is one of them. |
+| `command(core, json: String)` | User intent as JSON, e.g. `{"op":"split","block":"…","dir":"right"}`, `{"op":"float",…}`, `{"op":"zoom",…}`, `{"op":"close",…}`, `{"op":"focus",…}`, `{"op":"newWindow"}`, `{"op":"selectWindow","window":"…"}`, `{"op":"sendText","block":"…","text":"…"}`. The core maps intents to Rex methods. Two ops report what happened to a pane: `{"op":"fit","block":"…"}` (its surface size has settled, or a pinch on it ended: the terminal is fitted to the pane again) and `{"op":"touch","block":"…"}` (a finger went down on it: the terminal follows this device). Ops that name a session act on any session of the server: `{"op":"newWindow","session":"…"}` and `{"op":"selectWindow","session":"…","window":"…"}` select that session first when it is not the selected one; `{"op":"closeWindow","session":"…","window":"…"}`, `{"op":"closeSession","session":"…"}`, `{"op":"renameSession","session":"…","label":"…"}`, `{"op":"renameWindow","session":"…","window":"…","label":"…"}`, `{"op":"moveWindow","session":"…","window":"…","before":"…"}` and `{"op":"moveSession","session":"…","before":"…"}` select nothing (an empty label restores the server's name; omitting `before` moves to the end). A close whose target is already gone reports no error. `{"op":"detach"}` parks the core: no session selected, no panes, no tabs, until `selectSession` or an op that selects one. `{"op":"fence","prefix":"…"}` (debug builds, before `connect`; it replaces the prefix, and no prefix or `""` is no fence) leaves the core only the sessions whose label starts with the prefix and the ones it created itself: no other session is in the state, nothing attaches or follows one, `selectSession` and ops that name one do nothing, and no request names one, also not a session made later or renamed out of the prefix. With a fence the session named by `selectSession` before `connect` is attached once the session list has arrived, if it is one of them. |
 | `key(core, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)` | Android key event; the core encodes it (libghostty-vt key encoder) and writes to the terminal. |
 | `paneSurface(core, block: String, surface: Surface?, widthPx: Int, heightPx: Int)` | Attach/detach the render surface for a pane. `null` detaches. The first surface of a pane takes its terminal for this device and fits the terminal to the pane; a later one only replaces the surface (send `fit` once the size has settled). |
 | `paneScale(core, block: String, scale: Float, live: Boolean)` | Pinch zoom. Local while the pinch lasts; `fit` after it ends resizes the terminal. `live` while the pinch still changes the scale: the pane keeps the glyphs it has and stretches them to the cells. A scale that is not live (the pinch's end sends its last scale again so, and a text size command is one) draws them again at that size, once. |
@@ -129,9 +135,11 @@ edge to edge, never from fonts.
   `native/src/sys/tailnet.zig`), one per process, with its login kept in the app's files.
   The sidebar shows the configurable node name (`Settings.tailnetName`, falling back to
   “This Device” only when blank) above the remote list, with its address and state.
-  Tap it to rename the node or change on/off, login and logout controls.
-- **Remotes** are the computers that run Rex. The list (`{id, label, url}`) lives on the
-  phone only (`HostStore`, private SharedPreferences), with each remote's reconnect token
+  Tap it to rename the node, pick its **Sidebar icon** (`Settings.deviceIcon`, parsed by
+  `native/src/sidebar/RemoteIcon.zig`, default Phone), or change on/off, login and logout controls.
+- **Remotes** are the computers that run Rex. The list (`{id, label, url, icon}`) lives on the
+  phone only (`HostStore`, private SharedPreferences), in saved or user-reordered order
+  (`HostStore.moveRemote`, `HostStore.setRemoteIcon`), with each remote's reconnect token
   and last session stored by URL. No server's `hosts.list` is read or written, and
   nothing a server does adds or removes a row.
 - **Found on tailnet**: while the node runs it probes its online peers (`GET /llms.txt`
@@ -298,9 +306,30 @@ the drum mirrors across the pane area's horizontal middle: the cards shift towar
 each name stands to its card's right, aligned to the screen's left (`AbsoluteAlignment.CenterLeft`),
 keeping names clear of the thumb on the rail.
 
-The sidebar (`ui/Sidebar.kt`) follows Rex for Mac: a toolbar (hide sidebar, Activity,
-command palette, Settings, and where the window can dock it, the unfolded Fold upright, a pin
-that docks it beside the panes or undocks it, as the palette's Dock and Undock commands do), New Session, the host as `account@host`, then the session's
-tabs with a row per pane showing its program and directory. Activity keeps only panes whose
-program reported a state other than idle. The palette filters as you type and Enter runs
-the first match.
+The sidebar (`ui/Sidebar.kt`) follows Rex for Mac: a toolbar (hide sidebar, a dock pin where the
+window can dock it beside the panes, on the unfolded Fold upright, matching the palette's Dock and
+Undock commands, plus Activity, command palette, and Settings), This Device, one collapsible block
+per saved remote (its row, its sessions, and each session's tab rows), servers found on the
+tailnet, **Add Remote…**, and a **Filter** field at the bottom.
+
+- **Remote row tap and empty row** (`native/src/sidebar/RemoteTap.zig`, `SidebarNative`): tapping a
+  remote's row folds or unfolds what is listed under it whenever the remote is connected or still
+  lists sessions, and selects the remote otherwise or when an SSH login waits for an answer; the
+  removed active remote takes no tap. Under an unfolded connected remote with no sessions and an
+  empty filter, a **New Session** button appears (while filtering hides all sessions, it shows
+  "No matching tab").
+- **Reordering sessions and remotes** (`native/src/sidebar/Reorder.zig`, `ReorderNative`): each
+  session header's `…` menu and each remote row's `…` menu (also Settings → Remotes → Saved and
+  screen-reader custom actions) offer **Move Up** and **Move Down**; when Activity and the filter
+  are off and the group has at least two rows (and the remote is connected, for sessions), a
+  long-press drag lifts a row, folds its sibling group, auto-scrolls near the list's top or Filter
+  band, and drops it in the chosen slot. Moving a session sends `session.move` (`moveSession`) in
+  the server's order; moving a remote updates `HostStore` on the phone only and immediately updates
+  streaming rank (`RemoteConnections.move`).
+- **Icons** (`native/src/sidebar/RemoteIcon.zig`, `RemoteIconNative`): each remote's `…` menu (in
+  the sidebar and Settings → Remotes) has **Change Icon…** to pick from the 12 icons (default
+  Laptop, stored in `Remote.icon`); This Device's icon (default Phone, stored in
+  `Settings.deviceIcon`) is picked from **Sidebar icon** on This Device's screen.
+
+Activity lists every remote's reporting tabs whose program state is not idle, grouped by priority.
+The palette filters as you type and Enter runs the first match.

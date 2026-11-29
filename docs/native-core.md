@@ -1,15 +1,16 @@
 # libvelocore: core modules contract
 
-`native/src/` minus `term/` (see `native-internal.md` for `term/Pane.zig`). Five owners,
+`native/src/` minus `term/` (see `native-internal.md` for `term/Pane.zig`). Six owners,
 file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`) | std only |
+| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
 `pane` (root `src/term/Pane.zig`, import `c`), `jni_c` (host translate-c of NDK `jni.h`).
@@ -261,6 +262,7 @@ pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo
 pub fn moveTo(gpa, session: Id, block: Id, anchor: Id, direction: SplitDirection, ratio: ?f64) ![]u8; // session.move_block; direction and side as newSplit maps them; ratio = share of the before part, left out when null
 pub fn swapBlocks(gpa, session: Id, first: Id, second: Id) ![]u8; // session.swap_blocks {block_id, other_block_id}
 pub fn moveWindow(gpa, session: Id, window: Id, before: ?Id) ![]u8; // session.move_window; before_window_id left out = the end
+pub fn moveSession(gpa, session: Id, before: ?Id) ![]u8; // session.move; before_session_id left out = the end
 pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
@@ -296,6 +298,7 @@ pub const Intent = union(enum) {
     select_window: struct { session: ?Id, window: Id },  // null = the selected session
     close_window: struct { session: Id, window: Id }, close_session: Id,
     move_window: struct { session: Id, window: Id, before: ?Id }, // null before = the end
+    move_session: struct { session: Id, before: ?Id },   // null before = the end
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
     send_text: struct { block: Id, text: []const u8 },
@@ -311,7 +314,8 @@ pub const Intent = union(enum) {
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
-/// closeSession{session}, renameSession{session,label}, renameWindow{session,window,label},
+/// moveSession{session,before?}, closeSession{session}, renameSession{session,label},
+/// renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// hostsPut{id,label,url}, hostsRemove{id}, detach, fence{prefix?}. An unknown op, or one
 /// missing a required field, is `.unknown`, and so is an undoMove beside with a ratio
@@ -404,7 +408,7 @@ Behaviour:
   `destroy` changes the epoch. The stop is recorded with the note, before `onError` runs. Other codes (`unreachable`, `not_ssh`,
   `closed_before_login`, `ssh_not_ready`, `internal`) back off and retry as above.
 - `session_view_changed` with a revision higher than the held view → `session.view`.
-  `session_created`/`session_destroyed`/`session_label_changed`/`window_label_changed`
+  `session_created`/`session_destroyed`/`session_moved`/`session_label_changed`/`window_label_changed`
   → refresh the session list / view.
 - One `DataStream` (thread + WebSocket `/api/data`) per terminal block of the selected
   session's windows. Ticket from bootstrap `data_tickets` when present, else
@@ -452,9 +456,9 @@ Behaviour:
   `session.create` (one shell window) then `session.attach` to its answer;
   selectWindow → `session.focus_window`; closeWindow → `session.close_window`;
   closeSession → `session.destroy`; renameSession → `session.set_label`; renameWindow →
-  `session.set_window_label`; moveWindow → `session.move_window`; sendText → terminal
-  write; setting `fontSize` (sp) → `setFontSizePx` on all panes. The Android appearance
-  preference is local to the UI; the core receives no setting or server request when it
+  `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
+  sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes. The Android
+  appearance preference is local to the UI; the core receives no setting or server request when it
   changes.
 - Stashing panes. A stashed pane is a block of a minimized floating layer: hidden, still
   running. Each request is checked against the held view of the selected session right
@@ -613,6 +617,15 @@ windows of every other one, so that the state lists each session's tabs.
     `session_view_changed` with that same revision. It adds nothing once the view is read;
     one that arrives while that read is in flight asks for one more read, as any event does.
     Never replayed on a reconnect.
+  - Session moves: `{"op":"moveSession","session":S,"before":B}` puts session S before
+    session B in the server's order; without `before` (or with `before: null`) it goes to
+    the end. Without a connection it reports `not_connected`; with a fence, a session S
+    that does not exist for this core is dropped without a request or error. It queues one
+    `session.move` (`session_id`, and `before_session_id` when `before` is given) for S
+    whichever session is selected, and selects nothing: the bootstrap's `event_scope` lets
+    the connection move any session, attached or not. Server errors reach `host.onError`,
+    and it is never replayed on a reconnect. The server's `session_moved` event has the
+    core request `session.list` again so the session list reflects the new order.
 - The selected session is destroyed (`session_destroyed`, by this client or another):
   the core attaches the session after it in the list, else the one before it, else none
   (`neighbour`), and the state says so at once. After `detach` it selects none.
@@ -865,6 +878,142 @@ Pure horizontal wrist-shake detector and accelerometer helpers for the Dynamic r
 - `GravityFilter.apply(ax, ay, az, t_ns) → [3]f32`: first-order high-pass filter seeded from the first sample so a resting device reads zero immediately in any orientation, then tracking gravity with `exp(-dt / tau_ns)` so behavior stays consistent across variable sampling intervals. Default `tau_ns = 300 ms` (~0.53 Hz cutoff, `alpha ≈ 0.94` at 50 Hz; a shake's first half-cycle from rest keeps 79–86% of its peak at 2.5–4 Hz). NaN and infinite samples read zero and leave the estimate alone. `GravityFilter.reset()` clears the estimate.
 - `toScreen(rotation: u2, x, y) → [2]f32`: maps device-frame `(x, y)` to screen-aligned `{ screen_x, screen_y }` for Android `Display.getRotation()` values 0 (0°), 1 (90°), 2 (180°) and 3 (270°).
 
+## `sidebar/RemoteTap.zig` (Sidebar)
+
+The sidebar's remote row rules (#314, #315): what a tap on a remote's row does, and what the line
+under a remote with no listed session shows. Pure decisions, no I/O and no state; the app keeps
+the fold state and the filter's text and asks what they mean. Its tests are in the file
+(`zig build test -Dtest-filter=RemoteTap`).
+
+- `Tap` (`enum(u8)`): `none` 0 (the removed active remote), `collapse` 1 (fold or unfold what is
+  listed under the row), `select` 2 (select the remote so the workspace shows its connection
+  screen or its SSH question).
+- `Row`: `{ connected: bool, listed: u32, needs_answer: bool, removed: bool }`, where `listed`
+  counts the sessions the row lists when unfolded with the filter's text applied (a folded row
+  counts what it would list).
+- `tap(row: Row) Tap`: `removed` returns `.none`; else `needs_answer` returns `.select` (the SSH
+  question shows only on the workspace, even while sessions are listed); else `connected` returns
+  `.collapse` (a connected remote always lists sessions, "No matching tab", or New Session); else
+  `listed > 0` returns `.collapse`, otherwise `.select`.
+- `EmptyRow` (`enum(u8)`): `none` 0 (no line), `new_session` 1 (the New Session button),
+  `no_match` 2 ("No matching tab").
+- `Empty`: `{ connected: bool, folded: bool, sessions: u32, listed: u32, filtering: bool }`, where
+  `sessions` is how many sessions the server lists regardless of the filter and `listed` is how
+  many remain after filtering.
+- `emptyRow(e: Empty) EmptyRow`: `!e.connected or e.folded or e.listed > 0` returns `.none`; else
+  `e.sessions == 0 and !e.filtering` returns `.new_session`, otherwise `.no_match`.
+
+JNI (`SidebarNative`, `io.github.yhzion.velo`, in `jni.zig`): `remoteTap(connected: Boolean,
+listed: Int, needsAnswer: Boolean, removed: Boolean): Int` (the `Tap` code) and
+`emptyRow(connected: Boolean, folded: Boolean, sessions: Int, listed: Int, filtering: Boolean):
+Int` (the `EmptyRow` code); any negative count is read as 0 (`sidebarCount`). The app reaches
+them through `ui.RemoteTapRules` (`ui.NativeRemoteTapRules` in `ui/SidebarModel.kt`, via
+`LocalRemoteTapRules`, mapping codes with `RemoteTap.ofCode` and `EmptyRow.ofCode`); a JVM test
+passes its own.
+
+## `sidebar/Reorder.zig` (Sidebar)
+
+The sidebar's reorder rules, shared by a remote's sessions (#316) and the saved remotes (#317).
+Pure, std only, with no state: a row is its 0-based index among its siblings, and a move names
+the row it goes before in the order it leaves, or the end (as `session.move` names
+`before_session_id`). Kotlin tracks the gesture and list layout; these rules decide every place.
+Its tests are in the file (`zig build test -Dtest-filter=Reorder`).
+
+- `Place` (`union(enum)`): `before: usize` (just before that index in the order it leaves) or
+  `end` (after every row).
+- `Row`: `{ top: f32, height: f32 }` (one row of a group as it lay when a row was lifted, in px
+  along the list).
+- `step(len: usize, index: usize, up: bool) ?Place`: Move Up (`up` true, toward index 0) or Move
+  Down (`up` false) of `index` among `len` rows. Returns `null` when `index >= len`, at index 0
+  moving up, or at `index + 1 >= len` moving down; moving up returns `.{ .before = index - 1 }`;
+  moving down returns `.{ .before = index + 2 }` if `index + 2 < len`, else `.end`.
+- `before(len: usize, moving: usize, target: usize) ?Place`: the move a drop makes when `moving`
+  lands at `target` in the order after the move. Returns `null` when `moving >= len`,
+  `target >= len`, or `target == moving`; `target < moving` returns `.{ .before = target }`;
+  `target > moving` returns `.{ .before = target + 1 }` if `target + 1 < len`, else `.end`.
+- `moved(out: []usize, moving: usize, place: Place) void`: writes the order after moving `moving`
+  to `place` into `out` (`out.len` elements, indices of the order it leaves), following the
+  server's rule (remove `moving`, insert before `place` or last). Out-of-range `moving`,
+  out-of-range `.before`, or `.before == moving` leaves the identity order `0..out.len`.
+- `slot(rows: []const Row, lifted: usize, current: usize, middle: f32) usize`: the index
+  `rows[lifted]` lands at while its middle is at `middle` px, starting from `current` (clamped to
+  `rows.len - 1`). Each candidate target's middle is `row.top + half` for `target <= lifted` and
+  `row.top + row.height - half` for `target > lifted` (`half = rows[lifted].height / 2`). The slot
+  advances or steps back only once `middle` passes the halfway point between adjacent target
+  middles by `margin = rows[lifted].height / 4`, jumping multiple slots in one call when `middle`
+  moves that far. Empty `rows` returns 0; `lifted >= rows.len` returns clamped `current`.
+- `within(rows: []const Row, lifted: usize, middle: f32) f32`: clamps `middle` between the lifted
+  row's first-place middle and last-place middle so it stays within its group. Returns `middle`
+  unchanged when `lifted >= rows.len` (including empty `rows`).
+- `autoScroll(y: f32, top: f32, bottom: f32, edge: f32, max: f32, first: f32, last: f32) f32`:
+  how many px the list scrolls this frame while holding the finger at `y` (negative toward start,
+  positive toward end, 0 between). Returns 0 unless `edge > 0`, `max > 0`, and `bottom > top`.
+  Within `edge` of `top` (taking the nearer edge when `from_top <= from_bottom`), scales by
+  `depth = clamp(1 - inside / edge, 0, 1)` up to `-max`, stopping when `first >= top` and clamping
+  the last step to `first - top`. Within `edge` of `bottom` (the top of the Filter band), scales
+  up to `+max`, stopping when `last <= bottom` and clamping the last step to `last - bottom`.
+- `liftable(activity: bool, filtering: bool, keepable: bool, count: usize) bool`: returns
+  `!activity and !filtering and keepable and count > 1`. A long press cannot lift while Activity
+  is on, while the filter has text, while the order cannot be kept (a session needs its remote
+  connected; a saved remote is always keepable), or with one row. Move Up and Move Down still work
+  while filtering.
+
+JNI (`ReorderNative`, `io.github.yhzion.velo`, in `jni.zig`): a `?Place` crosses as one `Int`:
+`>= 0` for `.before`, `PLACE_END` (`-1`, `place_end` in `jni.zig`) for `.end`, and `PLACE_NONE`
+(`-2`, `place_none` in `jni.zig`) for `null` / no move. Negative `index`/`moving`/`target`/`lifted`
+map to `maxInt(usize)` (out of range).
+`step(count: Int, index: Int, up: Boolean): Int` (`PLACE_NONE` if `count < 0`),
+`before(count: Int, moving: Int, target: Int): Int` (`PLACE_NONE` if `count < 0`),
+`moved(count: Int, moving: Int, place: Int): IntArray?` (negative `count` is 0; negative `place`
+other than `PLACE_END` is out of range and leaves the order unchanged; null on allocation failure),
+`slot(tops: FloatArray, heights: FloatArray, lifted: Int, current: Int, middle: Float): Int`
+(uses `min(tops.size, heights.size)`; negative `current` is 0; returns `max(current, 0)` on
+allocation failure),
+`within(tops: FloatArray, heights: FloatArray, lifted: Int, middle: Float): Float` (returns
+`middle` on allocation failure),
+`autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last:
+Float): Float`,
+`liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean`
+(negative `count` is 0).
+The app reaches them through `ui.ReorderRules` (`ui.NativeReorderRules` in `ui/Reorder.kt`, via
+`LocalReorderRules`, with `RowPlace`, `RowSpan`, `RowDrag`, and `ui/SessionOrder.kt` /
+`ui/RemoteOrder.kt` translating indices to session or remote IDs); a JVM test passes its own
+(`FakeReorderRules`).
+
+## `sidebar/RemoteIcon.zig` (Sidebar)
+
+The icons a saved remote (`Remote.icon`) and This Device (`Settings.deviceIcon`) can show (#318):
+twelve icons on a 24 grid. Pure, std only; Kotlin maps an id to its drawable
+(`res/drawable/ic_remote_<id>.xml` via `remoteIconDrawableOf` in `ui/RemoteIcons.kt`). Its tests
+are in the file (`zig build test -Dtest-filter=RemoteIcon`).
+
+- `Icon` (`enum(u8)`), in picker order (four columns, three rows; codes `0..11`):
+  `laptop` (0, `"Laptop"`), `desktop` (1, `"Desktop"`), `mini` (2, `"Mini PC"`),
+  `tower` (3, `"Tower"`), `phone` (4, `"Phone"`), `tablet` (5, `"Tablet"`),
+  `server` (6, `"Server"`), `storage` (7, `"Storage"`), `board` (8, `"Board"`),
+  `container` (9, `"Container"`), `cloud` (10, `"Cloud"`), `globe` (11, `"Globe"`).
+- `count: i32` (12), `remote_default: Icon = .laptop`, `device_default: Icon = .phone`.
+- `Icon.id(self) []const u8` (`@tagName(self)`), `Icon.label(self) []const u8` (picker label and
+  screen-reader name), `Icon.fromCode(value: i32) ?Icon` (`null` outside `0..count - 1`), and
+  `Icon.code(self) i32` (`@intFromEnum(self)`).
+- `parseOr(value: []const u8, fallback: Icon) Icon` (exact `std.meta.stringToEnum` match, else
+  `fallback`), `parse(value: []const u8) Icon` (fallback `remote_default`, `.laptop`), and
+  `parseDevice(value: []const u8) Icon` (fallback `device_default`, `.phone`).
+- Rex for Mac `RemoteHostIcon` mapping: `fromRex(name: []const u8) ?Icon` and
+  `rexName(icon: Icon) ?[]const u8` map seven names (`macbook` ↔ `laptop`,
+  `desktopComputer` ↔ `desktop`, `macMini` ↔ `mini`, `macStudio` ↔ `tower`,
+  `serverRack` ↔ `server`, `cloud` ↔ `cloud`, `globe` ↔ `globe`). Unknown names and the other five
+  Velo icons (`phone`, `tablet`, `storage`, `board`, `container`) return `null`.
+
+JNI (`RemoteIconNative`, `io.github.yhzion.velo`, in `jni.zig`): `count(): Int`,
+`id(code: Int): String` (unknown `code` falls back to `remote_default`, `"laptop"`),
+`label(code: Int): String` (unknown `code` falls back to `remote_default`, `"Laptop"`), and
+`parse(value: String, forDevice: Boolean): Int` (returns the icon's code, falling back to
+`device_default` when `forDevice` is true and `remote_default` otherwise, including on UTF-8
+conversion failure). `fromRex` and `rexName` are pure Zig helpers not exported over JNI. The app
+reaches them through `ui.RemoteIconRules` (`ui.NativeRemoteIconRules` in `ui/RemoteIcons.kt`, via
+`LocalRemoteIconRules`, reading the list once); a JVM test passes its own (`FakeRemoteIconRules`).
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -897,12 +1046,18 @@ JNI types come from a HOST translate-c of NDK `jni.h` (it includes only `stdarg.
 `stdint.h`; verified to translate: 1298 lines) added as module `jni_c`; `ANativeWindow_fromSurface`
 and `__android_log_write` are declared `extern`.
 
-Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
+Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
-(`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`), and
+(`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
-(`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
-script exports these prefixes and `JNI_OnLoad` only.
+(`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
+`object SidebarNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse}` (`sidebar/RemoteIcon.zig`;
+Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`), and
+`Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,autoScroll,liftable}`
+(`sidebar/Reorder.zig`; Kotlin `object ReorderNative` in `io.github.yhzion.velo`). The build's
+version script exports these prefixes and `JNI_OnLoad` only.
 
 The RailNative functions that take no JNIEnv (all but the four `shake*`) are in `jni_rail.zig`,
 which `jni.zig` references in a `comptime` block so the library exports them. They spell JNI's
