@@ -512,14 +512,16 @@ Behaviour:
   - `{"op":"resizePane","before":A,"after":B,"direction":"horizontal"|"vertical","ratio":R}`
     is the drag handle's request, sent as it is. Another `direction`, or R outside (0, 1),
     parses as `unknown` and sends nothing.
-  - `{"op":"balanceSplits","window":W}` (Balance Splits, rule in `rex/Balance.zig`) gives
-    every tiled pane of tab W the same area. Each split's target is
+  - `{"op":"balanceSplits","window":W}` (Balance Splits, rule in `rex/Balance.zig`) aims
+    every tiled pane of tab W at the same area. Each split's target is
     `leaves(first) / (leaves(first) + leaves(second))`, counting every tiled pane under a
-    side whatever its direction, so N tiled panes get 1/N each. One `session.resize_pane`
-    goes out per split more than 0.001 from its target, a parent before its children, with
-    `before` the first side's last pane and `after` the second side's first pane; each
-    ratio is the split's own share, so the order does not matter. Floating panes are left
-    out. Nothing is sent for a zoomed tab, a tab not in the held view, or an even one.
+    side whatever its direction, so at their targets N tiled panes get 1/N each. One
+    `session.resize_pane` goes out per split more than 0.001 from its target, a parent
+    before its children, with `before` the first side's last pane and `after` the second
+    side's first pane; each ratio is the split's own share, so the order does not matter.
+    A split within 0.001 of its target is left as it is, so areas can differ by that much.
+    Floating panes are left out. Nothing is sent for a zoomed tab, a tab not in the held
+    view, or a tab whose splits are all within 0.001.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the
