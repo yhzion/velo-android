@@ -94,6 +94,23 @@ internal data class PaneAlert(
     val updatedAt: String? = null,
 )
 
+/**
+ * The times of one pane report. A baseline record is compared with each pending report of its
+ * record, and a pending report's time is read again as what its record was last seen at, so a
+ * string is parsed once however often it is met.
+ */
+internal class ReportTimes(private val parse: (String) -> Instant = Instant::parse) {
+    private val instants = HashMap<String, Instant?>()
+
+    /** [value] as an instant, or null when it is missing or is no time. */
+    operator fun get(value: String?): Instant? {
+        if (value == null) return null
+        // A string that is no time is kept as null, so it is not parsed again either.
+        if (!instants.containsKey(value)) instants[value] = runCatching { parse(value) }.getOrNull()
+        return instants[value]
+    }
+}
+
 /** Main thread only. A baseline updates deduplication state silently. */
 internal class PaneAlertStore(private val prefs: SharedPreferences) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -178,9 +195,10 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
         } ?: return emptyList()
         val seen = sub.seen.toMutableMap()
         val alerts = mutableListOf<PaneAlert>()
+        val times = ReportTimes()
         val snapshot = report.baseline
         if (snapshot == null) {
-            applyLive(sub, seen, report, activityLabel != null)?.let(alerts::add)
+            applyLive(sub, seen, report, activityLabel != null, times)?.let(alerts::add)
         } else {
             val pending = report.pending.filter { it.target == sub.target }
             val removedLive = pending.flatMap { it.removed }.toSet()
@@ -190,11 +208,11 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
             val changes = pending.withIndex().filter { it.value.state != null }.groupBy { it.value.id }
             val samples = snapshot.mapNotNull { record ->
                 val live = changes[record.id].orEmpty()
-                val at = timestamp(record.updatedAt)
-                if (live.any { it.value.state == record.state && timestamp(it.value.updatedAt) == at }) null
+                val at = times[record.updatedAt]
+                if (live.any { it.value.state == record.state && times[it.value.updatedAt] == at }) null
                 else {
                     val index = if (live.isEmpty() || at == null) 0 else live.firstOrNull {
-                        val t = timestamp(it.value.updatedAt)
+                        val t = times[it.value.updatedAt]
                         t == null || t >= at
                     }?.index ?: pending.size
                     index to record
@@ -202,10 +220,10 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
             }.groupBy({ it.first }, { it.second })
             for (i in 0..pending.size) {
                 for (record in samples[i].orEmpty()) {
-                    val at = timestamp(record.updatedAt)?.toString() ?: seen[record.id]?.updatedAt
+                    val at = times[record.updatedAt]?.toString() ?: seen[record.id]?.updatedAt
                     seen[record.id] = SeenReport(record.state, at, record.kind, record.agent)
                 }
-                if (i < pending.size) applyLive(sub, seen, pending[i], activityLabel != null)?.let(alerts::add)
+                if (i < pending.size) applyLive(sub, seen, pending[i], activityLabel != null, times)?.let(alerts::add)
             }
         }
         val updated = sub.copy(seen = seen)
@@ -213,15 +231,15 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
         return alerts
     }
 
-    private fun applyLive(sub: PaneSubscription, seen: MutableMap<String, SeenReport>, report: PaneReport, global: Boolean): PaneAlert? {
+    private fun applyLive(sub: PaneSubscription, seen: MutableMap<String, SeenReport>, report: PaneReport, global: Boolean, times: ReportTimes): PaneAlert? {
         if (report.removed.isNotEmpty()) {
             clearRecords(seen, report.removed)
             return null
         }
         val state = report.state ?: return null
         val old = seen[report.id]
-        val at = timestamp(report.updatedAt)
-        val last = old?.updatedAt?.let { Instant.parse(it) }
+        val at = times[report.updatedAt]
+        val last = old?.updatedAt?.let(times::get)
         if (at != null && last != null && (at < last || at == last && old.state == "clear")) return null
         seen[report.id] = SeenReport(state, (at ?: last)?.toString(), report.kind, report.agent)
         if (old?.state == state) return null
@@ -235,8 +253,6 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
         return if (global || sub.enabled(kind)) PaneAlert(sub, kind, report.kind, report.title, report.msg, report.agent,
             record = report.id, updatedAt = report.updatedAt) else null
     }
-
-    private fun timestamp(value: String?) = value?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
     private fun clearRecords(seen: MutableMap<String, SeenReport>, removed: Collection<String>) {
         // Keep recent removal timestamps so replaying an old record cannot revive it.

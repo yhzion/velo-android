@@ -44,6 +44,8 @@ internal class ActivityReadState(saved: String? = null, private val persist: (St
     /** Called after the alert store has reconciled snapshots, removals and out-of-order live events. */
     fun update(target: PaneAddress, latest: Map<String, SeenReport>) {
         val fallback = seen[target to null]
+        val fallbackAt = fallback?.updatedAt
+        val fallbackMillis = fallbackAt?.let { Instant.parse(it).toEpochMilli() }
         val visible = views.values.any { target in it }
         var changed = false
         // Legacy reports can omit their time. An intervening state or removal ends the old receipt.
@@ -58,8 +60,9 @@ internal class ActivityReadState(saved: String? = null, private val persist: (St
             }
             val receipt = Receipt(target, id, record.state, record.updatedAt)
             // A pane can be drawn before its initial records arrive. Bridge its millisecond snapshot once.
-            val readFromSnapshot = fallback?.state == record.state && fallback.updatedAt != null &&
-                receipt.updatedAt?.let { Instant.parse(it).toEpochMilli() } == Instant.parse(fallback.updatedAt).toEpochMilli()
+            // The same string is the same time: only another spelling is parsed.
+            val readFromSnapshot = fallback != null && fallback.state == record.state && fallbackAt != null &&
+                (receipt.updatedAt == fallbackAt || receipt.updatedAt?.let { Instant.parse(it).toEpochMilli() } == fallbackMillis)
             if (visible || readFromSnapshot) changed = remember(receipt) || changed
         }
         if (fallback != null) {
