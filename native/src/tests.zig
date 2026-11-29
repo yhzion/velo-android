@@ -18,4 +18,5 @@ test {
     _ = @import("sys/tailnet.zig");
     _ = @import("rex/Tunnel.zig");
     _ = @import("input/RailSide.zig");
+    _ = @import("input/DoubleTap.zig");
 }
