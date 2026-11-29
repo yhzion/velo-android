@@ -7,8 +7,15 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -22,10 +29,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.HostConnection
@@ -41,6 +51,7 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -68,7 +79,7 @@ class RailLayoutTest {
     private var conn: HostConnection? = null
     private var app: AppController? = null
 
-    private val state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
+    private var state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
         windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))))
 
     @After fun destroy() {
@@ -226,6 +237,52 @@ class RailLayoutTest {
         assertEquals(RailPosition.Dynamic, app.settings.railPosition)
         assertEquals(true, app.settings.railOnLeft)
         assertPlace("rail", 8f, 60f)
+    }
+
+    @Test fun theRailMovesWithWhatItRemembersAndThePanesKeepTheirs() {
+        var left by mutableStateOf(false)
+        var railMade = 0; var railGone = 0; var contentMade = 0; var contentGone = 0
+        compose.setContent {
+            WorkspaceRow(left, 8.dp, Modifier.fillMaxSize(), content = {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    DisposableEffect(Unit) { contentMade++; onDispose { contentGone++ } }
+                }
+            }) {
+                Box(Modifier.width(60.dp).fillMaxHeight()) {
+                    DisposableEffect(Unit) { railMade++; onDispose { railGone++ } }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { left = true }
+        compose.waitForIdle()
+        compose.runOnIdle { left = false }
+        compose.waitForIdle()
+        assertEquals("the rail made once and kept", 1 to 0, railMade to railGone)
+        assertEquals("the panes made once and kept", 1 to 0, contentMade to contentGone)
+    }
+
+    /** Whether the rail shows its strip: while a finger holds the wheel, the wheel is up in its place. */
+    private fun stripShown() = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun aFingerHoldingTheWheelKeepsItAsTheRailMoves() {
+        state = state.copy(windows = state.windows + WindowInfo("w2", layout = LayoutNode(block = "b")))
+        val app = workspace(FakeRailRules(sides = mapOf(RailFlip(RailPosition.Left, false) to true)))
+        val strip = compose.onAllNodes(hasContentDescription(WheelName)).fetchSemanticsNodes().single().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(strip.center) }
+        repeat(80) { compose.mainClock.advanceTimeByFrame() }
+        assertFalse("held, the wheel is up", stripShown())
+        compose.runOnUiThread { app.settings.saveRailPosition(RailPosition.Left) }
+        repeat(40) { compose.mainClock.advanceTimeByFrame() }
+        assertPlace("rail", 8f, 60f)
+        // A rail made again would have had its gesture cancelled, and the wheel would have picked and closed.
+        assertFalse("the rail moved under the finger, and the wheel is still held", stripShown())
+        compose.onRoot().performTouchInput { up() }
+        repeat(120) { compose.mainClock.advanceTimeByFrame() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertTrue("let go, the wheel picks and closes", stripShown())
     }
 
     /** The part of the row each tag of a reading order is in: the rail, the sidebar or the pane column; null for another. */

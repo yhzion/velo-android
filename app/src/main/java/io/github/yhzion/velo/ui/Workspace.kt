@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -39,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
@@ -1272,6 +1275,10 @@ private fun ShownCaption(
  * from the rail to the sidebar to the panes (each a traversal group; on the right: sidebar, panes, rail). Left and
  * right are the screen's: the row itself is laid out left to right in either layout direction, and what it holds in
  * the layout direction it is in.
+ *
+ * The rail is composed in one place whichever side it is on, and only placed at the other edge when it moves: the
+ * same rail moves, with what it remembers (the battery and the network it registered, its scroll, an open popover)
+ * and a gesture in progress on it (a finger holding the wheel), as the panes beside it keep theirs.
  */
 @Composable
 internal fun WorkspaceRow(
@@ -1279,16 +1286,26 @@ internal fun WorkspaceRow(
 ) {
     val direction = LocalLayoutDirection.current
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(modifier) {
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+        Layout({
+            Box { CompositionLocalProvider(LocalLayoutDirection provides direction) { rail() } }
+            Row { CompositionLocalProvider(LocalLayoutDirection provides direction) { content() } }
+        }, modifier) { (railPart, rowPart), constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val railPlaced = railPart.measure(loose)
+            val space = gap.roundToPx()
+            // The row takes the width the rail and the gap leave, as the rail's siblings in a row did.
+            val rowWidth = (constraints.maxWidth - railPlaced.width - space).coerceAtLeast(0)
+            val rowPlaced = rowPart.measure(loose.copy(minWidth = rowWidth, maxWidth = rowWidth))
+            val width = constraints.constrainWidth(railPlaced.width + space + rowPlaced.width)
+            val height = constraints.constrainHeight(maxOf(railPlaced.height, rowPlaced.height))
+            layout(width, height) {
+                // Left and right are the screen's: place, not placeRelative.
                 if (railOnLeft) {
-                    rail()
-                    Spacer(Modifier.width(gap))
-                }
-                content()
-                if (!railOnLeft) {
-                    Spacer(Modifier.width(gap))
-                    rail()
+                    railPlaced.place(0, 0)
+                    rowPlaced.place(railPlaced.width + space, 0)
+                } else {
+                    rowPlaced.place(0, 0)
+                    railPlaced.place(rowPlaced.width + space, 0)
                 }
             }
         }
