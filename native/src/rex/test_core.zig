@@ -3498,6 +3498,57 @@ test "Core: a selected terminal's process supplies the same tab and window icon 
     }
 }
 
+test "Core: a new tab starts in the directory of the focused pane of the active tab" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const shell = "{\"session_id\":\"session:a\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+
+    // Nothing is known about the pane yet: no directory, and the server starts in the home directory.
+    core.command("{\"op\":\"newWindow\"}");
+    try expectRequest(core, "session.new_window", shell ++ "}},\"focus\":true}");
+
+    // The directory the tab shows as ~/… goes absolute: the server does not expand `~`.
+    try answer(core, try requestId(core, process_method, "\"" ++ term_block ++ "\""),
+        \\{"last_exit":null,"foreground":{"name":"zsh","cwd":"/fixture/home/src/app"},"home":"/fixture/home"}
+    );
+    core.command("{\"op\":\"newWindow\"}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/fixture/home/src/app\"}}},\"focus\":true}");
+
+    // A directory outside the home goes as it is.
+    try blockEvent(core, "session:a", term_block, "process_changed", "{\"generation\":2}");
+    try answer(core, try requestId(core, process_method, "\"" ++ term_block ++ "\""),
+        \\{"foreground":{"name":"make","cwd":"/srv/app"},"home":"/fixture/home"}
+    );
+    core.command("{\"op\":\"newWindow\"}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/srv/app\"}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 3), queued(core, "session.new_window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a new tab in a followed session starts where that session's active tab is" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // The lead of `window:b2`, the active tab of `session:b`, is `block:b3`.
+    try answer(core, try requestId(core, process_method, "\"block:b3\""),
+        \\{"foreground":{"name":"vim","cwd":"/home/alice/notes"},"home":"/home/alice"}
+    );
+    // Its directory is read before the session is selected, which ends its follow.
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
+    try expectTail(core, &.{ "session.detach", "session.attach", "session.new_window" });
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 /// `bootstrapped`, with the attach of `session:a` answered (one tab, `window:a1`, whose
 /// block `block:a1` is no terminal) and the view of `session:b` answered: three tabs of
 /// terminals, `window:b2` active with two panes and the focus on `block:b3`.

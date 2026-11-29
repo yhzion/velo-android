@@ -282,16 +282,18 @@ pub fn neighbour(sessions: []const model.Session, gone: []const u8) ?model.Id {
 }
 
 /// The foreground program of a `com.superlogical.terminal.process` result (else the
-/// shell the terminal started) and its directory, with the home written as `~`. `cwd`
-/// is part of the result or lives in `buf`.
-fn processInfo(buf: []u8, result: json.Value) struct { program: []const u8, agent: ?[]const u8, cwd: []const u8 } {
+/// shell the terminal started), its directory with the home written as `~`, and the
+/// account's home. `cwd` is part of the result or lives in `buf`.
+fn processInfo(buf: []u8, result: json.Value) struct { program: []const u8, agent: ?[]const u8, cwd: []const u8, home: []const u8 } {
     const proc = for ([_][]const u8{ "foreground", "child" }) |field| {
         if (model.get(result, field)) |p| if (p == .object) break p;
     } else json.Value.null;
+    const home = model.str(model.get(result, "home")) orelse "";
     return .{
         .program = tab_meta.program(proc),
         .agent = tab_meta.processAgent(proc),
-        .cwd = model.tildePath(buf, model.str(model.get(proc, "cwd")) orelse "", model.str(model.get(result, "home")) orelse ""),
+        .cwd = model.tildePath(buf, model.str(model.get(proc, "cwd")) orelse "", home),
+        .home = home,
     };
 }
 
@@ -1036,6 +1038,8 @@ pub const Core = struct {
     blocks: std.StringHashMapUnmanaged(model.BlockInfo) = .empty,
     /// Operating system account the server runs as; "" until `server.whoami` answers.
     account: []u8 = &.{},
+    /// The account's home directory, from the last `process` answer; "" before the first.
+    home: []u8 = &.{},
     /// The server's host list from the last `hosts.list` answer, and its hash ("" before
     /// the first answer). Both live in `hosts_arena`.
     hosts_arena: ?std.heap.ArenaAllocator = null,
@@ -1120,6 +1124,7 @@ pub const Core = struct {
         self.made.deinit(gpa);
         self.blocks.deinit(gpa);
         gpa.free(self.account);
+        gpa.free(self.home);
         gpa.free(self.client_id);
         if (self.pane_watches) |watches| watches.deinit(gpa);
         self.freeNotes(&self.notes);
@@ -1338,8 +1343,13 @@ pub const Core = struct {
                 const payload = protocol.createSession(gpa, s.label) catch return;
                 _ = self.sendRequest(protocol.methods.createSession, payload, .{ .create_session = true });
             },
-            .new_window => |n| if (self.sessionFor(n.session)) |session|
-                self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session)),
+            .new_window => |n| {
+                // Read first: selecting a followed session ends its follow and its leads.
+                var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
+                const cwd = self.newTabCwd(n.session, &buf);
+                if (self.sessionFor(n.session)) |session|
+                    self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, cwd));
+            },
             // Sent with the attach, not after it: whichever the server runs first, the
             // view this core ends on is the one after the focus (see `applyView`).
             .select_window => |s| if (self.sessionFor(s.session)) |session|
@@ -1909,6 +1919,23 @@ pub const Core = struct {
         var layout = window.layout orelse return null;
         while (layout.* == .split) layout = layout.split.first;
         return layout.block;
+    }
+
+    /// Where a new tab of `session` starts, as in the desktop app: the directory of the
+    /// focused pane of its active tab, for a selected and for a followed session. Null
+    /// without an absolute path for it, and the server then starts the tab in the home
+    /// directory. The result lives in `buf`.
+    fn newTabCwd(self: *Core, session: ?[]const u8, buf: []u8) ?[]const u8 {
+        const id = session orelse self.selected orelse return null;
+        const view = if (self.isSelected(id)) self.view else if (self.follows.get(id)) |follow| follow.view else return null;
+        const block = focusedBlock(view) orelse return null;
+        const cwd = if (self.entries.get(block)) |entry|
+            entry.cwd
+        else if (self.leads.get(block) orelse self.beside.get(block) orelse self.stashed.get(block)) |lead|
+            lead.cwd
+        else
+            return null;
+        return model.absolutePath(buf, cwd, self.home);
     }
 
     fn composerGeneration(self: *Core, session: []const u8, block: []const u8) u64 {
@@ -3573,6 +3600,7 @@ pub const Core = struct {
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
                 entry.agent = info.agent;
+                self.setText(&self.home, info.home);
                 self.setText(&entry.program, info.program);
                 self.setText(&entry.cwd, info.cwd);
                 self.syncBlockInfo(entry);
@@ -3641,6 +3669,7 @@ pub const Core = struct {
                 const info = processInfo(&buf, payload orelse .null);
                 if (!std.mem.eql(u8, lead.agent orelse "", info.agent orelse "")) self.dirty = true;
                 lead.agent = info.agent;
+                self.setText(&self.home, info.home);
                 self.setText(&lead.program, info.program);
                 self.setText(&lead.cwd, info.cwd);
             },

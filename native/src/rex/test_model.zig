@@ -357,6 +357,24 @@ test "tildePath writes the home directory as ~ and leaves other paths alone" {
     try testing.expectEqualStrings("/etc", model.tildePath(&buf, "/etc", "/"));
 }
 
+test "absolutePath reads a leading ~ as the home directory, the inverse of tildePath" {
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("/home/alice/src/app", model.absolutePath(&buf, "~/src/app", "/home/alice").?);
+    try testing.expectEqualStrings("/home/alice", model.absolutePath(&buf, "~", "/home/alice").?);
+    var shown: [64]u8 = undefined;
+    const tilde = model.tildePath(&shown, "/home/alice/src/app", "/home/alice");
+    try testing.expectEqualStrings("/home/alice/src/app", model.absolutePath(&buf, tilde, "/home/alice").?);
+    // A path that is already absolute goes as it is.
+    try testing.expectEqualStrings("/etc", model.absolutePath(&buf, "/etc", "/home/alice").?);
+    // Nothing the server can start in: no home, nothing to send, or `~` naming another account.
+    try testing.expect(model.absolutePath(&buf, "~/src", "") == null);
+    try testing.expect(model.absolutePath(&buf, "~/src", "relative") == null);
+    try testing.expect(model.absolutePath(&buf, "", "/home/alice") == null);
+    try testing.expect(model.absolutePath(&buf, "~root", "/home/alice") == null);
+    // Too long for the buffer.
+    try testing.expect(model.absolutePath(buf[0..8], "~/src/app", "/home/alice") == null);
+}
+
 /// 2026-11-20T10:03:00Z in epoch milliseconds.
 const at_1003: i64 = 1795168980_000;
 
@@ -1197,9 +1215,19 @@ test "payload builders: documented field names" {
         try expectStr(p, "block_id", block_a);
     }
     {
-        const p = try parseValue(a, try protocol.newWindow(a, session_id));
+        const p = try parseValue(a, try protocol.newWindow(a, session_id, null));
         try expectFields(p, &.{ "session_id", "layout", "focus" });
-        try expectStr(model.get(model.get(p, "layout").?, "block").?, "flavor", "com.superlogical.terminal.shell");
+        const block = model.get(model.get(p, "layout").?, "block").?;
+        try expectFields(block, &.{"flavor"});
+        try expectStr(block, "flavor", "com.superlogical.terminal.shell");
+        try testing.expectEqual(true, model.boolean(model.get(p, "focus")).?);
+    }
+    {
+        // With a directory the shell starts there; the server takes an absolute path only.
+        const p = try parseValue(a, try protocol.newWindow(a, session_id, "/srv/app"));
+        const block = model.get(model.get(p, "layout").?, "block").?;
+        try expectFields(block, &.{ "flavor", "options" });
+        try expectStr(model.get(block, "options").?, "cwd", "/srv/app");
         try testing.expectEqual(true, model.boolean(model.get(p, "focus")).?);
     }
     {

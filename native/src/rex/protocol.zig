@@ -241,7 +241,7 @@ pub fn createSession(gpa: Allocator, label: ?[]const u8) Allocator.Error![]u8 {
     b.beginArray();
     b.begin();
     b.key("layout");
-    shellLayout(&b);
+    shellLayout(&b, null);
     b.end();
     b.endArray();
     b.end();
@@ -328,7 +328,7 @@ pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitD
     b.field("direction", splitAxis(direction));
     b.field("side", splitSide(direction));
     b.key("layout");
-    shellLayout(&b);
+    shellLayout(&b, null);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
@@ -448,14 +448,15 @@ pub fn focusBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
     return b.finish();
 }
 
-/// `session.new_window` holding one shell.
-pub fn newWindow(gpa: Allocator, session: Id) Allocator.Error![]u8 {
+/// `session.new_window` holding one shell, started in `cwd` when it is given. Without one
+/// the server starts the shell in the account's home directory.
+pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.key("layout");
-    shellLayout(&b);
+    shellLayout(&b, cwd);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
@@ -809,11 +810,19 @@ pub fn hostsRemove(gpa: Allocator, id: []const u8) Allocator.Error![]u8 {
     return b.finish();
 }
 
-fn shellLayout(b: *Builder) void {
+/// The shell starts in `cwd` when it is given. The server takes an absolute path only: it
+/// does not expand `~`, and any other path starts the shell in the home directory.
+fn shellLayout(b: *Builder, cwd: ?[]const u8) void {
     b.begin();
     b.key("block");
     b.begin();
     b.field("flavor", shell_flavor);
+    if (cwd) |dir| {
+        b.key("options");
+        b.begin();
+        b.field("cwd", dir);
+        b.end();
+    }
     b.end();
     b.end();
 }
