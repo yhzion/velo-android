@@ -202,6 +202,29 @@ class SessionReorderTest {
         assertNull(runCatching { note() }.getOrNull())
     }
 
+    /**
+     * The lifted header lies where the board draws it (Sidebar board, `left:-1; top:-9` inside the slot's dashed edge):
+     * as wide as the slot's dashed edge, 8 above it. Its test tag is the pill as drawn, offset included, so that the
+     * fidelity review can measure it.
+     */
+    @Test fun theLiftedHeaderIsAsWideAsTheSlotsEdgeAndRaised8AboveIt() {
+        show(FakeReorderRules(lifts = true))
+        compose.onNodeWithTag("session-header-review").performTouchInput { down(center) }
+        // Past the long-press timeout, the fold's frames and the glide to the slot.
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // The slot's box holds its margins: 8 in from the sides, 4 from the rows around it, then the dashed edge.
+        val slot = compose.onNodeWithTag("drop-slot").getBoundsInRoot()
+        val lifted = compose.onNodeWithTag("lifted-review").getBoundsInRoot()
+        // One px of rounding at 420 dpi is 0.38 dp; the offset rounds to a px.
+        val px = 0.2f
+        assertEquals((slot.left + 8.dp).value, lifted.left.value, px)
+        assertEquals((slot.right - 8.dp).value, lifted.right.value, px)
+        assertEquals((slot.top + 4.dp - 8.dp).value, lifted.top.value, px)
+        assertEquals(44f, (lifted.bottom - lifted.top).value, px)
+        compose.onNodeWithTag("drop-slot").performTouchInput { up() }
+    }
+
     @Test fun aDropAtItsOwnPlaceSendsNothing() {
         val rules = FakeReorderRules(lifts = true, drop = null)
         show(rules)

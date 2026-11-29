@@ -367,8 +367,9 @@ private const val SlotDash = 3
 
 /**
  * The lifted row ([lift]), drawn over the list where the finger holds it (Sidebar board, lifted-…): a glass pill
- * [height] tall, radius 22, with the board's shadow (0 8 24, black at 45%), 7 in from the list's sides and raised 9
- * above the slot it would land in. Its [content] starts [start] in, and a drag handle ends it. A screen reader passes it
+ * [height] tall, radius 22, with the board's shadow (0 8 24, black at 45%), as wide as a [DropSlot]'s dashed edge (8
+ * in from the list's sides) and raised 8 above the slot it would land in: the board's `left:-1; top:-9` are inside
+ * that 1 dp edge. Its [content] starts [start] in, and a drag handle ends it. A screen reader passes it
  * by: its row's header says the same.
  */
 @Composable
@@ -376,7 +377,8 @@ fun LiftedRow(lift: RowDrag.Lift, height: Dp, modifier: Modifier = Modifier, sta
     val shape = rounded(22.bd)
     val density = LocalDensity.current
     val above = with(density) { (height / 2 + LiftRaise.bd).toPx() }
-    Row(modifier.offset { IntOffset(0, (lift.middle - above).roundToInt()) }.padding(horizontal = 7.bd).fillMaxWidth().height(height)
+    // Offset and margins first: its test tag ([modifier]) is the pill where it is drawn, for the fidelity review to measure.
+    Row(Modifier.offset { IntOffset(0, (lift.middle - above).roundToInt()) }.padding(horizontal = 8.bd).then(modifier).fillMaxWidth().height(height)
         .dropShadow(shape, Shadow(radius = LiftShadowBlur.bd, color = Color.Black, offset = DpOffset(0.dp, 8.bd), alpha = 0.45f))
         .glass(shape).clearAndSetSemantics { }.padding(start = start, end = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
@@ -388,7 +390,7 @@ fun LiftedRow(lift: RowDrag.Lift, height: Dp, modifier: Modifier = Modifier, sta
 }
 
 /** How far a lifted row rises above its slot, in the board's dp. */
-private const val LiftRaise = 9
+private const val LiftRaise = 8
 
 /**
  * The blur of a lifted row's shadow, in the board's dp. The board's CSS blur of 24 is a Gaussian of sigma 12; Android

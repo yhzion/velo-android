@@ -93,8 +93,9 @@ private val device = deviceRow(TailnetState.Running("velo-fold8.tailnet.example"
 
 /** SbDragSession: review lifted from its place among agents, review, dev and ops; every session folded for the drag. */
 @Composable
-private fun DragSessionScene() = SceneLayer {
-    VeloTheme(UiSize.Medium) {
+private fun DragSessionScene() = VeloTheme(UiSize.Medium) {
+    // The overlay layer inside the theme: a menu it draws is Medium too, as the app's menu window inherits the theme.
+    SceneLayer {
         val now = remember { System.currentTimeMillis() }
         val sessions = remember {
             listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:review", "review", emptyList()),
@@ -120,8 +121,9 @@ private fun DragSessionScene() = SceneLayer {
 
 /** SbSessionMenu: agents (expanded) and dev (folded) on studio-mac, the agents session's menu open: it is first, so Move Up is greyed out. */
 @Composable
-private fun SessionMenuScene(open: Boolean) = SceneLayer {
-    VeloTheme(UiSize.Medium) {
+private fun SessionMenuScene(open: Boolean) = VeloTheme(UiSize.Medium) {
+    // The overlay layer inside the theme: a menu it draws is Medium too, as the app's menu window inherits the theme.
+    SceneLayer {
         val now = remember { System.currentTimeMillis() }
         val sessions = remember { listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:dev", "dev", devTabs)) }
         CompositionLocalProvider(
