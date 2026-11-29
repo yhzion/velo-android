@@ -521,6 +521,10 @@ const Pending = union(enum) {
     close,
     /// A user intent: only its error matters.
     command,
+    /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
+    /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
+    /// none. Owned.
+    new_tab_pwd: struct { session: []u8, cwd: []u8 },
     dock_tab_created,
     dock_tab_moved,
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
@@ -1346,9 +1350,12 @@ pub const Core = struct {
             .new_window => |n| {
                 // Read first: selecting a followed session ends its follow and its leads.
                 var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
-                const cwd = self.newTabCwd(n.session, &buf);
-                if (self.sessionFor(n.session)) |session|
-                    self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, cwd));
+                const focused = self.newTabPane(n.session);
+                const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
+                if (self.sessionFor(n.session)) |session| {
+                    // A pane the core does not know gets its tab at once, in the home directory.
+                    if (focused) |block| self.askNewTab(session, block, cwd) else self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, null));
+                }
             },
             // Sent with the attach, not after it: whichever the server runs first, the
             // view this core ends on is the one after the focus (see `applyView`).
@@ -1921,14 +1928,20 @@ pub const Core = struct {
         return layout.block;
     }
 
-    /// Where a new tab of `session` starts, as in the desktop app: the directory of the
-    /// focused pane of its active tab, for a selected and for a followed session. Null
-    /// without an absolute path for it, and the server then starts the tab in the home
-    /// directory. The result lives in `buf`.
-    fn newTabCwd(self: *Core, session: ?[]const u8, buf: []u8) ?[]const u8 {
+    /// The focused pane of the active tab of `session`, for a selected and for a followed
+    /// session, when the core knows it as a terminal.
+    fn newTabPane(self: *Core, session: ?[]const u8) ?[]const u8 {
         const id = session orelse self.selected orelse return null;
         const view = if (self.viewOf(id)) |v| v.* else return null;
         const block = focusedBlock(view) orelse return null;
+        const known = self.entries.contains(block) or self.leads.contains(block) or
+            self.beside.contains(block) or self.stashed.contains(block);
+        return if (known) block else null;
+    }
+
+    /// The directory the tab of `block` shows, as an absolute path; null without one. The
+    /// result lives in `buf`.
+    fn newTabCwd(self: *Core, block: []const u8, buf: []u8) ?[]const u8 {
         const cwd = if (self.entries.get(block)) |entry|
             entry.cwd
         else if (self.leads.get(block) orelse self.beside.get(block) orelse self.stashed.get(block)) |lead|
@@ -1936,6 +1949,27 @@ pub const Core = struct {
         else
             return null;
         return model.absolutePath(buf, cwd, self.home);
+    }
+
+    /// Make a tab of `session` where the shell of `block` last reported it was, as the
+    /// desktop app does: the pane is asked first, and `session.new_window` follows with that
+    /// directory, or with `cwd` when the answer names none.
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8) void {
+        const gpa = self.gpa;
+        const owner = gpa.dupe(u8, session) catch return;
+        const shown = gpa.dupe(u8, cwd orelse "") catch {
+            gpa.free(owner);
+            return;
+        };
+        const payload = protocol.blockCall(gpa, session, block) catch {
+            gpa.free(shown);
+            gpa.free(owner);
+            return;
+        };
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown } })) {
+            gpa.free(shown);
+            gpa.free(owner);
+        }
     }
 
     fn composerGeneration(self: *Core, session: []const u8, block: []const u8) u64 {
@@ -3109,6 +3143,10 @@ pub const Core = struct {
     fn freePending(gpa: Allocator, p: Pending) void {
         switch (p) {
             .attach => |a| gpa.free(a.session),
+            .new_tab_pwd => |question| {
+                gpa.free(question.session);
+                gpa.free(question.cwd);
+            },
             .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
             .pane_write_check, .pane_write_owner => |op| op.destroy(gpa),
             .pane_write => |w| gpa.free(w.tag),
@@ -3700,6 +3738,16 @@ pub const Core = struct {
             },
             .close => if (err) |e| self.noteCloseError(e),
             .command => if (err) |e| self.noteResponseError(e),
+            .new_tab_pwd => |question| {
+                // The directory the shell reported, else the one the tab shows.
+                var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+                const reported = if (err == null)
+                    model.reportedPath(&buf, model.str(model.get(payload orelse .null, "pwd")) orelse "")
+                else
+                    null;
+                const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
+                self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
+            },
             .silent => {},
         }
     }

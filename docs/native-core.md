@@ -456,8 +456,9 @@ Behaviour:
 - Intents: split → `session.new_split`; float → `session.float_block`; dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
   zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
-  `session.focus_block`; newWindow → `session.new_window`, its shell started in the
-  absolute directory of the focused pane of the active tab when the core knows it (#351); newSession →
+  `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
+  the active tab, then `session.new_window` with the directory it names, else the absolute
+  directory the tab shows (#351, #354); newSession →
   `session.create` (one shell window) then `session.attach` to its answer;
   selectWindow → `session.focus_window`; closeWindow → `session.close_window`;
   closeSession → `session.destroy`; renameSession → `session.set_label`; renameWindow →

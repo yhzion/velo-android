@@ -375,6 +375,30 @@ test "absolutePath reads a leading ~ as the home directory, the inverse of tilde
     try testing.expect(model.absolutePath(buf[0..8], "~/src/app", "/home/alice") == null);
 }
 
+test "reportedPath takes a plain path and decodes a file URL from a pwd answer" {
+    try testing.expectEqualStrings("com.superlogical.terminal.pwd", protocol.methods.terminalPwd);
+    var buf: [64]u8 = undefined;
+    // A plain path is the answer itself.
+    try testing.expectEqualStrings("/home/alice/notes", model.reportedPath(&buf, "/home/alice/notes").?);
+    // A file URL, as OSC 7 reports one: the authority names the machine the shell runs on and
+    // is skipped, and escapes are decoded.
+    try testing.expectEqualStrings("/home/alice/notes", model.reportedPath(&buf, "file:///home/alice/notes").?);
+    try testing.expectEqualStrings("/home/alice/my docs", model.reportedPath(&buf, "file://localhost/home/alice/my%20docs").?);
+    try testing.expectEqualStrings("/home/alice/project", model.reportedPath(&buf, "file://workstation.local/home/alice/project").?);
+    try testing.expectEqualStrings("/srv/a%b", model.reportedPath(&buf, "file:///srv/a%25b").?);
+    // Nothing the server can start in: no report, another scheme, a URL without a path, a
+    // relative path, a broken escape.
+    try testing.expect(model.reportedPath(&buf, "") == null);
+    try testing.expect(model.reportedPath(&buf, "file://elsewhere") == null);
+    try testing.expect(model.reportedPath(&buf, "file://") == null);
+    try testing.expect(model.reportedPath(&buf, "https://example.com/x") == null);
+    try testing.expect(model.reportedPath(&buf, "relative/path") == null);
+    try testing.expect(model.reportedPath(&buf, "file:///home/alice%2") == null);
+    try testing.expect(model.reportedPath(&buf, "file:///home/alice%zz") == null);
+    // A decoded URL too long for the buffer.
+    try testing.expect(model.reportedPath(buf[0..8], "file:///home/alice/notes") == null);
+}
+
 /// 2026-11-20T10:03:00Z in epoch milliseconds.
 const at_1003: i64 = 1795168980_000;
 
