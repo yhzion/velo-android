@@ -149,12 +149,15 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         GroupCard(Modifier.testTag("remotes-saved-group")) {
             for (remote in host.saved) {
                 key(remote.id) {
-                    SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id) { action ->
+                    SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id,
+                        // The sidebar's order (#317): its menu asks the rules only while it is open.
+                        steps = { up -> remoteStep(host.reorderRules, host.saved.map { it.id }, remote.id, up) },
+                        onMove = { move -> host.moveRemote(move.remote, move.before) }) { action ->
                         when (action) {
                             RemoteAction.Rename -> renamingId = remote.id
                             RemoteAction.SshDetails -> detailsId = remote.id
                             RemoteAction.Remove -> removingId = remote.id
-                            RemoteAction.NewSession -> Unit
+                            RemoteAction.NewSession, RemoteAction.MoveUp, RemoteAction.MoveDown -> Unit
                             RemoteAction.ChangeIcon -> iconId = remote.id
                         }
                     }
@@ -230,10 +233,13 @@ private fun PageRow(
 
 /**
  * A saved remote: its name over its address, and its "…" menu, which marks the row while open.
- * A line under it parts it from the next.
+ * A line under it parts it from the next. Its Move Up and Move Down (#317) go where [steps] says, by [onMove].
  */
 @Composable
-private fun SavedRemoteRow(remote: Remote, menuOpen: Boolean, onAction: (RemoteAction) -> Unit) {
+private fun SavedRemoteRow(
+    remote: Remote, menuOpen: Boolean, steps: (up: Boolean) -> RemoteMove? = { null }, onMove: (RemoteMove) -> Unit = {},
+    onAction: (RemoteAction) -> Unit,
+) {
     val c = VeloTheme.surface
     val name = remote.label.ifEmpty { "Remote" }
     var menu by remember { mutableStateOf(menuOpen) }
@@ -256,11 +262,17 @@ private fun SavedRemoteRow(remote: Remote, menuOpen: Boolean, onAction: (RemoteA
             RowIconButton(Icons.Default.MoreHoriz, "Actions for $name", { menu = true }, Modifier.testTag("saved-remote-menu-$name"))
             VeloMenu(menu, { menu = false }, Modifier.testTag("remote-menu")) {
                 // An ssh remote shows its SSH details, as in the sidebar's menu; Remove stands apart.
-                for (item in savedRemoteMenu(isSshLocator(remote.url))) {
+                val up = steps(true)
+                val down = steps(false)
+                for (item in savedRemoteMenu(isSshLocator(remote.url), up = up != null, down = down != null)) {
                     if (item.action == RemoteAction.Remove) MenuDivider()
                     MenuItem(item.label, onClick = {
                         menu = false
-                        onAction(item.action)
+                        when (item.action) {
+                            RemoteAction.MoveUp -> up?.let(onMove)
+                            RemoteAction.MoveDown -> down?.let(onMove)
+                            else -> onAction(item.action)
+                        }
                     }, glyph = remoteActionGlyph(item.action, remote.icon), Modifier.testTag("remote-menu-${remoteActionTag(item.action)}"), enabled = item.enabled,
                         destructive = item.action == RemoteAction.Remove)
                 }
@@ -277,6 +289,8 @@ private fun remoteActionTag(action: RemoteAction) = when (action) {
     RemoteAction.Remove -> "remove"
     RemoteAction.NewSession -> "new-session"
     RemoteAction.ChangeIcon -> "change-icon"
+    RemoteAction.MoveUp -> "move-up"
+    RemoteAction.MoveDown -> "move-down"
 }
 
 /** Add Remote…: the saved group's last row, in the accent, as a link to the dialog. */

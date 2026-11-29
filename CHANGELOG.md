@@ -13,6 +13,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A connected remote with no sessions shows a New Session button under its row in the sidebar.
 - Each remote and This Device can show one of 12 icons: Change Icon… in a remote's menu, or Sidebar icon on This Device's screen. Settings › Remotes shows them too, a laptop until one is chosen.
 - Reorder a remote's sessions: Move Up and Move Down in a session's menu or as TalkBack actions, or long-press its header and drag it. Every client sees the new order.
+- Reorder your saved remotes: Move Up and Move Down in a remote's menu, in Settings › Remotes or as TalkBack actions, or long-press its row and drag it. The order stays on this phone.
 
 ### Changed
 - The sidebar's top device row now shows the configurable Tailscale node name instead of the MagicDNS address, in every connection state.

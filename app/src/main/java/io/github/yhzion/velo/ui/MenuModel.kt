@@ -12,26 +12,33 @@ import io.github.yhzion.velo.core.WindowInfo
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
 data class MenuItem<out A>(val action: A, val label: String, val enabled: Boolean = true, val note: String? = null)
 
-enum class RemoteAction { NewSession, Rename, SshDetails, Remove, ChangeIcon }
+enum class RemoteAction { NewSession, Rename, SshDetails, Remove, ChangeIcon, MoveUp, MoveDown }
 
 /**
  * A remote row's `…` menu. A session can only be made on a connected remote; renaming, choosing
  * its icon ("Change Icon…", #318) and removing change the phone's list and need no connection. An [ssh] remote also has "SSH
  * details" ([SshDetailsPanel]): what the phone remembers for its login, each with a Forget,
- * which needs no connection either. The removed remote has no menu.
+ * which needs no connection either. The removed remote has no menu. Move Up and Move Down (#317) change the
+ * phone's order, also offline: [up] and [down] say whether there is a place on that side ([remoteStep]), and an item
+ * at an end is greyed out.
  */
-fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false): List<MenuItem<RemoteAction>> = if (removed) emptyList() else listOf(
+fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> = if (removed) emptyList() else listOf(
     MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"),
     MenuItem(RemoteAction.Rename, "Rename…"),
     MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand),
-) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+) + remoteMoveItems(up, down) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** A saved remote's `…` menu in Settings: a remote row's ([remoteMenu]) without New Session. */
-fun savedRemoteMenu(ssh: Boolean): List<MenuItem<RemoteAction>> =
-    listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+fun savedRemoteMenu(ssh: Boolean, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> =
+    listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) + remoteMoveItems(up, down) +
+        sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** The remote menus' item that opens the icon dialog ([RemoteIconDialog]). */
 const val ChangeIconCommand = "Change Icon…"
+
+/** Move Up and Move Down of a remote (#317), greyed out where there is no place on that side. */
+private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAction>> =
+    listOf(MenuItem(RemoteAction.MoveUp, MoveUpCommand, up), MenuItem(RemoteAction.MoveDown, MoveDownCommand, down))
 
 /** "SSH details" for an [ssh] remote; nothing for any other. */
 private fun sshDetailsItems(ssh: Boolean): List<MenuItem<RemoteAction>> =

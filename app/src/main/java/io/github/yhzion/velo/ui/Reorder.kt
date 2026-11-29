@@ -130,9 +130,11 @@ val LocalReorderRules = staticCompositionLocalOf<ReorderRules> { NativeReorderRu
  * A row a long press may lift ([RowDrag]): the [group] its siblings share (a remote's id for its sessions), its
  * [id], the group's [order] of ids, and how to find a sibling's item in the list ([keyOf]). [rowsAbove] is how many
  * items of the group above it the lift folds away (the tab rows of the sessions above it), so that the list can keep
- * it where it was.
+ * it where it was. A group whose rows above it fold away whole (the remotes' sessions, #317) gives instead the index
+ * its item has once they are folded ([foldedAt]).
  */
-class LiftTarget(val group: String, val id: String, val order: List<String>, val keyOf: (String) -> Any, val rowsAbove: Int)
+class LiftTarget(val group: String, val id: String, val order: List<String>, val keyOf: (String) -> Any, val rowsAbove: Int,
+    val foldedAt: Int? = null)
 
 /** A drop that moves its row: [id] of [group] goes to [place] of [order], which becomes [moved]. */
 data class RowDrop(val group: String, val id: String, val order: List<String>, val place: RowPlace, val moved: List<String>)
@@ -206,7 +208,7 @@ class RowDrag(private val list: LazyListState) {
             it.middle = rowMiddle
         }
         // The fold takes away the rows above it in the group: the list keeps it where it was, under the finger.
-        list.requestScrollToItem(item.index - target.rowsAbove, -item.offset)
+        list.requestScrollToItem(target.foldedAt ?: (item.index - target.rowsAbove), -item.offset)
         feel(Feel.ThresholdOn)
         return true
     }

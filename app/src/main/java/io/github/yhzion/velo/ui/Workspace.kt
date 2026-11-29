@@ -759,6 +759,7 @@ internal fun Workspace(
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
                 // Any session of the remote, selected or not: the server's order changes for every client (#316).
                 moveSession = { remote, move -> app.connectionOf(remote)?.moveSession(move) },
+                moveRemote = { remote, move -> app.moveRemote(remote.id, move.before) },
             ), settingsBadge = updateDot(), docked = dockSwitch(dockable, s.sidebarDocked),
                 // Without the panes there is no pane area to hold the notices: the sidebar that covers them does, under
                 // its Filter field, so that they lie over neither the field nor the rail (#165). With the keyboard

@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import io.github.yhzion.velo.PaneAddress
@@ -34,12 +35,15 @@ import kotlinx.coroutines.flow.first
  * The sidebar boards of #316, drawn as the app draws them so that their parts can be measured by test tag:
  * SbDragSession (studio-mac's review header lifted, its siblings folded, the slot at its own place) and SbSessionMenu
  * (the agents session's `…` menu open, Move Up greyed out at the top). The rules are fixed answers ([FakeReorderRules]):
- * the scenes check the drawing, not the rules.
+ * the scenes check the drawing, not the rules. #317 adds SbDragRemote and SbRemoteMenu.
  */
 val SidebarOrderScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "sidebar-drag-session" to { DragSessionScene() },
     // Its menu drawn shut while MenuSpeechTest opens every menu itself.
     "sidebar-session-menu" to { SessionMenuScene(open = !LocalMenusShut.current) },
+    // #317: SbDragRemote and SbRemoteMenu.
+    "sidebar-drag-remote" to { DragRemoteScene() },
+    "sidebar-remote-menu" to { RemoteMenuScene(open = !LocalMenusShut.current) },
 )
 
 private val studio = Remote("remote:studio-mac", "studio-mac", "https://studio-mac.example.ts.net")
@@ -131,6 +135,58 @@ private fun SessionMenuScene(open: Boolean) = VeloTheme(UiSize.Medium) {
         ) {
             Sidebar(device, remember { boardHosts(sessions, now) }, Modifier.fillMaxSize(), OrderActions,
                 state = remember { boardState(setOf("session:dev")).apply { if (open) sessionMenu = studio.id to "session:agents" } })
+        }
+    }
+}
+
+/**
+ * SbDragRemote: build-server lifted and held over the top slot, above studio-mac, fold8-rex and home-nas; every remote
+ * shows its row only for the drag.
+ */
+@Composable
+private fun DragRemoteScene() = SceneLayer {
+    VeloTheme(UiSize.Medium) {
+        val now = remember { System.currentTimeMillis() }
+        val sessions = remember { listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:dev", "dev", devTabs)) }
+        val list = rememberLazyListState()
+        val drag = remember(list) { RowDrag(list) }
+        // A long press may lift a row; the rules put build-server at the top.
+        CompositionLocalProvider(
+            LocalReorderRules provides remember { FakeReorderRules(lifts = true, slotAt = 0, drop = RowPlace(0), order = listOf(1, 0, 2, 3)) },
+        ) {
+            Sidebar(device, remember { boardHosts(sessions, now) }, Modifier.fillMaxSize(), OrderActions,
+                state = remember { boardState(setOf("session:dev")) }, list = list, drag = drag)
+        }
+        // Lifted once the list is laid out, by the long press's own way in; then the finger holds it over the slot, where
+        // the board draws it.
+        LaunchedEffect(drag) {
+            fun item(remote: Remote) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "h:${remote.id}" }
+            val row = snapshotFlow { item(build) }.filterNotNull().first()
+            drag.pickUp(row.offset + row.size / 2f)
+            val lift = drag.lift ?: return@LaunchedEffect
+            // The rules put the slot at the top as soon as the fold has laid the list out: a second of frames for that
+            // and for the rows to slide.
+            repeat(60) { withFrameNanos { } }
+            val slot = item(build) ?: return@LaunchedEffect
+            drag.moveTo(lift.finger + (slot.offset + slot.size / 2f - lift.middle))
+        }
+    }
+}
+
+/**
+ * SbRemoteMenu: studio-mac with agents (expanded) and dev (folded), build-server and fold8-rex folded, and home-nas's
+ * menu open: it is offline, so New Session is greyed out, and last, so Move Down is.
+ */
+@Composable
+private fun RemoteMenuScene(open: Boolean) = SceneLayer {
+    VeloTheme(UiSize.Medium) {
+        val now = remember { System.currentTimeMillis() }
+        val sessions = remember { listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:dev", "dev", devTabs)) }
+        CompositionLocalProvider(
+            LocalReorderRules provides remember { FakeReorderRules(steps = mapOf((3 to true) to RowPlace(2), (0 to false) to RowPlace(2))) },
+        ) {
+            Sidebar(device, remember { boardHosts(sessions, now) }, Modifier.fillMaxSize(), OrderActions,
+                state = remember { boardState(setOf("session:dev")).apply { if (open) remoteMenu = nas.id } })
         }
     }
 }

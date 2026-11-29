@@ -55,6 +55,8 @@ import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.FakeReorderRules
+import io.github.yhzion.velo.ui.ReorderRules
 import io.github.yhzion.velo.updates.AppRelease
 import io.github.yhzion.velo.updates.ChangeKind
 import io.github.yhzion.velo.updates.ChangeSection
@@ -90,6 +92,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun addRemote(label: String, url: String): String? = null
     override fun renameRemote(id: String, label: String) {}
     override fun removeRemote(id: String) {}
+    override fun moveRemote(id: String, before: String?) {}
+    override val reorderRules: ReorderRules = FakeReorderRules()
     @Composable override fun SshDetails(remote: Remote, onDismiss: () -> Unit) {}
     override var tailnetState: TailnetState = TailnetState.Off
     override val tailnetPaused = false

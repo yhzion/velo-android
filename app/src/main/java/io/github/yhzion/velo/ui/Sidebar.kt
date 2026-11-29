@@ -176,6 +176,8 @@ class SidebarActions(
     val changeRemoteIcon: (Remote, icon: String) -> Unit = { _, _ -> },
     /** Session: Move Up, Move Down or a drop of its header (#316): one `session.move` in the server's order. */
     val moveSession: (Remote, SessionMove) -> Unit = { _, _ -> },
+    /** Remote: Move Up, Move Down or a drop of its row (#317): the phone's order of the saved remotes. */
+    val moveRemote: (Remote, RemoteMove) -> Unit = { _, _ -> },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -211,6 +213,8 @@ internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
     var revealed by mutableStateOf<String?>(null)
     /** The session whose header's `…` menu is open: its remote's id and the server's id of it; null while none is. */
     var sessionMenu by mutableStateOf<Pair<String, String>?>(null)
+    /** The remote whose row's `…` menu is open, by its id; null while none is (#317). */
+    var remoteMenu by mutableStateOf<String?>(null)
 }
 
 /**
@@ -273,7 +277,14 @@ internal fun Sidebar(
         actions.moveSession(host.remote, move)
         if (name != null) said = sessionMovedNote(name, next.indexOf(move.session) + 1, next.size)
     }
+    // The remotes' order is the phone's (#317): it changes at once, so no order is held.
+    fun sendRemoteMove(order: List<String>, move: RemoteMove, name: String?) {
+        val remote = hosts.firstOrNull { it.remote.id == move.remote }?.remote ?: return
+        actions.moveRemote(remote, move)
+        if (name != null) movedRemotes(rules, order, move).let { next -> said = sessionMovedNote(name, next.indexOf(move.remote) + 1, next.size) }
+    }
     drag.bind(rules, feel) { drop ->
+        if (drop.group == REMOTES_GROUP) return@bind sendRemoteMove(drop.order, remoteMove(drop.order, drop.id, drop.place), null)
         hosts.firstOrNull { it.remote.id == drop.group }?.let { sendMove(it, drop.order, sessionMove(drop.order, drop.id, drop.place), null) }
     }
     // A held order gives way to the server's next list, and a refused move to the old order after a while.
@@ -304,6 +315,12 @@ internal fun Sidebar(
             val done = holds.filter { (id, held) -> heldOrder(live[id]?.first.orEmpty(), held) == null }.keys
             if (done.isNotEmpty()) holds = holds - done
             val l = drag.lift ?: return@collect
+            // A lifted remote goes back where it would not lift now, or as a remote is added or removed.
+            if (l.group == REMOTES_GROUP) {
+                if (!rules.liftable(activity, filter.isNotBlank(), true, hosts.count { !it.removed }) ||
+                    hosts.map { it.remote.id }.toSet() != l.target.order.toSet()) drag.cancel()
+                return@collect
+            }
             val group = live[l.group]
             if (group == null || !rules.liftable(activity, filter.isNotBlank(), group.second, group.first.size) ||
                 group.first.toSet() != l.target.order.toSet()) drag.cancel()
@@ -377,20 +394,42 @@ internal fun Sidebar(
             LazyColumn(Modifier.fillMaxSize().rowDrag(drag), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) {
                 if (headRow) item(key = "head:${folds[0]}", contentType = if (folded) HeadRow.Head else HeadRow.Left) { if (folded) head() }
                 // Activity on: Rex for Mac lists every remote's reporting tabs in one list, by priority (#247).
+                // Reordering the remotes (#317): the sidebar's rows, the removed one in its place. While one is lifted every
+                // remote shows its row only, in the order the drag shows; their own fold states stay.
+                val remoteLift = lift?.takeIf { it.group == REMOTES_GROUP }
+                val remoteOrder = hosts.map { it.remote.id }
+                val remotesLiftable = rules.liftable(activityOnly, query.isNotBlank(), true, hosts.count { !it.removed })
+                val remoteRows = remoteLift?.shown?.mapNotNull { id -> hosts.firstOrNull { it.remote.id == id } } ?: hosts
                 if (activityOnly) activityList(hosts, query, motion, actions)
-                else for (host in hosts) {
+                else for (host in remoteRows) {
                     val remote = host.remote
                     // A remote's id is its row key: distinct for every row, the removed one included.
                     val key = remote.id
-                    val expanded = key !in collapsed
+                    val expanded = key !in collapsed && remoteLift == null
+                    if (remoteLift?.id == key) {
+                        item(key = "h:$key") { DropSlot(56.bd, Modifier.reorderItem(this, motion)) }
+                        continue
+                    }
                     val state = host.state
                     val connected = state.status == "connected"
                     // What it lists when unfolded, whether it is folded or not: the core's rule folds a row only over
                     // something (RemoteTap.zig).
                     val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, collapsedSessions, false, query)
                     val tap = tapRules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
+                    // Folded, the rows above it are the other remotes' rows (and the head's, where it is in the list).
+                    val remoteTarget = if (remotesLiftable && !host.removed) LiftTarget(REMOTES_GROUP, key, remoteOrder, { "h:$it" }, 0,
+                        foldedAt = remoteOrder.indexOf(key) + (if (headRow) 1 else 0)) else null
                     item(key = "h:$key") {
-                        RemoteHeader(host, expanded, tap, actions) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
+                        Offer(drag, "h:$key", remoteTarget)
+                        val up = if (host.removed) null else remoteStep(rules, remoteOrder, key, up = true)
+                        val down = if (host.removed) null else remoteStep(rules, remoteOrder, key, up = false)
+                        val name = remote.label.ifEmpty { "Remote" }
+                        Box(if (remoteLift != null) Modifier.reorderItem(this, motion) else Modifier) {
+                            RemoteHeader(host, expanded, tap, actions,
+                                onMoveUp = up?.let { { sendRemoteMove(remoteOrder, it, name) } },
+                                onMoveDown = down?.let { { sendRemoteMove(remoteOrder, it, name) } },
+                                menu = kept.remoteMenu == key, onMenu = { open -> kept.remoteMenu = if (open) key else null }) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
+                        }
                     }
                     if (host.removed) continue
                     val emptyRow = tapRules.emptyRow(EmptyRowFacts(connected, folded = !expanded, sessions = state.sessions.size,
@@ -478,7 +517,16 @@ internal fun Sidebar(
                 }
             }
             // The lifted header follows the finger over the list, under the Filter band.
-            lift?.let { l ->
+            lift?.takeIf { it.group == REMOTES_GROUP }?.let { l ->
+                val lifted = hosts.firstOrNull { it.remote.id == l.id }?.remote
+                val name = lifted?.label?.ifEmpty { "Remote" }.orEmpty()
+                LiftedRow(l, 56.bd, Modifier.testTag("lifted-$name"), start = 10.bd) {
+                    Icon(painterResource(remoteIconDrawable(lifted?.icon.orEmpty(), forDevice = false)), null, Modifier.size(22.bd), tint = c.text)
+                    Text(name, Modifier.weight(1f), style = VeloTheme.type.bodyStrong.naturalLines(), color = c.text, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+            lift?.takeIf { it.group != REMOTES_GROUP }?.let { l ->
                 val label = hosts.firstOrNull { it.remote.id == l.group }?.state?.sessions?.firstOrNull { it.id == l.id }?.label?.ifEmpty { "Session" }.orEmpty()
                 LiftedRow(l, 44.bd, Modifier.testTag("lifted-$label")) {
                     Text(label, Modifier.weight(1f), style = VeloTheme.type.header.naturalLines(), color = c.text, maxLines = 1,
@@ -966,13 +1014,24 @@ internal fun DeviceHeader(device: DeviceRow, onClick: () -> Unit) {
  * remote shows its SSH details.
  */
 @Composable
-private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, actions: SidebarActions, onFold: () -> Unit) {
+private fun RemoteHeader(
+    host: SidebarHost, expanded: Boolean, tap: RemoteTap, actions: SidebarActions,
+    /** Move Up and Move Down (#317), in its menu and for a screen reader; null where there is no place on that side. */
+    onMoveUp: (() -> Unit)? = null, onMoveDown: (() -> Unit)? = null,
+    /** Whether its `…` menu is open ([SidebarState.remoteMenu]), and how to open and shut it. */
+    menu: Boolean = false, onMenu: (Boolean) -> Unit = {},
+    onFold: () -> Unit,
+) {
     val remote = host.remote
     val status = host.state.status
     val note = remoteRowNote(status, host.removed, host.needsAnswer)
-    val items = remoteMenu(status, host.removed, isSshLocator(remote.url))
-    var menu by remember { mutableStateOf(false) }
+    val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null)
     var choosingIcon by remember { mutableStateOf(false) }
+    // A screen reader moves the remote as the menu does; a move past an end is left out (#317).
+    val moves = listOfNotNull(
+        onMoveUp?.let { move -> CustomAccessibilityAction(MoveUpCommand) { move(); true } },
+        onMoveDown?.let { move -> CustomAccessibilityAction(MoveDownCommand) { move(); true } },
+    )
     val name = remote.label.ifEmpty { "Remote" }
     val c = VeloTheme.surface
     val button = Modifier.size(40.bd, 48.bd)
@@ -989,6 +1048,7 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, a
             }
         }
         .semantics { contentDescription = remoteRowDescription(name, note, dot); if (host.active) selected = true }
+        .semantics { if (moves.isNotEmpty()) customActions = moves }
         .heightIn(min = 56.bd).padding(start = 18.bd, end = 4.bd, top = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
         Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(22.bd).testTag("remote-row-icon-$name"), tint = when {
@@ -1012,16 +1072,20 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, a
             Icon(Icons.Default.ExpandMore, null, Modifier.size(20.bd).rotate(if (expanded) 0f else -90f), tint = c.secondary)
         }
         if (items.isNotEmpty()) Box {
-            RowIconButton(Icons.Default.MoreHoriz, remoteMenuDescription(name), { menu = true }, button.testTag("remote-menu-$name"))
-            VeloMenu(menu, onDismissRequest = { menu = false }) {
+            // While its menu is open the button keeps a glass ground (SbRemoteMenu).
+            RowIconButton(Icons.Default.MoreHoriz, remoteMenuDescription(name), { onMenu(true) }, button.testTag("remote-menu-$name")
+                .then(if (menu) Modifier.background(VeloTheme.surface.glass, rounded(20.bd)) else Modifier))
+            VeloMenu(menu, onDismissRequest = { onMenu(false) }) {
                 for (item in items) VeloMenuItem(item.label, onClick = {
-                    menu = false
+                    onMenu(false)
                     when (item.action) {
                         RemoteAction.NewSession -> actions.newSession(remote)
                         RemoteAction.Rename -> actions.renameRemote(remote)
                         RemoteAction.SshDetails -> actions.sshDetails(remote)
                         RemoteAction.Remove -> actions.removeRemote(remote)
                         RemoteAction.ChangeIcon -> choosingIcon = true
+                        RemoteAction.MoveUp -> onMoveUp?.invoke()
+                        RemoteAction.MoveDown -> onMoveDown?.invoke()
                     }
                 }, glyph = remoteActionGlyph(item.action, remote.icon), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
             }
@@ -1059,6 +1123,8 @@ internal fun remoteActionIcon(action: RemoteAction) = when (action) {
     RemoteAction.SshDetails -> Icons.Outlined.Key
     RemoteAction.Remove -> Icons.Default.Delete
     RemoteAction.ChangeIcon -> Icons.Outlined.LaptopMac
+    RemoteAction.MoveUp -> Icons.Default.ArrowUpward
+    RemoteAction.MoveDown -> Icons.Default.ArrowDownward
 }
 
 /** The glyph of a remote menu's item ([remoteActionIcon]): Change Icon… shows the remote's current icon [icon] (#318). */

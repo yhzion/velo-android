@@ -164,8 +164,9 @@ class SessionReorderTest {
         compose.onNodeWithTag("session-menu-review").performClick()
         compose.onNodeWithText(MoveUpCommand).assertIsNotEnabled()
         compose.onNodeWithText(MoveDownCommand).assertIsNotEnabled()
-        // The rules hear that the order cannot be kept.
-        assertTrue(rules.liftAsked.isNotEmpty() && rules.liftAsked.all { it[2] == false })
+        // The rules hear that the sessions' order cannot be kept; the remotes' is the phone's (#317).
+        val sessionsAsked = rules.liftAsked.filter { it[3] == 4 }
+        assertTrue(sessionsAsked.isNotEmpty() && sessionsAsked.all { it[2] == false })
         assertTrue(moves.isEmpty())
     }
 

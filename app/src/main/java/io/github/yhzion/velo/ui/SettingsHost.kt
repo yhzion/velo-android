@@ -73,6 +73,10 @@ internal interface SettingsHost {
     fun addRemote(label: String, url: String): String?
     fun renameRemote(id: String, label: String)
     fun removeRemote(id: String)
+    /** Moves the saved remote [id] just before the remote [before], or to the end for null (#317). */
+    fun moveRemote(id: String, before: String?)
+    /** The rules Move Up and Move Down ask (#317): the core's; a JVM test, which cannot load it, gives its own. */
+    val reorderRules: ReorderRules get() = NativeReorderRules
     /** The panel of what the phone keeps for the ssh remote [remote]. */
     @Composable fun SshDetails(remote: Remote, onDismiss: () -> Unit)
 
@@ -133,6 +137,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun addRemote(label: String, url: String) = app.addRemote(label, url)
     override fun renameRemote(id: String, label: String) = app.renameRemote(id, label)
     override fun removeRemote(id: String) = app.removeRemote(id)
+    override fun moveRemote(id: String, before: String?) = app.moveRemote(id, before)
     @Composable override fun SshDetails(remote: Remote, onDismiss: () -> Unit) = SshDetailsPanel(app, remote, onDismiss)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
