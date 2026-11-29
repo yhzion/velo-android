@@ -17,6 +17,7 @@ val FidelityScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     *WorkspaceScenes.toList().toTypedArray(),
     *SettingsScenes.toList().toTypedArray(),
     *SidebarOrderScenes.toList().toTypedArray(),
+    *RailMarkScenes.toList().toTypedArray(),
 )
 
 /**
