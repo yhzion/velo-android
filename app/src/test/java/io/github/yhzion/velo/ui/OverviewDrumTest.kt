@@ -169,4 +169,73 @@ class OverviewDrumTest {
         assertEquals(1f, row.alpha, 0f)
         assertTrue(abs(row.dy - tabTransform(3, 3, 1f, 0f, plain).dy) < near)
     }
+
+    /** The drum of a pane area [width] × [height] dp at the app's measures (Overview.kt), the rail on the left or not. */
+    private fun appDrum(width: Float, height: Float, railOnLeft: Boolean) =
+        Stage(width, height, 24f, 24f, 0f, drum = drumSpec(width, height, labelMin = 120f, labelMax = 250f, labelGap = 22f, margin = 70f,
+            eye = 1300f, railOnLeft = railOnLeft))
+
+    @Test
+    fun withTheRailOnTheLeftEveryCardIsTheMirrorOfItsRightRailPlace() {
+        // About the pane area's middle: the same scale, lean and light, the move across turned around (#299).
+        val left = stage.copy(drum = drum.copy(railOnLeft = true))
+        for (progress in listOf(0f, 0.4f, 1f)) for (scroll in listOf(0f, 0.5f, 1.3f)) for (index in 0 until 7) {
+            val r = tabTransform(index, 3, progress, scroll, stage)
+            val l = tabTransform(index, 3, progress, scroll, left)
+            val at = "index $index progress $progress scroll $scroll"
+            assertEquals(at, r.scale, l.scale, 1e-5f)
+            assertEquals(at, r.dy, l.dy, near)
+            assertEquals(at, r.squash, l.squash, 1e-5f)
+            assertEquals(at, r.alpha, l.alpha, 1e-5f)
+            val rb = cardBox(index, 3, progress, scroll, stage)
+            val lb = cardBox(index, 3, progress, scroll, left)
+            assertEquals(at, stage.width - rb.right, lb.left, 0.05f)
+            assertEquals(at, stage.width - rb.left, lb.right, 0.05f)
+        }
+    }
+
+    @Test
+    fun withTheRailOnTheLeftTheNamesStandToTheCardsRightMirrored() {
+        val left = stage.copy(drum = drum.copy(railOnLeft = true))
+        for (index in 1 until 6) {
+            val rb = cardBox(index, 3, 1f, 0f, stage)
+            val lb = cardBox(index, 3, 1f, 0f, left)
+            val r = drumLabelAt(rb, drum)
+            val l = drumLabelAt(lb, left.drum!!)
+            // Its left edge the gap right of the card, level with it, and the right rail's name mirrored.
+            assertEquals(lb.right + drum.labelGap, l.x, near)
+            assertEquals(r.y, l.y, near)
+            assertEquals(stage.width - (r.x + drum.labelWidth), l.x, 0.05f)
+        }
+    }
+
+    @Test
+    fun theBarPhonesWheelIsTheMockupsOnEitherSide() {
+        // WsBarWheelRight / WsBarWheelLeft: the 309 × 878 dp pane area; the front card 118 wide, its name 120.
+        for ((railOnLeft, cardX, nameX) in listOf(Triple(false, 167f, 25f), Triple(true, 25f, 164f))) {
+            val st = appDrum(309f, 878f, railOnLeft)
+            val box = cardBox(2, 2, 1f, 0f, st)
+            val name = drumLabelAt(box, st.drum!!)
+            val at = if (railOnLeft) "left rail" else "right rail"
+            assertEquals(at, cardX, box.left, 1f)
+            assertEquals(at, 118f, box.right - box.left, 1f)
+            assertEquals(at, nameX, name.x, 1f)
+            assertEquals(at, 120f, st.drum!!.labelWidth, 1f)
+        }
+    }
+
+    @Test
+    fun theUnfoldedScreensWheelIsTheMockupsOnEitherSide() {
+        // WsOpenWheelRight / WsOpenWheelLeft: the 737 × 1072 dp pane area; the front card 281 wide, its name 250.
+        for ((railOnLeft, cardX, nameX) in listOf(Triple(false, 364f, 92f), Triple(true, 92f, 395f))) {
+            val st = appDrum(737f, 1072f, railOnLeft)
+            val box = cardBox(2, 2, 1f, 0f, st)
+            val name = drumLabelAt(box, st.drum!!)
+            val at = if (railOnLeft) "left rail" else "right rail"
+            assertEquals(at, cardX, box.left, 1f)
+            assertEquals(at, 281f, box.right - box.left, 1f)
+            assertEquals(at, nameX, name.x, 1f)
+            assertEquals(at, 250f, st.drum!!.labelWidth, 1f)
+        }
+    }
 }

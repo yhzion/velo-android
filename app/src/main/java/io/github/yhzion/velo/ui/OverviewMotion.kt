@@ -106,13 +106,16 @@ data class Stage(
 
 /**
  * The drum the rail's window wheel turns (#304): the tabs' cards stand up and down on it, the one in front largest, the
- * others turned away, pressed and dimmed, each with its name to its left. [scale] of the pane area for a card, [tilt]
- * degrees between two cards; in px [radius] of the drum and [eye] the distance from the front card to the eye (a card
- * farther back is drawn smaller), [shift] of the cards to the right so that they and their names stand centred, and the
- * names' [labelWidth] and [labelGap] from their card.
+ * others turned away, pressed and dimmed, each with its name on the side away from the rail: to its left, or to its
+ * right while the rail is on the left ([railOnLeft]), so that the thumb on the rail covers no name. [scale] of the pane
+ * area for a card, [tilt] degrees between two cards; in px [radius] of the drum and [eye] the distance from the front
+ * card to the eye (a card farther back is drawn smaller), [shift] of the cards toward the rail so that they and their
+ * names stand centred, and the names' [labelWidth] and [labelGap] from their card. A left rail's drum is the right
+ * rail's mirrored about the pane area's middle.
  */
 data class DrumSpec(
     val scale: Float, val tilt: Float, val radius: Float, val eye: Float, val shift: Float, val labelWidth: Float, val labelGap: Float,
+    val railOnLeft: Boolean = false,
 )
 
 /** A drum card's share of the pane area's height. derived: the mockup the owner chose (v2), a third of the height. */
@@ -145,12 +148,15 @@ private const val DRUM_FADE = 12f
 /**
  * The drum for a pane area of [width] by [height] px. Its names are [labelMax] wide at most and [labelMin] at least,
  * [labelGap] from their cards, and leave [margin] at the pane area's sides; [eye] is the eye's distance from the front.
+ * [railOnLeft]: the rail is at the left edge, and the drum is mirrored ([DrumSpec.railOnLeft]).
  */
-fun drumSpec(width: Float, height: Float, labelMin: Float, labelMax: Float, labelGap: Float, margin: Float, eye: Float): DrumSpec {
+fun drumSpec(
+    width: Float, height: Float, labelMin: Float, labelMax: Float, labelGap: Float, margin: Float, eye: Float, railOnLeft: Boolean = false,
+): DrumSpec {
     val cardHeight = height * DRUM_SCALE
     val radius = DRUM_SPACING * cardHeight / kotlin.math.sin(Math.toRadians(DRUM_TILT.toDouble())).toFloat()
     val label = (width - width * DRUM_SCALE * (1f + DRUM_FRONT) - labelGap - margin).coerceIn(labelMin, maxOf(labelMin, labelMax))
-    return DrumSpec(DRUM_SCALE, DRUM_TILT, radius, eye, (label + labelGap) / 2, label, labelGap)
+    return DrumSpec(DRUM_SCALE, DRUM_TILT, radius, eye, (label + labelGap) / 2, label, labelGap, railOnLeft)
 }
 
 /** How far the tab at [index] stands from the drum's front, in cards (later tabs below): [scroll] turns the drum. */
@@ -193,7 +199,8 @@ private fun drumTransform(index: Int, selected: Int, progress: Float, scroll: Fl
     val d = drumOffset(index, selected, scroll)
     val angle = d * drum.tilt
     val (scale, c) = drumCard(d, drum)
-    val middleX = stage.width / 2 + drum.shift
+    // Toward the rail: the names stand on the other side.
+    val middleX = stage.width / 2 + if (drum.railOnLeft) -drum.shift else drum.shift
     val middleY = stage.height / 2 + stage.height * drumMiddle(d, drum)
     // A card turned away out of sight stands at 0 exactly: a negative base would make Math.pow NaN, and NaN times
     // the zero fade is NaN still — Compose would draw the card, and its name with it.
@@ -213,11 +220,12 @@ private fun drumTransform(index: Int, selected: Int, progress: Float, scroll: Fl
 }
 
 /**
- * Where a drum card's name stands, beside the card's [box]: its right edge [DrumSpec.labelGap] left of the card, its
- * middle level with the card's. The left edge and the middle, in px.
+ * Where a drum card's name stands, beside the card's [box] on the side away from the rail: its right edge
+ * [DrumSpec.labelGap] left of the card, or with the rail on the left ([DrumSpec.railOnLeft]) its left edge that far
+ * right of it; its middle level with the card's. The left edge and the middle, in px.
  */
 fun drumLabelAt(box: CardBox, drum: DrumSpec): Offset =
-    Offset(box.left - drum.labelGap - drum.labelWidth, (box.top + box.bottom) / 2)
+    Offset(if (drum.railOnLeft) box.right + drum.labelGap else box.left - drum.labelGap - drum.labelWidth, (box.top + box.bottom) / 2)
 
 /** How much of a drum card's name shows, [d] cards from the front ([drumOffset]): the front's in full, fading back. */
 fun drumLabelAlpha(d: Float): Float = (1.25f - kotlin.math.abs(d) * 0.32f).coerceIn(0f, 1f)

@@ -1563,13 +1563,14 @@ internal fun rememberOverviewState(conn: HostConnection, carry: OverviewCarry, o
  * terminal's font size, by which the grid has as many columns as keep the text on a card readable ([gridColumns]).
  * [onDismiss]: a card was lifted away and is out of sight, so its tab is to close (#216).
  * [onMoved]: a pane was moved across the overview ([PaneMoves.commit]), with the tabs as they were before.
+ * [railOnLeft]: the rail is at the left edge, so the rail's window wheel is mirrored ([DrumSpec.railOnLeft]).
  */
 @Composable
 internal fun TabStage(
     conn: HostConnection, state: UiState, selected: WindowInfo, overview: OverviewState, focused: String?, gap: Dp, radius: Dp,
     input: TerminalInputView, controls: Boolean, haptics: Boolean, handles: PaneHandles?, strip: StripSource, onFocus: (String) -> Unit,
     onDismiss: (String) -> Unit, onMoved: (block: String, place: MovePlace, before: List<WindowInfo>) -> Unit,
-    grid: Boolean, fontSize: Float,
+    grid: Boolean, fontSize: Float, railOnLeft: Boolean = false,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -1679,7 +1680,7 @@ internal fun TabStage(
             // The rail's wheel: a drum of cards with their names beside them, no strip, note or new-tab card.
             if (overview.wheel) return@with Stage(width, constraints.maxHeight.toFloat(), CardGap.toPx(), CardGap.toPx(), 0f,
                 drum = drumSpec(width, constraints.maxHeight.toFloat(), DrumLabelMin.toPx(), DrumLabelMax.toPx(), DrumLabelGap.toPx(),
-                    DrumMargin.toPx(), DrumEye.toPx()))
+                    DrumMargin.toPx(), DrumEye.toPx(), railOnLeft))
             // The grid's places are the row's: the tabs and the new-tab card. The strip's room is the row's too ([stripRoomFor]).
             val cells = if (grid) GridSpec(gridColumns(width, fontSize, GridPad.toPx(), GridGap.toPx()), GridPad.toPx(), GridGap.toPx(),
                 GridTop.toPx(), rowPlaces(row.size)) else null
@@ -1932,7 +1933,7 @@ internal fun TabStage(
                         // Placed while laying out: the name follows its card without a recomposition.
                         Modifier.layout { measurable, constraints ->
                             val box = overview.placed(w.id, cardBox(slot, anchor, overview.progress, overview.scroll, stage))
-                            // On the drum the name stands to the card's left, level with its middle.
+                            // On the drum the name stands beside the card away from the rail, level with its middle.
                             if (drum != null) {
                                 val at = drumLabelAt(box, drum)
                                 val name = measurable.measure(Constraints.fixedWidth(drum.labelWidth.roundToInt()))
@@ -1951,7 +1952,12 @@ internal fun TabStage(
                             alpha = if (drum == null) drawn else drawn * drumLabelAlpha(drumOffset(slot, anchor, overview.scroll)) *
                                 tabTransform(slot, anchor, 1f, overview.scroll, stage).alpha
                         }.padding(horizontal = 8.dp).clearAndSetSemantics {},
-                        contentAlignment = if (drum != null) Alignment.CenterEnd else Alignment.Center,
+                        // On the drum the name keeps to its card's side.
+                        contentAlignment = when {
+                            drum == null -> Alignment.Center
+                            drum.railOnLeft -> Alignment.CenterStart
+                            else -> Alignment.CenterEnd
+                        },
                     ) {
                         val bright = if (drum != null) slot == front else w.id == selected.id
                         CardName(w.row(named, named.session.orEmpty(), w.id == named.window), named.status == "connected", conn.activityReadState,
