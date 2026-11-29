@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.17.0 - 2026-11-29
+
 ### Added
 - Balance Splits, in the command palette and a pane's menu, gives every docked pane of the tab the same area; floating panes keep their size.
 - Sidebar tiles now identify Antigravity, Copilot, Cursor, Kiro, Amp, Kimi, Bash, Vim, Node.js, GitHub CLI, fish, Bun and pnpm. Codex shows the OpenAI knot.
