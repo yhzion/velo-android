@@ -73,7 +73,7 @@ fun sessionChipDescription(label: String, tabs: Int?, remote: String? = null): S
  * marks the remote the panes show, and [connected] says whether its connection is up. [icon] is
  * its saved `Remote.icon` (#325), drawn by its name.
  */
-data class StripRemote(val id: String, val name: String, val active: Boolean, val connected: Boolean, val chips: List<SessionChip>, val icon: String = "")
+data class StripRemote(val id: String, val name: String, val active: Boolean, val connected: Boolean, val chips: List<SessionChip>, val icon: String)
 
 /**
  * The remotes whose sessions the strip shows, in the order saved. The active remote is always

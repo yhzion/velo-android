@@ -21,7 +21,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A screen reader reads the workspace a part at a time: the sidebar, the panes, then the rail (the rail first when it is on the left), not rows of each at the same height in turn.
 - Tapping a remote's row in the sidebar folds or unfolds its sessions, as a session header does. A remote with nothing listed under it is still selected by a tap.
 - A screen reader hears the icon dialog's grid as 3 rows of 4 columns and says each icon's row and column, as the screen shows them.
-- The rail's connection mark and the overview's remote names show the remote's chosen icon. The mark dims while connecting and is crossed out when the connection is down.
+- The rail's connection mark, the capsule over paused panes and the overview's remote names show the remote's chosen icon. The mark dims while connecting and is crossed out when down.
 
 ### Fixed
 - A waiting tab's scrolling words in the sidebar now use the row's whole title width instead of the width of the tab's name.

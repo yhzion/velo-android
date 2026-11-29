@@ -162,8 +162,11 @@ class ConnectionMarkIconTest {
         // The slash itself, in the empty screen of the laptop.
         assertColour("connected, the screen is empty", ground, whole.at(12f, 12f))
         assertColour("down, the slash is the ink", ink, cut.at(12f, 12f))
-        // Away from the band the icon is untouched.
+        // Away from the band the icon is untouched: the screen's top edge 2.8 from the slash's middle, just outside the band.
         assertColour("down, the base line away from the band", ink, cut.at(8f, 18.5f))
+        assertColour("down, the screen's top edge beside the band", ink, cut.at(9f, 5f))
+        // The slash ends at (21,21): past its round end, where no line of the laptop runs either, is the ground.
+        assertColour("down, past the slash's end", ground, cut.at(22.2f, 22.2f))
     }
 
     @Test fun theMarkSaysTheConnectionNotTheIcon() {
@@ -171,6 +174,7 @@ class ConnectionMarkIconTest {
         slot = { ConnectionMarkIcon(down, "server", ink = ink, size = big) }
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Connection: Connection failed").assertExists()
+        compose.onNodeWithContentDescription("Server", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 
     @Test fun theCapsuleDrawsTheChosenIconAtTheSmallIconSize() {

@@ -356,8 +356,8 @@ private fun rememberSceneStrip(state: UiState): StripSource = remember(state) {
         listOf(TabInfo("make", label = "make release", panes = 1, program = "make", cwd = "~/src/velo", block = "block:make", active = true)))),
         session = "session:main", window = "make")
     val remotes = listOf(
-        StripRemote("remote:studio", Host, active = true, connected = true, chips = sessionChips(state) { wantsAttention(readState.activity(it, true)) }),
-        StripRemote("remote:build", "build-server", active = false, connected = true, chips = sessionChips(build) { false }),
+        StripRemote("remote:studio", Host, active = true, connected = true, chips = sessionChips(state) { wantsAttention(readState.activity(it, true)) }, icon = ""),
+        StripRemote("remote:build", "build-server", active = false, connected = true, chips = sessionChips(build) { false }, icon = ""),
     )
     StripSource(remotes = { stripRemotes(remotes) }, showElsewhere = { _, _ -> }, rename = { _, _ -> }, close = { _, _ -> })
 }

@@ -53,7 +53,7 @@ private val boardStates: List<Pair<String, ConnectionMark>> = listOf(
 
 /** The overview names of the board: build-server (active, no icon chosen), home-nas (Server), studio-vm (Cloud). */
 private val boardNames = listOf(
-    StripRemote("remote:build-server", "build-server", active = true, connected = true, chips = emptyList()),
+    StripRemote("remote:build-server", "build-server", active = true, connected = true, chips = emptyList(), icon = ""),
     StripRemote("remote:home-nas", "home-nas", active = false, connected = true, chips = emptyList(), icon = "server"),
     StripRemote("remote:studio-vm", "studio-vm", active = false, connected = true, chips = emptyList(), icon = "cloud"),
 )

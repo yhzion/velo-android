@@ -95,7 +95,7 @@ internal fun WorkspaceRail(
     keyboardAvailable: Boolean = true, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage? = null,
     onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
-    icon: String = "",
+    icon: String,
     strip: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
 ) {
     // The network first: both are registered off the main thread one after the other (#336), and a battery shown
@@ -145,7 +145,7 @@ internal fun RailColumn(
     keyboardAvailable: Boolean, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage?,
     onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
-    icon: String = "",
+    icon: String,
     strip: @Composable ColumnScope.() -> Unit,
 ) {
     val sizes = VeloTheme.sizes

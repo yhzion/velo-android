@@ -364,7 +364,7 @@ internal fun WorkspaceFrame(
                     onClose = {}, onCompose = { session, block -> composer = ComposerTarget(conn, session, block, 1L, composerTargetLabel(Host, panes)) },
                     showing = { it }, expanded = menuOpen, onMoveToTab = {}, onMoveToNewTab = {})
             },
-            page = page, railOnLeft = railOnLeft, strip = strip)
+            page = page, railOnLeft = railOnLeft, icon = "", strip = strip)
     }
     composer?.let { target -> ComposerDialog(target, notificationPending = false, isCurrent = { true }, onClose = { composer = null }) }
 }

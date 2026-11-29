@@ -68,10 +68,10 @@ class SessionStripTest {
     // #236: the sessions of the other saved remotes.
 
     private fun chip(id: String, current: Boolean = false) = SessionChip(id, id, 1, 0, current, attention = false)
-    private val here = StripRemote("r:here", "mac", active = true, connected = true, chips = listOf(chip("s:1", current = true), chip("s:2")))
-    private val there = StripRemote("r:there", "studio", active = false, connected = true, chips = listOf(chip("s:9", current = true)))
-    private val down = StripRemote("r:down", "nas", active = false, connected = false, chips = listOf(chip("s:5")))
-    private val empty = StripRemote("r:empty", "pi", active = false, connected = true, chips = emptyList())
+    private val here = StripRemote("r:here", "mac", active = true, connected = true, chips = listOf(chip("s:1", current = true), chip("s:2")), icon = "")
+    private val there = StripRemote("r:there", "studio", active = false, connected = true, chips = listOf(chip("s:9", current = true)), icon = "")
+    private val down = StripRemote("r:down", "nas", active = false, connected = false, chips = listOf(chip("s:5")), icon = "")
+    private val empty = StripRemote("r:empty", "pi", active = false, connected = true, chips = emptyList(), icon = "")
 
     @Test fun theStripShowsTheRemotesInTheOrderSaved() {
         assertEquals(listOf("r:there", "r:here"), stripRemotes(listOf(there, here)).map { it.id })

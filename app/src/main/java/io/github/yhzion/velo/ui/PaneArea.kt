@@ -123,7 +123,7 @@ internal fun inputPausedText(status: String) = "${statusText(status)} · Input i
  * them: a tap on its text reaches no pane.
  */
 @Composable
-internal fun BoxScope.InputPausedCover(mark: ConnectionMark, status: String, radius: Dp, icon: String = "") {
+internal fun BoxScope.InputPausedCover(mark: ConnectionMark, status: String, radius: Dp, icon: String) {
     val sizes = VeloTheme.sizes
     Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.colors.scrim))
     InputPausedCapsule(mark, icon, status, Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).pointerInput(Unit) {})
