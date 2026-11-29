@@ -163,14 +163,19 @@ fun drumSpec(
 fun drumOffset(index: Int, selected: Int, scroll: Float): Float = index - selected - scroll
 
 /**
- * A card [u] cards from the drum's front: its scale of the pane area (larger in front, smaller farther back on the
- * drum, as the eye sees it) and the share of its height it keeps, turned away ([TabTransform.squash]).
+ * A card [u] cards from the drum's front: the share of its height it keeps, turned away ([TabTransform.squash]), as the
+ * cosine of its lean. Its own function, so that a step of [drumMiddle] leans once and allocates nothing (#361).
  */
-private fun drumCard(u: Float, drum: DrumSpec): Pair<Float, Float> {
-    val c = kotlin.math.cos(Math.toRadians((u * drum.tilt).toDouble())).toFloat()
-    val depth = drum.eye / (drum.eye - drum.radius * (c - 1f))
+private fun drumLean(u: Float, drum: DrumSpec): Float = kotlin.math.cos(Math.toRadians((u * drum.tilt).toDouble())).toFloat()
+
+/**
+ * A card [u] cards from the drum's front, leaning by [lean] ([drumLean]): its scale of the pane area, larger in front and
+ * smaller farther back on the drum, as the eye sees it.
+ */
+private fun drumScale(u: Float, lean: Float, drum: DrumSpec): Float {
+    val depth = drum.eye / (drum.eye - drum.radius * (lean - 1f))
     val near = (1f - kotlin.math.abs(u)).coerceAtLeast(0f)
-    return drum.scale * (1f + DRUM_FRONT * near) * depth to c
+    return drum.scale * (1f + DRUM_FRONT * near) * depth
 }
 
 /**
@@ -184,8 +189,9 @@ internal fun drumMiddle(d: Float, drum: DrumSpec): Float {
     val steps = kotlin.math.ceil(far * DRUM_STEPS).toInt()
     var sum = 0f
     for (k in 0 until steps) {
-        val (scale, squash) = drumCard(far * (k + 0.5f) / steps, drum)
-        sum += scale * squash
+        val u = far * (k + 0.5f) / steps
+        val lean = drumLean(u, drum)
+        sum += drumScale(u, lean, drum) * lean
     }
     return kotlin.math.sign(d) * (sum * far / steps + DRUM_GAP * drum.scale * far)
 }
@@ -198,15 +204,16 @@ internal fun drumMiddle(d: Float, drum: DrumSpec): Float {
 private fun drumTransform(index: Int, selected: Int, progress: Float, scroll: Float, stage: Stage, drum: DrumSpec): TabTransform {
     val d = drumOffset(index, selected, scroll)
     val angle = d * drum.tilt
-    val (scale, c) = drumCard(d, drum)
+    val lean = drumLean(d, drum)
+    val scale = drumScale(d, lean, drum)
     // Toward the rail: the names stand on the other side.
     val middleX = stage.width / 2 + if (drum.railOnLeft) -drum.shift else drum.shift
     val middleY = stage.height / 2 + stage.height * drumMiddle(d, drum)
     // A card turned away out of sight stands at 0 exactly: a negative base would make Math.pow NaN, and NaN times
     // the zero fade is NaN still — Compose would draw the card, and its name with it.
-    val shown = if (kotlin.math.abs(angle) >= DRUM_HIDDEN || c <= 0f) 0f
-    else Math.pow(c.toDouble(), 2.2).toFloat() * ((DRUM_HIDDEN - kotlin.math.abs(angle)) / DRUM_FADE).coerceIn(0f, 1f)
-    val squash = blend(1f, c, progress)
+    val shown = if (kotlin.math.abs(angle) >= DRUM_HIDDEN || lean <= 0f) 0f
+    else Math.pow(lean.toDouble(), 2.2).toFloat() * ((DRUM_HIDDEN - kotlin.math.abs(angle)) / DRUM_FADE).coerceIn(0f, 1f)
+    val squash = blend(1f, lean, progress)
     val cardScale = blend(1f, scale, progress)
     return TabTransform(
         scale = cardScale,
@@ -217,6 +224,43 @@ private fun drumTransform(index: Int, selected: Int, progress: Float, scroll: Fl
         squash = squash,
         alpha = blend(1f, shown, progress),
     )
+}
+
+/** Slots of [DrumTransforms]: a power of two, so that a place finds its slot by its low bits. */
+private const val SLOTS = 64
+
+/**
+ * The drum's transforms ([tabTransform] on a stage with a [DrumSpec]), each made once for the numbers it was asked at.
+ * The transform is a pure function of its arguments, so the same numbers give the same transform whenever they are asked:
+ * a card's layer, its drawing and its name run in different passes of a frame, and each asked for its card again (#361),
+ * a sum of cosines for a card far from the front. The first to ask makes it and the others take what was made. Nothing is
+ * kept for a frame: other numbers are made anew, so a card never takes an earlier frame's or another card's place.
+ * Plain fields, on the main thread.
+ */
+internal class DrumTransforms(private val stage: Stage, private val drum: DrumSpec) {
+    /** What each slot was asked: the place, the numbers (as bits), and what was made for them. */
+    private val askedIndex = IntArray(SLOTS) { -1 }
+    private val askedAnchor = IntArray(SLOTS)
+    private val askedProgress = IntArray(SLOTS)
+    private val askedScroll = IntArray(SLOTS)
+    private val made = arrayOfNulls<TabTransform>(SLOTS)
+
+    /** The tab at [index] on the drum at [progress], turned by [scroll] cards, the row built around [selected]: [tabTransform]'s. */
+    fun at(index: Int, selected: Int, progress: Float, scroll: Float): TabTransform {
+        val slot = index and (SLOTS - 1)
+        if (askedIndex[slot] == index && askedAnchor[slot] == selected && askedProgress[slot] == progress.toRawBits() && askedScroll[slot] == scroll.toRawBits())
+            return made[slot]!!
+        return drumTransform(index, selected, progress, scroll, stage, drum).also {
+            askedIndex[slot] = index
+            askedAnchor[slot] = selected
+            askedProgress[slot] = progress.toRawBits()
+            askedScroll[slot] = scroll.toRawBits()
+            made[slot] = it
+        }
+    }
+
+    /** Where that card is drawn, as [cardBox] gives it. */
+    fun box(index: Int, selected: Int, progress: Float, scroll: Float): CardBox = at(index, selected, progress, scroll).boxIn(stage)
 }
 
 /**
@@ -411,10 +455,10 @@ private fun gridTransform(index: Int, selected: Int, progress: Float, scroll: Fl
     )
 }
 
-fun cardBox(index: Int, selected: Int, progress: Float, scroll: Float, stage: Stage): CardBox {
-    val t = tabTransform(index, selected, progress, scroll, stage)
-    return CardBox(t.dx, t.dy, t.dx + stage.width * t.scale, t.dy + stage.height * t.scale * t.squash)
-}
+fun cardBox(index: Int, selected: Int, progress: Float, scroll: Float, stage: Stage): CardBox = tabTransform(index, selected, progress, scroll, stage).boxIn(stage)
+
+/** Where a card [TabTransform] puts is drawn, in the pane area: a card's width from its corner, its pressed height down. */
+private fun TabTransform.boxIn(stage: Stage) = CardBox(dx, dy, dx + stage.width * scale, dy + stage.height * scale * squash)
 
 /**
  * Where a card's name stands: under the part of the card that is in the pane area, so a

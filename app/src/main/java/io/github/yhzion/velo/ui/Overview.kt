@@ -1693,6 +1693,9 @@ internal fun TabStage(
         overview.stage = stage
         overview.tabs = shownRow
         overview.allTabs = shown
+        // On the drum a card's transform is made once for the numbers it is asked at, and its layer, its drawing and its
+        // name share it ([DrumTransforms], #361).
+        val drums = remember(stage) { stage.drum?.let { DrumTransforms(stage, it) } }
         // Another pane area (the keyboard, a fold): the row rests on a card of the new size. The grid, whose columns may have
         // changed, rests with the anchor's card centred. A tab more or fewer is no other pane area.
         LaunchedEffect(stage.copy(grid = stage.grid?.copy(places = 0))) {
@@ -1710,6 +1713,12 @@ internal fun TabStage(
         val anchorId = if (displayId != selected.id && displayId in tabs) displayId else selected.id
         // A drag keeps the row built around the place it began with: the places stay put while the cards move between them.
         val anchor = drag?.frameAnchor ?: rowAnchor(tabs, closing, anchorId)
+        // A card's transform on the stage, built around the anchor: the drum's shared ones where there is a drum, made
+        // as asked otherwise.
+        fun transform(index: Int, progress: Float, scroll: Float) =
+            if (drums != null) drums.at(index, anchor, progress, scroll) else tabTransform(index, anchor, progress, scroll, stage)
+        fun boxAt(index: Int, progress: Float, scroll: Float) =
+            if (drums != null) drums.box(index, anchor, progress, scroll) else cardBox(index, anchor, progress, scroll, stage)
         overview.drawnAnchor = anchor
         // Before this frame is drawn: cards that stay slide from where they were to their new places.
         SideEffect { overview.arranged(tabs, row, anchor, stage, drawnBefore, state.session) }
@@ -1769,7 +1778,7 @@ internal fun TabStage(
                         layout(card.width, card.height) { card.place(0, 0, zIndex = -abs(drumOffset(slot, anchor, overview.scroll))) }
                     } else Modifier)
                     .graphicsLayer {
-                    val t = tabTransform(slot, anchor, overview.progress, overview.scroll, stage)
+                    val t = transform(slot, overview.progress, overview.scroll)
                     // A swipe between the workspace's pages ([OverviewState.dragPage]) moves the tabs' places alone.
                     val at = overview.drawnAt(w.id, Offset(t.dx + overview.pageOffset, t.dy))
                     overview.drew(w.id, at)
@@ -1791,7 +1800,7 @@ internal fun TabStage(
                             drawContent()
                             return@drawWithContent
                         }
-                        val t = tabTransform(slot, anchor, p, overview.scroll, stage)
+                        val t = transform(slot, p, overview.scroll)
                         // A card the drum has turned fully away puts no pixel on the glass: no content, no edge — the rims
                         // of a drawn card and its cover do not cancel, an undrawn card leaves none. Only a card that keeps
                         // a pane's surface is covered opaque instead, for the surface is drawn with no layer and a skipped
@@ -1817,8 +1826,8 @@ internal fun TabStage(
                     } else {
                         // Its panes are stills while the row moves, as large as the card is drawn ([PaneStill]).
                         val still = remember(overview, w.id, slot, anchor, stage) {
-                            PaneStill({ overview.rowStill }, { tabTransform(slot, anchor, overview.progress, overview.scroll, stage).scale },
-                                { inView(overview.placed(w.id, cardBox(slot, anchor, overview.progress, overview.scroll, stage)), stage) })
+                            PaneStill({ overview.rowStill }, { transform(slot, overview.progress, overview.scroll).scale },
+                                { inView(overview.placed(w.id, boxAt(slot, overview.progress, overview.scroll)), stage) })
                         }
                         CompositionLocalProvider(LocalPaneStill provides still) {
                             WindowPanes(conn, drawn, focused, gap, radius, input, preview = role == PaneRole.Preview, controls = controls, haptics = haptics, handles = handles.takeIf { controls && role == PaneRole.Shown && !showing }, returning = returning,
@@ -1934,7 +1943,7 @@ internal fun TabStage(
                     Box(
                         // Placed while laying out: the name follows its card without a recomposition.
                         Modifier.layout { measurable, constraints ->
-                            val box = overview.placed(w.id, cardBox(slot, anchor, overview.progress, overview.scroll, stage))
+                            val box = overview.placed(w.id, boxAt(slot, overview.progress, overview.scroll))
                             // On the drum the name stands beside the card away from the rail, level with its middle.
                             if (drum != null) {
                                 val at = drumLabelAt(box, drum)
@@ -1952,7 +1961,7 @@ internal fun TabStage(
                         }.graphicsLayer {
                             val drawn = if (overview.hidden(w.id)) 0f else overview.progress * (1f - overview.drop)
                             alpha = if (drum == null) drawn else drawn * drumLabelAlpha(drumOffset(slot, anchor, overview.scroll)) *
-                                tabTransform(slot, anchor, 1f, overview.scroll, stage).alpha
+                                transform(slot, 1f, overview.scroll).alpha
                         }.padding(horizontal = 8.dp).clearAndSetSemantics {},
                         // On the drum the name keeps to its card's side, the screen's as the card and its box are.
                         contentAlignment = when {
