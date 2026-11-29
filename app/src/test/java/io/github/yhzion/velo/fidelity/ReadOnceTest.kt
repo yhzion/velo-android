@@ -45,6 +45,7 @@ import io.github.yhzion.velo.ui.ComposerTarget
 import io.github.yhzion.velo.ui.DetailLine
 import io.github.yhzion.velo.ui.DetailRow
 import io.github.yhzion.velo.ui.NEEDS_ANSWER_NOTE
+import io.github.yhzion.velo.ui.NoMotionSensorNote
 import io.github.yhzion.velo.ui.PASSWORD_SAVED
 import io.github.yhzion.velo.ui.SshDetail
 import io.github.yhzion.velo.ui.SshDetailRow
@@ -185,6 +186,33 @@ class ReadOnceTest {
     @Test fun theMinimizedWindowsRowSaysItsLabelOnce() {
         scene("settings-appearance")
         assertMenuRowSaysItsLabelOnce("appearance-minimized", "Minimized windows: Bottom Left", "Bottom Left")
+    }
+
+    // #298: the Switch action row in Dynamic, and its menu on a device without a motion sensor.
+
+    @Test fun theSwitchActionMenuSaysItsDescriptionOnce() {
+        scene("settings-rail-dynamic")
+        assertEquals(listOf("Switch action: Double tap rail"), said("appearance-rail-switch-action-menu"))
+        assertStillActs("appearance-rail-switch-action-menu", Role.DropdownList)
+    }
+
+    @Test fun theSwitchActionRowSaysItsLabelOnce() {
+        scene("settings-rail-dynamic")
+        assertMenuRowSaysItsLabelOnce("appearance-rail-switch-action", "Switch action: Double tap rail", "Double tap rail")
+    }
+
+    @Test fun aDimmedShakeSaysItsNameAndItsNoteOnce() {
+        // The board draws the menu open, without a sensor.
+        scene("settings-rail-no-sensor")
+        val words = said("select-menu-option-shake")
+        assertEquals("Shake once, in $words", 1, words.count { it == "Shake" })
+        assertEquals("The note once, in $words", 1, words.count { it == NoMotionSensorNote })
+        assertFalse("Nothing said twice, in $words", Speech.saysTwice(words))
+        val id = compose.onNodeWithTag("select-menu-option-shake").fetchSemanticsNode().id
+        assertFalse("Shake cannot be picked", compose.runOnIdle { Speech.node(view, id).isEnabled })
+        // The note is the option's: it is no stop of its own.
+        val stops = compose.runOnIdle { Speech.focusableNodes(view).map { it.second } }
+        assertTrue("The note is no stop of its own, among $stops", stops.none { it == listOf(NoMotionSensorNote) })
     }
 
     @Test fun theDoubleTapRowSaysItsLabelOnceAndItsMenuOpens() {

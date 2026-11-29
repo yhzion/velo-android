@@ -133,11 +133,14 @@ internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeAvailable: 
  */
 @Composable
 private fun RailSwitchActionRow(shown: RailSwitchAction, works: (RailSwitchAction) -> Boolean, onPick: (RailSwitchAction) -> Unit) {
-    var choosing by remember { mutableStateOf(false) }
+    // A test draws the menu open, as the board that shows it does (SettingsOpen).
+    val opensMenu = LocalSettingsOpen.current.railSwitchActionMenu
+    var choosing by remember { mutableStateOf(opensMenu) }
     SettingRow("Switch action", tag = "appearance-rail-switch-action", saidByControl = true) {
         Box {
             MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}", tag = "appearance-rail-switch-action-menu")
             SelectMenu(choosing, { choosing = false }, RailSwitchAction.entries, shown, { it.label },
+                modifier = Modifier.testTag("select-menu"),
                 onPick = { choice -> if (choice != shown) onPick(choice) },
                 optionTag = { "select-menu-option-${it.saved}" },
                 enabled = works,

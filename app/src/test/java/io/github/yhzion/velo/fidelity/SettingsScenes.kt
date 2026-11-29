@@ -2,7 +2,9 @@ package io.github.yhzion.velo.fidelity
 
 import io.github.yhzion.velo.SshKeyTool
 import io.github.yhzion.velo.ui.FakeRailRules
+import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
+import io.github.yhzion.velo.ui.RailSwitchAction
 import io.github.yhzion.velo.ui.RemoteDraft
 import androidx.compose.ui.platform.LocalConfiguration
 import io.github.yhzion.velo.PaneAlertKind
@@ -171,6 +173,12 @@ private fun FakeSettingsHost.boardSample(context: Context) {
     UpdateSettings.record(context, UpdateSettings.channel(context), System.currentTimeMillis(), SampleRelease)
 }
 
+/** The rail in Dynamic, moved by [action], as the rail's boards set it. */
+private fun FakeSettingsHost.railDynamic(action: RailSwitchAction) {
+    settings.saveRailPosition(RailPosition.Dynamic)
+    settings.saveRailSwitchAction(action)
+}
+
 /** The settings at [route] as the app draws them, over the black the boards put around the sheet. */
 @Composable
 private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> Unit = {}) {
@@ -188,6 +196,24 @@ private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> 
 internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "settings-home" to { SettingsScene(SettingsRoute()) },
     "settings-appearance" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) },
+    // The rail's boards (#297, #298): the rail on the right, Dynamic with its Switch action, its menu open, and the
+    // menu on a device without a motion sensor, where Shake is listed but dimmed with the reason under it.
+    "settings-rail-right" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) { settings.saveRailPosition(RailPosition.Right) } },
+    "settings-rail-dynamic" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance)) { railDynamic(RailSwitchAction.DoubleTapRail) } },
+    "settings-rail-menu" to {
+        // MenuSpeechTest opens the menu itself.
+        val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
+        SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) { railDynamic(RailSwitchAction.DoubleTapRail) }
+    },
+    "settings-rail-no-sensor" to {
+        val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
+        SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) {
+            railDynamic(RailSwitchAction.LongPressSidebar)
+            // The core's answers without a sensor, as the test chose them: a saved Shake shows as the double tap.
+            railRules = FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail))
+            shakeAvailable = false
+        }
+    },
     "settings-font" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font)) { fonts = SampleFonts } },
     "settings-keyboard" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard)) },
     "settings-key-order" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(editingOrder = true))) },

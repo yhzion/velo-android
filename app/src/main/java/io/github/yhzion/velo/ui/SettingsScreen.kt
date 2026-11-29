@@ -133,9 +133,13 @@ internal data class SettingsRoute(
 
 /**
  * What a page opens with besides its place: the key bar's order being edited, the Add Remote
- * dialog, a saved remote's menu (its id). The app opens every page closed; a test draws them open.
+ * dialog, a saved remote's menu (its id), the Switch action menu. The app opens every page closed;
+ * a test draws them open.
  */
-internal data class SettingsOpen(val editingOrder: Boolean = false, val addingRemote: RemoteDraft? = null, val remoteMenu: String? = null)
+internal data class SettingsOpen(
+    val editingOrder: Boolean = false, val addingRemote: RemoteDraft? = null, val remoteMenu: String? = null,
+    val railSwitchActionMenu: Boolean = false,
+)
 
 /** What the Add Remote dialog opens with: a label and an address. */
 internal data class RemoteDraft(val label: String = "", val address: String = "")

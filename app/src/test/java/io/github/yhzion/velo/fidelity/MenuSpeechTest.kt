@@ -56,7 +56,7 @@ import org.robolectric.annotation.GraphicsMode
  * the same rule ([Speech.saysTwice]).
  *
  * A menu is opened by its button ([Openers]): a menu button (each SelectMenu: the tap-gesture,
- * Minimized windows, sound and channel menus), a sidebar session's or remote's More button, a saved
+ * Minimized windows, Switch action, sound and channel menus), a sidebar session's or remote's More button, a saved
  * remote's Actions, an imported SSH key's row, and a long press on a tab's row (the VeloMenus). From
  * #174 also the rail's connection mark (its popover) and Pane menu (the focused pane's menu), the
  * pane menu's Paste of two lines (its question), Compose's attach control, a long press on a
@@ -151,7 +151,7 @@ class MenuSpeechTest(private val width: ScanWidth) {
     private val Covered = setOf("settings-add-remote" to "saved-remote-menu-studio-mac", "settings-add-remote" to "saved-remote-menu-build-server")
 
     /** The menus each width must open: the kinds the issue names, by a tag's start or the kind's name. */
-    private val Required = listOf("keyboard-double-tap-menu", "keyboard-triple-tap-menu", "appearance-minimized-menu", "alert-needs-response-sound-menu",
+    private val Required = listOf("keyboard-double-tap-menu", "keyboard-triple-tap-menu", "appearance-minimized-menu", "appearance-rail-switch-action-menu", "alert-needs-response-sound-menu",
         "updates-channel-menu", "tab-row-", "session-menu-", "remote-menu-", "saved-remote-menu-", "imported key row")
 
     /** The scenes that draw the rail: each opens its popover and the pane menu, and the connected ones the paste prompt (#174, #188). */

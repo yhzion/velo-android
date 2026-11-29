@@ -331,7 +331,7 @@ fun MenuDivider(modifier: Modifier = Modifier) {
 @Composable
 fun SelectMenuItem(
     text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, contentDescription: String? = null,
-    enabled: Boolean = true, note: String? = null,
+    enabled: Boolean = true, note: String? = null, noteTag: String? = null,
 ) {
     val c = VeloTheme.surface
     val color = if (enabled) c.text else c.disabled
@@ -346,7 +346,7 @@ fun SelectMenuItem(
         } else {
             Column(Modifier.weight(1f).padding(vertical = VeloTheme.sizes.menuPadding)) {
                 Text(text, Modifier.saidBy(contentDescription), style = VeloTheme.type.body, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(note, Modifier.saidBy(contentDescription), style = VeloTheme.type.caption, color = c.secondary)
+                Text(note, Modifier.saidBy(contentDescription).then(if (noteTag != null) Modifier.testTag(noteTag) else Modifier), style = VeloTheme.type.caption, color = c.secondary)
             }
         }
         if (selected) Icon(Icons.Default.Check, null, Modifier.size(VeloTheme.medium(18.dp)), tint = c.accent)
@@ -356,7 +356,7 @@ fun SelectMenuItem(
 /**
  * A menu that picks one of [options], opened from a [MenuButton]: the current one has a check.
  * Picking one calls [onPick] and closes the menu. [optionTag] gives each choice its test tag
- * (`select-menu-option-<id>`); the menu's own is set on [modifier]. [spoken] gives what a screen
+ * (`select-menu-option-<id>`), and a choice's [note] its tag with `-note`; the menu's own is set on [modifier]. [spoken] gives what a screen
  * reader says for a choice whose drawn [label] is short, such as Escape for Esc. A choice that
  * [enabled] turns down is listed but dimmed and takes no tap; [note] gives the line under a choice
  * ([SelectMenuItem]), such as why it is not enabled.
@@ -373,6 +373,7 @@ fun <T> SelectMenu(
                 label(option), option == selected, onClick = { onPick(option); onDismissRequest() },
                 modifier = if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier,
                 contentDescription = spoken?.invoke(option), enabled = enabled(option), note = note(option),
+                noteTag = optionTag?.invoke(option)?.let { "$it-note" },
             )
         }
     }
