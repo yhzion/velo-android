@@ -75,6 +75,10 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
  * session's tabs ([page], [railPage]), then the keep-screen-on toggle ([keepScreenOn], the setting of
  * the same name), the tab overview and the sidebar. It reads the clock, the battery and the network
  * itself and draws them with [RailColumn].
+ *
+ * [onLongPressSidebar]: while it is given (the Dynamic rail's switch action is the long press on the sidebar button,
+ * #300), a long press on the sidebar button calls it, named for assistive services by [moveRailLabel] of
+ * [railOnLeft], the side the rail is on now; a tap still opens and closes the sidebar.
  */
 @Composable
 internal fun WorkspaceRail(
@@ -83,6 +87,7 @@ internal fun WorkspaceRail(
     overviewOpen: Boolean, sidebarOpen: Boolean, keepScreenOn: Boolean, onKeepScreenOn: () -> Unit,
     keyboardAvailable: Boolean = true, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage? = null,
+    onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
     strip: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
 ) {
     // The network first: both are registered off the main thread one after the other (#336), and a battery shown
@@ -94,8 +99,12 @@ internal fun WorkspaceRail(
     val locale = Locale.getDefault()
     val clock = remember(locale) { SimpleDateFormat("H:mm", locale) }
     RailColumn(clock.format(now), battery, network, mark, remote, failure, keyboard, onReconnect, menuEnabled, fix, onCopyCommand,
-        overviewOpen, sidebarOpen, keepScreenOn, onKeepScreenOn, keyboardAvailable, onMenu, onKeyboard, onSidebar, onOverview, menu, page, strip)
+        overviewOpen, sidebarOpen, keepScreenOn, onKeepScreenOn, keyboardAvailable, onMenu, onKeyboard, onSidebar, onOverview, menu, page,
+        onLongPressSidebar, railOnLeft, strip)
 }
+
+/** What assistive services call the long press that moves the rail ([railOnLeft]: where it is now): the move to the other side. */
+internal fun moveRailLabel(railOnLeft: Boolean): String = if (railOnLeft) "Move rail to right" else "Move rail to left"
 
 /** The shown tab's place among the session's tabs, as the rail counts them: [number] of [count], from 1. */
 internal data class RailPage(val number: Int, val count: Int) {
@@ -127,6 +136,7 @@ internal fun RailColumn(
     overviewOpen: Boolean, sidebarOpen: Boolean, keepScreenOn: Boolean, onKeepScreenOn: () -> Unit,
     keyboardAvailable: Boolean, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage?,
+    onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
     strip: @Composable ColumnScope.() -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -171,7 +181,7 @@ internal fun RailColumn(
             GlassIconButton(Icons.Default.GridView, "Overview", onOverview, Modifier.testTag("rail-overview"), selected = overviewOpen)
             // The same glyph as the sidebar's own Toggle Sidebar button: both buttons do one thing, so they look alike.
             GlassIconButton(ImageVector.vectorResource(R.drawable.ic_toolbar_sidebar), "Sidebar", onSidebar, Modifier.testTag("rail-sidebar"),
-                selected = sidebarOpen)
+                selected = sidebarOpen, onLongClick = onLongPressSidebar, onLongClickLabel = onLongPressSidebar?.let { moveRailLabel(railOnLeft) })
         }
     }
 }

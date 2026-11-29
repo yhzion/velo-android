@@ -177,6 +177,9 @@ internal fun Workspace(
         s.saveRailPosition(flipped.position)
         s.saveRailOnLeft(flipped.onLeft)
     }
+    // The switch action that moves the rail now, as the core reads the settings (null: none, a fixed position).
+    // The touch ones get their callbacks only while they are this one (#300).
+    val railAction = app.railRules.activeAction(s.railPosition, s.railSwitchAction, app.shakeAvailable)
     // Whether the sidebar that covers the panes holds notices ([Sidebar]'s notices), with the keyboard up or not (#195).
     // Read as whether some notice shows, so that a new upload or error text composes the notices and not the workspace (#335).
     val anyNotice by remember(conn) { derivedStateOf { conn.uploading != null || conn.error != null } }
@@ -975,6 +978,11 @@ internal fun Workspace(
             onKeyboard = { toggleKeyboard(); haptic() },
             onSidebar = { sidebar = !sidebar; haptic() },
             page = railPage(state.windows.map { it.id }, window?.id, front = if (overview.wheel) overview.wheelFront else -1),
+            // The long press on the sidebar button moves the rail while it is the switch action; a tap is still the sidebar's.
+            onLongPressSidebar = if (railAction == RailSwitchAction.LongPressSidebar) {
+                { onFlipRail(); haptic(Feel.Confirm) }
+            } else null,
+            railOnLeft = railOnLeft,
             // Behind the sidebar that covers the panes the overview is not seen: the button shows it.
             onOverview = showing {
                 if (panesHidden) overview.open() else overview.toggle()
@@ -1028,7 +1036,12 @@ internal fun Workspace(
                             conn.op("selectWindow", "session" to session, "window" to id)
                         }
                     },
-                    modifier = Modifier.weight(1f))
+                    modifier = Modifier.weight(1f).testTag("rail-strip"),
+                    // The double tap on the strip moves the rail while it is the switch action; the core judges it.
+                    onDoubleTap = if (railAction == RailSwitchAction.DoubleTapRail) {
+                        { onFlipRail(); haptic(Feel.Confirm) }
+                    } else null,
+                    tapJudge = app.railTaps)
             })
     }
 

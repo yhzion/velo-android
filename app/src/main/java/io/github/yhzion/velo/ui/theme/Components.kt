@@ -81,17 +81,24 @@ import kotlinx.coroutines.launch
 // on (VeloTheme.surface), so the same row is right in the dark sidebar and in a light dialog.
 // docs/design-tokens.md lists, for each, what it replaces.
 
-/** A round glass button that holds one icon. [selected] is the on state of a toggle. */
+/**
+ * A round glass button that holds one icon. [selected] is the on state of a toggle. With [onLongClick] a long press
+ * calls it, and assistive services name it [onLongClickLabel]; without it the button is a plain click. The long
+ * press makes no haptic of its own: [onLongClick] gives what the haptics setting allows.
+ */
 @Composable
 fun GlassIconButton(
     icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean = false,
+    enabled: Boolean = true, selected: Boolean = false, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null,
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     Box(
         modifier.size(s.control).glass(Capsule, selected)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (onLongClick == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                // The long press feels what its caller makes it feel (the haptics setting): no buzz of its own.
+                else Modifier.combinedClickable(enabled = enabled, role = Role.Button, onLongClickLabel = onLongClickLabel,
+                    onLongClick = onLongClick, hapticFeedbackEnabled = false, onClick = onClick))
             .semantics { if (selected) this.selected = true },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription, Modifier.size(s.icon), tint = if (enabled) c.onGlass else c.disabled) }

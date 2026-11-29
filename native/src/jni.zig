@@ -11,6 +11,7 @@ const png = @import("sys/png.zig");
 const tailnet = @import("sys/tailnet.zig");
 const ssh = @import("sys/ssh.zig");
 const rail = @import("input/RailSide.zig");
+const tap = @import("input/DoubleTap.zig");
 
 const Core = core_mod.Core;
 const c = jni.c;
@@ -1111,4 +1112,52 @@ export fn Java_io_github_yhzion_velo_RailNative_shownAction(_: Env, _: c.jclass,
 /// motion sensor.
 export fn Java_io_github_yhzion_velo_RailNative_unselectable(_: Env, _: c.jclass, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
     return @backingInt(rail.unselectable(rail.Action.fromCode(action), shake_available != 0));
+}
+
+// ---- io.github.yhzion.velo.RailNative: the double tap on the rail's free strip (input/DoubleTap.zig) ----
+//
+// The detector's state lives here; Kotlin holds only its handle. Kind codes are tap.Kind's (down 0,
+// move 1, up 2, cancel 3, extra pointer 4) and the result is tap.resultCode's (none 0, double tap 1).
+
+/// tapNew(): Long  A fresh detector's handle, or 0 when it cannot be made.
+export fn Java_io_github_yhzion_velo_RailNative_tapNew(_: Env, _: c.jclass) callconv(.c) c.jlong {
+    const d = gpa.create(tap.Detector) catch return 0;
+    d.* = .{};
+    return @bitCast(@as(u64, @intFromPtr(d)));
+}
+
+/// tapStep(handle: Long, kind: Int, x: Float, y: Float, tMs: Long, doubleTapTimeoutMs: Long,
+/// doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long): Int
+/// Steps the detector by one event and gives the result's code. Handle 0 and an unknown kind give 0.
+export fn Java_io_github_yhzion_velo_RailNative_tapStep(
+    _: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    kind: c.jint,
+    x: c.jfloat,
+    y: c.jfloat,
+    t_ms: c.jlong,
+    double_tap_timeout_ms: c.jlong,
+    double_tap_slop_px: c.jfloat,
+    touch_slop_px: c.jfloat,
+    long_press_timeout_ms: c.jlong,
+) callconv(.c) c.jint {
+    const d = tapFrom(handle) orelse return 0;
+    const ev = tap.eventFromCode(kind, x, y, t_ms) orelse return 0;
+    return tap.resultCode(d.step(.{
+        .double_tap_timeout_ms = double_tap_timeout_ms,
+        .double_tap_slop_px = double_tap_slop_px,
+        .touch_slop_px = touch_slop_px,
+        .long_press_timeout_ms = long_press_timeout_ms,
+    }, ev));
+}
+
+/// tapFree(handle: Long)  Frees the detector; handle 0 is nothing to free.
+export fn Java_io_github_yhzion_velo_RailNative_tapFree(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
+    const d = tapFrom(handle) orelse return;
+    gpa.destroy(d);
+}
+
+fn tapFrom(handle: c.jlong) ?*tap.Detector {
+    return @ptrFromInt(@as(usize, @intCast(@as(u64, @bitCast(handle)))));
 }

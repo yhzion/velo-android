@@ -30,8 +30,10 @@ import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.NativeRailRules
+import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
+import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.RailSwitchAction
 import io.github.yhzion.velo.ui.theme.UiSize
 import kotlinx.serialization.json.Json
@@ -200,6 +202,8 @@ class AppController(
     context: Context,
     /** The rail side rules: the core's (`native/src/input/RailSide.zig`); a JVM test, which cannot load the core, passes its own. */
     val railRules: RailRules = NativeRailRules,
+    /** Makes the judge of the double tap on the rail's strip: the core's (`native/src/input/DoubleTap.zig`); a JVM test passes its own. */
+    val railTaps: () -> RailTapJudge = ::NativeRailTapJudge,
 ) {
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;

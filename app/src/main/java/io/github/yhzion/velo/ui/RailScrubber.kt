@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -40,7 +41,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -131,6 +138,10 @@ private val RidgeShort = 4.dp
  * the window in front is [onPick]ed. A screen reader moves the wheel as a slider, and its window is [onSelect]ed at once.
  *
  * [scrolls]: a pane can be scrolled. [turns]: the wheel may open. Both are read when a finger goes down.
+ *
+ * [onDoubleTap]: while it is given (the Dynamic rail's switch action is the double tap, #300), every touch on the
+ * strip is also told to a judge [tapJudge] makes, which only watches ([watchDoubleTaps]): a clean double tap calls
+ * it, and the scroll, its coast and the wheel run as they do without it. The judge is let go when it is taken away.
  */
 @Composable
 internal fun RailScrubber(
@@ -138,6 +149,7 @@ internal fun RailScrubber(
     pane: () -> String?, touchEpoch: () -> Int, pressed: () -> Boolean,
     onScroll: (block: String?, dy: Float) -> Boolean, onOpen: () -> List<String>?, onTurn: (position: Float, front: Int) -> Unit, onPick: (id: String) -> Unit,
     onSelect: (id: String) -> Unit, modifier: Modifier = Modifier,
+    onDoubleTap: (() -> Unit)? = null, tapJudge: () -> RailTapJudge = ::NativeRailTapJudge,
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
@@ -155,6 +167,12 @@ internal fun RailScrubber(
     val openNow by rememberUpdatedState(onOpen)
     val turnNow by rememberUpdatedState(onTurn)
     val pickNow by rememberUpdatedState(onPick)
+    val doubleTapNow by rememberUpdatedState(onDoubleTap)
+    // The double tap's judge, only while the double tap moves the rail: the core holds its state until it is let go.
+    val judge = remember(onDoubleTap != null) { if (onDoubleTap != null) tapJudge() else null }
+    DisposableEffect(judge) { onDispose { judge?.close() } }
+    // The system's distance between the two taps' presses, px (Compose's own configuration has none).
+    val doubleTapSlop = remember(view, density.density) { android.view.ViewConfiguration.get(view.context).scaledDoubleTapSlop.toFloat() }
 
     /** The wheel while a finger holds it and until it rests; null otherwise. */
     var wheel by remember { mutableStateOf<WindowWheel?>(null) }
@@ -401,7 +419,11 @@ internal fun RailScrubber(
                         }
                     }
                 }
-            },
+            }
+            // After the strip's own gestures, so that taking the double tap away or giving it leaves theirs in place.
+            .then(if (judge == null) Modifier else Modifier.pointerInput(judge, density.density, doubleTapSlop) {
+                watchDoubleTaps(judge, doubleTapSlop) { doubleTapNow?.invoke() }
+            }),
     ) {
         Canvas(Modifier.matchParentSize()) {
             val bottom = size.height - CountRoom.toPx()
@@ -467,6 +489,39 @@ internal fun RailScrubber(
                     Text(window.name, Modifier.testTag("wheel-title-${window.id}-name"), color = if (inFront) colors.text else colors.secondary,
                         fontSize = 10.5.sp, lineHeight = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Tells [judge] of every touch on the strip, in the Initial pass and taking none, so the strip's scroll, its coast
+ * and its wheel see them as before; [onDoubleTap] when the judge says a touch completed a clean double tap. The first
+ * finger down is the one followed; another finger that joins is told as [RailTouch.ExtraPointer], and a lift that
+ * something above has already taken is told as [RailTouch.Cancel]. The judging itself is the judge's (the core's).
+ */
+internal suspend fun PointerInputScope.watchDoubleTaps(judge: RailTapJudge, doubleTapSlopPx: Float, onDoubleTap: () -> Unit) {
+    val config = RailTapConfig(viewConfiguration.doubleTapTimeoutMillis, doubleTapSlopPx, viewConfiguration.touchSlop,
+        viewConfiguration.longPressTimeoutMillis)
+    awaitPointerEventScope {
+        var followed: PointerId? = null
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            for (change in event.changes) {
+                val touch = when {
+                    change.changedToDownIgnoreConsumed() -> if (followed == null) {
+                        followed = change.id
+                        RailTouch.Down
+                    } else RailTouch.ExtraPointer
+                    change.id != followed -> null
+                    change.changedToUpIgnoreConsumed() -> {
+                        followed = null
+                        if (change.isConsumed) RailTouch.Cancel else RailTouch.Up
+                    }
+                    change.pressed && change.positionChangeIgnoreConsumed() != Offset.Zero -> RailTouch.Move
+                    else -> null
+                } ?: continue
+                if (judge.step(touch, change.position.x, change.position.y, change.uptimeMillis, config)) onDoubleTap()
             }
         }
     }

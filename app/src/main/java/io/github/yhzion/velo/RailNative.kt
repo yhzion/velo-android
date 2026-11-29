@@ -33,4 +33,21 @@ object RailNative {
     const val FLIP_LEFT_BIT = 0x100
     /** What [activeAction] gives when no action moves the rail (`no_action` in RailSide.zig). */
     const val NO_ACTION = -1
+
+    // The double tap on the rail's free strip (`native/src/input/DoubleTap.zig`): the detector's state lives in the
+    // core, the app holds only its handle. Use it through [io.github.yhzion.velo.ui.RailTapJudge].
+
+    /** A fresh double-tap detector's handle, or 0 when the core could not make one; [tapFree] frees it. */
+    @JvmStatic external fun tapNew(): Long
+    /**
+     * Steps the detector [handle] by one touch of [kind] at ([x], [y]) px, [tMs] the event's uptime in ms, judged
+     * with the device's thresholds (ms and px). [kind]: down 0, move 1, up 2, cancel 3, another finger joined 4.
+     * Gives 1 when this event completes a clean double tap, else 0; handle 0 and an unknown kind give 0.
+     */
+    @JvmStatic external fun tapStep(
+        handle: Long, kind: Int, x: Float, y: Float, tMs: Long,
+        doubleTapTimeoutMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long,
+    ): Int
+    /** Frees the detector [handle]; 0 is nothing to free. */
+    @JvmStatic external fun tapFree(handle: Long)
 }

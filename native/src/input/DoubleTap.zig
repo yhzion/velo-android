@@ -154,6 +154,40 @@ fn withinDistance(a: Point, b: Point, limit_px: f32) bool {
     return (dx * dx + dy * dy) <= (limit * limit);
 }
 
+// ---- Codes that cross JNI (`RailNative.tapStep`) ----
+
+/// The code of each `Event` kind as the app sends it: down 0, move 1, up 2, cancel 3,
+/// extra pointer 4.
+pub const Kind = enum(i32) {
+    down = 0,
+    move = 1,
+    up = 2,
+    cancel = 3,
+    extra_pointer = 4,
+};
+
+/// The event a kind code and a sample stand for. An unknown code is null: the caller
+/// skips it, so a newer app never steps the detector with a guess.
+pub fn eventFromCode(kind: i32, x: f32, y: f32, t_ms: i64) ?Event {
+    const k = std.enums.fromInt(Kind, kind) orelse return null;
+    const p: Point = .{ .x = x, .y = y, .t_ms = t_ms };
+    return switch (k) {
+        .down => .{ .down = p },
+        .move => .{ .move = p },
+        .up => .{ .up = p },
+        .cancel => .cancel,
+        .extra_pointer => .extra_pointer,
+    };
+}
+
+/// The code of a `Result` as it crosses JNI: none 0, double tap 1.
+pub fn resultCode(r: Result) i32 {
+    return switch (r) {
+        .none => 0,
+        .double_tap => 1,
+    };
+}
+
 const testing = std.testing;
 
 fn tap(d: *Detector, cfg: Config, x: f32, y: f32, down_ms: i64, up_ms: i64) Result {
@@ -435,4 +469,32 @@ test "respects scaled Config values and rejects non-monotonic timestamps or inva
     d = .{};
     try testing.expectEqual(Result.none, tap(&d, zero_long_press, 0, 0, 0, 0));
     try testing.expectEqual(Result.none, tap(&d, zero_long_press, 0, 0, 50, 50));
+}
+
+test "kind codes read back as their events and an unknown code is skipped" {
+    try testing.expectEqual(Event{ .down = .{ .x = 1, .y = 2, .t_ms = 3 } }, eventFromCode(0, 1, 2, 3).?);
+    try testing.expectEqual(Event{ .move = .{ .x = 4, .y = 5, .t_ms = 6 } }, eventFromCode(1, 4, 5, 6).?);
+    try testing.expectEqual(Event{ .up = .{ .x = 7, .y = 8, .t_ms = 9 } }, eventFromCode(2, 7, 8, 9).?);
+    try testing.expectEqual(Event.cancel, eventFromCode(3, 0, 0, 0).?);
+    try testing.expectEqual(Event.extra_pointer, eventFromCode(4, 0, 0, 0).?);
+    try testing.expectEqual(@as(?Event, null), eventFromCode(5, 0, 0, 0));
+    try testing.expectEqual(@as(?Event, null), eventFromCode(-1, 0, 0, 0));
+    try testing.expectEqual(@as(i32, 0), resultCode(.none));
+    try testing.expectEqual(@as(i32, 1), resultCode(.double_tap));
+}
+
+test "a clean double tap fed as codes gives the double tap code" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    const steps = [_]struct { kind: i32, t: i64, want: i32 }{
+        .{ .kind = 0, .t = 0, .want = 0 },
+        .{ .kind = 2, .t = 50, .want = 0 },
+        .{ .kind = 9, .t = 60, .want = 0 },
+        .{ .kind = 0, .t = 150, .want = 0 },
+        .{ .kind = 2, .t = 200, .want = 1 },
+    };
+    for (steps) |s| {
+        const got = if (eventFromCode(s.kind, 20, 100, s.t)) |ev| resultCode(d.step(cfg, ev)) else 0;
+        try testing.expectEqual(s.want, got);
+    }
 }
