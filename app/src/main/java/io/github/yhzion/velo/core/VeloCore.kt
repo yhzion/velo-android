@@ -73,6 +73,8 @@ interface CoreListener {
     /**
      * Runs on a render thread, also after `VeloCore.destroy`: a render thread the core gave up may
      * still call it (#178). Use only app-wide state, never the core or this connection's state.
+     * Returns a 4-byte little-endian header (`u16 width`, `i16 offsetX`) followed by A8 (`w*h`) or
+     * premultiplied RGBA8888 (`w*h*4`) pixels (#352).
      */
     fun rasterizeGlyph(utf8: ByteArray, bold: Boolean, italic: Boolean, cellW: Int, cellH: Int, columns: Int): ByteArray?
 }

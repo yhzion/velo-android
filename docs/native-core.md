@@ -1062,8 +1062,11 @@ The command-line probe continues to print full snapshots.
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.
 
-`sys/glyphs.zig` implements `pane.GlyphSource` over `rasterizeGlyph`, copying the
-returned `byte[]` into a per-thread buffer (A8 when len == w*h, RGBA when len == w*h*4).
+`sys/glyphs.zig` implements `pane.GlyphSource` over `rasterizeGlyph`: the returned `byte[]`
+is a 4-byte little-endian header (`w: u16`, `offset_x: i16`) and then tightly packed pixels
+(A8 when len == w*h, RGBA when len == w*h*4), copied into a per-thread buffer. `w` may be
+wider than the cells and `offset_x` shifts the bitmap from the cell's left edge: the
+overhang of an italic glyph (#352).
 Its `Glyphs` has its own allocation and its own global reference to the listener, and
 lives until its last holder drops it: the `Handle`, or the link of a render thread that
 outlived the `Handle` (#178, `docs/native-internal.md`).

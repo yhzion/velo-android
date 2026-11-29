@@ -39,9 +39,9 @@ const KeyContext = struct {
     }
 };
 
-const Bitmap = struct { pixels: []const u8, w: u32, h: u32 };
+const Bitmap = struct { pixels: []const u8, w: u32, h: u32, offset_x: i16 };
 
-pub const Size = struct { w: u32, h: u32 };
+pub const Size = struct { w: u32, h: u32, offset_x: i16 = 0 };
 
 pub fn init(gpa: std.mem.Allocator, cap: usize) GlyphCache {
     return .{ .arena = .init(gpa), .cap = cap };
@@ -67,13 +67,13 @@ pub fn find(self: *GlyphCache, atlas_key: []const u8, cell_w: u32, cell_h: u32, 
     const b = self.map.get(.{ .atlas_key = atlas_key, .cell_w = cell_w, .cell_h = cell_h, .columns = columns }) orelse return null;
     out.clearRetainingCapacity();
     out.appendSlice(gpa, b.pixels) catch return null;
-    return .{ .w = b.w, .h = b.h };
+    return .{ .w = b.w, .h = b.h, .offset_x = b.offset_x };
 }
 
 /// Keeps a copy of a bitmap the glyph source drew for `atlas_key` at that size, unless another
 /// font came since `epoch` (`epochNow` before it was drawn): the bitmap may be of the old one.
 /// A bitmap kept already stays as it is. Out of memory, nothing is kept.
-pub fn keep(self: *GlyphCache, epoch: u64, atlas_key: []const u8, cell_w: u32, cell_h: u32, columns: u32, pixels: []const u8, w: u32, h: u32) void {
+pub fn keep(self: *GlyphCache, epoch: u64, atlas_key: []const u8, cell_w: u32, cell_h: u32, columns: u32, pixels: []const u8, w: u32, h: u32, offset_x: i16) void {
     _ = std.c.pthread_mutex_lock(&self.lock);
     defer _ = std.c.pthread_mutex_unlock(&self.lock);
     if (epoch != self.epoch) return;
@@ -86,7 +86,7 @@ pub fn keep(self: *GlyphCache, epoch: u64, atlas_key: []const u8, cell_w: u32, c
     const arena = self.arena.allocator();
     const owned_key = arena.dupe(u8, atlas_key) catch return;
     const owned_pixels = arena.dupe(u8, pixels) catch return;
-    self.map.put(gpa, .{ .atlas_key = owned_key, .cell_w = cell_w, .cell_h = cell_h, .columns = columns }, .{ .pixels = owned_pixels, .w = w, .h = h }) catch return;
+    self.map.put(gpa, .{ .atlas_key = owned_key, .cell_w = cell_w, .cell_h = cell_h, .columns = columns }, .{ .pixels = owned_pixels, .w = w, .h = h, .offset_x = offset_x }) catch return;
     self.bytes += size;
 }
 
@@ -113,10 +113,10 @@ test "a bitmap kept is found at its size, a copy of it" {
     defer out.deinit(gpa);
     try std.testing.expect(cache.find("a\x00", 6, 12, 1, gpa, &out) == null);
     var pixels: [6 * 12]u8 = @splat(7);
-    cache.keep(cache.epochNow(), "a\x00", 6, 12, 1, &pixels, 6, 12);
+    cache.keep(cache.epochNow(), "a\x00", 6, 12, 1, &pixels, 6, 12, -2);
     pixels[0] = 0; // what the glyph source returned is only lent
     const size = cache.find("a\x00", 6, 12, 1, gpa, &out).?;
-    try std.testing.expectEqual(Size{ .w = 6, .h = 12 }, size);
+    try std.testing.expectEqual(Size{ .w = 6, .h = 12, .offset_x = -2 }, size);
     try std.testing.expectEqual(@as(usize, 6 * 12), out.items.len);
     try std.testing.expectEqual(@as(u8, 7), out.items[0]);
     // Another size, another span of columns, another flags byte: none of them is this one.
@@ -133,14 +133,14 @@ test "another font: what was kept goes, and a bitmap drawn before it is not kept
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
     const pixels: [4]u8 = @splat(1);
-    cache.keep(cache.epochNow(), "a\x00", 2, 2, 1, &pixels, 2, 2);
+    cache.keep(cache.epochNow(), "a\x00", 2, 2, 1, &pixels, 2, 2, 0);
     // A render thread reads the epoch and draws "b" while the font changes.
     const before = cache.epochNow();
     cache.invalidate();
     try std.testing.expect(cache.find("a\x00", 2, 2, 1, gpa, &out) == null);
-    cache.keep(before, "b\x00", 2, 2, 1, &pixels, 2, 2);
+    cache.keep(before, "b\x00", 2, 2, 1, &pixels, 2, 2, 0);
     try std.testing.expect(cache.find("b\x00", 2, 2, 1, gpa, &out) == null);
-    cache.keep(cache.epochNow(), "b\x00", 2, 2, 1, &pixels, 2, 2);
+    cache.keep(cache.epochNow(), "b\x00", 2, 2, 1, &pixels, 2, 2, 0);
     try std.testing.expect(cache.find("b\x00", 2, 2, 1, gpa, &out) != null);
 }
 
@@ -152,15 +152,15 @@ test "past the cap, everything kept goes before the next bitmap" {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
     const pixels: [8]u8 = @splat(1);
-    cache.keep(0, "a\x00", 2, 4, 1, &pixels, 2, 4);
-    cache.keep(0, "b\x00", 2, 4, 1, &pixels, 2, 4);
+    cache.keep(0, "a\x00", 2, 4, 1, &pixels, 2, 4, 0);
+    cache.keep(0, "b\x00", 2, 4, 1, &pixels, 2, 4, 0);
     try std.testing.expectEqual(@as(usize, 20), cache.bytes);
-    cache.keep(0, "c\x00", 2, 4, 1, &pixels, 2, 4);
+    cache.keep(0, "c\x00", 2, 4, 1, &pixels, 2, 4, 0);
     try std.testing.expect(cache.find("a\x00", 2, 4, 1, gpa, &out) == null);
     try std.testing.expect(cache.find("c\x00", 2, 4, 1, gpa, &out) != null);
     try std.testing.expectEqual(@as(usize, 10), cache.bytes);
     // One bitmap larger than the whole cap is not kept, and nothing goes for it.
     const big: [32]u8 = @splat(1);
-    cache.keep(0, "d\x00", 4, 8, 1, &big, 4, 8);
+    cache.keep(0, "d\x00", 4, 8, 1, &big, 4, 8, 0);
     try std.testing.expect(cache.find("c\x00", 2, 4, 1, gpa, &out) != null);
 }
