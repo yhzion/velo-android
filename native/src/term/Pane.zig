@@ -1448,19 +1448,22 @@ pub const Pane = struct {
         return ordered;
     }
 
-    pub fn moveSelectionHandle(self: *Pane, start: bool, x: f32, y: f32) void {
+    /// Answers with the range the move left, as `selectionBounds` would, so a
+    /// drag does not lock the pane twice per pointer move.
+    pub fn moveSelectionHandle(self: *Pane, start: bool, x: f32, y: f32) ?[4]i32 {
         self.lock.lock();
         defer self.lock.unlock();
-        var sel = self.orderedSelectionLocked() orelse return;
+        var sel = self.orderedSelectionLocked() orelse return null;
         const target = if (start) &sel.start else &sel.end;
-        target.* = self.glyphEdge(self.hitLocked(x, y, true) orelse return, start) orelse return;
+        target.* = self.glyphEdge(self.hitLocked(x, y, true) orelse return self.selectionBoundsLocked(), start) orelse return self.selectionBoundsLocked();
         // Never swap the handle under the finger. At a crossing leave just the
         // fixed endpoint's glyph selected (including both cells if wide).
         var order: c.GhosttySelectionOrder = undefined;
-        if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return;
+        if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return self.selectionBoundsLocked();
         if (order == c.GHOSTTY_SELECTION_ORDER_REVERSE)
-            target.* = self.glyphEdge(if (start) sel.end else sel.start, start) orelse return;
+            target.* = self.glyphEdge(if (start) sel.end else sel.start, start) orelse return self.selectionBoundsLocked();
         self.setSelectionLocked(&sel);
+        return self.selectionBoundsLocked();
     }
 
     /// Pane-local pixel anchors, not a rectangle: on a soft wrap end.x can
@@ -1468,6 +1471,10 @@ pub const Pane = struct {
     pub fn selectionBounds(self: *Pane) ?[4]i32 {
         self.lock.lock();
         defer self.lock.unlock();
+        return self.selectionBoundsLocked();
+    }
+
+    fn selectionBoundsLocked(self: *Pane) ?[4]i32 {
         const sel = self.orderedSelectionLocked() orelse return null;
         const a = self.coordinate(&sel.start, c.GHOSTTY_POINT_TAG_VIEWPORT) orelse return null;
         const b = self.coordinate(&sel.end, c.GHOSTTY_POINT_TAG_VIEWPORT) orelse return null;

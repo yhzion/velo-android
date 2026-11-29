@@ -1802,10 +1802,11 @@ pub const Core = struct {
         if (self.entries.get(block)) |entry| entry.pane.selectWord(x, y);
     }
 
-    pub fn paneMoveSelectionHandle(self: *Core, block: []const u8, start: bool, x: f32, y: f32) void {
+    pub fn paneMoveSelectionHandle(self: *Core, block: []const u8, start: bool, x: f32, y: f32) ?[4]i32 {
         self.lock.lock();
         defer self.lock.unlock();
-        if (self.entries.get(block)) |entry| entry.pane.moveSelectionHandle(start, x, y);
+        const entry = self.entries.get(block) orelse return null;
+        return entry.pane.moveSelectionHandle(start, x, y);
     }
 
     pub fn paneSelectionBounds(self: *Core, block: []const u8) ?[4]i32 {

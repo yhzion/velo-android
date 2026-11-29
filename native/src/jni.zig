@@ -714,11 +714,14 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneMoveSelectionHandle(
     start: c.jboolean,
     x: c.jfloat,
     y: c.jfloat,
-) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const id = Text.init(env, block) orelse return;
+) callconv(.c) c.jintArray {
+    const self = handleFrom(handle) orelse return null;
+    const id = Text.init(env, block) orelse return null;
     defer id.deinit();
-    self.core.paneMoveSelectionHandle(id.bytes, start != 0, x, y);
+    const bounds = self.core.paneMoveSelectionHandle(id.bytes, start != 0, x, y) orelse return null;
+    const out = env.*.*.NewIntArray.?(env, bounds.len) orelse return null;
+    env.*.*.SetIntArrayRegion.?(env, out, 0, bounds.len, &bounds);
+    return out;
 }
 
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectionBounds(

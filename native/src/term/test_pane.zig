@@ -117,14 +117,37 @@ test "word and both handles follow wrapped cells in padded, panned surface pixel
     p.selectWord(10, 16); // second half of 한
     try expectSelected(p, "abcd한");
     try std.testing.expectEqual([4]i32{ 14, 14, 14, 26 }, p.selectionBounds().?);
-    p.moveSelectionHandle(true, 6, 16); // start on wide owner
+    const start_grip = p.moveSelectionHandle(true, 6, 16); // start on wide owner
     try expectSelected(p, "한");
-    p.moveSelectionHandle(false, 12, 28); // through hard newline, ending at 'e'
+    try std.testing.expectEqual(start_grip, p.selectionBounds());
+    const moved = p.moveSelectionHandle(false, 12, 28); // through hard newline, ending at 'e'
     try expectSelected(p, "한 z\nne");
-    try std.testing.expectEqual([4]i32{ 2, 26, 14, 38 }, p.selectionBounds().?);
-    p.moveSelectionHandle(false, 3, 3); // crossed start: collapse to the whole wide glyph
+    try std.testing.expectEqual([4]i32{ 2, 26, 14, 38 }, moved.?);
+    try std.testing.expectEqual(moved, p.selectionBounds());
+    const crossed = p.moveSelectionHandle(false, 3, 3); // crossed start: collapse to the whole wide glyph
     try expectSelected(p, "한");
-    try std.testing.expectEqual([4]i32{ 2, 26, 14, 26 }, p.selectionBounds().?);
+    try std.testing.expectEqual([4]i32{ 2, 26, 14, 26 }, crossed.?);
+    try std.testing.expectEqual(crossed, p.selectionBounds());
+}
+
+test "a handle move answers with the range it left and nothing without a selection" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setFontSizePx(10);
+    p.resize(10, 2, 1, 1);
+    p.surface_w = 60;
+    p.surface_h = 24;
+    p.write("one two");
+    try std.testing.expect(p.moveSelectionHandle(false, 7, 14) == null);
+    p.selectWord(7, 2);
+    const before = p.selectionBounds();
+    // No cell under the pointer: the range is the one left in place.
+    try std.testing.expectEqual(before, p.moveSelectionHandle(false, std.math.nan(f32), 14));
+    try std.testing.expectEqual(before, p.selectionBounds());
+    const moved = p.moveSelectionHandle(false, 7, 14); // onto the row below
+    try std.testing.expectEqual([4]i32{ 0, 12, 12, 24 }, moved.?);
+    try std.testing.expectEqual(moved, p.selectionBounds());
+    try expectSelected(p, "one two");
 }
 
 test "a blank press clears the selection without copying the screen" {
@@ -156,10 +179,10 @@ test "a wide character wrapped past the margin has handles on its glyph, not its
     p.selectWord(20, 2);
     try expectSelected(p, "한");
     try std.testing.expectEqual([4]i32{ 0, 24, 12, 24 }, p.selectionBounds().?);
-    p.moveSelectionHandle(true, 20, 14); // crossed end; still selects all of 한
+    _ = p.moveSelectionHandle(true, 20, 14); // crossed end; still selects all of 한
     try expectSelected(p, "한");
-    p.moveSelectionHandle(true, 1, 2);
-    p.moveSelectionHandle(false, 20, 2); // spacer maps to the full wrapped glyph
+    _ = p.moveSelectionHandle(true, 1, 2);
+    _ = p.moveSelectionHandle(false, 20, 2); // spacer maps to the full wrapped glyph
     try expectSelected(p, "ab 한");
     try std.testing.expectEqual([4]i32{ 0, 12, 12, 24 }, p.selectionBounds().?);
 }
@@ -178,12 +201,12 @@ test "selection tracks history and edits the viewport rather than the active gri
     try expectSelected(p, "one");
     _ = p.pan(0, 12, 0, 0);
     try std.testing.expectEqual([4]i32{ 0, 12, 18, 12 }, p.selectionBounds().?);
-    p.moveSelectionHandle(false, 7, 14);
+    _ = p.moveSelectionHandle(false, 7, 14);
     try expectSelected(p, "one\ntw");
     p.selectWord(7, 14);
     try expectSelected(p, "two");
     _ = try p.restoreSnapshot(stream);
-    p.moveSelectionHandle(true, 0, 0);
+    _ = p.moveSelectionHandle(true, 0, 0);
     try std.testing.expect(p.selectionBounds() == null);
     try expectSelected(p, "");
 }
@@ -740,7 +763,7 @@ test "pan: a selection handle dragged below the grid holds at the last row" {
     p.touch(2, 11, 1);
     try expectSelected(p, "ab");
     // The end handle, dragged below the grid, extends to the last row's last cell.
-    p.moveSelectionHandle(false, 20, 400);
+    _ = p.moveSelectionHandle(false, 20, 400);
     try expectSelected(p, "ab\ncd\nlast");
 }
 
@@ -761,7 +784,7 @@ test "pan: a selection handle in the band above the viewport extends to the row 
     p.touch(1, 7, 10);
     p.touch(2, 7, 10);
     try expectSelected(p, "f");
-    p.moveSelectionHandle(true, 1, 1); // the start handle, in the band above: the row it shows
+    _ = p.moveSelectionHandle(true, 1, 1); // the start handle, in the band above: the row it shows
     try expectSelected(p, "e\nf");
 }
 

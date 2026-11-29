@@ -51,7 +51,8 @@ object VeloCore {
     @JvmStatic external fun paneMarkLink(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun paneUnmarkLink(core: Long, block: String)
     @JvmStatic external fun paneSelectWord(core: Long, block: String, x: Float, y: Float)
-    @JvmStatic external fun paneMoveSelectionHandle(core: Long, block: String, start: Boolean, x: Float, y: Float)
+    /** Blocking: moves one end of the selection to pane-local pixel (x, y); answers the range it left. */
+    @JvmStatic external fun paneMoveSelectionHandle(core: Long, block: String, start: Boolean, x: Float, y: Float): IntArray?
     @JvmStatic external fun paneSelectionBounds(core: Long, block: String): IntArray?
     @JvmStatic external fun paneSelectedText(core: Long, block: String): String
     @JvmStatic external fun paneHasSelection(core: Long, block: String): Boolean
