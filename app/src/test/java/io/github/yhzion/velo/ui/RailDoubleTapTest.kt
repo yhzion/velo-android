@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -90,7 +91,49 @@ class RailDoubleTapTest {
         assertEquals(system.scaledDoubleTapSlop.toFloat(), config.doubleTapSlopPx)
         assertEquals(system.scaledTouchSlop.toFloat(), config.touchSlopPx)
         assertEquals(ViewConfiguration.getLongPressTimeout().toLong(), config.longPressTimeoutMs)
+        // DOUBLE_TAP_MIN_TIME is hidden in the platform; Compose's configuration gives the same 40 ms.
+        assertEquals(40L, config.doubleTapMinTimeMs)
         assertEquals(0, doubleTaps)
+    }
+
+    @Test fun aSecondFingerIsToldAsAnotherFingerAndItsLiftIsNotTold() {
+        strip()
+        compose.onNodeWithTag("strip").performTouchInput {
+            down(0, center); advanceEventTime(20); down(1, center + Offset(0f, 40f)); advanceEventTime(20); up(1)
+            advanceEventTime(20); up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(RailTouch.Down, RailTouch.ExtraPointer, RailTouch.Up), judges.made.single().touches)
+        assertEquals(0, doubleTaps)
+    }
+
+    @Test fun aCancelledTouchIsToldAsCancel() {
+        strip()
+        compose.onNodeWithTag("strip").performTouchInput { down(center); advanceEventTime(30); cancel() }
+        compose.waitForIdle()
+        assertEquals(listOf(RailTouch.Down, RailTouch.Cancel), judges.made.single().touches)
+        assertEquals(0, doubleTaps)
+    }
+
+    @Test fun aFingerLeftDownMakesTheNextTapsOtherFingers() {
+        strip()
+        // Finger 0 goes down, finger 1 joins, 0 lifts; with 1 still down, finger 2 taps twice.
+        compose.onNodeWithTag("strip").performTouchInput {
+            down(0, center); advanceEventTime(10); down(1, center + Offset(0f, 120f)); advanceEventTime(10); up(0)
+            advanceEventTime(50); down(2, center); advanceEventTime(40); up(2)
+            advanceEventTime(100); down(2, center); advanceEventTime(40); up(2)
+            advanceEventTime(30); up(1)
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(RailTouch.Down, RailTouch.ExtraPointer, RailTouch.Up, RailTouch.ExtraPointer, RailTouch.ExtraPointer),
+            judges.made.single().touches)
+        assertEquals(0, doubleTaps)
+        // Once every finger is up, a finger down alone is followed again.
+        judges.made.single().touches.clear()
+        compose.onNodeWithTag("strip").performTouchInput { doubleClick(center) }
+        compose.waitForIdle()
+        assertEquals(listOf(RailTouch.Down, RailTouch.Up, RailTouch.Down, RailTouch.Up), judges.made.single().touches)
+        assertEquals(1, doubleTaps)
     }
 
     @Test fun withoutItNoJudgeIsMadeAndTapsDoNothing() {

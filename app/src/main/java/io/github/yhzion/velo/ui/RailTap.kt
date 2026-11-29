@@ -12,7 +12,11 @@ enum class RailTouch(val code: Int) {
 }
 
 /** The device's thresholds the double tap is judged with, in ms and px (the system's `ViewConfiguration`). */
-data class RailTapConfig(val doubleTapTimeoutMs: Long, val doubleTapSlopPx: Float, val touchSlopPx: Float, val longPressTimeoutMs: Long)
+data class RailTapConfig(
+    val doubleTapTimeoutMs: Long, val doubleTapSlopPx: Float, val touchSlopPx: Float, val longPressTimeoutMs: Long,
+    /** The least time from the first lift to the second press: a sooner press is one contact bounced, not a second tap. */
+    val doubleTapMinTimeMs: Long,
+)
 
 /**
  * The judge of a double tap on the rail's free strip, one per strip: the core's (`native/src/input/DoubleTap.zig`,
@@ -32,7 +36,7 @@ class NativeRailTapJudge : RailTapJudge {
 
     override fun step(touch: RailTouch, x: Float, y: Float, tMs: Long, config: RailTapConfig): Boolean =
         handle != 0L && RailNative.tapStep(handle, touch.code, x, y, tMs,
-            config.doubleTapTimeoutMs, config.doubleTapSlopPx, config.touchSlopPx, config.longPressTimeoutMs) == 1
+            config.doubleTapTimeoutMs, config.doubleTapMinTimeMs, config.doubleTapSlopPx, config.touchSlopPx, config.longPressTimeoutMs) == 1
 
     override fun close() {
         if (handle == 0L) return

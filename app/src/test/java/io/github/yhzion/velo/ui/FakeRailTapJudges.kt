@@ -33,7 +33,10 @@ class FakeRailTapJudges(
     }
 
     companion object {
-        /** The [answer] that says the second lift a judge is told of completed the double tap. */
-        val onTheSecondLift: (List<RailTouch>) -> Boolean = { t -> t.last() == RailTouch.Up && t.count { it == RailTouch.Up } == 2 }
+        /**
+         * The [answer] that says every second lift a judge is told of completed a double tap: the second, the fourth,
+         * and so on, so a judge that lives on after a double tap answers the next one too.
+         */
+        val onTheSecondLift: (List<RailTouch>) -> Boolean = { t -> t.last() == RailTouch.Up && t.count { it == RailTouch.Up } % 2 == 0 }
     }
 }

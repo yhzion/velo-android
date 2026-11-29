@@ -1127,7 +1127,7 @@ export fn Java_io_github_yhzion_velo_RailNative_tapNew(_: Env, _: c.jclass) call
 }
 
 /// tapStep(handle: Long, kind: Int, x: Float, y: Float, tMs: Long, doubleTapTimeoutMs: Long,
-/// doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long): Int
+/// doubleTapMinTimeMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long): Int
 /// Steps the detector by one event and gives the result's code. Handle 0 and an unknown kind give 0.
 export fn Java_io_github_yhzion_velo_RailNative_tapStep(
     _: Env,
@@ -1138,6 +1138,7 @@ export fn Java_io_github_yhzion_velo_RailNative_tapStep(
     y: c.jfloat,
     t_ms: c.jlong,
     double_tap_timeout_ms: c.jlong,
+    double_tap_min_time_ms: c.jlong,
     double_tap_slop_px: c.jfloat,
     touch_slop_px: c.jfloat,
     long_press_timeout_ms: c.jlong,
@@ -1146,6 +1147,7 @@ export fn Java_io_github_yhzion_velo_RailNative_tapStep(
     const ev = tap.eventFromCode(kind, x, y, t_ms) orelse return 0;
     return tap.resultCode(d.step(.{
         .double_tap_timeout_ms = double_tap_timeout_ms,
+        .double_tap_min_time_ms = double_tap_min_time_ms,
         .double_tap_slop_px = double_tap_slop_px,
         .touch_slop_px = touch_slop_px,
         .long_press_timeout_ms = long_press_timeout_ms,

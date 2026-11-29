@@ -3,6 +3,8 @@ package io.github.yhzion.velo
 /**
  * JNI bridge to the rail side rules of the core (`native/src/input/RailSide.zig`, through
  * libvelocore.so, `native/src/jni.zig`). Pure decisions with no state: the app keeps the settings.
+ * It also holds the strip's double-tap detectors (`native/src/input/DoubleTap.zig`): their state lives in the core,
+ * the app keeps only a handle ([tapNew], [tapStep], [tapFree]).
  * A position crosses as its code (left 0, right 1, dynamic 2), an action as its code (double tap
  * rail 0, long press sidebar 1, shake 2); an unknown code is the default (right, double tap rail).
  * Use it through [io.github.yhzion.velo.ui.RailRules] ([io.github.yhzion.velo.ui.NativeRailRules]).
@@ -41,12 +43,13 @@ object RailNative {
     @JvmStatic external fun tapNew(): Long
     /**
      * Steps the detector [handle] by one touch of [kind] at ([x], [y]) px, [tMs] the event's uptime in ms, judged
-     * with the device's thresholds (ms and px). [kind]: down 0, move 1, up 2, cancel 3, another finger joined 4.
+     * with the device's thresholds (ms and px; [doubleTapMinTimeMs] is the least time from the first lift to the second
+     * press). [kind]: down 0, move 1, up 2, cancel 3, another finger joined 4.
      * Gives 1 when this event completes a clean double tap, else 0; handle 0 and an unknown kind give 0.
      */
     @JvmStatic external fun tapStep(
         handle: Long, kind: Int, x: Float, y: Float, tMs: Long,
-        doubleTapTimeoutMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long,
+        doubleTapTimeoutMs: Long, doubleTapMinTimeMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long,
     ): Int
     /** Frees the detector [handle]; 0 is nothing to free. */
     @JvmStatic external fun tapFree(handle: Long)

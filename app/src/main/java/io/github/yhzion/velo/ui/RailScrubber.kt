@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -168,9 +168,9 @@ internal fun RailScrubber(
     val turnNow by rememberUpdatedState(onTurn)
     val pickNow by rememberUpdatedState(onPick)
     val doubleTapNow by rememberUpdatedState(onDoubleTap)
-    // The double tap's judge, only while the double tap moves the rail: the core holds its state until it is let go.
-    val judge = remember(onDoubleTap != null) { if (onDoubleTap != null) tapJudge() else null }
-    DisposableEffect(judge) { onDispose { judge?.close() } }
+    // The double tap's judge, only while the double tap moves the rail: the core holds its state until it is let go,
+    // when the composition forgets it or abandons it before it is applied ([HeldRailTapJudge]).
+    val judge = remember(onDoubleTap != null) { if (onDoubleTap != null) HeldRailTapJudge(tapJudge()) else null }?.judge
     // The system's distance between the two taps' presses, px (Compose's own configuration has none).
     val doubleTapSlop = remember(view, density.density) { android.view.ViewConfiguration.get(view.context).scaledDoubleTapSlop.toFloat() }
 
@@ -495,21 +495,34 @@ internal fun RailScrubber(
 }
 
 /**
+ * Holds a [judge] in the composition: it is closed when the composition forgets it, and also when the composition is
+ * abandoned before it is applied, which runs no effect's `onDispose`.
+ */
+private class HeldRailTapJudge(val judge: RailTapJudge) : RememberObserver {
+    override fun onRemembered() {}
+    override fun onForgotten() = judge.close()
+    override fun onAbandoned() = judge.close()
+}
+
+/**
  * Tells [judge] of every touch on the strip, in the Initial pass and taking none, so the strip's scroll, its coast
- * and its wheel see them as before; [onDoubleTap] when the judge says a touch completed a clean double tap. The first
- * finger down is the one followed; another finger that joins is told as [RailTouch.ExtraPointer], and a lift that
- * something above has already taken is told as [RailTouch.Cancel]. The judging itself is the judge's (the core's).
+ * and its wheel see them as before; [onDoubleTap] when the judge says a touch completed a clean double tap. A finger
+ * that lands alone is the one followed; one that lands while another is down, the followed one or one left after it
+ * lifted, is told as [RailTouch.ExtraPointer], and a lift that something above has already taken is told as
+ * [RailTouch.Cancel]. The judging itself is the judge's (the core's).
  */
 internal suspend fun PointerInputScope.watchDoubleTaps(judge: RailTapJudge, doubleTapSlopPx: Float, onDoubleTap: () -> Unit) {
     val config = RailTapConfig(viewConfiguration.doubleTapTimeoutMillis, doubleTapSlopPx, viewConfiguration.touchSlop,
-        viewConfiguration.longPressTimeoutMillis)
+        viewConfiguration.longPressTimeoutMillis, viewConfiguration.doubleTapMinTimeMillis)
     awaitPointerEventScope {
         var followed: PointerId? = null
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             for (change in event.changes) {
                 val touch = when {
-                    change.changedToDownIgnoreConsumed() -> if (followed == null) {
+                    // A finger is followed only when it is down alone: one landing while another is still down,
+                    // even after the followed one lifted, is another finger joined.
+                    change.changedToDownIgnoreConsumed() -> if (followed == null && event.changes.count { it.pressed } == 1) {
                         followed = change.id
                         RailTouch.Down
                     } else RailTouch.ExtraPointer

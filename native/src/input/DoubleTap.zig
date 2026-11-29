@@ -9,8 +9,9 @@
 //! A double tap succeeds only when two clean single taps follow each other within the
 //! configured time and distance bounds. Each tap must lift before the long-press timeout
 //! and stay within the touch slop of its own press position throughout the hold. The
-//! second press must land within the double-tap timeout of the first release and within
-//! the double-tap slop of the first press position. Drags, long presses, multi-touch
+//! second press must land no sooner than the double-tap minimum time and no later than the
+//! double-tap timeout after the first release, and within the double-tap slop of the first
+//! press position. Drags, long presses, multi-touch
 //! gestures, cancellations, and out-of-bounds second taps are rejected; after a rejection,
 //! the next press starts a fresh first tap.
 
@@ -19,12 +20,17 @@ const std = @import("std");
 /// Thresholds for judging a double tap.
 ///
 /// The defaults follow Android's `ViewConfiguration` constants (300 ms double-tap timeout,
-/// 100 dp double-tap slop, 8 dp touch slop, and 400 ms long-press timeout) with the pixel
+/// 40 ms double-tap minimum time, 100 dp double-tap slop, 8 dp touch slop, and 400 ms
+/// long-press timeout) with the pixel
 /// fields expressed at baseline density (1 px/dp). At runtime the app passes the device's
 /// own scaled values.
 pub const Config = struct {
     /// Maximum time in ms from the first tap's release to the second tap's press.
     double_tap_timeout_ms: i64 = 300,
+    /// Minimum time in ms from the first tap's release to the second tap's press
+    /// (`DOUBLE_TAP_MIN_TIME`). A sooner press is a screen reporting one contact as two, not
+    /// a second tap.
+    double_tap_min_time_ms: i64 = 40,
     /// Maximum Euclidean distance in px from the first tap's press to the second tap's press.
     double_tap_slop_px: f32 = 100,
     /// Maximum Euclidean distance in px a finger may move from its press position during a tap.
@@ -104,11 +110,16 @@ pub const Detector = struct {
             },
             .waiting_second => |first| switch (ev) {
                 .down => |p| {
-                    if (withinGap(first.first_up_ms, p.t_ms, cfg.double_tap_timeout_ms) and
+                    if (withinGap(first.first_up_ms, p.t_ms, cfg.double_tap_min_time_ms, cfg.double_tap_timeout_ms) and
                         withinDistance(first.first_down, p, cfg.double_tap_slop_px))
                     {
                         self.state = .{ .second_down = p };
                     } else {
+                        // Too late, too far, or too soon: this press starts a fresh first tap.
+                        // A press sooner than the minimum time is the same contact bounced, so
+                        // it takes the first tap's place and the bounce counts as one tap. It
+                        // is judged as a tap itself (slop and hold), which skipping it would
+                        // not do; Android's GestureDetector also starts over on it.
                         self.state = .{ .first_down = p };
                     }
                 },
@@ -141,9 +152,10 @@ fn withinHold(down_ms: i64, now_ms: i64, limit_ms: i64) bool {
     return (@as(i128, now_ms) - @as(i128, down_ms)) < @as(i128, limit_ms);
 }
 
-fn withinGap(first_up_ms: i64, second_down_ms: i64, limit_ms: i64) bool {
-    if (second_down_ms < first_up_ms or limit_ms < 0) return false;
-    return (@as(i128, second_down_ms) - @as(i128, first_up_ms)) <= @as(i128, limit_ms);
+fn withinGap(first_up_ms: i64, second_down_ms: i64, min_ms: i64, max_ms: i64) bool {
+    if (second_down_ms < first_up_ms or min_ms < 0 or max_ms < 0) return false;
+    const gap = @as(i128, second_down_ms) - @as(i128, first_up_ms);
+    return gap >= @as(i128, min_ms) and gap <= @as(i128, max_ms);
 }
 
 fn withinDistance(a: Point, b: Point, limit_px: f32) bool {
@@ -347,6 +359,41 @@ test "rejects a second tap outside double_tap_slop_px and treats it as a new fir
     try testing.expectEqual(Result.none, tap(&d, cfg, 20, 201, 150, 200));
     // That out-of-range tap started a fresh first tap at the new spot.
     try testing.expectEqual(Result.double_tap, tap(&d, cfg, 20, 201, 300, 350));
+}
+
+test "rejects a second press sooner than double_tap_min_time_ms and treats it as a new first tap" {
+    const cfg: Config = .{};
+
+    // Gap is 39 ms < 40 ms: not a second tap.
+    var d: Detector = .{};
+    try testing.expectEqual(Result.none, tap(&d, cfg, 20, 100, 0, 50));
+    try testing.expectEqual(Result.none, tap(&d, cfg, 20, 100, 89, 120));
+    // That press took the first tap's place, so a prompt follow-up completes a double tap.
+    try testing.expectEqual(Result.double_tap, tap(&d, cfg, 20, 100, 200, 240));
+
+    // Gap is exactly 40 ms: a second tap.
+    d = .{};
+    try testing.expectEqual(Result.none, tap(&d, cfg, 20, 100, 0, 50));
+    try testing.expectEqual(Result.double_tap, tap(&d, cfg, 20, 100, 90, 120));
+
+    // A contact the screen bounced (down 0, up 15, down 20, up 30) is one tap, not a double tap.
+    d = .{};
+    try testing.expectEqual(Result.none, tap(&d, cfg, 30, 300, 0, 15));
+    try testing.expectEqual(Result.none, tap(&d, cfg, 30, 300, 20, 30));
+    // The bounced contact counts as the first tap of the next double tap.
+    try testing.expectEqual(Result.double_tap, tap(&d, cfg, 30, 300, 130, 170));
+
+    // A negative minimum time is invalid configuration: no double tap.
+    const bad_min: Config = .{ .double_tap_min_time_ms = -1 };
+    d = .{};
+    try testing.expectEqual(Result.none, tap(&d, bad_min, 20, 100, 0, 50));
+    try testing.expectEqual(Result.none, tap(&d, bad_min, 20, 100, 150, 200));
+
+    // A zero minimum time accepts a second press at the very moment of the first release.
+    const no_min: Config = .{ .double_tap_min_time_ms = 0 };
+    d = .{};
+    try testing.expectEqual(Result.none, tap(&d, no_min, 20, 100, 0, 50));
+    try testing.expectEqual(Result.double_tap, tap(&d, no_min, 20, 100, 50, 90));
 }
 
 test "accepts a fresh double tap immediately after every rejection kind" {
