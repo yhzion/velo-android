@@ -5,7 +5,7 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
@@ -820,9 +820,9 @@ test passes its own, and `AppController` takes a maker (`railTaps`).
 
 Pure horizontal wrist-shake detector and accelerometer helpers for the Dynamic rail (#301), with no I/O, no clock and no global state. The caller rotates raw sensor axes into screen axes (`toScreen`), strips static gravity on devices without `TYPE_LINEAR_ACCELERATION` (`GravityFilter.apply`), and feeds linear acceleration samples to `Detector.offer`.
 
-- `Detector.offer(ax, ay, az, t_ns) → bool`: consumes one screen-aligned linear acceleration sample in m/s² at `t_ns` ns and returns true on the sample that completes a horizontal back-and-forth shake (a dominant `|ax|` peak followed by an opposing dominant `|ax|` peak within `reversal_window_ns`). Samples inside `cooldown_ns` after a trigger are ignored and cannot arm the next shake. `Detector.reset()` clears pending state and cooldown.
-- `Config` defaults: `threshold = 10.0` m/s² (~1 g, above walking/transit vibration and below a deliberate wrist flick), `dominance_ratio = 1.5` (`|ax|` at least 1.5× each of `|ay|` and `|az|`, keeping motion within ~34° of screen X), `reversal_window_ns = 400 ms`, `cooldown_ns = 750 ms`.
-- `GravityFilter.apply(ax, ay, az, t_ns) → [3]f32`: first-order high-pass filter seeded from the first sample so a resting device reads zero immediately in any orientation, then tracking gravity with `exp(-dt / tau_ns)` so behavior stays consistent across variable sampling intervals. Default `tau_ns = 300 ms` (~0.53 Hz cutoff, `alpha ≈ 0.94` at 50 Hz). `GravityFilter.reset()` clears the estimate.
+- `Detector.offer(ax, ay, az, t_ns) → bool`: consumes one screen-aligned linear acceleration sample in m/s² at `t_ns` ns and returns true on the sample that completes a horizontal back-and-forth shake: three alternating peaks of dominant `|ax|` (+, -, + or -, +, -), each within `reversal_window_ns` of the last sample of the peak before. A move to one side and stop has only two (it sets off and stops), so it is no shake. After a trigger the detector is quiet for `cooldown_ns`, and until `|ax|` has stayed below `threshold` for `settle_ns`: a shake kept up triggers once. A NaN or infinite sample, or one stamped before the latest, is dropped and changes nothing. `Detector.reset()` clears the shake under way, the quiet and the latest time.
+- `Config` defaults: `threshold = 10.0` m/s² (~1 g; the motion figures behind it are assumed, not measured), `dominance_ratio = 1.5` (`|ax|` at least 1.5× each of `|ay|` and `|az|`, keeping motion within ~34° of screen X), `reversal_window_ns = 400 ms`, `cooldown_ns = 750 ms`, `settle_ns = 400 ms` (the reversal window: a still gap that long would end a shake too).
+- `GravityFilter.apply(ax, ay, az, t_ns) → [3]f32`: first-order high-pass filter seeded from the first sample so a resting device reads zero immediately in any orientation, then tracking gravity with `exp(-dt / tau_ns)` so behavior stays consistent across variable sampling intervals. Default `tau_ns = 300 ms` (~0.53 Hz cutoff, `alpha ≈ 0.94` at 50 Hz; a shake's first half-cycle from rest keeps 79–86% of its peak at 2.5–4 Hz). NaN and infinite samples read zero and leave the estimate alone. `GravityFilter.reset()` clears the estimate.
 - `toScreen(rotation: u2, x, y) → [2]f32`: maps device-frame `(x, y)` to screen-aligned `{ screen_x, screen_y }` for Android `Display.getRotation()` values 0 (0°), 1 (90°), 2 (180°) and 3 (270°).
 
 ## `jni.zig` (Build + JNI)
@@ -860,8 +860,8 @@ and `__android_log_write` are declared `extern`.
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`), and
-`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,tapNew,tapStep,tapFree}`
-(`input/RailSide.zig`, `input/DoubleTap.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
+`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
+(`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
 script exports these prefixes and `JNI_OnLoad` only.
 
 ## `sys/shake.zig` (the shake that moves the rail)
@@ -874,8 +874,9 @@ with its 104-byte layout checked at compile time. One thread at most, for the pr
   `GravityFilter`, from `ASensorManager_getInstanceForPackage` with the process name of
   `/proc/self/cmdline` (null, the caller's UID, when it cannot be read).
 - `start(env, listener, rotation)`: stops a running thread, then spawns `velo-shake`, which
-  `ALooper_prepare(ALLOW_NON_CALLBACKS)`s, creates the queue with ident 1, enables the sensor and
-  sets 20 ms (`setEventRate`), and acquires its looper; `start` waits for that and returns
+  `ALooper_prepare(ALLOW_NON_CALLBACKS)`s, creates the queue with ident 1, turns the sensor on at
+  20 ms with no batching in one call (`ASensorEventQueue_registerSensor`), and acquires its
+  looper; `start` waits for that and returns
   whether the sensor is on. The thread waits in `ALooper_pollOnce(-1)`, reads batches of 16 with
   `ASensorEventQueue_getEvents`, and calls the listener's `onShake()` (attached with
   `jni.attach`) for each sample `Detector.offer` completes.
