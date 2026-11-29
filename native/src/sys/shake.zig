@@ -42,9 +42,8 @@ extern "android" fn ASensorManager_getInstanceForPackage(package_name: ?[*:0]con
 extern "android" fn ASensorManager_getDefaultSensor(manager: *ASensorManager, sensor_type: c_int) ?*const ASensor;
 extern "android" fn ASensorManager_createEventQueue(manager: *ASensorManager, looper: *ALooper, ident: c_int, callback: ?*const anyopaque, data: ?*anyopaque) ?*ASensorEventQueue;
 extern "android" fn ASensorManager_destroyEventQueue(manager: *ASensorManager, queue: *ASensorEventQueue) c_int;
-extern "android" fn ASensorEventQueue_enableSensor(queue: *ASensorEventQueue, sensor: *const ASensor) c_int;
+extern "android" fn ASensorEventQueue_registerSensor(queue: *ASensorEventQueue, sensor: *const ASensor, sampling_period_us: i32, max_batch_report_latency_us: i64) c_int;
 extern "android" fn ASensorEventQueue_disableSensor(queue: *ASensorEventQueue, sensor: *const ASensor) c_int;
-extern "android" fn ASensorEventQueue_setEventRate(queue: *ASensorEventQueue, sensor: *const ASensor, usec: i32) c_int;
 extern "android" fn ASensorEventQueue_getEvents(queue: *ASensorEventQueue, events: [*]ASensorEvent, count: usize) isize;
 extern "android" fn ALooper_prepare(opts: c_int) ?*ALooper;
 extern "android" fn ALooper_acquire(looper: *ALooper) void;
@@ -63,9 +62,12 @@ const ALOOPER_POLL_ERROR: c_int = -4;
 /// What `ALooper_pollOnce` returns when the queue has samples.
 const queue_ident: c_int = 1;
 /// Time between samples asked of the sensor, in µs. derived: #301's ~20 ms
-/// (`SENSOR_DELAY_GAME`); a shake's two peaks 150–300 ms apart get 7–15 samples, and 50 Hz stays
+/// (`SENSOR_DELAY_GAME`); peaks assumed 150–300 ms apart get 7–15 samples each, and 50 Hz stays
 /// below the 200 Hz Android 12+ grants without HIGH_SAMPLING_RATE_SENSORS.
 const sample_interval_us: i32 = 20 * std.time.us_per_ms;
+/// Longest the sensor may hold samples back to deliver them together, in µs: none, so a shake
+/// is felt as it happens.
+const no_batching_us: i64 = 0;
 /// Samples read from the queue at once. derived: 20 ms samples and a thread woken for each
 /// batch; 16 holds 320 ms of samples if the thread was late.
 const batch_len = 16;
@@ -256,11 +258,10 @@ fn run(m: *ASensorManager, sensor: *const ASensor, kind: Kind, listener: c.jobje
     const looper = ALooper_prepare(allow_non_callbacks) orelse return tellReady(ready, null);
     const queue = ASensorManager_createEventQueue(m, looper, queue_ident, null, null) orelse return tellReady(ready, null);
     defer _ = ASensorManager_destroyEventQueue(m, queue);
-    if (ASensorEventQueue_enableSensor(queue, sensor) < 0) return tellReady(ready, null);
+    // One binder call turns the sensor on at its rate (API 26), where enabling it and then
+    // setting the rate took two.
+    if (ASensorEventQueue_registerSensor(queue, sensor, sample_interval_us, no_batching_us) < 0) return tellReady(ready, null);
     defer _ = ASensorEventQueue_disableSensor(queue, sensor);
-    if (ASensorEventQueue_setEventRate(queue, sensor, sample_interval_us) < 0) {
-        jni.log(.warn, "shake: setEventRate {d} us refused; the sensor's own rate is used", .{sample_interval_us});
-    }
     // `stop` wakes this looper from its own thread and releases it after the join.
     ALooper_acquire(looper);
     tellReady(ready, looper);
