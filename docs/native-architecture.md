@@ -7,12 +7,19 @@ It connects directly to the Rex server, without a bridge process.
 
 | Layer | Language | Owns |
 |---|---|---|
-| `native/` → `libvelocore.so` | Zig 0.17.1 (+ C ABI of libghostty-vt 1.0.1, statically linked) | TLS (std.crypto.tls, Android system CAs), WebSocket client, Rex control/data protocol, session/window/layout/block state, events, reconnect/resume, terminal emulation, Kitty images, OpenGL ES 3 rendering, key encoding, selection/copy text |
-| `app/` | Kotlin + Jetpack Compose | Activity, Compose screens (start screen, add by QR scan, sidebar, right rail, overview, menus, settings), SurfaceView hosting, forwarding touch/keyboard/IME events, persisting settings and the remotes saved on the phone (with each one's reconnect token and last session), one core per saved remote, the app's Tailscale node, glyph rasterization (Android fonts) on request |
+| `native/` → `libvelocore.so` | Zig 0.17.1 (+ C ABI of libghostty-vt 1.0.1, statically linked) | TLS (std.crypto.tls, Android system CAs), WebSocket client, Rex control/data protocol, session/window/layout/block state, events, reconnect/resume, terminal emulation, Kitty images, OpenGL ES 3 rendering, key encoding, selection/copy text, rail side rules, double-tap and shake judgement, motion sensor thread |
+| `app/` | Kotlin + Jetpack Compose | Activity, Compose screens (start screen, add by QR scan, sidebar, workspace rail, overview, menus, settings), SurfaceView hosting, forwarding touch/keyboard/IME events, persisting settings and the remotes saved on the phone (with each one's reconnect token and last session), one core per saved remote, the app's Tailscale node, glyph rasterization (Android fonts) on request |
 
-Kotlin renders the state the core publishes and sends user intents back. Rex protocol I/O and
-parsing run on core-owned Zig threads; Android-specific services such as the app's release checker
-run separately in Kotlin.
+Kotlin renders the state the core publishes and sends user intents back. Business logic runs in the
+Zig core first and Kotlin acts as the Android wrapper: the rail side rules
+(`native/src/input/RailSide.zig`), the rail's double-tap detector
+(`native/src/input/DoubleTap.zig`), the horizontal shake detector
+(`native/src/input/RailShake.zig`), and its NDK `ASensorManager` thread
+(`native/src/sys/shake.zig`) live in `libvelocore.so` behind `RailNative` (`RailNative.kt`), while
+Kotlin owns preferences, Compose layout, lifecycle, and haptics (`ui/RailPositionSetting.kt`,
+`ui/RailTap.kt`, `ui/RailShake.kt`). Rex protocol I/O, sensor polling, and parsing run on
+core-owned Zig threads; Android-specific services such as the app's release checker run separately
+in Kotlin.
 
 ## Connection (implemented in Zig)
 
@@ -230,8 +237,27 @@ a preview: moving a card into view alone does not grant it ownership of the term
 
 ## Design
 
-The workspace has a black background, rounded pane cards, and a right rail. Per-pane actions
-are available from the “…” button and from the pane's long-press menu. See [Design tokens](design-tokens.md).
+The workspace has a black background, rounded pane cards, and a vertical rail (`WorkspaceRail` in
+`ui/Rail.kt`) placed at the right edge by default or at the left edge according to
+**Rail position** (Left, Right, or Dynamic; see [Settings design](settings-design.md)). Per-pane
+actions are available from the “…” button and from the pane's long-press menu. See [Design tokens](design-tokens.md).
+
+`WorkspaceRow` (`ui/Workspace.kt`) lays the row out left to right in any layout direction (its
+children keep their own direction), so Left and Right stay physical screen edges. With a right rail
+the slots sit in order: pane area, rail (sidebar closed); sidebar, rail (`SidebarPlace.Covers`); or
+sidebar, pane area, rail (`SidebarPlace.Beside`). With a left rail the order is: rail, pane area
+(closed); rail, sidebar (`Covers`); or rail, sidebar, pane area (`Beside`), so the sidebar opens
+next to the rail in both modes. The rail, sidebar, and pane column are each a traversal group read
+in row order. `WorkspaceRow` composes the rail in one place and only repositions it on a flip,
+keeping rail state and an active window-wheel hold intact while leaving the pane area's width
+unchanged. In Dynamic mode, the active switch action decided by `native/src/input/RailSide.zig`
+moves the rail (with `Feel.Confirm` haptic): double-tapping the free `RailScrubber` strip
+(`native/src/input/DoubleTap.zig`, observed passively in `PointerEventPass.Initial`), long-pressing
+the rail's sidebar button (`rail-sidebar`), or a horizontal wrist shake
+(`native/src/input/RailShake.zig` on the `velo-shake` NDK sensor thread in
+`native/src/sys/shake.zig`, active only while the workspace is resumed with settings and workspace
+overlays closed). The command palette also exposes **Move Rail to Left** or **Move Rail to Right**
+(only the move to the other side), which keeps a covering sidebar open.
 
 The tab overview (`ui/Overview.kt`, `ui/OverviewMotion.kt`) is not a second rendering. The
 pane area holds every tab of the session, each in one container; a pane keeps its own
@@ -257,7 +283,15 @@ than two cards' layers moving it composed most frames on the GPU (see [Measuring
 Before API 34 the cards move live. The pane area takes every gesture of
 two or more fingers before a pane sees it, and every finger while the overview is open.
 
-The left sidebar (`ui/Sidebar.kt`) follows Rex for Mac: a toolbar (hide sidebar, Activity,
+Holding and dragging the rail's free strip (`ui/RailScrubber.kt`) turns the same tab cards on the
+window-wheel drum (`DrumSpec` in `ui/OverviewMotion.kt`, drawn by `ui/Overview.kt`). With a right
+rail the cards shift toward the right edge and each tab's name stands to its card's left, aligned
+to the screen's right (`AbsoluteAlignment.CenterRight`). With a left rail (`DrumSpec.railOnLeft`)
+the drum mirrors across the pane area's horizontal middle: the cards shift toward the left edge and
+each name stands to its card's right, aligned to the screen's left (`AbsoluteAlignment.CenterLeft`),
+keeping names clear of the thumb on the rail.
+
+The sidebar (`ui/Sidebar.kt`) follows Rex for Mac: a toolbar (hide sidebar, Activity,
 command palette, Settings, and where the window can dock it, the unfolded Fold upright, a pin
 that docks it beside the panes or undocks it, as the palette's Dock and Undock commands do), New Session, the host as `account@host`, then the session's
 tabs with a row per pane showing its program and directory. Activity keeps only panes whose
