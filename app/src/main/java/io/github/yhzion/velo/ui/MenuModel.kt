@@ -23,15 +23,15 @@ enum class RemoteAction { NewSession, Rename, SshDetails, Remove, ChangeIcon }
 fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false): List<MenuItem<RemoteAction>> = if (removed) emptyList() else listOf(
     MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"),
     MenuItem(RemoteAction.Rename, "Rename…"),
-    MenuItem(RemoteAction.ChangeIcon, CHANGE_ICON),
+    MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand),
 ) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** A saved remote's `…` menu in Settings: a remote row's ([remoteMenu]) without New Session. */
 fun savedRemoteMenu(ssh: Boolean): List<MenuItem<RemoteAction>> =
-    listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, CHANGE_ICON)) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+    listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** The remote menus' item that opens the icon dialog ([RemoteIconDialog]). */
-const val CHANGE_ICON = "Change Icon…"
+const val ChangeIconCommand = "Change Icon…"
 
 /** "SSH details" for an [ssh] remote; nothing for any other. */
 private fun sshDetailsItems(ssh: Boolean): List<MenuItem<RemoteAction>> =

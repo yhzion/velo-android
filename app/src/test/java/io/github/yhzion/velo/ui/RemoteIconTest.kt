@@ -96,11 +96,13 @@ class RemoteIconTest {
         },
     )
 
+    private var size by mutableStateOf(UiSize.Medium)
+
     @Composable
     private fun Frame(content: @Composable () -> Unit) {
         val layer = remember { OverlayLayer() }
         CompositionLocalProvider(LocalRemoteIconRules provides iconRules) {
-            VeloTheme(UiSize.Medium) { OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black), content = content) }
+            VeloTheme(size) { OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black), content = content) }
         }
     }
 
@@ -170,9 +172,41 @@ class RemoteIconTest {
     }
 
     @Test fun thisDeviceRowDrawsItsChosenIcon() {
-        showSidebar(DeviceRow("velo-fold8", "Running", "Running", TailnetChip("Connected", Status.Ok), icon = "tablet"))
+        var icon by mutableStateOf("phone")
+        compose.setContent {
+            Frame { Box(Modifier.size(309.dp, 878.dp)) { Sidebar(DeviceRow("velo-fold8", "Running", "Running", TailnetChip("Connected", Status.Ok), icon = icon),
+                emptyList(), Modifier.fillMaxSize(), actions()) } }
+        }
+        compose.waitForIdle()
+        val phone = iconPixels("this-device-icon")
+        icon = "tablet"
+        compose.waitForIdle()
         assertTrue("tablet" to true in iconRules.asked)
-        compose.onNodeWithTag("this-device-icon", useUnmergedTree = true).assertExists()
+        assertTrue("the row draws the tablet, not the phone", !phone.contentEquals(iconPixels("this-device-icon")))
+    }
+
+    @Test fun everyIconOfTheSetHasADrawableOfItsOwn() {
+        val drawables = FakeRemoteIconRules.DesignIcons.map { remoteIconDrawableOf(it.id) }
+        assertEquals(12, drawables.toSet().size)
+    }
+
+    /** Large on a phone: a quarter of the dialog's row is narrower than a cell, so the cells narrow to it; the tiles stay apart, inside it. */
+    @Test fun atLargeTheGridStaysInsideTheDialog() {
+        size = UiSize.Large
+        showSidebar()
+        openIconDialog()
+        val grid = bounds("remote-icon-grid")
+        for (row in FakeRemoteIconRules.DesignIcons.chunked(4)) {
+            val cells = row.map { bounds("remote-icon-${it.id}") }
+            assertTrue("inside the grid: $cells in $grid", cells.first().left >= grid.left - 0.5.dp && cells.last().right <= grid.right + 0.5.dp)
+            for ((a, b) in cells.zipWithNext()) assertTrue("cells do not overlap: $a $b", b.left >= a.right - 0.5.dp)
+            val tiles = row.map { bounds("remote-icon-tile-${it.id}") }
+            for ((a, b) in tiles.zipWithNext()) assertTrue("tiles apart: $a $b", b.left - a.right >= 8.dp)
+            for (icon in row) {
+                val tile = bounds("remote-icon-tile-${icon.id}")
+                assertNear("tile stays square", tile.width, tile.height)
+            }
+        }
     }
 
     @Test fun theGridIsARadioGroupNamedIcon() {

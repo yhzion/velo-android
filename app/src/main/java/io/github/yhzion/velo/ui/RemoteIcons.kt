@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -78,7 +79,11 @@ val LocalRemoteIconRules = staticCompositionLocalOf<RemoteIconRules> { NativeRem
  */
 @Composable
 @DrawableRes
-fun remoteIconDrawable(value: String, forDevice: Boolean): Int = remoteIconDrawableOf(LocalRemoteIconRules.current.parse(value, forDevice).id)
+fun remoteIconDrawable(value: String, forDevice: Boolean): Int {
+    val rules = LocalRemoteIconRules.current
+    // Asked again only when the value changes: the sidebar redraws its rows at every change of a connection.
+    return remember(rules, value, forDevice) { remoteIconDrawableOf(rules.parse(value, forDevice).id) }
+}
 
 /** The drawable of the icon [id] of the set (`res/drawable/ic_remote_<id>.xml`); an id the rules gave always has one. */
 @DrawableRes
@@ -118,7 +123,9 @@ internal fun RemoteIconDialog(name: String, current: String, forDevice: Boolean,
         Column(Modifier.fillMaxWidth().testTag("remote-icon-grid").selectableGroup().semantics { contentDescription = "Icon" },
             verticalArrangement = Arrangement.spacedBy(VeloTheme.space.s12)) {
             for (row in icons.chunked(IconColumns)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                for (icon in row) IconCell(icon, icon.id == picked) { picked = icon.id }
+                // A cell is 76 wide where a quarter of the row has room, narrower where it has not (Large on a phone,
+                // a narrow window), so that the four columns stay inside the dialog and apart.
+                for (icon in row) IconCell(icon, icon.id == picked, Modifier.weight(1f, fill = false)) { picked = icon.id }
             }
         }
     }
@@ -129,19 +136,20 @@ private const val IconColumns = 4
 
 /**
  * One cell of the icon grid: a 52 tile (radius 16) with the icon at 28, its label under it 6 apart, in a cell 76 wide.
- * Chosen, the tile is the accent's and the label SemiBold.
+ * Chosen, the tile is the accent's and the label SemiBold. A label wider than its cell, in a large font, ends in an
+ * ellipsis rather than run into its neighbour's.
  */
 @Composable
-private fun IconCell(icon: RemoteIconChoice, selected: Boolean, onPick: () -> Unit) {
+private fun IconCell(icon: RemoteIconChoice, selected: Boolean, modifier: Modifier, onPick: () -> Unit) {
     val c = VeloTheme.colors.overlay
-    Column(Modifier.width(m(76)).testTag("remote-icon-${icon.id}").selectable(selected, role = Role.RadioButton, onClick = onPick),
+    Column(modifier.width(m(76)).testTag("remote-icon-${icon.id}").selectable(selected, role = Role.RadioButton, onClick = onPick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(m(6))) {
         Box(Modifier.size(m(52)).clip(rounded(m(16))).background(if (selected) c.accent else c.glass).testTag("remote-icon-tile-${icon.id}"),
             contentAlignment = Alignment.Center) {
             Icon(painterResource(remoteIconDrawableOf(icon.id)), null, Modifier.size(m(28)), tint = if (selected) c.onAccent else c.text)
         }
         Text(icon.label, Modifier.testTag("remote-icon-label-${icon.id}"), style = textAt(12.5f, if (selected) FontWeight.SemiBold else FontWeight.Normal),
-            color = if (selected) c.text else c.secondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
+            color = if (selected) c.text else c.secondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
