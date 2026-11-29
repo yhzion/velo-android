@@ -162,6 +162,36 @@ class MenuModelTest {
     }
 
     @Test
+    fun aTabOfTwoOrMoreTiledPanesBalancesItsSplitsFromThePaneMenu() {
+        val menu = paneMenu(floating = false, zoomed = false, paneCount = 3, tiledPanes = 3)
+        val actions = menu.map { it.action }
+        // Right after Zoom, with the palette's words.
+        assertEquals(actions.indexOf(PaneAction.Zoom) + 1, actions.indexOf(PaneAction.Balance))
+        val balance = menu.single { it.action == PaneAction.Balance }
+        assertEquals(BalanceSplitsCommand, balance.label)
+        assertEquals("Balance Splits", balance.label)
+        assertTrue(balance.enabled)
+        // A zoomed tab shows one pane, so nothing would change; a lost connection cannot send it.
+        assertFalse(paneMenu(false, true, 3, tiledPanes = 3).single { it.action == PaneAction.Balance }.enabled)
+        assertFalse(paneMenu(false, false, 3, tiledPanes = 3, connected = false).single { it.action == PaneAction.Balance }.enabled)
+        // One tiled pane and a floating one: nothing to balance.
+        assertTrue(PaneAction.Balance !in paneMenu(true, false, 2, tiledPanes = 1).map { it.action })
+    }
+
+    @Test
+    fun thePaletteBalancesTheShownTabsSplits() {
+        val units = full.copy(tiledPanes = 2)
+        val listed = units.listed()
+        assertEquals(listed.indexOf(PaletteAction.Zoom) + 1, listed.indexOf(PaletteAction.BalanceSplits))
+        assertEquals(BalanceSplitsCommand, paletteItems(units).single { it.action == PaletteAction.BalanceSplits }.label)
+        assertTrue(PaletteAction.BalanceSplits in units.enabled())
+        assertTrue(PaletteAction.BalanceSplits in units.copy(zoomed = true).listed())
+        assertFalse(PaletteAction.BalanceSplits in units.copy(zoomed = true).enabled())
+        assertFalse(PaletteAction.BalanceSplits in units.copy(connected = false).enabled())
+        assertFalse(PaletteAction.BalanceSplits in full.copy(tiledPanes = 1).listed())
+    }
+
+    @Test
     fun aFloatingPaneDocksAndAZoomedOneRestores() {
         val actions = paneMenu(floating = true, zoomed = true, paneCount = 3).map { it.action }
 

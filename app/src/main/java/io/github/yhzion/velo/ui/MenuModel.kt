@@ -87,6 +87,8 @@ sealed interface PaneAction {
     data object MoveToNewTab : PaneAction
     data object Zoom : PaneAction
     data object Restore : PaneAction
+    /** Gives every tiled pane of the tab the same area (#324); the core computes the ratios. */
+    data object Balance : PaneAction
     data object Copy : PaneAction
     data object Paste : PaneAction
     data object Compose : PaneAction
@@ -110,10 +112,13 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * pane alone in its tab has `Restore Pane in New Tab` for that, so it is not listed twice.
  * `Float and Minimize` (`Minimize Floating Window` for a floating pane) follows Float or Dock: it is
  * enabled when the pane can be [canStash]ed, and a connected menu that cannot says why in a note.
+ * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]; a zoomed tab, which shows
+ * one pane, cannot use it.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
+    tiledPanes: Int = 0,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -131,6 +136,7 @@ fun paneMenu(
         paneCount > 1 -> MenuItem(PaneAction.Zoom, "Zoom", connected)
         else -> null
     },
+    if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !zoomed) else null,
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
@@ -243,6 +249,8 @@ data class PaletteUnits(
     val moves: Set<PaneDirection> = emptySet(),
     /** The corner where the minimized-pane capsules are drawn now; its own move is disabled. */
     val capsuleCorner: CapsuleCorner = DefaultCapsuleCorner,
+    /** The shown tab's tiled panes, which `Balance Splits` gives the same area. */
+    val tiledPanes: Int = 0,
 )
 
 sealed interface PaletteAction {
@@ -261,6 +269,8 @@ sealed interface PaletteAction {
     data object CloseSession : PaletteAction
     /** Zoom the focused pane, or restore it when it is zoomed. */
     data object Zoom : PaletteAction
+    /** Give every tiled pane of the shown tab the same area (#324); the core computes the ratios. */
+    data object BalanceSplits : PaletteAction
     /** Float the focused pane, or dock it when it floats. */
     data object Float : PaletteAction
     /** Stash the focused pane: minimize its floating layer, floating it first when it is tiled. */
@@ -282,6 +292,8 @@ const val AddRemoteCommand = "Add Remote…"
 const val RemoveRemoteCommand = "Remove Remote…"
 const val RenameSessionCommand = "Rename Session…"
 const val RenameTabCommand = "Rename Tab…"
+/** Rex for macOS's name for the same command (`pane.balance`). */
+const val BalanceSplitsCommand = "Balance Splits"
 
 /**
  * The palette's commands on the remotes and on the active remote's session, tab and pane.
@@ -309,6 +321,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         if (u.zoomed || u.paneCount != 1) {
             MenuItem(PaletteAction.Zoom, if (u.zoomed) "Exit Full Screen" else "Zoom Pane", pane && (u.zoomed || u.paneCount > 1))
         } else null,
+        if (u.tiledPanes >= 2) MenuItem(PaletteAction.BalanceSplits, BalanceSplitsCommand, tab && !u.zoomed) else null,
         MenuItem(
             PaletteAction.Float,
             when {

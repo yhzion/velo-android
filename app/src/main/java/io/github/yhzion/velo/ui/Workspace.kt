@@ -1096,6 +1096,7 @@ internal fun Workspace(
             moves = if (pane != null && window != null) {
                 PaneDirection.entries.filter { paneToward(window, pane, it, rtl) != null }.toSet()
             } else emptySet(),
+            tiledPanes = window?.layout?.blocks()?.size ?: 0,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun run(action: PaletteAction) {
@@ -1122,6 +1123,7 @@ internal fun Workspace(
                     }
                 }
                 PaletteAction.Zoom -> conn.op(if (zoomed) "unzoom" else "zoom", "block" to pane)
+                PaletteAction.BalanceSplits -> window?.let { conn.op("balanceSplits", "window" to it.id) }
                 PaletteAction.Float -> pane?.let {
                     val paneAction = when {
                         !floating -> PaneAction.Float

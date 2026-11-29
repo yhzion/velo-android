@@ -72,6 +72,8 @@ internal fun PaneMenu(
     fun run(action: PaneAction) = when (action) {
         is PaneSplit, PaneAction.Float, PaneAction.Dock, PaneAction.RestoreInNewTab,
         PaneAction.Minimize, PaneAction.Zoom, PaneAction.Restore -> act { runPaneLayoutAction(action, block, conn::op, onClose, onAutoSplit) }
+        // On the tab, not the pane: the core works the ratios out from the tab's layout (#324).
+        PaneAction.Balance -> act { conn.op("balanceSplits", "window" to window.id) }
         // A pane move, which tells of itself and offers Undo as a move across the overview does.
         PaneAction.MoveToNewTab -> act { onMoveToNewTab(block) }
         // The picker takes over from the menu, so the menu only closes; it is no layout command.
@@ -111,7 +113,8 @@ internal fun PaneMenu(
         val connected = conn.connected
         val items = paneMenu(floating, zoomed, panes.size, canCompose, window.layout != null, minimized = window.minimized,
             connected = connected, canMoveToNewTab = canMoveToNewTab(window, block),
-            canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block))
+            canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block),
+            tiledPanes = window.layout?.blocks()?.size ?: 0)
         Text("Split", Modifier.padding(horizontal = VeloTheme.sizes.rowPadding), style = VeloTheme.type.caption)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (direction in listOf(PaneSplit.Left, PaneSplit.Right, PaneSplit.Above, PaneSplit.Below, PaneSplit.Auto)) {
@@ -199,6 +202,7 @@ private val PaneAction.icon
         PaneAction.MoveToTab -> Icons.Default.DragIndicator
         PaneAction.Zoom -> Icons.Default.Fullscreen
         PaneAction.Restore -> Icons.Default.FullscreenExit
+        PaneAction.Balance -> Icons.Default.GridView
         PaneAction.Copy -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
         PaneAction.Compose -> Icons.Default.Edit
