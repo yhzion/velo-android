@@ -55,6 +55,10 @@ internal interface SettingsHost {
     fun pushSetting(key: String, value: Any)
     /** The focused pane's text, for the font size preview; null without a focused pane. */
     fun focusedPaneText(): PaneText?
+    /** The rail side rules (Rail position, Switch action): the core's in the app. */
+    val railRules: RailRules
+    /** Whether this device has a motion sensor, so that Shake can move the rail. */
+    val shakeAvailable: Boolean
 
     // Notifications
     val notifications: PaneNotifications
@@ -113,6 +117,8 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
         val block = conn.state.focused ?: return null
         return PaneText(conn.terminalFontPx(block), conn.shownPaneSize(block))
     }
+    override val railRules get() = app.railRules
+    override val shakeAvailable get() = app.shakeAvailable
     override val notifications get() = app.notifications
     override val background get() = app.background
     override val saved get() = app.saved

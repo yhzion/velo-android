@@ -1,6 +1,8 @@
 package io.github.yhzion.velo.fidelity
 
 import io.github.yhzion.velo.SshKeyTool
+import io.github.yhzion.velo.ui.FakeRailRules
+import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RemoteDraft
 import androidx.compose.ui.platform.LocalConfiguration
 import io.github.yhzion.velo.PaneAlertKind
@@ -72,6 +74,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun pushFont() {}
     override fun pushSetting(key: String, value: Any) {}
     override fun focusedPaneText(): PaneText? = null
+    override var railRules: RailRules = FakeRailRules()
+    override var shakeAvailable = true
     override val notifications = PaneNotifications(context)
     override val background = BackgroundConnection(context)
     override var saved: List<Remote> = emptyList()

@@ -1,0 +1,147 @@
+package io.github.yhzion.velo.ui
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import io.github.yhzion.velo.RailNative
+import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.ui.theme.GroupDivider
+import io.github.yhzion.velo.ui.theme.MenuButton
+import io.github.yhzion.velo.ui.theme.SelectMenu
+import io.github.yhzion.velo.ui.theme.SettingRow
+import io.github.yhzion.velo.ui.theme.VeloSegmented
+
+/**
+ * Where the workspace rail sits (Appearance → Interface → Rail position); phone only, not sent with `app.setting`.
+ * It ties the [saved] string and the [label] to the core's [code] (`input/RailSide.zig`, `Position`).
+ */
+enum class RailPosition(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label on the control. */
+    val label: String,
+    /** The value the core's rules take and give ([RailRules]). */
+    val code: Int,
+) {
+    Left("left", "Left", 0), Right("right", "Right", 1), Dynamic("dynamic", "Dynamic", 2);
+
+    companion object {
+        /** The position a saved value stands for; a missing or unknown one is [Right]. */
+        fun parse(value: String?): RailPosition = entries.firstOrNull { it.saved == value } ?: Right
+        /** The position of a code the core gave. */
+        fun ofCode(code: Int): RailPosition = entries.first { it.code == code }
+    }
+}
+
+/**
+ * What moves the rail to the other side while the [RailPosition] is [RailPosition.Dynamic]. It ties the [saved]
+ * string and the [label] to the core's [code] (`input/RailSide.zig`, `Action`).
+ */
+enum class RailSwitchAction(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label in the menu and on its button. */
+    val label: String,
+    /** The value the core's rules take and give ([RailRules]). */
+    val code: Int,
+) {
+    DoubleTapRail("double-tap-rail", "Double tap rail", 0),
+    LongPressSidebar("long-press-sidebar", "Long press sidebar button", 1),
+    Shake("shake", "Shake", 2);
+
+    companion object {
+        /** The action a saved value stands for; a missing or unknown one is [DoubleTapRail]. */
+        fun parse(value: String?): RailSwitchAction = entries.firstOrNull { it.saved == value } ?: DoubleTapRail
+        /** The action of a code the core gave. */
+        fun ofCode(code: Int): RailSwitchAction = entries.first { it.code == code }
+    }
+}
+
+/** The settings after the rail moved to the other side ([RailRules.flip]): save both. */
+data class RailFlip(val position: RailPosition, val onLeft: Boolean)
+
+/**
+ * The rail side rules. The app's are the core's ([NativeRailRules]); a JVM test, which cannot load the core, passes
+ * one that gives the answers the test chose.
+ */
+interface RailRules {
+    /** Whether the rail is on the left for [position] and the side [savedOnLeft] that Dynamic keeps. */
+    fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean): Boolean
+    /** The settings that put the rail on the other side (the command palette, the switch actions). */
+    fun flip(position: RailPosition, onLeft: Boolean): RailFlip
+    /** The action that moves the rail now, or null when none does (a fixed position). */
+    fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction?
+    /** The action the Switch action button shows for the saved [action]; the saved value is not changed. */
+    fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction
+}
+
+/** The core's rail side rules ([RailNative]). */
+object NativeRailRules : RailRules {
+    override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = RailNative.effectiveOnLeft(position.code, savedOnLeft)
+    override fun flip(position: RailPosition, onLeft: Boolean): RailFlip {
+        val packed = RailNative.flip(position.code, onLeft)
+        return RailFlip(RailPosition.ofCode(packed and 0xFF), packed and 0x100 != 0)
+    }
+    override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean) =
+        RailNative.activeAction(position.code, action.code, shakeAvailable).takeIf { it >= 0 }?.let(RailSwitchAction::ofCode)
+    override fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean) =
+        RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeAvailable))
+}
+
+/** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake. */
+const val NoMotionSensorNote = "No motion sensor on this device"
+
+/**
+ * Whether the device has a motion sensor a shake can be felt with: linear acceleration, or else the accelerometer.
+ * The app asks it once ([io.github.yhzion.velo.AppController.shakeAvailable]).
+ */
+fun hasMotionSensor(context: Context): Boolean {
+    val sensors = context.getSystemService(SensorManager::class.java) ?: return false
+    return sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) != null || sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+}
+
+/**
+ * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
+ * The [rules] say which action the button shows and which choices can work on this device ([shakeAvailable]); one
+ * that cannot is listed but cannot be picked, with [NoMotionSensorNote] under it. The choices are kept on this phone only.
+ */
+@Composable
+internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeAvailable: Boolean) {
+    SettingRow("Rail position", tag = "appearance-rail-position") {
+        VeloSegmented(RailPosition.entries, s.railPosition, { it.label }, Modifier.testTag("appearance-rail-position-options"),
+            optionTag = { "appearance-rail-position-${it.saved}-option" }, onPick = s::saveRailPosition)
+    }
+    if (s.railPosition == RailPosition.Dynamic) {
+        GroupDivider()
+        RailSwitchActionRow(rules.shownAction(s.railSwitchAction, shakeAvailable), { rules.shownAction(it, shakeAvailable) == it },
+            s::saveRailSwitchAction)
+    }
+}
+
+/**
+ * The Switch action row: its name and the [shown] action, which a menu changes. A choice that is not [works] is
+ * listed but cannot be picked. Only another action than the shown one reaches [onPick], so a saved action shown as
+ * another (a Shake without a sensor) is kept until another action is picked.
+ */
+@Composable
+private fun RailSwitchActionRow(shown: RailSwitchAction, works: (RailSwitchAction) -> Boolean, onPick: (RailSwitchAction) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    SettingRow("Switch action", tag = "appearance-rail-switch-action", saidByControl = true) {
+        Box {
+            MenuButton(shown.label, { choosing = true }, contentDescription = "Switch action: ${shown.label}", tag = "appearance-rail-switch-action-menu")
+            SelectMenu(choosing, { choosing = false }, RailSwitchAction.entries, shown, { it.label },
+                onPick = { choice -> if (choice != shown) onPick(choice) },
+                optionTag = { "select-menu-option-${it.saved}" },
+                enabled = works,
+                note = { if (works(it)) null else NoMotionSensorNote })
+        }
+    }
+}

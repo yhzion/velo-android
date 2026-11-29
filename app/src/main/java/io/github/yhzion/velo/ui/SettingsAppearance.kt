@@ -32,8 +32,8 @@ import kotlin.math.roundToInt
 private val PaneStyles = listOf("comfortable", "compact")
 
 /**
- * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where
- * minimized windows sit and keeping the screen on; the active pane's highlight; the terminal's
+ * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
+ * rail sits, where minimized windows sit and keeping the screen on; the active pane's highlight; the terminal's
  * font, which opens Terminal Font ([openFont]), and its size with a sample.
  */
 @Composable
@@ -56,6 +56,8 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             }
             GroupDivider()
             OverviewLayoutSetting(s)
+            GroupDivider()
+            RailPositionSetting(s, host.railRules, host.shakeAvailable)
             GroupDivider()
             CapsuleCornerRow(shownCorner(s.capsuleCorner), s::saveCapsuleCorner)
             GroupDivider()

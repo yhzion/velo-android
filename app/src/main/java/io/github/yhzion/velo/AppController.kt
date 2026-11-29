@@ -21,6 +21,7 @@ import io.github.yhzion.velo.ui.PaneHighlight
 import io.github.yhzion.velo.ui.SshKept
 import io.github.yhzion.velo.ui.TailnetLogin
 import io.github.yhzion.velo.ui.forgetTrustedHostKey
+import io.github.yhzion.velo.ui.hasMotionSensor
 import io.github.yhzion.velo.ui.readEndpointsFile
 import io.github.yhzion.velo.ui.readSshKept
 import io.github.yhzion.velo.ui.rememberedFor
@@ -28,6 +29,10 @@ import io.github.yhzion.velo.ui.displayName
 import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
+import io.github.yhzion.velo.ui.NativeRailRules
+import io.github.yhzion.velo.ui.RailPosition
+import io.github.yhzion.velo.ui.RailRules
+import io.github.yhzion.velo.ui.RailSwitchAction
 import io.github.yhzion.velo.ui.theme.UiSize
 import kotlinx.serialization.json.Json
 import io.github.yhzion.velo.ui.TapKey
@@ -54,6 +59,15 @@ class Settings(
         private set
     /** How the tab overview lays its cards out (Appearance → Interface → Overview); phone only, not sent with `app.setting`. */
     var overviewLayout by mutableStateOf(OverviewLayout.parse(prefs.getString("overviewLayout", null)))
+        private set
+    /** Where the workspace rail sits (Appearance → Interface → Rail position); phone only, not sent with `app.setting`. */
+    var railPosition by mutableStateOf(RailPosition.parse(prefs.getString("railPosition", null)))
+        private set
+    /** What moves the rail in [RailPosition.Dynamic]; kept while a fixed position is chosen, for the next return to Dynamic. */
+    var railSwitchAction by mutableStateOf(RailSwitchAction.parse(prefs.getString("railSwitchAction", null)))
+        private set
+    /** The side the rail was last moved to in [RailPosition.Dynamic], kept across restarts and fixed positions. */
+    var railOnLeft by mutableStateOf(prefs.getBoolean("railOnLeft", false))
         private set
     /** The edge of the pane that takes the keys (Appearance → Active pane), with the custom colour kept. */
     var paneHighlight by mutableStateOf(PaneHighlight.read(prefs.getString("paneHighlight", null), prefs.getString("paneHighlightCustom", null)))
@@ -148,6 +162,9 @@ class Settings(
     fun savePaneStyle(v: String) { paneStyle = v; prefs.edit().putString("paneStyle", v).apply() }
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
+    fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
+    fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
+    fun saveRailOnLeft(v: Boolean) { railOnLeft = v; prefs.edit().putBoolean("railOnLeft", v).apply() }
     fun savePaneHighlight(v: PaneHighlight) {
         paneHighlight = v
         val edit = prefs.edit().putString("paneHighlight", v.saved)
@@ -198,6 +215,10 @@ class AppController(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val fonts = TerminalFonts(context.applicationContext)
     val settings = Settings(prefs, fonts::restore)
+    /** The rail side rules: the core's (`native/src/input/RailSide.zig`). */
+    val railRules: RailRules = NativeRailRules
+    /** Whether this device can feel a shake ([hasMotionSensor]): asked here once, for the setting and the rail. */
+    val shakeAvailable: Boolean = hasMotionSensor(context)
     val store = HostStore(prefs).also { it.migrate() }
     internal val paneAlerts = PaneAlertStore(prefs)
     internal val notifications = PaneNotifications(context.applicationContext)

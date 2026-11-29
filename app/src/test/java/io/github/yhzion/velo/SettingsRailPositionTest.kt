@@ -1,0 +1,102 @@
+package io.github.yhzion.velo
+
+import io.github.yhzion.velo.ui.RailPosition
+import io.github.yhzion.velo.ui.RailSwitchAction
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * The rail settings' saved values and their codes (#298). The rules that read them are the core's, tested by
+ * `zig build test` (`native/src/input/RailSide.zig`).
+ */
+class SettingsRailPositionTest {
+    @Test fun theDefaultsAreTheRightRailAndADoubleTapAndAreNeverWritten() {
+        val prefs = FakePrefs()
+        val settings = Settings(prefs)
+        assertEquals(RailPosition.Right, settings.railPosition)
+        assertEquals(RailSwitchAction.DoubleTapRail, settings.railSwitchAction)
+        assertFalse(settings.railOnLeft)
+        assertFalse(prefs.contains("railPosition") || prefs.contains("railSwitchAction") || prefs.contains("railOnLeft"))
+    }
+
+    @Test fun parseReadsEachSavedPositionAndFallsBackToTheRight() {
+        assertEquals(RailPosition.Left, RailPosition.parse("left"))
+        assertEquals(RailPosition.Right, RailPosition.parse("right"))
+        assertEquals(RailPosition.Dynamic, RailPosition.parse("dynamic"))
+        assertEquals(RailPosition.Right, RailPosition.parse(null))
+        assertEquals(RailPosition.Right, RailPosition.parse("middle"))
+    }
+
+    @Test fun parseReadsEachSavedActionAndFallsBackToTheDoubleTap() {
+        assertEquals(RailSwitchAction.DoubleTapRail, RailSwitchAction.parse("double-tap-rail"))
+        assertEquals(RailSwitchAction.LongPressSidebar, RailSwitchAction.parse("long-press-sidebar"))
+        assertEquals(RailSwitchAction.Shake, RailSwitchAction.parse("shake"))
+        assertEquals(RailSwitchAction.DoubleTapRail, RailSwitchAction.parse(null))
+        assertEquals(RailSwitchAction.DoubleTapRail, RailSwitchAction.parse("swipe"))
+    }
+
+    @Test fun theOptionsAreInTheApprovedOrderWithTheirNames() {
+        assertEquals(listOf("left" to "Left", "right" to "Right", "dynamic" to "Dynamic"), RailPosition.entries.map { it.saved to it.label })
+        assertEquals(listOf("double-tap-rail" to "Double tap rail", "long-press-sidebar" to "Long press sidebar button", "shake" to "Shake"),
+            RailSwitchAction.entries.map { it.saved to it.label })
+    }
+
+    @Test fun eachCodeIsTheCoresAndReadsBack() {
+        val zig = coreSource()
+        for (p in RailPosition.entries) {
+            assertTrue("Position.${p.zigName} = ${p.code} in RailSide.zig", Regex("""\b${p.zigName} = ${p.code},""").containsMatchIn(zig.section("Position")))
+            assertEquals(p, RailPosition.ofCode(p.code))
+        }
+        for (a in RailSwitchAction.entries) {
+            assertTrue("Action.${a.zigName} = ${a.code} in RailSide.zig", Regex("""\b${a.zigName} = ${a.code},""").containsMatchIn(zig.section("Action")))
+            assertEquals(a, RailSwitchAction.ofCode(a.code))
+        }
+    }
+
+    @Test fun eachChoiceHoldsNowAndAtTheNextLaunch() {
+        val prefs = FakePrefs()
+        val settings = Settings(prefs)
+        settings.saveRailPosition(RailPosition.Dynamic)
+        settings.saveRailSwitchAction(RailSwitchAction.LongPressSidebar)
+        settings.saveRailOnLeft(true)
+        assertEquals("dynamic", prefs.getString("railPosition", null))
+        assertEquals("long-press-sidebar", prefs.getString("railSwitchAction", null))
+        assertTrue(prefs.getBoolean("railOnLeft", false))
+        val next = Settings(prefs)
+        assertEquals(RailPosition.Dynamic, next.railPosition)
+        assertEquals(RailSwitchAction.LongPressSidebar, next.railSwitchAction)
+        assertTrue(next.railOnLeft)
+    }
+
+    @Test fun aFixedPositionInBetweenKeepsTheActionAndTheSideOfDynamic() {
+        val prefs = FakePrefs()
+        val settings = Settings(prefs)
+        settings.saveRailPosition(RailPosition.Dynamic)
+        settings.saveRailSwitchAction(RailSwitchAction.Shake)
+        settings.saveRailOnLeft(true)
+        for (fixed in listOf(RailPosition.Left, RailPosition.Right, RailPosition.Dynamic)) {
+            settings.saveRailPosition(fixed)
+            val next = Settings(prefs)
+            assertEquals(fixed, next.railPosition)
+            assertEquals(RailSwitchAction.Shake, next.railSwitchAction)
+            assertTrue(next.railOnLeft)
+        }
+    }
+
+    private val RailPosition.zigName get() = name.lowercase()
+    private val RailSwitchAction.zigName get() = name.replace(Regex("(?<=[a-z])(?=[A-Z])"), "_").lowercase()
+
+    /** The text of `pub const <name> = enum(u8) { ... }` in the core's source. */
+    private fun String.section(name: String): String {
+        val start = indexOf("pub const $name = enum(u8) {")
+        assertTrue("enum $name in RailSide.zig", start >= 0)
+        return substring(start, indexOf("\n};", start))
+    }
+
+    /** RailSide.zig, from the app module's directory (Gradle's) or the repository's. */
+    private fun coreSource(): String =
+        listOf("../native/src/input/RailSide.zig", "native/src/input/RailSide.zig").map(::File).first { it.isFile }.readText()
+}
