@@ -7,6 +7,7 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ComposerDraft
+import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -144,6 +145,63 @@ class PaneAlertsTest {
         store = PaneAlertStore(prefs)
         assertTrue(store.receive("hostA", response).isEmpty())
         assertNull(report("blocked", "other", blocked))
+    }
+
+    @Test fun baselineSamplesArePlacedAmongTheLiveReportsByTheirExactTime() {
+        // One second, told apart by its fraction only.
+        val working = "2026-11-20T12:00:00.000100Z"
+        val done = "2026-11-20T12:00:00.000200Z"
+        val blocked = "2026-11-20T12:00:00.000300Z"
+        val pending = listOf(
+            PaneReport(target, "worker", "working", updatedAt = working),
+            PaneReport(target, "worker", "done", updatedAt = done),
+            PaneReport(target, "worker", "blocked", "question", updatedAt = blocked),
+        )
+        fun alertsFor(sample: String?): List<PaneAlertKind> {
+            val fresh = PaneAlertStore(FakePrefs())
+            fresh.customize("hostA", target, "Build") { true }
+            return fresh.receive("hostA", PaneReport(target, baseline = listOf(PaneStatusRecord("worker", "blocked", sample)), pending = pending)).map { it.kind }
+        }
+        // After the done report: the blocked report repeats a state the pane already had.
+        assertEquals(listOf(PaneAlertKind.Working, PaneAlertKind.Done), alertsFor("2026-11-20T12:00:00.000250Z"))
+        // Before every live report: the blocked report follows the done one.
+        assertEquals(listOf(PaneAlertKind.Working, PaneAlertKind.Done, PaneAlertKind.Blocked), alertsFor("2026-11-20T12:00:00.000050Z"))
+    }
+
+    @Test fun aBaselineSampleWithoutATimeComesBeforeEveryLiveReport() {
+        set(PaneAlertKind.Blocked)
+        // The sample's state is not announced again, and the live report's time is what is kept.
+        assertNull(receiveOne("hostA", PaneReport(target, baseline = listOf(PaneStatusRecord("worker", "blocked")), pending = listOf(
+            PaneReport(target, "worker", "blocked", "question", updatedAt = "2026-11-20T12:00:00Z"),
+        ))))
+        assertNull(report("blocked", "worker", "2026-11-20T11:00:00Z", "question"))
+    }
+
+    @Test fun aTimeThatCannotBeParsedIsTakenAsMissing() {
+        set(PaneAlertKind.Blocked)
+        set(PaneAlertKind.Done)
+        // On the wire: nothing to be older than.
+        assertEquals(PaneAlertKind.Blocked, report("blocked", "worker", "not a time")?.kind)
+        assertEquals(PaneAlertKind.Done, report("done", "worker", "2026-11-20T11:00:00Z")?.kind)
+        // Kept: the next report is not held back by it either.
+        report("blocked", "worker", "2026-11-20T12:00:00Z")
+        prefs.edit().putString("paneSubscriptions", prefs.getString("paneSubscriptions", null)!!.replace("2026-11-20T12:00:00Z", "not a time")).commit()
+        store = PaneAlertStore(prefs)
+        assertEquals(PaneAlertKind.Done, report("done", "worker", "2026-11-20T11:00:00Z")?.kind)
+    }
+
+    @Test fun aReportsTimeIsParsedOnceHoweverOftenItIsMet() {
+        var parses = 0
+        val times = ReportTimes { parses++; Instant.parse(it) }
+        val at = "2026-11-20T12:00:00Z"
+        assertEquals(Instant.parse(at), times[at])
+        assertEquals(at, times[at].toString())
+        assertEquals(1, parses)
+        // A string that is no time is parsed once too, and is missing ever after.
+        assertNull(times["not a time"])
+        assertNull(times["not a time"])
+        assertNull(times[null])
+        assertEquals(2, parses)
     }
 
     @Test fun liveReportCarriesTheProgramsTitleAndMessageIntoTheAlert() {

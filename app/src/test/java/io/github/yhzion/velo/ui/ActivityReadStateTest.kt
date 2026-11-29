@@ -80,6 +80,16 @@ class ActivityReadStateTest {
         assertNull(state.activity(finished, false).badge)
     }
 
+    @Test fun aRecordWithTheSnapshotsExactTimeIsReadFromTheSnapshot() {
+        val state = ActivityReadState()
+        val ms = java.time.Instant.parse(time).toEpochMilli()
+        val finished = row.copy(activity = "done", since = ms, indicator = TabIndicator.Done)
+        state.show(1, mapOf(lead to BlockInfo(activity = "done", since = ms)))
+        state.hide(1)
+        state.update(lead, mapOf("x" to SeenReport("done", java.time.Instant.ofEpochMilli(ms).toString())))
+        assertNull(state.activity(finished, true).badge)
+    }
+
     /** A `node` tab whose pane runs Claude: the tile is Claude only because a report names it. */
     private val node = row.copy(icon = "node", program = "node")
 
