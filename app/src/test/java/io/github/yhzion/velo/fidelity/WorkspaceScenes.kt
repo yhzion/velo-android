@@ -63,6 +63,8 @@ import io.github.yhzion.velo.ui.FakeRemoteTapRules
 import io.github.yhzion.velo.ui.deviceRow
 import io.github.yhzion.velo.ui.KeyBar
 import io.github.yhzion.velo.ui.LocalRemoteTapRules
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.PaneCaption
 import io.github.yhzion.velo.ui.PaneMenu
 import io.github.yhzion.velo.ui.PaletteCommand
@@ -236,7 +238,7 @@ internal fun rememberSceneBasis(sidebar: SidebarPlace?, twoPanes: Boolean = fals
 @Composable
 internal fun SceneLayer(content: @Composable () -> Unit) {
     val layer = remember { OverlayLayer() }
-    OverlayLayerBox(layer, Modifier.fillMaxSize()) { content() }
+    CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { OverlayLayerBox(layer, Modifier.fillMaxSize()) { content() } }
 }
 
 /**

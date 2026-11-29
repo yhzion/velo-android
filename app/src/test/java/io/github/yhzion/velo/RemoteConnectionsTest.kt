@@ -306,6 +306,23 @@ class RemoteConnectionsTest {
     }
 
     @Test
+    fun changingARemotesIconKeepsItsConnectionAndItsPlace() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        val id = f.remotes.rows[0].id
+
+        f.remotes.setIcon(id, "server")
+
+        assertEquals(listOf("server", ""), f.remotes.rows.map { it.icon })
+        assertEquals("server", f.remotes.activeRemote?.icon)
+        assertSame(f.link(workstation), f.remotes.active)
+        assertSame(f.link(workstation), f.remotes.connectionOf(f.remotes.rows[0]))
+        assertEquals(2, f.opened.size)
+        assertFalse(f.link(workstation).destroyed)
+    }
+
+    @Test
     fun theRemovedRemoteIsNotRenamed() {
         val f = Fixture()
         f.remotes.add("workstation", workstation)

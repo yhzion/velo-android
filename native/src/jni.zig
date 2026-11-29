@@ -1160,3 +1160,36 @@ export fn Java_io_github_yhzion_velo_SidebarNative_emptyRow(_: Env, _: c.jclass,
         .filtering = filtering != 0,
     }));
 }
+
+// ---- io.github.yhzion.velo.RemoteIconNative: the remote and This Device icons (sidebar/RemoteIcon.zig) ----
+//
+// An icon crosses as its code, its place in the picker (0 laptop … 11 globe); an unknown code is
+// the laptop.
+
+const remote_icon = @import("sidebar/RemoteIcon.zig");
+
+/// count(): Int  How many icons the picker shows.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_count(_: Env, _: c.jclass) callconv(.c) c.jint {
+    return remote_icon.count;
+}
+
+/// id(code: Int): String  The id the app stores for the icon at `code`, and its drawable's name.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_id(env: Env, _: c.jclass, code: c.jint) callconv(.c) c.jstring {
+    const icon = remote_icon.Icon.fromCode(code) orelse remote_icon.remote_default;
+    return jni.newString(gpa, env, icon.id());
+}
+
+/// label(code: Int): String  The name the picker shows under the icon at `code`.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_label(env: Env, _: c.jclass, code: c.jint) callconv(.c) c.jstring {
+    const icon = remote_icon.Icon.fromCode(code) orelse remote_icon.remote_default;
+    return jni.newString(gpa, env, icon.label());
+}
+
+/// parse(value: String, forDevice: Boolean): Int  The code of the icon a saved value names: an
+/// empty or unknown one is the laptop for a remote, the phone for This Device.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_parse(env: Env, _: c.jclass, value: c.jstring, for_device: c.jboolean) callconv(.c) c.jint {
+    const fallback = if (for_device != 0) remote_icon.device_default else remote_icon.remote_default;
+    const text = jni.stringToUtf8(gpa, env, value) catch return fallback.code();
+    defer gpa.free(text);
+    return remote_icon.parseOr(text, fallback).code();
+}

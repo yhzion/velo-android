@@ -157,18 +157,22 @@ class NoticeSpeechTest {
     private fun movingNotices(c: HostConnection): MutableState<Boolean> {
         val inSidebar = mutableStateOf(false)
         compose.setContent {
-            view = LocalView.current
-            VeloTheme {
-                val heard = remember { HeardNotices() }
-                if (inSidebar.value) Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
-                    UploadToast(c, heard)
-                    ErrorNotice(c, heard = heard)
-                }) else Box(Modifier.fillMaxSize()) {
-                    val px = LocalDensity.current.density
-                    PaneNotices({ Rect(0f, 0f, 393 * px, 700 * px) }, keyBar = { null }, padding = 16.dp, gap = 8.dp, lift = 0.dp,
-                        modifier = Modifier.matchParentSize()) {
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                VeloTheme {
+                    val heard = remember { HeardNotices() }
+                    if (inSidebar.value) Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
                         UploadToast(c, heard)
                         ErrorNotice(c, heard = heard)
+                    }) else Box(Modifier.fillMaxSize()) {
+                        val px = LocalDensity.current.density
+                        PaneNotices({ Rect(0f, 0f, 393 * px, 700 * px) }, keyBar = { null }, padding = 16.dp, gap = 8.dp, lift = 0.dp,
+                            modifier = Modifier.matchParentSize()) {
+                            UploadToast(c, heard)
+                            ErrorNotice(c, heard = heard)
+                        }
                     }
                 }
             }
@@ -243,21 +247,25 @@ class NoticeSpeechTest {
     private fun foldingNotices(c: HostConnection): MutableState<Boolean> {
         val inSidebar = mutableStateOf(false)
         compose.setContent {
-            view = LocalView.current
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                VeloTheme {
-                    val heard = remember { HeardNotices() }
-                    if (inSidebar.value) Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
-                        UploadToast(c, heard)
-                        ErrorNotice(c, heard = heard)
-                    }) else {
-                        val px = LocalDensity.current.density
-                        Box(Modifier.width(1088.dp).height(137.dp)) {
-                            PaneNotices({ Rect(0f, 0f, 1088 * px, 32 * px) }, keyBar = { Rect(0f, 83 * px, 1088 * px, 120 * px) },
-                                padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                                UploadToast(c, heard, waits = true)
-                                ErrorNotice(c, heard = heard, waits = true)
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    VeloTheme {
+                        val heard = remember { HeardNotices() }
+                        if (inSidebar.value) Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
+                            UploadToast(c, heard)
+                            ErrorNotice(c, heard = heard)
+                        }) else {
+                            val px = LocalDensity.current.density
+                            Box(Modifier.width(1088.dp).height(137.dp)) {
+                                PaneNotices({ Rect(0f, 0f, 1088 * px, 32 * px) }, keyBar = { Rect(0f, 83 * px, 1088 * px, 120 * px) },
+                                    padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                                    UploadToast(c, heard, waits = true)
+                                    ErrorNotice(c, heard = heard, waits = true)
+                                }
                             }
                         }
                     }
@@ -375,14 +383,18 @@ class NoticeSpeechTest {
     private fun sidebarWithNotice(c: HostConnection, height: Int): MutableState<Int> {
         val tall = mutableStateOf(height)
         compose.setContent {
-            view = LocalView.current
-            VeloTheme {
-                val heard = remember { HeardNotices() }
-                Box(Modifier.fillMaxWidth().height(tall.value.dp)) {
-                    Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
-                        UploadToast(c, heard)
-                        ErrorNotice(c, Modifier.testTag("error"), heard = heard)
-                    })
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                VeloTheme {
+                    val heard = remember { HeardNotices() }
+                    Box(Modifier.fillMaxWidth().height(tall.value.dp)) {
+                        Sidebar(device, emptyList(), Modifier.fillMaxSize(), actions(), notices = {
+                            UploadToast(c, heard)
+                            ErrorNotice(c, Modifier.testTag("error"), heard = heard)
+                        })
+                    }
                 }
             }
         }
@@ -457,11 +469,15 @@ class NoticeSpeechTest {
     private fun workspaceWithSidebarNotice(c: HostConnection): Int {
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         compose.setContent {
-            view = LocalView.current
-            keyboardShown = WindowInsets.isImeVisible
-            VeloTheme {
-                Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
-                    settingsOpen = false, onSettings = {}, onTailscale = {})
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                keyboardShown = WindowInsets.isImeVisible
+                VeloTheme {
+                    Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                        settingsOpen = false, onSettings = {}, onTailscale = {})
+                }
             }
         }
         settle()
@@ -522,10 +538,14 @@ class NoticeSpeechTest {
             "attempted methods [none publickey], no supported methods remain on the server."
         val c = connection()
         compose.setContent {
-            view = LocalView.current
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                VeloTheme { Box(Modifier.width(300.dp)) { ErrorNotice(c) } }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    VeloTheme { Box(Modifier.width(300.dp)) { ErrorNotice(c) } }
+                }
             }
         }
         settle()
@@ -544,8 +564,12 @@ class NoticeSpeechTest {
     @Test fun theNoteThatReplacesALoginsCancelIsNoError() {
         val c = connection()
         compose.setContent {
-            view = LocalView.current
-            VeloTheme { ErrorNotice(c, text = { needsAnswerText("studio") }) }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                VeloTheme { ErrorNotice(c, text = { needsAnswerText("studio") }) }
+            }
         }
         settle()
         c.error = "Login canceled."

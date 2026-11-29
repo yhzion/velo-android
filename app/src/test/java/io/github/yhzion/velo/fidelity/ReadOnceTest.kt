@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -51,6 +52,8 @@ import io.github.yhzion.velo.ui.SshDetail
 import io.github.yhzion.velo.ui.SshDetailRow
 import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ComposerDraft
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.SettingsCategory
 import io.github.yhzion.velo.ui.SettingsPanel
 import io.github.yhzion.velo.ui.SettingsRoute
@@ -87,7 +90,7 @@ class ReadOnceTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private lateinit var view: View
 
-    private fun show(content: @Composable () -> Unit) = compose.setContent { view = LocalView.current; content() }
+    private fun show(content: @Composable () -> Unit) = compose.setContent { view = LocalView.current; CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { content() } }
 
     private fun scene(name: String) = show { FidelityScenes.getValue(name)() }
 

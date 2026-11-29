@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -61,9 +64,13 @@ class LeftOutOfOrderTest(private val width: ScanWidth) {
         var current by mutableStateOf(names.first())
         lateinit var view: View
         compose.setContent {
-            view = LocalView.current
-            // Tags as resource ids name the node a failure points at.
-            Box(Modifier.semantics { testTagsAsResourceId = true }) { key(current) { FidelityScenes.getValue(current)() } }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                // Tags as resource ids name the node a failure points at.
+                Box(Modifier.semantics { testTagsAsResourceId = true }) { key(current) { FidelityScenes.getValue(current)() } }
+            }
         }
         // A node the sweep sees at several scroll steps is named once.
         val leftOut = linkedSetOf<String>()
@@ -83,8 +90,12 @@ class LeftOutOfOrderTest(private val width: ScanWidth) {
     @Test fun theStartStepsAreStillAnnounced() {
         lateinit var view: View
         compose.setContent {
-            view = LocalView.current
-            Box(Modifier.semantics { testTagsAsResourceId = true }) { FidelityScenes.getValue("start-2")() }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                Box(Modifier.semantics { testTagsAsResourceId = true }) { FidelityScenes.getValue("start-2")() }
+            }
         }
         val steps = compose.runOnIdle { nodes(view).single { it.viewIdResourceName == "start-steps" } }
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, steps.liveRegion)

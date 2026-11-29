@@ -105,11 +105,15 @@ class SidebarRowNameTest {
     @Test fun thisDeviceHalfUnderTheFilterFieldKeepsItsState() {
         var height by mutableStateOf(800.dp)
         compose.setContent {
-            view = LocalView.current
-            VeloTheme {
-                Box(Modifier.width(393.dp).height(height)) {
-                    Sidebar(DeviceRow("velo-phone", "100.64.0.9 · Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                        Modifier.fillMaxSize(), actions())
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                VeloTheme {
+                    Box(Modifier.width(393.dp).height(height)) {
+                        Sidebar(DeviceRow("velo-phone", "100.64.0.9 · Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                            Modifier.fillMaxSize(), actions())
+                    }
                 }
             }
         }
@@ -142,6 +146,7 @@ class SidebarRowNameTest {
             view = LocalView.current
             CompositionLocalProvider(
                 LocalRemoteTapRules provides FakeRemoteTapRules(tap = RemoteTap.Collapse),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 VeloTheme {
                     Box(Modifier.width(393.dp).height(600.dp)) {
@@ -184,11 +189,15 @@ class SidebarRowNameTest {
     private fun assertHalfCoveredRowKeepsItsName(tag: String, name: String) {
         var height by mutableStateOf(800.dp)
         compose.setContent {
-            view = LocalView.current
-            VeloTheme {
-                Box(Modifier.width(393.dp).height(height)) {
-                    Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                        Modifier.fillMaxSize(), actions())
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                VeloTheme {
+                    Box(Modifier.width(393.dp).height(height)) {
+                        Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                            Modifier.fillMaxSize(), actions())
+                    }
                 }
             }
         }

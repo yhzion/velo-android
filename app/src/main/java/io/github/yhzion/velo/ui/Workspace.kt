@@ -722,7 +722,7 @@ internal fun Workspace(
                     SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer)
                 }
             }
-            val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName)
+            val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
             Sidebar(device, hosts, sidebarSlot(fit.place), SidebarActions(
                 toggleSidebar = { sidebar = false },
                 openSettings = onSettings,
@@ -756,6 +756,7 @@ internal fun Workspace(
                 moveTab = { remote, row, forward -> app.connectionOf(remote)?.let { moveTabOnePlace(it, row.session, row.tab, forward) } },
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
                 toggleDock = ::toggleDock,
+                changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
             ), settingsBadge = updateDot(), docked = dockSwitch(dockable, s.sidebarDocked),
                 // Without the panes there is no pane area to hold the notices: the sidebar that covers them does, under
                 // its Filter field, so that they lie over neither the field nor the rail (#165). With the keyboard

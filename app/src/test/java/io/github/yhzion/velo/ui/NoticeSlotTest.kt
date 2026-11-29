@@ -74,9 +74,13 @@ class NoticeSlotTest {
 
     @Test fun theSidebarHoldsTheNoticesUnderItsFilterFieldAndInsideItself() {
         compose.setContent {
-            VeloTheme {
-                Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                    Modifier.fillMaxSize(), actions(), notices = { ToastSurface("Uploading x…") })
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                        Modifier.fillMaxSize(), actions(), notices = { ToastSurface("Uploading x…") })
+                }
             }
         }
         val toast = compose.onNodeWithTag("toast").getBoundsInRoot()
@@ -91,10 +95,14 @@ class NoticeSlotTest {
         // Landscape with the keyboard up on the Velvet: the sidebar about 130 dp tall, its toolbar and This Device about
         // 125 (#165's review). The notices keep their own height, over the sidebar's foot and inside it (#195).
         compose.setContent {
-            VeloTheme {
-                Box(Modifier.width(800.dp).height(130.dp)) {
-                    Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                        Modifier.fillMaxSize(), actions(), notices = { ToastSurface("Uploading x…") })
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    Box(Modifier.width(800.dp).height(130.dp)) {
+                        Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                            Modifier.fillMaxSize(), actions(), notices = { ToastSurface("Uploading x…") })
+                    }
                 }
             }
         }
@@ -109,10 +117,14 @@ class NoticeSlotTest {
         // In px of the column: first a tall pane area, which shows the toast's own height, then a one-line one.
         var pane by mutableStateOf(Rect(0f, 0f, 1000f, 2000f))
         compose.setContent {
-            VeloTheme {
-                Box(Modifier.width(380.dp).height(800.dp)) {
-                    PaneNotices({ pane }, keyBar = { null }, padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                        ToastSurface("Uploading x…")
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    Box(Modifier.width(380.dp).height(800.dp)) {
+                        PaneNotices({ pane }, keyBar = { null }, padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                            ToastSurface("Uploading x…")
+                        }
                     }
                 }
             }
@@ -131,12 +143,16 @@ class NoticeSlotTest {
         // A column that ends at the keyboard, 130 dp tall, under a one-line pane: two toasts (48 dp each and a gap of 8)
         // started 16 dp down would end past 114 dp.
         compose.setContent {
-            VeloTheme {
-                Box(Modifier.width(380.dp).height(200.dp)) {
-                    Box(Modifier.testTag("column").width(380.dp).height(130.dp)) {
-                        PaneNotices({ Rect(0f, 0f, 1000f, 88f) }, keyBar = { null }, padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                            ToastSurface("Moved")
-                            ToastSurface("Uploading x…")
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    Box(Modifier.width(380.dp).height(200.dp)) {
+                        Box(Modifier.testTag("column").width(380.dp).height(130.dp)) {
+                            PaneNotices({ Rect(0f, 0f, 1000f, 88f) }, keyBar = { null }, padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                                ToastSurface("Moved")
+                                ToastSurface("Uploading x…")
+                            }
                         }
                     }
                 }
@@ -151,13 +167,17 @@ class NoticeSlotTest {
     /** Two toasts (104 dp with the gap) over a short pane under a search bar (from 20 dp to 52), the key bar from [keyBarTop] dp. */
     private fun underTheSearchBar(keyBarTop: Int): Pair<DpRect, DpRect> {
         compose.setContent {
-            VeloTheme {
-                val px = LocalDensity.current.density
-                Box(Modifier.width(380.dp).height(200.dp)) {
-                    PaneNotices({ Rect(0f, 20 * px, 380 * px, 52 * px) }, keyBar = { Rect(0f, keyBarTop * px, 380 * px, (keyBarTop + 40) * px) },
-                        padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                        ToastSurface("Moved")
-                        ToastSurface("Uploading x…")
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    val px = LocalDensity.current.density
+                    Box(Modifier.width(380.dp).height(200.dp)) {
+                        PaneNotices({ Rect(0f, 20 * px, 380 * px, 52 * px) }, keyBar = { Rect(0f, keyBarTop * px, 380 * px, (keyBarTop + 40) * px) },
+                            padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                            ToastSurface("Moved")
+                            ToastSurface("Uploading x…")
+                        }
                     }
                 }
             }
@@ -186,12 +206,16 @@ class NoticeSlotTest {
         // #165's place, 16 dp under the pane's top, ends at 84 dp over a key bar from 83 (#227 review): it goes up, but
         // not over the search field (from 0 to 20 dp), which a search with the key bar off types in.
         compose.setContent {
-            VeloTheme {
-                val px = LocalDensity.current.density
-                Box(Modifier.width(380.dp).height(200.dp)) {
-                    PaneNotices({ Rect(0f, 20 * px, 380 * px, 52 * px) }, keyBar = { Rect(0f, 83 * px, 380 * px, 123 * px) },
-                        padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                        ToastSurface("Uploading x…")
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    val px = LocalDensity.current.density
+                    Box(Modifier.width(380.dp).height(200.dp)) {
+                        PaneNotices({ Rect(0f, 20 * px, 380 * px, 52 * px) }, keyBar = { Rect(0f, 83 * px, 380 * px, 123 * px) },
+                            padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                            ToastSurface("Uploading x…")
+                        }
                     }
                 }
             }
@@ -223,18 +247,22 @@ class NoticeSlotTest {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), moved).also { conn = it }
         val notice = MoveNotice("b", MovePlace.NewTab, before, undoFor(before, "b", MovePlace.NewTab) { it.label })
         compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale),
-                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                VeloTheme {
-                    val px = LocalDensity.current.density
-                    Box(Modifier.testTag("column").width(width.dp).height(137.dp)) {
-                        PaneNotices({ Rect(0f, 0f, width * px, 32 * px) }, keyBar = { Rect(0f, 83 * px, width * px, 120 * px) },
-                            padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                            if (undo) UndoNotice(c, notice, onDone = {}, Modifier.testTag("undo"))
-                            val heard = remember { HeardNotices() }
-                            UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
-                            ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale),
+                    LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    VeloTheme {
+                        val px = LocalDensity.current.density
+                        Box(Modifier.testTag("column").width(width.dp).height(137.dp)) {
+                            PaneNotices({ Rect(0f, 0f, width * px, 32 * px) }, keyBar = { Rect(0f, 83 * px, width * px, 120 * px) },
+                                padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                                if (undo) UndoNotice(c, notice, onDone = {}, Modifier.testTag("undo"))
+                                val heard = remember { HeardNotices() }
+                                UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
+                                ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+                            }
                         }
                     }
                 }
@@ -426,16 +454,20 @@ class NoticeSlotTest {
         var paneBottom by mutableStateOf(32)
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), moved).also { conn = it }
         compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                VeloTheme {
-                    val px = LocalDensity.current.density
-                    Box(Modifier.width(velvetColumn.dp).height(360.dp)) {
-                        PaneNotices({ Rect(0f, 0f, velvetColumn * px, paneBottom * px) }, keyBar = { Rect(0f, 83 * px, velvetColumn * px, 120 * px) },
-                            padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
-                            val heard = remember { HeardNotices() }
-                            UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
-                            ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    VeloTheme {
+                        val px = LocalDensity.current.density
+                        Box(Modifier.width(velvetColumn.dp).height(360.dp)) {
+                            PaneNotices({ Rect(0f, 0f, velvetColumn * px, paneBottom * px) }, keyBar = { Rect(0f, 83 * px, velvetColumn * px, 120 * px) },
+                                padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize()) {
+                                val heard = remember { HeardNotices() }
+                                UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
+                                ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+                            }
                         }
                     }
                 }
@@ -580,18 +612,22 @@ class NoticeSlotTest {
         var width by mutableStateOf(300)
         var own = 0
         compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
-                VeloTheme {
-                    // Tall enough for the longest error at the narrowest width: a shorter box cuts the Snackbar.
-                    Box(Modifier.width(width.dp).requiredHeight(1000.dp)) {
-                        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-                        io.github.yhzion.velo.ui.theme.VeloSurface(VeloTheme.colors.overlay) {
-                            val style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
-                            val px = LocalDensity.current
-                            c.error?.let { own = snackbarHeight(measurer, it, style, px, with(px) { width.dp.roundToPx() }) }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                    VeloTheme {
+                        // Tall enough for the longest error at the narrowest width: a shorter box cuts the Snackbar.
+                        Box(Modifier.width(width.dp).requiredHeight(1000.dp)) {
+                            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                            io.github.yhzion.velo.ui.theme.VeloSurface(VeloTheme.colors.overlay) {
+                                val style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
+                                val px = LocalDensity.current
+                                c.error?.let { own = snackbarHeight(measurer, it, style, px, with(px) { width.dp.roundToPx() }) }
+                            }
+                            ErrorNotice(c, Modifier.testTag("error"))
                         }
-                        ErrorNotice(c, Modifier.testTag("error"))
                     }
                 }
             }
@@ -614,14 +650,18 @@ class NoticeSlotTest {
     private fun realSidebarNotices(height: Int, upload: Boolean, error: String?): HostConnection {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), moved).also { conn = it }
         compose.setContent {
-            VeloTheme {
-                Box(Modifier.width(800.dp).height(height.dp)) {
-                    val heard = remember { HeardNotices() }
-                    Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                        Modifier.fillMaxSize(), actions(), notices = {
-                            UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
-                            ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
-                        })
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme {
+                    Box(Modifier.width(800.dp).height(height.dp)) {
+                        val heard = remember { HeardNotices() }
+                        Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                            Modifier.fillMaxSize(), actions(), notices = {
+                                UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
+                                ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+                            })
+                    }
                 }
             }
         }
@@ -681,23 +721,27 @@ class NoticeSlotTest {
     private fun assertTheErrorKeepsItsTimeBehindTheUpload(sidebar: Boolean) {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), moved).also { conn = it }
         compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, if (sidebar) 1f else 2f)) {
-                VeloTheme {
-                    val heard = remember { HeardNotices() }
-                    val notices = @Composable {
-                        UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
-                        ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, if (sidebar) 1f else 2f)) {
+                    VeloTheme {
+                        val heard = remember { HeardNotices() }
+                        val notices = @Composable {
+                            UploadToast(c, heard, waits = true, Modifier.testTag("upload"))
+                            ErrorNotice(c, Modifier.testTag("error"), heard = heard, waits = true)
+                        }
+                        if (sidebar) Box(Modifier.width(800.dp).height(130.dp)) {
+                            Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                                Modifier.fillMaxSize(), actions(), notices = notices)
+                        } else Box(Modifier.width(velvetColumn.dp).height(137.dp)) {
+                            val px = LocalDensity.current.density
+                            PaneNotices({ Rect(0f, 0f, velvetColumn * px, 32 * px) }, keyBar = { Rect(0f, 83 * px, velvetColumn * px, 120 * px) },
+                                padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize(), content = notices)
+                        }
+                        ErrorNoticeTimer(c, heard)
                     }
-                    if (sidebar) Box(Modifier.width(800.dp).height(130.dp)) {
-                        Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                            Modifier.fillMaxSize(), actions(), notices = notices)
-                    } else Box(Modifier.width(velvetColumn.dp).height(137.dp)) {
-                        val px = LocalDensity.current.density
-                        PaneNotices({ Rect(0f, 0f, velvetColumn * px, 32 * px) }, keyBar = { Rect(0f, 83 * px, velvetColumn * px, 120 * px) },
-                            padding = 16.dp, gap = 8.dp, lift = 0.dp, modifier = Modifier.matchParentSize(), content = notices)
-                    }
-                    ErrorNoticeTimer(c, heard)
                 }
             }
         }

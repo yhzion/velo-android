@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.WheelName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -86,13 +89,17 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         var window = 0 to 0
         var density = 1f
         compose.setContent {
-            view = LocalView.current
-            drawn = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }
-            // Some layouts measure the window, not the configuration, so the window (whole px, rounded down) must match too.
-            window = LocalWindowInfo.current.containerSize.let { it.width to it.height }
-            density = LocalDensity.current.density
-            // Tags as resource ids name the node a failure points at; nothing else in the tree changes.
-            Box(Modifier.semantics { testTagsAsResourceId = true }) { key(current) { FidelityScenes.getValue(current)() } }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                drawn = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }
+                // Some layouts measure the window, not the configuration, so the window (whole px, rounded down) must match too.
+                window = LocalWindowInfo.current.containerSize.let { it.width to it.height }
+                density = LocalDensity.current.density
+                // Tags as resource ids name the node a failure points at; nothing else in the tree changes.
+                Box(Modifier.semantics { testTagsAsResourceId = true }) { key(current) { FidelityScenes.getValue(current)() } }
+            }
         }
         compose.waitForIdle()
         assertEquals("The scenes are drawn at $width", width.w to width.h, drawn)

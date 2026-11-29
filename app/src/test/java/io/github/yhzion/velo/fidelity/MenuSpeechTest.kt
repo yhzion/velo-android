@@ -35,6 +35,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import org.junit.Assert.assertEquals
@@ -213,16 +215,20 @@ class MenuSpeechTest(private val width: ScanWidth) {
         var window = 0 to 0
         var density = 1f
         compose.setContent {
-            view = LocalView.current
-            drawn = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }
-            // Some layouts measure the window, not the configuration, so the window (whole px, rounded down) must match too.
-            window = LocalWindowInfo.current.containerSize.let { it.width to it.height }
-            density = LocalDensity.current.density
-            val layer = remember { OverlayLayer() }
-            // Tags as resource ids name each button; the layer keeps a menu in this window.
-            OverlayLayerBox(layer, Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-                CompositionLocalProvider(LocalMenusShut provides true) {
-                    Box(Modifier.fillMaxSize()) { key(current, draw) { scenes.getValue(current)() } }
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                drawn = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }
+                // Some layouts measure the window, not the configuration, so the window (whole px, rounded down) must match too.
+                window = LocalWindowInfo.current.containerSize.let { it.width to it.height }
+                density = LocalDensity.current.density
+                val layer = remember { OverlayLayer() }
+                // Tags as resource ids name each button; the layer keeps a menu in this window.
+                OverlayLayerBox(layer, Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                    CompositionLocalProvider(LocalMenusShut provides true) {
+                        Box(Modifier.fillMaxSize()) { key(current, draw) { scenes.getValue(current)() } }
+                    }
                 }
             }
         }

@@ -89,7 +89,8 @@ fun nodeCaption(state: TailnetState, paused: Boolean): String = when {
 
 /**
  * Tailscale (canvas SetTailscale block): the node's card with its state and its switch, logging in
- * when it needs to; This node, its name with Rename and its addresses to copy; the admin console
+ * when it needs to; This node, its name with Rename, the icon of the sidebar's This Device row with
+ * Change (SetDevice board, #318) and its addresses to copy; the admin console
  * for the other devices; and Log out, which asks first, as a rename does.
  */
 @Composable
@@ -103,6 +104,7 @@ internal fun DeviceSettings(host: SettingsHost) {
     // The name is kept with the question: the answer is for what was asked.
     var asking by remember { mutableStateOf<Pair<TailnetAction, String>?>(null) }
     var renaming by remember { mutableStateOf(false) }
+    var choosingIcon by remember { mutableStateOf(false) }
     val name = s.tailnetName.ifEmpty { (state as? TailnetState.Running)?.name.orEmpty() }
     Column(Modifier.fillMaxWidth().testTag("tailscale-content").padding(top = space.s8, bottom = space.s24)) {
         RaisedCard(Modifier.testTag("tailscale-status-card"), padding = VeloTheme.medium(18.dp) + VeloTheme.sizes.edge) {
@@ -143,6 +145,8 @@ internal fun DeviceSettings(host: SettingsHost) {
                 }
                 VeloButton("Rename", { renaming = true }, kind = ButtonKind.Text, row = true, tag = "tailscale-rename-button")
             }
+            GroupDivider()
+            SidebarIconRow(LocalRemoteIconRules.current.parse(s.deviceIcon, forDevice = true)) { choosingIcon = true }
             if (state is TailnetState.Running && state.ips.isNotEmpty()) {
                 GroupDivider()
                 Addresses(state.ips)
@@ -160,6 +164,8 @@ internal fun DeviceSettings(host: SettingsHost) {
         val wanted = typed.filter { ch -> ch.isLetterOrDigit() || ch == '-' }
         if (renameAsksFirst(wanted, s.tailnetName)) asking = TailnetAction.Rename to wanted
     }, onDismiss = { renaming = false })
+    if (choosingIcon) RemoteIconDialog("This Device", s.deviceIcon, forDevice = true, onSave = host::setDeviceIcon,
+        onDismiss = { choosingIcon = false })
     asking?.let { (action, asked) ->
         val q = tailnetQuestion(action, asked)
         VeloDialog(q.title, onDismissRequest = { asking = null }, text = q.text, confirmText = q.confirm, destructive = q.destructive,
@@ -170,6 +176,32 @@ internal fun DeviceSettings(host: SettingsHost) {
                     TailnetAction.Rename -> host.setTailnetName(asked)
                 }
             })
+    }
+}
+
+/**
+ * The icon the sidebar's This Device row draws (SetDevice board, tailscale-icon-row): a caption over the [icon] (20) and
+ * its label, 12 apart, and Change, which opens the icon dialog. A screen reader says it as the Node name row: the caption,
+ * the label, then the button.
+ */
+@Composable
+private fun SidebarIconRow(icon: RemoteIconChoice, onChange: () -> Unit) {
+    val c = VeloTheme.surface
+    val space = VeloTheme.space
+    Row(
+        Modifier.groupBleed().testTag("tailscale-icon-row").fillMaxWidth().heightIn(min = VeloTheme.sizes.row)
+            .padding(start = space.s16, end = space.s8),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
+            Text("Sidebar icon", Modifier.fillMaxWidth().testTag("tailscale-icon-label"), style = VeloTheme.type.caption, color = c.secondary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12)) {
+                Icon(painterResource(remoteIconDrawableOf(icon.id)), null, Modifier.size(VeloTheme.medium(20.dp)).testTag("tailscale-icon-glyph"), tint = c.text)
+                Text(icon.label, Modifier.weight(1f).testTag("tailscale-icon-value"), style = VeloTheme.type.body, color = c.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        VeloButton("Change", onChange, kind = ButtonKind.Text, row = true, tag = "tailscale-icon-button")
     }
 }
 

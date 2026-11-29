@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -69,11 +70,15 @@ class SidebarFoldTest {
     }
 
     private fun show(width: Dp, height: () -> Dp, notices: (@Composable () -> Unit)? = null) = compose.setContent {
-        view = LocalView.current
-        VeloTheme {
-            Box(Modifier.width(width).height(height())) {
-                Sidebar(DeviceRow("velo-phone", "100.64.0.1 · Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
-                    Modifier.fillMaxSize(), actions(), notices = notices)
+        CompositionLocalProvider(
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+        ) {
+            view = LocalView.current
+            VeloTheme {
+                Box(Modifier.width(width).height(height())) {
+                    Sidebar(DeviceRow("velo-phone", "100.64.0.1 · Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
+                        Modifier.fillMaxSize(), actions(), notices = notices)
+                }
             }
         }
     }

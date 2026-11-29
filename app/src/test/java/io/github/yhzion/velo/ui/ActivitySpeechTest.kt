@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.view.View
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,12 +67,16 @@ class ActivitySpeechTest {
         // The working dots and a running capsule never rest: the clock moves only when the test moves it.
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            view = LocalView.current
-            VeloTheme(UiSize.Medium) {
-                observeActivity(ui, read, 10_000)
-                Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),
-                    listOf(SidebarHost(Remote("remote:a", "a", "https://a.example.ts.net"), ui, read, active = true, removed = false)),
-                    Modifier, actions, state = remember { SidebarState().apply { activityOnly = true } })
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                view = LocalView.current
+                VeloTheme(UiSize.Medium) {
+                    observeActivity(ui, read, 10_000)
+                    Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),
+                        listOf(SidebarHost(Remote("remote:a", "a", "https://a.example.ts.net"), ui, read, active = true, removed = false)),
+                        Modifier, actions, state = remember { SidebarState().apply { activityOnly = true } })
+                }
             }
         }
         compose.mainClock.advanceTimeBy(1_000)
@@ -113,10 +118,14 @@ class ActivitySpeechTest {
         val read = ActivityReadState()
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            VeloTheme(UiSize.Medium) {
-                Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),
-                    listOf(SidebarHost(Remote("remote:a", "a", "https://a.example.ts.net"), ui, read, active = true, removed = false)),
-                    Modifier, actions, state = remember { SidebarState().apply { activityOnly = true } })
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme(UiSize.Medium) {
+                    Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),
+                        listOf(SidebarHost(Remote("remote:a", "a", "https://a.example.ts.net"), ui, read, active = true, removed = false)),
+                        Modifier, actions, state = remember { SidebarState().apply { activityOnly = true } })
+                }
             }
         }
         compose.mainClock.advanceTimeBy(1_000)

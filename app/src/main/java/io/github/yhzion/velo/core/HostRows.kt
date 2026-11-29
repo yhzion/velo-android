@@ -7,9 +7,13 @@ import kotlinx.serialization.Serializable
  * no Android, so the JVM tests run it directly.
  */
 
-/** A Rex server saved on the phone: [url] is its canonical locator ([usableUrl]): `https://NAME`, `http://NAME:PORT`, `ssh://USER@NAME:PORT` or a socket path. */
+/**
+ * A Rex server saved on the phone: [url] is its canonical locator ([usableUrl]): `https://NAME`, `http://NAME:PORT`, `ssh://USER@NAME:PORT` or a socket path.
+ * [icon] is the id of the icon its row shows (`native/src/sidebar/RemoteIcon.zig`), "" until one is chosen, which shows the
+ * laptop; a list saved before icons existed reads with "".
+ */
 @Serializable
-data class Remote(val id: String, val label: String, val url: String)
+data class Remote(val id: String, val label: String, val url: String, val icon: String = "")
 
 /**
  * An endpoint as a grouping key: lower-case, `https://` added to a bare host, the scheme's

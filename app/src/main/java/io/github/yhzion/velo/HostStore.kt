@@ -44,6 +44,16 @@ class HostStore(private val prefs: SharedPreferences) {
         writeRemotes(saved.map { if (it.id == id) it.copy(label = name) else it })
     }
 
+    /**
+     * Give the remote [id] the icon [icon] (an id of `native/src/sidebar/RemoteIcon.zig`) on this phone. Its place, name
+     * and URL stay. An unknown [id] changes nothing; no server is told.
+     */
+    fun setRemoteIcon(id: String, icon: String) {
+        val saved = remotes()
+        if (saved.none { it.id == id }) return
+        writeRemotes(saved.map { if (it.id == id) it.copy(icon = icon) else it })
+    }
+
     /** Forget the remote [id]: it, its reconnect token and its last session. Other remotes stay. */
     fun removeRemote(id: String) {
         val saved = remotes()

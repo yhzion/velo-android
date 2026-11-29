@@ -104,6 +104,15 @@ class RemoteConnections<C : RemoteLink>(
     }
 
     /**
+     * Give the saved remote [id] the icon [icon] on the phone ([HostStore.setRemoteIcon]). Its connection and its place
+     * stay; the removed row is not a saved remote and keeps its icon.
+     */
+    fun setIcon(id: String, icon: String) {
+        store.setRemoteIcon(id, icon)
+        saved = store.remotes()
+    }
+
+    /**
      * Forget the remote [id]: it leaves the phone with its reconnect token and last session,
      * and its connection is destroyed. The active one keeps its row ([removed]) until the user
      * leaves it. Once no remote is saved there is nothing to leave to: no row is kept and none

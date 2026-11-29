@@ -99,6 +99,12 @@ internal interface SettingsHost {
     val licenses: List<LicenseComponent> get() = OpenSourceLicenses.all
     /** The text of the notice at [asset] in the APK. Reads the file: call it on [io]. */
     fun readNotice(asset: String): String
+
+    // Remote and This Device icons (#318)
+    /** Gives the saved remote [id] the icon [icon] (its id) on this phone. */
+    fun setRemoteIcon(id: String, icon: String)
+    /** Gives the sidebar's This Device row the icon [icon] (its id). */
+    fun setDeviceIcon(icon: String)
 }
 
 /** The settings of the app's own [AppController]. It keeps [context]'s application context, never an activity. */
@@ -138,4 +144,6 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun newerReleases(channel: UpdateChannel, installed: Long) = manualCheck(appContext, channel, installed)
     override val installsReleases get() = "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
     override fun readNotice(asset: String) = readNotice(asset, appContext.assets::open)
+    override fun setRemoteIcon(id: String, icon: String) = app.setRemoteIcon(id, icon)
+    override fun setDeviceIcon(icon: String) = app.settings.saveDeviceIcon(icon)
 }

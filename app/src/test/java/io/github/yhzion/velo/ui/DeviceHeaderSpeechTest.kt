@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.view.View
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -39,7 +40,7 @@ class DeviceHeaderSpeechTest {
     @Test fun theRowSaysItsNameItsAddressAndTheDotsWordOnce() {
         var device by mutableStateOf(deviceRow(TailnetState.Off, paused = false, nodeName = ""))
         lateinit var view: View
-        compose.setContent { view = LocalView.current; VeloTheme(UiSize.Medium) { DeviceHeader(device, onClick = {}) } }
+        compose.setContent { view = LocalView.current; CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(UiSize.Medium) { DeviceHeader(device, onClick = {}) } } }
         val states = listOf(
             TailnetState.Off, TailnetState.Starting, TailnetState.NeedsLogin("https://login.example/abc"), TailnetState.LoggedOut,
             TailnetState.Error("the node is stopped"), TailnetState.Running("", emptyList()),
@@ -63,7 +64,7 @@ class DeviceHeaderSpeechTest {
     @Test fun theRowDisplaysTheConfigurableNodeNameAndUpdatesWhenRenamed() {
         var state by mutableStateOf<TailnetState>(TailnetState.Running("velo.tail12345.ts.net", listOf("192.0.2.40")))
         var nodeName by mutableStateOf("velo")
-        compose.setContent { VeloTheme(UiSize.Medium) { DeviceHeader(deviceRow(state, paused = false, nodeName = nodeName), onClick = {}) } }
+        compose.setContent { CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(UiSize.Medium) { DeviceHeader(deviceRow(state, paused = false, nodeName = nodeName), onClick = {}) } } }
         compose.onNodeWithTag("this-device-name", useUnmergedTree = true).assertTextEquals("velo")
 
         nodeName = "my-velvet"

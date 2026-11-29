@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AddToPhotos
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LaptopMac
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.PushPin as PushPinOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,6 +46,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.DiscoveredServer
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.R
+import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
@@ -92,7 +94,7 @@ internal class SidebarHost private constructor(
  * Status of the local phone, shown above (not as part of) the remote list: its [name], the [line]
  * under it, the node's [state] word, and its dot ([chip]): the Tailscale page's words and colour.
  */
-data class DeviceRow(val name: String, val line: String, val state: String, val chip: TailnetChip) {
+data class DeviceRow(val name: String, val line: String, val state: String, val chip: TailnetChip, val icon: String = Settings.DEFAULT_DEVICE_ICON) {
     /**
      * What the row says to a screen reader: its name, the line's address and the dot's word, not the
      * line's state word, so that the state is said once, in the dot's word (#134). The row says the
@@ -110,16 +112,17 @@ data class DeviceRow(val name: String, val line: String, val state: String, val 
  * falling back to "This Device" only when blank, rather than the MagicDNS address on
  * [TailnetState.Running] (#319). Its line says the dot's word, the Tailscale page's chip
  * ([tailnetChip]), except that a running node says Running; so while Android holds the network
- * back ([paused]) both say Paused, unless the node is off.
+ * back ([paused]) both say Paused, unless the node is off. Its [icon] is the one chosen on This Device's screen
+ * ([io.github.yhzion.velo.Settings.deviceIcon], #318).
  */
-fun deviceRow(state: TailnetState, paused: Boolean, nodeName: String): DeviceRow {
+fun deviceRow(state: TailnetState, paused: Boolean, nodeName: String, icon: String = Settings.DEFAULT_DEVICE_ICON): DeviceRow {
     // The dot is the Tailscale page's chip, so its words and colour agree with that page in every state.
     val chip = tailnetChip(state, paused)
     val running = state as? TailnetState.Running
     val word = if (running != null && !paused) "Running" else chip.text
     val name = nodeName.trim().ifEmpty { "This Device" }
     val ip = running?.ips?.firstOrNull()
-    return DeviceRow(name, if (ip.isNullOrBlank()) word else "$ip · $word", word, chip)
+    return DeviceRow(name, if (ip.isNullOrBlank()) word else "$ip · $word", word, chip, icon)
 }
 
 /**
@@ -164,6 +167,8 @@ class SidebarActions(
     val closeTab: (Remote, TabRow) -> Unit,
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},
+    /** Remote: "Change Icon…" saved the icon [icon] (its id) for the remote on this phone ([RemoteIconDialog]). */
+    val changeRemoteIcon: (Remote, icon: String) -> Unit = { _, _ -> },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -803,7 +808,7 @@ internal fun DeviceHeader(device: DeviceRow, onClick: () -> Unit) {
         // later one covers whole: folded into the list (#209), the row half under the Filter field lost the dot (#287).
         .semantics { contentDescription = device.description }.heightIn(min = 53.bd).padding(start = 4.bd, end = 4.bd, top = 6.bd, bottom = 12.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
-        Icon(Icons.Outlined.Smartphone, null, Modifier.size(20.bd), tint = c.secondary)
+        Icon(painterResource(remoteIconDrawable(device.icon, forDevice = true)), null, Modifier.size(20.bd).testTag("this-device-icon"), tint = c.secondary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.bd)) {
             Text(device.name, Modifier.testTag("this-device-name").fillMaxWidth().semantics { hideFromAccessibility() }, color = c.text, style = type.header.copy(fontWeight = FontWeight.SemiBold).naturalLines(),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -829,6 +834,7 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, a
     val note = remoteRowNote(status, host.removed, host.needsAnswer)
     val items = remoteMenu(status, host.removed, isSshLocator(remote.url))
     var menu by remember { mutableStateOf(false) }
+    var choosingIcon by remember { mutableStateOf(false) }
     val name = remote.label.ifEmpty { "Remote" }
     val c = VeloTheme.surface
     val button = Modifier.size(40.bd, 48.bd)
@@ -847,7 +853,7 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, a
         .semantics { contentDescription = remoteRowDescription(name, note, dot); if (host.active) selected = true }
         .heightIn(min = 56.bd).padding(start = 18.bd, end = 4.bd, top = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
-        Icon(Icons.Outlined.LaptopMac, null, Modifier.size(22.bd), tint = when {
+        Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(22.bd).testTag("remote-row-icon-$name"), tint = when {
             host.active -> c.accent
             note != null -> c.secondary
             else -> c.text
@@ -877,11 +883,14 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, a
                         RemoteAction.Rename -> actions.renameRemote(remote)
                         RemoteAction.SshDetails -> actions.sshDetails(remote)
                         RemoteAction.Remove -> actions.removeRemote(remote)
+                        RemoteAction.ChangeIcon -> choosingIcon = true
                     }
-                }, icon = remoteActionIcon(item.action), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
+                }, glyph = remoteActionGlyph(item.action, remote.icon), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
             }
         }
     }
+    if (choosingIcon) RemoteIconDialog(name, remote.icon, forDevice = false, onSave = { actions.changeRemoteIcon(remote, it) },
+        onDismiss = { choosingIcon = false })
 }
 
 /**
@@ -905,13 +914,19 @@ private fun NewSessionButton(remote: String, onClick: () -> Unit) {
     }
 }
 
-/** The icon of a remote menu's item; the Saved list in Settings gives its items the same. */
+/** The icon of a remote menu's item; the Saved list in Settings gives its items the same. Change Icon… draws the remote's own ([remoteActionGlyph]). */
 internal fun remoteActionIcon(action: RemoteAction) = when (action) {
     RemoteAction.NewSession -> Icons.Outlined.AddToPhotos
     RemoteAction.Rename -> Icons.Default.Edit
     RemoteAction.SshDetails -> Icons.Outlined.Key
     RemoteAction.Remove -> Icons.Default.Delete
+    RemoteAction.ChangeIcon -> Icons.Outlined.LaptopMac
 }
+
+/** The glyph of a remote menu's item ([remoteActionIcon]): Change Icon… shows the remote's current icon [icon] (#318). */
+@Composable
+internal fun remoteActionGlyph(action: RemoteAction, icon: String): Painter =
+    if (action == RemoteAction.ChangeIcon) painterResource(remoteIconDrawable(icon, forDevice = false)) else rememberVectorPainter(remoteActionIcon(action))
 
 /**
  * The connection's mark as a dot ([connectionMark]): the colour of its level and its words, the

@@ -20,6 +20,7 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,6 +41,8 @@ import io.github.yhzion.velo.openSshPem
 import io.github.yhzion.velo.core.ForwardInfo
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.readNotice
+import io.github.yhzion.velo.ui.FakeRemoteIconRules
+import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.PaneText
 import io.github.yhzion.velo.ui.SettingsCategory
@@ -107,6 +110,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     var notices: Map<String, String> = emptyMap()
     private val assets = context.assets
     override fun readNotice(asset: String) = notices[asset] ?: readNotice(asset, assets::open)
+    override fun setRemoteIcon(id: String, icon: String) { saved = saved.map { if (it.id == id) it.copy(icon = icon) else it } }
+    override fun setDeviceIcon(icon: String) = settings.saveDeviceIcon(icon)
 }
 
 /** The boards' list of licenses (SetLicenses block). */
@@ -187,8 +192,12 @@ private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> 
     val host = remember { FakeSettingsHost(context).apply { boardSample(context); prepare() } }
     val layer = remember { OverlayLayer() }
     VeloTheme(UiSize.Medium) {
-        OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-            SettingsPanel(host, onClose = {}, start = route)
+        CompositionLocalProvider(
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+        ) {
+            OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
+                SettingsPanel(host, onClose = {}, start = route)
+            }
         }
     }
 }

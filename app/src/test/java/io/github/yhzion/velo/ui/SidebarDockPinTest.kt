@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -57,14 +58,18 @@ class SidebarDockPinTest {
 
     private fun show() {
         compose.setContent {
-            VeloTheme(size = size) {
-                val gap = VeloTheme.sizes.gap
-                val fit = sidebarFit(settings.sidebarDocked, gap, gap)
-                Row(Modifier.fillMaxSize()) {
-                    if (open) Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(), sidebarSlot(fit.place),
-                        actions { open = toggleSidebarDock(settings.sidebarDocked, settings::saveSidebarDocked) },
-                        docked = dockSwitch(fit.dockable, settings.sidebarDocked))
-                    if (!open || fit.place == SidebarPlace.Beside) Box(Modifier.testTag("panes").weight(1f).fillMaxHeight())
+            CompositionLocalProvider(
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            ) {
+                VeloTheme(size = size) {
+                    val gap = VeloTheme.sizes.gap
+                    val fit = sidebarFit(settings.sidebarDocked, gap, gap)
+                    Row(Modifier.fillMaxSize()) {
+                        if (open) Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(), sidebarSlot(fit.place),
+                            actions { open = toggleSidebarDock(settings.sidebarDocked, settings::saveSidebarDocked) },
+                            docked = dockSwitch(fit.dockable, settings.sidebarDocked))
+                        if (!open || fit.place == SidebarPlace.Beside) Box(Modifier.testTag("panes").weight(1f).fillMaxHeight())
+                    }
                 }
             }
         }

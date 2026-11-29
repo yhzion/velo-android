@@ -155,6 +155,10 @@ class Settings(
      */
     var sidebarDocked by mutableStateOf(prefs.getBoolean("sidebarDocked", false))
         private set
+    /** The icon of the This Device row (an id of `native/src/sidebar/RemoteIcon.zig`), chosen on This Device's screen; the phone until then. */
+    var deviceIcon by mutableStateOf(prefs.getString("deviceIcon", null) ?: DEFAULT_DEVICE_ICON)
+        private set
+    fun saveDeviceIcon(v: String) { deviceIcon = v; prefs.edit().putString("deviceIcon", v).apply() }
 
     fun saveKeepScreenOn(value: Boolean) {
         keepScreenOn = value
@@ -191,6 +195,7 @@ class Settings(
         val ALL_KEYS = listOf("/", "Esc", "Tab", "BackTab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn", "~", "|", "-", "Space", "Paste", "Backspace", "Delete")
         const val DEFAULT_KEY_BAR = "/,Ctrl,Esc,Tab,Left,Down,Up,Right,Backspace"
         const val DEFAULT_TAILNET_NAME = "velo"
+        const val DEFAULT_DEVICE_ICON = "phone"
     }
 }
 
@@ -494,6 +499,9 @@ class AppController(
 
     /** Rename the saved remote [id] on this phone; a blank [label] changes nothing. No server is told. */
     fun renameRemote(id: String, label: String) = remotes.rename(id, label)
+
+    /** Give the saved remote [id] the icon [icon] (its id) on this phone. No server is told. */
+    fun setRemoteIcon(id: String, icon: String) = remotes.setIcon(id, icon)
 
     /**
      * Forget the remote [id]: it leaves the phone with its reconnect token and last session,

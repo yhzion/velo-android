@@ -12,22 +12,26 @@ import io.github.yhzion.velo.core.WindowInfo
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
 data class MenuItem<out A>(val action: A, val label: String, val enabled: Boolean = true, val note: String? = null)
 
-enum class RemoteAction { NewSession, Rename, SshDetails, Remove }
+enum class RemoteAction { NewSession, Rename, SshDetails, Remove, ChangeIcon }
 
 /**
- * A remote row's `…` menu. A session can only be made on a connected remote; renaming and
- * removing change the phone's list and need no connection. An [ssh] remote also has "SSH
+ * A remote row's `…` menu. A session can only be made on a connected remote; renaming, choosing
+ * its icon ("Change Icon…", #318) and removing change the phone's list and need no connection. An [ssh] remote also has "SSH
  * details" ([SshDetailsPanel]): what the phone remembers for its login, each with a Forget,
  * which needs no connection either. The removed remote has no menu.
  */
 fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false): List<MenuItem<RemoteAction>> = if (removed) emptyList() else listOf(
     MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"),
     MenuItem(RemoteAction.Rename, "Rename…"),
+    MenuItem(RemoteAction.ChangeIcon, CHANGE_ICON),
 ) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** A saved remote's `…` menu in Settings: a remote row's ([remoteMenu]) without New Session. */
 fun savedRemoteMenu(ssh: Boolean): List<MenuItem<RemoteAction>> =
-    listOf(MenuItem(RemoteAction.Rename, "Rename…")) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+    listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, CHANGE_ICON)) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+
+/** The remote menus' item that opens the icon dialog ([RemoteIconDialog]). */
+const val CHANGE_ICON = "Change Icon…"
 
 /** "SSH details" for an [ssh] remote; nothing for any other. */
 private fun sshDetailsItems(ssh: Boolean): List<MenuItem<RemoteAction>> =

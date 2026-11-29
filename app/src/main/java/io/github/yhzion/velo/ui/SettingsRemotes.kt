@@ -15,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material3.Icon
@@ -115,6 +114,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var detailsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var iconId by rememberSaveable { mutableStateOf<String?>(null) }
     val c = VeloTheme.surface
     val state = host.tailnetState
     // Reading the phone key is Keystore work: off the main thread, as the key page reads it.
@@ -155,6 +155,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                             RemoteAction.SshDetails -> detailsId = remote.id
                             RemoteAction.Remove -> removingId = remote.id
                             RemoteAction.NewSession -> Unit
+                            RemoteAction.ChangeIcon -> iconId = remote.id
                         }
                     }
                     // The remote's ports forwarded to the phone (#226): they stay until stopped here.
@@ -190,6 +191,10 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
             "Rename Remote", remote.label, allowEmpty = false,
             onRename = { host.renameRemote(remote.id, it) }, onDismiss = { renamingId = null },
         )
+    }
+    host.saved.firstOrNull { it.id == iconId }?.let { remote ->
+        RemoteIconDialog(remote.label.ifEmpty { "Remote" }, remote.icon, forDevice = false, onSave = { host.setRemoteIcon(remote.id, it) },
+            onDismiss = { iconId = null })
     }
     // A remote removed meanwhile takes its panel with it.
     host.saved.firstOrNull { it.id == detailsId }?.let { remote ->
@@ -240,7 +245,7 @@ private fun SavedRemoteRow(remote: Remote, menuOpen: Boolean, onAction: (RemoteA
             .padding(start = VeloTheme.space.s16, end = VeloTheme.space.s4, top = VeloTheme.space.s8, bottom = VeloTheme.space.s8),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
-        Icon(Icons.Default.Computer, null, Modifier.size(VeloTheme.medium(22.dp)), tint = c.accent)
+        Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(VeloTheme.medium(22.dp)).testTag("saved-remote-icon-$name"), tint = c.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
             Text(name, Modifier.fillMaxWidth().testTag("saved-remote-name-$name"), style = VeloTheme.type.body, color = c.text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -256,7 +261,7 @@ private fun SavedRemoteRow(remote: Remote, menuOpen: Boolean, onAction: (RemoteA
                     MenuItem(item.label, onClick = {
                         menu = false
                         onAction(item.action)
-                    }, Modifier.testTag("remote-menu-${remoteActionTag(item.action)}"), icon = remoteActionIcon(item.action), enabled = item.enabled,
+                    }, glyph = remoteActionGlyph(item.action, remote.icon), Modifier.testTag("remote-menu-${remoteActionTag(item.action)}"), enabled = item.enabled,
                         destructive = item.action == RemoteAction.Remove)
                 }
             }
@@ -271,6 +276,7 @@ private fun remoteActionTag(action: RemoteAction) = when (action) {
     RemoteAction.SshDetails -> "ssh-details"
     RemoteAction.Remove -> "remove"
     RemoteAction.NewSession -> "new-session"
+    RemoteAction.ChangeIcon -> "change-icon"
 }
 
 /** Add Remote…: the saved group's last row, in the accent, as a link to the dialog. */
