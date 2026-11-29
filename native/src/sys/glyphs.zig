@@ -1,11 +1,14 @@
 //! `pane.GlyphSource` over `CoreListener.rasterizeGlyph([BZZIII)[B`. Kotlin draws the
-//! glyph with Android fonts and returns tightly packed pixels: A8 coverage
-//! (len == w*h) or premultiplied RGBA8888 (len == w*h*4), where w is one cell wide
-//! (two when `wide`) and h is the cell height.
+//! glyph with Android fonts and returns a 4-byte little-endian header (`w: u16`, `offset_x: i16`)
+//! followed by tightly packed pixels: A8 coverage (len == w*h) or premultiplied RGBA8888
+//! (len == w*h*4), where `w` may exceed one cell wide for horizontal overhang (#352) and
+//! `h` is the cell height.
 const std = @import("std");
 const pane = @import("pane");
 const jni = @import("jni.zig");
 const c = jni.c;
+
+pub const header_bytes: usize = 4;
 
 const gpa = std.heap.c_allocator;
 
@@ -116,17 +119,26 @@ pub const Glyphs = struct {
         // Null: the font has no glyph for this text.
         const result = jni.callObject(env, self.listener, self.rasterize_glyph, &args) orelse return null;
 
-        const len: usize = @intCast(env.*.*.GetArrayLength.?(env, result));
-        const area = @as(usize, w) * h;
-        if (len != area and len != area * 4) {
-            jni.log(.warn, "rasterizeGlyph returned {d} bytes for a {d}x{d} glyph", .{ len, w, h });
+        const raw_len = env.*.*.GetArrayLength.?(env, result);
+        if (raw_len < header_bytes) {
+            jni.log(.warn, "rasterizeGlyph returned {d} bytes (shorter than {d}-byte header)", .{ raw_len, header_bytes });
             return null;
         }
+        const len: usize = @intCast(raw_len);
 
         const buffer = threadBuffer() orelse return null;
         buffer.resize(gpa, len) catch return null;
         env.*.*.GetByteArrayRegion.?(env, result, 0, @intCast(len), @ptrCast(buffer.items.ptr));
         if (jni.clearException(env)) return null;
-        return .{ .pixels = buffer.items, .w = w, .h = h };
+
+        const bm_w: u32 = std.mem.readInt(u16, buffer.items[0..2], .little);
+        const offset_x: i16 = std.mem.readInt(i16, buffer.items[2..4], .little);
+        const pixels = buffer.items[header_bytes..];
+        const area = @as(usize, bm_w) * h;
+        if (bm_w == 0 or (pixels.len != area and pixels.len != area * 4)) {
+            jni.log(.warn, "rasterizeGlyph returned {d} pixel bytes for a {d}x{d} glyph", .{ pixels.len, bm_w, h });
+            return null;
+        }
+        return .{ .pixels = pixels, .w = bm_w, .h = h, .offset_x = offset_x };
     }
 };

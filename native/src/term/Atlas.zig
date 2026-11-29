@@ -13,6 +13,8 @@ pub const Slot = struct {
     y: u16 = 0,
     w: u16 = 0,
     h: u16 = 0,
+    /// Horizontal offset in glyph px from the cell's left edge (italic overhang, #352).
+    offset_x: i16 = 0,
     /// RGBA plane when true, A8 plane otherwise.
     color: bool = false,
 
@@ -118,13 +120,14 @@ pub const Atlas = struct {
 
     /// Store a bitmap under `key`. `pixels == null` records a negative entry so
     /// the glyph source is not asked again. A8 when len == w*h, RGBA when w*h*4.
-    pub fn put(a: *Atlas, key: []const u8, pixels: ?[]const u8, w: u32, h: u32) !Slot {
+    pub fn put(a: *Atlas, key: []const u8, pixels: ?[]const u8, w: u32, h: u32, offset_x: i16) !Slot {
         var slot: Slot = .{};
         if (pixels) |px| if (w > 0 and h > 0) {
             const n = @as(usize, w) * h;
             const plane: ?*Plane = if (px.len == n) &a.mask else if (px.len == n * 4) &a.color else null;
             if (plane) |p| if (try p.place(a.gpa, w, h)) |s| {
                 slot = s;
+                slot.offset_x = offset_x;
                 slot.color = p == &a.color;
                 p.blit(slot, px);
             };

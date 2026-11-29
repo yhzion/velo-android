@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
@@ -17,12 +18,16 @@ import android.os.Build
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.ceil
 import java.util.Locale
 
 /**
- * Renders one grapheme into a cell-sized bitmap for the core's glyph atlas.
- * Returns A8 (w*h bytes) for text glyphs, RGBA8888 premultiplied (w*h*4 bytes) for color emoji,
- * or null when no face covers the grapheme. The core distinguishes formats by length.
+ * Renders one grapheme into a bitmap for the core's glyph atlas.
+ * Returns a 4-byte little-endian header (`w: u16`, `offsetX: i16`) followed by A8 (`w*h` bytes) for
+ * text glyphs or premultiplied RGBA8888 (`w*h*4` bytes) for color emoji, or null when no face covers
+ * the grapheme. Italic glyphs may widen past the cell so overhanging strokes are not clipped (#352).
+ * The core distinguishes formats by pixel payload length.
  *
  * Font size and baseline depend only on (cellW, cellH) and come from the terminal font's
  * regular face, so Latin, Hangul, symbols and emoji share one size and one baseline. A glyph
@@ -77,9 +82,11 @@ class GlyphRasterizer(private val assets: AssetManager) {
         textLocale = Locale.KOREAN
     }
 
+    private val textBounds = Rect()
     private var metricsKey = -1L
     private var textSize = 0f
     private var baseline = 0f
+    private var capHeight = 0f
 
     var font: TerminalFont = TerminalFont.JETBRAINS
         @Synchronized set(value) {
@@ -184,6 +191,17 @@ class GlyphRasterizer(private val assets: AssetManager) {
         const val EMOJI = "fonts/Noto-COLRv1.ttf"
         /** The shared Powerline, emoji and Hangul fallback files. */
         val KEPT = setOf(SYMBOL_FALLBACK, EMOJI) + TerminalFont.D2CODING.assets
+        /** 4-byte little-endian header: `u16 width`, `i16 offsetX` (#352). */
+        const val HEADER_BYTES = 4
+        /** Largest glyph width `Atlas.Plane.place` accepts (`page_size - 1`). */
+        private const val MAX_GLYPH_WIDTH = 1023
+
+        fun writeHeader(dst: ByteArray, width: Int, offsetX: Int) {
+            dst[0] = (width and 0xFF).toByte()
+            dst[1] = ((width ushr 8) and 0xFF).toByte()
+            dst[2] = (offsetX and 0xFF).toByte()
+            dst[3] = ((offsetX ushr 8) and 0xFF).toByte()
+        }
     }
 
     /** One size per cell: the 'M' advance equals cellW; ascent+descent is centered in cellH. */
@@ -199,6 +217,8 @@ class GlyphRasterizer(private val assets: AssetManager) {
         paint.textSize = textSize
         val fm = paint.fontMetrics
         baseline = (cellH - (fm.descent - fm.ascent)) / 2f - fm.ascent
+        paint.getTextBounds("H", 0, 1, textBounds)
+        capHeight = if (textBounds.height() > 0) textBounds.height().toFloat() else -fm.ascent * 0.7f
         metricsKey = key
     }
 
@@ -206,8 +226,9 @@ class GlyphRasterizer(private val assets: AssetManager) {
     fun rasterize(utf8: ByteArray, bold: Boolean, italic: Boolean, cellW: Int, cellH: Int, columns: Int): ByteArray? {
         val text = String(utf8, Charsets.UTF_8)
         if (text.isEmpty() || cellW <= 0 || cellH <= 0 || columns !in 1..3) return null
-        cellMetrics(cellW, cellH)
         val w = cellW * columns
+        if (w > 0xFFFF) return null // wider than the header's u16
+        cellMetrics(cellW, cellH)
         val style = (if (bold) Typeface.BOLD else 0) or (if (italic) Typeface.ITALIC else 0)
         val cps = text.codePoints().toArray()
         val color = 0xFE0E !in cps && (0xFE0F in cps || 0x20E3 in cps ||
@@ -258,20 +279,63 @@ class GlyphRasterizer(private val assets: AssetManager) {
             paint.textScaleX = w / adv
             adv = paint.measureText(text)
         }
-        val x = (w - adv) / 2f
+        // Pivot synthetic italic around mid cap-height rather than the baseline so upper strokes
+        // stay centered in the cell instead of lurching rightward (#352).
+        val skewShift = if (paint.textSkewX != 0f && textSize > 0f) {
+            paint.textSkewX * capHeight * (paint.textSize / textSize) * 0.5f
+        } else 0f
+        val x = (w - adv) / 2f + skewShift
+        val bpp = if (color) 4 else 1
+        val alphaOff = if (color) 3 else 0
+        // Italic glyphs (dedicated faces or synthetic shear) may extend past their cell edges.
+        // Draw into a horizontally padded bitmap and trim back to the union of the cell and ink;
+        // operator ligatures keep exact cell width for per-cell UV slicing in the renderer (#352).
+        val pad = if (italic && !operatorRun) {
+            val maxPad = ((MAX_GLYPH_WIDTH - w) / 2).coerceAtLeast(0)
+            maxOf(ceil(cellW * 0.5f).toInt(), ceil(abs(paint.textSkewX) * cellH).toInt(), 1).coerceAtMost(maxPad)
+        } else 0
+        val bufW = w + 2 * pad
 
-        val bmp = Bitmap.createBitmap(w, cellH, if (color) Bitmap.Config.ARGB_8888 else Bitmap.Config.ALPHA_8)
-        Canvas(bmp).drawText(text, x, y, paint)
-        val out = ByteBuffer.allocate(bmp.byteCount)
-        bmp.copyPixelsToBuffer(out)
-        val rowLen = w * (if (color) 4 else 1)
+        val bmp = Bitmap.createBitmap(bufW, cellH, if (color) Bitmap.Config.ARGB_8888 else Bitmap.Config.ALPHA_8)
+        Canvas(bmp).drawText(text, x + pad, y, paint)
+        val raw = ByteBuffer.allocate(bmp.byteCount)
+        bmp.copyPixelsToBuffer(raw)
         val stride = bmp.rowBytes
         val bmpH = bmp.height
         bmp.recycle()
-        val src = out.array()
-        if (stride == rowLen) return src
-        val packed = ByteArray(rowLen * bmpH)
-        for (row in 0 until bmpH) System.arraycopy(src, row * stride, packed, row * rowLen, rowLen)
+        val src = raw.array()
+
+        var cropLeft = pad
+        var cropRight = pad + w
+        if (pad > 0) {
+            for (row in 0 until bmpH) {
+                val rowBase = row * stride
+                var col = 0
+                while (col < cropLeft) {
+                    if (src[rowBase + col * bpp + alphaOff] != 0.toByte()) {
+                        cropLeft = col
+                        break
+                    }
+                    col++
+                }
+                var rcol = bufW - 1
+                while (rcol >= cropRight) {
+                    if (src[rowBase + rcol * bpp + alphaOff] != 0.toByte()) {
+                        cropRight = rcol + 1
+                        break
+                    }
+                    rcol--
+                }
+            }
+        }
+        val outW = cropRight - cropLeft
+        val offsetX = cropLeft - pad
+        val outRowLen = outW * bpp
+        val packed = ByteArray(HEADER_BYTES + outRowLen * bmpH)
+        writeHeader(packed, outW, offsetX)
+        for (row in 0 until bmpH) {
+            System.arraycopy(src, row * stride + cropLeft * bpp, packed, HEADER_BYTES + row * outRowLen, outRowLen)
+        }
         return packed
     }
 

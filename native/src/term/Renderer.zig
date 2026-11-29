@@ -35,16 +35,21 @@ const Inst = extern struct {
 const Row = struct {
     bg: std.ArrayList(Inst) = .empty,
     fg: std.ArrayList(Inst) = .empty,
+    /// Grid column of each entry in `fg` (parallel to `fg`), so overhanging glyphs whose
+    /// `rect[0]` shifts off the cell's left edge still match their cell (#352).
+    fg_col: std.ArrayList(u16) = .empty,
     deco: std.ArrayList(Inst) = .empty,
 
     fn clear(r: *Row) void {
         r.bg.clearRetainingCapacity();
         r.fg.clearRetainingCapacity();
+        r.fg_col.clearRetainingCapacity();
         r.deco.clearRetainingCapacity();
     }
     fn deinit(r: *Row, gpa: std.mem.Allocator) void {
         r.bg.deinit(gpa);
         r.fg.deinit(gpa);
+        r.fg_col.deinit(gpa);
         r.deco.deinit(gpa);
     }
 };
@@ -353,7 +358,7 @@ fn drawMissing(r: *R) bool {
             Trace.begin("Renderer.findGlyph");
             defer Trace.end();
             if (cache.find(key, r.glyph_w, r.glyph_h, m.columns, r.gpa, &r.shared_px)) |size| {
-                _ = r.atlas.put(key, r.shared_px.items, size.w, size.h) catch {};
+                _ = r.atlas.put(key, r.shared_px.items, size.w, size.h, size.offset_x) catch {};
                 continue;
             }
         }
@@ -363,9 +368,9 @@ fn drawMissing(r: *R) bool {
         Trace.end();
         // Only what was drawn is shared: a glyph the font lacks now may come with a font file
         // read later, so the atlas alone remembers it is missing.
-        if (bm) |b| if (g.cache) |cache| cache.keep(epoch, key, r.glyph_w, r.glyph_h, m.columns, b.pixels, b.w, b.h);
+        if (bm) |b| if (g.cache) |cache| cache.keep(epoch, key, r.glyph_w, r.glyph_h, m.columns, b.pixels, b.w, b.h, b.offset_x);
         // A glyph the atlas cannot take is looked for again by the next frame.
-        _ = (if (bm) |b| r.atlas.put(key, b.pixels, b.w, b.h) else r.atlas.put(key, null, 0, 0)) catch {};
+        _ = (if (bm) |b| r.atlas.put(key, b.pixels, b.w, b.h, b.offset_x) else r.atlas.put(key, null, 0, 0, 0)) catch {};
     } else true;
     r.missing.clearRetainingCapacity();
     r.missing_keys.clearRetainingCapacity();
@@ -1131,6 +1136,24 @@ fn cut(inst: Inst, top: f32, bottom: f32) ?Inst {
     return kept;
 }
 
+/// `inst` with what lies left of `left` or right of `right` px of the grid cut off: its rect
+/// and texels. The block cursor redraws with it, within its block, the glyph of its cell and
+/// the overhang of a neighbouring glyph that lies under the block (#352). Null when nothing is left.
+fn cutX(inst: Inst, left: f32, right: f32) ?Inst {
+    const kept_left = @max(inst.rect[0], left);
+    const kept_right = @min(inst.rect[0] + inst.rect[2], right);
+    if (kept_left >= kept_right) return null;
+    var kept = inst;
+    if (inst.mode != 0 and inst.uv[2] > 0) {
+        const px_per_texel = inst.rect[2] / inst.uv[2];
+        kept.uv[0] = inst.uv[0] + (kept_left - inst.rect[0]) / px_per_texel;
+        kept.uv[2] = (kept_right - kept_left) / px_per_texel;
+    }
+    kept.rect[0] = kept_left;
+    kept.rect[2] = kept_right - kept_left;
+    return kept;
+}
+
 /// Called with the pane lock held: the frame follows the pane's cell size. True when every
 /// row must be built again. While a pinch changes the scale, the glyphs drawn so far are
 /// kept and stretched to the cells; the size it settles at draws them again, once (#334).
@@ -1153,15 +1176,16 @@ fn followCellSize(r: *R) bool {
     return true;
 }
 
-/// The quad of atlas glyph `s` with its left top at (x, y): the glyph's size, stretched by
-/// as much as the cells have grown since it was drawn.
+/// The quad of atlas glyph `s` for a cell whose left top is at (x, y): shifted by the glyph's
+/// bearing offset (#352) and stretched by as much as the cells have grown since it was drawn.
 fn glyphQuad(r: *const R, s: AtlasMod.Slot, x: f32, y: f32, color: [4]u8) Inst {
     const sw: f32 = @floatFromInt(s.w);
     const sh: f32 = @floatFromInt(s.h);
+    const ox: f32 = @floatFromInt(s.offset_x);
     const kx = @as(f32, @floatFromInt(r.cell_w)) / @as(f32, @floatFromInt(r.glyph_w));
     const ky = @as(f32, @floatFromInt(r.cell_h)) / @as(f32, @floatFromInt(r.glyph_h));
     return .{
-        .rect = .{ x, y, sw * kx, sh * ky },
+        .rect = .{ x + ox * kx, y, sw * kx, sh * ky },
         .uv = .{ @floatFromInt(s.x), @floatFromInt(s.y), sw, sh },
         .layer = @floatFromInt(s.page),
         .mode = if (s.color) 2 else 1,
@@ -1190,8 +1214,8 @@ fn preeditBaseVisible(r: *const R, cell: PaneMod.PreeditCell, row_idx: u16, colo
     for (row.bg.items) |quad| {
         if (quad.rect[0] == x) bg = quad.color;
     }
-    for (row.fg.items) |glyph| {
-        if (glyph.rect[0] == x) return glyph.mode == 2 or !std.mem.eql(u8, glyph.color[0..3], bg[0..3]);
+    for (row.fg.items, row.fg_col.items) |glyph, col| {
+        if (col == cell.col) return glyph.mode == 2 or !std.mem.eql(u8, glyph.color[0..3], bg[0..3]);
     }
     return false;
 }
@@ -1285,15 +1309,18 @@ fn appendCursor(r: *R, colors: c.GhosttyRenderStateColors) !void {
         },
         // Block: opaque in the cursor colour, with the glyph under it redrawn in the
         // background colour so it stays readable (a translucent block blended into the
-        // background and left a dark cursor on dark themes).
+        // background and left a dark cursor on dark themes). Redrawn within the block only:
+        // an italic glyph's overhang outside it keeps its colour, and the overhang of a
+        // neighbouring glyph under the block is drawn again in its own colour (#352).
         else => {
             try r.frame.append(r.gpa, solid(x, y, w, ch, rgba(col, 255)));
-            if (rowAt(r, cur.viewport_y)) |row| for (row.fg.items) |g| {
-                if (g.rect[0] == x and g.mode == 1) {
-                    var inv = g;
-                    inv.color = rgba(colors.background, 255);
-                    try r.frame.append(r.gpa, inv);
-                }
+            const cur_col: u16 = if (cur.wide_tail and cur.viewport_x > 0) cur.viewport_x - 1 else cur.viewport_x;
+            // In the row's order, so that ink which overlaps keeps its order.
+            if (rowAt(r, cur.viewport_y)) |row| for (row.fg.items, row.fg_col.items) |g, cell_col| {
+                if (g.mode != 1) continue;
+                var part = cutX(g, x, x + w) orelse continue;
+                if (cell_col == cur_col) part.color = rgba(colors.background, 255);
+                try r.frame.append(r.gpa, part);
             };
         },
     }
@@ -1380,16 +1407,19 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
                         const n = start.len + 1;
                         if (supportedOperator(operator_text[0..n])) {
                             if (try glyphSlot(r, operator_text[0..n], flags, n)) |slot| {
-                                // Each cell owns its portion of the shaped bitmap. Cursor
-                                // inversion, selection, and hit testing retain grid positions.
+                                // Each cell owns one cell of the shaped bitmap and lies on its own cell of the
+                                // grid, whatever the leading glyph overhung: cursor inversion, selection and
+                                // hit testing keep grid positions.
                                 const first = row.fg.items.len - start.len;
-                                var next = row.fg.items[first];
-                                next.rect[0] = px;
+                                const next = row.fg.items[first];
                                 try row.fg.append(r.gpa, next);
-                                // The portions are in atlas texels: cells of the glyph size.
+                                errdefer _ = row.fg.pop();
+                                try row.fg_col.append(r.gpa, x);
                                 const gw: f32 = @floatFromInt(r.glyph_w);
                                 const gh: f32 = @floatFromInt(r.glyph_h);
                                 for (row.fg.items[first..], 0..) |*cell, i| {
+                                    cell.rect[0] = @as(f32, @floatFromInt(start.col + @as(u16, @intCast(i)))) * cw;
+                                    cell.rect[2] = cw;
                                     cell.uv = .{ @as(f32, @floatFromInt(slot.x)) + @as(f32, @floatFromInt(i)) * gw, @floatFromInt(slot.y), gw, gh };
                                     cell.layer = @floatFromInt(slot.page);
                                 }
@@ -1405,6 +1435,8 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
                         if (span == 1 and utf8.len == 1 and std.mem.indexOfScalar(u8, "-=<!>:&|", utf8[0]) != null)
                             previous = .{ .chars = .{ utf8[0], 0 }, .len = 1, .col = x, .style = style, .selected = selected };
                         try row.fg.append(r.gpa, glyphQuad(r, s, px, py, rgba(fg, fg_a)));
+                        errdefer _ = row.fg.pop();
+                        try row.fg_col.append(r.gpa, x);
                     }
                 }
             }
@@ -1451,7 +1483,7 @@ fn glyphSlot(r: *R, utf8: []const u8, flags: c.GhosttyStyleFlags, columns: u32) 
         const n = @as(usize, glyph_w) * r.glyph_h;
         try r.scratch.resize(r.gpa, n);
         _ = BoxDraw.render(cp, r.scratch.items, glyph_w, r.glyph_h);
-        slot = try r.atlas.put(key, r.scratch.items, glyph_w, r.glyph_h);
+        slot = try r.atlas.put(key, r.scratch.items, glyph_w, r.glyph_h, 0);
     } else if (r.glyphs_later) {
         // Drawn after the build, without the pane lock (`completeFrame`): the cell waits.
         try noteMissing(r, key, fl.bold, fl.italic, columns);
@@ -1461,7 +1493,7 @@ fn glyphSlot(r: *R, utf8: []const u8, flags: c.GhosttyStyleFlags, columns: u32) 
         Trace.begin("Renderer.rasterizeGlyph");
         const bm = g.rasterize(g.ctx, utf8, fl.bold, fl.italic, r.glyph_w, r.glyph_h, columns);
         Trace.end();
-        slot = if (bm) |b| try r.atlas.put(key, b.pixels, b.w, b.h) else try r.atlas.put(key, null, 0, 0);
+        slot = if (bm) |b| try r.atlas.put(key, b.pixels, b.w, b.h, b.offset_x) else try r.atlas.put(key, null, 0, 0, 0);
     }
     return if (slot.empty()) null else slot;
 }
@@ -3180,4 +3212,131 @@ test "gl: the window's perform hook is where the platform's struct ANativeWindow
     // (the struct's size) that reaches past `perform`.
     try std.testing.expectEqual(@as(c_int, 0x5f776e64), gl.ANDROID_NATIVE_WINDOW_MAGIC);
     try std.testing.expectEqual(@as(usize, 160), @offsetOf(gl.NativeWindow, "perform") + @sizeOf(usize));
+}
+
+test "an italic glyph's overhang shifts its quad, scales on pinch, survives the shared cache, and the block cursor redraws within its block (#352)" {
+    const allocator = std.testing.allocator;
+    const OverhangSource = struct {
+        pixels: [32 * 32]u8 = @splat(255),
+
+        /// An italic glyph with ink 2 px left and 3 px right of its cell; every other glyph is cell-wide.
+        fn raster(ctx: *anyopaque, _: []const u8, _: bool, italic: bool, w: u32, h: u32, columns: u32) ?PaneMod.GlyphBitmap {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (italic and columns == 1) {
+                const bw = w + 5;
+                return .{ .w = bw, .h = h, .offset_x = -2, .pixels = self.pixels[0 .. bw * h] };
+            }
+            return .{ .w = w * columns, .h = h, .pixels = self.pixels[0 .. w * h * columns] };
+        }
+    };
+    var source: OverhangSource = .{};
+    var cache: PaneMod.GlyphCache = .init(allocator, PaneMod.GlyphCache.default_cap);
+    defer cache.deinit();
+    const glyphs: PaneMod.GlyphSource = .{ .ctx = &source, .rasterize = OverhangSource.raster, .cache = &cache };
+
+    const p = try Pane.create(allocator, glyphs);
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = 200;
+    p.surface_h = 100;
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+
+    // Upright 'X' on column 0 stays on [0, 6). Italic 'T' on column 1 leans 2 px left and 3 px right of
+    // [6, 12). Upright 'A' stays on [12, 18).
+    p.write("X\x1b[3mT\x1b[0mA\x1b[1;2H");
+    try t.build();
+    const t_quad = t.glyph(1);
+    try std.testing.expectEqual([4]f32{ 0, 0, 6, 12 }, t.glyph(0).rect);
+    try std.testing.expectEqual([4]f32{ 4, 0, 11, 12 }, t_quad.rect);
+    try std.testing.expectEqual(@as(f32, 11), t_quad.uv[2]);
+    try std.testing.expectEqual([4]f32{ 12, 0, 6, 12 }, t.glyph(2).rect);
+    // The cell is found by its column, not by where the glyph's quad starts.
+    try std.testing.expect(preeditBaseVisible(&t.r, .{ .utf8 = "T", .col = 1, .span = 1, .base_span = 1 }, 0, t.r.colors));
+
+    // The block cursor on the italic 'T' redraws it inverted within the block; what leans out of the block
+    // keeps its colour. 'X' and 'A' have nothing under the block.
+    const bg = rgba(t.r.colors.background, 255);
+    var tail = t.r.frame.items[t.r.frame.items.len - 2 ..];
+    try std.testing.expectEqual([4]f32{ 6, 0, 6, 12 }, tail[0].rect);
+    try std.testing.expectEqual(@as(f32, 1), tail[1].mode);
+    try std.testing.expectEqual(bg, tail[1].color);
+    try std.testing.expectEqual([4]f32{ 6, 0, 6, 12 }, tail[1].rect);
+    try std.testing.expectEqual(t_quad.uv[0] + 2, tail[1].uv[0]);
+    try std.testing.expectEqual(@as(f32, 6), tail[1].uv[2]);
+
+    // The block on upright 'A' at column 2: the overhang of 'T' under it is drawn again in its own colour,
+    // before the inverted 'A', as the row draws them.
+    p.write("\x1b[2J\x1b[HX\x1b[3mT\x1b[0mA\x1b[1;3H");
+    try t.build();
+    tail = t.r.frame.items[t.r.frame.items.len - 3 ..];
+    try std.testing.expectEqual([4]f32{ 12, 0, 6, 12 }, tail[0].rect);
+    try std.testing.expectEqual(t.glyph(1).color, tail[1].color);
+    try std.testing.expectEqual([4]f32{ 12, 0, 3, 12 }, tail[1].rect);
+    try std.testing.expectEqual(t.glyph(1).uv[0] + 8, tail[1].uv[0]);
+    try std.testing.expectEqual(@as(f32, 3), tail[1].uv[2]);
+    try std.testing.expectEqual(bg, tail[2].color);
+    try std.testing.expectEqual([4]f32{ 12, 0, 6, 12 }, tail[2].rect);
+
+    // The block on upright 'X' at column 0: the inverted 'X', then the overhang of 'T' after it.
+    p.write("\x1b[2J\x1b[HX\x1b[3mT\x1b[0m\x1b[1;1H");
+    try t.build();
+    tail = t.r.frame.items[t.r.frame.items.len - 3 ..];
+    try std.testing.expectEqual(bg, tail[1].color);
+    try std.testing.expectEqual([4]f32{ 0, 0, 6, 12 }, tail[1].rect);
+    try std.testing.expectEqual(t.glyph(1).color, tail[2].color);
+    try std.testing.expectEqual([4]f32{ 4, 0, 2, 12 }, tail[2].rect);
+    try std.testing.expectEqual(t.glyph(1).uv[0], tail[2].uv[0]);
+    try std.testing.expectEqual(@as(f32, 2), tail[2].uv[2]);
+
+    // A live pinch stretches the offset and the width with the cells (9 / 6 = 1.5).
+    p.setScale(1.5, true);
+    try t.build();
+    try std.testing.expectEqual([4]f32{ 6, 0, 16.5, 18 }, t.glyph(1).rect);
+
+    // Another pane's renderer takes the bitmap from the shared cache, with its offset.
+    const p2 = try Pane.create(allocator, glyphs);
+    defer p2.destroy();
+    p2.setFontSizePx(10);
+    p2.surface_w = 200;
+    p2.surface_h = 100;
+    p2.write("\x1b[3mT\x1b[0m");
+    var t2 = try TestRenderer.init(p2);
+    defer t2.deinit();
+    try t2.build();
+    try std.testing.expectEqual([4]f32{ -2, 0, 11, 12 }, t2.glyph(0).rect);
+}
+
+test "an operator ligature keeps cell-wide portions when its leading glyph overhung (#352)" {
+    const allocator = std.testing.allocator;
+    const Source = struct {
+        pixels: [32 * 32 * 3]u8 = @splat(255),
+
+        fn raster(ctx: *anyopaque, _: []const u8, _: bool, italic: bool, w: u32, h: u32, columns: u32) ?PaneMod.GlyphBitmap {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (italic and columns == 1) {
+                const bw = w + 4;
+                return .{ .w = bw, .h = h, .offset_x = -2, .pixels = self.pixels[0 .. bw * h] };
+            }
+            return .{ .w = w * columns, .h = h, .pixels = self.pixels[0 .. w * h * columns] };
+        }
+    };
+    var source: Source = .{};
+    const p = try Pane.create(allocator, .{ .ctx = &source, .rasterize = Source.raster });
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = 100;
+    p.surface_h = 50;
+    p.write("\x1b[3m=>\x1b[0m");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    try t.build();
+    try completeFrame(&t.r); // a ligature is asked for once its cells are drawn: the next pass draws it
+    const row = rowAt(&t.r, 0).?;
+    try std.testing.expectEqual(@as(usize, 2), row.fg.items.len);
+    try std.testing.expectEqual(@as(usize, 2), row.fg_col.items.len);
+    for (0..2) |col| {
+        try std.testing.expectEqual([4]f32{ @floatFromInt(col * 6), 0, 6, 12 }, row.fg.items[col].rect);
+        try std.testing.expectEqual(@as(u16, @intCast(col)), row.fg_col.items[col]);
+    }
 }

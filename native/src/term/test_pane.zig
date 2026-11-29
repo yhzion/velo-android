@@ -365,7 +365,7 @@ test "layoutPreedit: atlas keys distinguish suffixes beyond byte 79 and preserve
     var glyph: [81]u8 = undefined;
     glyph[0] = 'a';
     for (0..40) |i| @memcpy(glyph[1 + 2 * i ..][0..2], "\u{301}");
-    _ = try atlas.put(Atlas.makeKey(&buf, &glyph, .{}), null, 0, 0);
+    _ = try atlas.put(Atlas.makeKey(&buf, &glyph, .{}), null, 0, 0, 0);
     @memcpy(glyph[79..], "\u{300}");
     try std.testing.expect(atlas.get(Atlas.makeKey(&buf, &glyph, .{})) == null);
     @memcpy(glyph[79..], "\u{301}");
@@ -1763,12 +1763,14 @@ test "atlas packs A8 and RGBA, negative entries, page growth" {
     defer a.deinit();
     var kb: [32]u8 = undefined;
     const a8 = @as([8 * 16]u8, @splat(1));
-    const s1 = try a.put(Atlas.makeKey(&kb, "x", .{}), &a8, 8, 16);
+    const s1 = try a.put(Atlas.makeKey(&kb, "x", .{}), &a8, 8, 16, -2);
     try std.testing.expect(!s1.color and !s1.empty());
+    // The bearing stays with the slot (#352).
+    try std.testing.expectEqual(@as(i16, -2), a.get(Atlas.makeKey(&kb, "x", .{})).?.offset_x);
     const rgba = @as([8 * 16 * 4]u8, @splat(2));
-    const s2 = try a.put(Atlas.makeKey(&kb, "x", .{ .bold = true }), &rgba, 8, 16);
+    const s2 = try a.put(Atlas.makeKey(&kb, "x", .{ .bold = true }), &rgba, 8, 16, 0);
     try std.testing.expect(s2.color);
-    _ = try a.put(Atlas.makeKey(&kb, "?", .{}), null, 8, 16);
+    _ = try a.put(Atlas.makeKey(&kb, "?", .{}), null, 8, 16, 0);
     try std.testing.expect(a.get(Atlas.makeKey(&kb, "?", .{})).?.empty());
     try std.testing.expect(a.get(Atlas.makeKey(&kb, "x", .{})).?.x == s1.x);
     var big: [200 * 200]u8 = undefined;
@@ -1777,7 +1779,7 @@ test "atlas packs A8 and RGBA, negative entries, page growth" {
     while (i < 40) : (i += 1) {
         var nb: [8]u8 = undefined;
         const name = try std.fmt.bufPrint(&nb, "g{d}", .{i});
-        _ = try a.put(Atlas.makeKey(&kb, name, .{}), &big, 200, 200);
+        _ = try a.put(Atlas.makeKey(&kb, name, .{}), &big, 200, 200, 0);
     }
     try std.testing.expect(a.mask.pages.items.len >= 2);
 }

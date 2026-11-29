@@ -241,6 +241,8 @@ const FakeListener = struct {
     /// GetMethodID finds nothing and leaves an exception.
     no_method: bool = false,
     exception: bool = false,
+    /// Bytes returned by `CallObjectMethodA` for `rasterizeGlyph` tests (#352).
+    reply: ?[]const u8 = null,
 
     const functions: c.JNINativeInterface = .{
         .NewGlobalRef = newGlobalRef,
@@ -248,6 +250,13 @@ const FakeListener = struct {
         .GetObjectClass = getObjectClass,
         .DeleteLocalRef = deleteLocalRef,
         .GetMethodID = getMethodId,
+        .PushLocalFrame = pushLocalFrame,
+        .PopLocalFrame = popLocalFrame,
+        .NewByteArray = newByteArray,
+        .SetByteArrayRegion = setByteArrayRegion,
+        .CallObjectMethodA = callObjectMethodA,
+        .GetArrayLength = getArrayLength,
+        .GetByteArrayRegion = getByteArrayRegion,
         .ExceptionCheck = exceptionCheck,
         .ExceptionDescribe = exceptionDescribe,
         .ExceptionClear = exceptionClear,
@@ -256,6 +265,7 @@ const FakeListener = struct {
     /// Any jobject: it only has to be non-null.
     var some_object: u8 = 0;
     var some_method: u8 = 0;
+    var some_array: u8 = 0;
 
     fn env(self: *FakeListener) Env {
         return &self.table;
@@ -301,6 +311,36 @@ const FakeListener = struct {
 
     fn exceptionClear(e: [*c]c.JNIEnv) callconv(.c) void {
         of(e).exception = false;
+    }
+
+    fn pushLocalFrame(_: [*c]c.JNIEnv, _: c.jint) callconv(.c) c.jint {
+        return 0;
+    }
+
+    fn popLocalFrame(_: [*c]c.JNIEnv, res: c.jobject) callconv(.c) c.jobject {
+        return res;
+    }
+
+    fn newByteArray(_: [*c]c.JNIEnv, _: c.jsize) callconv(.c) c.jbyteArray {
+        return @ptrCast(&some_array);
+    }
+
+    fn setByteArrayRegion(_: [*c]c.JNIEnv, _: c.jbyteArray, _: c.jsize, _: c.jsize, _: [*c]const c.jbyte) callconv(.c) void {}
+
+    fn callObjectMethodA(e: [*c]c.JNIEnv, _: c.jobject, _: c.jmethodID, _: [*c]const c.jvalue) callconv(.c) c.jobject {
+        return if (of(e).reply != null) @ptrCast(&some_array) else null;
+    }
+
+    fn getArrayLength(e: [*c]c.JNIEnv, _: c.jarray) callconv(.c) c.jsize {
+        return @intCast((of(e).reply orelse return 0).len);
+    }
+
+    fn getByteArrayRegion(e: [*c]c.JNIEnv, _: c.jbyteArray, start: c.jsize, len: c.jsize, out: [*c]c.jbyte) callconv(.c) void {
+        const src = of(e).reply orelse return;
+        const s: usize = @intCast(start);
+        const n: usize = @intCast(len);
+        const dst: [*]u8 = @ptrCast(out);
+        @memcpy(dst[0..n], src[s..][0..n]);
     }
 };
 
@@ -390,4 +430,54 @@ test "glyph source: a listener without rasterizeGlyph keeps no reference to it (
     var java: FakeListener = .{ .no_method = true };
     try std.testing.expectError(error.MethodNotFound, glyphs.Glyphs.create(java.env(), @ptrCast(&FakeListener.some_object)));
     try std.testing.expectEqual(0, java.globals);
+}
+
+test "glyph source: rasterize decodes header width and signed offset_x and rejects malformed payloads (#352)" {
+    glyphs.init();
+    var java: FakeListener = .{};
+    ListenerVm.env = java.env();
+    ListenerVm.count = 0;
+    _ = jni.onLoad(&ListenerVm.vm);
+    defer _ = jni.onLoad(null);
+    const source = (try glyphs.Glyphs.create(java.env(), @ptrCast(&FakeListener.some_object))).source();
+    defer source.drop();
+
+    // A8 overhanging glyph: cell 6x4, bitmap 9x4 with offset_x = -2.
+    var a8_payload: [glyphs.header_bytes + 9 * 4]u8 = undefined;
+    std.mem.writeInt(u16, a8_payload[0..2], 9, .little);
+    std.mem.writeInt(i16, a8_payload[2..4], -2, .little);
+    @memset(a8_payload[glyphs.header_bytes..], 0xAB);
+    java.reply = &a8_payload;
+    const a8 = source.rasterize(source.ctx, "T", false, true, 6, 4, 1).?;
+    try std.testing.expectEqual(@as(u32, 9), a8.w);
+    try std.testing.expectEqual(@as(u32, 4), a8.h);
+    try std.testing.expectEqual(@as(i16, -2), a8.offset_x);
+    try std.testing.expectEqual(@as(usize, 9 * 4), a8.pixels.len);
+    try std.testing.expectEqual(@as(u8, 0xAB), a8.pixels[0]);
+
+    // RGBA8888 color glyph: bitmap 8x2 with offset_x = 0.
+    var rgba_payload: [glyphs.header_bytes + 8 * 2 * 4]u8 = undefined;
+    std.mem.writeInt(u16, rgba_payload[0..2], 8, .little);
+    std.mem.writeInt(i16, rgba_payload[2..4], 0, .little);
+    @memset(rgba_payload[glyphs.header_bytes..], 0x7F);
+    java.reply = &rgba_payload;
+    const rgba_bm = source.rasterize(source.ctx, "😀", false, false, 4, 2, 2).?;
+    try std.testing.expectEqual(@as(u32, 8), rgba_bm.w);
+    try std.testing.expectEqual(@as(u32, 2), rgba_bm.h);
+    try std.testing.expectEqual(@as(i16, 0), rgba_bm.offset_x);
+    try std.testing.expectEqual(@as(usize, 8 * 2 * 4), rgba_bm.pixels.len);
+
+    // Malformed payloads are rejected cleanly.
+    java.reply = &.{ 1, 2 }; // shorter than header
+    try std.testing.expect(source.rasterize(source.ctx, "T", false, true, 6, 4, 1) == null);
+
+    var zero_w: [glyphs.header_bytes]u8 = .{ 0, 0, 0, 0 };
+    java.reply = &zero_w;
+    try std.testing.expect(source.rasterize(source.ctx, "T", false, true, 6, 4, 1) == null);
+
+    var wrong_len: [glyphs.header_bytes + 5]u8 = undefined;
+    std.mem.writeInt(u16, wrong_len[0..2], 9, .little);
+    std.mem.writeInt(i16, wrong_len[2..4], -2, .little);
+    java.reply = &wrong_len;
+    try std.testing.expect(source.rasterize(source.ctx, "T", false, true, 6, 4, 1) == null);
 }

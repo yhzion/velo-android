@@ -22,6 +22,8 @@ pub const GlyphBitmap = struct {
     pixels: []const u8,
     w: u32,
     h: u32,
+    /// Horizontal offset in glyph px from the cell's left edge (negative for left overhang, #352).
+    offset_x: i16 = 0,
 };
 
 /// Implemented by Core (calls CoreListener.rasterizeGlyph over JNI). Called only from
