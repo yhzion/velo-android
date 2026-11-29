@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -161,6 +163,10 @@ internal fun AppUpdateSettings(host: SettingsHost) {
 @Composable
 private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed: PackageInfo, settings: @Composable () -> Unit) {
     val ctx = LocalContext.current
+    val activity = LocalActivity.current as ComponentActivity
+    val installation = remember(activity) { activity.updateInstallation() }
+    val installStatus = installation.status
+    val installing = installStatus?.active == true
     val scope = rememberCoroutineScope()
     var check by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(true) }
@@ -209,9 +215,11 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
                 }
                 Box(Modifier.fillMaxWidth().height(hairline()).background(colors.divider))
                 WhatsNew(whatsNew(releases))
-                if (progress.isNotEmpty()) Text(progress, style = VeloTheme.type.body, color = colors.text)
+                val message = installStatus?.takeIf { it.digest == candidate.sha256 }?.message ?: progress
+                if (message.isNotEmpty()) Text(message, style = VeloTheme.type.body, color = colors.text)
                 val file = verified
                 if (file == null) VeloButton("Download update", {
+                    installation.clearFinished()
                     busy = true
                     progress = "Downloading and verifying ${candidate.tag}…"
                     scope.launch {
@@ -220,23 +228,18 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
                         catch (_: Exception) { progress = "Couldn’t download or verify this APK. Check your connection and use a build signed by the same publisher." }
                         finally { busy = false }
                     }
-                }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !busy, icon = rememberVectorPainter(Icons.Default.Download),
+                }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !busy && !installing, icon = rememberVectorPainter(Icons.Default.Download),
                     tag = "download-update-button")
                 else VeloButton("Install update", {
-                    busy = true
-                    scope.launch {
-                        try {
-                            if (ctx.packageManager.canRequestPackageInstalls()) {
-                                withContext(host.io) { UpdateInstaller.launch(ctx, file, candidate) }
-                            } else {
-                                progress = "Allow installs from this app, then return and tap Install update."
-                                ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
-                            }
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { verified = null; progress = "Couldn’t open the installer. Check installation permissions and download the update again." }
-                        finally { busy = false }
+                    if (ctx.packageManager.canRequestPackageInstalls()) {
+                        installation.start(activity, file, candidate)
+                    } else {
+                        installation.clearFinished()
+                        progress = "Allow installs from this app, then return and tap Install update."
+                        try { ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))) }
+                        catch (_: Exception) { progress = "Allow Velo to install apps in Android settings." }
                     }
-                }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !busy, tag = "download-update-button")
+                }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, enabled = !busy && !installing, tag = "download-update-button")
                 VeloButton("Full release notes on GitHub", {
                     try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(candidate.notesUrl))) }
                     catch (_: android.content.ActivityNotFoundException) { progress = "No browser available." }
@@ -257,7 +260,7 @@ private fun ChannelRelease(host: SettingsHost, channel: UpdateChannel, installed
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(status, Modifier.weight(1f, fill = false).padding(end = space.s12).testTag("updates-last-checked"), style = VeloTheme.type.caption, color = colors.secondary)
-            VeloButton("Check for updates", { busy = true; check++ }, kind = ButtonKind.Text, enabled = !busy && arm64, tag = "updates-check-now-button")
+            VeloButton("Check for updates", { installation.clearFinished(); busy = true; check++ }, kind = ButtonKind.Text, enabled = !busy && !installing && arm64, tag = "updates-check-now-button")
         }
     }
 }

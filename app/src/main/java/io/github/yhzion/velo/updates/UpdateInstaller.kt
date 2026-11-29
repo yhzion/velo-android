@@ -1,13 +1,11 @@
 package io.github.yhzion.velo.updates
 
-import android.app.Activity
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -26,7 +24,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_APK_BYTES = 256L * 1024 * 1024
-private const val APK_MIME = "application/vnd.android.package-archive"
 private val sha256Hex = Regex("[0-9a-f]{64}")
 
 object UpdateInstaller {
@@ -51,27 +48,46 @@ object UpdateInstaller {
         }
     }
 
-    /** Blocking validation: call off the UI thread after the user chooses to install. */
-    @Suppress("DEPRECATION")
-    fun launch(context: Context, file: File, release: AppRelease) {
+    /** Called only for an explicit Install update. Android owns the session after commit. */
+    internal suspend fun install(context: Context, file: File, release: AppRelease, result: IntentSender) = withContext(Dispatchers.IO) {
         requireArm64Device()
         requireUpdatePath(context.cacheDir, file, release)
-        file.inputStream().use { verifyStream(it, null, file.length(), MAX_APK_BYTES, release.sha256) {} }
+        val size = file.length()
+        require(size in 1..MAX_APK_BYTES) { "Invalid update size." }
+        check(context.packageManager.canRequestPackageInstalls()) { "Velo is not allowed to install updates." }
         verifyArchive(context, file, release)
 
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-        val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, APK_MIME)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pm = context.packageManager
-        val handler = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY)
-            .firstOrNull { it.activityInfo.exported && pm.checkPermission("android.permission.INSTALL_PACKAGES",
-                it.activityInfo.packageName) == PackageManager.PERMISSION_GRANTED }?.activityInfo
-            ?: error("No system package installer is available.")
-        intent.component = ComponentName(handler.packageName, handler.name)
-        context.startActivity(intent)
+        val installer = context.packageManager.packageInstaller
+        val id = installer.createSession(selfUpdateParams(context.packageName, size))
+        var committed = false
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, size).use { output ->
+                    file.inputStream().use { input ->
+                        // Check the exact bytes handed to Android, not an earlier read of the file.
+                        verifyStream(input, output, size, MAX_APK_BYTES, release.sha256) { ensureActive() }
+                    }
+                    session.fsync(output)
+                }
+                ensureActive()
+                session.commit(result)
+                committed = true
+            }
+        } finally {
+            if (!committed) installer.abandonSession(id)
+        }
     }
 }
+
+internal fun selfUpdateParams(packageName: String, size: Long) =
+    PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+        setAppPackageName(packageName)
+        setSize(size)
+        // Android 11 keeps its normal confirmation. On 12+ Android still has the final say.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+    }
 
 private fun requireArm64Device() {
     require("arm64-v8a" in Build.SUPPORTED_ABIS) { "This update requires an arm64 device." }
@@ -83,7 +99,7 @@ internal fun updateTarget(cache: File, release: AppRelease): File {
     }
     val dir = File(cache.canonicalFile, "updates")
     require(dir == dir.canonicalFile) { "Invalid update cache directory." }
-    // A later download cannot change the contents behind a previously granted installer URI.
+    // A later download cannot replace a different verified release.
     return File(dir, "${release.sha256}.apk")
 }
 
@@ -146,7 +162,7 @@ private fun fetchApk(release: AppRelease, partial: File, checkActive: () -> Unit
     throw IOException("Too many update redirects.")
 }
 
-internal fun verifyStream(input: InputStream, output: OutputStream?, length: Long, limit: Long,
+internal fun verifyStream(input: InputStream, output: OutputStream, length: Long, limit: Long,
                          sha256: String, checkActive: () -> Unit) {
     require(length == -1L || length in 1..limit) { "Invalid update size." }
     val digest = MessageDigest.getInstance("SHA-256")
@@ -159,7 +175,7 @@ internal fun verifyStream(input: InputStream, output: OutputStream?, length: Lon
         total += read
         require(total <= limit && (length < 0 || total <= length)) { "Update exceeds its size limit." }
         digest.update(buffer, 0, read)
-        output?.write(buffer, 0, read)
+        output.write(buffer, 0, read)
     }
     checkActive()
     require(total > 0 && (length < 0 || total == length)) { "Incomplete update." }

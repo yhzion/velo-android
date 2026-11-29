@@ -73,7 +73,7 @@ You need a 64-bit ARM phone running Android 11 or later, and a Rex server you ca
 
 You can also add a server by its `https://` or `ssh://` address, or scan its QR code. Velo does not encrypt `http://`: use it only to a server on your tailnet. The [connection guide](docs/connect.md) covers Tailscale, addresses, SSH, sockets, QR codes and privacy.
 
-Velo checks for updates in **Settings → About → Updates**, and checks each APK's digest, package, version and signing certificate before Android's confirmation screen. [Update the app](docs/updates.md) covers the Stable, Preview and Edge channels and moving from v2.9.17 or earlier.
+Velo checks for updates in **Settings → About → Updates** and verifies each APK's digest, package, version and signing certificate before installation. On Android 12 and later, tapping **Install update** normally needs no second confirmation. [Update the app](docs/updates.md) covers the Stable, Preview and Edge channels and moving from v2.9.17 or earlier.
 
 ## Build from source
 

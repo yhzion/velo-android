@@ -58,6 +58,8 @@ import io.github.yhzion.velo.ui.theme.LocalBackdropSource
 import io.github.yhzion.velo.ui.theme.ProvideHaptics
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.updates.AutoUpdateCheck
+import io.github.yhzion.velo.updates.UpdateInstallation
+import io.github.yhzion.velo.updates.updateInstallation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -330,6 +332,12 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString("paneNotification", notificationLaunches.pending ?: notificationLaunches.token)
         outState.putString("receivedPaneNotification", receivedNotification)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // PackageInstaller can deliver both a confirmation and a final result.
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == UpdateInstallation.RESULT) updateInstallation().onResult(this, data)
+        else super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onNewIntent(intent: Intent) {

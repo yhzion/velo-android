@@ -72,7 +72,7 @@ Each alert kind is a group headed by its name and colour, with separate **Backgr
 
 ## About
 
-About opens with Velo's card: its mark, name, version, and what it is. The app name, `versionName`, and `longVersionCode` come from Android's `PackageManager`. **Updates** opens a subpage for channel selection, automatic checks, background update notifications, and manual checks. Updates compare Android version codes, not tag strings. After an APK download passes verification, installation is a separate action with Android's own confirmation.
+About opens with Velo's card: its mark, name, version, and what it is. The app name, `versionName`, and `longVersionCode` come from Android's `PackageManager`. **Updates** opens a subpage for channel selection, automatic checks, background update notifications, and manual checks. Updates compare Android version codes, not tag strings. After an APK download passes verification, installation is a separate action. Android 11 asks for confirmation; Android 12 and later usually install without another prompt.
 
 ### Updates
 
