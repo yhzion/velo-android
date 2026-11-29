@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.17.1 - 2026-11-30
+
 ### Changed
 - New Tab starts the new tab where the focused pane's shell last said it was, as the Rex desktop app reads it, instead of always in the home directory.
 
