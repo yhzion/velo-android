@@ -398,7 +398,10 @@ internal fun Sidebar(
                 // remote shows its row only, in the order the drag shows; their own fold states stay.
                 val remoteLift = lift?.takeIf { it.group == REMOTES_GROUP }
                 val remoteOrder = hosts.map { it.remote.id }
-                val remotesLiftable = rules.liftable(activityOnly, query.isNotBlank(), true, hosts.count { !it.removed })
+                // Move Up and Move Down go among the saved remotes, as in Settings: the removed row is no place, and "k of n"
+                // counts only those the user has. The drag passes over it, since it shows.
+                val savedOrder = hosts.filter { !it.removed }.map { it.remote.id }
+                val remotesLiftable = rules.liftable(activityOnly, query.isNotBlank(), true, savedOrder.size)
                 val remoteRows = remoteLift?.shown?.mapNotNull { id -> hosts.firstOrNull { it.remote.id == id } } ?: hosts
                 if (activityOnly) activityList(hosts, query, motion, actions)
                 else for (host in remoteRows) {
@@ -421,13 +424,13 @@ internal fun Sidebar(
                         foldedAt = remoteOrder.indexOf(key) + (if (headRow) 1 else 0)) else null
                     item(key = "h:$key") {
                         Offer(drag, "h:$key", remoteTarget)
-                        val up = if (host.removed) null else remoteStep(rules, remoteOrder, key, up = true)
-                        val down = if (host.removed) null else remoteStep(rules, remoteOrder, key, up = false)
+                        val up = if (host.removed) null else remoteStep(rules, savedOrder, key, up = true)
+                        val down = if (host.removed) null else remoteStep(rules, savedOrder, key, up = false)
                         val name = remote.label.ifEmpty { "Remote" }
                         Box(if (remoteLift != null) Modifier.reorderItem(this, motion) else Modifier) {
                             RemoteHeader(host, expanded, tap, actions,
-                                onMoveUp = up?.let { { sendRemoteMove(remoteOrder, it, name) } },
-                                onMoveDown = down?.let { { sendRemoteMove(remoteOrder, it, name) } },
+                                onMoveUp = up?.let { { sendRemoteMove(savedOrder, it, name) } },
+                                onMoveDown = down?.let { { sendRemoteMove(savedOrder, it, name) } },
                                 menu = kept.remoteMenu == key, onMenu = { open -> kept.remoteMenu = if (open) key else null }) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
                         }
                     }

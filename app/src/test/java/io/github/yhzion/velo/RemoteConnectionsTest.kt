@@ -461,4 +461,22 @@ class RemoteConnectionsTest {
         assertEquals(listOf("pc", "mac", "workstation"), f.remotes.rows.map { it.label })
         assertEquals(gone, f.remotes.activeRemote)
     }
+    @Test
+    fun movingARemoteRanksItForStreamingAtOnce() {
+        val f = Fixture()
+        val urls = (1..6).map { "https://m$it.tailnet.example" }
+        for (u in urls) f.remotes.add("", u)
+        assertEquals(setOf(urls[4], urls[5]), f.opened.filter { it.parked }.map { it.url }.toSet())
+
+        // m6 goes to the top: of the remotes never active, the saved order ranks which stream.
+        f.remotes.move(f.remotes.rows[5].id, before = f.remotes.rows[0].id)
+
+        assertEquals(setOf(urls[3], urls[4]), f.opened.filter { it.parked }.map { it.url }.toSet())
+        assertEquals(4, f.streaming().size)
+        // The active row stays first, and the next reconnect changes nothing more.
+        assertEquals(urls[0], f.store.activeUrl)
+        f.link(urls[1]).reportConnected(false)
+        f.link(urls[1]).reportConnected(true)
+        assertEquals(setOf(urls[3], urls[4]), f.opened.filter { it.parked }.map { it.url }.toSet())
+    }
 }

@@ -72,6 +72,7 @@ class RemoteReorderTest {
     private val build = Remote("remote:build", "build-server", "https://build-server.example.ts.net")
     private val nas = Remote("remote:nas", "home-nas", "https://home-nas.example.ts.net")
     private val states = mapOf(
+        "remote:pc" to UiState(status = "disconnected", server = "pc"),
         studio.id to UiState(status = "connected", server = "studio-mac",
             sessions = listOf(SessionInfo("session:agents", "agents", listOf(tab("a1"), tab("a2")))), session = "session:agents", window = "a1"),
         build.id to UiState(status = "connected", server = "build-server",
@@ -190,10 +191,11 @@ class RemoteReorderTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithTag("drop-slot").assertDoesNotExist()
         compose.onRoot().performTouchInput { up() }
-        // The row above it may still move below it: past the removed row, to the end of the list.
+        // Move Up and Move Down go among the saved remotes: build-server is the last of two, past the removed row.
         compose.runOnIdle { customActions("build-server").single().action() }
         compose.waitForIdle()
         assertEquals(listOf(build to RemoteMove(build.id, null)), moves)
+        assertEquals("build-server, 2 of 2", note())
     }
 
     @Test fun aLongPressLiftsARemoteFoldsEveryRemoteAndADropMovesItOnce() {
@@ -271,6 +273,38 @@ class RemoteReorderTest {
     @Test fun aRemoteRemovedMeanwhilePutsTheLiftedRowBack() {
         liftBuild()
         saved = listOf(studio, build)
+        compose.waitForIdle()
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue(moves.isEmpty())
+    }
+
+    /**
+     * The lifted row lies where the board draws it, as a lifted session header does (#316): as wide as the slot's dashed
+     * edge, 8 above it, a remote row's 56 tall.
+     */
+    @Test fun theLiftedRowIsAsWideAsTheSlotsEdgeAndRaised8AboveIt() {
+        show(FakeReorderRules(lifts = true))
+        compose.onNodeWithTag("remote-row-build-server").performTouchInput { down(center) }
+        // Past the long-press timeout, the fold's frames and the glide to the slot.
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // The slot's box holds its margins: 8 in from the sides, 4 from the rows around it, then the dashed edge.
+        val slot = compose.onNodeWithTag("drop-slot").getBoundsInRoot()
+        val lifted = compose.onNodeWithTag("lifted-build-server").getBoundsInRoot()
+        // One px of rounding at 420 dpi is 0.38 dp; the offset rounds to a px.
+        val px = 0.2f
+        assertEquals((slot.left + 8.dp).value, lifted.left.value, px)
+        assertEquals((slot.right - 8.dp).value, lifted.right.value, px)
+        assertEquals((slot.top + 4.dp - 8.dp).value, lifted.top.value, px)
+        assertEquals(56f, (lifted.bottom - lifted.top).value, px)
+        compose.onNodeWithTag("drop-slot").performTouchInput { up() }
+    }
+
+    @Test fun aRemoteAddedMeanwhilePutsTheLiftedRowBack() {
+        liftBuild()
+        saved = saved + Remote("remote:pc", "pc", "https://pc.example.ts.net")
         compose.waitForIdle()
         compose.onNodeWithTag("drop-slot").assertDoesNotExist()
         compose.onRoot().performTouchInput { up() }

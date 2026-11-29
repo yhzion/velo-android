@@ -144,8 +144,9 @@ private fun SessionMenuScene(open: Boolean) = VeloTheme(UiSize.Medium) {
  * shows its row only for the drag.
  */
 @Composable
-private fun DragRemoteScene() = SceneLayer {
-    VeloTheme(UiSize.Medium) {
+private fun DragRemoteScene() = VeloTheme(UiSize.Medium) {
+    // The overlay layer inside the theme: a menu it draws is Medium too, as the app's menu window inherits the theme.
+    SceneLayer {
         val now = remember { System.currentTimeMillis() }
         val sessions = remember { listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:dev", "dev", devTabs)) }
         val list = rememberLazyListState()
@@ -178,12 +179,16 @@ private fun DragRemoteScene() = SceneLayer {
  * menu open: it is offline, so New Session is greyed out, and last, so Move Down is.
  */
 @Composable
-private fun RemoteMenuScene(open: Boolean) = SceneLayer {
-    VeloTheme(UiSize.Medium) {
+private fun RemoteMenuScene(open: Boolean) = VeloTheme(UiSize.Medium) {
+    // The overlay layer inside the theme: a menu it draws is Medium too, as the app's menu window inherits the theme.
+    SceneLayer {
         val now = remember { System.currentTimeMillis() }
         val sessions = remember { listOf(SessionInfo("session:agents", "agents", agentTabs(now)), SessionInfo("session:dev", "dev", devTabs)) }
         CompositionLocalProvider(
-            LocalReorderRules provides remember { FakeReorderRules(steps = mapOf((3 to true) to RowPlace(2), (0 to false) to RowPlace(2))) },
+            LocalReorderRules provides remember { FakeReorderRules(steps = mapOf(
+                (0 to false) to RowPlace(2), (1 to true) to RowPlace(0), (1 to false) to RowPlace(3),
+                (2 to true) to RowPlace(1), (2 to false) to RowPlace(null), (3 to true) to RowPlace(2),
+            )) },
         ) {
             Sidebar(device, remember { boardHosts(sessions, now) }, Modifier.fillMaxSize(), OrderActions,
                 state = remember { boardState(setOf("session:dev")).apply { if (open) remoteMenu = nas.id } })

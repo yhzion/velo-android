@@ -29,7 +29,7 @@ class RemoteConnections<C : RemoteLink>(
     private val store: HostStore,
     private val open: (url: String, initiallyParked: Boolean, onConnectivityChanged: () -> Unit) -> C,
 ) {
-    /** The saved remotes, in the order saved. */
+    /** The saved remotes, in the order saved or as the user moved them ([move]). */
     var saved by mutableStateOf(store.remotes())
         private set
     /** The active remote the user removed: its row stays, marked "Removed", until they leave it. */
@@ -147,7 +147,8 @@ class RemoteConnections<C : RemoteLink>(
      * Move the saved remote [id] just before the row [before] of [rows], or to the end when [before] is null (#317):
      * the sidebar's order, the removed row's place included. The saved list ([HostStore.moveRemote]) takes the new
      * order; the removed row stays where it shows, so the rows it had before it are the ones it has now. The removed row
-     * itself does not move. Connections, tokens and last sessions stay. No server is told.
+     * itself does not move. Connections, tokens and last sessions stay. The order ranks the remotes never active for
+     * streaming ([applyParking]), so the rank follows the move at once rather than at the next reconnect. No server is told.
      */
     fun move(id: String, before: String?) {
         val shown = rows
@@ -162,6 +163,7 @@ class RemoteConnections<C : RemoteLink>(
         store.moveRemote(id, savedNext.getOrNull(savedNext.indexOf(moving) + 1)?.id)
         saved = store.remotes()
         if (kept != null) removedBefore = next.takeWhile { it != kept }.map { it.id }.toSet()
+        applyParking()
     }
 
     fun destroy() {
