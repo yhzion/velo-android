@@ -44,7 +44,7 @@ class FakeRemoteIconRules(
             0 to 0, 0 to 1, 0 to 2, 0 to 3,
             1 to 0, 1 to 1, 1 to 2, 1 to 3,
             2 to 0, 2 to 1, 2 to 2, 2 to 3,
-        ).map { (row, column) -> IconPlace(row, column) })
+        ).map { (row, column) -> IconPlace(row, column) }, columns = 4)
 
         /** For a test that only draws rows: the answers above, the questions not looked at. After [DesignIcons], which it holds. */
         val Plain = FakeRemoteIconRules()

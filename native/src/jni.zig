@@ -1305,6 +1305,12 @@ export fn Java_io_github_yhzion_velo_RemoteIconNative_gridRows(_: Env, _: c.jcla
     return remote_icon.gridRows(columns);
 }
 
+/// gridColumns(columns: Int): Int  The columns of that grid: no more than there are icons; 0
+/// for no columns.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_gridColumns(_: Env, _: c.jclass, columns: c.jint) callconv(.c) c.jint {
+    return remote_icon.gridColumns(columns);
+}
+
 /// gridRow(index: Int, columns: Int): Int  The row of the icon at index in that grid; -1 for
 /// no place.
 export fn Java_io_github_yhzion_velo_RemoteIconNative_gridRow(_: Env, _: c.jclass, index: c.jint, columns: c.jint) callconv(.c) c.jint {

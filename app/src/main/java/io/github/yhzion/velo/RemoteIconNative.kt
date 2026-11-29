@@ -21,6 +21,8 @@ object RemoteIconNative {
     @JvmStatic external fun parse(value: String, forDevice: Boolean): Int
     /** The rows of the picker's grid with [columns] cells to a row; 0 for no columns. */
     @JvmStatic external fun gridRows(columns: Int): Int
+    /** The columns of that grid: no more than there are icons; 0 for no columns. */
+    @JvmStatic external fun gridColumns(columns: Int): Int
     /** The row, from 0, of the icon at [index] in a grid of [columns] cells to a row; -1 for no place. */
     @JvmStatic external fun gridRow(index: Int, columns: Int): Int
     /** The column, from 0, of the icon at [index] in a grid of [columns] cells to a row; -1 for no place. */

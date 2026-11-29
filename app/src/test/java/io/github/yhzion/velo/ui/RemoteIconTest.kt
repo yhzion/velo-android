@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -43,6 +45,7 @@ import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.Speech
 import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import io.github.yhzion.velo.ui.theme.Status
@@ -98,9 +101,11 @@ class RemoteIconTest {
     )
 
     private var size by mutableStateOf(UiSize.Medium)
+    private lateinit var view: View
 
     @Composable
     private fun Frame(content: @Composable () -> Unit) {
+        view = LocalView.current
         val layer = remember { OverlayLayer() }
         CompositionLocalProvider(LocalRemoteIconRules provides iconRules, LocalRemoteTapRules provides FakeRemoteTapRules(),
             LocalReorderRules provides FakeReorderRules()) {
@@ -227,11 +232,17 @@ class RemoteIconTest {
 
     // #330: the grid tells a screen reader its rows and columns, as the screen shows them.
 
-    private fun collection() = compose.onNodeWithTag("remote-icon-grid", useUnmergedTree = true).fetchSemanticsNode()
-        .config[SemanticsProperties.CollectionInfo].let { it.rowCount to it.columnCount }
+    // Read as a screen reader gets them (AccessibilityNodeInfo), not the semantics given: Compose fills a selectable
+    // group's items with a place of its own, which must not replace the grid's.
+    private fun collection(): Pair<Int, Int> {
+        val id = compose.onNodeWithTag("remote-icon-grid", useUnmergedTree = true).fetchSemanticsNode().id
+        return compose.runOnIdle { Speech.node(view, id).collectionInfo.let { it.rowCount to it.columnCount } }
+    }
 
-    private fun place(id: String) = cell(id).fetchSemanticsNode().config[SemanticsProperties.CollectionItemInfo]
-        .let { listOf(it.rowIndex, it.rowSpan, it.columnIndex, it.columnSpan) }
+    private fun place(id: String): List<Int> {
+        val node = cell(id).fetchSemanticsNode().id
+        return compose.runOnIdle { Speech.node(view, node).collectionItemInfo.let { listOf(it.rowIndex, it.rowSpan, it.columnIndex, it.columnSpan) } }
+    }
 
     @Test fun theGridSaysThreeRowsOfFourColumns() {
         showSidebar()
@@ -241,7 +252,22 @@ class RemoteIconTest {
         assertEquals(listOf(1, 1, 3, 1), place("storage"))
         assertEquals(listOf(0, 1, 0, 1), place("laptop"))
         assertEquals(listOf(2, 1, 3, 1), place("globe"))
+        for ((index, icon) in FakeRemoteIconRules.DesignIcons.withIndex()) {
+            val want = FakeRemoteIconRules.DesignGrid.places[index]
+            assertEquals("${icon.id} at its place", listOf(want.row, 1, want.column, 1), place(icon.id))
+        }
         assertEquals("the grid asks the core for its places at the columns it draws", listOf(4), iconRules.gridAsked.distinct())
+    }
+
+    /** The places are the core's, not counted here: a grid that swaps Laptop and Desktop draws and says them swapped. */
+    @Test fun theGridDrawsAndSaysThePlacesTheCoreGives() {
+        val design = FakeRemoteIconRules.DesignGrid
+        iconRules.grids = mapOf(4 to IconGrid(design.rows, design.places.toMutableList().also { it[0] = IconPlace(0, 1); it[1] = IconPlace(0, 0) }, design.columns))
+        showSidebar()
+        openIconDialog()
+        assertEquals(listOf(0, 1, 1, 1), place("laptop"))
+        assertEquals(listOf(0, 1, 0, 1), place("desktop"))
+        assertTrue("Desktop drawn before Laptop", bounds("remote-icon-desktop").left < bounds("remote-icon-laptop").left)
     }
 
     /** Large on a 393 phone: the collection's columns are the ones the grid draws, its rows the rows it draws. */

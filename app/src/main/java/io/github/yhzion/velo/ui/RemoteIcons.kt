@@ -54,8 +54,11 @@ data class RemoteIconChoice(val id: String, val label: String)
 /** A cell's place in the icon grid, from 0, which a screen reader says ("row 2, column 3"). */
 data class IconPlace(val row: Int, val column: Int)
 
-/** The icon grid at a number of columns: its [rows], and the [places] of the icons in the picker's order. */
-data class IconGrid(val rows: Int, val places: List<IconPlace>)
+/**
+ * The icon grid at a number of columns: its [rows], the [places] of the icons in the picker's order, and the [columns] it
+ * has (no more than there are icons).
+ */
+data class IconGrid(val rows: Int, val places: List<IconPlace>, val columns: Int)
 
 /**
  * The icon rules. The app's are the core's ([NativeRemoteIconRules]); a JVM test, which cannot load the core, passes
@@ -78,7 +81,8 @@ object NativeRemoteIconRules : RemoteIconRules {
     override fun parse(value: String, forDevice: Boolean): RemoteIconChoice =
         icons.getOrElse(RemoteIconNative.parse(value, forDevice)) { icons.first() }
     override fun grid(columns: Int): IconGrid = IconGrid(RemoteIconNative.gridRows(columns),
-        List(icons.size) { IconPlace(RemoteIconNative.gridRow(it, columns), RemoteIconNative.gridColumn(it, columns)) })
+        List(icons.size) { IconPlace(RemoteIconNative.gridRow(it, columns), RemoteIconNative.gridColumn(it, columns)) },
+        RemoteIconNative.gridColumns(columns))
 }
 
 /**
@@ -139,9 +143,12 @@ internal fun RemoteIconDialog(name: String, current: String, forDevice: Boolean,
         val rows = remember(grid) { icons.indices.groupBy { grid.places[it].row }.toSortedMap().values.map { row -> row.sortedBy { grid.places[it].column } } }
         Column(Modifier.fillMaxWidth().testTag("remote-icon-grid").selectableGroup().semantics {
             contentDescription = "Icon"
-            collectionInfo = CollectionInfo(rowCount = grid.rows, columnCount = IconColumns)
+            collectionInfo = CollectionInfo(rowCount = grid.rows, columnCount = grid.columns)
         }, verticalArrangement = Arrangement.spacedBy(VeloTheme.space.s12)) {
-            for (row in rows) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            // Each row is a semantics node of its own, so a cell's parent is its row, not the selectable group: Compose
+            // would otherwise give every cell of the group a place of its own counting, over the core's.
+            for ((r, row) in rows.withIndex()) Row(Modifier.fillMaxWidth().testTag("remote-icon-row-$r"),
+                horizontalArrangement = Arrangement.SpaceBetween) {
                 // A cell is 76 wide where a quarter of the row has room, narrower where it has not (Large on a phone,
                 // a narrow window), so that the four columns stay inside the dialog and apart.
                 for (index in row) {

@@ -89,7 +89,15 @@ pub const Place = struct { row: i32, column: i32 };
 /// not full still counts. No columns is no rows.
 pub fn gridRows(columns: i32) i32 {
     if (columns <= 0) return 0;
-    return @divFloor(count + columns - 1, columns);
+    // Rounded up without adding to `columns`, which may be any jint.
+    return @divFloor(count - 1, columns) + 1;
+}
+
+/// How many columns the picker's grid has with `columns` cells to a row: no more than
+/// there are icons. No columns is none. A screen reader is told this many.
+pub fn gridColumns(columns: i32) i32 {
+    if (columns <= 0) return 0;
+    return @min(columns, count);
 }
 
 /// Where the icon at `index` of the picker's order sits in a grid of `columns` cells to a
@@ -129,6 +137,7 @@ const testing = std.testing;
 
 test "grid: four columns are three full rows, row by row" {
     try testing.expectEqual(@as(i32, 3), gridRows(4));
+    try testing.expectEqual(@as(i32, 4), gridColumns(4));
     try testing.expectEqual(Place{ .row = 0, .column = 0 }, gridPlace(0, 4).?);
     try testing.expectEqual(Place{ .row = 0, .column = 3 }, gridPlace(3, 4).?);
     try testing.expectEqual(Place{ .row = 1, .column = 0 }, gridPlace(4, 4).?);
@@ -154,12 +163,23 @@ test "grid: one column is a column of twelve; more columns than icons is one row
     try testing.expectEqual(@as(i32, count), gridRows(1));
     try testing.expectEqual(Place{ .row = 11, .column = 0 }, gridPlace(11, 1).?);
     try testing.expectEqual(@as(i32, 1), gridRows(20));
+    try testing.expectEqual(@as(i32, count), gridColumns(20));
+    try testing.expectEqual(@as(i32, 1), gridColumns(1));
     try testing.expectEqual(Place{ .row = 0, .column = 11 }, gridPlace(11, 20).?);
+}
+
+test "grid: the most columns a jint holds is one row, without overflow" {
+    const most = std.math.maxInt(i32);
+    try testing.expectEqual(@as(i32, 1), gridRows(most));
+    try testing.expectEqual(@as(i32, count), gridColumns(most));
+    try testing.expectEqual(Place{ .row = 0, .column = 11 }, gridPlace(11, most).?);
 }
 
 test "grid: no columns, or a place outside the set, is no place" {
     try testing.expectEqual(@as(i32, 0), gridRows(0));
     try testing.expectEqual(@as(i32, 0), gridRows(-2));
+    try testing.expectEqual(@as(i32, 0), gridColumns(0));
+    try testing.expectEqual(@as(i32, 0), gridColumns(-2));
     try testing.expectEqual(@as(?Place, null), gridPlace(0, 0));
     try testing.expectEqual(@as(?Place, null), gridPlace(-1, 4));
     try testing.expectEqual(@as(?Place, null), gridPlace(count, 4));
