@@ -4,6 +4,16 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.17.2 - 2026-11-30
+
+### Changed
+- The app does less work when a program changes a tab's title many times a second: tab names, pane labels and what the screen shows are no longer all rebuilt for every change.
+- The tab overview does less work on each frame while its cards move, and turning the window wheel no longer repeats the same calculations for every card.
+- Dragging a selection handle asks the terminal once per finger move instead of twice.
+- A server's address is read once and remembered, so opening the app and updating the screen do less work.
+- Questions from an SSH login are read in the background, so the screen does not wait for them.
+- Pane notifications do less work on each report, and a report time that cannot be read no longer stops the alert.
+
 ## 2.17.1 - 2026-11-30
 
 ### Changed
