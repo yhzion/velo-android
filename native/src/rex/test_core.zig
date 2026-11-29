@@ -3429,6 +3429,14 @@ fn expectRequest(core: *Core, comptime method: []const u8, comptime payload: []c
     }
 }
 
+/// `newWindow` asked the pane whose request text holds `needle` where its shell is, and made
+/// no tab yet: the tab comes with the answer. `made` is how many `session.new_window`
+/// requests were queued before.
+fn expectAsk(core: *Core, needle: []const u8, made: usize) !void {
+    try testing.expectEqual(made, queued(core, "session.new_window"));
+    _ = try requestId(core, pwd_method, needle);
+}
+
 /// The last requests queued are for these methods, in this order.
 fn expectTail(core: *Core, methods: []const []const u8) !void {
     core.lock.lock();
@@ -3511,7 +3519,7 @@ test "Core: a new tab starts where the focused pane's shell last reported it was
 
     // The pane is asked first. With no report and nothing known, the server starts in the home directory.
     core.command("{\"op\":\"newWindow\"}");
-    try expectTail(core, &.{pwd_method});
+    try expectAsk(core, term, 0);
     try answer(core, try requestId(core, pwd_method, term), "{}");
     try expectRequest(core, "session.new_window", shell ++ "}},\"focus\":true}");
 
@@ -3567,7 +3575,9 @@ test "Core: a new tab in a followed session starts where that session's active t
     );
     // Its pane is asked first, before the session is selected, which ends its follow.
     core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
-    try expectTail(core, &.{ "session.detach", "session.attach", pwd_method });
+    try expectRequest(core, "session.detach", "{\"session_id\":\"session:a\"}");
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:b\"}");
+    try expectAsk(core, "\"block:b3\"", 0);
     try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
@@ -3588,7 +3598,9 @@ test "Core: a new tab right after selecting a followed session starts where that
     // Selecting the session clears the shown view; its follow stays until the attach answers.
     core.selectSession("session:b");
     core.command("{\"op\":\"newWindow\"}");
-    try expectTail(core, &.{ "session.detach", "session.attach", pwd_method });
+    try expectRequest(core, "session.detach", "{\"session_id\":\"session:a\"}");
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:b\"}");
+    try expectAsk(core, "\"block:b3\"", 0);
     try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
@@ -4252,8 +4264,9 @@ test "Core: the tab and session intents send these requests" {
 
     // A new tab in another session: that session is selected first, then the lead of its
     // active tab is asked where its shell is, before the tab is made.
+    const made = queued(core, "session.new_window");
     core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
-    try expectTail(core, &.{ "session.detach", "session.attach", pwd_method });
+    try expectAsk(core, "\"block:b3\"", made);
     try expectRequest(core, "session.detach", "{\"session_id\":\"session:a\"}");
     try expectRequest(core, "session.attach", "{\"session_id\":\"session:b\"}");
     try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");

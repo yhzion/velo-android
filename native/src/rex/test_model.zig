@@ -380,13 +380,16 @@ test "reportedPath takes a plain path and decodes a file URL from a pwd answer" 
     var buf: [64]u8 = undefined;
     // A plain path is the answer itself.
     try testing.expectEqualStrings("/home/alice/notes", model.reportedPath(&buf, "/home/alice/notes").?);
-    // A file URL, as OSC 7 reports one: the authority may be empty or localhost, and escapes are decoded.
+    // A file URL, as OSC 7 reports one: the authority names the machine the shell runs on and
+    // is skipped, and escapes are decoded.
     try testing.expectEqualStrings("/home/alice/notes", model.reportedPath(&buf, "file:///home/alice/notes").?);
     try testing.expectEqualStrings("/home/alice/my docs", model.reportedPath(&buf, "file://localhost/home/alice/my%20docs").?);
+    try testing.expectEqualStrings("/home/alice/project", model.reportedPath(&buf, "file://workstation.local/home/alice/project").?);
     try testing.expectEqualStrings("/srv/a%b", model.reportedPath(&buf, "file:///srv/a%25b").?);
-    // Nothing the server can start in: no report, another scheme or host, a relative path, a broken escape.
+    // Nothing the server can start in: no report, another scheme, a URL without a path, a
+    // relative path, a broken escape.
     try testing.expect(model.reportedPath(&buf, "") == null);
-    try testing.expect(model.reportedPath(&buf, "file://elsewhere/home/alice") == null);
+    try testing.expect(model.reportedPath(&buf, "file://elsewhere") == null);
     try testing.expect(model.reportedPath(&buf, "file://") == null);
     try testing.expect(model.reportedPath(&buf, "https://example.com/x") == null);
     try testing.expect(model.reportedPath(&buf, "relative/path") == null);
