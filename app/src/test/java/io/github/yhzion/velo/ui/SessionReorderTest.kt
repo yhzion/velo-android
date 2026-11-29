@@ -80,6 +80,8 @@ class SessionReorderTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalReorderRules provides rules,
+                LocalRemoteTapRules provides FakeRemoteTapRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 view = LocalView.current
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher

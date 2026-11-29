@@ -243,6 +243,7 @@ internal fun SceneLayer(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         LocalReorderRules provides FakeReorderRules(),
+        LocalRemoteTapRules provides SceneRemoteTaps,
     ) {
         OverlayLayerBox(layer, Modifier.fillMaxSize()) { content() }
     }
@@ -332,6 +333,7 @@ internal fun WorkspaceFrame(
             CompositionLocalProvider(
                 LocalRemoteTapRules provides SceneRemoteTaps,
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
                     // Only the docked board's window can dock: its pin is on (WsOpenDocked).
@@ -598,6 +600,7 @@ internal fun RowCasesSidebar() {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -623,6 +626,7 @@ internal fun ProgressSidebar() {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -643,6 +647,7 @@ internal fun RemoteStatesSidebar() {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -714,6 +719,7 @@ internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),
                 hosts, sidebarSlot(SidebarPlace.Covers), BoardActions,

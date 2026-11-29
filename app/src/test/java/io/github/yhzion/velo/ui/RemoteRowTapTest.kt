@@ -66,6 +66,7 @@ class RemoteRowTapTest {
         CompositionLocalProvider(
             LocalRemoteTapRules provides fake,
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             VeloTheme(size = UiSize.Medium) {
                 Box(Modifier.width(309.dp).height(878.dp)) {
