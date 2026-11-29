@@ -30,9 +30,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -229,20 +232,24 @@ internal fun TitleTicker(title: String, message: String, style: TextStyle, color
         while (true) withFrameMillis { now -> offset.floatValue = tickerOffset(motionMs(now - start, animatorScale), textWidth) }
     }
     val inset = TickerInset.dp
+    // Right to left the words stand at the right end and run right: every shift is mirrored (#322).
+    val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     // The place is the whole width it is given, as the row's title is (#320), and reaches [TickerInset] past it on
     // each side, as Rex for Mac's ticker does; the name inside it stands where the row's title would.
     Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
         // Twice the name's own pad, rounded the same, so the name stands on the title's pixel at any density.
+        // An unbounded width (a scroll, an intrinsic measure) stays unbounded: adding to it would overflow (#322).
         val extra = inset.roundToPx() * 2
-        val placeable = measurable.measure(constraints.copy(
-            minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra))
+        val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + extra,
+            maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth + extra else Constraints.Infinity))
         titleWidth = (placeable.width - extra).toDp().value
         layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
     }) {
         Text(title, Modifier.layout { measurable, constraints ->
             val pad = inset.roundToPx()
             val placeable = measurable.measure(constraints.copy(
-                minWidth = (constraints.minWidth - pad * 2).coerceAtLeast(0), maxWidth = (constraints.maxWidth - pad * 2).coerceAtLeast(0)))
+                minWidth = (constraints.minWidth - pad * 2).coerceAtLeast(0),
+                maxWidth = if (constraints.hasBoundedWidth) (constraints.maxWidth - pad * 2).coerceAtLeast(0) else Constraints.Infinity))
             layout(placeable.width + pad * 2, placeable.height) { placeable.place(pad, 0) }
         }.graphicsLayer { alpha = 1f - fade.floatValue }, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.matchParentSize().clipToBounds()
@@ -254,10 +261,10 @@ internal fun TitleTicker(title: String, message: String, style: TextStyle, color
                     1f to Color.Transparent), blendMode = BlendMode.DstIn)
             }) {
             val copy = Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
-            Text(message, copy.graphicsLayer { translationX = (inset + offset.floatValue.dp).toPx() },
+            Text(message, copy.graphicsLayer { translationX = sign * (inset + offset.floatValue.dp).toPx() },
                 color = color, style = style, maxLines = 1, softWrap = false)
             if (tickerScrolls(textWidth, titleWidth)) {
-                Text(message, copy.graphicsLayer { translationX = (inset + (textWidth + TickerGap + offset.floatValue).dp).toPx() },
+                Text(message, copy.graphicsLayer { translationX = sign * (inset + (textWidth + TickerGap + offset.floatValue).dp).toPx() },
                     color = color, style = style, maxLines = 1, softWrap = false)
             }
         }
