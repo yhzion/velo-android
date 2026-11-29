@@ -320,7 +320,18 @@ test "packageOf: the process name without a process suffix" {
     try std.testing.expectEqual(@as(?[]const u8, null), packageOf(":x\x00"));
 }
 
-/// The device-axis samples of a shake along the screen's X axis with the screen at `turn`, 20 ms
+/// One out-and-back flick of 240 ms at 14 m/s², 20 ms apart, as `input/RailShake.zig`'s tests
+/// make it: from rest out about 4 cm and back (`a = A cos ωt`), so three peaks (+, -, +).
+fn testFlick() [12]f32 {
+    var out: [12]f32 = undefined;
+    for (&out, 0..) |*slot, i| {
+        const phase = 2.0 * std.math.pi * (@as(f64, @floatFromInt(i)) + 0.5) / 12.0;
+        slot.* = 14.0 * @as(f32, @floatCast(@cos(phase)));
+    }
+    return out;
+}
+
+/// The device-axis samples of a flick along the screen's X axis with the screen at `turn`, 20 ms
 /// apart, gravity `g` in device axes added, fed to `feel`. How many shakes it felt.
 fn feelScreenShake(feel: *Feel, turn: u2, g: [3]f32, t0_ns: i64) usize {
     // The device axis that is the screen's +X at each rotation (toScreen's inverse).
@@ -337,16 +348,14 @@ fn feelScreenShake(feel: *Feel, turn: u2, g: [3]f32, t0_ns: i64) usize {
         if (feel.sample(turn, g[0], g[1], g[2], t_ns)) felt += 1;
         t_ns += 20 * std.time.ns_per_ms;
     }
-    for (0..12) |i| {
-        const phase = 2.0 * std.math.pi * (@as(f64, @floatFromInt(i)) + 0.5) / 12.0;
-        const a: f32 = 14.0 * @as(f32, @floatCast(@sin(phase)));
+    for (testFlick()) |a| {
         if (feel.sample(turn, g[0] + a * along[0], g[1] + a * along[1], g[2], t_ns)) felt += 1;
         t_ns += 20 * std.time.ns_per_ms;
     }
     return felt;
 }
 
-test "Feel.sample: a screen-horizontal shake is felt once at every rotation, from either sensor" {
+test "Feel.sample: a screen-horizontal flick is felt once at every rotation, from either sensor" {
     const g: f32 = 9.81;
     for (0..4) |r| {
         const turn: u2 = @intCast(r);
@@ -364,14 +373,12 @@ test "Feel.sample: a screen-horizontal shake is felt once at every rotation, fro
     }
 }
 
-test "Feel.sample: a shake along the screen's Y axis is not felt, nor anything without a sensor" {
-    // Turned a quarter, the device's X axis is the screen's Y: a shake along it is vertical.
+test "Feel.sample: a flick along the screen's Y axis is not felt, nor anything without a sensor" {
+    // Turned a quarter, the device's X axis is the screen's Y: a flick along it is vertical.
     var feel: Feel = .{ .kind = .linear_acceleration };
     var felt: usize = 0;
     var t_ns: i64 = 0;
-    for (0..12) |i| {
-        const phase = 2.0 * std.math.pi * (@as(f64, @floatFromInt(i)) + 0.5) / 12.0;
-        const a: f32 = 14.0 * @as(f32, @floatCast(@sin(phase)));
+    for (testFlick()) |a| {
         if (feel.sample(1, a, 0, 0, t_ns)) felt += 1;
         t_ns += 20 * std.time.ns_per_ms;
     }
@@ -390,5 +397,22 @@ test "Feel.sample: the accelerometer's gravity stays out when the screen turns" 
         const turn: u2 = if (i < 25) 0 else 1;
         try std.testing.expect(!feel.sample(turn, 0, 9.81, 0, t_ns));
         t_ns += 20 * std.time.ns_per_ms;
+    }
+}
+
+test "Feel.sample: a move to one side and stop is not felt from either sensor" {
+    // 15 cm along the screen's X axis in 250 ms, rest to rest (`a = 2πD / T² · sin(2πt / T)`,
+    // peaks of ~15 m/s²), upright at rotation 0. Only two peaks, and the accelerometer's gravity
+    // filter adds no third as the estimate settles back after the move.
+    const g: f32 = 9.81;
+    for ([_]Kind{ .linear_acceleration, .accelerometer }) |kind| {
+        var feel: Feel = .{ .kind = kind };
+        const gy: f32 = if (kind == .accelerometer) g else 0;
+        var t_ms: i64 = 0;
+        while (t_ms <= 2000) : (t_ms += 20) {
+            const t: f64 = @as(f64, @floatFromInt(t_ms)) / 1000.0;
+            const a: f32 = if (t < 0.1 or t > 0.35) 0 else @floatCast(2.0 * std.math.pi * 0.15 / (0.25 * 0.25) * @sin(2.0 * std.math.pi * (t - 0.1) / 0.25));
+            try std.testing.expect(!feel.sample(0, a, gy, 0, t_ms * std.time.ns_per_ms));
+        }
     }
 }
