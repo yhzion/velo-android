@@ -131,11 +131,19 @@ internal fun blockedIndicator(kind: String?) = when (kind) {
     else -> TabIndicator.Waiting
 }
 
+/** What a tab's row is derived by ([row]): the tab's values and the arguments the row takes. */
+private data class RowKey(val tab: TabInfo, val session: String, val shown: Boolean, val pane: Boolean, val others: List<String?>)
+
 /**
- * [this] tab as the sidebar's row of [session]. A row that is one [pane] of a tab ([paneRow]) is a terminal before
- * the server reports its program: only a tab is named "Tab" then (#181).
+ * [this] tab as the sidebar's row of [session], derived once per state ([UiState.memo], #358): every consumer of
+ * the state gets the same row. A row that is one [pane] of a tab ([paneRow]) is a terminal before the server reports
+ * its program: only a tab is named "Tab" then (#181).
  */
-private fun TabInfo.row(session: String, shown: Boolean, pane: Boolean = false, others: List<String?> = emptyList()): TabRow {
+private fun TabInfo.row(state: UiState, session: String, shown: Boolean, pane: Boolean = false, others: List<String?> = emptyList()): TabRow =
+    state.memo.getOrPut(RowKey(this, session, shown, pane, others)) { derivedRow(session, shown, pane, others) }
+
+/** [row] without the memo: for a caller that has no state to keep it in ([paneName], [displayName]). */
+private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, others: List<String?>): TabRow {
     // A blank program says no more than none does (a capsule named a pane so before #208).
     val executable = program.substringAfterLast('/').trim()
     val hint = programHint(icon, program)
@@ -215,7 +223,7 @@ internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): Ta
         activity = info?.activity ?: "idle", since = info?.since, statusTitle = info?.statusTitle.orEmpty(),
         kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true,
         statusSummary = info?.statusSummary.orEmpty(), progress = info?.progress)
-        .row(session, shown, others = otherPanePrograms(state, this, lead))
+        .row(state, session, shown, others = otherPanePrograms(state, this, lead))
 }
 
 /**
@@ -223,7 +231,7 @@ internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): Ta
  * label (#236), program, title and report, with no label of the tab's. The caption's minimap names and marks a hidden pane so.
  */
 internal fun WindowInfo.paneRow(state: UiState, session: String, block: String): TabRow =
-    state.blocks[block].asPane(id, block).row(session, shown = false, pane = true)
+    state.blocks[block].asPane(id, block).row(state, session, shown = false, pane = true)
 
 /** [this] block as a tab [tab] of the one pane [block] ([paneRow]), with no label of the tab's. */
 private fun BlockInfo?.asPane(tab: String, block: String?): TabInfo =
@@ -241,10 +249,10 @@ private fun BlockInfo?.asPane(tab: String, block: String?): TabInfo =
  * program's name, else "Terminal" (#181, #198). It needs the live block, with its title: not the steady state's. The minimap's picker, its covered panes' row, the
  * palette, the hardware keys' pane picker, the close question, a move's ghost and a minimized pane's capsule say it.
  */
-internal fun paneName(info: BlockInfo?): String = info.asPane("", null).row("", shown = false, pane = true).name
+internal fun paneName(info: BlockInfo?): String = info.asPane("", null).derivedRow("", shown = false, pane = true, others = emptyList()).name
 
 /** The name the sidebar shows for [this] tab of [session]: never the server's ID-made label. */
-internal fun TabInfo.displayName(session: String): String = row(session, shown = false).name
+internal fun TabInfo.displayName(session: String): String = derivedRow(session, shown = false, pane = false, others = emptyList()).name
 
 /** Also used by the command palette, which lists every window in the selected session. */
 fun tabTitle(state: UiState, w: WindowInfo): String = w.row(state, state.session.orEmpty(), w.id == state.window).name
@@ -315,7 +323,7 @@ fun sessionGroups(state: UiState, active: Boolean, collapsed: Set<String>, activ
     val shownTab = if (active) shownTabId(state) else null
     return state.sessions.mapNotNull { s ->
         val rows = s.tabs.orEmpty()
-            .map { it.row(s.id, shown = s.id == state.session && it.id == shownTab, others = otherPanePrograms(state, s.id, it)) }
+            .map { it.row(state, s.id, shown = s.id == state.session && it.id == shownTab, others = otherPanePrograms(state, s.id, it)) }
             .filter { row ->
                 (!activityOnly || activeReport(row)) &&
                     (text.isEmpty() || row.name.contains(text, true) || row.folder.contains(text, true) ||
@@ -351,7 +359,7 @@ internal fun tabMessage(state: UiState, row: TabRow): String? {
 fun tabOf(state: UiState, session: String, tab: String): TabRow? {
     val s = state.sessions.firstOrNull { it.id == session } ?: return null
     val shown = session == state.session && tab == shownTabId(state)
-    s.tabs?.let { tabs -> return tabs.firstOrNull { it.id == tab }?.let { it.row(session, shown, others = otherPanePrograms(state, session, it)) } }
+    s.tabs?.let { tabs -> return tabs.firstOrNull { it.id == tab }?.let { it.row(state, session, shown, others = otherPanePrograms(state, session, it)) } }
     if (session != state.session) return null
     return state.windows.firstOrNull { it.id == tab }?.row(state, session, shown)
 }
