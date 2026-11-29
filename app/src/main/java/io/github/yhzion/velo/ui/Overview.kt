@@ -1663,7 +1663,8 @@ internal fun TabStage(
     // (an overview that opens at once has no motion to draw the strip again, #236).
     val stripRoom = with(density) { stripRoomFor(constraints.maxHeight.toFloat(), LabelRoom.toPx(), StripRoom.toPx()) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().clipToBounds().then(rowSemantics)
+        // `overview-stage`: the stage as the design boards name it, for their measurements.
+        Modifier.testTag("overview-stage").fillMaxSize().clipToBounds().then(rowSemantics)
             // The rail's wheel holds the finger: its drum takes no touch of its own.
             .then(if (overview.wheel) Modifier else Modifier.pointerInput(overview, conn) {
                 // The gestures end only when they are cut off (the wheel takes the stage, or it leaves the screen):
@@ -2018,6 +2019,8 @@ internal fun CardName(row: TabRow, connected: Boolean, readState: ActivityReadSt
             tabTile(row, activity), activity, row.name, if (bright) colors.text else colors.secondary,
             if (room == null) caption.copy(fontSize = DrumLabelText, lineHeight = 1.2.em) else caption, tag,
             Modifier.testTag(tag).padding(top = drop ?: 0.dp), fill = false,
+            // The tile as the design boards name it, for their measurements.
+            tileTag = "card-tile-${row.tab}",
         )
     }
 

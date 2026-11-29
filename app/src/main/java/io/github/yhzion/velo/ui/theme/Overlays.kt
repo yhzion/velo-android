@@ -590,19 +590,23 @@ fun VeloToast(
 
 /**
  * The command palette, at the top of the window: its field, then the matches ([PaletteRow]) in
- * [content]. The keyboard's Go calls [onGo]. Back and a tap beside it close it.
+ * [content]. The keyboard's Go calls [onGo]. Back and a tap beside it close it. Its scrim is tagged
+ * `palette-scrim` for the design boards' measurements, as its parts are ([PaletteSurface]).
  */
 @Composable
 fun VeloPalette(
     query: String, onQueryChange: (String) -> Unit, onGo: () -> Unit, onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
     placeholder: String = "Command Palette", content: LazyListScope.() -> Unit,
 ) {
-    OverlayHost(onDismissRequest) {
+    OverlayHost(onDismissRequest, scrimTag = "palette-scrim") {
         PaletteSurface(query, onQueryChange, onGo, modifier.align(Alignment.TopCenter).padding(VeloTheme.sizes.overlayMargin), placeholder, focus = true, content)
     }
 }
 
-/** The surface of the command palette, without its window. [focus] gives its field the keyboard at once. */
+/**
+ * The surface of the command palette, without its window. [focus] gives its field the keyboard at once. Its parts are
+ * tagged as the design boards name them: `command-palette`, and `palette-field` and `palette-input` for its field.
+ */
 @Composable
 fun PaletteSurface(
     query: String, onQueryChange: (String) -> Unit, onGo: () -> Unit, modifier: Modifier = Modifier,
@@ -610,10 +614,11 @@ fun PaletteSurface(
 ) {
     val s = VeloTheme.sizes
     val requester = remember { FocusRequester() }
-    OverlaySurface(modifier.width(s.paletteWidth).heightIn(max = s.paletteHeight)) {
+    OverlaySurface(modifier.testTag("command-palette").width(s.paletteWidth).heightIn(max = s.paletteHeight)) {
         Column(Modifier.padding(s.overlayPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
             VeloTextField(
                 query, onQueryChange, Modifier.focusRequester(requester), placeholder = placeholder, icon = painterResource(R.drawable.ic_toolbar_command),
+                tagPrefix = "palette",
                 // Without an explicit action the field reports none, and Enter does nothing.
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { onGo() }),
             )
@@ -623,13 +628,19 @@ fun PaletteSurface(
     if (focus) LaunchedEffect(Unit) { requester.requestFocus() }
 }
 
-/** One match of the palette. One that is not [enabled] stays listed, dimmed, with [note] saying why. */
+/**
+ * One match of the palette. One that is not [enabled] stays listed, dimmed, with [note] saying why. [tag] names it for the
+ * design boards' measurements ([paletteRowTag]).
+ */
 @Composable
-fun PaletteRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, note: String? = null) {
+fun PaletteRow(
+    title: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, note: String? = null,
+    tag: String = paletteRowTag(title),
+) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     Column(
-        modifier.fillMaxWidth().heightIn(min = s.menuItem).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        modifier.testTag(tag).fillMaxWidth().heightIn(min = s.menuItem).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = s.rowPadding, vertical = s.menuPadding),
         verticalArrangement = Arrangement.Center,
     ) {
@@ -637,3 +648,10 @@ fun PaletteRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier
         if (!enabled && note != null) Text(note, style = VeloTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** The test tag of the palette's row for the command [title]: its words, lower case, joined by dashes, as `palette-row-move-rail-to-left`. */
+fun paletteRowTag(title: String): String =
+    "palette-row-" + title.lowercase().split(NotAWordPart).filter { it.isNotEmpty() }.joinToString("-")
+
+/** What parts the words of a palette row's title ([paletteRowTag]): anything but a letter or a digit. */
+private val NotAWordPart = Regex("[^\\p{L}\\p{N}]+")
