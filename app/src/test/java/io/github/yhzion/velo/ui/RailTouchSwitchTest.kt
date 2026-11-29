@@ -206,7 +206,9 @@ class RailTouchSwitchTest {
         // The strip and its judge stay as the rail moves (#299), so the one judge heard both double taps.
         val judge = judges.made.single()
         assertFalse(judge.closed)
-        assertEquals(List(2) { listOf(RailTouch.Down, RailTouch.Up, RailTouch.Down, RailTouch.Up) }.flatten(), judge.touches)
+        // Each click of the test's double tap holds a still move, told as it comes.
+        val click = listOf(RailTouch.Down, RailTouch.Move, RailTouch.Up)
+        assertEquals(List(4) { click }.flatten(), judge.touches)
     }
 
     @Test fun theDoubleTapFeelsNothingWithHapticsOff() {

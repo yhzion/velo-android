@@ -3,6 +3,7 @@ package io.github.yhzion.velo
 import io.github.yhzion.velo.ui.RailFlip
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.RailTouch
 import io.github.yhzion.velo.ui.RailUnselectable
 import io.github.yhzion.velo.ui.railActionOfCode
 import io.github.yhzion.velo.ui.unpackRailFlip
@@ -95,6 +96,13 @@ class SettingsRailPositionTest {
 
     @Test fun theSensorNotKnownYetIsTheCoresCode() {
         assertTrue("Sensor.unknown_code", coreSource().contains("pub const unknown_code: i32 = ${RailNative.SENSOR_UNKNOWN};"))
+    }
+
+    @Test fun eachTouchKindIsTheCoresCode() {
+        val zig = listOf("../native/src/input/DoubleTap.zig", "native/src/input/DoubleTap.zig").map(::File).first { it.isFile }.readText()
+        val kinds = zig.substring(zig.indexOf("pub const ChangeKind = enum(i32) {")).substringBefore("\n};")
+        for (t in RailTouch.entries) assertTrue("ChangeKind.${t.name.lowercase()} = ${t.code}", Regex("""\b${t.name.lowercase()} = ${t.code},""").containsMatchIn(kinds))
+        assertEquals("ChangeKind values", RailTouch.entries.size, kinds.valueCount())
     }
 
     @Test fun noActionIsNullAndEachActionCodeIsItsAction() {

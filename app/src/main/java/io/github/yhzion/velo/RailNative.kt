@@ -50,13 +50,15 @@ object RailNative {
     /** A fresh double-tap detector's handle, or 0 when the core could not make one; [tapFree] frees it. */
     @JvmStatic external fun tapNew(): Long
     /**
-     * Steps the detector [handle] by one touch of [kind] at ([x], [y]) px, [tMs] the event's uptime in ms, judged
-     * with the device's thresholds (ms and px; [doubleTapMinTimeMs] is the least time from the first lift to the second
-     * press). [kind]: down 0, move 1, up 2, cancel 3, another finger joined 4.
-     * Gives 1 when this event completes a clean double tap, else 0; handle 0 and an unknown kind give 0.
+     * Feeds the detector [handle] one pointer's change in a touch event as the system reported it: [kind] what pointer
+     * [pointer] did (down 0, move 1, up 2) at ([x], [y]) px, [tMs] the event's uptime in ms, [pressed] how many pointers
+     * of the event are down after it, [consumed] whether a handler before the strip took it. It is judged with the
+     * device's thresholds (ms and px; [doubleTapMinTimeMs] is the least time from the first lift to the second press).
+     * The core decides which pointer's touches are the taps. Gives 1 when this change completes a clean double tap,
+     * else 0; handle 0 and an unknown kind give 0.
      */
     @JvmStatic external fun tapStep(
-        handle: Long, kind: Int, x: Float, y: Float, tMs: Long,
+        handle: Long, kind: Int, pointer: Long, x: Float, y: Float, tMs: Long, pressed: Int, consumed: Boolean,
         doubleTapTimeoutMs: Long, doubleTapMinTimeMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long,
     ): Int
     /** Frees the detector [handle]; 0 is nothing to free. */

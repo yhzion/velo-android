@@ -1,6 +1,8 @@
 //! Double-tap judgment for the rail's free strip. Pure decisions with no I/O, no clock,
-//! and no global state: the caller feeds touch events with millisecond timestamps and
-//! acts on the `Result` that `Detector.step` returns.
+//! and no global state: the caller feeds each pointer's change as the platform reports it,
+//! with millisecond timestamps, and acts on the `Result` that `Detector.feed` returns. The
+//! detector also decides which pointer's touches are the taps (`Detector.feed`), so the
+//! caller passes changes as they are and judges none.
 //!
 //! This detector observes touches passively and never consumes them. Existing gestures
 //! on the strip (single-finger vertical pane scrolling, scroll fling capture, and the
@@ -46,7 +48,34 @@ pub const Point = struct {
     t_ms: i64,
 };
 
-/// Touch events fed into `Detector.step` by the platform wrapper.
+/// What a pointer did in a touch event, as the platform reports it (`Change`). Its code is
+/// what crosses JNI (`changeFromCode`).
+pub const ChangeKind = enum(i32) {
+    /// It went down.
+    down = 0,
+    /// It stays down: it moved, or another pointer of the same event changed.
+    move = 1,
+    /// It lifted.
+    up = 2,
+};
+
+/// One pointer's change in a touch event on the strip, as the platform reports it
+/// (`Detector.feed`).
+pub const Change = struct {
+    kind: ChangeKind,
+    /// The pointer's id: the same for one finger from its press to its lift.
+    pointer: i64,
+    /// Where the pointer is, in strip coordinates, at the event's time.
+    at: Point,
+    /// How many pointers of the event are down after it, this one included.
+    pressed: i32,
+    /// Whether a handler before the strip already took this change. A lift so taken is the
+    /// gesture taken away (the platform reports a cancel this way), not a tap's lift.
+    consumed: bool,
+};
+
+/// The touch events of the followed pointer that `Detector.step` judges, as `Detector.feed`
+/// reads them from the changes.
 pub const Event = union(enum) {
     /// The primary pointer went down at this point.
     down: Point,
@@ -69,9 +98,11 @@ pub const Result = enum {
 };
 
 /// Stateful double-tap detector for one touch surface. Default initialization starts idle
-/// with no pending tap.
+/// with no pending tap and no pointer followed.
 pub const Detector = struct {
     state: State = .idle,
+    /// The pointer whose press, moves and lift are the taps (`feed`), or null between them.
+    followed: ?i64 = null,
 
     const State = union(enum) {
         idle,
@@ -83,8 +114,36 @@ pub const Detector = struct {
         second_down: Point,
     };
 
-    /// Advance the detector by one touch event under `cfg`. Returns `.double_tap` only on
-    /// the clean release of a qualifying second tap, then resets to idle.
+    /// Reads one pointer's [change] as the event it is for the taps, and steps by it (`step`).
+    /// A pointer that lands alone (`pressed` 1) while none is followed is followed: its press,
+    /// moves and lift are the tap's, and its lift that a handler before the strip took
+    /// (`consumed`) is a `cancel`. A pointer that lands while another is down, the followed
+    /// one or one left down after it lifted, is another finger joined (`extra_pointer`), and
+    /// the followed one stays. Any other pointer's moves and lift are no event.
+    pub fn feed(self: *Detector, cfg: Config, change: Change) Result {
+        const ev = self.read(change) orelse return .none;
+        return self.step(cfg, ev);
+    }
+
+    fn read(self: *Detector, change: Change) ?Event {
+        switch (change.kind) {
+            .down => {
+                if (self.followed != null or change.pressed != 1) return .extra_pointer;
+                self.followed = change.pointer;
+                return .{ .down = change.at };
+            },
+            .move, .up => {
+                const followed = self.followed orelse return null;
+                if (followed != change.pointer) return null;
+                if (change.kind == .move) return .{ .move = change.at };
+                self.followed = null;
+                return if (change.consumed) .cancel else .{ .up = change.at };
+            },
+        }
+    }
+
+    /// Advance the detector by one touch event of the followed pointer under `cfg`. Returns
+    /// `.double_tap` only on the clean release of a qualifying second tap, then resets to idle.
     pub fn step(self: *Detector, cfg: Config, ev: Event) Result {
         switch (self.state) {
             .idle => switch (ev) {
@@ -168,28 +227,12 @@ fn withinDistance(a: Point, b: Point, limit_px: f32) bool {
 
 // ---- Codes that cross JNI (`RailNative.tapStep`) ----
 
-/// The code of each `Event` kind as the app sends it: down 0, move 1, up 2, cancel 3,
-/// extra pointer 4.
-pub const Kind = enum(i32) {
-    down = 0,
-    move = 1,
-    up = 2,
-    cancel = 3,
-    extra_pointer = 4,
-};
-
-/// The event a kind code and a sample stand for. An unknown code is null: the caller
-/// skips it, so a newer app never steps the detector with a guess.
-pub fn eventFromCode(kind: i32, x: f32, y: f32, t_ms: i64) ?Event {
-    const k = std.enums.fromInt(Kind, kind) orelse return null;
-    const p: Point = .{ .x = x, .y = y, .t_ms = t_ms };
-    return switch (k) {
-        .down => .{ .down = p },
-        .move => .{ .move = p },
-        .up => .{ .up = p },
-        .cancel => .cancel,
-        .extra_pointer => .extra_pointer,
-    };
+/// The change a kind code (`ChangeKind`: down 0, move 1, up 2) and the pointer's values
+/// stand for. An unknown code is null: the caller skips it, so a newer app never feeds the
+/// detector a guess.
+pub fn changeFromCode(kind: i32, pointer: i64, x: f32, y: f32, t_ms: i64, pressed: i32, consumed: bool) ?Change {
+    const k = std.enums.fromInt(ChangeKind, kind) orelse return null;
+    return .{ .kind = k, .pointer = pointer, .at = .{ .x = x, .y = y, .t_ms = t_ms }, .pressed = pressed, .consumed = consumed };
 }
 
 /// The code of a `Result` as it crosses JNI: none 0, double tap 1.
@@ -518,14 +561,12 @@ test "respects scaled Config values and rejects non-monotonic timestamps or inva
     try testing.expectEqual(Result.none, tap(&d, zero_long_press, 0, 0, 50, 50));
 }
 
-test "kind codes read back as their events and an unknown code is skipped" {
-    try testing.expectEqual(Event{ .down = .{ .x = 1, .y = 2, .t_ms = 3 } }, eventFromCode(0, 1, 2, 3).?);
-    try testing.expectEqual(Event{ .move = .{ .x = 4, .y = 5, .t_ms = 6 } }, eventFromCode(1, 4, 5, 6).?);
-    try testing.expectEqual(Event{ .up = .{ .x = 7, .y = 8, .t_ms = 9 } }, eventFromCode(2, 7, 8, 9).?);
-    try testing.expectEqual(Event.cancel, eventFromCode(3, 0, 0, 0).?);
-    try testing.expectEqual(Event.extra_pointer, eventFromCode(4, 0, 0, 0).?);
-    try testing.expectEqual(@as(?Event, null), eventFromCode(5, 0, 0, 0));
-    try testing.expectEqual(@as(?Event, null), eventFromCode(-1, 0, 0, 0));
+test "kind codes read back as their changes and an unknown code is skipped" {
+    const at: Point = .{ .x = 1, .y = 2, .t_ms = 3 };
+    try testing.expectEqual(Change{ .kind = .down, .pointer = 7, .at = at, .pressed = 1, .consumed = false }, changeFromCode(0, 7, 1, 2, 3, 1, false).?);
+    try testing.expectEqual(Change{ .kind = .move, .pointer = 8, .at = at, .pressed = 2, .consumed = true }, changeFromCode(1, 8, 1, 2, 3, 2, true).?);
+    try testing.expectEqual(Change{ .kind = .up, .pointer = 9, .at = at, .pressed = 0, .consumed = false }, changeFromCode(2, 9, 1, 2, 3, 0, false).?);
+    for ([_]i32{ 3, 4, 5, -1 }) |code| try testing.expectEqual(@as(?Change, null), changeFromCode(code, 0, 0, 0, 0, 1, false));
     try testing.expectEqual(@as(i32, 0), resultCode(.none));
     try testing.expectEqual(@as(i32, 1), resultCode(.double_tap));
 }
@@ -533,15 +574,127 @@ test "kind codes read back as their events and an unknown code is skipped" {
 test "a clean double tap fed as codes gives the double tap code" {
     const cfg: Config = .{};
     var d: Detector = .{};
-    const steps = [_]struct { kind: i32, t: i64, want: i32 }{
-        .{ .kind = 0, .t = 0, .want = 0 },
-        .{ .kind = 2, .t = 50, .want = 0 },
-        .{ .kind = 9, .t = 60, .want = 0 },
-        .{ .kind = 0, .t = 150, .want = 0 },
-        .{ .kind = 2, .t = 200, .want = 1 },
+    const steps = [_]struct { kind: i32, t: i64, pressed: i32, want: i32 }{
+        .{ .kind = 0, .t = 0, .pressed = 1, .want = 0 },
+        .{ .kind = 2, .t = 50, .pressed = 0, .want = 0 },
+        .{ .kind = 9, .t = 60, .pressed = 1, .want = 0 },
+        .{ .kind = 0, .t = 150, .pressed = 1, .want = 0 },
+        .{ .kind = 2, .t = 200, .pressed = 0, .want = 1 },
     };
     for (steps) |s| {
-        const got = if (eventFromCode(s.kind, 20, 100, s.t)) |ev| resultCode(d.step(cfg, ev)) else 0;
+        const got = if (changeFromCode(s.kind, 0, 20, 100, s.t, s.pressed, false)) |change| resultCode(d.feed(cfg, change)) else 0;
         try testing.expectEqual(s.want, got);
     }
+}
+
+// ---- Which pointer's touches are the taps (`Detector.feed`) ----
+
+/// One pointer's change at (20, y) and time t.
+fn touchOf(kind: ChangeKind, pointer: i64, y: f32, t: i64, pressed: i32) Change {
+    return .{ .kind = kind, .pointer = pointer, .at = .{ .x = 20, .y = y, .t_ms = t }, .pressed = pressed, .consumed = false };
+}
+
+/// A tap of [pointer] alone at (20, 100), from down_ms to up_ms.
+fn feedTap(d: *Detector, cfg: Config, pointer: i64, down_ms: i64, up_ms: i64) Result {
+    std.debug.assert(d.feed(cfg, touchOf(.down, pointer, 100, down_ms, 1)) == .none);
+    return d.feed(cfg, touchOf(.up, pointer, 100, up_ms, 0));
+}
+
+test "feed: one finger's two clean taps are a double tap, whatever its id" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 3, 0, 50));
+    try testing.expectEqual(Result.double_tap, feedTap(&d, cfg, 9, 150, 200));
+    try testing.expectEqual(@as(?i64, null), d.followed);
+}
+
+test "feed: a finger that lands alone is followed until it lifts" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 4, 100, 0, 1)));
+    try testing.expectEqual(@as(?i64, 4), d.followed);
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.move, 4, 102, 10, 1)));
+    try testing.expectEqual(@as(?i64, 4), d.followed);
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 4, 102, 40, 0)));
+    try testing.expectEqual(@as(?i64, null), d.followed);
+}
+
+test "feed: a second finger is another finger joined, and its moves and lift are nothing" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    // Finger 0 down, finger 1 joins (the event holds both), 1 lifts, then 0 lifts.
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 0, 1)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.move, 0, 100, 20, 2)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 1, 140, 20, 2)));
+    try testing.expect(d.state == .idle);
+    try testing.expectEqual(@as(?i64, 0), d.followed);
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.move, 1, 160, 30, 2)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 1, 160, 40, 1)));
+    try testing.expectEqual(@as(?i64, 0), d.followed);
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 0, 100, 60, 0)));
+    try testing.expectEqual(@as(?i64, null), d.followed);
+    // The spoiled gesture leaves nothing behind: a prompt clean double tap is one.
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 0, 100, 150));
+    try testing.expectEqual(Result.double_tap, feedTap(&d, cfg, 0, 250, 300));
+}
+
+test "feed: a finger left down makes the next taps other fingers until every finger is up" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    // Finger 0 goes down, finger 1 joins, 0 lifts; with 1 still down, finger 2 taps twice.
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 0, 1)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 1, 220, 10, 2)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 0, 100, 20, 1)));
+    try testing.expectEqual(@as(?i64, null), d.followed);
+    for ([_]i64{ 70, 210 }) |t| {
+        try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 2, 100, t, 2)));
+        try testing.expectEqual(@as(?i64, null), d.followed);
+        try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 2, 100, t + 40, 1)));
+    }
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 1, 220, 280, 0)));
+    // Every finger is up: a finger down alone is followed again.
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 2, 400, 440));
+    try testing.expectEqual(Result.double_tap, feedTap(&d, cfg, 2, 540, 580));
+}
+
+test "feed: a lift a handler before the strip took is a cancel" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 0, 1)));
+    var taken = touchOf(.up, 0, 100, 30, 0);
+    taken.consumed = true;
+    try testing.expectEqual(Result.none, d.feed(cfg, taken));
+    try testing.expect(d.state == .idle);
+    try testing.expectEqual(@as(?i64, null), d.followed);
+
+    // Taken on the second tap's lift, it is no double tap either.
+    d = .{};
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 0, 0, 50));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 150, 1)));
+    taken = touchOf(.up, 0, 100, 200, 0);
+    taken.consumed = true;
+    try testing.expectEqual(Result.none, d.feed(cfg, taken));
+
+    // A taken move is still a move: only a lift is read as a cancel.
+    d = .{};
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 0, 0, 50));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 150, 1)));
+    var moved = touchOf(.move, 0, 103, 170, 1);
+    moved.consumed = true;
+    try testing.expectEqual(Result.none, d.feed(cfg, moved));
+    try testing.expectEqual(Result.double_tap, d.feed(cfg, touchOf(.up, 0, 103, 200, 0)));
+}
+
+test "feed: a still finger's moves, which another pointer's change brings, judge as a held tap" {
+    const cfg: Config = .{};
+    var d: Detector = .{};
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 0, 0, 50));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 150, 1)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.move, 0, 100, 160, 1)));
+    try testing.expectEqual(Result.double_tap, d.feed(cfg, touchOf(.up, 0, 100, 200, 0)));
+    // Still past the long-press timeout, it is no tap.
+    try testing.expectEqual(Result.none, feedTap(&d, cfg, 0, 300, 350));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.down, 0, 100, 450, 1)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.move, 0, 100, 850, 1)));
+    try testing.expectEqual(Result.none, d.feed(cfg, touchOf(.up, 0, 100, 860, 0)));
 }

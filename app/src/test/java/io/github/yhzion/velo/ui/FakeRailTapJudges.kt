@@ -13,16 +13,22 @@ class FakeRailTapJudges(
 
     fun make(): RailTapJudge = Judge().also { made += it }
 
+    /** One pointer's change as a judge was told it: what it did, the pointer, how many were down, and whether it was taken. */
+    data class Told(val touch: RailTouch, val pointer: Long, val pressed: Int, val consumed: Boolean)
+
     inner class Judge : RailTapJudge {
-        /** The touches this judge was told, in order. */
+        /** What each change told was, in order. */
         val touches = mutableListOf<RailTouch>()
+        /** Each change told, in order. */
+        val told = mutableListOf<Told>()
         /** The thresholds of each touch, in order. */
         val configs = mutableListOf<RailTapConfig>()
         var closed = false
 
-        override fun step(touch: RailTouch, x: Float, y: Float, tMs: Long, config: RailTapConfig): Boolean {
+        override fun step(touch: RailTouch, pointer: Long, x: Float, y: Float, tMs: Long, pressed: Int, consumed: Boolean, config: RailTapConfig): Boolean {
             check(!closed) { "stepped after close" }
             touches += touch
+            told += Told(touch, pointer, pressed, consumed)
             configs += config
             return answer(touches)
         }
