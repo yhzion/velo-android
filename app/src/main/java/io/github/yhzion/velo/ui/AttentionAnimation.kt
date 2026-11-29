@@ -139,7 +139,7 @@ internal fun tickerMessageMs(textWidth: Float, titleWidth: Float): Long {
     return max(TickerMessageMinMs, loop)
 }
 
-/** Where the running message is, [elapsedMs] of motion after it showed: 0, or how far left it has gone. */
+/** Where the running message is, [elapsedMs] of motion after it showed: 0, or how far left it has gone (right, right to left). */
 internal fun tickerOffset(elapsedMs: Long, textWidth: Float): Float {
     val t = elapsedMs.coerceAtLeast(0) % tickerRunMs(textWidth)
     return if (t < TickerPauseMs) 0f else -(t - TickerPauseMs) / 1000f * TickerSpeed
@@ -195,7 +195,9 @@ internal fun BouncingMark(bouncing: Boolean, animatorScale: Float, content: @Com
 /**
  * The title place of a tab whose waiting program reports [message]: the message first, then
  * [title] for [TickerTitleMs], in turn, with a crossfade. A message wider than the title runs
- * left in a loop of two copies. Without animations it stands and the two still take turns.
+ * left in a loop of two copies; right to left it stands at the right end and runs right. Without
+ * animations it stands and the two still take turns. An unbounded width (a scroll, an intrinsic
+ * measure) gives the place only the name's width, so give it a bounded one.
  */
 @Composable
 internal fun TitleTicker(title: String, message: String, style: TextStyle, color: Color, animatorScale: Float) {

@@ -75,11 +75,12 @@ class TitleTickerLayoutTest {
         compose.onNodeWithTag("place").assertExists()
     }
 
-    /** A left to right ticker, a right to left one, a right to left plain title, and a right to left long message, in one scene. */
+    /** Left to right and right to left tickers, short and long, and a right to left plain title, in one scene. */
     private fun rows(message: String = short) = show {
         Column(Modifier.width(320.dp).background(VeloTheme.surface.surface)) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 TabListRow("agy", {}, id = "ltr", titleContent = { Ticker(message) }, tile = {})
+                TabListRow("agy", {}, id = "ltr-long", titleContent = { Ticker(long) }, tile = {})
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 TabListRow("agy", {}, id = "rtl", titleContent = { Ticker(message) }, tile = {})
@@ -125,6 +126,40 @@ class TitleTickerLayoutTest {
         assertTrue("no words drawn", running.isNotEmpty())
         // Both end in "?"; the texts' widths round apart by a pixel.
         assertTrue("ends ${standing.last()} and ${running.last()}", abs(standing.last() - running.last()) <= 2)
+    }
+
+    /** The widest run of empty columns: between running copies, the gap that follows the message. */
+    private fun PixelMap.widestGap(): IntRange {
+        val ink = inkColumns().toSet()
+        var best = IntRange.EMPTY
+        var start = -1
+        for (x in 0..width) {
+            val empty = x < width && x !in ink
+            if (empty && start < 0) start = x
+            if (!empty && start >= 0) {
+                if (x - start > best.count()) best = start until x
+                start = -1
+            }
+        }
+        return best
+    }
+
+    /**
+     * Right to left the words run right and the next copy follows on their left: well into a run, the gap between the
+     * copies stands where the left to right gap stands, mirrored.
+     */
+    @Test fun rightToLeftRunningWordsRunRightWithTheNextCopyOnTheirLeft() {
+        rows()
+        compose.mainClock.advanceTimeBy(TickerPauseMs + 15_000)
+        val ltr = title("ltr-long")
+        val rtl = title("rtl-long")
+        val ltrGap = ltr.widestGap()
+        val rtlGap = rtl.widestGap()
+        // The gap is TickerGap wide, far wider than a space between words.
+        assertTrue("no gap left to right: $ltrGap", ltrGap.count() > (TickerGap * compose.density.density).toInt() / 2)
+        val mirror = (ltr.width - 1 - ltrGap.last)..(ltr.width - 1 - ltrGap.first)
+        assertTrue("gap $rtlGap, mirror of $ltrGap is $mirror",
+            abs(rtlGap.first - mirror.first) <= 3 && abs(rtlGap.last - mirror.last) <= 3)
     }
 
     @Test fun rightToLeftNameStandsWhereALatinTitleStands() {
