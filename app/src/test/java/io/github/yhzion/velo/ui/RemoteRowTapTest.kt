@@ -13,7 +13,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -110,7 +112,7 @@ class RemoteRowTapTest {
         assertTrue("a fold selects nothing", selected.isEmpty())
     }
 
-    @Test fun theChevronIsDrawnAt0UnfoldedAndMinus90Folded() {
+    @Test fun theChevronIsADrawnMarkInA40By48Box() {
         show(host("connected", listOf(session("a"))), FakeRemoteTapRules(tap = RemoteTap.Collapse))
         val chevron = compose.onNodeWithTag("remote-collapse-mac", useUnmergedTree = true)
         // The chevron is a drawn mark, not a control of its own: the row takes the tap and says what it does.
@@ -125,11 +127,48 @@ class RemoteRowTapTest {
         }
     }
 
-    /** The row keeps 12 between its parts: the chevron's box, then `…`; without the chevron, the dot, then `…`. */
-    @Test fun theMenuButtonIs12AfterTheChevronOrTheDot() {
+    /**
+     * The chevron points down while the row is unfolded (`ExpandMore` at 0°) and right while it is folded (−90°), as a
+     * session header's does. Told from its pixels: a "v" is wider than tall with its point at the bottom, a ">" is taller
+     * than wide with its point on the right.
+     */
+    @Test fun theChevronPointsDownUnfoldedAndRightFolded() {
+        show(host("connected", listOf(session("a"))), FakeRemoteTapRules(tap = RemoteTap.Collapse))
+        assertEquals("unfolded", Point.Down, chevronPoint())
+        compose.onNodeWithTag("remote-row-mac").performClick()
+        compose.waitForIdle()
+        assertEquals("folded", Point.Right, chevronPoint())
+    }
+
+    private enum class Point { Down, Right, Other }
+
+    /** Which way the chevron's drawn mark points, from the lit pixels of its box. */
+    private fun chevronPoint(): Point {
+        val image = compose.onNodeWithTag("remote-collapse-mac", useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        // The mark is the surface's secondary grey on the sidebar's near-black.
+        fun lit(x: Int, y: Int) = android.graphics.Color.red(image.getPixel(x, y)) > 0x50
+        val xs = mutableListOf<Int>()
+        val ys = mutableListOf<Int>()
+        for (y in 0 until image.height) for (x in 0 until image.width) if (lit(x, y)) { xs += x; ys += y }
+        if (xs.isEmpty()) return Point.Other
+        val w = xs.max() - xs.min() + 1
+        val h = ys.max() - ys.min() + 1
+        // The point is the end where the lit pixels gather to a narrow span; the open end spans the whole mark.
+        fun spanAtRow(y: Int) = (0 until image.width).filter { lit(it, y) }.let { if (it.isEmpty()) 0 else it.max() - it.min() + 1 }
+        fun spanAtColumn(x: Int) = (0 until image.height).filter { lit(x, it) }.let { if (it.isEmpty()) 0 else it.max() - it.min() + 1 }
+        return when {
+            w > h && spanAtRow(ys.max()) < spanAtRow(ys.min()) -> Point.Down
+            h > w && spanAtColumn(xs.max()) < spanAtColumn(xs.min()) -> Point.Right
+            else -> Point.Other
+        }
+    }
+
+    /** The row keeps 12 between its parts: the dot, the chevron's box, then `…`. */
+    @Test fun theChevronIs12AfterTheDotAndTheMenuButton12AfterIt() {
         show(host("connected", listOf(session("a"))), FakeRemoteTapRules(tap = RemoteTap.Collapse))
         fun box(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         with(compose.density) {
+            assertEquals(12f, (box("remote-collapse-mac").left - box("remote-dot-mac").right).toDp().value, 0.5f)
             assertEquals(12f, (box("remote-menu-mac").left - box("remote-collapse-mac").right).toDp().value, 0.5f)
         }
     }
@@ -202,6 +241,19 @@ class RemoteRowTapTest {
         button.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         button.performClick()
         assertEquals(listOf(h.remote), created)
+    }
+
+    /** The button's place and size (spec table "New Session", Medium): 44 high, 20 from the sidebar's edge, 4 under the row, 8 above the next. */
+    @Test fun newSessionSitsWhereTheSpecPutsIt() {
+        show(host("connected", emptyList()), FakeRemoteTapRules(tap = RemoteTap.Collapse, empty = EmptyRow.NewSession))
+        fun box(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val button = box("remote-new-session-mac")
+        with(compose.density) {
+            assertEquals(44f, button.height.toDp().value, 0.5f)
+            assertEquals(20f, (button.left - box("sidebar").left).toDp().value, 0.5f)
+            assertEquals(4f, (button.top - box("remote-row-mac").bottom).toDp().value, 0.5f)
+            assertEquals(8f, (box("add-remote-row").top - button.bottom).toDp().value, 0.5f)
+        }
     }
 
     @Test fun foldingTheRowAsksTheEmptyLineAgainAsFolded() {

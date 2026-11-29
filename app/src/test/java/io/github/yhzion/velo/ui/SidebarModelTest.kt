@@ -835,6 +835,15 @@ class SidebarModelTest {
         assertEquals("Menu of remote workstation", remoteMenuDescription("workstation"))
     }
 
+    /** The codes the core's remote row rules answer with (`Tap`, `EmptyRow` in native/src/sidebar/RemoteTap.zig). */
+    @Test
+    fun theRemoteRowRulesCodesAreTheCoresOnes() {
+        assertEquals(listOf(RemoteTap.None, RemoteTap.Collapse, RemoteTap.Select), (0..2).map(RemoteTap::ofCode))
+        assertEquals(RemoteTap.None, RemoteTap.ofCode(7))
+        assertEquals(listOf(EmptyRow.None, EmptyRow.NewSession, EmptyRow.NoMatch), (0..2).map(EmptyRow::ofCode))
+        assertEquals(EmptyRow.None, EmptyRow.ofCode(-1))
+    }
+
     @Test
     fun aRemoteWithoutALabelIsNamedAsTheRowAndThePaletteNameIt() {
         assertEquals("New Session on Remote", newSessionDescription(""))

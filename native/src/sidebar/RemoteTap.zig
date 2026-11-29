@@ -85,6 +85,11 @@ test "a connected remote folds, with sessions or with the New Session button und
     try testing.expectEqual(Tap.collapse, tap(rowOf(true, 0, false, false)));
 }
 
+test "a connected remote whose sessions the filter hides folds its No matching tab line" {
+    // The filter leaves none listed; the line under the row says so, and a tap folds it like the rest.
+    try testing.expectEqual(Tap.collapse, tap(rowOf(true, 0, false, false)));
+}
+
 test "a remote that is not connected but still lists sessions folds" {
     try testing.expectEqual(Tap.collapse, tap(rowOf(false, 2, false, false)));
 }
