@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.getBoundsInRoot
@@ -83,10 +84,11 @@ class LandscapeKeyboardCaptionTest {
         app.settings.savePaneStyle(style)
         compose.setContent {
             view = LocalView.current
-            VeloTheme(UiSize.Medium) {
+            // The rail's connection mark draws the remote's icon (#325): the icon rules are fixed answers here.
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = false, onSettings = {}, onTailscale = {})
-            }
+            } }
         }
         settle()
     }

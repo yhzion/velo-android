@@ -301,7 +301,7 @@ internal fun Workspace(
         stripRemotes(chosen = overview.chosen, remotes = app.rows.mapNotNull { r ->
             app.connectionOf(r)?.let { c ->
                 val online = c.connected
-                StripRemote(r.id, r.label.ifEmpty { "Remote" }, active = c === conn, connected = online,
+                StripRemote(r.id, r.label.ifEmpty { "Remote" }, active = c === conn, connected = online, icon = r.icon,
                     chips = sessionChips(c.state) { row -> wantsAttention(c.activityReadState.activity(row, online)) })
             }
         })
@@ -929,7 +929,7 @@ internal fun Workspace(
                         }
                     }
                     // The panes stay to be read; the cover says that nothing typed reaches them.
-                    if (covered && window != null && drawsPanes(window)) InputPausedCover(mark, state.status, radius)
+                    if (covered && window != null && drawsPanes(window)) InputPausedCover(mark, state.status, radius, icon = activeRemote?.icon.orEmpty())
                     // The row of capsules is a child of this box: a drag drops it at the nearest of its four places in this box.
                     // At a top corner the row starts below the panes' move handles and the input-paused capsule (top centre).
                     val topClearance = maxOf(PaneHandleStrip, sizes.overlayMargin + sizes.capsule)
@@ -999,7 +999,7 @@ internal fun Workspace(
         }
         },
     ) {
-        WorkspaceRail(mark, remoteName, notice?.text, keyboard,
+        WorkspaceRail(mark, remoteName, notice?.text, keyboard, icon = activeRemote?.icon.orEmpty(),
             onReconnect = { app.reconnect(conn) },
             fix = notice?.fix, onCopyCommand = ::copyFix,
             // The rail's `…` is the focused pane's menu: without a pane there is nothing for it to act on.

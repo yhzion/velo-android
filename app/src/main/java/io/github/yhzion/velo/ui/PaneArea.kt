@@ -117,18 +117,25 @@ internal fun inputPausedText(status: String) = "${statusText(status)} · Input i
 
 /**
  * What lies over the panes while their input is paused ([paneInputPaused]): the scrim, and at
- * the top centre a capsule with the connection's [mark] (the rail's) and [inputPausedText] for
- * its [status]. The scrim takes no touch, so the panes under it still scroll and their
+ * the top centre [InputPausedCapsule] with the connection's [mark] (the rail's, as the remote's
+ * [icon]) and its [status]. The scrim takes no touch, so the panes under it still scroll and their
  * scrollback can be read. The capsule takes the touches in its bounds and does nothing with
  * them: a tap on its text reaches no pane.
  */
 @Composable
-internal fun BoxScope.InputPausedCover(mark: ConnectionMark, status: String, radius: Dp) {
+internal fun BoxScope.InputPausedCover(mark: ConnectionMark, status: String, radius: Dp, icon: String = "") {
     val sizes = VeloTheme.sizes
     Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.colors.scrim))
-    GlassCapsule(Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).pointerInput(Unit) {}) {
+    InputPausedCapsule(mark, icon, status, Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).pointerInput(Unit) {})
+}
+
+/** The capsule of [InputPausedCover]: the connection's [mark] drawn as the remote's [icon], and [inputPausedText] for its [status]. */
+@Composable
+internal fun InputPausedCapsule(mark: ConnectionMark, icon: String, status: String, modifier: Modifier = Modifier) {
+    val sizes = VeloTheme.sizes
+    GlassCapsule(modifier) {
         Row(Modifier.padding(horizontal = sizes.rowPadding), verticalAlignment = Alignment.CenterVertically) {
-            ConnectionMarkIcon(mark, ink = VeloTheme.surface.onGlass)
+            ConnectionMarkIcon(mark, icon, Modifier.testTag("input-paused-mark"), ink = VeloTheme.surface.onGlass)
             Spacer(Modifier.width(sizes.rowGap / 2))
             // A live region: a reader hears the status change (Reconnecting… to Connection failed) while the cover stays.
             Text(inputPausedText(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },

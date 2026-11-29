@@ -13,11 +13,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -68,8 +75,8 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
 /**
  * The rail beside the panes (Rail board), at the edge the Rail position setting puts it ([Workspace] places it; its
  * look and its buttons' order are the same on either side): the clock, the device's battery and network
- * ([BatteryGauge]), the active remote's connection mark ([mark], a status that opens a popover
- * naming [remote] and the [failure] that keeps it down, with "Copy command" for its one-line [fix]),
+ * ([BatteryGauge]), the active remote's connection mark ([mark], drawn as the remote's [icon], a status that opens a
+ * popover naming [remote] and the [failure] that keeps it down, with "Copy command" for its one-line [fix]),
  * the focused pane's menu (off while [menuEnabled] is false: no pane is focused), the keyboard, the
  * free [strip] (empty, or the window wheel of #304, [RailScrubber]), the shown tab's place among the
  * session's tabs ([page], [railPage]), then the keep-screen-on toggle ([keepScreenOn], the setting of
@@ -88,6 +95,7 @@ internal fun WorkspaceRail(
     keyboardAvailable: Boolean = true, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage? = null,
     onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
+    icon: String = "",
     strip: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
 ) {
     // The network first: both are registered off the main thread one after the other (#336), and a battery shown
@@ -100,7 +108,7 @@ internal fun WorkspaceRail(
     val clock = remember(locale) { SimpleDateFormat("H:mm", locale) }
     RailColumn(clock.format(now), battery, network, mark, remote, failure, keyboard, onReconnect, menuEnabled, fix, onCopyCommand,
         overviewOpen, sidebarOpen, keepScreenOn, onKeepScreenOn, keyboardAvailable, onMenu, onKeyboard, onSidebar, onOverview, menu, page,
-        onLongPressSidebar, railOnLeft, strip)
+        onLongPressSidebar, railOnLeft, icon, strip)
 }
 
 /** What assistive services call the long press that moves the rail ([railOnLeft]: where it is now): the move to the other side. */
@@ -137,6 +145,7 @@ internal fun RailColumn(
     keyboardAvailable: Boolean, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage?,
     onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
+    icon: String = "",
     strip: @Composable ColumnScope.() -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -163,7 +172,7 @@ internal fun RailColumn(
                 Text(clock, Modifier.testTag("rail-clock"), color = VeloTheme.surface.text, style = clockStyle, maxLines = 1)
             }
             if (battery != null) BatteryGauge(battery, network, Modifier.testTag("rail-battery"), faceModifier = Modifier.testTag("rail-battery-level"))
-            ConnectionStatus(mark, remote, failure, onReconnect, fix, onCopyCommand)
+            ConnectionStatus(mark, icon, remote, failure, onReconnect, fix, onCopyCommand)
             // The board's 6 between the status above and the controls under it.
             Spacer(Modifier.height(6.rd))
             Box {
@@ -187,20 +196,20 @@ internal fun RailColumn(
 }
 
 /**
- * The connection of the active remote, as a status under the clock: a small mark in the
- * state's colour, with no button around it. A tap says which remote it is and how it is
+ * The connection of the active remote, as a status under the clock: its [icon] drawn as the
+ * state's mark ([ConnectionMarkIcon]), with no button around it. A tap says which remote it is and how it is
  * doing, with the [failure] that keeps it down when one is known, and offers "Reconnect" when
  * its phase does, and "Copy command" when the failure has a one-line [fix] (convenience C).
  */
 @Composable
-private fun ConnectionStatus(mark: ConnectionMark, remote: String, failure: String?, onReconnect: () -> Unit, fix: String?, onCopyCommand: () -> Unit) {
+private fun ConnectionStatus(mark: ConnectionMark, icon: String, remote: String, failure: String?, onReconnect: () -> Unit, fix: String?, onCopyCommand: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         // The mark at the Rail board's 22; the touch target reaches the least size around it, over the gauge
         // above, which takes no tap ([androidx.compose.ui.platform.ViewConfiguration.minimumTouchTargetSize]).
         Box(Modifier.testTag("rail-connection").size(22.rd).clickable(role = Role.Button, onClickLabel = "Connection") { open = true },
             contentAlignment = Alignment.Center) {
-            ConnectionMarkIcon(mark, size = 22.rd)
+            ConnectionMarkIcon(mark, icon, size = 22.rd)
         }
         VeloPopover(open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = VeloTheme.sizes.menuMinWidth)) {
             Text(remote, color = VeloTheme.surface.text, style = VeloTheme.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -228,19 +237,38 @@ internal fun levelStatus(level: ConnectionLevel): Status = when (level) {
 internal const val ConnectingAlpha = 0.45f
 
 /**
- * The glyph of a connection [mark], in one colour ([ink], the text of the surface it is on):
- * the shape says the level, not a colour. The rail and the capsule over paused panes both draw
- * it, so the two cannot show different marks for one connection.
+ * The connection [mark] drawn as the remote's chosen [icon] (its saved `Remote.icon`, read by [remoteIconDrawable]:
+ * none chosen is the laptop), in one colour ([ink], the text of the surface it is on): the shape says the level, not
+ * a colour (RailMark board, #325). Connected, the icon as is; connecting, at [ConnectingAlpha]; down, a slash across
+ * it ([slashed]). The rail and the capsule over paused panes both draw it, so the two cannot show different marks for
+ * one connection. A reader hears the connection, not the icon.
  */
 @Composable
-internal fun ConnectionMarkIcon(mark: ConnectionMark, ink: Color = VeloTheme.surface.text, size: Dp = VeloTheme.sizes.iconSmall) {
-    // This is the link to the remote, not the device's network (the battery gauge shows that):
-    // the remote's own icon, the one the sidebar and Settings give a remote. Connecting dims it;
-    // down crosses the screen out.
-    val icon = when (mark.level) {
-        ConnectionLevel.Up, ConnectionLevel.Busy -> Icons.Default.Computer
-        ConnectionLevel.Down -> Icons.Default.DesktopAccessDisabled
-    }
+internal fun ConnectionMarkIcon(mark: ConnectionMark, icon: String, modifier: Modifier = Modifier, ink: Color = VeloTheme.surface.text,
+                                size: Dp = VeloTheme.sizes.iconSmall) {
+    // This is the link to the remote, not the device's network (the battery gauge shows that).
     val tint = if (mark.level == ConnectionLevel.Busy) ink.copy(alpha = ConnectingAlpha) else ink
-    Icon(icon, "Connection: ${mark.word}", Modifier.size(size), tint = tint)
+    val slash = if (mark.level == ConnectionLevel.Down) Modifier.slashed(ink) else Modifier
+    Icon(painterResource(remoteIconDrawable(icon, forDevice = false)), "Connection: ${mark.word}", modifier.size(size).then(slash), tint = tint)
+}
+
+/** The down mark's slash on the icon's 24 grid: from (3,3) to (21,21), [SlashStroke] wide, round ends. */
+private val SlashFrom = Offset(3f, 3f)
+private val SlashTo = Offset(21f, 21f)
+internal const val SlashStroke = 1.8f
+/** The band around the slash where the icon's lines are cut away: 1.5 on each side of it. */
+internal const val SlashCut = SlashStroke + 2 * 1.5f
+
+/**
+ * Draws a slash in [ink] across what it is applied to, with the lines under it cut away [SlashCut] wide. The cut is
+ * transparent, not the ground's colour, so the mark looks the same over any surface: the icon is drawn into a layer of
+ * its own, the band is cleared there, and the slash is drawn last.
+ */
+private fun Modifier.slashed(ink: Color): Modifier = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+    drawContent()
+    val unit = size.width / 24f
+    val from = SlashFrom * unit
+    val to = SlashTo * unit
+    drawLine(Color.Black, from, to, strokeWidth = SlashCut * unit, cap = StrokeCap.Round, blendMode = BlendMode.Clear)
+    drawLine(ink, from, to, strokeWidth = SlashStroke * unit, cap = StrokeCap.Round)
 }

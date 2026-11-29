@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import android.app.Application
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.getBoundsInRoot
@@ -81,10 +82,11 @@ class TabletopKeyboardCaptionTest {
         compose.setContent {
             view = LocalView.current
             val hinge = (h / 2f * view.resources.displayMetrics.density).toInt()
-            VeloTheme(UiSize.Medium) {
+            // The rail's connection mark draws the remote's icon (#325): the icon rules are fixed answers here.
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(tabletop = true, hingeTopPx = hinge), null,
                     remember { PaneNotificationLaunches() }, settingsOpen = false, onSettings = {}, onTailscale = {})
-            }
+            } }
         }
         settle()
     }

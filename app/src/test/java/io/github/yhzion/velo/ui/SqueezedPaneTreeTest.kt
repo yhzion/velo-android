@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onRoot
@@ -91,10 +92,11 @@ class SqueezedPaneTreeTest {
         app.settings.savePaneStyle(style)
         compose.setContent {
             view = LocalView.current
-            VeloTheme(size) {
+            // The rail's connection mark draws the remote's icon (#325): the icon rules are fixed answers here.
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(size) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = false, onSettings = {}, onTailscale = {})
-            }
+            } }
         }
         settle()
     }

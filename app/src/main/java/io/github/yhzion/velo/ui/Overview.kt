@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.size
@@ -2519,20 +2520,24 @@ private fun stripItemWidth(item: StripItem): Dp = when (item) {
     StripItem.NewSession -> ChipHeight
 }
 
-/** A remote's name before its chips (#236); the active remote's is drawn as the sidebar marks it. */
+/**
+ * A remote's name before its chips (#236), under the remote's chosen icon at 18 (#325, RailMark board: no slash, the
+ * cell does not show the connection); the active remote's is drawn as the sidebar marks it.
+ */
 @Composable
-private fun StripRemoteName(remote: StripRemote) {
+internal fun StripRemoteName(remote: StripRemote) {
     val backdrop = VeloTheme.colors.backdrop
     val color = if (remote.active) backdrop.text else backdrop.secondary
     Column(
-        Modifier.size(RemoteNameWidth, ChipHeight).clearAndSetSemantics {
+        Modifier.testTag("overview-name-${remote.name}").size(RemoteNameWidth, ChipHeight).clearAndSetSemantics {
             heading()
             contentDescription = "Remote ${remote.name}"
         },
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Default.Computer, null, Modifier.size(18.dp), tint = if (remote.active) backdrop.accent else color)
+        Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(18.dp).testTag("strip-remote-icon-${remote.name}"),
+            tint = if (remote.active) backdrop.accent else color)
         Text(remote.name, color = color, style = VeloTheme.type.caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center)
     }
