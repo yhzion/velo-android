@@ -37,6 +37,24 @@ class SteadyStateTest {
         assertNotEquals(state("x", activity = "working").steady(), state("x", activity = "idle").steady())
     }
 
+    private val scalars = """"status":"connected","server":"rex","url":"wss://rex","account":"me","hosts":[],"hostsHash":"","session":"s","window":"w","focused":"b","forwards":[]"""
+    private fun delivery(title: String) = """{$scalars,"sessions":[{"id":"s","tabs":[{"id":"w","title":"$title"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"$title"}}}"""
+
+    @Test fun aDeliveryCarriesTheSteadyCopyOfItsState() {
+        val stream = StateAccumulator { error("unexpected resync") }
+        val full = checkNotNull(stream.accept(1, true, delivery("⠂ Building")))
+        assertEquals(full.state.steady(), full.steady)
+        assertEquals("", full.steady.blocks.getValue("b").title)
+        assertEquals("", full.steady.sessions.single().tabs!!.single().title)
+        assertEquals("⠂ Building", full.state.blocks.getValue("b").title)
+
+        val patched = checkNotNull(stream.accept(2, false, """{"blocks":{"b":{"title":"⠐ Building"}},"sessions":[{"id":"s","tabs":[{"id":"w","title":"⠐ Building"}]}]}"""))
+        assertEquals("⠐ Building", patched.state.blocks.getValue("b").title)
+        // The copy is made from the state the patch decoded into, not kept from the full.
+        assertEquals(patched.state.steady(), patched.steady)
+        assertEquals(full.steady, patched.steady)
+    }
+
     @Test fun aSessionWhoseTabsAreUnknownStaysUnknown() {
         val unknown = UiState(sessions = listOf(SessionInfo("s", "work", tabs = null)))
         assertEquals(unknown, unknown.steady())

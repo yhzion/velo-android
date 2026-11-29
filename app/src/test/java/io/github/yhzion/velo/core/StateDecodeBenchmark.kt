@@ -25,12 +25,12 @@ class StateDecodeBenchmark {
 
         fun batch(isFull: Boolean, count: Int): Long {
             val stream = StateAccumulator { error("fixture rejected") }
-            checkNotNull(stream.accept(1, true, full[1]))
+            checkNotNull(stream.accept(1, true, full[1])).state
             val payload = if (isFull) full else patch
             var checksum = 0
             val start = System.nanoTime()
             repeat(count) { i ->
-                val state = checkNotNull(stream.accept(i + 2L, isFull, payload[i and 1]))
+                val state = checkNotNull(stream.accept(i + 2L, isFull, payload[i and 1])).state
                 checksum += state.blocks.size + state.focused!!.last().digitToInt()
             }
             val elapsed = System.nanoTime() - start

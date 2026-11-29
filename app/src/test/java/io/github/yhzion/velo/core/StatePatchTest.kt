@@ -20,7 +20,7 @@ class StatePatchTest {
 
     @Test fun consecutiveCallbacksUseNativeBaselineBeforeMainDrains() {
         val stream = StateAccumulator { error("unexpected resync") }
-        val queued = ArrayList<UiState>()
+        val queued = ArrayList<StateDelivery>()
         fun receive(generation: Long, isFull: Boolean, text: String) {
             queued += checkNotNull(stream.accept(generation, isFull, text))
         }
@@ -31,20 +31,23 @@ class StatePatchTest {
         receive(11, false, "{$cleared}")
 
         val (first, second, third, last) = queued
-        assertEquals("old", first.blocks.getValue("b").title)
-        assertEquals("new", second.blocks.getValue("b").title)
-        assertSame(first.sessions, second.sessions)
-        assertEquals("b", third.focused)
-        assertEquals("w", third.window)
-        assertEquals("s", third.session)
-        assertSame(second.blocks, third.blocks)
-        assertEquals(emptyList<SessionInfo>(), third.sessions)
-        assertSame(third.sessions, last.sessions)
-        assertSame(first.windows, last.windows)
-        assertSame(third.blocks, last.blocks)
-        assertNull(last.session)
-        assertNull(last.window)
-        assertNull(last.focused)
+        assertEquals("old", first.state.blocks.getValue("b").title)
+        assertEquals("new", second.state.blocks.getValue("b").title)
+        assertSame(first.state.sessions, second.state.sessions)
+        assertEquals("b", third.state.focused)
+        assertEquals("w", third.state.window)
+        assertEquals("s", third.state.session)
+        assertSame(second.state.blocks, third.state.blocks)
+        assertEquals(emptyList<SessionInfo>(), third.state.sessions)
+        assertSame(third.state.sessions, last.state.sessions)
+        assertSame(first.state.windows, last.state.windows)
+        assertSame(third.state.blocks, last.state.blocks)
+        assertNull(last.state.session)
+        assertNull(last.state.window)
+        assertNull(last.state.focused)
+        // Full and patch: each delivery's copy is made from that delivery's state.
+        for (delivery in queued) assertEquals(delivery.state.steady(), delivery.steady)
+        assertEquals("", second.steady.blocks.getValue("b").title)
     }
 
     @Test fun windowDecodesMinimizedLayersGroupedByLayer() {
@@ -62,8 +65,8 @@ class StatePatchTest {
         assertNull(stream.accept(3, false, """{"windows":[]}"""))
         assertNull(stream.accept(4, false, """{"sessions":[]}"""))
         assertEquals(1, requests)
-        val recovered = checkNotNull(stream.accept(5, true, full))
-        val updated = checkNotNull(stream.accept(6, false, """{"windows":[],"blocks":{}}"""))
+        val recovered = checkNotNull(stream.accept(5, true, full)).state
+        val updated = checkNotNull(stream.accept(6, false, """{"windows":[],"blocks":{}}""")).state
         assertSame(recovered.sessions, updated.sessions)
         assertEquals(emptyList<WindowInfo>(), updated.windows)
         assertEquals(emptyMap<String, BlockInfo>(), updated.blocks)
@@ -94,17 +97,17 @@ class StatePatchTest {
             repeat(3) { assertNull(stream.accept(7, true, "{$scalars}")) }
             assertEquals(1, requests)
             // A good full at the rejected patch's generation proves neither failure committed.
-            assertEquals("old", checkNotNull(stream.accept(6, true, full)).blocks.getValue("b").title)
+            assertEquals("old", checkNotNull(stream.accept(6, true, full)).state.blocks.getValue("b").title)
         }
     }
 
     @Test fun forwardsTravelWithTheScalars() {
         val stream = StateAccumulator { error("unexpected resync") }
-        assertEquals(emptyList<ForwardInfo>(), checkNotNull(stream.accept(1, true, full)).forwards)
+        assertEquals(emptyList<ForwardInfo>(), checkNotNull(stream.accept(1, true, full)).state.forwards)
         val forwarding = scalars.replace(""""forwards":[]""", """"forwards":[{"block":"block:f","host":"localhost","port":5173,"localPort":41000,"connections":2}]""")
-        val next = checkNotNull(stream.accept(2, false, "{$forwarding}"))
+        val next = checkNotNull(stream.accept(2, false, "{$forwarding}")).state
         assertEquals(listOf(ForwardInfo("block:f", "localhost", 5173, 41000, 2)), next.forwards)
         // A patch of another group keeps them.
-        assertEquals(next.forwards, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).forwards)
+        assertEquals(next.forwards, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state.forwards)
     }
 }
