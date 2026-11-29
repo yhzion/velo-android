@@ -326,7 +326,9 @@ internal fun Sidebar(
                     item(key = "h:$key") {
                         RemoteHeader(host, expanded, tap, actions) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
                     }
-                    if (!expanded || host.removed) continue
+                    if (host.removed) continue
+                    val emptyRow = rules.emptyRow(EmptyRowFacts(connected, folded = !expanded, sessions = state.sessions.size,
+                        listed = groups.size, filtering = query.isNotBlank()))
                     val readState = host.readState
                     fun tabRow(row: TabRow) = item(key = "t:$key${row.session}${row.tab}") {
                         val id = "$key${row.session}${row.tab}"
@@ -340,28 +342,33 @@ internal fun Sidebar(
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
                             onClose = { revealed = null; actions.closeTab(remote, row) })
                     }
-                    for (group in groups) {
-                        item(key = "s:$key${group.id}") {
-                            SessionHeader(group, connected,
-                                onTap = {
-                                    when (headerTap(group)) {
-                                        HeaderTap.Collapse -> collapsedSessions = if (group.collapsed) collapsedSessions - group.id else collapsedSessions + group.id
-                                        HeaderTap.Select -> actions.selectSession(remote, group.id)
-                                    }
-                                },
-                                onNewTab = { actions.newTab(remote, group.id) },
-                                onRename = { actions.renameSession(remote, group) },
-                                onClose = { actions.closeSession(remote, group) })
+                    if (expanded) {
+                        for (group in groups) {
+                            item(key = "s:$key${group.id}") {
+                                SessionHeader(group, connected,
+                                    onTap = {
+                                        when (headerTap(group)) {
+                                            HeaderTap.Collapse -> collapsedSessions = if (group.collapsed) collapsedSessions - group.id else collapsedSessions + group.id
+                                            HeaderTap.Select -> actions.selectSession(remote, group.id)
+                                        }
+                                    },
+                                    onNewTab = { actions.newTab(remote, group.id) },
+                                    onRename = { actions.renameSession(remote, group) },
+                                    onClose = { actions.closeSession(remote, group) })
+                            }
+                            group.rows.forEach(::tabRow)
                         }
-                        group.rows.forEach(::tabRow)
                     }
                     // An offline row says so on its own line; under it only what it still has is listed.
-                    if (connected && groups.isEmpty()) item(key = "e:$key") {
-                        Text(when {
-                            state.sessions.isEmpty() -> "No sessions"
-                            else -> "No matching tab"
-                        }, color = c.secondary, style = VeloTheme.type.caption,
-                            modifier = Modifier.padding(start = 20.bd, top = VeloTheme.sizes.cellInset, bottom = VeloTheme.sizes.menuPadding))
+                    when (emptyRow) {
+                        EmptyRow.NewSession -> item(key = "e:$key") {
+                            NewSessionButton(remote.label.ifEmpty { "Remote" }) { actions.newSession(remote) }
+                        }
+                        EmptyRow.NoMatch -> item(key = "e:$key") {
+                            Text("No matching tab", color = c.secondary, style = VeloTheme.type.caption,
+                                modifier = Modifier.padding(start = 20.bd, top = VeloTheme.sizes.cellInset, bottom = VeloTheme.sizes.menuPadding))
+                        }
+                        EmptyRow.None -> Unit
                     }
                 }
                 if (actions.found.isNotEmpty()) {
@@ -873,6 +880,27 @@ private fun RemoteHeader(host: SidebarHost, expanded: Boolean, tap: RemoteTap, a
                     }
                 }, icon = remoteActionIcon(item.action), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
             }
+        }
+    }
+}
+
+/**
+ * The New Session button under a connected remote with no session and no filter text ([EmptyRow.NewSession], #315):
+ * a glass capsule as the toolbar's, left-aligned with the session names, as Rex for Mac offers. It says
+ * [newSessionDescription] for the remote named [remote].
+ */
+@Composable
+private fun NewSessionButton(remote: String, onClick: () -> Unit) {
+    val c = VeloTheme.surface
+    Box(Modifier.fillMaxWidth().padding(start = 20.bd, top = 4.bd, bottom = 8.bd)) {
+        Row(Modifier.testTag("remote-new-session-$remote").height(44.bd).glass()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = newSessionDescription(remote) }
+            .padding(start = 12.bd, end = 16.bd),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.bd)) {
+            Icon(Icons.Default.Add, null, Modifier.size(18.bd), tint = c.text)
+            Text("New Session", Modifier.saidBy(newSessionDescription(remote)), style = VeloTheme.type.body.copy(fontWeight = FontWeight.Medium).naturalLines(),
+                color = c.text, maxLines = 1)
         }
     }
 }

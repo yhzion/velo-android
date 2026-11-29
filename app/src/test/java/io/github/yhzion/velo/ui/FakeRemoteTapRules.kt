@@ -9,12 +9,23 @@ class FakeRemoteTapRules(
     var tap: RemoteTap = RemoteTap.Select,
     /** What [remoteTap] gives for the facts listed. */
     var taps: Map<RemoteRowFacts, RemoteTap> = emptyMap(),
+    /** What [emptyRow] gives for facts not in [empties]. */
+    var empty: EmptyRow = EmptyRow.None,
+    /** What [emptyRow] gives for the facts listed. */
+    var empties: Map<EmptyRowFacts, EmptyRow> = emptyMap(),
 ) : RemoteTapRules {
     /** The facts of each [remoteTap] question, in order. */
     val tapsAsked = mutableListOf<RemoteRowFacts>()
+    /** The facts of each [emptyRow] question, in order. */
+    val emptiesAsked = mutableListOf<EmptyRowFacts>()
 
     override fun remoteTap(facts: RemoteRowFacts): RemoteTap {
         tapsAsked += facts
         return taps[facts] ?: tap
+    }
+
+    override fun emptyRow(facts: EmptyRowFacts): EmptyRow {
+        emptiesAsked += facts
+        return empties[facts] ?: empty
     }
 }

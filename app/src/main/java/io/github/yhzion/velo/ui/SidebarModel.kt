@@ -407,6 +407,28 @@ enum class RemoteTap(val code: Int) {
  */
 data class RemoteRowFacts(val connected: Boolean, val listed: Int, val needsAnswer: Boolean, val removed: Boolean)
 
+/** What the line under a remote's row shows when it lists no session ([RemoteTapRules.emptyRow]). [code] is what crosses JNI. */
+enum class EmptyRow(val code: Int) {
+    /** No line. */
+    None(0),
+    /** The New Session button ([newSessionDescription]). */
+    NewSession(1),
+    /** "No matching tab": the filter hides every session. */
+    NoMatch(2);
+
+    companion object {
+        /** The line a code stands for; an unknown one is [None]. */
+        fun ofCode(code: Int) = entries.firstOrNull { it.code == code } ?: None
+    }
+}
+
+/**
+ * What the line under a remote reads ([RemoteTapRules.emptyRow]): its connection is up ([connected]), its row is folded
+ * ([folded]), the sessions the server lists ([sessions]), those the filter leaves ([listed]), and the filter has text
+ * ([filtering]).
+ */
+data class EmptyRowFacts(val connected: Boolean, val folded: Boolean, val sessions: Int, val listed: Int, val filtering: Boolean)
+
 /**
  * The sidebar's remote row rules. The app's are the core's ([NativeRemoteTapRules]); a JVM test, which cannot load the
  * core, gives one that answers as the test chose.
@@ -414,12 +436,16 @@ data class RemoteRowFacts(val connected: Boolean, val listed: Int, val needsAnsw
 interface RemoteTapRules {
     /** What a tap on the row of a remote with [facts] does. */
     fun remoteTap(facts: RemoteRowFacts): RemoteTap
+    /** What the line under a remote with [facts] shows. */
+    fun emptyRow(facts: EmptyRowFacts): EmptyRow
 }
 
 /** The core's sidebar rules ([io.github.yhzion.velo.SidebarNative]). */
 object NativeRemoteTapRules : RemoteTapRules {
     override fun remoteTap(facts: RemoteRowFacts) = RemoteTap.ofCode(
         io.github.yhzion.velo.SidebarNative.remoteTap(facts.connected, facts.listed, facts.needsAnswer, facts.removed))
+    override fun emptyRow(facts: EmptyRowFacts) = EmptyRow.ofCode(
+        io.github.yhzion.velo.SidebarNative.emptyRow(facts.connected, facts.folded, facts.sessions, facts.listed, facts.filtering))
 }
 
 /** Shells: a tab that holds one of these and nothing else has only its history to lose. */
@@ -568,6 +594,8 @@ fun sessionMenuDescription(session: String): String = "Menu of session ${session
 /** What the X of a tab's row says; [tab] is the name its row shows ([tabName]). */
 fun closeTabDescription(tab: String): String = "Close tab ${tab.ifEmpty { "Tab" }}"
 
+/** What the New Session button under a remote with no session says ([EmptyRow.NewSession]). */
+fun newSessionDescription(remote: String): String = "New Session on ${remote.ifEmpty { "Remote" }}"
 
 /** What `…` of a remote's row says. */
 fun remoteMenuDescription(remote: String): String = "Menu of remote ${remote.ifEmpty { "Remote" }}"

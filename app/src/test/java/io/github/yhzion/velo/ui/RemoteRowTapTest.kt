@@ -44,7 +44,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * A remote's row does what the core's rule says (#314): it folds and unfolds what is listed under it, or selects the
- * remote, and a screen reader hears which.
+ * remote, and a screen reader hears which. A connected remote with no session offers New Session under its row (#315).
  * The rules themselves are the core's (`native/src/sidebar/RemoteTap.zig`, `zig build test`); here they give the answer
  * each test chose ([FakeRemoteTapRules]), and the test checks what the row asks them and does with the answer.
  */
@@ -179,10 +179,46 @@ class RemoteRowTapTest {
         assertTrue(selected.isEmpty())
     }
 
-    @Test fun theFilterTextIsInTheCount() {
-        val fake = FakeRemoteTapRules(tap = RemoteTap.Collapse)
+    @Test fun theFilterTextIsInTheCountAndTheEmptyLine() {
+        val fake = FakeRemoteTapRules(tap = RemoteTap.Collapse, empty = EmptyRow.NoMatch)
         show(host("connected", listOf(session("a"), session("b"))), fake, SidebarState().apply { query = "nothing like it" })
         assertEquals(0, fake.tapsAsked.last().listed)
+        assertEquals(EmptyRowFacts(connected = true, folded = false, sessions = 2, listed = 0, filtering = true), fake.emptiesAsked.last())
+        compose.onNode(hasText("No matching tab")).assertExists()
+        compose.onNodeWithTag("remote-new-session-mac").assertDoesNotExist()
+    }
+
+    @Test fun newSessionShowsWhereTheRuleSaysAndStartsASession() {
+        val fake = FakeRemoteTapRules(tap = RemoteTap.Collapse, empty = EmptyRow.NewSession)
+        val h = host("connected", emptyList())
+        show(h, fake)
+        assertEquals(EmptyRowFacts(connected = true, folded = false, sessions = 0, listed = 0, filtering = false), fake.emptiesAsked.last())
+        val button = compose.onNodeWithTag("remote-new-session-mac")
+        button.assertHasClickAction()
+        compose.onNode(hasText("No sessions")).assertDoesNotExist()
+        val id = button.fetchSemanticsNode().id
+        val info = compose.runOnIdle { Speech.node(view, id) }
+        assertEquals(listOf("New Session on mac"), compose.runOnIdle { Speech.said(view, info) })
+        button.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        button.performClick()
+        assertEquals(listOf(h.remote), created)
+    }
+
+    @Test fun foldingTheRowAsksTheEmptyLineAgainAsFolded() {
+        val fake = FakeRemoteTapRules(tap = RemoteTap.Collapse, empty = EmptyRow.NewSession)
+        show(host("connected", emptyList()), fake)
+        compose.onNodeWithTag("remote-new-session-mac").assertExists()
+        fake.empty = EmptyRow.None
+        compose.onNodeWithTag("remote-row-mac").performClick()
+        compose.waitForIdle()
+        assertEquals(true, fake.emptiesAsked.last().folded)
+        compose.onNodeWithTag("remote-new-session-mac").assertDoesNotExist()
+    }
+
+    @Test fun noLineShowsWhereTheRuleSaysNone() {
+        show(host("disconnected", emptyList()), FakeRemoteTapRules(tap = RemoteTap.Select, empty = EmptyRow.None))
+        compose.onNodeWithTag("remote-new-session-mac").assertDoesNotExist()
+        compose.onNode(hasText("No matching tab")).assertDoesNotExist()
     }
 
     private fun actions() = SidebarActions(

@@ -1129,7 +1129,8 @@ export fn Java_io_github_yhzion_velo_RailNative_shakeStop(env: Env, _: c.jclass)
 // ---- io.github.yhzion.velo.SidebarNative: the sidebar's remote row rules (sidebar/RemoteTap.zig) ----
 //
 // Pure decisions with no state: the app keeps the fold state and the filter's text. The answers
-// cross as the codes of remote_tap.Tap (none 0, collapse 1, select 2). A negative count is read as 0.
+// cross as the codes of remote_tap.Tap (none 0, collapse 1, select 2) and remote_tap.EmptyRow
+// (none 0, new session 1, no match 2). A negative count is read as 0.
 
 const remote_tap = @import("sidebar/RemoteTap.zig");
 
@@ -1145,5 +1146,17 @@ export fn Java_io_github_yhzion_velo_SidebarNative_remoteTap(_: Env, _: c.jclass
         .listed = sidebarCount(listed),
         .needs_answer = needs_answer != 0,
         .removed = removed != 0,
+    }));
+}
+
+/// emptyRow(connected: Boolean, folded: Boolean, sessions: Int, listed: Int, filtering: Boolean): Int
+/// What the line under a remote's row shows when it lists no session: none 0, New Session 1, no match 2.
+export fn Java_io_github_yhzion_velo_SidebarNative_emptyRow(_: Env, _: c.jclass, connected: c.jboolean, folded: c.jboolean, sessions: c.jint, listed: c.jint, filtering: c.jboolean) callconv(.c) c.jint {
+    return @intFromEnum(remote_tap.emptyRow(.{
+        .connected = connected != 0,
+        .folded = folded != 0,
+        .sessions = sidebarCount(sessions),
+        .listed = sidebarCount(listed),
+        .filtering = filtering != 0,
     }));
 }

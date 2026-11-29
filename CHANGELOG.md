@@ -10,6 +10,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Settings › Appearance › Rail position puts the rail on the left or right edge, or lets you move it between them; the sidebar and the window wheel's names follow it, and the palette moves it too.
 - With Rail position set to Dynamic, a double tap on the rail's free strip or a long press on its Sidebar button, as Switch action picks, moves the rail to the other edge.
 - In Dynamic, the Shake switch action moves the rail to the other edge once each time you shake the phone side to side, but not while a finger is down or a dialog, a menu or the window wheel is up.
+- A connected remote with no sessions shows a New Session button under its row in the sidebar.
 
 ### Changed
 - The sidebar's top device row now shows the configurable Tailscale node name instead of the MagicDNS address, in every connection state.

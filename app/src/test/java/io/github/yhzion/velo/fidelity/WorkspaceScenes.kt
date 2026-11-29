@@ -55,6 +55,8 @@ import io.github.yhzion.velo.ui.ComposerDialog
 import io.github.yhzion.velo.ui.ComposerDraft
 import io.github.yhzion.velo.ui.ComposerTarget
 import io.github.yhzion.velo.ui.DeviceNetwork
+import io.github.yhzion.velo.ui.EmptyRow
+import io.github.yhzion.velo.ui.EmptyRowFacts
 import io.github.yhzion.velo.ui.ErrorNotice
 import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.FakeRemoteTapRules
@@ -131,8 +133,9 @@ val WorkspaceScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-rail-left-docked" to { WorkspaceScene(sidebar = SidebarPlace.Beside, rail = LeftRail) },
     "workspace-palette-rail" to { WorkspaceScene(sidebar = null, rail = RightRail, palette = "rail") },
     "compose-attachment" to { AttachmentScene() },
-    // The sidebar board of #313: a tap on a remote's row folds it (SbFold).
+    // The sidebar boards of #313: a tap on a remote's row folds it (SbFold), and New Session under one with no session (SbEmpty).
     "sidebar-fold" to { BoardSidebar(folded = setOf("remote:build-server", "remote:fold8-rex")) },
+    "sidebar-empty" to { BoardSidebar(folded = setOf("remote:studio-mac", "remote:build-server")) },
     *WorkspaceScreenScenes.toList().toTypedArray(),
 )
 
@@ -636,7 +639,8 @@ internal fun RemoteStatesSidebar() {
 /**
  * The answers of the core's remote row rules (`native/src/sidebar/RemoteTap.zig`) for the scenes' remotes, which a JVM
  * test cannot ask the core: a connected remote's row folds, as does an offline one that still lists sessions; one with
- * nothing listed (failed, connecting, offline, an SSH login waiting for its answer) selects.
+ * nothing listed (failed, connecting, offline, an SSH login waiting for its answer) selects. A connected remote with no
+ * session and an empty filter offers New Session under its row while it is unfolded.
  */
 internal val SceneRemoteTaps = FakeRemoteTapRules(
     tap = RemoteTap.Collapse,
@@ -644,6 +648,7 @@ internal val SceneRemoteTaps = FakeRemoteTapRules(
         RemoteRowFacts(connected = false, listed = 0, needsAnswer = false, removed = false) to RemoteTap.Select,
         RemoteRowFacts(connected = false, listed = 0, needsAnswer = true, removed = false) to RemoteTap.Select,
     ),
+    empties = mapOf(EmptyRowFacts(connected = true, folded = false, sessions = 0, listed = 0, filtering = false) to EmptyRow.NewSession),
 )
 
 /** The Sidebar board's actions: none acts, and nothing is found on the tailnet (the boards list nothing there). */
@@ -656,7 +661,7 @@ private val BoardActions = SidebarActions(
 )
 
 /**
- * The sidebar of the #313 board SbFold with the remotes of [folded] folded: studio-mac, active, with agents
+ * The sidebar of the #313 boards (SbFold, SbEmpty) with the remotes of [folded] folded: studio-mac, active, with agents
  * unfolded and dev folded; build-server with two sessions whose tabs are not known; fold8-rex, connected with no session;
  * home-nas, whose connection failed with nothing listed. A remote row's tap is the core's rule's ([SceneRemoteTaps]).
  */

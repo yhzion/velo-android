@@ -831,11 +831,13 @@ class SidebarModelTest {
 
     @Test
     fun aRemotesButtonsNameTheRemote() {
+        assertEquals("New Session on workstation", newSessionDescription("workstation"))
         assertEquals("Menu of remote workstation", remoteMenuDescription("workstation"))
     }
 
     @Test
     fun aRemoteWithoutALabelIsNamedAsTheRowAndThePaletteNameIt() {
+        assertEquals("New Session on Remote", newSessionDescription(""))
         assertEquals("Menu of remote Remote", remoteMenuDescription(""))
     }
 }
