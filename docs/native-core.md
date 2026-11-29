@@ -5,11 +5,11 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig` | `rex/Core.zig`, `input/RailSide.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`) | std only |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`) | std only |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
 `pane` (root `src/term/Pane.zig`, import `c`), `jni_c` (host translate-c of NDK `jni.h`).
@@ -775,6 +775,47 @@ reaches them through `ui.RailRules` (`ui.NativeRailRules`, which unpacks with `u
 and `ui.railActionOfCode`); a JVM test passes its own, and `AppController` takes one
 (`railRules`).
 
+## `input/DoubleTap.zig` (Input)
+
+The double tap on the rail's free strip (#300), the Dynamic rail's `double_tap_rail` action.
+Pure judgment: no I/O, no clock and no global state. The caller feeds touch events with its
+own monotonic ms timestamps, and all state is in one `Detector` (default `.{}` is idle). It
+only watches: the app tells it every touch on the strip and takes none of them, so the
+strip's scroll, its fling and the window wheel run as before. Its tests are in the file
+(`zig build test -Dtest-filter=DoubleTap`).
+
+- `Config`, the thresholds (defaults are Android's `ViewConfiguration` at 1 px/dp; the app
+  passes the device's scaled values): `double_tap_timeout_ms` 300, `double_tap_min_time_ms`
+  40 (`DOUBLE_TAP_MIN_TIME`), `double_tap_slop_px` 100, `touch_slop_px` 8,
+  `long_press_timeout_ms` 400.
+- `Event`, five kinds: `down`, `move` and `up` of the followed finger (a `Point` of x, y px
+  and `t_ms`), `cancel`, and `extra_pointer` (another finger joined).
+- `Detector.step(cfg, event)` gives `Result.double_tap` only on the lift of a clean second
+  tap, and then is idle again; otherwise `none`. A third tap starts a new first tap.
+- A tap is clean when it lifts sooner than `long_press_timeout_ms` after its press (`<`)
+  and stays within `touch_slop_px` of its press, by straight-line distance, at every move
+  and at the lift (`<=`). A finger that went past the slop and came back is still rejected.
+- The second press lands from `double_tap_min_time_ms` to `double_tap_timeout_ms` after the
+  first lift (both `<=`), and within `double_tap_slop_px` of the first press (`<=`).
+- Rejections: a drag, a long press, `extra_pointer` and `cancel` at any point make the
+  detector idle. A second press too late, too far or too soon instead becomes a new first
+  tap; a press sooner than the minimum time is one contact the screen bounced, so the bounce
+  counts as one tap. Timestamps that run backwards, and a negative or NaN threshold, reject.
+  Durations are computed in i128, so no timestamp overflows.
+- Codes that cross JNI: `Kind` (`down` 0, `move` 1, `up` 2, `cancel` 3, `extra_pointer` 4),
+  read by `eventFromCode`, which gives null for an unknown code (the caller skips it); and
+  `resultCode` (`none` 0, `double_tap` 1).
+
+JNI (`RailNative`, `io.github.yhzion.velo`): the detector lives in the core and the app holds
+only its handle. `tapNew(): Long` makes one with `std.heap.c_allocator` (0: it could not be
+made). `tapStep(handle: Long, kind: Int, x: Float, y: Float, tMs: Long, doubleTapTimeoutMs:
+Long, doubleTapMinTimeMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float,
+longPressTimeoutMs: Long): Int` steps it by one event and gives the result's code; handle 0
+and an unknown kind give 0. `tapFree(handle: Long)` frees it, and handle 0 is nothing to
+free. Every `tapNew` handle is freed once with `tapFree`. The app reaches them through
+`ui.RailTapJudge` (`ui.NativeRailTapJudge`, which sets its handle to 0 on `close`); a JVM
+test passes its own, and `AppController` takes a maker (`railTaps`).
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -810,8 +851,8 @@ and `__android_log_write` are declared `extern`.
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`), and
-`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable}`
-(`input/RailSide.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
+`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,tapNew,tapStep,tapFree}`
+(`input/RailSide.zig`, `input/DoubleTap.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
 script exports these prefixes and `JNI_OnLoad` only.
 
 ## `sys/ssh.zig` (the app's SSH pool)
