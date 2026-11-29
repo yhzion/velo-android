@@ -31,9 +31,21 @@ object ReorderNative {
     @JvmStatic external fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
     /** Whether a long press may lift a row of a group of [count]: not with Activity, a filter, an order it cannot keep, or one row. */
     @JvmStatic external fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean
+    /**
+     * How the list shows a row Move Up or Move Down moved, its top [top] px along the list and [height] tall, in a view
+     * from [viewTop] to [viewBottom]: [KEEP_STAY], [KEEP_TOP] or [KEEP_BOTTOM]. A row not laid out has a top of minus
+     * or plus infinity.
+     */
+    @JvmStatic external fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): Int
 
     /** The place after every row (`place_end` in jni.zig). */
     const val PLACE_END = -1
     /** No move (`place_none` in jni.zig). */
     const val PLACE_NONE = -2
+    /** The moved row stays where it is (`Keep.stay` in Reorder.zig). */
+    const val KEEP_STAY = 0
+    /** Its top goes to the view's top (`Keep.top`). */
+    const val KEEP_TOP = 1
+    /** Its bottom goes to the view's bottom (`Keep.bottom`). */
+    const val KEEP_BOTTOM = 2
 }

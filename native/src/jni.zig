@@ -1324,3 +1324,12 @@ export fn Java_io_github_yhzion_velo_RemoteIconNative_gridColumn(_: Env, _: c.jc
     const place = remote_icon.gridPlace(index, columns) orelse return -1;
     return place.column;
 }
+
+// ---- io.github.yhzion.velo.ReorderNative: where a moved row shows (sidebar/Reorder.zig, #334) ----
+
+/// keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): Int  How the list
+/// shows a row Move Up or Move Down moved (#334): 0 it stays, 1 its top at the view's top, 2 its
+/// bottom at the view's bottom. A row not laid out has a top of minus or plus infinity.
+export fn Java_io_github_yhzion_velo_ReorderNative_keepInView(_: Env, _: c.jclass, top: c.jfloat, height: c.jfloat, view_top: c.jfloat, view_bottom: c.jfloat) callconv(.c) c.jint {
+    return @intFromEnum(reorder.keepInView(top, height, view_top, view_bottom));
+}

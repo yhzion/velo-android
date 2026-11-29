@@ -129,6 +129,24 @@ pub fn liftable(activity: bool, filtering: bool, keepable: bool, count: usize) b
     return !activity and !filtering and keepable and count > 1;
 }
 
+/// How the list shows a row that Move Up or Move Down moved (#334), from the menu or a screen
+/// reader's action: it stays where it is while it is wholly in view, else the list scrolls as
+/// little as shows it, its top at the view's top when it went above (`top`), its bottom at the
+/// view's bottom when it went below (`bottom`). A row taller than the view shows its top. A
+/// drag keeps its row under the finger and never asks.
+pub const Keep = enum(u8) { stay, top, bottom };
+
+/// The `Keep` of a moved row whose top is `top` px along the list after the move, `height` px
+/// tall, in a view from `view_top` to `view_bottom` (the Filter band's top). A row the list did
+/// not lay out lies before it (`top` of minus infinity) or after it (plus infinity), with the
+/// height it had. A view with no height, or a position that is no number, stays.
+pub fn keepInView(top: f32, height: f32, view_top: f32, view_bottom: f32) Keep {
+    if (!(view_bottom > view_top)) return .stay;
+    if (top < view_top) return .top;
+    if (top + height > view_bottom) return if (height > view_bottom - view_top) .top else .bottom;
+    return .stay;
+}
+
 // --- tests ------------------------------------------------------------------------------
 
 const testing = std.testing;
@@ -334,4 +352,42 @@ test "liftable: not with Activity, a filter, no connection or one row" {
     try testing.expect(!liftable(false, false, false, 4));
     try testing.expect(!liftable(false, false, true, 1));
     try testing.expect(!liftable(false, false, true, 0));
+}
+
+test "keepInView: a row wholly in view stays, at its edges too" {
+    // A view from 0 to 600, the Filter band's top at 600.
+    try testing.expectEqual(Keep.stay, keepInView(100, 56, 0, 600));
+    try testing.expectEqual(Keep.stay, keepInView(0, 56, 0, 600));
+    try testing.expectEqual(Keep.stay, keepInView(544, 56, 0, 600));
+}
+
+test "keepInView: above the view its top, below it its bottom" {
+    // Partly above or wholly above: the top goes to the view's top.
+    try testing.expectEqual(Keep.top, keepInView(-1, 56, 0, 600));
+    try testing.expectEqual(Keep.top, keepInView(-400, 56, 0, 600));
+    // Partly under the Filter band or wholly below: the bottom goes to the band's top.
+    try testing.expectEqual(Keep.bottom, keepInView(545, 56, 0, 600));
+    try testing.expectEqual(Keep.bottom, keepInView(900, 56, 0, 600));
+    // A view that starts lower than the list's top.
+    try testing.expectEqual(Keep.top, keepInView(90, 56, 100, 600));
+    try testing.expectEqual(Keep.stay, keepInView(100, 56, 100, 600));
+}
+
+test "keepInView: a row the list did not lay out, and a row taller than the view" {
+    const inf = std.math.inf(f32);
+    try testing.expectEqual(Keep.top, keepInView(-inf, 56, 0, 600));
+    try testing.expectEqual(Keep.bottom, keepInView(inf, 56, 0, 600));
+    // Taller than the view: its top shows, from above or below.
+    try testing.expectEqual(Keep.top, keepInView(700, 640, 0, 600));
+    try testing.expectEqual(Keep.top, keepInView(inf, 640, 0, 600));
+    try testing.expectEqual(Keep.top, keepInView(-50, 640, 0, 600));
+    // Its top in view but its bottom under the band: still its top, the least it can show.
+    try testing.expectEqual(Keep.top, keepInView(10, 640, 0, 600));
+}
+
+test "keepInView: no view, or no number, stays" {
+    try testing.expectEqual(Keep.stay, keepInView(-400, 56, 0, 0));
+    try testing.expectEqual(Keep.stay, keepInView(-400, 56, 600, 0));
+    try testing.expectEqual(Keep.stay, keepInView(std.math.nan(f32), 56, 0, 600));
+    try testing.expectEqual(Keep.stay, keepInView(-400, 56, 0, std.math.nan(f32)));
 }
