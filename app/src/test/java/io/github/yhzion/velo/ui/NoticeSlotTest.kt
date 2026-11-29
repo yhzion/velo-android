@@ -76,6 +76,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), emptyList(),
@@ -97,6 +98,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     Box(Modifier.width(800.dp).height(130.dp)) {
@@ -119,6 +121,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     Box(Modifier.width(380.dp).height(800.dp)) {
@@ -145,6 +148,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     Box(Modifier.width(380.dp).height(200.dp)) {
@@ -169,6 +173,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     val px = LocalDensity.current.density
@@ -208,6 +213,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     val px = LocalDensity.current.density
@@ -249,6 +255,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale),
@@ -456,6 +463,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
@@ -614,6 +622,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
@@ -652,6 +661,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     Box(Modifier.width(800.dp).height(height.dp)) {
@@ -723,6 +733,7 @@ class NoticeSlotTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, if (sidebar) 1f else 2f)) {

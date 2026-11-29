@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
@@ -52,6 +53,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -169,6 +174,8 @@ class SidebarActions(
     val toggleDock: () -> Unit = {},
     /** Remote: "Change Icon…" saved the icon [icon] (its id) for the remote on this phone ([RemoteIconDialog]). */
     val changeRemoteIcon: (Remote, icon: String) -> Unit = { _, _ -> },
+    /** Session: Move Up, Move Down or a drop of its header (#316): one `session.move` in the server's order. */
+    val moveSession: (Remote, SessionMove) -> Unit = { _, _ -> },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -202,6 +209,8 @@ internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
     var collapsed by mutableStateOf(emptySet<String>())
     var collapsedSessions by mutableStateOf(collapsedSessions)
     var revealed by mutableStateOf<String?>(null)
+    /** The session whose header's `…` menu is open, by the server's id; null while none is. */
+    var sessionMenu by mutableStateOf<String?>(null)
 }
 
 /**
@@ -233,6 +242,9 @@ internal fun Sidebar(
      */
     notices: (@Composable () -> Unit)? = null,
     state: SidebarState = remember { SidebarState() },
+    /** The list of remotes and the long press that reorders its sessions (#316), which a scene may hold to lift one. */
+    list: LazyListState = rememberLazyListState(),
+    drag: RowDrag = remember(list) { RowDrag(list) },
 ) = VeloSurface(VeloTheme.colors.sidebar) {
     val c = VeloTheme.surface
     var activityOnly by state::activityOnly
@@ -240,14 +252,62 @@ internal fun Sidebar(
     var collapsed by state::collapsed
     var collapsedSessions by state::collapsedSessions
     var revealed by state::revealed
-    val rules = LocalRemoteTapRules.current
+    val tapRules = LocalRemoteTapRules.current
+    // A remote's [UiState] is `state` where its rows are listed: this is what the sidebar keeps.
+    val kept = state
 
     // The head's height in px wherever it was last laid out, above the list or folded into it, -1 before that: the
     // column folds it by this (#209). Read here, not where the column measures: a node being measured does not measure
     // again for a change made while it measures.
     var headHeight by remember { mutableIntStateOf(-1) }
-    val list = rememberLazyListState()
     val motion = rememberAnimatorScale()
+    // Reordering sessions (#316): the rules, the long-press drag, the orders held after a move until the server lists
+    // them again ([HeldOrder]), and what a screen reader hears after a move.
+    val rules = LocalReorderRules.current
+    val feel = rememberFeel()
+    var holds by remember { mutableStateOf(emptyMap<String, HeldOrder>()) }
+    var said by remember { mutableStateOf<String?>(null) }
+    fun sendMove(host: SidebarHost, order: List<String>, move: SessionMove, name: String?) {
+        val next = movedSessions(rules, order, move)
+        holds = holds + (host.remote.id to HeldOrder(host.state.sessions.map { it.id }, next))
+        actions.moveSession(host.remote, move)
+        if (name != null) said = sessionMovedNote(name, next.indexOf(move.session) + 1, next.size)
+    }
+    drag.bind(rules, feel) { drop ->
+        hosts.firstOrNull { it.remote.id == drop.group }?.let { sendMove(it, drop.order, sessionMove(drop.order, drop.id, drop.place), null) }
+    }
+    // A held order gives way to the server's next list, and a refused move to the old order after a while.
+    LaunchedEffect(holds) {
+        if (holds.isEmpty()) return@LaunchedEffect
+        delay(SESSION_ORDER_HOLD_MS)
+        holds = emptyMap()
+    }
+    LaunchedEffect(said) {
+        if (said == null) return@LaunchedEffect
+        delay(SESSION_MOVED_NOTE_MS)
+        said = null
+    }
+    val lift = drag.lift
+    androidx.activity.compose.BackHandler(enabled = lift != null) { drag.cancel() }
+    // Within the board's 56 of the list's top or of the Filter band, the list scrolls under a lifted header.
+    val band = with(LocalDensity.current) { (searchFieldHeight + 24.bd).toPx() }
+    val edge = with(LocalDensity.current) { 56.bd.toPx() }
+    val speed = with(LocalDensity.current) { AutoScrollStep.bd.toPx() }
+    LaunchedEffect(lift) { lift?.let { drag.hold(it, edge, speed) { list.layoutInfo.viewportEndOffset - band } } }
+    // Each change of a remote's sessions: a held order the server's list replaced goes. Activity, the filter, a
+    // session made or closed meanwhile, or the connection gone take a drag away: the places it moves among changed.
+    LaunchedEffect(hosts, drag) {
+        snapshotFlow {
+            Triple(hosts.associate { h -> h.remote.id to (h.state.sessions.map { it.id } to (h.state.status == "connected" && !h.removed)) },
+                state.activityOnly, state.query)
+        }.collect { (live, activity, filter) ->
+            val stale = holds.filter { (id, held) -> live[id]?.first != held.base }.keys
+            if (stale.isNotEmpty()) holds = holds - stale
+            val l = drag.lift ?: return@collect
+            val group = live[l.group]
+            if (group == null || !group.second || activity || filter.isNotBlank() || group.first.toSet() != l.target.order.toSet()) drag.cancel()
+        }
+    }
     // Activity's list shares no row with the remotes' but the head and the foot: it opens at its top, where Blocked is.
     val toggled = remember { booleanArrayOf(activityOnly) }
     if (toggled[0] != activityOnly) {
@@ -313,7 +373,7 @@ internal fun Sidebar(
         }
         seen[1] = headRow
         Box {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) {
+            LazyColumn(Modifier.fillMaxSize().rowDrag(drag), state = list, contentPadding = PaddingValues(bottom = VeloTheme.sizes.field + 28.bd)) {
                 if (headRow) item(key = "head:${folds[0]}", contentType = if (folded) HeadRow.Head else HeadRow.Left) { if (folded) head() }
                 // Activity on: Rex for Mac lists every remote's reporting tabs in one list, by priority (#247).
                 if (activityOnly) activityList(hosts, query, motion, actions)
@@ -327,12 +387,12 @@ internal fun Sidebar(
                     // What it lists when unfolded, whether it is folded or not: the core's rule folds a row only over
                     // something (RemoteTap.zig).
                     val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, collapsedSessions, false, query)
-                    val tap = rules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
+                    val tap = tapRules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
                     item(key = "h:$key") {
                         RemoteHeader(host, expanded, tap, actions) { collapsed = if (key in collapsed) collapsed - key else collapsed + key }
                     }
                     if (host.removed) continue
-                    val emptyRow = rules.emptyRow(EmptyRowFacts(connected, folded = !expanded, sessions = state.sessions.size,
+                    val emptyRow = tapRules.emptyRow(EmptyRowFacts(connected, folded = !expanded, sessions = state.sessions.size,
                         listed = groups.size, filtering = query.isNotBlank()))
                     val readState = host.readState
                     fun tabRow(row: TabRow) = item(key = "t:$key${row.session}${row.tab}") {
@@ -348,8 +408,29 @@ internal fun Sidebar(
                             onClose = { revealed = null; actions.closeTab(remote, row) })
                     }
                     if (expanded) {
-                        for (group in groups) {
-                            item(key = "s:$key${group.id}") {
+                        // The server's order, the one held after a move until the server lists it, or the one a drag shows.
+                        val serverOrder = state.sessions.map { it.id }
+                        val order = holds[key]?.takeIf { it.base == serverOrder }?.order ?: serverOrder
+                        val lifted = lift?.takeIf { it.group == key }
+                        val shown = lifted?.shown ?: order
+                        // While a header is lifted every session of its remote shows folded; their own fold states stay.
+                        val shownGroups = sessionGroups(state, host.active, if (lifted != null) collapsedSessions + serverOrder else collapsedSessions, false, query)
+                            .let { all -> if (shown == serverOrder) all else all.sortedBy { g -> shown.indexOf(g.id).let { if (it < 0) Int.MAX_VALUE else it } } }
+                        val liftable = rules.liftable(activityOnly, query.isNotBlank(), connected, serverOrder.size)
+                        // The tab rows above each header, which a lift folds away.
+                        var rowsAbove = 0
+                        for (group in shownGroups) {
+                            val itemKey = "s:$key${group.id}"
+                            val target = if (liftable) LiftTarget(key, group.id, order, { "s:$key$it" }, rowsAbove) else null
+                            rowsAbove += group.rows.size
+                            if (lifted?.id == group.id) {
+                                item(key = itemKey) { DropSlot(44.bd, Modifier.reorderItem(this, motion)) }
+                                continue
+                            }
+                            item(key = itemKey) {
+                                Offer(drag, itemKey, target)
+                                val up = if (connected) sessionStep(rules, shown, group.id, up = true) else null
+                                val down = if (connected) sessionStep(rules, shown, group.id, up = false) else null
                                 SessionHeader(group, connected,
                                     onTap = {
                                         when (headerTap(group)) {
@@ -359,7 +440,11 @@ internal fun Sidebar(
                                     },
                                     onNewTab = { actions.newTab(remote, group.id) },
                                     onRename = { actions.renameSession(remote, group) },
-                                    onClose = { actions.closeSession(remote, group) })
+                                    onClose = { actions.closeSession(remote, group) },
+                                    onMoveUp = up?.let { { sendMove(host, shown, it, group.label) } },
+                                    onMoveDown = down?.let { { sendMove(host, shown, it, group.label) } },
+                                    menu = kept.sessionMenu == group.id, onMenu = { open -> kept.sessionMenu = if (open) group.id else null },
+                                    modifier = if (lifted != null) Modifier.reorderItem(this, motion) else Modifier)
                             }
                             group.rows.forEach(::tabRow)
                         }
@@ -390,6 +475,22 @@ internal fun Sidebar(
                     ListRow(AddRemoteCommand, actions.addRemote, Modifier.testTag("add-remote-row"), minHeight = 48.bd,
                         leading = { Icon(Icons.Default.Add, null, Modifier.size(20.bd), tint = c.text) })
                 }
+            }
+            // The lifted header follows the finger over the list, under the Filter band.
+            lift?.let { l ->
+                val label = hosts.firstOrNull { it.remote.id == l.group }?.state?.sessions?.firstOrNull { it.id == l.id }?.label?.ifEmpty { "Session" }.orEmpty()
+                LiftedRow(l, 44.bd, Modifier.testTag("lifted-$label")) {
+                    Text(label, Modifier.weight(1f), style = VeloTheme.type.header.naturalLines(), color = c.text, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+            // Where a screen reader hears a session's new place after Move Up or Move Down: a live region that is
+            // there only while it has words, since one that comes is read, words or none.
+            said?.let { words ->
+                Box(Modifier.testTag("sidebar-moved-note").size(1.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = words
+                })
             }
             // The field lies on a band of the sidebar's own colour, the board's 12 around it: rows that
             // scroll under it do not show beside or below it. The list's bottom padding keeps its last
@@ -599,6 +700,21 @@ private fun Modifier.activityItem(scope: LazyItemScope, motion: Float): Modifier
         placementSpec = spring(ActivityDamping, ActivityStiffness, IntOffset.VisibilityThreshold))
 }
 
+/** How long a screen reader's note of a session's new place stays, after it is said. */
+private const val SESSION_MOVED_NOTE_MS = 2_000L
+
+/** How far the list scrolls a frame at most under a lifted header held at its edge, in the board's dp. */
+private const val AutoScrollStep = 12
+
+/**
+ * A row of a group while one of its rows is lifted (#316): it slides to its new place on Activity's spring, still
+ * while animations are off ([motion]). Nothing comes or goes while a row is lifted.
+ */
+private fun Modifier.reorderItem(scope: LazyItemScope, motion: Float): Modifier = with(scope) {
+    animateItem(fadeInSpec = null, fadeOutSpec = null,
+        placementSpec = if (animates(motion)) spring(ActivityDamping, ActivityStiffness, IntOffset.VisibilityThreshold) else null)
+}
+
 /**
  * Whether a row that moved to another group ([priority]) is still on its way: it passes over the rows between. From the
  * frame its group changes, for as long as the spring takes at the system's animation scale ([motion]).
@@ -650,15 +766,22 @@ private fun ActivityGroupHeader(priority: ActivityPriority, modifier: Modifier =
 @Composable
 private fun SessionHeader(
     group: SessionGroup, connected: Boolean, onTap: () -> Unit, onNewTab: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
+    onMoveUp: (() -> Unit)? = null, onMoveDown: (() -> Unit)? = null,
+    /** Whether its `…` menu is open ([SidebarState.sessionMenu]), and how to open and shut it. */
+    menu: Boolean, onMenu: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
     val folds = headerTap(group) == HeaderTap.Collapse
     val label = group.label
-    var menu by remember { mutableStateOf(false) }
     val button = Modifier.size(40.bd, 44.bd)
+    // A screen reader moves the session as the menu does; a move past an end is left out (#316).
+    val moves = listOfNotNull(
+        onMoveUp?.let { move -> CustomAccessibilityAction(MoveUpCommand) { move(); true } },
+        onMoveDown?.let { move -> CustomAccessibilityAction(MoveDownCommand) { move(); true } },
+    )
     Row(
-        Modifier.testTag("session-header-$label").fillMaxWidth().height(44.bd)
+        modifier.testTag("session-header-$label").fillMaxWidth().height(44.bd)
             .clickable(onClickLabel = if (!folds) "Select" else if (group.collapsed) "Expand" else "Collapse", onClick = onTap)
-            .semantics { contentDescription = label; heading() }
+            .semantics { contentDescription = label; heading(); if (moves.isNotEmpty()) customActions = moves }
             .padding(start = 20.bd, end = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.bd),
     ) {
@@ -671,12 +794,26 @@ private fun SessionHeader(
         }
         RowIconButton(Icons.Default.Add, newTabDescription(label), onNewTab, button.testTag("session-new-tab-$label"), enabled = connected)
         Box {
-            RowIconButton(Icons.Default.MoreHoriz, sessionMenuDescription(label), { menu = true }, button.testTag("session-menu-$label"))
-            VeloMenu(menu, onDismissRequest = { menu = false }) {
-                for (item in sessionMenu(connected)) {
+            // While its menu is open the button keeps a glass ground (SbSessionMenu).
+            RowIconButton(Icons.Default.MoreHoriz, sessionMenuDescription(label), { onMenu(true) }, button.testTag("session-menu-$label")
+                .then(if (menu) Modifier.background(VeloTheme.surface.glass, rounded(20.bd)) else Modifier))
+            VeloMenu(menu, onDismissRequest = { onMenu(false) }) {
+                for (item in sessionMenu(connected, up = onMoveUp != null, down = onMoveDown != null)) {
                     val close = item.action == SessionAction.Close
-                    VeloMenuItem(item.label, { menu = false; if (close) onClose() else onRename() },
-                        icon = if (close) Icons.Default.Close else Icons.Default.Edit, enabled = item.enabled, destructive = close)
+                    VeloMenuItem(item.label, {
+                        onMenu(false)
+                        when (item.action) {
+                            SessionAction.Rename -> onRename()
+                            SessionAction.MoveUp -> onMoveUp?.invoke()
+                            SessionAction.MoveDown -> onMoveDown?.invoke()
+                            SessionAction.Close -> onClose()
+                        }
+                    }, icon = when (item.action) {
+                        SessionAction.Rename -> Icons.Default.Edit
+                        SessionAction.MoveUp -> Icons.Default.ArrowUpward
+                        SessionAction.MoveDown -> Icons.Default.ArrowDownward
+                        SessionAction.Close -> Icons.Default.Close
+                    }, enabled = item.enabled, destructive = close)
                 }
             }
         }

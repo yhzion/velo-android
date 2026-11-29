@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
@@ -55,11 +56,15 @@ class RailWheelTilesTest {
     private fun holdWheel(shown: String) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            VeloTheme(size = size) {
-                RailScrubber(windows, shown = shown, scrolls = false, turns = true, haptics = false,
-                    pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
-                    onOpen = { windows.map { it.id } }, onTurn = { _, _ -> }, onPick = {}, onSelect = {},
-                    modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
+            CompositionLocalProvider(
+                LocalReorderRules provides FakeReorderRules(),
+            ) {
+                VeloTheme(size = size) {
+                    RailScrubber(windows, shown = shown, scrolls = false, turns = true, haptics = false,
+                        pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
+                        onOpen = { windows.map { it.id } }, onTurn = { _, _ -> }, onPick = {}, onSelect = {},
+                        modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
+                }
             }
         }
         compose.onNodeWithTag("strip").performTouchInput { down(center) }

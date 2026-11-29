@@ -37,11 +37,20 @@ const val ChangeIconCommand = "Change Icon…"
 private fun sshDetailsItems(ssh: Boolean): List<MenuItem<RemoteAction>> =
     if (ssh) listOf(MenuItem(RemoteAction.SshDetails, SSH_DETAILS)) else emptyList()
 
-enum class SessionAction { Rename, Close }
+enum class SessionAction { Rename, Close, MoveUp, MoveDown }
 
-/** A session header's `…` menu. Both items ask the remote, so they need its connection. */
-fun sessionMenu(connected: Boolean = true): List<MenuItem<SessionAction>> = listOf(
+const val MoveUpCommand = "Move Up"
+const val MoveDownCommand = "Move Down"
+
+/**
+ * A session header's `…` menu. Every item asks the remote, so it needs its connection. The sidebar's header also moves
+ * its session one place up or down in the server's order: [up] and [down] say whether there is a place on that side
+ * ([sessionStep]), and an item at an end is greyed out. Without them (the overview's chips) the menu has no move.
+ */
+fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? = null): List<MenuItem<SessionAction>> = listOfNotNull(
     MenuItem(SessionAction.Rename, "Rename…", connected),
+    up?.let { MenuItem(SessionAction.MoveUp, MoveUpCommand, connected && it) },
+    down?.let { MenuItem(SessionAction.MoveDown, MoveDownCommand, connected && it) },
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 

@@ -92,6 +92,16 @@ class MenuModelTest {
     }
 
     @Test
+    fun aSessionHeadersMenuMovesItsSessionOnePlaceButNotPastAnEnd() {
+        val menu = sessionMenu(connected = true, up = false, down = true)
+        assertEquals(listOf(SessionAction.Rename, SessionAction.MoveUp, SessionAction.MoveDown, SessionAction.Close), menu.map { it.action })
+        assertEquals(listOf("Rename…", "Move Up", "Move Down", "Close Session"), menu.map { it.label })
+        assertEquals(listOf(SessionAction.MoveUp), menu.filter { !it.enabled }.map { it.action })
+        // Offline nothing is enabled, a move with a place included.
+        assertTrue(sessionMenu(connected = false, up = true, down = true).none { it.enabled })
+    }
+
+    @Test
     fun aTabMenuCannotMoveATabPastAnEnd() {
         assertEquals(listOf(TabAction.MoveForward), tabMenu(true, forward = false, backward = true).filter { !it.enabled }.map { it.action })
         assertEquals(listOf(TabAction.MoveBackward), tabMenu(true, true, false).filter { !it.enabled }.map { it.action })

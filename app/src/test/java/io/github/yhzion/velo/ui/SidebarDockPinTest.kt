@@ -1,12 +1,12 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -60,6 +60,7 @@ class SidebarDockPinTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme(size = size) {
                     val gap = VeloTheme.sizes.gap

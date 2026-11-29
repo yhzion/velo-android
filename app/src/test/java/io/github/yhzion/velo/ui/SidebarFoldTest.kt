@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.view.accessibility.AccessibilityManager
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -72,6 +72,7 @@ class SidebarFoldTest {
     private fun show(width: Dp, height: () -> Dp, notices: (@Composable () -> Unit)? = null) = compose.setContent {
         CompositionLocalProvider(
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             view = LocalView.current
             VeloTheme {

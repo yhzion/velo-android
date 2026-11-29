@@ -1,12 +1,12 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,6 +107,7 @@ class SidebarRowNameTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 VeloTheme {
@@ -147,6 +148,7 @@ class SidebarRowNameTest {
             CompositionLocalProvider(
                 LocalRemoteTapRules provides FakeRemoteTapRules(tap = RemoteTap.Collapse),
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme {
                     Box(Modifier.width(393.dp).height(600.dp)) {
@@ -191,6 +193,7 @@ class SidebarRowNameTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 VeloTheme {

@@ -1,5 +1,8 @@
 package io.github.yhzion.velo.fidelity
 
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.yhzion.velo.ui.FakeReorderRules
+import io.github.yhzion.velo.ui.LocalReorderRules
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -238,7 +240,12 @@ internal fun rememberSceneBasis(sidebar: SidebarPlace?, twoPanes: Boolean = fals
 @Composable
 internal fun SceneLayer(content: @Composable () -> Unit) {
     val layer = remember { OverlayLayer() }
-    CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { OverlayLayerBox(layer, Modifier.fillMaxSize()) { content() } }
+    CompositionLocalProvider(
+        LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+        LocalReorderRules provides FakeReorderRules(),
+    ) {
+        OverlayLayerBox(layer, Modifier.fillMaxSize()) { content() }
+    }
 }
 
 /**

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -66,14 +67,18 @@ class CardNameTest {
      */
     private fun show(rows: List<TabRow>, room: Dp? = GridLabelRoom, bright: (TabRow) -> Boolean = { false }) =
         compose.setContent {
-            VeloTheme(size = size) {
-                Column(Modifier.background(VeloTheme.colors.backdrop.surface)) {
-                    for (r in rows) Box(
-                        Modifier.testTag("room-${r.tab}").width(240.dp).then(if (room != null) Modifier.height(room) else Modifier)
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CardName(r, connected = true, ActivityReadState(), bright = bright(r), room = room)
+            CompositionLocalProvider(
+                LocalReorderRules provides FakeReorderRules(),
+            ) {
+                VeloTheme(size = size) {
+                    Column(Modifier.background(VeloTheme.colors.backdrop.surface)) {
+                        for (r in rows) Box(
+                            Modifier.testTag("room-${r.tab}").width(240.dp).then(if (room != null) Modifier.height(room) else Modifier)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CardName(r, connected = true, ActivityReadState(), bright = bright(r), room = room)
+                        }
                     }
                 }
             }

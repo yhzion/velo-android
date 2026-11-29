@@ -1,8 +1,8 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import android.view.View
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +69,7 @@ class ActivitySpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 VeloTheme(UiSize.Medium) {
@@ -120,6 +121,7 @@ class ActivitySpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme(UiSize.Medium) {
                     Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),

@@ -1,0 +1,215 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.TabInfo
+import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.ui.theme.Status
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * A remote's sessions move (#316): Move Up and Move Down in a header's `…` menu and as its screen reader actions, and a
+ * long press that lifts the header and drops it in a slot. The places come from the rules ([FakeReorderRules] gives
+ * the answers the test chose); these check what the sidebar does with them: one `session.move`, or none.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi")
+class SessionReorderTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+    private lateinit var view: View
+
+    private val remote = Remote("remote:studio", "studio-mac", "https://studio-mac.example.ts.net")
+    private fun tab(id: String) = TabInfo(id, label = id, program = "zsh", cwd = "~/src")
+
+    /** Four sessions: agents with two tabs, review with none, dev with one, ops with none. */
+    private val sessions = listOf(
+        SessionInfo("session:agents", "agents", listOf(tab("a1"), tab("a2"))),
+        SessionInfo("session:review", "review", emptyList()),
+        SessionInfo("session:dev", "dev", listOf(tab("d1"))),
+        SessionInfo("session:ops", "ops", emptyList()),
+    )
+    private val moves = mutableListOf<Pair<Remote, SessionMove>>()
+
+    private fun show(rules: FakeReorderRules, status: String = "connected") {
+        val host = SidebarHost(remote, UiState(status = status, server = "studio-mac", sessions = sessions, session = "session:agents", window = "a1"),
+            ActivityReadState(), active = true, removed = false)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalReorderRules provides rules,
+            ) {
+                view = LocalView.current
+                VeloTheme(UiSize.Medium) {
+                    Box(Modifier.width(393.dp).height(894.dp)) {
+                        Sidebar(DeviceRow("velo-phone", "Running", "Running", TailnetChip("Connected", Status.Ok)), listOf(host),
+                            Modifier.fillMaxSize(), actions(), state = remember { SidebarState() })
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun top(label: String) = compose.onNodeWithTag("session-header-$label").getBoundsInRoot().top
+
+    /** The headers' labels from the top down. */
+    private fun headerOrder() = listOf("agents", "review", "dev", "ops").sortedBy { top(it).value }
+
+    private fun note(): String? = compose.onNodeWithTag("sidebar-moved-note").fetchSemanticsNode()
+        .config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+
+    private fun customActions(label: String) = compose.onNodeWithTag("session-header-$label").fetchSemanticsNode()
+        .config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+
+    @Test fun theMenuMovesASessionOnePlaceUpAndHoldsTheNewOrder() {
+        show(FakeReorderRules(steps = mapOf((1 to true) to RowPlace(0)), order = listOf(1, 0, 2, 3)))
+        compose.onNodeWithTag("session-menu-review").performClick()
+        compose.onNodeWithText(MoveUpCommand).assertIsEnabled()
+        // No place down by the rules: greyed out, still listed.
+        compose.onNodeWithText(MoveDownCommand).assertIsNotEnabled()
+        compose.onNodeWithText(MoveUpCommand).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(remote to SessionMove("session:review", "session:agents")), moves)
+        // The order the move makes shows until the server lists it, and a screen reader hears the new place.
+        assertEquals(listOf("review", "agents", "dev", "ops"), headerOrder())
+        assertEquals("review, 1 of 4", note())
+    }
+
+    @Test fun aScreenReaderMovesASessionByItsHeadersActionsWithNoneAtAnEnd() {
+        show(FakeReorderRules(steps = mapOf((1 to false) to RowPlace(3)), order = listOf(0, 2, 1, 3)))
+        assertEquals(listOf(MoveDownCommand), customActions("review").map { it.label })
+        // A header with no place on either side by the rules has no move.
+        assertTrue(customActions("ops").isEmpty())
+        compose.runOnIdle { customActions("review").single().action() }
+        compose.waitForIdle()
+        assertEquals(listOf(remote to SessionMove("session:review", "session:ops")), moves)
+        assertEquals(listOf("agents", "dev", "review", "ops"), headerOrder())
+        assertEquals("review, 3 of 4", note())
+    }
+
+    @Test fun anOfflineRemotesSessionsDoNotMove() {
+        val rules = FakeReorderRules(steps = mapOf((1 to true) to RowPlace(0), (1 to false) to RowPlace(3)), lifts = true)
+        show(rules, status = "disconnected")
+        assertTrue(customActions("review").isEmpty())
+        compose.onNodeWithTag("session-menu-review").performClick()
+        compose.onNodeWithText(MoveUpCommand).assertIsNotEnabled()
+        compose.onNodeWithText(MoveDownCommand).assertIsNotEnabled()
+        // The rules hear that the order cannot be kept.
+        assertTrue(rules.liftAsked.isNotEmpty() && rules.liftAsked.all { it[2] == false })
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test fun aLongPressLiftsAHeaderFoldsItsSiblingsAndADropSendsOneMove() {
+        val rules = FakeReorderRules(lifts = true, slotAt = 2, drop = RowPlace(3), order = listOf(0, 2, 1, 3))
+        show(rules)
+        compose.onNodeWithTag("tab-row-a1").assertExistsNow()
+        compose.onNodeWithTag("session-header-review").performTouchInput {
+            down(center)
+        }
+        // Past the long-press timeout, and the frames the fold takes.
+        compose.mainClock.advanceTimeBy(1_000)
+        // Lifted: the slot and the lifted header show, and every session shows folded.
+        compose.onNodeWithTag("drop-slot").assertExistsNow()
+        compose.onNodeWithTag("lifted-review").assertExistsNow()
+        compose.onNodeWithTag("tab-row-a1").assertDoesNotExist()
+        compose.onNodeWithTag("tab-row-d1").assertDoesNotExist()
+        compose.onNodeWithTag("session-header-review").assertDoesNotExist()
+        compose.onNodeWithTag("session-header-review", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("drop-slot").performTouchInput {
+            moveBy(Offset(0f, 60f))
+            moveBy(Offset(0f, 30f))
+            up()
+        }
+        compose.waitForIdle()
+        // One move, by the rules' place: before ops.
+        assertEquals(listOf(remote to SessionMove("session:review", "session:ops")), moves)
+        // The drop asked the rules for review (1) landing at the slot shown (2).
+        assertEquals(1 to 2, rules.drops.last())
+        // The siblings unfold again, and the dropped order holds.
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onNodeWithTag("tab-row-a1").assertExistsNow()
+        compose.onNodeWithTag("tab-row-d1").assertExistsNow()
+        assertEquals(listOf("agents", "dev", "review", "ops"), headerOrder())
+        // A drag says nothing: the hand sees where it went.
+        assertNull(runCatching { note() }.getOrNull())
+    }
+
+    @Test fun aDropAtItsOwnPlaceSendsNothing() {
+        val rules = FakeReorderRules(lifts = true, drop = null)
+        show(rules)
+        compose.onNodeWithTag("session-header-dev").performTouchInput {
+            down(center)
+        }
+        // Past the long-press timeout, and the frames the fold takes.
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithTag("drop-slot").assertExistsNow()
+        compose.onNodeWithTag("drop-slot").performTouchInput { up() }
+        compose.waitForIdle()
+        assertTrue(moves.isEmpty())
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        compose.onNodeWithTag("tab-row-d1").assertExistsNow()
+        assertEquals(listOf("agents", "review", "dev", "ops"), headerOrder())
+    }
+
+    @Test fun aLongPressLiftsNothingWhereTheRulesSayNo() {
+        val rules = FakeReorderRules(lifts = false, drop = RowPlace(0))
+        show(rules)
+        // Activity off, no filter, connected, four sessions: what the rules were asked.
+        assertTrue(rules.liftAsked.contains(listOf(false, false, true, 4)))
+        compose.onNodeWithTag("session-header-review").performTouchInput {
+            down(center)
+            advanceEventTime(1_000)
+            up()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("drop-slot").assertDoesNotExist()
+        assertTrue(moves.isEmpty())
+    }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertExistsNow() = assertExists()
+
+    private fun actions() = SidebarActions(
+        toggleSidebar = {}, openSettings = {}, openPalette = {}, openDevice = {},
+        selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, sshDetails = {}, addRemote = {},
+        found = emptyList(), addFound = {},
+        selectSession = { _, _ -> }, newTab = { _, _ -> }, renameSession = { _, _ -> }, closeSession = { _, _ -> },
+        selectTab = { _, _ -> }, renameTab = { _, _ -> }, moveTab = { _, _, _ -> }, closeTab = { _, _ -> },
+        moveSession = { r, move -> moves += r to move },
+    )
+}

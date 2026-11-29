@@ -1,0 +1,42 @@
+package io.github.yhzion.velo.ui
+
+/**
+ * Reorder rules for a JVM test, which cannot load the core: the answers the test chose, never the rules again
+ * (`native/src/sidebar/Reorder.zig` and its tests hold them). It keeps the questions it was asked.
+ */
+class FakeReorderRules(
+    /** What [step] gives for a row's index and a direction (up true); one not listed has no place. */
+    var steps: Map<Pair<Int, Boolean>, RowPlace> = emptyMap(),
+    /** What [before] gives for every drop: null is a drop at its own place. */
+    var drop: RowPlace? = null,
+    /** What [moved] gives, as indices; null gives the order as it is. */
+    var order: List<Int>? = null,
+    /** What [slot] gives; null keeps the slot shown now. */
+    var slotAt: Int? = null,
+    /** What [liftable] gives. */
+    var lifts: Boolean = false,
+) : ReorderRules {
+    /** The (moving, target) of each [before], in order. */
+    val drops = mutableListOf<Pair<Int, Int>>()
+    /** The (activity, filtering, keepable, count) of each [liftable], in order. */
+    val liftAsked = mutableListOf<List<Any>>()
+    /** The rows of each [slot], in order. */
+    val slotRows = mutableListOf<List<RowSpan>>()
+
+    override fun step(count: Int, index: Int, up: Boolean) = steps[index to up]
+    override fun before(count: Int, moving: Int, target: Int): RowPlace? {
+        drops += moving to target
+        return drop
+    }
+    override fun moved(count: Int, moving: Int, place: RowPlace) = order ?: List(count) { it }
+    override fun slot(rows: List<RowSpan>, lifted: Int, current: Int, middle: Float): Int {
+        slotRows += rows
+        return slotAt ?: current
+    }
+    override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) = middle
+    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float) = 0f
+    override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean {
+        liftAsked += listOf(activity, filtering, keepable, count)
+        return lifts
+    }
+}

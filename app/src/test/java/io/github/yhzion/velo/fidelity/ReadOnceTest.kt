@@ -1,5 +1,8 @@
 package io.github.yhzion.velo.fidelity
 
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.yhzion.velo.ui.FakeReorderRules
+import io.github.yhzion.velo.ui.LocalReorderRules
 import android.app.Application
 import android.view.View
 import androidx.compose.foundation.background
@@ -21,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -90,7 +92,15 @@ class ReadOnceTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private lateinit var view: View
 
-    private fun show(content: @Composable () -> Unit) = compose.setContent { view = LocalView.current; CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { content() } }
+    private fun show(content: @Composable () -> Unit) = compose.setContent {
+        view = LocalView.current
+        CompositionLocalProvider(
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalReorderRules provides FakeReorderRules(),
+        ) {
+            content()
+        }
+    }
 
     private fun scene(name: String) = show { FidelityScenes.getValue(name)() }
 

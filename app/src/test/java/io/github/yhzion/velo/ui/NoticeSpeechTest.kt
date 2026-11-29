@@ -159,6 +159,7 @@ class NoticeSpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 VeloTheme {
@@ -249,6 +250,7 @@ class NoticeSpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 val density = LocalDensity.current
@@ -385,6 +387,7 @@ class NoticeSpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 VeloTheme {
@@ -471,6 +474,7 @@ class NoticeSpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 keyboardShown = WindowInsets.isImeVisible
@@ -540,6 +544,7 @@ class NoticeSpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 val density = LocalDensity.current
@@ -566,6 +571,7 @@ class NoticeSpeechTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = LocalView.current
                 VeloTheme { ErrorNotice(c, text = { needsAnswerText("studio") }) }
