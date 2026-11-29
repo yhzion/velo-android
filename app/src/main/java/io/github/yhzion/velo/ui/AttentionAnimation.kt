@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -228,9 +229,9 @@ internal fun TitleTicker(title: String, message: String, style: TextStyle, color
         while (true) withFrameMillis { now -> offset.floatValue = tickerOffset(motionMs(now - start, animatorScale), textWidth) }
     }
     val inset = TickerInset.dp
-    // The place reaches [TickerInset] past the title on each side, as Rex for Mac's ticker does;
-    // the name inside it stands where the row's title would.
-    Box(Modifier.layout { measurable, constraints ->
+    // The place is the whole width it is given, as the row's title is (#320), and reaches [TickerInset] past it on
+    // each side, as Rex for Mac's ticker does; the name inside it stands where the row's title would.
+    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
         val extra = (inset * 2).roundToPx()
         val placeable = measurable.measure(constraints.copy(
             minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra))

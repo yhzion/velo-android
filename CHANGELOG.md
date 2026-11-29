@@ -16,6 +16,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - On Android 12 and later, tapping Install update updates Velo without a second confirmation unless Android requires one.
 - A screen reader reads the workspace a part at a time: the sidebar, the panes, then the rail (the rail first when it is on the left), not rows of each at the same height in turn.
 
+### Fixed
+- A waiting tab's scrolling words in the sidebar now use the row's whole title width instead of the width of the tab's name.
+
 ## 2.16.2 - 2026-11-28
 
 ### Changed
