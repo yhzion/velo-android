@@ -270,7 +270,7 @@ pub fn moveSession(gpa, session: Id, before: ?Id) ![]u8; // session.move; before
 pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
-pub fn newWindow(gpa, session: Id) ![]u8;               // layout one shell block, focus true
+pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -456,7 +456,8 @@ Behaviour:
 - Intents: split → `session.new_split`; float → `session.float_block`; dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
   zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
-  `session.focus_block`; newWindow → `session.new_window`; newSession →
+  `session.focus_block`; newWindow → `session.new_window`, its shell started in the
+  absolute directory of the focused pane of the active tab when the core knows it (#351); newSession →
   `session.create` (one shell window) then `session.attach` to its answer;
   selectWindow → `session.focus_window`; closeWindow → `session.close_window`;
   closeSession → `session.destroy`; renameSession → `session.set_label`; renameWindow →

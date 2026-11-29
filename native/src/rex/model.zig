@@ -915,6 +915,21 @@ pub fn tildePath(buf: []u8, path: []const u8, home: []const u8) []const u8 {
     return buf[0 .. 1 + rest.len];
 }
 
+/// The inverse of `tildePath`: `path` with a leading `~` read as `home`. A path that is
+/// empty, that is not `~` or `~/…`, or whose `home` is not an absolute path, has no form
+/// the server can start in, and gives null. The result is `path` itself or lives in `buf`.
+pub fn absolutePath(buf: []u8, path: []const u8, home: []const u8) ?[]const u8 {
+    if (path.len == 0) return null;
+    if (path[0] != '~') return path;
+    const rest = path[1..];
+    if (rest.len > 0 and rest[0] != '/') return null;
+    if (home.len == 0 or home[0] != '/') return null;
+    if (home.len + rest.len > buf.len) return null;
+    @memcpy(buf[0..home.len], home);
+    @memcpy(buf[home.len..][0..rest.len], rest);
+    return buf[0 .. home.len + rest.len];
+}
+
 /// True when block `id` already appeared earlier in the view, so the `blocks` object
 /// never repeats a key.
 fn seenBefore(windows: []const Window, wi: usize, bi: usize, id: Id) bool {
