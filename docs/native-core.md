@@ -754,16 +754,26 @@ no I/O and no state; the app keeps the settings (`railPosition`, `railSwitchActi
   the side saved last.
 - `flip(position, on_left)`: dynamic changes only the side; left and right become the
   other fixed position and keep the side dynamic saved. The command palette and the
-  switch actions both use it.
+  switch actions both use it. `Flipped.pack` puts the result in one integer for JNI (the
+  position's code in `position_mask`, 0xFF, and `left_bit`, 0x100, for the left), and
+  `Flipped.unpack` reads it back.
 - `activeAction(position, action, shake_available)`: null unless dynamic; a shake without
-  a motion sensor is `double_tap_rail`. `shownAction(action, shake_available)`: what the
-  Switch action button shows, the same substitution; the saved value is not changed.
+  a motion sensor is `double_tap_rail`. `activeActionCode` is the same for JNI, with
+  `no_action` (-1) for null. `shownAction(action, shake_available)`: what the Switch action
+  button shows, the same substitution; the saved value is not changed.
+- `unselectable(action, shake_available)`: why the Switch action menu cannot pick an action
+  (`Unselectable`: `none` 0, `no_motion_sensor` 1); only a shake without a sensor cannot be
+  picked. `selectable` is `unselectable == .none`, and an action is selectable exactly when
+  `shownAction` shows it as itself.
 
 JNI (`RailNative`, `io.github.yhzion.velo`): `effectiveOnLeft(position: Int, savedOnLeft:
 Boolean): Boolean`, `flip(position: Int, onLeft: Boolean): Int` (the position's code in bits
 0-7, bit 8 set for the left), `activeAction(position: Int, action: Int, shakeAvailable:
-Boolean): Int` (-1 for none), `shownAction(action: Int, shakeAvailable: Boolean): Int`. The app
-reaches them through `ui.RailRules` (`ui.NativeRailRules`); a JVM test passes its own.
+Boolean): Int` (-1 for none), `shownAction(action: Int, shakeAvailable: Boolean): Int`,
+`unselectable(action: Int, shakeAvailable: Boolean): Int` (the `Unselectable` code). The app
+reaches them through `ui.RailRules` (`ui.NativeRailRules`, which unpacks with `ui.unpackRailFlip`
+and `ui.railActionOfCode`); a JVM test passes its own, and `AppController` takes one
+(`railRules`).
 
 ## `jni.zig` (Build + JNI)
 
@@ -800,7 +810,7 @@ and `__android_log_write` are declared `extern`.
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`), and
-`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction}`
+`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable}`
 (`input/RailSide.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
 script exports these prefixes and `JNI_OnLoad` only.
 

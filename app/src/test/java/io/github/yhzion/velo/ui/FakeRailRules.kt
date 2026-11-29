@@ -10,8 +10,10 @@ class FakeRailRules(
     var onLeft: Boolean = false,
     var flipped: RailFlip = RailFlip(RailPosition.Right, onLeft = false),
     var active: RailSwitchAction? = null,
+    /** What [unselectable] gives for an action; one not listed can be picked. */
+    var unselectable: Map<RailSwitchAction, RailUnselectable> = emptyMap(),
 ) : RailRules {
-    /** The `shakeAvailable` of each [shownAction] and [activeAction] question, in order. */
+    /** The `shakeAvailable` of each [shownAction], [activeAction] and [unselectable] question, in order. */
     val askedWithSensor = mutableListOf<Boolean>()
 
     override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = onLeft
@@ -23,5 +25,9 @@ class FakeRailRules(
     override fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction {
         askedWithSensor += shakeAvailable
         return shown[action] ?: action
+    }
+    override fun unselectable(action: RailSwitchAction, shakeAvailable: Boolean): RailUnselectable {
+        askedWithSensor += shakeAvailable
+        return unselectable[action] ?: RailUnselectable.None
     }
 }

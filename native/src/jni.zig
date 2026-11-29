@@ -1105,3 +1105,10 @@ export fn Java_io_github_yhzion_velo_RailNative_activeAction(_: Env, _: c.jclass
 export fn Java_io_github_yhzion_velo_RailNative_shownAction(_: Env, _: c.jclass, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
     return @backingInt(rail.shownAction(rail.Action.fromCode(action), shake_available != 0));
 }
+
+/// unselectable(action: Int, shakeAvailable: Boolean): Int  The code of why the Switch action
+/// menu cannot pick the action on this device (rail.Unselectable): 0 when it can, 1 for no
+/// motion sensor.
+export fn Java_io_github_yhzion_velo_RailNative_unselectable(_: Env, _: c.jclass, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
+    return @backingInt(rail.unselectable(rail.Action.fromCode(action), shake_available != 0));
+}

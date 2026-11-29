@@ -44,6 +44,15 @@ pub const Action = enum(u8) {
     }
 };
 
+/// Why an action cannot be picked on this device, or `none` when it can (`unselectable`). Its
+/// code is what crosses JNI.
+pub const Unselectable = enum(u8) {
+    /// It can be picked.
+    none = 0,
+    /// A shake, on a device without a motion sensor to feel it.
+    no_motion_sensor = 1,
+};
+
 /// The settings after the rail moved to the other side (`flip`).
 pub const Flipped = struct {
     position: Position,
@@ -111,6 +120,19 @@ pub fn activeActionCode(position: Position, action: Action, shake_available: boo
 pub fn shownAction(action: Action, shake_available: bool) Action {
     if (action == .shake and !shake_available) return .double_tap_rail;
     return action;
+}
+
+/// Why the Switch action menu cannot pick [action] on this device, or `none` when it can: a
+/// shake needs a motion sensor. An action that cannot be picked is the one `shownAction` shows
+/// as another, so the menu never shows a saved action it lets the user pick away from silently.
+pub fn unselectable(action: Action, shake_available: bool) Unselectable {
+    if (action == .shake and !shake_available) return .no_motion_sensor;
+    return .none;
+}
+
+/// Whether the Switch action menu can pick [action] on this device (`unselectable`).
+pub fn selectable(action: Action, shake_available: bool) bool {
+    return unselectable(action, shake_available) == .none;
 }
 
 const testing = @import("std").testing;
@@ -232,3 +254,24 @@ test "RailSide: no action is -1 and no action's code, and a fixed rail gives it"
     }
 }
 
+test "RailSide: the reasons' codes are the ones the app reads" {
+    try testing.expectEqual(@as(u8, 0), @backingInt(Unselectable.none));
+    try testing.expectEqual(@as(u8, 1), @backingInt(Unselectable.no_motion_sensor));
+}
+
+test "RailSide: only a shake without a sensor cannot be picked, for the missing sensor" {
+    for ([_]bool{ false, true }) |sensor| {
+        try testing.expectEqual(Unselectable.none, unselectable(.double_tap_rail, sensor));
+        try testing.expectEqual(Unselectable.none, unselectable(.long_press_sidebar, sensor));
+    }
+    try testing.expectEqual(Unselectable.none, unselectable(.shake, true));
+    try testing.expectEqual(Unselectable.no_motion_sensor, unselectable(.shake, false));
+}
+
+test "RailSide: an action can be picked exactly when the menu shows it as itself" {
+    for (all_actions) |action| {
+        for ([_]bool{ false, true }) |sensor| {
+            try testing.expectEqual(shownAction(action, sensor) == action, selectable(action, sensor));
+        }
+    }
+}

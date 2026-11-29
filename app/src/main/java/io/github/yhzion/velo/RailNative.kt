@@ -24,6 +24,8 @@ object RailNative {
     @JvmStatic external fun activeAction(position: Int, action: Int, shakeAvailable: Boolean): Int
     /** The code of the action the setting's menu button shows for the saved [action]: a shake without a sensor shows as the double tap. */
     @JvmStatic external fun shownAction(action: Int, shakeAvailable: Boolean): Int
+    /** The code of why the Switch action menu cannot pick [action] on this device: 0 when it can, 1 for no motion sensor (a shake). */
+    @JvmStatic external fun unselectable(action: Int, shakeAvailable: Boolean): Int
 
     /** The bits of a packed [flip] that hold the position's code (`Flipped.position_mask` in RailSide.zig). */
     const val FLIP_POSITION_MASK = 0xFF

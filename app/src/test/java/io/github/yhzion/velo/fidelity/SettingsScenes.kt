@@ -5,6 +5,7 @@ import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.RailUnselectable
 import io.github.yhzion.velo.ui.RemoteDraft
 import androidx.compose.ui.platform.LocalConfiguration
 import io.github.yhzion.velo.PaneAlertKind
@@ -209,8 +210,10 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
         val open = SettingsOpen(railSwitchActionMenu = !LocalMenusShut.current)
         SettingsScene(SettingsRoute(SettingsCategory.Appearance, open = open)) {
             railDynamic(RailSwitchAction.LongPressSidebar)
-            // The core's answers without a sensor, as the test chose them: a saved Shake shows as the double tap.
-            railRules = FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail))
+            // The core's answers without a sensor, as the test chose them: a saved Shake shows as the double tap, and
+            // Shake cannot be picked for the missing sensor.
+            railRules = FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
+                unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor))
             shakeAvailable = false
         }
     },

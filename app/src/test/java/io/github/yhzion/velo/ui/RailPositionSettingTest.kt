@@ -171,9 +171,10 @@ class RailPositionSettingTest {
         menuButton().assertContentDescriptionEquals("Switch action: Shake")
     }
 
-    @Test fun anActionTheRulesShowAsAnotherIsListedButCannotBePickedAndSaysWhy() {
+    @Test fun anActionTheRulesCannotPickIsListedButCannotBePickedAndSaysWhy() {
         val settings = dynamicSettings()
-        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail)), shakeAvailable = false)
+        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
+            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor)), shakeAvailable = false)
         openMenu()
         menuOption(RailSwitchAction.DoubleTapRail).assertIsEnabled().assertIsSelected()
         menuOption(RailSwitchAction.LongPressSidebar).assertIsEnabled()
@@ -184,9 +185,19 @@ class RailPositionSettingTest {
         assertEquals(RailSwitchAction.DoubleTapRail, settings.railSwitchAction)
     }
 
+    @Test fun anActionTheRulesShowAsAnotherCanStillBePickedWhenTheyAllowIt() {
+        // Whether a choice can be picked is the rules' answer, not read from what they show it as.
+        val settings = dynamicSettings()
+        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.LongPressSidebar to RailSwitchAction.DoubleTapRail)), shakeAvailable = true)
+        openMenu()
+        for (a in RailSwitchAction.entries) menuOption(a).assertIsEnabled()
+        compose.onNodeWithText(NoMotionSensorNote, useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun theButtonShowsWhatTheRulesShowAndTheSavedActionIsKept() {
         val settings = dynamicSettings(saved = RailSwitchAction.Shake)
-        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail)), shakeAvailable = false)
+        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
+            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor)), shakeAvailable = false)
         menuButton().assertContentDescriptionEquals("Switch action: Double tap rail")
         // Picking the action already shown changes nothing, so the saved Shake stays.
         pickAction(RailSwitchAction.DoubleTapRail)

@@ -36,8 +36,8 @@ enum class RailPosition(
     companion object {
         /** The position a saved value stands for; a missing or unknown one is [Right]. */
         fun parse(value: String?): RailPosition = entries.firstOrNull { it.saved == value } ?: Right
-        /** The position of a code the core gave. */
-        fun ofCode(code: Int): RailPosition = entries.first { it.code == code }
+        /** The position of a code the core gave; an unknown one is [Right], as in the core (`Position.fromCode`). */
+        fun ofCode(code: Int): RailPosition = entries.firstOrNull { it.code == code } ?: Right
     }
 }
 
@@ -60,8 +60,26 @@ enum class RailSwitchAction(
     companion object {
         /** The action a saved value stands for; a missing or unknown one is [DoubleTapRail]. */
         fun parse(value: String?): RailSwitchAction = entries.firstOrNull { it.saved == value } ?: DoubleTapRail
-        /** The action of a code the core gave. */
-        fun ofCode(code: Int): RailSwitchAction = entries.first { it.code == code }
+        /** The action of a code the core gave; an unknown one is [DoubleTapRail], as in the core (`Action.fromCode`). */
+        fun ofCode(code: Int): RailSwitchAction = entries.firstOrNull { it.code == code } ?: DoubleTapRail
+    }
+}
+
+/**
+ * Why the Switch action menu cannot pick an action on this device ([RailRules.unselectable]), or [None] when it can.
+ * It ties the core's [code] (`input/RailSide.zig`, `Unselectable`) to the [note] the menu shows under the action.
+ */
+enum class RailUnselectable(
+    /** The value the core gives. */
+    val code: Int,
+    /** The line under the action in the menu, or null for none. */
+    val note: String?,
+) {
+    None(0, null), NoMotionSensor(1, NoMotionSensorNote);
+
+    companion object {
+        /** The reason of a code the core gave; an unknown one is [None], so the action can be picked. */
+        fun ofCode(code: Int): RailUnselectable = entries.firstOrNull { it.code == code } ?: None
     }
 }
 
@@ -81,6 +99,8 @@ interface RailRules {
     fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction?
     /** The action the Switch action button shows for the saved [action]; the saved value is not changed. */
     fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction
+    /** Why the Switch action menu cannot pick [action] on this device, or [RailUnselectable.None] when it can. */
+    fun unselectable(action: RailSwitchAction, shakeAvailable: Boolean): RailUnselectable
 }
 
 /**
@@ -101,9 +121,11 @@ object NativeRailRules : RailRules {
         railActionOfCode(RailNative.activeAction(position.code, action.code, shakeAvailable))
     override fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean) =
         RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeAvailable))
+    override fun unselectable(action: RailSwitchAction, shakeAvailable: Boolean) =
+        RailUnselectable.ofCode(RailNative.unselectable(action.code, shakeAvailable))
 }
 
-/** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake. */
+/** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */
 const val NoMotionSensorNote = "No motion sensor on this device"
 
 /**
@@ -117,8 +139,9 @@ fun hasMotionSensor(context: Context): Boolean {
 
 /**
  * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
- * The [rules] say which action the button shows and which choices can work on this device ([shakeAvailable]); one
- * that cannot is listed but cannot be picked, with [NoMotionSensorNote] under it. The choices are kept on this phone only.
+ * The [rules] say which action the button shows and which choices can be picked on this device ([shakeAvailable]); one
+ * that cannot is listed but cannot be picked, with the reason's note under it ([RailUnselectable.note]). The choices are
+ * kept on this phone only.
  */
 @Composable
 internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeAvailable: Boolean) {
@@ -128,18 +151,19 @@ internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeAvailable: 
     }
     if (s.railPosition == RailPosition.Dynamic) {
         GroupDivider()
-        RailSwitchActionRow(rules.shownAction(s.railSwitchAction, shakeAvailable), { rules.shownAction(it, shakeAvailable) == it },
+        RailSwitchActionRow(rules.shownAction(s.railSwitchAction, shakeAvailable), { rules.unselectable(it, shakeAvailable) },
             s::saveRailSwitchAction)
     }
 }
 
 /**
- * The Switch action row: its name and the [shown] action, which a menu changes. A choice that is not [works] is
- * listed but cannot be picked. Only another action than the shown one reaches [onPick], so a saved action shown as
- * another (a Shake without a sensor) is kept until another action is picked.
+ * The Switch action row: its name and the [shown] action, which a menu changes. A choice the core says is
+ * [unselectable] is listed but cannot be picked, with the reason's note under it. Only another action than the shown
+ * one reaches [onPick], so a saved action shown as another (a Shake without a sensor) is kept until another action is
+ * picked.
  */
 @Composable
-private fun RailSwitchActionRow(shown: RailSwitchAction, works: (RailSwitchAction) -> Boolean, onPick: (RailSwitchAction) -> Unit) {
+private fun RailSwitchActionRow(shown: RailSwitchAction, unselectable: (RailSwitchAction) -> RailUnselectable, onPick: (RailSwitchAction) -> Unit) {
     // A test draws the menu open, as the board that shows it does (SettingsOpen).
     val opensMenu = LocalSettingsOpen.current.railSwitchActionMenu
     var choosing by remember { mutableStateOf(opensMenu) }
@@ -150,8 +174,8 @@ private fun RailSwitchActionRow(shown: RailSwitchAction, works: (RailSwitchActio
                 modifier = Modifier.testTag("select-menu"),
                 onPick = { choice -> if (choice != shown) onPick(choice) },
                 optionTag = { "select-menu-option-${it.saved}" },
-                enabled = works,
-                note = { if (works(it)) null else NoMotionSensorNote })
+                enabled = { unselectable(it) == RailUnselectable.None },
+                note = { unselectable(it).note })
         }
     }
 }
