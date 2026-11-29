@@ -251,13 +251,18 @@ next to the rail in both modes. The rail, sidebar, and pane column are each a tr
 in row order. `WorkspaceRow` composes the rail in one place and only repositions it on a flip,
 keeping rail state and an active window-wheel hold intact while leaving the pane area's width
 unchanged. In Dynamic mode, the active switch action decided by `native/src/input/RailSide.zig`
-moves the rail (with `Feel.Confirm` haptic): double-tapping the free `RailScrubber` strip
-(`native/src/input/DoubleTap.zig`, observed passively in `PointerEventPass.Initial`), long-pressing
-the rail's sidebar button (`rail-sidebar`), or a horizontal wrist shake
-(`native/src/input/RailShake.zig` on the `velo-shake` NDK sensor thread in
-`native/src/sys/shake.zig`, active only while the workspace is resumed with settings and workspace
-overlays closed). The command palette also exposes **Move Rail to Left** or **Move Rail to Right**
-(only the move to the other side), which keeps a covering sidebar open.
+moves the rail (with a `Feel.Confirm` haptic when haptics are on): double-tapping the free
+`RailScrubber` strip (`native/src/input/DoubleTap.zig`, which is told every pointer change passively
+in `PointerEventPass.Initial` and decides which finger is followed), long-pressing the rail's
+sidebar button (`rail-sidebar`), or a horizontal wrist shake (`native/src/input/RailShake.zig` on the
+`velo-shake` NDK sensor thread in `native/src/sys/shake.zig`). The sensor is on while the workspace
+is resumed and the settings are closed. A shake is dropped while a workspace overlay is open, the
+window has lost focus, a finger holds the window wheel or pinches the overview, or any finger is
+down on the workspace; a long press is dropped while the wheel is held or the overview pinched.
+`AppController` asks which sensor the device has on a thread of its own at start-up, and until the
+answer comes the core counts a sensor as present. The command palette also exposes **Move Rail to
+Left** or **Move Rail to Right** (only the move to the other side), which keeps a covering sidebar
+open.
 
 The tab overview (`ui/Overview.kt`, `ui/OverviewMotion.kt`) is not a second rendering. The
 pane area holds every tab of the session, each in one container; a pane keeps its own

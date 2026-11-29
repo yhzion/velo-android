@@ -5,7 +5,7 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
@@ -765,31 +765,53 @@ no I/O and no state; the app keeps the settings (`railPosition`, `railSwitchActi
   (`Unselectable`: `none` 0, `no_motion_sensor` 1); only a shake without a sensor cannot be
   picked. `selectable` is `unselectable == .none`, and an action is selectable exactly when
   `shownAction` shows it as itself.
+- `savesPick(saved, picked, shake_available)`: whether a pick in the Switch action menu is
+  saved: only a selectable action other than the one the button shows for the saved one. So a
+  saved shake shown as the double tap on a device without a sensor stays saved.
+- `enter(from, to, saved_on_left)`: the side to save as the Rail position changes. Entering
+  `dynamic` from a fixed position saves the side the rail is on then; every other change keeps
+  the saved side.
+- `Sensor` (`unknown`, `none`, `present`): what the app knows of the shake's sensor.
+  `Sensor.fromCode` reads the code `shakeSensor` gave (0 none, any positive code a sensor) or
+  `Sensor.unknown_code` (-1, any negative code) before the app has it, and `feels` is the
+  `shake_available` the rules take: true unless the device is known to have none. A sensor not
+  known yet counts as one, so the answer changes nothing on a device that has one.
 
-JNI (`RailNative`, `io.github.yhzion.velo`): `effectiveOnLeft(position: Int, savedOnLeft:
-Boolean): Boolean`, `flip(position: Int, onLeft: Boolean): Int` (the position's code in bits
-0-7, bit 8 set for the left), `activeAction(position: Int, action: Int, shakeAvailable:
-Boolean): Int` (-1 for none), `shownAction(action: Int, shakeAvailable: Boolean): Int`,
-`unselectable(action: Int, shakeAvailable: Boolean): Int` (the `Unselectable` code). The app
-reaches them through `ui.RailRules` (`ui.NativeRailRules`, which unpacks with `ui.unpackRailFlip`
-and `ui.railActionOfCode`); a JVM test passes its own, and `AppController` takes one
-(`railRules`).
+JNI (`RailNative`, `io.github.yhzion.velo`, in `jni_rail.zig`): `effectiveOnLeft(position: Int,
+savedOnLeft: Boolean): Boolean`, `flip(position: Int, onLeft: Boolean): Int` (the position's
+code in bits 0-7, bit 8 set for the left), `activeAction(position: Int, action: Int,
+shakeSensor: Int): Int` (-1 for none), `shownAction(action: Int, shakeSensor: Int): Int`,
+`unselectable(action: Int, shakeSensor: Int): Int` (the `Unselectable` code), `savesPick(saved:
+Int, picked: Int, shakeSensor: Int): Boolean`, `enter(from: Int, to: Int, savedOnLeft: Boolean):
+Boolean`. A `shakeSensor` is the sensor's code or -1 (`RailNative.SENSOR_UNKNOWN`), read with
+`Sensor.fromCode(...).feels()`. The app reaches them through `ui.RailRules` (`ui.NativeRailRules`,
+which unpacks with `ui.unpackRailFlip` and `ui.railActionOfCode`); a JVM test passes its own, and
+`AppController` takes one (`railRules`).
 
 ## `input/DoubleTap.zig` (Input)
 
 The double tap on the rail's free strip (#300), the Dynamic rail's `double_tap_rail` action.
-Pure judgment: no I/O, no clock and no global state. The caller feeds touch events with its
-own monotonic ms timestamps, and all state is in one `Detector` (default `.{}` is idle). It
-only watches: the app tells it every touch on the strip and takes none of them, so the
-strip's scroll, its fling and the window wheel run as before. Its tests are in the file
-(`zig build test -Dtest-filter=DoubleTap`).
+Pure judgment: no I/O, no clock and no global state. The caller feeds every pointer's change
+with its own monotonic ms timestamps, and all state is in one `Detector` (default `.{}` is idle,
+following no pointer). It only watches: the app tells it every touch on the strip and takes none
+of them, so the strip's scroll, its fling and the window wheel run as before. Its tests are in the
+file (`zig build test -Dtest-filter=DoubleTap`, and `-Dtest-filter=feed` for the pointers).
 
 - `Config`, the thresholds (defaults are Android's `ViewConfiguration` at 1 px/dp; the app
   passes the device's scaled values): `double_tap_timeout_ms` 300, `double_tap_min_time_ms`
   40 (`DOUBLE_TAP_MIN_TIME`), `double_tap_slop_px` 100, `touch_slop_px` 8,
   `long_press_timeout_ms` 400.
-- `Event`, five kinds: `down`, `move` and `up` of the followed finger (a `Point` of x, y px
-  and `t_ms`), `cancel`, and `extra_pointer` (another finger joined).
+- `Change`, one pointer's change as the platform reports it: its `ChangeKind` (`down`, `move`
+  for any change of a pointer that stays down, `up`), the pointer's id, a `Point` (x, y px and
+  `t_ms`), how many pointers of the event are down after it (`pressed`), and whether a handler
+  before the strip took it (`consumed`).
+- `Detector.feed(cfg, change)` reads a change as an `Event` and steps by it. A pointer that lands
+  alone (`pressed` 1) while none is followed is followed. A pointer that lands while another is
+  down is `extra_pointer`, and the followed one stays. The followed pointer's `move` and `up` are
+  its own, and its lift taken before the strip (`consumed`, a cancelled gesture) is `cancel`. Any
+  other pointer's moves and lift are no event.
+- `Event`, five kinds: `down`, `move` and `up` of the followed finger, `cancel`, and
+  `extra_pointer` (another finger joined).
 - `Detector.step(cfg, event)` gives `Result.double_tap` only on the lift of a clean second
   tap, and then is idle again; otherwise `none`. A third tap starts a new first tap.
 - A tap is clean when it lifts sooner than `long_press_timeout_ms` after its press (`<`)
@@ -802,16 +824,16 @@ strip's scroll, its fling and the window wheel run as before. Its tests are in t
   tap; a press sooner than the minimum time is one contact the screen bounced, so the bounce
   counts as one tap. Timestamps that run backwards, and a negative or NaN threshold, reject.
   Durations are computed in i128, so no timestamp overflows.
-- Codes that cross JNI: `Kind` (`down` 0, `move` 1, `up` 2, `cancel` 3, `extra_pointer` 4),
-  read by `eventFromCode`, which gives null for an unknown code (the caller skips it); and
-  `resultCode` (`none` 0, `double_tap` 1).
+- Codes that cross JNI: `ChangeKind` (`down` 0, `move` 1, `up` 2), read by `changeFromCode`,
+  which gives null for an unknown code (the caller skips it); and `resultCode` (`none` 0,
+  `double_tap` 1).
 
-JNI (`RailNative`, `io.github.yhzion.velo`): the detector lives in the core and the app holds
-only its handle. `tapNew(): Long` makes one with `std.heap.c_allocator` (0: it could not be
-made). `tapStep(handle: Long, kind: Int, x: Float, y: Float, tMs: Long, doubleTapTimeoutMs:
-Long, doubleTapMinTimeMs: Long, doubleTapSlopPx: Float, touchSlopPx: Float,
-longPressTimeoutMs: Long): Int` steps it by one event and gives the result's code; handle 0
-and an unknown kind give 0. `tapFree(handle: Long)` frees it, and handle 0 is nothing to
+JNI (`RailNative`, `io.github.yhzion.velo`, in `jni_rail.zig`): the detector lives in the core and
+the app holds only its handle. `tapNew(): Long` makes one with `std.heap.c_allocator` (0: it could
+not be made). `tapStep(handle: Long, kind: Int, pointer: Long, x: Float, y: Float, tMs: Long,
+pressed: Int, consumed: Boolean, doubleTapTimeoutMs: Long, doubleTapMinTimeMs: Long,
+doubleTapSlopPx: Float, touchSlopPx: Float, longPressTimeoutMs: Long): Int` feeds it one change
+and gives the result's code; handle 0 and an unknown kind give 0. `tapFree(handle: Long)` frees it, and handle 0 is nothing to
 free. Every `tapNew` handle is freed once with `tapFree`. The app reaches them through
 `ui.RailTapJudge` (`ui.NativeRailTapJudge`, which sets its handle to 0 on `close`); a JVM
 test passes its own, and `AppController` takes a maker (`railTaps`).
@@ -860,9 +882,18 @@ and `__android_log_write` are declared `extern`.
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`) and
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`), and
-`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
+`Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`). The build's version
 script exports these prefixes and `JNI_OnLoad` only.
+
+The RailNative functions that take no JNIEnv (all but the four `shake*`) are in `jni_rail.zig`,
+which `jni.zig` references in a `comptime` block so the library exports them. They spell JNI's
+types as plain Zig ones (`jint` i32, `jlong` i64, `jfloat` f32, `jboolean` u8, `?*anyopaque` for
+the unused `JNIEnv*` and `jclass`), and `jni.zig` checks at compile time that these have jni.h's
+sizes and signs. That way `tests.zig` (test-core, which needs no NDK) reaches the file and calls
+the exported functions as the VM does: every code, and `tapStep`'s thresholds each on its own
+edge, so swapped arguments fail a test. test-jni's root (`sys/test_jni.zig`) cannot reach
+`input/`.
 
 ## `sys/shake.zig` (the shake that moves the rail)
 
@@ -885,7 +916,8 @@ with its 104-byte layout checked at compile time. One thread at most, for the pr
 - Pure parts, host-tested in the file (`tests.zig`): `choose`, `rotationOf`, `packageOf`, and
   `Feel.sample` (gravity out in device axes, then `toScreen`, then `Detector.offer`).
 
-JNI (`RailNative`): `shakeSensor(): Int` (0 none, 1 linear acceleration, 2 accelerometer),
+JNI (`RailNative`): `shakeSensor(): Int` (0 none, 1 linear acceleration, 2 accelerometer; any
+thread, and `ui.NativeRailShake.askSensor` calls it on a thread of its own at start-up),
 `shakeStart(listener: ui.RailShakeListener, rotation: Int): Boolean`, `shakeRotate(rotation: Int)`,
 `shakeStop()`. The app reaches them through `ui.RailShakeSource` (`ui.NativeRailShake`, which
 posts each shake to the main thread and drops one posted before a stop); a JVM test passes its own.
