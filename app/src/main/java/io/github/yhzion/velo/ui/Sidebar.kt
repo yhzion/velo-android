@@ -772,7 +772,7 @@ private fun Modifier.activityItem(scope: LazyItemScope, motion: Float): Modifier
 }
 
 /** How long a screen reader's note of a session's new place stays, after it is said. */
-private const val SESSION_MOVED_NOTE_MS = 2_000L
+private const val SESSION_MOVED_NOTE_MS = MOVED_NOTE_MS
 
 /** How far the list scrolls a frame at most under a lifted header held at its edge, in the board's dp. */
 private const val AutoScrollStep = 12

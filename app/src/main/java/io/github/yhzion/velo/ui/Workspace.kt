@@ -167,9 +167,9 @@ internal fun Workspace(
     // The rail's side, as the core reads the Rail position setting: Left and Right are the screen's own edges.
     val railOnLeft = app.railRules.effectiveOnLeft(s.railPosition, s.railOnLeft)
     // What a screen reader hears after the user moved the rail (#338): set only in [onFlipRail], never on first
-    // composition or a settings change made elsewhere, and read inside [RailMovedNote] so clearing it composes no workspace.
+    // composition or a settings change made elsewhere, and read inside [RailMoveAnnouncement] so clearing it composes no workspace.
     var railMoved by remember(conn) { mutableStateOf<RailMoved?>(null) }
-    var railMovedSeq by remember { mutableLongStateOf(0L) }
+    val railMovedSeq = remember { LongArray(1) }
     LaunchedEffect(settingsOpen) { if (settingsOpen) railMoved = null }
     /**
      * Moves the rail to the other side, the one way it moves: it saves the settings the core's [RailRules.flip] gives
@@ -185,7 +185,7 @@ internal fun Workspace(
         val flipped = app.railRules.flip(s.railPosition, s.railOnLeft)
         s.saveRailPosition(flipped.position)
         s.saveRailOnLeft(flipped.onLeft)
-        railMoved = RailMoved(++railMovedSeq, app.railRules.effectiveOnLeft(flipped.position, flipped.onLeft))
+        railMoved = RailMoved(++railMovedSeq[0], app.railRules.effectiveOnLeft(flipped.position, flipped.onLeft))
     }
     // The switch action that moves the rail now, as the core reads the settings (null: none, a fixed position).
     // The touch ones get their callbacks only while they are this one (#300), and the shake is felt only then (#301).
@@ -496,7 +496,6 @@ internal fun Workspace(
 
     if (notification != null && !notification.canUsePane()) {
         SideEffect {
-            railMoved = null
             input.disconnectInput()
             // The pane the paste was typed into is left: its question ends unsent and does not come back.
             if (keyboardPaste != null) {
@@ -1090,7 +1089,7 @@ internal fun Workspace(
                     } else null,
                     tapJudge = app.railTaps)
             })
-        RailMovedNote({ railMoved }) { railMoved = null }
+        RailMoveAnnouncement({ railMoved }) { railMoved = null }
     }
 
     if (palette) {
@@ -1517,8 +1516,8 @@ internal fun railMovedNote(onLeft: Boolean): String = if (onLeft) "Rail moved to
 /** One user move of the rail for its screen-reader note (#338): each move gets its own [id] so a new node announces it. */
 private data class RailMoved(val id: Long, val onLeft: Boolean)
 
-/** How long a screen reader's note of the rail's move stays, after it is said (#338). */
-private const val RAIL_MOVED_NOTE_MS = 2_000L
+/** How long a temporary polite live-region note stays after a move is said (#316, #338). */
+internal const val MOVED_NOTE_MS = 2_000L
 
 /**
  * Where a screen reader hears the rail's new side after the user moved it (#338): a polite live region that is there
@@ -1526,10 +1525,10 @@ private const val RAIL_MOVED_NOTE_MS = 2_000L
  * this and not [Workspace].
  */
 @Composable
-private fun RailMovedNote(move: () -> RailMoved?, onClear: () -> Unit) {
+private fun RailMoveAnnouncement(move: () -> RailMoved?, onClear: () -> Unit) {
     val moved = move() ?: return
     LaunchedEffect(moved) {
-        delay(RAIL_MOVED_NOTE_MS)
+        delay(MOVED_NOTE_MS)
         onClear()
     }
     DisposableEffect(Unit) { onDispose(onClear) }
