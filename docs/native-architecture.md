@@ -120,8 +120,9 @@ edge to edge, never from fonts.
 
 - **This Device** is the phone: the app's own Tailscale node (`Tailnet.kt`,
   `native/src/sys/tailnet.zig`), one per process, with its login kept in the app's files.
-  The sidebar shows “This Device” above the remote list, with its address and state.
-  Tap it for the node name, on/off, login and logout controls.
+  The sidebar shows the configurable node name (`Settings.tailnetName`, falling back to
+  “This Device” only when blank) above the remote list, with its address and state.
+  Tap it to rename the node or change on/off, login and logout controls.
 - **Remotes** are the computers that run Rex. The list (`{id, label, url}`) lives on the
   phone only (`HostStore`, private SharedPreferences), with each remote's reconnect token
   and last session stored by URL. No server's `hosts.list` is read or written, and

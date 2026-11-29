@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.yhzion.velo.fidelity.HostActivityRule
@@ -36,26 +37,42 @@ class DeviceHeaderSpeechTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
     @Test fun theRowSaysItsNameItsAddressAndTheDotsWordOnce() {
-        var device by mutableStateOf(deviceRow(TailnetState.Off, paused = false))
+        var device by mutableStateOf(deviceRow(TailnetState.Off, paused = false, nodeName = ""))
         lateinit var view: View
         compose.setContent { view = LocalView.current; VeloTheme(UiSize.Medium) { DeviceHeader(device, onClick = {}) } }
         val states = listOf(
             TailnetState.Off, TailnetState.Starting, TailnetState.NeedsLogin("https://login.example/abc"), TailnetState.LoggedOut,
             TailnetState.Error("the node is stopped"), TailnetState.Running("", emptyList()),
-            TailnetState.Running("velo", emptyList()), TailnetState.Running("velo", listOf("192.0.2.40")),
+            TailnetState.Running("velo.tailnet.example", emptyList()), TailnetState.Running("velo.tailnet.example", listOf("192.0.2.40")),
         )
-        for (state in states) for (paused in listOf(false, true)) {
-            device = deviceRow(state, paused)
+        for (nodeName in listOf("", "velo")) for (state in states) for (paused in listOf(false, true)) {
+            device = deviceRow(state, paused, nodeName = nodeName)
             compose.waitForIdle()
             val row = compose.onNodeWithTag("this-device-row").fetchSemanticsNode().id
             val words = compose.runOnIdle { Speech.saidAt(view, row) }
             // One description that says a part twice ("velo, velo") is said twice too (#167).
-            assertFalse("$state paused=$paused: $words", Speech.saysTwice(words))
+            assertFalse("$state paused=$paused nodeName=$nodeName: $words", Speech.saysTwice(words))
             val said = words.joinToString(", ")
             val running = state as? TailnetState.Running
-            val expected = listOfNotNull("This Device", running?.name?.ifEmpty { null }, running?.ips?.firstOrNull(),
+            val expected = listOfNotNull("This Device", nodeName.ifEmpty { null }, running?.ips?.firstOrNull(),
                 tailnetChip(state, paused).text).joinToString(", ")
-            assertEquals("$state paused=$paused", expected, said)
+            assertEquals("$state paused=$paused nodeName=$nodeName", expected, said)
         }
+    }
+
+    @Test fun theRowDisplaysTheConfigurableNodeNameAndUpdatesWhenRenamed() {
+        var state by mutableStateOf<TailnetState>(TailnetState.Running("velo.tail12345.ts.net", listOf("192.0.2.40")))
+        var nodeName by mutableStateOf("velo")
+        compose.setContent { VeloTheme(UiSize.Medium) { DeviceHeader(deviceRow(state, paused = false, nodeName = nodeName), onClick = {}) } }
+        compose.onNodeWithTag("this-device-name", useUnmergedTree = true).assertTextEquals("velo")
+
+        nodeName = "my-velvet"
+        state = TailnetState.Starting
+        compose.waitForIdle()
+        compose.onNodeWithTag("this-device-name", useUnmergedTree = true).assertTextEquals("my-velvet")
+
+        state = TailnetState.Running("my-velvet.tail12345.ts.net", listOf("192.0.2.40"))
+        compose.waitForIdle()
+        compose.onNodeWithTag("this-device-name", useUnmergedTree = true).assertTextEquals("my-velvet")
     }
 }

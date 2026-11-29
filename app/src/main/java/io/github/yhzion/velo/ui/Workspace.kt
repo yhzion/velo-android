@@ -667,7 +667,7 @@ internal fun Workspace(
                     SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer)
                 }
             }
-            val device = deviceRow(Tailnet.state, Tailnet.paused)
+            val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName)
             Sidebar(device, hosts, sidebarSlot(fit.place), SidebarActions(
                 toggleSidebar = { sidebar = false },
                 openSettings = onSettings,

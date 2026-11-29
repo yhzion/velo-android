@@ -152,21 +152,24 @@ class HostDialogsTest {
     @Test
     fun deviceSummaryShowsTheNodeNameFirstAddressAndState() {
         val running = TailnetState.Running("velo.tailnet.example", listOf("192.0.2.40", "2001:db8:1::1"))
-        assertEquals(DeviceRow("velo.tailnet.example", "192.0.2.40 · Running", "Running", TailnetChip("Connected", Status.Ok)), deviceRow(running, paused = false))
+        assertEquals(DeviceRow("my-phone", "192.0.2.40 · Running", "Running", TailnetChip("Connected", Status.Ok)),
+            deviceRow(running, paused = false, nodeName = "my-phone"))
     }
 
     @Test
     fun deviceSummaryKeepsItsNameWithoutAnAddressAndDoesNotShortenLongNames() {
-        val name = "a-very-long-node-name-that-needs-ellipsis-on-a-narrow-sidebar.tailnet.example"
-        assertEquals(DeviceRow(name, "Running", "Running", TailnetChip("Connected", Status.Ok)), deviceRow(TailnetState.Running(name, emptyList()), paused = false))
-        assertEquals(DeviceRow(name, "Running", "Running", TailnetChip("Connected", Status.Ok)), deviceRow(TailnetState.Running(name, listOf("")), paused = false))
+        val name = "a-very-long-node-name-that-needs-ellipsis-on-a-narrow-sidebar"
+        assertEquals(DeviceRow(name, "Running", "Running", TailnetChip("Connected", Status.Ok)),
+            deviceRow(TailnetState.Running("velo.tailnet.example", emptyList()), paused = false, nodeName = name))
+        assertEquals(DeviceRow(name, "Running", "Running", TailnetChip("Connected", Status.Ok)),
+            deviceRow(TailnetState.Running("velo.tailnet.example", listOf("")), paused = false, nodeName = name))
     }
 
     @Test
     fun deviceSummaryUsesTheFallbackForBlankNames() {
         for (name in listOf("", "  ")) {
             assertEquals(name, DeviceRow("This Device", "192.0.2.40 · Running", "Running", TailnetChip("Connected", Status.Ok)),
-                deviceRow(TailnetState.Running(name, listOf("192.0.2.40")), paused = false))
+                deviceRow(TailnetState.Running("velo.tailnet.example", listOf("192.0.2.40")), paused = false, nodeName = name))
         }
     }
 
@@ -174,18 +177,23 @@ class HostDialogsTest {
     fun deviceSummaryShowsUnknownAsAValidName() {
         for ((name, expected) in listOf("unknown" to "unknown", " Unknown " to "Unknown")) {
             assertEquals(name, DeviceRow(expected, "192.0.2.40 · Running", "Running", TailnetChip("Connected", Status.Ok)),
-                deviceRow(TailnetState.Running(name, listOf("192.0.2.40")), paused = false))
+                deviceRow(TailnetState.Running("velo.tailnet.example", listOf("192.0.2.40")), paused = false, nodeName = name))
         }
     }
 
     @Test
-    fun deviceSummaryWithoutAnAddressShowsOnlyTheState() {
+    fun deviceSummaryShowsTheNodeNameInEveryStateAndFallsBackWhenBlank() {
         for ((state, word) in listOf(
             TailnetState.Off to "Off", TailnetState.Starting to "Starting",
             TailnetState.NeedsLogin("https://login.example/abc") to "Needs login",
             TailnetState.LoggedOut to "Logged out",
-            TailnetState.Error("the node is stopped") to "Error", TailnetState.Running("", emptyList()) to "Running",
-        )) assertEquals(DeviceRow("This Device", word, word, tailnetChip(state, paused = false)), deviceRow(state, paused = false))
+            TailnetState.Error("the node is stopped") to "Error", TailnetState.Running("velo.tailnet.example", emptyList()) to "Running",
+        )) {
+            assertEquals(DeviceRow("my-phone", word, word, tailnetChip(state, paused = false)),
+                deviceRow(state, paused = false, nodeName = "my-phone"))
+            assertEquals(DeviceRow("This Device", word, word, tailnetChip(state, paused = false)),
+                deviceRow(state, paused = false, nodeName = ""))
+        }
     }
 
     @Test
@@ -197,16 +205,17 @@ class HostDialogsTest {
             TailnetState.Error("the node is stopped") to "Error",
             TailnetState.Running("velo", listOf("192.0.2.40")) to "Connected",
         )) {
-            assertEquals(said, deviceRow(state, paused = false).chip.text)
-            for (paused in listOf(false, true)) assertEquals("$state paused=$paused", tailnetChip(state, paused), deviceRow(state, paused).chip)
+            assertEquals(said, deviceRow(state, paused = false, nodeName = "velo").chip.text)
+            for (paused in listOf(false, true)) assertEquals("$state paused=$paused", tailnetChip(state, paused),
+                deviceRow(state, paused, nodeName = "velo").chip)
         }
     }
 
     @Test
     fun theDeviceDotIsPausedWhileAndroidHoldsTheNetworkBack() {
         val running = TailnetState.Running("velo", listOf("192.0.2.40"))
-        assertEquals(TailnetChip("Paused", Status.Warning), deviceRow(running, paused = true).chip)
-        assertEquals(TailnetChip("Off", Status.Off), deviceRow(TailnetState.Off, paused = true).chip)
+        assertEquals(TailnetChip("Paused", Status.Warning), deviceRow(running, paused = true, nodeName = "velo").chip)
+        assertEquals(TailnetChip("Off", Status.Off), deviceRow(TailnetState.Off, paused = true, nodeName = "velo").chip)
     }
 
     @Test
@@ -217,19 +226,19 @@ class HostDialogsTest {
             TailnetState.Error("the node is stopped"), TailnetState.Running("velo", listOf("192.0.2.40")),
         )) for (paused in listOf(false, true)) {
             val word = if (state is TailnetState.Running && !paused) "Running" else tailnetChip(state, paused).text
-            assertEquals("$state paused=$paused", word, deviceRow(state, paused).state)
-            assertEquals("$state paused=$paused", word, deviceRow(state, paused).line.substringAfterLast(" · "))
+            assertEquals("$state paused=$paused", word, deviceRow(state, paused, nodeName = "velo").state)
+            assertEquals("$state paused=$paused", word, deviceRow(state, paused, nodeName = "velo").line.substringAfterLast(" · "))
         }
     }
 
     @Test
     fun theDeviceLineSaysPausedAsItsDotDoes() {
         // While Android holds the network back, the line under the name does not say Running beside a Paused dot (#127).
-        assertEquals("192.0.2.40 · Paused", deviceRow(TailnetState.Running("velo", listOf("192.0.2.40")), paused = true).line)
-        assertEquals("Paused", deviceRow(TailnetState.Running("velo", emptyList()), paused = true).line)
-        assertEquals("Paused", deviceRow(TailnetState.Starting, paused = true).line)
+        assertEquals("192.0.2.40 · Paused", deviceRow(TailnetState.Running("velo", listOf("192.0.2.40")), paused = true, nodeName = "velo").line)
+        assertEquals("Paused", deviceRow(TailnetState.Running("velo", emptyList()), paused = true, nodeName = "velo").line)
+        assertEquals("Paused", deviceRow(TailnetState.Starting, paused = true, nodeName = "velo").line)
         // An off node is not held back: its line says Off, as its dot does.
-        assertEquals("Off", deviceRow(TailnetState.Off, paused = true).line)
+        assertEquals("Off", deviceRow(TailnetState.Off, paused = true, nodeName = "velo").line)
     }
 
     @Test
@@ -240,7 +249,7 @@ class HostDialogsTest {
             TailnetState.Error("the node is stopped"), TailnetState.Running("velo", listOf("192.0.2.40")),
         )) for (paused in listOf(false, true)) {
             assertEquals("$state paused=$paused", tailnetChip(state, paused).status, remotesDotStatus(state, paused))
-            assertEquals("$state paused=$paused", deviceRow(state, paused).chip.status, remotesDotStatus(state, paused))
+            assertEquals("$state paused=$paused", deviceRow(state, paused, nodeName = "velo").chip.status, remotesDotStatus(state, paused))
         }
         assertEquals(Status.Active, remotesDotStatus(TailnetState.Starting, paused = false))
         assertEquals(Status.Off, remotesDotStatus(TailnetState.LoggedOut, paused = false))
@@ -249,7 +258,7 @@ class HostDialogsTest {
 
     @Test
     fun theDeviceDotWhileStartingHasTheTailscalePagesColour() {
-        assertEquals(TailnetChip("Starting", Status.Active), deviceRow(TailnetState.Starting, paused = false).chip)
+        assertEquals(TailnetChip("Starting", Status.Active), deviceRow(TailnetState.Starting, paused = false, nodeName = "velo").chip)
     }
 
     @Test

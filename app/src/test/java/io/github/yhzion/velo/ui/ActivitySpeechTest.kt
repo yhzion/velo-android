@@ -69,7 +69,7 @@ class ActivitySpeechTest {
             view = LocalView.current
             VeloTheme(UiSize.Medium) {
                 observeActivity(ui, read, 10_000)
-                Sidebar(deviceRow(TailnetState.Running("velo-phone", listOf("100.101.12.7")), paused = false),
+                Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),
                     listOf(SidebarHost(Remote("remote:a", "a", "https://a.example.ts.net"), ui, read, active = true, removed = false)),
                     Modifier, actions, state = remember { SidebarState().apply { activityOnly = true } })
             }
@@ -114,7 +114,7 @@ class ActivitySpeechTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             VeloTheme(UiSize.Medium) {
-                Sidebar(deviceRow(TailnetState.Running("velo-phone", listOf("100.101.12.7")), paused = false),
+                Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"),
                     listOf(SidebarHost(Remote("remote:a", "a", "https://a.example.ts.net"), ui, read, active = true, removed = false)),
                     Modifier, actions, state = remember { SidebarState().apply { activityOnly = true } })
             }
