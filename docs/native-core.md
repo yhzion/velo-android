@@ -961,6 +961,15 @@ Its tests are in the file (`zig build test -Dtest-filter=Reorder`).
   is on, while the filter has text, while the order cannot be kept (a session needs its remote
   connected; a saved remote is always keepable), or with one row. Move Up and Move Down still work
   while filtering.
+- `Keep` (`enum(u8)`): `stay`, `top`, `bottom` (how the list shows a row Move Up or Move Down
+  moved, #334).
+- `keepInView(top: f32, height: f32, view_top: f32, view_bottom: f32) Keep`: for a moved row whose
+  top is `top` px along the list after the move and `height` px tall, in a view from `view_top`
+  to `view_bottom` (the Filter band's top). Returns `stay` unless `view_bottom > view_top`; `top`
+  when `top < view_top`; with a NaN `height` (never laid out), `top` when `top >= view_bottom` and
+  `stay` otherwise; when `top + height > view_bottom`, `top` if the row is taller than the view
+  and `bottom` otherwise; else `stay`. A row the list did not lay out has a `top` of minus
+  infinity (before the view) or plus infinity (after it). A NaN `top` stays.
 
 JNI (`ReorderNative`, `io.github.yhzion.velo`, in `jni.zig`): a `?Place` crosses as one `Int`:
 `>= 0` for `.before`, `PLACE_END` (`-1`, `place_end` in `jni.zig`) for `.end`, and `PLACE_NONE`
@@ -978,9 +987,11 @@ allocation failure),
 `autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last:
 Float): Float`,
 `liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean`
-(negative `count` is 0).
+(negative `count` is 0),
+`keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): Int` (`0` stay,
+`1` top, `2` bottom; `KEEP_TOP` and `KEEP_BOTTOM` in `ReorderNative`).
 The app reaches them through `ui.ReorderRules` (`ui.NativeReorderRules` in `ui/Reorder.kt`, via
-`LocalReorderRules`, with `RowPlace`, `RowSpan`, `RowDrag`, and `ui/SessionOrder.kt` /
+`LocalReorderRules`, with `RowPlace`, `RowSpan`, `RowDrag`, `KeepInView`, and `ui/SessionOrder.kt` /
 `ui/RemoteOrder.kt` translating indices to session or remote IDs); a JVM test passes its own
 (`FakeReorderRules`).
 
@@ -1008,15 +1019,24 @@ are in the file (`zig build test -Dtest-filter=RemoteIcon`).
   `desktopComputer` ↔ `desktop`, `macMini` ↔ `mini`, `macStudio` ↔ `tower`,
   `serverRack` ↔ `server`, `cloud` ↔ `cloud`, `globe` ↔ `globe`). Unknown names and the other five
   Velo icons (`phone`, `tablet`, `storage`, `board`, `container`) return `null`.
+- The picker's grid (#330), which a screen reader is told: `Place` (`{ row: i32, column: i32 }`),
+  `gridRows(columns: i32) i32` (rows with `columns` cells to a row, a short last row included; 0
+  for `columns <= 0`), `gridColumns(columns: i32) i32` (`min(columns, count)`; 0 for
+  `columns <= 0`), and `gridPlace(index: i32, columns: i32) ?Place` (`index / columns`,
+  `index % columns`: rows fill from the start; `null` for `columns <= 0` or `index` outside
+  `0..count - 1`).
 
 JNI (`RemoteIconNative`, `io.github.yhzion.velo`, in `jni.zig`): `count(): Int`,
 `id(code: Int): String` (unknown `code` falls back to `remote_default`, `"laptop"`),
 `label(code: Int): String` (unknown `code` falls back to `remote_default`, `"Laptop"`), and
 `parse(value: String, forDevice: Boolean): Int` (returns the icon's code, falling back to
 `device_default` when `forDevice` is true and `remote_default` otherwise, including on UTF-8
-conversion failure). `fromRex` and `rexName` are pure Zig helpers not exported over JNI. The app
-reaches them through `ui.RemoteIconRules` (`ui.NativeRemoteIconRules` in `ui/RemoteIcons.kt`, via
-`LocalRemoteIconRules`, reading the list once); a JVM test passes its own (`FakeRemoteIconRules`).
+conversion failure), `gridRows(columns: Int): Int`, `gridColumns(columns: Int): Int`,
+`gridRow(index: Int, columns: Int): Int`, and `gridColumn(index: Int, columns: Int): Int` (the
+two halves of `gridPlace`; `-1` for no place). `fromRex` and `rexName` are pure Zig helpers not
+exported over JNI. The app reaches them through `ui.RemoteIconRules` (`ui.NativeRemoteIconRules`
+in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid(columns)` returns
+`IconGrid(rows, places, columns)`); a JVM test passes its own (`FakeRemoteIconRules`).
 
 ## `jni.zig` (Build + JNI)
 
@@ -1057,9 +1077,9 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
 `object SidebarNative` in `io.github.yhzion.velo`),
-`Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse}` (`sidebar/RemoteIcon.zig`;
+`Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`), and
-`Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,autoScroll,liftable}`
+`Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,autoScroll,liftable,keepInView}`
 (`sidebar/Reorder.zig`; Kotlin `object ReorderNative` in `io.github.yhzion.velo`). The build's
 version script exports these prefixes and `JNI_OnLoad` only.
 

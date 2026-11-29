@@ -328,11 +328,15 @@ tailnet, **Add Remote…**, and a **Filter** field at the bottom.
   sessions) without changing their saved fold states, auto-scrolls near the list's top or Filter
   band, and drops it in the chosen slot. Moving a session sends `session.move` (`moveSession`) in
   the server's order; moving a remote updates `HostStore` on the phone only and immediately updates
-  streaming rank (`RemoteConnections.move`).
+  streaming rank (`RemoteConnections.move`). After Move Up or Move Down from a menu or a screen
+  reader, the list scrolls the moved row into view only when it is outside the view (`keepInView`)
+  and keeps the screen reader's focus on it; a drag does not use this rule.
 - **Icons** (`native/src/sidebar/RemoteIcon.zig`, `RemoteIconNative`): each remote's `…` menu (in
   the sidebar and Settings → Remotes) has **Change Icon…** to pick from the 12 icons (default
   Laptop, stored in `Remote.icon`); This Device's icon (default Phone, stored in
-  `Settings.deviceIcon`) is picked from **Sidebar icon** on This Device's screen.
+  `Settings.deviceIcon`) is picked from **Sidebar icon** on This Device's screen. The core also gives
+  the picker's grid (`gridRows`, `gridColumns`, `gridPlace`), so a screen reader hears 3 rows of 4
+  columns and each icon's row and column.
 
 Activity lists every remote's reporting tabs whose program state is not idle, grouped by priority.
 The palette filters as you type and Enter runs the first match.
