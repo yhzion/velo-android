@@ -7,6 +7,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 - Sidebar tiles now identify Antigravity, Copilot, Cursor, Kiro, Amp, Kimi, Bash, Vim, Node.js, GitHub CLI, fish, Bun and pnpm. Codex shows the OpenAI knot.
 
+### Changed
+- On Android 12 and later, tapping Install update updates Velo without a second confirmation unless Android requires one.
+
 ## 2.16.2 - 2026-11-28
 
 ### Changed
