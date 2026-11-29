@@ -32,6 +32,8 @@ class TabTilesTest {
             TabInfo("w", icon = "claude-code", program = "2.1.329") to TileBrand.Claude,
             TabInfo("w", program = "/usr/local/bin/codex") to TileBrand.Codex,
             TabInfo("w", program = "gemini") to TileBrand.Gemini,
+            TabInfo("w", program = "/usr/bin/agy") to TileBrand.Antigravity,
+            TabInfo("w", icon = "antigravity", program = "bash") to TileBrand.Antigravity,
             // Rex names OpenCode's process opencode.exe, its npm package's file; the native core names the agent.
             TabInfo("w", icon = "opencode", program = "opencode.exe") to TileBrand.OpenCode,
             TabInfo("w", program = "nvim") to TileBrand.Neovim,
@@ -42,7 +44,7 @@ class TabTilesTest {
             TabInfo("w", program = "htop") to TileBrand.Htop,
             TabInfo("w", program = "omp") to TileBrand.Omp,
             TabInfo("w", program = "pi") to TileBrand.Pi,
-            TabInfo("w", program = "node") to TileBrand.Terminal,
+            TabInfo("w", program = "node") to TileBrand.Node,
             // A version for a program name says nothing about the program.
             TabInfo("w", program = "2.1.329") to TileBrand.Terminal,
             TabInfo("w") to TileBrand.Terminal,
@@ -105,8 +107,8 @@ class TabTilesTest {
         fun said(tab: TabInfo): String = row(tab).let { tabTileDescription(tabTile(it, drawn(it)), it.icon) }
         assertEquals("Claude Code", said(TabInfo("w", program = "claude")))
         assertEquals("Codex, 2 panes", said(TabInfo("w", program = "codex", panes = 2)))
-        // A program without a brand keeps its own name, as the mark said it before.
-        assertEquals("node, 3 panes", said(TabInfo("w", program = "node", panes = 3)))
+        // An interpreter has its own brand when no agent is reported.
+        assertEquals("Node.js, 3 panes", said(TabInfo("w", program = "node", panes = 3)))
         assertEquals("Terminal", said(TabInfo("w")))
         assertFalse(said(TabInfo("w", program = "htop", panes = 6)).isEmpty())
         assertTrue(said(TabInfo("w", program = "htop", panes = 6)).endsWith("6 panes"))
@@ -125,9 +127,9 @@ class TabTilesTest {
         assertEquals(RowTileSpeech("Claude Code", "Unread", true), tabRowTileSpeech(claude, null, "fix", TabIndicator.Waiting, TabIndicator.Waiting))
         assertEquals(RowTileSpeech("Claude Code", "Unread, Completed", true), tabRowTileSpeech(claude, null, "fix", TabIndicator.Done, null))
         // A program without a brand is named by its hint, and the name the same way.
-        assertEquals(RowTileSpeech("node, 2 panes", null, false), tabRowTileSpeech(TabTileLook(TileBrand.Terminal, 2, null), "node", "node", null, null))
-        // The hint is trimmed as the name is: the tile says "node", and the name "node" is not said again.
-        assertEquals(RowTileSpeech("node", null, false), tabRowTileSpeech(TabTileLook(TileBrand.Terminal, 1, null), " node ", "node", null, null))
+        assertEquals(RowTileSpeech("ssh, 2 panes", null, false), tabRowTileSpeech(TabTileLook(TileBrand.Terminal, 2, null), "ssh", "ssh", null, null))
+        // The hint is trimmed as the name is: the tile says "ssh", and the name "ssh" is not said again.
+        assertEquals(RowTileSpeech("ssh", null, false), tabRowTileSpeech(TabTileLook(TileBrand.Terminal, 1, null), " ssh ", "ssh", null, null))
         // A tab named by its program's command, which the tile calls by its brand's name: the name is not said again.
         assertEquals(RowTileSpeech("Neovim", null, false), tabRowTileSpeech(TabTileLook(TileBrand.Neovim, 1, null), null, "nvim", null, null))
         assertEquals(RowTileSpeech("Python", null, false), tabRowTileSpeech(TabTileLook(TileBrand.Python, 1, null), null, "python3", null, null))

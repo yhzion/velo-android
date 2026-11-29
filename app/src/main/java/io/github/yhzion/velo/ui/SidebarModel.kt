@@ -72,17 +72,24 @@ fun ownTabLabel(label: String): String = if (AutoTabLabel.matches(label)) "" els
  * [label] is what the app calls each one. Their tiles are [TileBrand][io.github.yhzion.velo.ui.theme.TileBrand]s.
  */
 enum class TabAgent(val label: String) {
-    Claude("Claude Code"), Codex("Codex"), Omp("omp"), Pi("pi"), Gemini("Gemini"), OpenCode("OpenCode");
+    Claude("Claude Code"), Codex("Codex"), Omp("omp"), Pi("pi"), Gemini("Gemini"), Antigravity("Antigravity"), OpenCode("OpenCode"),
+    Copilot("GitHub Copilot"), Cursor("Cursor"), Kiro("Kiro"), Amp("Amp"), Kimi("Kimi");
 
     fun matchesProgramName(title: String): Boolean = title.equals(label, ignoreCase = true) || from(title) == this
 
     companion object {
-        fun from(hint: String?): TabAgent? = when (hint?.trim()?.lowercase()) {
+        fun from(hint: String?): TabAgent? = when (hint?.trim()?.lowercase()?.removeSuffix(".exe")) {
             "claude", "claude-code" -> Claude
             "codex", "codex-cli", "openai-codex" -> Codex
             "omp", "oh-my-pi" -> Omp
             "pi", "pi-coding-agent" -> Pi
             "gemini", "gemini-cli" -> Gemini
+            "agy", "antigravity" -> Antigravity
+            "copilot", "github-copilot" -> Copilot
+            "cursor", "cursor-agent" -> Cursor
+            "kiro", "kiro-cli", "kiro-cli-chat" -> Kiro
+            "amp" -> Amp
+            "kimi", "kimi-cli" -> Kimi
             "opencode" -> OpenCode
             else -> null
         }

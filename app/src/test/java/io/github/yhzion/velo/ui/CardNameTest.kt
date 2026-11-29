@@ -87,7 +87,7 @@ class CardNameTest {
         compose.assertTileOf("card-name-o-tile", TileBrand.Omp)
         compose.assertTileOf("card-name-d-tile", TileBrand.Docker)
         // vim and ssh have no brand of their own: the terminal's tile, called by the program's name.
-        compose.assertTileOf("card-name-v-tile", TileBrand.Terminal, description = "vim")
+        compose.assertTileOf("card-name-v-tile", TileBrand.Vim, description = "Vim")
         compose.assertTileOf("card-name-s-tile", TileBrand.Terminal, description = "ssh")
     }
 

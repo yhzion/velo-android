@@ -65,11 +65,10 @@ Jetendard 0.1.0 is not redistributed. Its saved selection resolves to D2Coding.
 
 Program logos (app/src/main/res/drawable/ic_brand_*.xml)
 --------------------------------------------------------
-Most logos on the tab tiles (all but Velo's own drawings of omp's and pi's
-marks, named below) and the Tailscale logo come from
+Most logos on the tab tiles (except the Velo drawings named below) and the Tailscale logo come from
 Simple Icons 16.38.1 (https://simpleicons.org). Simple Icons releases its SVG
 data under CC0 1.0: Claude, Google Gemini, OpenCode, Docker, Zsh, htop,
-Python and Tailscale. Simple Icons records two of the logos used here under
+Python, Tailscale, Cursor, Kimi, Vim, Node.js, GitHub, Bun and pnpm. Simple Icons records two of the logos used here under
 licenses of their own, which apply instead: Git (CC BY 3.0; Git Logo by Jason
 Long) and Neovim (CC BY-SA 3.0). Each path is copied unchanged onto a 24 by
 24 grid. The Tailscale logo is shown on the start screen's login card and in
@@ -78,6 +77,8 @@ Settings, to name the Tailscale network that Velo's own node logs in to.
 The logos are trademarks of their owners. Velo uses them only to identify the
 program running in a tab and the Tailscale network that Velo's own node logs
 in to. Their use implies no endorsement of Velo by, and no affiliation with,
-those owners. The Codex tile is Velo's own letter C. The omp and pi tiles
+those owners. Velo draws the OpenAI knot for Codex (ic_agent_openai.xml) and a
+curved A for Antigravity (ic_agent_antigravity.xml). The omp and pi tiles
 (ic_agent_omp.xml and ic_mark_pi.xml) are Velo's own drawings after oh-my-pi's
-and pi-coding-agent's marks.
+and pi-coding-agent's marks. Velo also draws its own tiles for GitHub Copilot,
+Kiro, Amp (the coding agent), Bash and fish.

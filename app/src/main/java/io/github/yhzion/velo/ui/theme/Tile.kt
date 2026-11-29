@@ -61,7 +61,7 @@ import kotlin.math.roundToInt
 enum class TileBrand(
     /** What a screen reader calls the program. */
     val label: String,
-    /** The logo on the face: a Simple Icons path, or Velo's own drawing of omp's or pi's mark (NOTICE). Codex has a letter. */
+    /** The logo on the face: a Simple Icons path or Velo's own drawing (NOTICE). */
     @DrawableRes val logo: Int? = null,
     /** The text on the face when there is no logo. */
     val letter: String? = null,
@@ -75,14 +75,26 @@ enum class TileBrand(
     val glyphShare: Float = GlyphShare,
 ) {
     Claude("Claude Code", logo = R.drawable.ic_brand_claude, ink = Color.White, filled = true),
-    // A black C in Roboto Bold, as the Tile board sets it (owner decision 5).
-    Codex("Codex", letter = "C", ink = Color.Black, filled = true),
+    Antigravity("Antigravity", logo = R.drawable.ic_agent_antigravity),
+    Codex("Codex", logo = R.drawable.ic_agent_openai, ink = Color.Black, filled = true),
     // Not on the Tile board: omp and pi keep their own tile fills with Velo's drawings of their marks (NOTICE).
     Omp("omp", logo = R.drawable.ic_agent_omp, ink = Color.White, filled = true),
     Pi("pi", logo = R.drawable.ic_mark_pi, ink = Color.White, filled = true),
     Gemini("Gemini", logo = R.drawable.ic_brand_googlegemini, ink = Color(0xFF8E75B2)),
     // Simple Icons gives OpenCode black, which dark glass would hide: its mark takes the text colour, as the letter tiles do.
     OpenCode("OpenCode", logo = R.drawable.ic_brand_opencode),
+    Copilot("GitHub Copilot", logo = R.drawable.ic_mark_copilot),
+    Cursor("Cursor", logo = R.drawable.ic_brand_cursor),
+    Kiro("Kiro", logo = R.drawable.ic_mark_kiro, ink = Color(0xFFB794FF)),
+    Amp("Amp", logo = R.drawable.ic_mark_amp, ink = Color(0xFFFF906B)),
+    Kimi("Kimi", logo = R.drawable.ic_brand_kimi),
+    Bash("bash", logo = R.drawable.ic_mark_bash, ink = Color(0xFF81C76B)),
+    Vim("Vim", logo = R.drawable.ic_brand_vim, ink = Color(0xFF64B76D)),
+    Node("Node.js", logo = R.drawable.ic_brand_nodedotjs, ink = Color(0xFF78B65F)),
+    GitHub("GitHub CLI", logo = R.drawable.ic_brand_github),
+    Fish("fish", logo = R.drawable.ic_mark_fish, ink = Color(0xFF71C6C2)),
+    Bun("Bun", logo = R.drawable.ic_brand_bun),
+    Pnpm("pnpm", logo = R.drawable.ic_brand_pnpm, ink = Color(0xFFF69220)),
     Neovim("Neovim", logo = R.drawable.ic_brand_neovim, ink = Color(0xFF57A143)),
     Docker("Docker", logo = R.drawable.ic_brand_docker, ink = Color(0xFF2496ED)),
     Zsh("zsh", logo = R.drawable.ic_brand_zsh, ink = Color(0xFFF15A24)),
@@ -99,13 +111,26 @@ enum class TileBrand(
 private const val GlyphShare = 0.6f
 
 /** The brand of the tile of a tab that runs [program] (the server's program name or icon hint). */
-fun tileBrand(program: String?): TileBrand = when (program?.trim()?.removePrefix("-")?.lowercase()) {
+fun tileBrand(program: String?): TileBrand = when (program?.trim()?.removePrefix("-")?.lowercase()?.removeSuffix(".exe")) {
     "claude", "claude-code" -> TileBrand.Claude
     "codex", "codex-cli", "openai-codex" -> TileBrand.Codex
     "omp", "oh-my-pi" -> TileBrand.Omp
     "pi", "pi-coding-agent" -> TileBrand.Pi
     "gemini", "gemini-cli" -> TileBrand.Gemini
+    "agy", "antigravity" -> TileBrand.Antigravity
     "opencode" -> TileBrand.OpenCode
+    "copilot", "github-copilot" -> TileBrand.Copilot
+    "cursor", "cursor-agent" -> TileBrand.Cursor
+    "kiro", "kiro-cli", "kiro-cli-chat" -> TileBrand.Kiro
+    "amp" -> TileBrand.Amp
+    "kimi", "kimi-cli" -> TileBrand.Kimi
+    "bash" -> TileBrand.Bash
+    "vim" -> TileBrand.Vim
+    "node", "nodejs" -> TileBrand.Node
+    "gh", "github" -> TileBrand.GitHub
+    "fish" -> TileBrand.Fish
+    "bun" -> TileBrand.Bun
+    "pnpm" -> TileBrand.Pnpm
     "nvim", "neovim" -> TileBrand.Neovim
     "docker", "docker-compose" -> TileBrand.Docker
     "zsh" -> TileBrand.Zsh

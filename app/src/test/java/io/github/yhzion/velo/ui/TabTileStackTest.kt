@@ -49,7 +49,7 @@ class TabTileStackTest {
         // The face is the focused pane's program; its own pane is not a layer.
         val focusedOnClaude = tile(state(listOf("bash", "claude", "opencode"), focus = 1))
         assertEquals(c, focusedOnClaude.brand)
-        assertEquals(listOf(t, o), focusedOnClaude.behind)
+        assertEquals(listOf(TileBrand.Bash, o), focusedOnClaude.behind)
     }
 
     @Test fun aPaneIsNamedByTheAgentTheCoreReportsElseByItsProgram() {
@@ -59,16 +59,16 @@ class TabTileStackTest {
         val named = s.copy(blocks = s.blocks + mapOf("b1" to BlockInfo(icon = "claude", program = "2.1.329"), "b2" to BlockInfo(icon = "codex", program = "node")))
         assertEquals(listOf(c, x, t), tile(named).behind)
         assertEquals("bash, 4 panes: 1 Claude Code, 1 Codex, 1 bash, 1 unknown", said(named))
-        // Without the core's `icon`, a version says nothing and node is no brand: the tool look.
-        assertEquals(listOf(t, t, t), tile(s).behind)
-        assertEquals("bash, 4 panes: 1 node, 1 bash, 2 unknown", said(s))
+        // Without the core's `icon`, only the interpreter identifies the third pane.
+        assertEquals(listOf(t, TileBrand.Node, t), tile(s).behind)
+        assertEquals("bash, 4 panes: 1 Node.js, 1 bash, 2 unknown", said(s))
     }
 
     @Test fun theStackKeepsTheLayoutOrderWhenFocusMoves() {
         val programs = listOf("claude", "bash", "opencode", "codex")
         // Focus on the last pane: the others still stack in layout order, the first nearest.
-        assertEquals(listOf(c, t, o), tile(state(programs, focus = 3)).behind)
-        assertEquals(listOf(t, o, x), tile(state(programs, focus = 0)).behind)
+        assertEquals(listOf(c, TileBrand.Bash, o), tile(state(programs, focus = 3)).behind)
+        assertEquals(listOf(TileBrand.Bash, o, x), tile(state(programs, focus = 0)).behind)
         assertEquals(listOf(c, o, x), tile(state(programs, focus = 1)).behind)
     }
 
