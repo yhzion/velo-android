@@ -78,7 +78,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun pushSetting(key: String, value: Any) {}
     override fun focusedPaneText(): PaneText? = null
     override var railRules: RailRules = FakeRailRules()
-    override var shakeAvailable = true
+    override var shakeSensor = 1
     override val notifications = PaneNotifications(context)
     override val background = BackgroundConnection(context)
     override var saved: List<Remote> = emptyList()
@@ -214,7 +214,7 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
             // Shake cannot be picked for the missing sensor.
             railRules = FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
                 unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor))
-            shakeAvailable = false
+            shakeSensor = 0
         }
     },
     "settings-font" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font)) { fonts = SampleFonts } },

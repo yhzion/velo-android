@@ -2,7 +2,7 @@ package io.github.yhzion.velo.ui
 
 /**
  * Rail side rules for a JVM test, which cannot load the core: the answers the test chose, never the rules again
- * (`native/src/input/RailSide.zig` and its tests hold them). It keeps the sensor answer each question was asked with.
+ * (`native/src/input/RailSide.zig` and its tests hold them). It keeps the sensor code each question was asked with.
  */
 class FakeRailRules(
     /** What [shownAction] gives for a saved action; one not listed is given back as it is. */
@@ -16,8 +16,8 @@ class FakeRailRules(
     /** What [unselectable] gives for an action; one not listed can be picked. */
     var unselectable: Map<RailSwitchAction, RailUnselectable> = emptyMap(),
 ) : RailRules {
-    /** The `shakeAvailable` of each [shownAction], [activeAction] and [unselectable] question, in order. */
-    val askedWithSensor = mutableListOf<Boolean>()
+    /** The `shakeSensor` of each [shownAction], [activeAction] and [unselectable] question, in order. */
+    val askedWithSensor = mutableListOf<Int>()
     /** The settings each [flip] was asked for, in order. */
     val flipsAsked = mutableListOf<RailFlip>()
 
@@ -26,16 +26,16 @@ class FakeRailRules(
         flipsAsked += RailFlip(position, onLeft)
         return flipped
     }
-    override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction? {
-        askedWithSensor += shakeAvailable
+    override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeSensor: Int): RailSwitchAction? {
+        askedWithSensor += shakeSensor
         return active
     }
-    override fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction {
-        askedWithSensor += shakeAvailable
+    override fun shownAction(action: RailSwitchAction, shakeSensor: Int): RailSwitchAction {
+        askedWithSensor += shakeSensor
         return shown[action] ?: action
     }
-    override fun unselectable(action: RailSwitchAction, shakeAvailable: Boolean): RailUnselectable {
-        askedWithSensor += shakeAvailable
+    override fun unselectable(action: RailSwitchAction, shakeSensor: Int): RailUnselectable {
+        askedWithSensor += shakeSensor
         return unselectable[action] ?: RailUnselectable.None
     }
 }

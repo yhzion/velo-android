@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.SessionInfo
@@ -226,8 +227,24 @@ class AppController(
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val fonts = TerminalFonts(context.applicationContext)
     val settings = Settings(prefs, fonts::restore)
-    /** Whether this device can feel a shake (the core's choice of sensor, [RailShakeSource.sensor]): asked here once, for the setting and the rail. */
-    val shakeAvailable: Boolean = railShake.sensor() != 0
+    /**
+     * What the app knows of the sensor a shake is felt with, for the core's rules ([RailRules.activeAction],
+     * [RailRules.unselectable]): the code [RailShakeSource.askSensor] answered, or [RailNative.SENSOR_UNKNOWN] until it
+     * has. It is asked once, here, but answered on a thread of its own: the first ask in a process is a binder call to
+     * the sensor service, and a cold start's main thread does not wait for it, for any rail setting.
+     *
+     * Nothing flickers while the answer is on its way. The core counts a sensor not yet known as one: a saved Shake is
+     * shown, can be picked and moves the rail as saved, so on a device that has a sensor (most) the answer changes
+     * nothing. On one without, the answer turns a saved Shake into the double tap: the rail looks the same, and the
+     * Switch action row, the only thing that shows it, is in the settings, which nobody opens within the milliseconds
+     * the answer takes. Counting the sensor as missing until then would instead make every device with one show a
+     * saved Shake as Double tap rail first.
+     */
+    var shakeSensor by mutableIntStateOf(RailNative.SENSOR_UNKNOWN)
+        private set
+    init {
+        railShake.askSensor { shakeSensor = it }
+    }
     val store = HostStore(prefs).also { it.migrate() }
     internal val paneAlerts = PaneAlertStore(prefs)
     internal val notifications = PaneNotifications(context.applicationContext)

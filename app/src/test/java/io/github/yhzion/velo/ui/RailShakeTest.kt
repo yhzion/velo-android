@@ -26,6 +26,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.RailNative
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -115,12 +116,16 @@ class RailShakeTest {
         return app
     }
 
-    @Test fun theAppAsksTheCoreWhetherAShakeCanBeFelt() {
-        val none = FakeRailShake(sensorCode = 0)
-        assertFalse(AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, none).also { app = it }.shakeAvailable)
-        app?.destroy()
+    @Test fun theAppAsksTheCoreForTheSensorAndKnowsNoneUntilItAnswers() {
+        val none = FakeRailShake(sensorCode = 0, answersAtOnce = false)
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, none).also { app = it }
+        assertEquals(RailNative.SENSOR_UNKNOWN, app.shakeSensor)
+        none.answerSensor()
+        assertEquals(0, app.shakeSensor)
+        app.destroy()
         val accelerometer = FakeRailShake(sensorCode = 2)
-        assertTrue(AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, accelerometer).also { app = it }.shakeAvailable)
+        assertEquals(2, AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, accelerometer)
+            .also { this.app = it }.shakeSensor)
     }
 
     @Test fun shakesAreFeltWhileTheShakeIsTheSwitchAction() {
@@ -129,7 +134,22 @@ class RailShakeTest {
         workspace(rules, shake)
         assertTrue(shake.running)
         assertEquals(listOf(Surface.ROTATION_0), shake.startedAt)
-        assertTrue("asked with the core's sensor answer: ${rules.askedWithSensor}", rules.askedWithSensor.isNotEmpty() && rules.askedWithSensor.all { it })
+        assertTrue("asked with the core's sensor answer: ${rules.askedWithSensor}", rules.askedWithSensor.isNotEmpty() && rules.askedWithSensor.all { it == 1 })
+    }
+
+    @Test fun theRulesHearTheSensorNotKnownUntilTheAnswerAndThenTheAnswer() {
+        val shake = FakeRailShake(sensorCode = 2, answersAtOnce = false)
+        val rules = FakeRailRules(active = RailSwitchAction.Shake)
+        workspace(rules, shake)
+        assertTrue("before the answer: ${rules.askedWithSensor}", rules.askedWithSensor.isNotEmpty() && rules.askedWithSensor.all { it == RailNative.SENSOR_UNKNOWN })
+        // The rules said the shake is the action, sensor or not yet: the sensor is on, and the answer does not turn it off and on.
+        assertTrue(shake.running)
+        rules.askedWithSensor.clear()
+        compose.runOnUiThread { shake.answerSensor() }
+        settle()
+        assertEquals(listOf(2), rules.askedWithSensor.distinct())
+        assertTrue(shake.running)
+        assertEquals(1, shake.startedAt.size)
     }
 
     @Test fun noShakeIsFeltForAFixedRail() {

@@ -1082,6 +1082,13 @@ export fn Java_io_github_yhzion_velo_SshNative_forget(env: Env, _: c.jclass, loc
 //
 // Positions and actions cross as the codes of rail.Position (left 0, right 1, dynamic 2) and
 // rail.Action (double tap rail 0, long press sidebar 1, shake 2); an unknown code is the default.
+// The sensor crosses as the code `shakeSensor` gave (0 none, 1 linear acceleration,
+// 2 accelerometer), or -1 (rail.Sensor.unknown_code) before the app has it.
+
+/// The sensor code as the rules read it (`rail.Sensor.feels`).
+fn feels(sensor: c.jint) bool {
+    return rail.Sensor.fromCode(sensor).feels();
+}
 
 /// effectiveOnLeft(position: Int, savedOnLeft: Boolean): Boolean  Whether the rail is on the left.
 export fn Java_io_github_yhzion_velo_RailNative_effectiveOnLeft(_: Env, _: c.jclass, position: c.jint, saved_on_left: c.jboolean) callconv(.c) c.jboolean {
@@ -1095,23 +1102,22 @@ export fn Java_io_github_yhzion_velo_RailNative_flip(_: Env, _: c.jclass, positi
     return rail.flip(rail.Position.fromCode(position), on_left != 0).pack();
 }
 
-/// activeAction(position: Int, action: Int, shakeAvailable: Boolean): Int  The code of the
-/// action that moves the rail now, or -1 (rail.no_action) for none (a fixed position).
-export fn Java_io_github_yhzion_velo_RailNative_activeAction(_: Env, _: c.jclass, position: c.jint, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
-    return rail.activeActionCode(rail.Position.fromCode(position), rail.Action.fromCode(action), shake_available != 0);
+/// activeAction(position: Int, action: Int, shakeSensor: Int): Int  The code of the action that
+/// moves the rail now, or -1 (rail.no_action) for none (a fixed position).
+export fn Java_io_github_yhzion_velo_RailNative_activeAction(_: Env, _: c.jclass, position: c.jint, action: c.jint, sensor: c.jint) callconv(.c) c.jint {
+    return rail.activeActionCode(rail.Position.fromCode(position), rail.Action.fromCode(action), feels(sensor));
 }
 
-/// shownAction(action: Int, shakeAvailable: Boolean): Int  The code of the action the
-/// setting's menu button shows for the saved one.
-export fn Java_io_github_yhzion_velo_RailNative_shownAction(_: Env, _: c.jclass, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
-    return @backingInt(rail.shownAction(rail.Action.fromCode(action), shake_available != 0));
+/// shownAction(action: Int, shakeSensor: Int): Int  The code of the action the setting's menu
+/// button shows for the saved one.
+export fn Java_io_github_yhzion_velo_RailNative_shownAction(_: Env, _: c.jclass, action: c.jint, sensor: c.jint) callconv(.c) c.jint {
+    return @backingInt(rail.shownAction(rail.Action.fromCode(action), feels(sensor)));
 }
 
-/// unselectable(action: Int, shakeAvailable: Boolean): Int  The code of why the Switch action
-/// menu cannot pick the action on this device (rail.Unselectable): 0 when it can, 1 for no
-/// motion sensor.
-export fn Java_io_github_yhzion_velo_RailNative_unselectable(_: Env, _: c.jclass, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
-    return @backingInt(rail.unselectable(rail.Action.fromCode(action), shake_available != 0));
+/// unselectable(action: Int, shakeSensor: Int): Int  The code of why the Switch action menu cannot
+/// pick the action on this device (rail.Unselectable): 0 when it can, 1 for no motion sensor.
+export fn Java_io_github_yhzion_velo_RailNative_unselectable(_: Env, _: c.jclass, action: c.jint, sensor: c.jint) callconv(.c) c.jint {
+    return @backingInt(rail.unselectable(rail.Action.fromCode(action), feels(sensor)));
 }
 
 // ---- io.github.yhzion.velo.RailNative: the double tap on the rail's free strip (input/DoubleTap.zig) ----

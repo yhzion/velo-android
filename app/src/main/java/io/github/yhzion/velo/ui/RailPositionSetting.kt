@@ -85,7 +85,9 @@ data class RailFlip(val position: RailPosition, val onLeft: Boolean)
 
 /**
  * The rail side rules. The app's are the core's ([NativeRailRules]); a JVM test, which cannot load the core, passes
- * one that gives the answers the test chose.
+ * one that gives the answers the test chose. A `shakeSensor` is what the app knows of the sensor a shake is felt with:
+ * the code [RailShakeSource.askSensor] answered (0 none), or [RailNative.SENSOR_UNKNOWN] before that answer
+ * ([io.github.yhzion.velo.AppController.shakeSensor]); the core decides what each means.
  */
 interface RailRules {
     /** Whether the rail is on the left for [position] and the side [savedOnLeft] that Dynamic keeps. */
@@ -93,11 +95,11 @@ interface RailRules {
     /** The settings that put the rail on the other side (the command palette, the switch actions). */
     fun flip(position: RailPosition, onLeft: Boolean): RailFlip
     /** The action that moves the rail now, or null when none does (a fixed position). */
-    fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction?
+    fun activeAction(position: RailPosition, action: RailSwitchAction, shakeSensor: Int): RailSwitchAction?
     /** The action the Switch action button shows for the saved [action]; the saved value is not changed. */
-    fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction
+    fun shownAction(action: RailSwitchAction, shakeSensor: Int): RailSwitchAction
     /** Why the Switch action menu cannot pick [action] on this device, or [RailUnselectable.None] when it can. */
-    fun unselectable(action: RailSwitchAction, shakeAvailable: Boolean): RailUnselectable
+    fun unselectable(action: RailSwitchAction, shakeSensor: Int): RailUnselectable
 }
 
 /**
@@ -114,12 +116,12 @@ internal fun railActionOfCode(code: Int): RailSwitchAction? = if (code == RailNa
 object NativeRailRules : RailRules {
     override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = RailNative.effectiveOnLeft(position.code, savedOnLeft)
     override fun flip(position: RailPosition, onLeft: Boolean) = unpackRailFlip(RailNative.flip(position.code, onLeft))
-    override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean) =
-        railActionOfCode(RailNative.activeAction(position.code, action.code, shakeAvailable))
-    override fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean) =
-        RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeAvailable))
-    override fun unselectable(action: RailSwitchAction, shakeAvailable: Boolean) =
-        RailUnselectable.ofCode(RailNative.unselectable(action.code, shakeAvailable))
+    override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeSensor: Int) =
+        railActionOfCode(RailNative.activeAction(position.code, action.code, shakeSensor))
+    override fun shownAction(action: RailSwitchAction, shakeSensor: Int) =
+        RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeSensor))
+    override fun unselectable(action: RailSwitchAction, shakeSensor: Int) =
+        RailUnselectable.ofCode(RailNative.unselectable(action.code, shakeSensor))
 }
 
 /** The line under Shake in the Switch action menu on a device that has no motion sensor to feel a shake ([RailUnselectable.NoMotionSensor]). */
@@ -127,19 +129,19 @@ const val NoMotionSensorNote = "No motion sensor on this device"
 
 /**
  * The Rail position row of the Interface card: Left, Right or Dynamic, and in Dynamic the Switch action row under it.
- * The [rules] say which action the button shows and which choices can be picked on this device ([shakeAvailable]); one
+ * The [rules] say which action the button shows and which choices can be picked on this device ([shakeSensor]); one
  * that cannot is listed but cannot be picked, with the reason's note under it ([RailUnselectable.note]). The choices are
  * kept on this phone only.
  */
 @Composable
-internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeAvailable: Boolean) {
+internal fun RailPositionSetting(s: Settings, rules: RailRules, shakeSensor: Int) {
     SettingRow("Rail position", tag = "appearance-rail-position") {
         VeloSegmented(RailPosition.entries, s.railPosition, { it.label }, Modifier.testTag("appearance-rail-position-options"),
             optionTag = { "appearance-rail-position-${it.saved}-option" }, onPick = s::saveRailPosition)
     }
     if (s.railPosition == RailPosition.Dynamic) {
         GroupDivider()
-        RailSwitchActionRow(rules.shownAction(s.railSwitchAction, shakeAvailable), { rules.unselectable(it, shakeAvailable) },
+        RailSwitchActionRow(rules.shownAction(s.railSwitchAction, shakeSensor), { rules.unselectable(it, shakeSensor) },
             s::saveRailSwitchAction)
     }
 }

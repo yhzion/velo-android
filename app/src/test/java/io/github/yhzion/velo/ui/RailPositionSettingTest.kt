@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import io.github.yhzion.velo.RailNative
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
@@ -82,9 +83,9 @@ class RailPositionSettingTest {
         return settings
     }
 
-    /** The row alone, in a card, with [rules] and the device's sensor answer [shakeAvailable]. */
-    private fun showRow(settings: Settings, rules: RailRules, shakeAvailable: Boolean) =
-        overlaid { GroupCard { RailPositionSetting(settings, rules, shakeAvailable) } }
+    /** The row alone, in a card, with [rules] and what the app knows of the sensor, [shakeSensor] (0 none, 1 one). */
+    private fun showRow(settings: Settings, rules: RailRules, shakeSensor: Int) =
+        overlaid { GroupCard { RailPositionSetting(settings, rules, shakeSensor) } }
 
     private fun dynamicSettings(saved: RailSwitchAction = RailSwitchAction.DoubleTapRail) =
         Settings(RuntimeEnvironment.getApplication().getSharedPreferences("rail-position", Context.MODE_PRIVATE)).apply {
@@ -150,18 +151,20 @@ class RailPositionSettingTest {
 
     @Test fun theSensorAnswerReachesTheRules() {
         val settings = dynamicSettings()
-        val rulesFor = mapOf(true to FakeRailRules(), false to FakeRailRules())
-        var sensor by mutableStateOf(true)
+        val rulesFor = mapOf(RailNative.SENSOR_UNKNOWN to FakeRailRules(), 1 to FakeRailRules(), 0 to FakeRailRules())
+        var sensor by mutableStateOf(RailNative.SENSOR_UNKNOWN)
         overlaid { GroupCard { RailPositionSetting(settings, rulesFor.getValue(sensor), sensor) } }
-        sensor = false
-        compose.waitForIdle()
+        for (next in listOf(1, 0)) {
+            sensor = next
+            compose.waitForIdle()
+        }
         for ((with, rules) in rulesFor)
             assertTrue("asked with $with: ${rules.askedWithSensor}", rules.askedWithSensor.isNotEmpty() && rules.askedWithSensor.all { it == with })
     }
 
     @Test fun anActionTheRulesKeepCanBePickedAndSaysNothingMore() {
         val settings = dynamicSettings()
-        showRow(settings, FakeRailRules(), shakeAvailable = true)
+        showRow(settings, FakeRailRules(), shakeSensor = 1)
         openMenu()
         for (a in RailSwitchAction.entries) menuOption(a).assertIsEnabled()
         compose.onNodeWithText(NoMotionSensorNote, useUnmergedTree = true).assertDoesNotExist()
@@ -174,7 +177,7 @@ class RailPositionSettingTest {
     @Test fun anActionTheRulesCannotPickIsListedButCannotBePickedAndSaysWhy() {
         val settings = dynamicSettings()
         showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
-            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor)), shakeAvailable = false)
+            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor)), shakeSensor = 0)
         openMenu()
         menuOption(RailSwitchAction.DoubleTapRail).assertIsEnabled().assertIsSelected()
         menuOption(RailSwitchAction.LongPressSidebar).assertIsEnabled()
@@ -188,7 +191,7 @@ class RailPositionSettingTest {
     @Test fun anActionTheRulesShowAsAnotherCanStillBePickedWhenTheyAllowIt() {
         // Whether a choice can be picked is the rules' answer, not read from what they show it as.
         val settings = dynamicSettings()
-        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.LongPressSidebar to RailSwitchAction.DoubleTapRail)), shakeAvailable = true)
+        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.LongPressSidebar to RailSwitchAction.DoubleTapRail)), shakeSensor = 1)
         openMenu()
         for (a in RailSwitchAction.entries) menuOption(a).assertIsEnabled()
         compose.onNodeWithText(NoMotionSensorNote, useUnmergedTree = true).assertDoesNotExist()
@@ -196,8 +199,9 @@ class RailPositionSettingTest {
 
     @Test fun theButtonShowsWhatTheRulesShowAndTheSavedActionIsKept() {
         val settings = dynamicSettings(saved = RailSwitchAction.Shake)
-        showRow(settings, FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
-            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor)), shakeAvailable = false)
+        val rules = FakeRailRules(shown = mapOf(RailSwitchAction.Shake to RailSwitchAction.DoubleTapRail),
+            unselectable = mapOf(RailSwitchAction.Shake to RailUnselectable.NoMotionSensor))
+        showRow(settings, rules, shakeSensor = 0)
         menuButton().assertContentDescriptionEquals("Switch action: Double tap rail")
         // Picking the action already shown changes nothing, so the saved Shake stays.
         pickAction(RailSwitchAction.DoubleTapRail)
@@ -205,5 +209,6 @@ class RailPositionSettingTest {
         // Another action is a choice, and replaces it.
         pickAction(RailSwitchAction.LongPressSidebar)
         assertEquals(RailSwitchAction.LongPressSidebar, settings.railSwitchAction)
+        assertTrue("asked with the sensor: ${rules.askedWithSensor}", rules.askedWithSensor.all { it == 0 })
     }
 }

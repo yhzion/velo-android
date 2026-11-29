@@ -8,7 +8,8 @@ package io.github.yhzion.velo
  * It also starts and stops the core's shake sensor (`native/src/sys/shake.zig`), which hears only a whole shake
  * ([shakeSensor], [shakeStart], [shakeRotate], [shakeStop]).
  * A position crosses as its code (left 0, right 1, dynamic 2), an action as its code (double tap
- * rail 0, long press sidebar 1, shake 2); an unknown code is the default (right, double tap rail).
+ * rail 0, long press sidebar 1, shake 2); an unknown code is the default (right, double tap rail). What the app knows
+ * of the shake's sensor crosses as the code [shakeSensor] gave, or [SENSOR_UNKNOWN] before it has that answer.
  * Use it through [io.github.yhzion.velo.ui.RailRules] ([io.github.yhzion.velo.ui.NativeRailRules]).
  */
 object RailNative {
@@ -24,12 +25,15 @@ object RailNative {
      * reads it. Dynamic changes only the side; left and right become the other one and keep [onLeft].
      */
     @JvmStatic external fun flip(position: Int, onLeft: Boolean): Int
-    /** The code of the action that moves the rail now, or [NO_ACTION] for none (a fixed position); a shake without a sensor is the double tap. */
-    @JvmStatic external fun activeAction(position: Int, action: Int, shakeAvailable: Boolean): Int
+    /**
+     * The code of the action that moves the rail now, or [NO_ACTION] for none (a fixed position); a shake on a device
+     * known to have no sensor ([shakeSensor] 0) is the double tap.
+     */
+    @JvmStatic external fun activeAction(position: Int, action: Int, shakeSensor: Int): Int
     /** The code of the action the setting's menu button shows for the saved [action]: a shake without a sensor shows as the double tap. */
-    @JvmStatic external fun shownAction(action: Int, shakeAvailable: Boolean): Int
+    @JvmStatic external fun shownAction(action: Int, shakeSensor: Int): Int
     /** The code of why the Switch action menu cannot pick [action] on this device: 0 when it can, 1 for no motion sensor (a shake). */
-    @JvmStatic external fun unselectable(action: Int, shakeAvailable: Boolean): Int
+    @JvmStatic external fun unselectable(action: Int, shakeSensor: Int): Int
 
     /** The bits of a packed [flip] that hold the position's code (`Flipped.position_mask` in RailSide.zig). */
     const val FLIP_POSITION_MASK = 0xFF
@@ -37,6 +41,8 @@ object RailNative {
     const val FLIP_LEFT_BIT = 0x100
     /** What [activeAction] gives when no action moves the rail (`no_action` in RailSide.zig). */
     const val NO_ACTION = -1
+    /** The sensor code the app passes before [shakeSensor] has answered (`Sensor.unknown_code` in RailSide.zig): it counts as a sensor. */
+    const val SENSOR_UNKNOWN = -1
 
     // The double tap on the rail's free strip (`native/src/input/DoubleTap.zig`): the detector's state lives in the
     // core, the app holds only its handle. Use it through [io.github.yhzion.velo.ui.RailTapJudge].
@@ -60,7 +66,10 @@ object RailNative {
     // judges every sample there; only a whole shake reaches Kotlin. Use it through [io.github.yhzion.velo.ui.RailShakeSource]
     // ([io.github.yhzion.velo.ui.NativeRailShake]).
 
-    /** The sensor a shake is felt with: 0 none, 1 linear acceleration, 2 the accelerometer (the core takes gravity out). */
+    /**
+     * The sensor a shake is felt with: 0 none, 1 linear acceleration, 2 the accelerometer (the core takes gravity out).
+     * Any thread: the first call in a process makes the NDK's sensor manager, a binder call to the sensor service.
+     */
     @JvmStatic external fun shakeSensor(): Int
     /**
      * Starts feeling shakes with the screen at [rotation] (`Display.getRotation()`), stopping one already started; the

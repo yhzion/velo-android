@@ -179,7 +179,7 @@ internal fun Workspace(
     }
     // The switch action that moves the rail now, as the core reads the settings (null: none, a fixed position).
     // The touch ones get their callbacks only while they are this one (#300), and the shake is felt only then (#301).
-    val railAction = app.railRules.activeAction(s.railPosition, s.railSwitchAction, app.shakeAvailable)
+    val railAction = app.railRules.activeAction(s.railPosition, s.railSwitchAction, app.shakeSensor)
     // Whether the sidebar that covers the panes holds notices ([Sidebar]'s notices), with the keyboard up or not (#195).
     // Read as whether some notice shows, so that a new upload or error text composes the notices and not the workspace (#335).
     val anyNotice by remember(conn) { derivedStateOf { conn.uploading != null || conn.error != null } }

@@ -57,8 +57,8 @@ internal interface SettingsHost {
     fun focusedPaneText(): PaneText?
     /** The rail side rules (Rail position, Switch action): the core's in the app. */
     val railRules: RailRules
-    /** Whether this device has a motion sensor, so that Shake can move the rail. */
-    val shakeAvailable: Boolean
+    /** What the app knows of the motion sensor that lets Shake move the rail, for the rules ([RailRules]): its code, or not yet known. */
+    val shakeSensor: Int
 
     // Notifications
     val notifications: PaneNotifications
@@ -118,7 +118,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
         return PaneText(conn.terminalFontPx(block), conn.shownPaneSize(block))
     }
     override val railRules get() = app.railRules
-    override val shakeAvailable get() = app.shakeAvailable
+    override val shakeSensor get() = app.shakeSensor
     override val notifications get() = app.notifications
     override val background get() = app.background
     override val saved get() = app.saved

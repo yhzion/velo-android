@@ -10,7 +10,8 @@
 //! and the action the user saved stays saved for a device that has one.
 //!
 //! The values cross JNI as the integer codes of these enums (`Position`, `Action`); an
-//! unknown code is the default (`fromCode`), as an unknown saved string is in the app.
+//! unknown code is the default (`fromCode`), as an unknown saved string is in the app. What
+//! the app knows of the sensor crosses as the sensor's code, or as "not known yet" (`Sensor`).
 
 /// Where the user put the rail. Its code is what crosses JNI.
 pub const Position = enum(u8) {
@@ -51,6 +52,39 @@ pub const Unselectable = enum(u8) {
     none = 0,
     /// A shake, on a device without a motion sensor to feel it.
     no_motion_sensor = 1,
+};
+
+/// What the app knows of the motion sensor a shake is felt with. It crosses JNI as the code
+/// `RailNative.shakeSensor` gave (sys/shake.zig's `Kind`: 0 none, 1 linear acceleration,
+/// 2 accelerometer), or as `unknown_code` while that answer has not come: the app asks for it
+/// on a thread of its own as it starts, so that no cold start waits on the sensor service.
+pub const Sensor = enum {
+    /// The answer has not come yet.
+    unknown,
+    /// The device has no motion sensor to feel a shake with.
+    none,
+    /// The device has one.
+    present,
+
+    /// The code the app sends while the answer has not come.
+    pub const unknown_code: i32 = -1;
+
+    /// The sensor a code stands for: 0 is none, a negative code is not known yet, and any
+    /// other code is a sensor (a kind newer than this core's too).
+    pub fn fromCode(code: i32) Sensor {
+        if (code == 0) return .none;
+        return if (code < 0) .unknown else .present;
+    }
+
+    /// Whether the rules below count the device as able to feel a shake (their
+    /// `shake_available`): unless it is known to have no sensor. A sensor not known yet
+    /// counts as one, so while the answer is on its way a saved Shake is shown, can be picked
+    /// and moves the rail as saved, and on a device that has a sensor (most do) the answer
+    /// changes nothing on screen. Counted as none instead, the Switch action row would show
+    /// a saved Shake as the double tap and then turn back to Shake.
+    pub fn feels(self: Sensor) bool {
+        return self != .none;
+    }
 };
 
 /// The settings after the rail moved to the other side (`flip`).
@@ -274,4 +308,28 @@ test "RailSide: an action can be picked exactly when the menu shows it as itself
             try testing.expectEqual(shownAction(action, sensor) == action, selectable(action, sensor));
         }
     }
+}
+
+test "RailSide: a sensor's code reads as none, not known yet, or a sensor" {
+    try testing.expectEqual(@as(i32, -1), Sensor.unknown_code);
+    try testing.expectEqual(Sensor.unknown, Sensor.fromCode(Sensor.unknown_code));
+    try testing.expectEqual(Sensor.none, Sensor.fromCode(0));
+    // sys/shake.zig's kinds: linear acceleration 1, accelerometer 2; and one newer than this core.
+    for ([_]i32{ 1, 2, 3, 1 << 20 }) |code| try testing.expectEqual(Sensor.present, Sensor.fromCode(code));
+    for ([_]i32{ -2, -1 << 20 }) |code| try testing.expectEqual(Sensor.unknown, Sensor.fromCode(code));
+}
+
+test "RailSide: a sensor not known yet counts as one, so a saved shake stays as saved" {
+    try testing.expect(Sensor.unknown.feels());
+    try testing.expect(Sensor.present.feels());
+    try testing.expect(!Sensor.none.feels());
+    // While the answer is on its way, the rules give what they give with a sensor: nothing
+    // on screen changes when it comes on a device that has one.
+    for (all_actions) |action| {
+        const unknown = Sensor.unknown.feels();
+        try testing.expectEqual(shownAction(action, true), shownAction(action, unknown));
+        try testing.expectEqual(unselectable(action, true), unselectable(action, unknown));
+        for (all_positions) |position| try testing.expectEqual(activeAction(position, action, true), activeAction(position, action, unknown));
+    }
+    try testing.expectEqual(Unselectable.none, unselectable(.shake, Sensor.unknown.feels()));
 }

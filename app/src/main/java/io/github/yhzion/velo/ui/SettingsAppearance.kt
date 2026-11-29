@@ -57,7 +57,7 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             GroupDivider()
             OverviewLayoutSetting(s)
             GroupDivider()
-            RailPositionSetting(s, host.railRules, host.shakeAvailable)
+            RailPositionSetting(s, host.railRules, host.shakeSensor)
             GroupDivider()
             CapsuleCornerRow(shownCorner(s.capsuleCorner), s::saveCapsuleCorner)
             GroupDivider()

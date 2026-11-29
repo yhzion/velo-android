@@ -93,6 +93,10 @@ class SettingsRailPositionTest {
             assertEquals(RailFlip(p, left), unpackRailFlip(p.code or if (left) RailNative.FLIP_LEFT_BIT else 0))
     }
 
+    @Test fun theSensorNotKnownYetIsTheCoresCode() {
+        assertTrue("Sensor.unknown_code", coreSource().contains("pub const unknown_code: i32 = ${RailNative.SENSOR_UNKNOWN};"))
+    }
+
     @Test fun noActionIsNullAndEachActionCodeIsItsAction() {
         assertNull(railActionOfCode(RailNative.NO_ACTION))
         for (a in RailSwitchAction.entries) assertEquals(a, railActionOfCode(a.code))

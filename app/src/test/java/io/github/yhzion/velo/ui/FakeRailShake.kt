@@ -5,11 +5,26 @@ package io.github.yhzion.velo.ui
  * ([shake]), on the main thread as [NativeRailShake] delivers a shake. It keeps each start, rotation and stop.
  */
 class FakeRailShake(
-    /** What [sensor] gives: 0 none, 1 linear acceleration, 2 the accelerometer. */
+    /** What [askSensor] answers: 0 none, 1 linear acceleration, 2 the accelerometer. */
     var sensorCode: Int = 1,
     /** Whether [start] succeeds. */
     var starts: Boolean = true,
+    /** Whether [askSensor] answers as it is asked; when false the answer waits for [answerSensor], as the core's comes later. */
+    private val answersAtOnce: Boolean = true,
 ) : RailShakeSource {
+    /** The answer [askSensor] holds back until [answerSensor]. */
+    private var waiting: ((Int) -> Unit)? = null
+
+    override fun askSensor(answer: (Int) -> Unit) {
+        if (answersAtOnce) answer(sensorCode) else waiting = answer
+    }
+
+    /** Gives the answer held back ([answersAtOnce] false): [sensorCode]. */
+    fun answerSensor() {
+        waiting?.invoke(sensorCode)
+        waiting = null
+    }
+
     /** The rotation of each [start], in order. */
     val startedAt = mutableListOf<Int>()
     /** The rotation of each [rotate], in order. */
@@ -21,8 +36,6 @@ class FakeRailShake(
 
     /** Whether shakes are felt now: started and not stopped since. */
     val running get() = heard != null
-
-    override fun sensor() = sensorCode
 
     override fun start(rotation: Int, onShake: () -> Unit): Boolean {
         stop()
