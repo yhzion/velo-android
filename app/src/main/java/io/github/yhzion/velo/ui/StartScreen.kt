@@ -625,8 +625,9 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
     val c = VeloTheme.surface
     CssColumn(VeloTheme.medium(12.dp), modifier.testTag("start-action")) {
         // The steps' description says the same to TalkBack.
-        LineText(startStepLine(current), 13f, c.secondary, Modifier.fillMaxWidth().testTag("start-step-line")
-            .saidElsewhere().padding(horizontal = VeloTheme.medium(4.dp)))
+        val stepLine = startStepLine(current)
+        LineText(stepLine, 13f, c.secondary, Modifier.fillMaxWidth().testTag("start-step-line")
+            .saidElsewhere(stepLine).padding(horizontal = VeloTheme.medium(4.dp)))
         val opening = model.opening
         if (opening != null) {
             OpeningCard(opening, model.openingProgress, model.cancelOpening)

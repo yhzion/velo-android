@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -225,7 +226,7 @@ fun SettingRow(
     val gapDp = VeloTheme.medium(14.dp)
     Layout(
         content = {
-            Text(label, tagged(tag, "label").saidElsewhere(saidByControl), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+            Text(label, tagged(tag, "label").saidElsewhere(label, saidByControl), style = VeloTheme.type.body, color = VeloTheme.surface.text)
             Box { control() }
         },
         modifier = modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = s.row).groupInset().padding(vertical = VeloTheme.medium(6.dp)),
@@ -579,14 +580,25 @@ private fun <T> SettingsChoices(
 fun Modifier.saidBy(description: String?): Modifier = if (description == null) this else semantics { hideFromAccessibility() }
 
 /**
+ * Visible words kept on a [saidElsewhere] node for fidelity capture while hidden from a screen
+ * reader: Compose does not export custom semantics keys to `AccessibilityNodeInfo`, so TalkBack
+ * still sees no text (#336).
+ */
+val ShownText = SemanticsPropertyKey<String>("ShownText")
+
+/**
  * Hides standalone visible words from a screen reader when another control beside them says the same
  * words (#197, #200, #230). Unlike [saidBy], this clears the node's text semantics too: Compose
  * keeps `text` on a `hideFromAccessibility()` node, and TalkBack's `hasNonActionableSpeakingChildren`
  * falls back to invisible non-actionable children with text, turning an enclosing `ScrollView` child
- * into an out-of-order focus stop that scrolls the page to the bottom (#336). Place after any
- * `testTag` so the tag stays on the node.
+ * into an out-of-order focus stop that scrolls the page to the bottom (#336). [words] stays on the
+ * node under [ShownText] for fidelity capture. Place after any `testTag` so the tag stays on the node.
  */
-fun Modifier.saidElsewhere(hidden: Boolean = true): Modifier = if (!hidden) this else clearAndSetSemantics { hideFromAccessibility() }
+fun Modifier.saidElsewhere(words: String, hidden: Boolean = true): Modifier =
+    if (!hidden) this else clearAndSetSemantics {
+        hideFromAccessibility()
+        this[ShownText] = words
+    }
 
 /**
  * A button that opens a menu of choices ([SelectMenu]) and shows the current one: a glass pill

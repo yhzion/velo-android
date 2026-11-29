@@ -86,8 +86,8 @@ private fun FontSizeSetting(host: SettingsHost) {
         Modifier.groupBleed().testTag("appearance-font-size-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text("Font size", Modifier.testTag("appearance-font-size-label").saidElsewhere(), style = VeloTheme.type.body, color = VeloTheme.surface.text)
-        Text(value, Modifier.testTag("appearance-font-size-value").saidElsewhere(), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+        Text(FontSizeName, Modifier.testTag("appearance-font-size-label").saidElsewhere(FontSizeName), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+        Text(value, Modifier.testTag("appearance-font-size-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
     }
     // The slider and the sample keep 16 from both sides of the group, as the label does.
     Column(Modifier.fillMaxWidth().padding(end = space.s4, bottom = space.s16)) {

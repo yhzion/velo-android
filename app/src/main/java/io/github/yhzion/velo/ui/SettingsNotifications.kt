@@ -126,8 +126,9 @@ private fun VolumeSetting(volume: Float, onChange: (Float) -> Unit) {
         Modifier.groupBleed().testTag("notifications-volume-row").fillMaxWidth().groupInset().padding(end = space.s4, top = VeloTheme.medium(14.dp)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text("Sound volume", Modifier.testTag("notifications-volume-label").saidElsewhere(), style = VeloTheme.type.body, color = VeloTheme.surface.text)
-        Text(value, Modifier.testTag("notifications-volume-value").saidElsewhere(), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
+        val label = "Sound volume"
+        Text(label, Modifier.testTag("notifications-volume-label").saidElsewhere(label), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+        Text(value, Modifier.testTag("notifications-volume-value").saidElsewhere(value), style = VeloTheme.type.value, color = VeloTheme.surface.secondary)
     }
     VeloSlider(
         volume, onChange,

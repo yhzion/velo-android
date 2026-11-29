@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import io.github.yhzion.velo.ui.theme.ShownText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -66,7 +67,8 @@ fun SemanticsNodeInteractionsProvider.taggedNodes(): List<TaggedNode> =
             xPx = n.positionInRoot.x, yPx = n.positionInRoot.y,
             wPx = n.size.width.toFloat(), hPx = n.size.height.toFloat(), density = n.layoutInfo.density.density,
             text = (config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() +
-                listOfNotNull(config.getOrNull(SemanticsProperties.EditableText)?.text)).joinToString(" ").ifEmpty { null },
+                listOfNotNull(config.getOrNull(SemanticsProperties.EditableText)?.text)).joinToString(" ").ifEmpty { null }
+                ?: config.getOrNull(ShownText)?.ifEmpty { null },
             label = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" "),
         )
     }

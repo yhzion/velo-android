@@ -8,9 +8,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import io.github.yhzion.velo.ui.theme.saidElsewhere
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -46,5 +51,16 @@ class TaggedNodesTest {
         assertEquals(48f, nodes[1].y, 0.5f)
         assertEquals(100f, nodes[2].y, 0.5f)
         assertEquals(101f, nodes[3].y, 0.5f)
+    }
+
+    @Test fun saidElsewhereKeepsTextForCaptureWithoutSemanticsText() {
+        compose.setContent {
+            Text("Minimized windows", Modifier.testTag("row-label").saidElsewhere("Minimized windows"))
+        }
+        val nodes = compose.taggedNodes()
+        assertEquals(listOf("row-label"), nodes.map { it.tag })
+        assertEquals("Minimized windows", nodes.single().text)
+        val semantics = compose.onNodeWithTag("row-label", useUnmergedTree = true).fetchSemanticsNode().config
+        assertNull(semantics.getOrNull(SemanticsProperties.Text))
     }
 }
