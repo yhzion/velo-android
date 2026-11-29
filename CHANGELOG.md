@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Sidebar tiles now identify Antigravity, Copilot, Cursor, Kiro, Amp, Kimi, Bash, Vim, Node.js, GitHub CLI, fish, Bun and pnpm. Codex shows the OpenAI knot.
+
 ## 2.16.2 - 2026-11-28
 
 ### Changed

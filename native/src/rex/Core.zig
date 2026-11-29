@@ -288,7 +288,7 @@ fn processInfo(buf: []u8, result: json.Value) struct { program: []const u8, agen
         if (model.get(result, field)) |p| if (p == .object) break p;
     } else json.Value.null;
     return .{
-        .program = model.str(model.get(proc, "name")) orelse "",
+        .program = tab_meta.program(proc),
         .agent = tab_meta.processAgent(proc),
         .cwd = model.tildePath(buf, model.str(model.get(proc, "cwd")) orelse "", model.str(model.get(result, "home")) orelse ""),
     };

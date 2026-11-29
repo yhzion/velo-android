@@ -12,6 +12,12 @@ pub fn agent(value: []const u8) ?[]const u8 {
         .{ "pi-coding-agent", "pi" }, .{ "omp", "omp" },
         .{ "oh-my-pi", "omp" },       .{ "gemini", "gemini" },
         .{ "gemini-cli", "gemini" },  .{ "opencode", "opencode" },
+        .{ "agy", "antigravity" },    .{ "antigravity", "antigravity" },
+        .{ "copilot", "copilot" },    .{ "github-copilot", "copilot" },
+        .{ "cursor", "cursor" },      .{ "cursor-agent", "cursor" },
+        .{ "kiro", "kiro" },          .{ "kiro-cli", "kiro" },
+        .{ "kiro-cli-chat", "kiro" }, .{ "amp", "amp" },
+        .{ "kimi", "kimi" },          .{ "kimi-cli", "kimi" },
     };
     inline for (aliases) |pair| if (std.ascii.eqlIgnoreCase(name, pair[0])) return pair[1];
     return null;
@@ -24,6 +30,7 @@ pub fn processAgent(proc: std.json.Value) ?[]const u8 {
         if (agent(path)) |id| return id;
         // Native Claude installs resolve the executable symlink to a version number.
         if (std.mem.find(u8, path, "/.local/share/claude/versions/") != null) return "claude";
+        if (std.mem.find(u8, path, "/.local/share/cursor-agent/versions/") != null) return "cursor";
         // A package's entry script can be named cli.js even when its interpreter is node.
         const packages = .{
             .{ "/node_modules/@anthropic-ai/claude-code/", "claude" },
@@ -31,11 +38,33 @@ pub fn processAgent(proc: std.json.Value) ?[]const u8 {
             .{ "/node_modules/@mariozechner/pi-coding-agent/", "pi" },
             .{ "/node_modules/@earendil-works/pi-coding-agent/", "pi" },
             .{ "/node_modules/@oh-my-pi/pi-coding-agent/", "omp" },
+            .{ "/node_modules/@github/copilot/", "copilot" },
+            .{ "/node_modules/@ampcode/cli/", "amp" },
+            .{ "/node_modules/@sourcegraph/amp/", "amp" },
             .{ "/node_modules/@google/gemini-cli/", "gemini" },
         };
         inline for (packages) |pair| if (std.mem.find(u8, path, pair[0]) != null) return pair[1];
     }
     return null;
+}
+
+/// pnpm can run as Node with only the entry script identifying the foreground tool.
+pub fn program(proc: std.json.Value) []const u8 {
+    const name = string(proc, "name");
+    if (!std.ascii.eqlIgnoreCase(name, "node") and !std.ascii.eqlIgnoreCase(name, "node.exe")) return name;
+    const script = string(proc, "script");
+    const base = std.fs.path.basenameWindows(script);
+    if (std.ascii.eqlIgnoreCase(base, "pnpm") or std.ascii.eqlIgnoreCase(base, "pnpm.cjs")) return "pnpm";
+    return name;
+}
+
+test "pnpm's Node entry identifies the tool" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const proc = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(),
+        \\{"name":"node","script":"/usr/lib/node_modules/pnpm/bin/pnpm.cjs"}
+    , .{});
+    try std.testing.expectEqualStrings("pnpm", program(proc));
 }
 
 const Kind = enum { permission, question, auth };
@@ -134,6 +163,13 @@ test "agent identity uses a launcher name or installed package, never a version 
         .{ "{\"name\":\"bun\",\"path\":\"/bin/omp\"}", "omp" },
         .{ "{\"name\":\"node\",\"argv0\":\"/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js\"}", "pi" },
         .{ "{\"name\":\"pi\",\"path\":\"/bin/node\"}", "pi" },
+        .{ "{\"name\":\"bash\",\"script\":\"/home/u/.local/bin/agy\"}", "antigravity" },
+        .{ "{\"name\":\"agy\"}", "antigravity" },
+        .{ "{\"name\":\"bash\",\"cwd\":\"/work/antigravity\"}", null },
+        .{ "{\"name\":\"agent\",\"path\":\"/home/u/.local/share/cursor-agent/versions/v/agent\"}", "cursor" },
+        .{ "{\"name\":\"agent\",\"path\":\"/usr/bin/agent\"}", null },
+        .{ "{\"name\":\"node\",\"script\":\"/usr/lib/node_modules/@github/copilot/index.js\"}", "copilot" },
+        .{ "{\"name\":\"kiro-cli-chat.exe\"}", "kiro" },
         // Gemini CLI runs under node, so only the script names it: a bin link or the package's entry.
         .{ "{\"name\":\"node\",\"path\":\"/bin/node\",\"argv0\":\"node\",\"script\":\"/usr/local/bin/gemini\"}", "gemini" },
         .{ "{\"name\":\"node\",\"argv0\":\"node\",\"script\":\"/lib/node_modules/@google/gemini-cli/bundle/gemini.js\"}", "gemini" },

@@ -16,12 +16,14 @@ class TabMarksTest {
 
     @Test
     fun programMarksHaveDistinctTilesAndAccessibleNames() {
-        val hints = listOf("claude-code", "codex", "omp", "pi", "gemini", "opencode")
-        assertEquals(listOf("Claude Code", "Codex", "omp", "pi", "Gemini", "OpenCode"), hints.map { TabAgent.from(it)?.label })
+        val hints = listOf("claude-code", "codex", "omp", "pi", "gemini", "opencode",
+            "copilot", "cursor-agent", "kiro-cli", "amp", "kimi", "agy")
+        assertEquals(listOf("Claude Code", "Codex", "omp", "pi", "Gemini", "OpenCode",
+            "GitHub Copilot", "Cursor", "Kiro", "Amp", "Kimi", "Antigravity"), hints.map { TabAgent.from(it)?.label })
         assertEquals(TabAgent.Gemini, TabAgent.from("gemini-cli"))
         assertEquals(TabAgent.Gemini, TabAgent.from(" Gemini "))
-        assertEquals(6, hints.map(::tileBrand).distinct().size)
-        for (hint in listOf("2.1.329", "node", "bun", "my-codex-wrapper", "my-gemini-wrapper")) {
+        assertEquals(hints.size, hints.map(::tileBrand).distinct().size)
+        for (hint in listOf("2.1.329", "node", "bun", "my-codex-wrapper", "my-gemini-wrapper", "agent")) {
             assertNull(TabAgent.from(hint))
         }
         val tab = TabInfo("w", program = "2.1.329")

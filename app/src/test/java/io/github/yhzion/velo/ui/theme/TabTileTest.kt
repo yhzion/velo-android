@@ -187,7 +187,19 @@ class TabTileTest {
             "omp" to TileBrand.Omp, "oh-my-pi" to TileBrand.Omp, "pi" to TileBrand.Pi, "pi-coding-agent" to TileBrand.Pi,
             // A login shell, as the process list names it.
             "-zsh" to TileBrand.Zsh,
-            "bash" to TileBrand.Terminal, "vim" to TileBrand.Terminal, "" to TileBrand.Terminal, null to TileBrand.Terminal,
+            "copilot" to TileBrand.Copilot,
+            "cursor" to TileBrand.Cursor,
+            "kiro" to TileBrand.Kiro,
+            "amp" to TileBrand.Amp,
+            "kimi" to TileBrand.Kimi,
+            "bash" to TileBrand.Bash,
+            "vim" to TileBrand.Vim,
+            "node" to TileBrand.Node,
+            "gh" to TileBrand.GitHub,
+            "fish" to TileBrand.Fish,
+            "bun" to TileBrand.Bun,
+            "pnpm" to TileBrand.Pnpm,
+            "" to TileBrand.Terminal, null to TileBrand.Terminal,
         )
         for ((program, brand) in expected) assertEquals("$program", brand, tileBrand(program))
     }
@@ -196,12 +208,14 @@ class TabTileTest {
         assertEquals(setOf(TileBrand.Claude, TileBrand.Codex, TileBrand.Omp, TileBrand.Pi), TileBrand.entries.filter { it.filled }.toSet())
         // The tools draw a Simple Icons logo; the letter tiles and the default draw text.
         val logos = TileBrand.entries.filter { it.logo != null }.toSet()
-        assertEquals(setOf(TileBrand.Claude, TileBrand.Omp, TileBrand.Pi, TileBrand.Gemini, TileBrand.OpenCode, TileBrand.Neovim,
-            TileBrand.Docker, TileBrand.Zsh, TileBrand.Htop, TileBrand.Python, TileBrand.Git), logos)
+        assertEquals(setOf(TileBrand.Claude, TileBrand.Codex, TileBrand.Antigravity, TileBrand.Omp, TileBrand.Pi, TileBrand.Gemini, TileBrand.OpenCode, TileBrand.Neovim,
+            TileBrand.Docker, TileBrand.Zsh, TileBrand.Htop, TileBrand.Python, TileBrand.Git,
+            TileBrand.Copilot, TileBrand.Cursor, TileBrand.Kiro, TileBrand.Amp, TileBrand.Kimi, TileBrand.Bash,
+            TileBrand.Vim, TileBrand.Node, TileBrand.GitHub, TileBrand.Fish, TileBrand.Bun, TileBrand.Pnpm), logos)
         // OpenCode's brand colour is black, which the glass would hide: its mark is drawn in the text colour.
         assertNull(TileBrand.OpenCode.ink)
-        // Codex is a black C in Roboto Bold, as the Tile board sets it (owner decision 5).
-        assertEquals("C", TileBrand.Codex.letter)
+        assertEquals(R.drawable.ic_agent_openai, TileBrand.Codex.logo)
+        assertEquals(R.drawable.ic_agent_antigravity, TileBrand.Antigravity.logo)
         for (brand in TileBrand.entries) assertTrue("$brand", (brand.logo != null) != (brand.letter != null))
     }
 

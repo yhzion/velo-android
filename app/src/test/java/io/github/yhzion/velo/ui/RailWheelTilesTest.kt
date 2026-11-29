@@ -70,7 +70,7 @@ class RailWheelTilesTest {
         holdWheel("x")
         for (window in windows) compose.assertTileOf("wheel-title-${window.id}-tile", tileBrand(window.icon))
         // vim and ssh have no brand of their own: the terminal's tile, as in the sidebar and the caption.
-        compose.assertTileOf("wheel-title-v-tile", TileBrand.Terminal)
+        compose.assertTileOf("wheel-title-v-tile", TileBrand.Vim)
         compose.assertTileOf("wheel-title-s-tile", TileBrand.Terminal)
     }
 
