@@ -545,3 +545,54 @@ class OverviewGridTest {
         assertEquals(card.left..card.right, span)
     }
 }
+
+/** The measures a stage derives are computed once with it, and those a copy or an equal stage keeps are none of them. */
+class OverviewStageMeasuresTest {
+    private val velvet = Stage(width = 1079f, height = 2205f, cardGap = 63f, pageGap = 63f, labelRoom = 115.5f,
+        stripRoom = 252f, noteRoom = 262.5f, peek = 52.5f, rowPad = 42f)
+
+    @Test
+    fun `the row's measures are the card's scale and pitch the transforms use`() {
+        val m = velvet.measures
+        // A card that fills the height the strip and the note leave, as wide as both neighbours' peek allows: the height limits.
+        assertEquals((2205f - 252f - 42f - 262.5f) / 2205f, m.heightFill, 0f)
+        assertEquals((1079f - 2 * (63f + 52.5f)) / 1079f, m.widthFill, 0f)
+        assertTrue(m.heightLimits)
+        assertEquals(maxOf(minOf(0.55f, (2205f - 115.5f - 252f) / 2205f), minOf(m.heightFill, m.widthFill)).coerceAtLeast(0.1f), m.cardScale, 0f)
+        assertEquals(1079f * m.cardScale + 63f, m.pitch, 0f)
+        val card = tabTransform(0, 0, 1f, 0f, velvet)
+        assertEquals(m.cardScale, card.scale, 0f)
+        assertEquals(cardScroll(3, 0, velvet), 3 * m.pitch, 0f)
+    }
+
+    @Test
+    fun `the grid's measures are computed for its spec and used by the transforms`() {
+        val grid = GridSpec(columns = 2, pad = 42f, gap = 31.5f, top = 21f, places = 8)
+        val stage = velvet.copy(labelRoom = 94.5f, grid = grid)
+        val g = stage.measures.grid!!
+        val cell = (1079f - 2 * 42f - 31.5f * 1) / 2
+        assertEquals(cell, g.cell, 0f)
+        assertEquals(minOf(cell / 1079f, stage.measures.cardScale).coerceAtLeast(0.1f), g.scale, 0f)
+        assertEquals(2205f * g.scale + 94.5f + 31.5f, g.rowStep, 0f)
+        val lastRowTop = 252f + 21f + 3 * g.rowStep
+        assertEquals(maxOf(0f, lastRowTop + 2205f * g.scale + 94.5f + 262.5f - 2205f), g.maxTop, 0f)
+        val card = tabTransform(4, 0, 1f, 0f, stage)
+        assertEquals(g.scale, card.scale, 1e-6f)
+        assertEquals((252f + 21f + 2 * g.rowStep) + scrollBounds(8, 0, stage).start, card.dy, 0.001f)
+        assertEquals(scrollBounds(8, 0, stage).endInclusive - scrollBounds(8, 0, stage).start, g.maxTop, 0.001f)
+        // A stage with other places has the same scales: the places change only how far the grid scrolls.
+        val other = stage.copy(grid = grid.copy(places = 2)).measures.grid!!
+        assertEquals(g.scale, other.scale, 0f)
+        assertEquals(g.rowStep, other.rowStep, 0f)
+    }
+
+    @Test
+    fun `the measures are no part of a stage and its copy is measured alike`() {
+        val copy = velvet.copy()
+        assertEquals(velvet, copy)
+        assertEquals(velvet.hashCode(), copy.hashCode())
+        assertTrue(velvet.measures !== copy.measures)
+        assertEquals(velvet.measures.cardScale, copy.measures.cardScale, 0f)
+        assertEquals(velvet.measures.heightLimits, copy.measures.heightLimits)
+    }
+}
