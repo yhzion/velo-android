@@ -5,6 +5,7 @@ import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.PaneNotificationNotice
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.notYetRows
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import android.text.format.Formatter
@@ -34,7 +35,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -162,6 +166,11 @@ internal fun Workspace(
     val panesHidden = covers && sidebar
     // The rail's side, as the core reads the Rail position setting: Left and Right are the screen's own edges.
     val railOnLeft = app.railRules.effectiveOnLeft(s.railPosition, s.railOnLeft)
+    // What a screen reader hears after the user moved the rail (#338): set only in [onFlipRail], never on first
+    // composition or a settings change made elsewhere, and read inside [RailMovedNote] so clearing it composes no workspace.
+    var railMoved by remember(conn) { mutableStateOf<RailMoved?>(null) }
+    var railMovedSeq by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(settingsOpen) { if (settingsOpen) railMoved = null }
     /**
      * Moves the rail to the other side, the one way it moves: it saves the settings the core's [RailRules.flip] gives
      * for the saved ones (Dynamic keeps Dynamic and changes its side, Left and Right become each other). The rail and
@@ -170,12 +179,13 @@ internal fun Workspace(
      * The palette's Move Rail command calls it, and so do the switch actions: the double tap on the rail and the long
      * press on its sidebar button (#300), and the shake (#301), each only while [RailRules.activeAction] says it is
      * the action now. It feels nothing itself: the caller does (`haptic(Feel.Confirm)` after a gesture, nothing
-     * from the palette).
+     * from the palette). A screen reader hears the new side, as the core gives it for the flipped settings (#338).
      */
     fun onFlipRail() {
         val flipped = app.railRules.flip(s.railPosition, s.railOnLeft)
         s.saveRailPosition(flipped.position)
         s.saveRailOnLeft(flipped.onLeft)
+        railMoved = RailMoved(++railMovedSeq, app.railRules.effectiveOnLeft(flipped.position, flipped.onLeft))
     }
     // The switch action that moves the rail now, as the core reads the settings (null: none, a fixed position).
     // The touch ones get their callbacks only while they are this one (#300), and the shake is felt only then (#301).
@@ -486,6 +496,7 @@ internal fun Workspace(
 
     if (notification != null && !notification.canUsePane()) {
         SideEffect {
+            railMoved = null
             input.disconnectInput()
             // The pane the paste was typed into is left: its question ends unsent and does not come back.
             if (keyboardPaste != null) {
@@ -1079,6 +1090,7 @@ internal fun Workspace(
                     } else null,
                     tapJudge = app.railTaps)
             })
+        RailMovedNote({ railMoved }) { railMoved = null }
     }
 
     if (palette) {
@@ -1498,6 +1510,36 @@ const val DockSidebarSwitch = "Dock Sidebar"
 
 /** The palette's command that moves the rail ([railOnLeft]: where it is now): the move to the other side. */
 fun moveRailCommand(railOnLeft: Boolean): String = if (railOnLeft) MoveRailRightCommand else MoveRailLeftCommand
+
+/** What a screen reader hears after the user moved the rail ([onLeft]: the side it moved to, #338). */
+internal fun railMovedNote(onLeft: Boolean): String = if (onLeft) "Rail moved to the left" else "Rail moved to the right"
+
+/** One user move of the rail for its screen-reader note (#338): each move gets its own [id] so a new node announces it. */
+private data class RailMoved(val id: Long, val onLeft: Boolean)
+
+/** How long a screen reader's note of the rail's move stays, after it is said (#338). */
+private const val RAIL_MOVED_NOTE_MS = 2_000L
+
+/**
+ * Where a screen reader hears the rail's new side after the user moved it (#338): a polite live region that is there
+ * only while it has words, since one that comes is read, words or none. Read here, so that clearing the note composes
+ * this and not [Workspace].
+ */
+@Composable
+private fun RailMovedNote(move: () -> RailMoved?, onClear: () -> Unit) {
+    val moved = move() ?: return
+    LaunchedEffect(moved) {
+        delay(RAIL_MOVED_NOTE_MS)
+        onClear()
+    }
+    DisposableEffect(Unit) { onDispose(onClear) }
+    key(moved.id) {
+        Box(Modifier.testTag("rail-moved-note").size(1.dp).semantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = railMovedNote(moved.onLeft)
+        })
+    }
+}
 
 /** The palette's docking command: only where the window can dock ([sidebarDockable]), the one that changes what is [docked]. */
 fun dockCommand(dockable: Boolean, docked: Boolean): String? = when {
