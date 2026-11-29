@@ -72,13 +72,22 @@ fun UiState.steady(): UiState = copy(
 
 private fun TabInfo.untitled() = copy(title = "", statusTitle = "", statusSummary = "")
 
+/**
+ * A state the core delivered, and its [steady] copy, made together on the thread that decoded them (the
+ * core's callback thread): making the copy on the main thread would cost a copy of every tab and
+ * block for each delivery, although it equals the last one whenever only a title changed.
+ */
+internal class StateDelivery(val state: UiState) {
+    val steady: UiState = state.steady()
+}
+
 /** Confined to the native serialized onState callback (not to the main thread). */
 internal class StateAccumulator(private val postFullRequest: () -> Unit) {
     private var generation = 0L
     private var snapshot: UiState? = null
     private var awaitingFull = false
 
-    fun accept(gen: Long, full: Boolean, text: String): UiState? {
+    fun accept(gen: Long, full: Boolean, text: String): StateDelivery? {
         if (gen <= generation || (!full && (awaitingFull || snapshot == null || gen != generation + 1))) {
             return reject()
         }
@@ -90,10 +99,10 @@ internal class StateAccumulator(private val postFullRequest: () -> Unit) {
         snapshot = next
         generation = gen
         awaitingFull = false
-        return next
+        return StateDelivery(next)
     }
 
-    private fun reject(): UiState? {
+    private fun reject(): StateDelivery? {
         if (!awaitingFull) {
             awaitingFull = true
             postFullRequest()

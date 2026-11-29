@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.CoreListener
 import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.StateAccumulator
+import io.github.yhzion.velo.core.StateDelivery
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.ui.ForwardAnswer
@@ -102,14 +103,18 @@ class HostConnection(
     /** True while the first dial waits (for the node, or the SSH pool, to start): nothing dials yet. */
     val waitingToDial: Boolean get() = waiting
 
-    /** The core's state. Setting it also sets [steady] and [connected]. */
+    /** The core's state. [publish] sets [steady] with it; the setter sets [connected]. */
     var state: UiState
         get() = liveState
         private set(value) {
             liveState = value
-            steady = value.steady()
             connectedNow = value.status == "connected"
         }
+    /** Sets [state] and [steady], from the copy made off the main thread ([StateDelivery]). */
+    private fun publish(value: UiState, steadyCopy: UiState) {
+        state = value
+        steady = steadyCopy
+    }
     private var liveState by mutableStateOf(UiState(status = if (waitForNode) "connecting" else "idle"))
     /**
      * [state] without the titles ([io.github.yhzion.velo.core.steady]): read where no title is drawn, so that
@@ -647,7 +652,7 @@ class HostConnection(
         invalidateComposer()
         destroyed = true
         val forwarded = state.forwards.isNotEmpty()
-        state = UiState()
+        publish(UiState(), UiState().steady())
         // The core ends the forwards as it goes.
         if (forwarded) onForwardsChanged()
         error = null
@@ -676,9 +681,10 @@ class HostConnection(
     internal var focusMoves = 0L
         private set
 
-    private fun apply(update: UiState) {
-        // Waiting for the node is connecting, whatever the core says before its first dial.
-        val next = if (waiting) update.copy(status = "connecting") else update
+    private fun apply(delivery: StateDelivery) {
+        // Waiting for the node is connecting, whatever the core says before its first dial. That is the
+        // only state whose steady copy is made here: the delivered copy has the core's status.
+        val next = if (waiting) delivery.state.copy(status = "connecting") else delivery.state
         scales.retain(next.blocks.keys)
         cover.keep(next.blocks.keys)
         val wasConnected = connected
@@ -686,7 +692,7 @@ class HostConnection(
         val wasStatus = state.status
         val previousForwards = state.forwards.size
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
-        state = next
+        publish(next, if (waiting) next.steady() else delivery.steady)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
         failure = keptFailure(failure, next.status)
