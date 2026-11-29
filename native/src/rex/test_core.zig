@@ -3542,8 +3542,32 @@ test "Core: a new tab in a followed session starts where that session's active t
     try answer(core, try requestId(core, process_method, "\"block:b3\""),
         \\{"foreground":{"name":"vim","cwd":"/home/alice/notes"},"home":"/home/alice"}
     );
+    // Another tab's answer without `home` keeps the home already known, so `~` still expands.
+    try answer(core, try requestId(core, process_method, "\"block:b1\""),
+        \\{"foreground":{"name":"zsh","cwd":"/srv"}}
+    );
     // Its directory is read before the session is selected, which ends its follow.
     core.command("{\"op\":\"newWindow\",\"session\":\"session:b\"}");
+    try expectTail(core, &.{ "session.detach", "session.attach", "session.new_window" });
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a new tab right after selecting a followed session starts where that session's active tab is" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    try answer(core, try requestId(core, process_method, "\"block:b3\""),
+        \\{"foreground":{"name":"vim","cwd":"/home/alice/notes"},"home":"/home/alice"}
+    );
+    // Selecting the session clears the shown view; its follow stays until the attach answers.
+    core.selectSession("session:b");
+    core.command("{\"op\":\"newWindow\"}");
     try expectTail(core, &.{ "session.detach", "session.attach", "session.new_window" });
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);

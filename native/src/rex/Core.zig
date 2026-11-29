@@ -1927,7 +1927,7 @@ pub const Core = struct {
     /// directory. The result lives in `buf`.
     fn newTabCwd(self: *Core, session: ?[]const u8, buf: []u8) ?[]const u8 {
         const id = session orelse self.selected orelse return null;
-        const view = if (self.isSelected(id)) self.view else if (self.follows.get(id)) |follow| follow.view else return null;
+        const view = if (self.viewOf(id)) |v| v.* else return null;
         const block = focusedBlock(view) orelse return null;
         const cwd = if (self.entries.get(block)) |entry|
             entry.cwd
@@ -3600,7 +3600,7 @@ pub const Core = struct {
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
                 entry.agent = info.agent;
-                self.setText(&self.home, info.home);
+                if (info.home.len > 0) self.setText(&self.home, info.home);
                 self.setText(&entry.program, info.program);
                 self.setText(&entry.cwd, info.cwd);
                 self.syncBlockInfo(entry);
@@ -3669,7 +3669,7 @@ pub const Core = struct {
                 const info = processInfo(&buf, payload orelse .null);
                 if (!std.mem.eql(u8, lead.agent orelse "", info.agent orelse "")) self.dirty = true;
                 lead.agent = info.agent;
-                self.setText(&self.home, info.home);
+                if (info.home.len > 0) self.setText(&self.home, info.home);
                 self.setText(&lead.program, info.program);
                 self.setText(&lead.cwd, info.cwd);
             },
