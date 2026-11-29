@@ -1296,3 +1296,25 @@ export fn Java_io_github_yhzion_velo_ReorderNative_liftable(_: Env, _: c.jclass,
     const n: usize = if (count < 0) 0 else @intCast(count);
     return if (reorder.liftable(activity != 0, filtering != 0, keepable != 0, n)) c.JNI_TRUE else c.JNI_FALSE;
 }
+
+// ---- io.github.yhzion.velo.RemoteIconNative: the icon grid's places (sidebar/RemoteIcon.zig, #330) ----
+
+/// gridRows(columns: Int): Int  The rows of the picker's grid with columns cells to a row; 0
+/// for no columns.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_gridRows(_: Env, _: c.jclass, columns: c.jint) callconv(.c) c.jint {
+    return remote_icon.gridRows(columns);
+}
+
+/// gridRow(index: Int, columns: Int): Int  The row of the icon at index in that grid; -1 for
+/// no place.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_gridRow(_: Env, _: c.jclass, index: c.jint, columns: c.jint) callconv(.c) c.jint {
+    const place = remote_icon.gridPlace(index, columns) orelse return -1;
+    return place.row;
+}
+
+/// gridColumn(index: Int, columns: Int): Int  The column of the icon at index in that grid; -1
+/// for no place.
+export fn Java_io_github_yhzion_velo_RemoteIconNative_gridColumn(_: Env, _: c.jclass, index: c.jint, columns: c.jint) callconv(.c) c.jint {
+    const place = remote_icon.gridPlace(index, columns) orelse return -1;
+    return place.column;
+}

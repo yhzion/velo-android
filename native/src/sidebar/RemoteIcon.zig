@@ -82,6 +82,25 @@ pub fn parseDevice(value: []const u8) Icon {
     return parseOr(value, device_default);
 }
 
+/// A cell of the picker's grid, from 0: the row, then the column.
+pub const Place = struct { row: i32, column: i32 };
+
+/// How many rows the picker's grid has with `columns` cells to a row: a last row that is
+/// not full still counts. No columns is no rows.
+pub fn gridRows(columns: i32) i32 {
+    if (columns <= 0) return 0;
+    return @divFloor(count + columns - 1, columns);
+}
+
+/// Where the icon at `index` of the picker's order sits in a grid of `columns` cells to a
+/// row (#330): rows fill from the start, so a last row that is not full holds its cells
+/// from the first column. A screen reader says this place. Null for no columns, or an
+/// index outside the set.
+pub fn gridPlace(index: i32, columns: i32) ?Place {
+    if (columns <= 0 or index < 0 or index >= count) return null;
+    return .{ .row = @divFloor(index, columns), .column = @mod(index, columns) };
+}
+
 /// Rex for Mac's `RemoteHostIcon` cases and the icon each becomes, for a future import of
 /// its saved hosts. The other icons have no Rex for Mac counterpart.
 const rex_names = [_]struct { name: []const u8, icon: Icon }{
@@ -107,6 +126,44 @@ pub fn rexName(icon: Icon) ?[]const u8 {
 }
 
 const testing = std.testing;
+
+test "grid: four columns are three full rows, row by row" {
+    try testing.expectEqual(@as(i32, 3), gridRows(4));
+    try testing.expectEqual(Place{ .row = 0, .column = 0 }, gridPlace(0, 4).?);
+    try testing.expectEqual(Place{ .row = 0, .column = 3 }, gridPlace(3, 4).?);
+    try testing.expectEqual(Place{ .row = 1, .column = 0 }, gridPlace(4, 4).?);
+    try testing.expectEqual(Place{ .row = 1, .column = 2 }, gridPlace(6, 4).?);
+    try testing.expectEqual(Place{ .row = 2, .column = 3 }, gridPlace(11, 4).?);
+}
+
+test "grid: three columns are four rows" {
+    try testing.expectEqual(@as(i32, 4), gridRows(3));
+    try testing.expectEqual(Place{ .row = 1, .column = 0 }, gridPlace(3, 3).?);
+    try testing.expectEqual(Place{ .row = 3, .column = 2 }, gridPlace(11, 3).?);
+}
+
+test "grid: a last row that is not full still counts, its cells from the start" {
+    try testing.expectEqual(@as(i32, 3), gridRows(5));
+    try testing.expectEqual(Place{ .row = 2, .column = 0 }, gridPlace(10, 5).?);
+    try testing.expectEqual(Place{ .row = 2, .column = 1 }, gridPlace(11, 5).?);
+    try testing.expectEqual(@as(i32, 2), gridRows(7));
+    try testing.expectEqual(Place{ .row = 1, .column = 4 }, gridPlace(11, 7).?);
+}
+
+test "grid: one column is a column of twelve; more columns than icons is one row" {
+    try testing.expectEqual(@as(i32, count), gridRows(1));
+    try testing.expectEqual(Place{ .row = 11, .column = 0 }, gridPlace(11, 1).?);
+    try testing.expectEqual(@as(i32, 1), gridRows(20));
+    try testing.expectEqual(Place{ .row = 0, .column = 11 }, gridPlace(11, 20).?);
+}
+
+test "grid: no columns, or a place outside the set, is no place" {
+    try testing.expectEqual(@as(i32, 0), gridRows(0));
+    try testing.expectEqual(@as(i32, 0), gridRows(-2));
+    try testing.expectEqual(@as(?Place, null), gridPlace(0, 0));
+    try testing.expectEqual(@as(?Place, null), gridPlace(-1, 4));
+    try testing.expectEqual(@as(?Place, null), gridPlace(count, 4));
+}
 
 test "the picker order is the issue's: four Devices, then Servers, then Network" {
     const want = [_][]const u8{ "laptop", "desktop", "mini", "tower", "phone", "tablet", "server", "storage", "board", "container", "cloud", "globe" };

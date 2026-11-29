@@ -58,6 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Remote and This Device icons (#318, SbIconPicker, SetDevice and SbDevicePicker boards): Change Icon… in a remote's
@@ -222,6 +223,37 @@ class RemoteIconTest {
         // Each cell is named by its label alone: the tile's icon says nothing.
         val words = cell("mini").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.map { it.text }
         assertEquals(listOf("Mini PC"), words)
+    }
+
+    // #330: the grid tells a screen reader its rows and columns, as the screen shows them.
+
+    private fun collection() = compose.onNodeWithTag("remote-icon-grid", useUnmergedTree = true).fetchSemanticsNode()
+        .config[SemanticsProperties.CollectionInfo].let { it.rowCount to it.columnCount }
+
+    private fun place(id: String) = cell(id).fetchSemanticsNode().config[SemanticsProperties.CollectionItemInfo]
+        .let { listOf(it.rowIndex, it.rowSpan, it.columnIndex, it.columnSpan) }
+
+    @Test fun theGridSaysThreeRowsOfFourColumns() {
+        showSidebar()
+        openIconDialog()
+        assertEquals(3 to 4, collection())
+        // Each cell says the place the core gave for it: Storage, the eighth, is row 2, column 4.
+        assertEquals(listOf(1, 1, 3, 1), place("storage"))
+        assertEquals(listOf(0, 1, 0, 1), place("laptop"))
+        assertEquals(listOf(2, 1, 3, 1), place("globe"))
+        assertEquals("the grid asks the core for its places at the columns it draws", listOf(4), iconRules.gridAsked.distinct())
+    }
+
+    /** Large on a 393 phone: the collection's columns are the ones the grid draws, its rows the rows it draws. */
+    @Test fun atLargeTheCollectionFollowsTheDrawnGrid() {
+        size = UiSize.Large
+        showSidebar()
+        openIconDialog()
+        val tops = FakeRemoteIconRules.DesignIcons.map { bounds("remote-icon-${it.id}").top.value.roundToInt() }
+        val drawnRows = tops.distinct().size
+        val drawnColumns = tops.count { it == tops.first() }
+        assertEquals(drawnRows to drawnColumns, collection())
+        assertEquals(listOf(drawnColumns), iconRules.gridAsked.distinct())
     }
 
     /** SbIconPicker: the dialog's parts as the spec table gives them, at Medium. */

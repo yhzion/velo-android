@@ -13,9 +13,18 @@ class FakeRemoteIconRules(
     var remoteAnswer: String = "laptop",
     /** What [parse] gives for This Device's value not in [parsed]. */
     var deviceAnswer: String = "phone",
+    /** What [grid] gives for a number of columns: the design's 3 by 4, unless a test gives others. */
+    var grids: Map<Int, IconGrid> = mapOf(4 to DesignGrid),
 ) : RemoteIconRules {
     /** The values [parse] was asked about, with whether for This Device, in order. */
     val asked = mutableListOf<Pair<String, Boolean>>()
+    /** The columns [grid] was asked about, in order. */
+    val gridAsked = mutableListOf<Int>()
+
+    override fun grid(columns: Int): IconGrid {
+        gridAsked += columns
+        return grids[columns] ?: error("no grid of $columns columns given to the fake")
+    }
 
     override fun parse(value: String, forDevice: Boolean): RemoteIconChoice {
         asked += value to forDevice
@@ -29,6 +38,13 @@ class FakeRemoteIconRules(
             "laptop" to "Laptop", "desktop" to "Desktop", "mini" to "Mini PC", "tower" to "Tower", "phone" to "Phone", "tablet" to "Tablet",
             "server" to "Server", "storage" to "Storage", "board" to "Board", "container" to "Container", "cloud" to "Cloud", "globe" to "Globe",
         ).map { (id, label) -> RemoteIconChoice(id, label) }
+
+        /** The SbIconPicker board's grid: 3 rows of 4, in the picker's order. */
+        val DesignGrid = IconGrid(3, listOf(
+            0 to 0, 0 to 1, 0 to 2, 0 to 3,
+            1 to 0, 1 to 1, 1 to 2, 1 to 3,
+            2 to 0, 2 to 1, 2 to 2, 2 to 3,
+        ).map { (row, column) -> IconPlace(row, column) })
 
         /** For a test that only draws rows: the answers above, the questions not looked at. After [DesignIcons], which it holds. */
         val Plain = FakeRemoteIconRules()

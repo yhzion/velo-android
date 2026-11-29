@@ -20,6 +20,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - On Android 12 and later, tapping Install update updates Velo without a second confirmation unless Android requires one.
 - A screen reader reads the workspace a part at a time: the sidebar, the panes, then the rail (the rail first when it is on the left), not rows of each at the same height in turn.
 - Tapping a remote's row in the sidebar folds or unfolds its sessions, as a session header does. A remote with nothing listed under it is still selected by a tap.
+- A screen reader hears the icon dialog's grid as 3 rows of 4 columns and says each icon's row and column, as the screen shows them.
 
 ### Fixed
 - A waiting tab's scrolling words in the sidebar now use the row's whole title width instead of the width of the tab's name.
