@@ -48,7 +48,28 @@ pub const Action = enum(u8) {
 pub const Flipped = struct {
     position: Position,
     on_left: bool,
+
+    /// The bits of a packed flip that hold the position's code (`pack`).
+    pub const position_mask: i32 = 0xFF;
+    /// The bit of a packed flip that is set when the side is the left (`pack`).
+    pub const left_bit: i32 = 0x100;
+
+    /// These settings in one integer, as they cross JNI: the position's code in bits 0-7
+    /// (`position_mask`), and `left_bit` set when the side is the left.
+    pub fn pack(self: Flipped) i32 {
+        return @as(i32, @backingInt(self.position)) | (if (self.on_left) left_bit else 0);
+    }
+
+    /// The settings a packed integer stands for (`pack`); an unknown position code is the
+    /// default, as in `Position.fromCode`, and the bits above `left_bit` are not read.
+    pub fn unpack(packed_value: i32) Flipped {
+        return .{ .position = Position.fromCode(packed_value & position_mask), .on_left = packed_value & left_bit != 0 };
+    }
 };
+
+/// The code `activeActionCode` gives when no action moves the rail (a fixed position). It is
+/// no action's code.
+pub const no_action: i32 = -1;
 
 /// Whether the rail is on the left: `left` and `right` say so, `dynamic` keeps the side
 /// it was last moved to.
@@ -77,6 +98,12 @@ pub fn flip(position: Position, on_left: bool) Flipped {
 pub fn activeAction(position: Position, action: Action, shake_available: bool) ?Action {
     if (position != .dynamic) return null;
     return shownAction(action, shake_available);
+}
+
+/// `activeAction` as it crosses JNI: the action's code, or `no_action` when none moves the rail.
+pub fn activeActionCode(position: Position, action: Action, shake_available: bool) i32 {
+    const active = activeAction(position, action, shake_available) orelse return no_action;
+    return @backingInt(active);
 }
 
 /// The action the setting's menu button shows for the saved one: a shake without a
@@ -164,3 +191,44 @@ test "RailSide: the menu shows a shake without a sensor as the double tap" {
     try testing.expectEqual(Action.shake, shownAction(.shake, true));
     try testing.expectEqual(Action.double_tap_rail, shownAction(.shake, false));
 }
+
+test "RailSide: a packed flip holds the position's code and the left bit" {
+    try testing.expectEqual(@as(i32, 0), (Flipped{ .position = .left, .on_left = false }).pack());
+    try testing.expectEqual(@as(i32, 0x100), (Flipped{ .position = .left, .on_left = true }).pack());
+    try testing.expectEqual(@as(i32, 1), (Flipped{ .position = .right, .on_left = false }).pack());
+    try testing.expectEqual(@as(i32, 0x102), (Flipped{ .position = .dynamic, .on_left = true }).pack());
+    // No position's code reaches the left bit.
+    for (all_positions) |position| try testing.expectEqual(@as(i32, 0), @as(i32, @backingInt(position)) & ~Flipped.position_mask);
+    try testing.expectEqual(@as(i32, 0), Flipped.position_mask & Flipped.left_bit);
+}
+
+test "RailSide: a packed flip unpacks to the same settings" {
+    for (all_positions) |position| {
+        for ([_]bool{ false, true }) |on_left| {
+            const settings = Flipped{ .position = position, .on_left = on_left };
+            try testing.expectEqual(settings, Flipped.unpack(settings.pack()));
+            const after = flip(position, on_left);
+            try testing.expectEqual(after, Flipped.unpack(after.pack()));
+        }
+    }
+}
+
+test "RailSide: an unknown packed position unpacks to the default" {
+    try testing.expectEqual(Flipped{ .position = .right, .on_left = false }, Flipped.unpack(3));
+    try testing.expectEqual(Flipped{ .position = .right, .on_left = true }, Flipped.unpack(0x1FF));
+    try testing.expectEqual(Flipped{ .position = .left, .on_left = true }, Flipped.unpack(0x300));
+}
+
+test "RailSide: no action is -1 and no action's code, and a fixed rail gives it" {
+    try testing.expectEqual(@as(i32, -1), no_action);
+    for (all_actions) |action| try testing.expect(@as(i32, @backingInt(action)) != no_action);
+    for (all_actions) |action| {
+        for ([_]bool{ false, true }) |sensor| {
+            try testing.expectEqual(no_action, activeActionCode(.left, action, sensor));
+            try testing.expectEqual(no_action, activeActionCode(.right, action, sensor));
+            const active = activeAction(.dynamic, action, sensor).?;
+            try testing.expectEqual(@as(i32, @backingInt(active)), activeActionCode(.dynamic, action, sensor));
+        }
+    }
+}
+

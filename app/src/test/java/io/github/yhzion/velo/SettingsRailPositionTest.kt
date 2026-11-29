@@ -1,9 +1,13 @@
 package io.github.yhzion.velo
 
+import io.github.yhzion.velo.ui.RailFlip
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.railActionOfCode
+import io.github.yhzion.velo.ui.unpackRailFlip
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -54,6 +58,26 @@ class SettingsRailPositionTest {
             assertTrue("Action.${a.zigName} = ${a.code} in RailSide.zig", Regex("""\b${a.zigName} = ${a.code},""").containsMatchIn(zig.section("Action")))
             assertEquals(a, RailSwitchAction.ofCode(a.code))
         }
+    }
+
+    @Test fun aPackedFlipIsReadAsTheCorePacksIt() {
+        val zig = coreSource()
+        // The bits are the core's (Flipped.pack, no_action in RailSide.zig).
+        assertTrue("Flipped.position_mask", zig.contains("pub const position_mask: i32 = 0x${RailNative.FLIP_POSITION_MASK.toString(16).uppercase()};"))
+        assertTrue("Flipped.left_bit", zig.contains("pub const left_bit: i32 = 0x${RailNative.FLIP_LEFT_BIT.toString(16)};"))
+        assertTrue("no_action", zig.contains("pub const no_action: i32 = ${RailNative.NO_ACTION};"))
+        // The packed values RailSide.zig's tests give.
+        assertEquals(RailFlip(RailPosition.Left, onLeft = false), unpackRailFlip(0))
+        assertEquals(RailFlip(RailPosition.Left, onLeft = true), unpackRailFlip(0x100))
+        assertEquals(RailFlip(RailPosition.Right, onLeft = false), unpackRailFlip(1))
+        assertEquals(RailFlip(RailPosition.Dynamic, onLeft = true), unpackRailFlip(0x102))
+        for (p in RailPosition.entries) for (left in listOf(false, true))
+            assertEquals(RailFlip(p, left), unpackRailFlip(p.code or if (left) RailNative.FLIP_LEFT_BIT else 0))
+    }
+
+    @Test fun noActionIsNullAndEachActionCodeIsItsAction() {
+        assertNull(railActionOfCode(RailNative.NO_ACTION))
+        for (a in RailSwitchAction.entries) assertEquals(a, railActionOfCode(a.code))
     }
 
     @Test fun eachChoiceHoldsNowAndAtTheNextLaunch() {

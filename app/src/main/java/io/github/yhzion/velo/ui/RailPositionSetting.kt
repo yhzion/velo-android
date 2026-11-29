@@ -83,15 +83,22 @@ interface RailRules {
     fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean): RailSwitchAction
 }
 
+/**
+ * The settings a packed flip stands for ([RailNative.flip], `Flipped.pack` in `input/RailSide.zig`): the position's
+ * code in the bits of [RailNative.FLIP_POSITION_MASK], and the left when [RailNative.FLIP_LEFT_BIT] is set.
+ */
+internal fun unpackRailFlip(packed: Int) =
+    RailFlip(RailPosition.ofCode(packed and RailNative.FLIP_POSITION_MASK), packed and RailNative.FLIP_LEFT_BIT != 0)
+
+/** The action of a code [RailNative.activeAction] gave, or null for [RailNative.NO_ACTION]. */
+internal fun railActionOfCode(code: Int): RailSwitchAction? = if (code == RailNative.NO_ACTION) null else RailSwitchAction.ofCode(code)
+
 /** The core's rail side rules ([RailNative]). */
 object NativeRailRules : RailRules {
     override fun effectiveOnLeft(position: RailPosition, savedOnLeft: Boolean) = RailNative.effectiveOnLeft(position.code, savedOnLeft)
-    override fun flip(position: RailPosition, onLeft: Boolean): RailFlip {
-        val packed = RailNative.flip(position.code, onLeft)
-        return RailFlip(RailPosition.ofCode(packed and 0xFF), packed and 0x100 != 0)
-    }
+    override fun flip(position: RailPosition, onLeft: Boolean) = unpackRailFlip(RailNative.flip(position.code, onLeft))
     override fun activeAction(position: RailPosition, action: RailSwitchAction, shakeAvailable: Boolean) =
-        RailNative.activeAction(position.code, action.code, shakeAvailable).takeIf { it >= 0 }?.let(RailSwitchAction::ofCode)
+        railActionOfCode(RailNative.activeAction(position.code, action.code, shakeAvailable))
     override fun shownAction(action: RailSwitchAction, shakeAvailable: Boolean) =
         RailSwitchAction.ofCode(RailNative.shownAction(action.code, shakeAvailable))
 }

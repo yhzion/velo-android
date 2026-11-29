@@ -1088,17 +1088,16 @@ export fn Java_io_github_yhzion_velo_RailNative_effectiveOnLeft(_: Env, _: c.jcl
 }
 
 /// flip(position: Int, onLeft: Boolean): Int  The settings that put the rail on the other side,
-/// in one Int: the position's code in bits 0-7, and bit 8 (0x100) set when the side is the left.
+/// in one Int (rail.Flipped.pack): the position's code in bits 0-7, and bit 8 (0x100) set when
+/// the side is the left.
 export fn Java_io_github_yhzion_velo_RailNative_flip(_: Env, _: c.jclass, position: c.jint, on_left: c.jboolean) callconv(.c) c.jint {
-    const after = rail.flip(rail.Position.fromCode(position), on_left != 0);
-    return @as(c.jint, @backingInt(after.position)) | (@as(c.jint, @intFromBool(after.on_left)) << 8);
+    return rail.flip(rail.Position.fromCode(position), on_left != 0).pack();
 }
 
 /// activeAction(position: Int, action: Int, shakeAvailable: Boolean): Int  The code of the
-/// action that moves the rail now, or -1 for none (a fixed position).
+/// action that moves the rail now, or -1 (rail.no_action) for none (a fixed position).
 export fn Java_io_github_yhzion_velo_RailNative_activeAction(_: Env, _: c.jclass, position: c.jint, action: c.jint, shake_available: c.jboolean) callconv(.c) c.jint {
-    const active = rail.activeAction(rail.Position.fromCode(position), rail.Action.fromCode(action), shake_available != 0) orelse return -1;
-    return @backingInt(active);
+    return rail.activeActionCode(rail.Position.fromCode(position), rail.Action.fromCode(action), shake_available != 0);
 }
 
 /// shownAction(action: Int, shakeAvailable: Boolean): Int  The code of the action the
