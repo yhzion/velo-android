@@ -76,7 +76,7 @@ class TabletopKeyboardCaptionTest {
     private fun tabletop(w: Int, h: Int, style: String) {
         RuntimeEnvironment.setQualifiers("w${w}dp-h${h}dp-land-420dpi")
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         app.settings.savePaneStyle(style)
         compose.setContent {
             view = LocalView.current

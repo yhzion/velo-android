@@ -21,7 +21,6 @@ import io.github.yhzion.velo.ui.PaneHighlight
 import io.github.yhzion.velo.ui.SshKept
 import io.github.yhzion.velo.ui.TailnetLogin
 import io.github.yhzion.velo.ui.forgetTrustedHostKey
-import io.github.yhzion.velo.ui.hasMotionSensor
 import io.github.yhzion.velo.ui.readEndpointsFile
 import io.github.yhzion.velo.ui.readSshKept
 import io.github.yhzion.velo.ui.rememberedFor
@@ -31,6 +30,8 @@ import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
+import io.github.yhzion.velo.ui.NativeRailShake
+import io.github.yhzion.velo.ui.RailShakeSource
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailTapJudge
@@ -204,6 +205,8 @@ class AppController(
     val railRules: RailRules = NativeRailRules,
     /** Makes the judge of the double tap on the rail's strip: the core's (`native/src/input/DoubleTap.zig`); a JVM test passes its own. */
     val railTaps: () -> RailTapJudge = ::NativeRailTapJudge,
+    /** The shake that moves the rail: the core's (`native/src/sys/shake.zig`); a JVM test passes its own. */
+    val railShake: RailShakeSource = NativeRailShake,
 ) {
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
@@ -223,8 +226,8 @@ class AppController(
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val fonts = TerminalFonts(context.applicationContext)
     val settings = Settings(prefs, fonts::restore)
-    /** Whether this device can feel a shake ([hasMotionSensor]): asked here once, for the setting and the rail. */
-    val shakeAvailable: Boolean = hasMotionSensor(context)
+    /** Whether this device can feel a shake (the core's choice of sensor, [RailShakeSource.sensor]): asked here once, for the setting and the rail. */
+    val shakeAvailable: Boolean = railShake.sensor() != 0
     val store = HostStore(prefs).also { it.migrate() }
     internal val paneAlerts = PaneAlertStore(prefs)
     internal val notifications = PaneNotifications(context.applicationContext)

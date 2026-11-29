@@ -87,7 +87,7 @@ class RailTouchSwitchTest {
         val rules = FakeRailRules(sides = mapOf(RailFlip(RailPosition.Dynamic, false) to false, RailFlip(RailPosition.Dynamic, true) to true),
             flipped = RailFlip(RailPosition.Dynamic, onLeft = !onLeft), active = active)
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules, judges::make).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, judges::make, FakeRailShake()).also { this.app = it }
         app.settings.saveRailPosition(RailPosition.Dynamic)
         app.settings.saveRailOnLeft(onLeft)
         app.settings.saveHaptics(haptics)

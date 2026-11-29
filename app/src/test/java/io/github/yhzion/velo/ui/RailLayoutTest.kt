@@ -97,7 +97,7 @@ class RailLayoutTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun workspace(rules: FakeRailRules, direction: LayoutDirection = LayoutDirection.Ltr, setUp: AppController.() -> Unit = {}): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         app.setUp()
         compose.setContent {
             view = LocalView.current

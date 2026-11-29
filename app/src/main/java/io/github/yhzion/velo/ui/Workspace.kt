@@ -178,7 +178,7 @@ internal fun Workspace(
         s.saveRailOnLeft(flipped.onLeft)
     }
     // The switch action that moves the rail now, as the core reads the settings (null: none, a fixed position).
-    // The touch ones get their callbacks only while they are this one (#300).
+    // The touch ones get their callbacks only while they are this one (#300), and the shake is felt only then (#301).
     val railAction = app.railRules.activeAction(s.railPosition, s.railSwitchAction, app.shakeAvailable)
     // Whether the sidebar that covers the panes holds notices ([Sidebar]'s notices), with the keyboard up or not (#195).
     // Read as whether some notice shows, so that a new upload or error text composes the notices and not the workspace (#335).
@@ -539,6 +539,18 @@ internal fun Workspace(
         confirm != null || composer != null || renaming != null || adding || removing != null || keyboardPaste != null ||
         linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
+    // The shake that moves the rail (#301). The core feels it on a sensor thread of its own, only while the core's rules
+    // say it is the switch action now, the workspace is resumed, and nothing covers it: the settings, an overlay of the
+    // workspace, or a notification's screen (which leaves this composition above). Each shake moves the rail once.
+    val shakeMovesRail = !settingsOpen && !overlayOpen && railAction == RailSwitchAction.Shake
+    val onShake by rememberUpdatedState {
+        onFlipRail()
+        haptic(Feel.Confirm)
+    }
+    LifecycleResumeEffect(shakeMovesRail, app.railShake, view) {
+        val stopShakes = if (shakeMovesRail) feelRailShakes(view, app.railShake) { onShake() } else null
+        onPauseOrDispose { stopShakes?.invoke() }
+    }
     SideEffect {
         // Bind input only once the workspace that displays this connection is committed.
         input.connection = conn

@@ -455,7 +455,7 @@ class NoticeSpeechTest {
      * screen reader sees, so TalkBack put the focus on Toggle Sidebar; and composed anew, so it read them again.
      */
     private fun workspaceWithSidebarNotice(c: HostConnection): Int {
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         compose.setContent {
             view = LocalView.current
             keyboardShown = WindowInsets.isImeVisible

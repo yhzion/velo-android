@@ -5,6 +5,8 @@ package io.github.yhzion.velo
  * libvelocore.so, `native/src/jni.zig`). Pure decisions with no state: the app keeps the settings.
  * It also holds the strip's double-tap detectors (`native/src/input/DoubleTap.zig`): their state lives in the core,
  * the app keeps only a handle ([tapNew], [tapStep], [tapFree]).
+ * It also starts and stops the core's shake sensor (`native/src/sys/shake.zig`), which hears only a whole shake
+ * ([shakeSensor], [shakeStart], [shakeRotate], [shakeStop]).
  * A position crosses as its code (left 0, right 1, dynamic 2), an action as its code (double tap
  * rail 0, long press sidebar 1, shake 2); an unknown code is the default (right, double tap rail).
  * Use it through [io.github.yhzion.velo.ui.RailRules] ([io.github.yhzion.velo.ui.NativeRailRules]).
@@ -53,4 +55,20 @@ object RailNative {
     ): Int
     /** Frees the detector [handle]; 0 is nothing to free. */
     @JvmStatic external fun tapFree(handle: Long)
+
+    // The shake that moves the rail (`native/src/sys/shake.zig`): the core reads the sensor on a thread of its own and
+    // judges every sample there; only a whole shake reaches Kotlin. Use it through [io.github.yhzion.velo.ui.RailShakeSource]
+    // ([io.github.yhzion.velo.ui.NativeRailShake]).
+
+    /** The sensor a shake is felt with: 0 none, 1 linear acceleration, 2 the accelerometer (the core takes gravity out). */
+    @JvmStatic external fun shakeSensor(): Int
+    /**
+     * Starts feeling shakes with the screen at [rotation] (`Display.getRotation()`), stopping one already started; the
+     * core calls [listener]'s `onShake()` once for each shake, on its sensor thread. True once the sensor is on.
+     */
+    @JvmStatic external fun shakeStart(listener: io.github.yhzion.velo.ui.RailShakeListener, rotation: Int): Boolean
+    /** The screen turned to [rotation]: samples are read along its new axes. */
+    @JvmStatic external fun shakeRotate(rotation: Int)
+    /** Turns the sensor off and ends the thread; no `onShake()` comes after it returns. */
+    @JvmStatic external fun shakeStop()
 }

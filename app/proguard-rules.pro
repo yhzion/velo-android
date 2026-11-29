@@ -5,3 +5,5 @@
 -keep class io.github.yhzion.velo.TailnetNative { *; }
 -keep class io.github.yhzion.velo.SshNative { *; }
 -keep class io.github.yhzion.velo.RailNative { *; }
+-keep interface io.github.yhzion.velo.ui.RailShakeListener { *; }
+-keep class * implements io.github.yhzion.velo.ui.RailShakeListener { *; }
