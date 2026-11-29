@@ -474,10 +474,10 @@ class HostConnection(
     fun selectWord(block: String, x: Float, y: Float) {
         if (!destroyed) VeloCore.paneSelectWord(core, block, x, y)
     }
-    fun moveSelectionHandle(block: String, start: Boolean, x: Float, y: Float) {
-        if (!destroyed) VeloCore.paneMoveSelectionHandle(core, block, start, x, y)
-    }
-    /** Visible handle anchors in pane-local pixels: start left/bottom, end right/bottom. */
+    /** Move the start or end handle to pane-local pixel (x, y); answers the range it left, in the shape of [selectionBounds]. */
+    fun moveSelectionHandle(block: String, start: Boolean, x: Float, y: Float): IntArray? =
+        if (destroyed) null else VeloCore.paneMoveSelectionHandle(core, block, start, x, y)
+    /** Visible handle anchors in pane-local pixels: start left/bottom, end right/bottom; null when none is on the surface. */
     fun selectionBounds(block: String): IntArray? = if (destroyed) null else VeloCore.paneSelectionBounds(core, block)
     /** Atomic selection-only copy: an absent range never falls back to screen contents. */
     fun selectedText(block: String): String = if (destroyed) "" else VeloCore.paneSelectedText(core, block)

@@ -2514,15 +2514,22 @@ test "range edits and selection-only copy stay on the requested block" {
     p.write("left right");
     core.paneSelectWord(term_block, 32, 3);
     core.paneSelectWord("block:none", 1, 1);
-    core.paneMoveSelectionHandle("block:none", true, 1, 1);
+    // An unknown block has no range to answer with.
+    try testing.expect(core.paneMoveSelectionHandle("block:none", true, 1, 1) == null);
     try testing.expect(core.paneSelectionBounds("block:none") == null);
     try testing.expectError(error.UnknownBlock, core.paneSelectedText(testing.allocator, "block:none"));
     try testing.expectEqual([4]i32{ 30, 12, 60, 12 }, core.paneSelectionBounds(term_block).?);
-    core.paneMoveSelectionHandle(term_block, true, 19, 3);
+    // The move answers with the range it left: the end pulled back onto 'r'.
+    const moved = core.paneMoveSelectionHandle(term_block, false, 32, 3);
+    try testing.expect(!std.meta.eql(moved.?, [4]i32{ 30, 12, 60, 12 }));
+    try testing.expectEqual(core.paneSelectionBounds(term_block), moved);
+    core.paneSelectWord(term_block, 32, 3);
+    try testing.expectEqual([4]i32{ 30, 12, 60, 12 }, core.paneSelectionBounds(term_block).?);
+    _ = core.paneMoveSelectionHandle(term_block, true, 19, 3);
     const text = try core.paneSelectedText(testing.allocator, term_block);
     defer testing.allocator.free(text);
     try testing.expectEqualStrings("t right", text);
-    core.paneMoveSelectionHandle(term_block, false, 26, 3); // include the written space
+    _ = core.paneMoveSelectionHandle(term_block, false, 26, 3); // include the written space
     const spaced = try core.paneSelectedText(testing.allocator, term_block);
     defer testing.allocator.free(spaced);
     try testing.expectEqualStrings("t ", spaced);

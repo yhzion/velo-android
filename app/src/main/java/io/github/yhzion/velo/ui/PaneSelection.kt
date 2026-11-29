@@ -78,7 +78,9 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     }
     private fun refreshRange(): Boolean {
         val block = owner ?: return false
-        val fresh = conn.selectionBounds(block)
+        return applyRange(conn.selectionBounds(block))
+    }
+    private fun applyRange(fresh: IntArray?): Boolean {
         if (fresh == null) {
             close()
             return false
@@ -117,10 +119,10 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     }
     private fun moveCell(end: SelectionEnd, x: Float, y: Float) {
         val block = owner ?: return
-        conn.moveSelectionHandle(block, end == SelectionEnd.Start,
+        // The move answers with its own range: one call per pointer move.
+        applyRange(conn.moveSelectionHandle(block, end == SelectionEnd.Start,
             x.coerceIn(0f, (view.width - 1).coerceAtLeast(0).toFloat()),
-            y.coerceIn(0f, (view.height - 1).coerceAtLeast(0).toFloat()))
-        refreshRange()
+            y.coerceIn(0f, (view.height - 1).coerceAtLeast(0).toFloat())))
     }
     fun release() { grabbed = null }
 
