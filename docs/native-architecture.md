@@ -63,7 +63,7 @@ run separately in Kotlin.
 - Control: `wss://rex.example.ts.net/api/control`, subprotocol `rex.control.v1`, one JSON object per
   text message. Hello (< 512 bytes): `{"type":"hello","api_revision":18,"client":{"kind":
   "app","platform":"other","name":"Velo","version":"…"}}` plus `reconnect_token` when
-  resuming. First request `session.bootstrap` with `event_scope:"session"` and
+  resuming. First request `session.bootstrap` with `event_scope:"all"` and
   `data_tickets:[{creator_name:"com.superlogical.terminal",data_ref_id:"terminal",
   subprotocol:"rex.data.terminal.v1"}]`.
 - Data: `wss://rex.example.ts.net/api/data`, subprotocol `rex.data.terminal.v1`. HELLO `0x01`+16 ticket
@@ -138,8 +138,9 @@ edge to edge, never from fonts.
   Tap it to rename the node, pick its **Sidebar icon** (`Settings.deviceIcon`, parsed by
   `native/src/sidebar/RemoteIcon.zig`, default Phone), or change on/off, login and logout controls.
 - **Remotes** are the computers that run Rex. The list (`{id, label, url, icon}`) lives on the
-  phone only (`HostStore`, private SharedPreferences), in saved or user-reordered order
-  (`HostStore.moveRemote`, `HostStore.setRemoteIcon`), with each remote's reconnect token
+  phone only (`HostStore`, private SharedPreferences), in saved order, which **Move Up**,
+  **Move Down** and the sidebar's drag change (`HostStore.moveRemote`; `HostStore.setRemoteIcon`
+  sets a row's icon), with each remote's reconnect token
   and last session stored by URL. No server's `hosts.list` is read or written, and
   nothing a server does adds or removes a row.
 - **Found on tailnet**: while the node runs it probes its online peers (`GET /llms.txt`
@@ -320,9 +321,11 @@ tailnet, **Add Remote…**, and a **Filter** field at the bottom.
   "No matching tab").
 - **Reordering sessions and remotes** (`native/src/sidebar/Reorder.zig`, `ReorderNative`): each
   session header's `…` menu and each remote row's `…` menu (also Settings → Remotes → Saved and
-  screen-reader custom actions) offer **Move Up** and **Move Down**; when Activity and the filter
+  screen-reader custom actions) offer **Move Up** and **Move Down** (greyed out at the ends; a
+  session's need its remote connected, a remote's work offline too); when Activity and the filter
   are off and the group has at least two rows (and the remote is connected, for sessions), a
-  long-press drag lifts a row, folds its sibling group, auto-scrolls near the list's top or Filter
+  long-press drag lifts a row and shows its siblings folded (a session's tabs, or every remote's
+  sessions) without changing their saved fold states, auto-scrolls near the list's top or Filter
   band, and drops it in the chosen slot. Moving a session sends `session.move` (`moveSession`) in
   the server's order; moving a remote updates `HostStore` on the phone only and immediately updates
   streaming rank (`RemoteConnections.move`).

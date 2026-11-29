@@ -17,7 +17,11 @@ Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty
 There is no `core` module: Zig 0.17 rejects imports outside a module's root directory, so
 every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
-root importing `net/test_net.zig`, `rex/test_model.zig`, `rex/test_core.zig`). The term
+root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
+`TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
+`Balance.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
+`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`), `jni_rail.zig`, and
+sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
 ## Zig 0.17.1 implementation notes
@@ -909,7 +913,7 @@ listed: Int, needsAnswer: Boolean, removed: Boolean): Int` (the `Tap` code) and
 Int` (the `EmptyRow` code); any negative count is read as 0 (`sidebarCount`). The app reaches
 them through `ui.RemoteTapRules` (`ui.NativeRemoteTapRules` in `ui/SidebarModel.kt`, via
 `LocalRemoteTapRules`, mapping codes with `RemoteTap.ofCode` and `EmptyRow.ofCode`); a JVM test
-passes its own.
+passes its own (`FakeRemoteTapRules`).
 
 ## `sidebar/Reorder.zig` (Sidebar)
 
