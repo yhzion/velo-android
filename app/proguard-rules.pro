@@ -4,3 +4,4 @@
 -keep class * implements io.github.yhzion.velo.core.CoreListener { *; }
 -keep class io.github.yhzion.velo.TailnetNative { *; }
 -keep class io.github.yhzion.velo.SshNative { *; }
+-keep class io.github.yhzion.velo.RailNative { *; }

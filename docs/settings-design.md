@@ -34,7 +34,8 @@ Small, Medium (default), and Large use scale factors of 0.72, 0.85, and 1.0. The
 
 - **Size** changes interface typography and spacing; **Pane style** selects Comfortable (default) or Compact.
 - **Keep screen on while using Velo** is off by default, and changes the current activity's screen-on behavior.
-- **Interface** holds Size, Pane style, Overview (Row or Grid), where minimized windows sit, and keeping the screen on.
+- **Interface** holds Size, Pane style, Overview (Row or Grid), Rail position (with Switch action in Dynamic), where minimized windows sit, and keeping the screen on.
+- **Rail position** puts the workspace rail on the Left, the Right (default) or Dynamic, which keeps the side it was last moved to; in Dynamic a **Switch action** row picks what moves it: Double tap rail (default), Long press sidebar button or Shake. Without a motion sensor Shake is listed but disabled with "No motion sensor on this device", and a saved Shake shows as Double tap rail and stays saved.
 - **Highlight color** shows the selected color and a picture of two panes, the left one with the edge. The swatches sit four to a row. The presets are Accent (default), Blue, Green, Yellow, Cyan, Magenta, and Text. **Custom** remembers its last color, even after a preset is selected. The saturation and brightness area, hue slider, and hex field apply changes immediately. Hex accepts six digits with or without `#`; low contrast against black produces a warning rather than rejecting the color.
 - **Font** shows the current family and opens **Terminal Font**. **Font size** accepts integers 8–24, with a default of 13. The sample, a few prompt lines on the terminal's black, uses the selected terminal font at the same pixel size as the terminal. The slider saves the value as it moves and sends the final size to the terminal at the end of the gesture.
 

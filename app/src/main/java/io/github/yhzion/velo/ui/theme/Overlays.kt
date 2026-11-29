@@ -326,7 +326,8 @@ fun MenuDivider(modifier: Modifier = Modifier) {
  * One choice of a menu that picks a value ([SelectMenu]): its words, and a check in the accent
  * when it is the current value (Overlays board, select-menu). One that is not [enabled] is dimmed and
  * takes no tap; a [note] is a line under the words that says more of it, such as why it is not enabled,
- * and a screen reader reads the words, then the note, as a [MenuItem]'s.
+ * and a screen reader reads the words, then the note, as a [MenuItem]'s. A [contentDescription] is what a
+ * screen reader says in place of both, so it must hold the note too when there is one.
  */
 @Composable
 fun SelectMenuItem(
