@@ -16,6 +16,7 @@ const tab_meta = @import("TabMetadata.zig");
 const protocol = @import("protocol.zig");
 const ds = @import("DataStream.zig");
 const size_rules = @import("SizeRules.zig");
+const balance = @import("Balance.zig");
 const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
@@ -1293,6 +1294,7 @@ pub const Core = struct {
             .touch => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .used),
             .resize_pane => |resize| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
+            .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
             .split => |s| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction)),
             .float => |block| if (self.sessionForCommand()) |session|
@@ -1388,6 +1390,28 @@ pub const Core = struct {
             }
             const owned = gpa.dupe(u8, session) catch return;
             return self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block), .{ .stash_floated = owned });
+        }
+    }
+
+    /// Intent `balanceSplits`: one `session.resize_pane` per split of tab `window`'s tiled
+    /// layout that is not at its equal-area ratio (`Balance.uneven`). A zoomed tab shows one
+    /// pane, so nothing would change on screen: it is left as it is.
+    fn balanceSplits(self: *Core, session: []const u8, window: []const u8) void {
+        const gpa = self.gpa;
+        const view = self.view orelse return;
+        for (view.windows) |w| {
+            if (!std.mem.eql(u8, w.id, window)) continue;
+            if (w.zoomed != null) return;
+            const layout = w.layout orelse return;
+            const borders = balance.uneven(gpa, layout) catch return;
+            defer gpa.free(borders);
+            for (borders) |b| self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, .{
+                .before = b.before,
+                .after = b.after,
+                .direction = if (b.column) "vertical" else "horizontal",
+                .ratio = b.ratio,
+            }));
+            return;
         }
     }
 

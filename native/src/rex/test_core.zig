@@ -8614,3 +8614,112 @@ test "Core: a pane handed over beside a lead names what it runs now, not the app
     try testing.expectEqual(@as(usize, 1), queuedFor(core, status, "block:t2"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
+
+// --- Balance Splits (#324) ---------------------------------------------------------------
+
+/// `A | (B / (C | D))` as four `Split Auto`s leave it: a half at each split.
+const halving_layout =
+    \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"direction":"vertical","ratio":0.5,"before":{"block_id":"block:b"},"after":
+    \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:d"}}}}}}}
+;
+
+/// A core attached to `session:a`, whose one tab `window:w` holds `layout` in its tiled layer.
+/// `window_extra` goes after the tab's label (`,"zoomed_block_id":…`), `layers_extra` after
+/// the tiled layer (`,{"kind":"floating",…}`).
+fn withBalanceView(recorder: *Recorder, layout: []const u8, window_extra: []const u8, layers_extra: []const u8) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"},\"api_revision\":18}");
+    const id = (try pendingId(core, .attach)) orelse return error.NoAttachRequest;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"client_id":"client:me","view":{{"session_id":"session:a","label":"a","revision":1,
+        \\"active_window_id":"window:w","windows":[{{"window_id":"window:w","label":"w"{s},"layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}{s}]}}]}}}}}}
+    , .{ id, window_extra, layout, layers_extra });
+    return core;
+}
+
+const SentResize = struct { before: []const u8, after: []const u8, direction: []const u8, ratio: f64 };
+
+/// The payloads of every queued `session.resize_pane`, in the order they went out.
+fn sentResizes(core: *Core, a: std.mem.Allocator) ![]SentResize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    const needle = "\"method\":\"" ++ protocol.methods.resizePane ++ "\"";
+    var out: std.ArrayList(SentResize) = .empty;
+    for (core.outbox.items) |text| {
+        if (std.mem.find(u8, text, needle) == null) continue;
+        const envelope = try std.json.parseFromSliceLeaky(std.json.Value, a, try a.dupe(u8, text), .{});
+        const payload = model.get(envelope, "payload").?;
+        try out.append(a, .{
+            .before = field(payload, "before_block_id"),
+            .after = field(payload, "after_block_id"),
+            .direction = field(payload, "direction"),
+            .ratio = model.num(model.get(payload, "ratio")).?,
+        });
+    }
+    return out.toOwnedSlice(a);
+}
+
+test "Core: balanceSplits sends one resize per uneven border of the tab" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try withBalanceView(&recorder, halving_layout, "", "");
+    defer core.destroy();
+
+    core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
+    const sent_now = try sentResizes(core, arena.allocator());
+    try testing.expectEqual(@as(usize, 2), sent_now.len);
+    try testing.expectEqualStrings("block:a", sent_now[0].before);
+    try testing.expectEqualStrings("block:b", sent_now[0].after);
+    try testing.expectEqualStrings("horizontal", sent_now[0].direction);
+    try testing.expectApproxEqAbs(@as(f64, 0.25), sent_now[0].ratio, 1e-9);
+    try testing.expectEqualStrings("block:b", sent_now[1].before);
+    try testing.expectEqualStrings("block:c", sent_now[1].after);
+    try testing.expectEqualStrings("vertical", sent_now[1].direction);
+    try testing.expectApproxEqAbs(@as(f64, 1.0 / 3.0), sent_now[1].ratio, 1e-9);
+}
+
+test "Core: balanceSplits sends nothing for a zoomed tab, an unknown tab or a balanced one" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        const core = try withBalanceView(&recorder, halving_layout, ",\"zoomed_block_id\":\"block:a\"", "");
+        defer core.destroy();
+        core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        const core = try withBalanceView(&recorder, halving_layout, "", "");
+        defer core.destroy();
+        core.command("{\"op\":\"balanceSplits\",\"window\":\"window:gone\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        const balanced =
+            \\{"split":{"direction":"horizontal","ratio":0.25,"before":{"block_id":"block:a"},"after":
+            \\{"split":{"direction":"vertical","ratio":0.3333333,"before":{"block_id":"block:b"},"after":
+            \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:d"}}}}}}}
+        ;
+        const core = try withBalanceView(&recorder, balanced, "", "");
+        defer core.destroy();
+        core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+}
+
+test "Core: balanceSplits leaves floating panes out" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const tiled =
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:b"}}}
+    ;
+    const floating = ",{\"kind\":\"floating\",\"layer_id\":\"layer:f\",\"bounds\":[0.1,0.1,0.5,0.5],\"layout\":{\"block_id\":\"block:f\"},\"blocks\":[{\"block_id\":\"block:f\"}]}";
+    const core = try withBalanceView(&recorder, tiled, "", floating);
+    defer core.destroy();
+    core.command("{\"op\":\"balanceSplits\",\"window\":\"window:w\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+}

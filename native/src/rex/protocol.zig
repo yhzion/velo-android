@@ -949,6 +949,8 @@ pub const Intent = union(enum) {
     /// minimized one.
     minimize_floating: struct { window: Id, minimize: bool },
     resize_pane: SplitResize,
+    /// Give every tiled pane of tab `window` of the selected session the same area (#324).
+    balance_splits: Id,
     split: struct { block: Id, direction: SplitDirection },
     float: Id,
     dock: Id,
@@ -1037,7 +1039,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, hostsPut, hostsRemove, detach, resumeSession, fence };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, hostsPut, hostsRemove, detach, resumeSession, fence };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1051,6 +1053,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
                 .ratio = ratio,
             } };
         },
+        .balanceSplits => return .{ .balance_splits = window orelse return .unknown },
         .restorePane => return .{ .restore_pane = .{
             .session = session orelse return .unknown,
             .window = window orelse return .unknown,
