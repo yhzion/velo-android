@@ -129,13 +129,17 @@ internal fun BoxScope.InputPausedCover(mark: ConnectionMark, status: String, rad
     InputPausedCapsule(mark, icon, status, Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).pointerInput(Unit) {})
 }
 
-/** The capsule of [InputPausedCover]: the connection's [mark] drawn as the remote's [icon], and [inputPausedText] for its [status]. */
+/**
+ * The capsule of [InputPausedCover]: the connection's [mark] drawn as the remote's [icon], and [inputPausedText] for its
+ * [status]. A screen reader hears the state once, from the text; the mark is only drawn.
+ */
 @Composable
 internal fun InputPausedCapsule(mark: ConnectionMark, icon: String, status: String, modifier: Modifier = Modifier) {
     val sizes = VeloTheme.sizes
     GlassCapsule(modifier) {
         Row(Modifier.padding(horizontal = sizes.rowPadding), verticalAlignment = Alignment.CenterVertically) {
-            ConnectionMarkIcon(mark, icon, Modifier.testTag("input-paused-mark"), ink = VeloTheme.surface.onGlass)
+            // Silent here (#343): the text beside it says the state, so a reader would hear it twice. The rail's mark keeps its words.
+            ConnectionMarkIcon(mark, icon, Modifier.testTag("input-paused-mark").clearAndSetSemantics {}, ink = VeloTheme.surface.onGlass)
             Spacer(Modifier.width(sizes.rowGap / 2))
             // A live region: a reader hears the status change (Reconnecting… to Connection failed) while the cover stays.
             Text(inputPausedText(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },

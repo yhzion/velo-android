@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -221,6 +223,8 @@ class ConnectionMarkIconTest {
         // mark draws, and the tests above tell that the mark draws what the rules answer. Neither the sidebar nor the
         // overview is open, so only the rail asks.
         compose.onNodeWithTag("rail-connection").assertExists()
+        // The rail's mark keeps its words (#343): only the capsule's mark, beside a text that says the state, is silent.
+        compose.onNodeWithTag("rail-connection").assert(hasContentDescription("Connection: ", substring = true))
         assertEquals(listOf("server" to false), iconRules.asked.distinct())
         iconRules.asked.clear()
         app.setRemoteIcon(id, "globe")
