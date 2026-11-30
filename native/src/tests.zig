@@ -52,4 +52,6 @@ test {
     _ = @import("input/KeySound.zig");
     // What the Typing group of the Keyboard settings shows and answers with (#402).
     _ = @import("input/TypingFeel.zig");
+    // When each sense of a key's moment starts: the face, the vibration and the sound together (#386).
+    _ = @import("input/KeyOnset.zig");
 }

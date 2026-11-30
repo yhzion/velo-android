@@ -4,10 +4,17 @@
 //! and calls `fill` from its data callback; the host tests call it as the callback would.
 //!
 //! Its callers, each kind on its own thread:
-//! - The producer (the thread of the key press; one thread at a time): `play`, `repeatTick`. They
-//!   only put a command in the queue, so they never wait for the audio thread.
-//! - Any thread: `setVolume`, which only stores a value the audio thread reads.
-//! - The audio thread: `fill`, and nothing else. No lock, no allocation, no system call.
+//! - The producer (the thread of the key press; one thread at a time): `play`, `playAt`,
+//!   `repeatTick`, `repeatTickAt`. They only put a command in the queue, so they never wait for
+//!   the audio thread.
+//! - Any thread: `setVolume` and `setSilent`, which only store a value the audio thread reads,
+//!   and `onsetsInto`, which only reads what it wrote.
+//! - The audio thread: `fill` or `fillAt`, and nothing else. No lock, no allocation, no system
+//!   call.
+//!
+//! A sound can be asked for by when it is to be heard (#386): the command carries that time, and
+//! `fillAt`, told when the first frame of its buffer is heard, starts the voice that many frames
+//! into it. What each such sound was placed at is kept a while (`onsetsInto`), for measuring.
 //! - The stream's owner, only while no `fill` can run (the stream is closed, or not started yet):
 //!   `attach`, `detach`.
 //! - The stream's owner, while fills run: `change`, `plays`, `withdraw`. They hand the audio
@@ -32,10 +39,58 @@ pub const Volume = KeyMixer.Volume;
 /// One request from the producer to the audio thread.
 pub const Command = union(enum) {
     /// A voice at its level, panned by the key's place on the bar, starting `after_ms` after
-    /// the fill that takes the command begins (0: with it).
-    play: struct { voice: Voice, pan: f32, after_ms: f32 = 0.0 },
-    /// A repeat tick `elapsed_ms` into the hold; `second` picks tick B over tick A.
-    repeat: struct { elapsed_ms: f32, second: bool, pan: f32 },
+    /// the fill that takes the command begins (0: with it), or, with `at_ns`, heard from then.
+    play: struct { voice: Voice, pan: f32, after_ms: f32 = 0.0, at_ns: ?i64 = null },
+    /// A repeat tick `elapsed_ms` into the hold; `second` picks tick B over tick A. With `at_ns`,
+    /// heard from then.
+    repeat: struct { elapsed_ms: f32, second: bool, pan: f32, at_ns: ?i64 = null },
+};
+
+/// The furthest ahead a sound is placed, in ns: one asked for later than this starts this far into
+/// the stream. derived: a key's moment is planned at most a few frames ahead (`KeyOnset.zig`).
+pub const max_ahead_ns: i64 = std.time.ns_per_s;
+
+/// When the frame at `frame` (a stream's frame position) is heard, in ns, from a timestamp of the
+/// stream (frame `at_frame` heard at `at_ns`) at `rate` frames a second.
+pub fn heardAt(frame: i64, at_frame: i64, at_ns: i64, rate: u32) i64 {
+    if (rate == 0) return at_ns;
+    const frames: i128 = @as(i128, frame) - at_frame;
+    const ns = @divFloor(frames * std.time.ns_per_s, rate);
+    return @intCast(std.math.clamp(@as(i128, at_ns) + ns, std.math.minInt(i64), std.math.maxInt(i64)));
+}
+
+/// Where a sound due to be heard at `at_ns` starts in a buffer whose first frame is heard at
+/// `first_ns`, at `rate`: `wait` frames into it, its first frame heard at `heard_ns`. One due
+/// already starts with the buffer, late; one due further ahead than `max_ahead_ns` starts that
+/// far ahead.
+pub const Placed = struct { wait: u32, heard_ns: i64 };
+
+pub fn place(at_ns: i64, first_ns: i64, rate: u32) Placed {
+    if (rate == 0 or at_ns <= first_ns) return .{ .wait = 0, .heard_ns = first_ns };
+    const ahead: i64 = @min(at_ns - first_ns, max_ahead_ns);
+    const wait: i64 = @divFloor(ahead * @as(i64, rate) + std.time.ns_per_s / 2, std.time.ns_per_s);
+    return .{
+        .wait = @intCast(wait),
+        .heard_ns = first_ns + @divFloor(wait * std.time.ns_per_s, @as(i64, rate)),
+    };
+}
+
+/// A sound asked for by when it is to be heard (`asked`) and when its first frame was placed to
+/// be heard (`heard`), each in ns; `heard` is `unknown_heard` when the stream had no timestamp
+/// to place it by, and it started with the buffer it was taken in.
+pub const Onset = struct { asked: i64, heard: i64 };
+
+/// `Onset.heard` when the stream could not say.
+pub const unknown_heard: i64 = -1;
+
+/// How many of the last sounds asked for by time are kept for `onsetsInto`. derived: a measuring
+/// run reads them every press, two sounds each.
+pub const onset_slots: usize = 64;
+
+const OnsetSlot = struct {
+    /// 0 while the slot is written, or before it ever was.
+    asked: std.atomic.Value(i64) = .init(0),
+    heard: std.atomic.Value(i64) = .init(0),
 };
 
 /// How many commands can wait for the next `fill`. derived: a callback comes every few
@@ -82,6 +137,11 @@ pub const Player = struct {
     voices: std.atomic.Value(u64) = .init(0),
     /// How loud the owner wants the sounds. Written by `setVolume`, read by `fill`.
     volume: std.atomic.Value(Volume) = .init(.default),
+    /// Whether every frame written is silence, whatever plays and however loud (`setSilent`).
+    silent: std.atomic.Value(bool) = .init(false),
+    /// The last sounds asked for by time, and where they were placed. Written by `fill` only.
+    onsets: [onset_slots]OnsetSlot = @splat(.{}),
+    onset_next: std.atomic.Value(usize) = .init(0),
 
     // ---- The producer ----
 
@@ -99,6 +159,13 @@ pub const Player = struct {
         return self.offer(.{ .play = .{ .voice = voice, .pan = KeyMixer.panForPosition(bar_position), .after_ms = after_ms } });
     }
 
+    /// `play`, for a voice whose first frame is to be heard at `at_ns` (#386): a key's moment
+    /// whose face and vibration start then (`KeyOnset.zig`).
+    pub fn playAt(self: *Player, voice_code: i32, bar_position: f32, at_ns: i64) bool {
+        const voice = voiceOf(voice_code) orelse return false;
+        return self.offer(.{ .play = .{ .voice = voice, .pan = KeyMixer.panForPosition(bar_position), .at_ns = at_ns } });
+    }
+
     /// Queues a repeat tick `elapsed_ms` after the hold's first repeat, for a key at
     /// `bar_position`; `second` is true for every other tick. False when nothing will sound.
     pub fn repeatTick(self: *Player, elapsed_ms: f32, second: bool, bar_position: f32) bool {
@@ -106,6 +173,16 @@ pub const Player = struct {
             .elapsed_ms = elapsed_ms,
             .second = second,
             .pan = KeyMixer.panForPosition(bar_position),
+        } });
+    }
+
+    /// `repeatTick`, for a tick to be heard at `at_ns`: on the hold's beat (#386).
+    pub fn repeatTickAt(self: *Player, elapsed_ms: f32, second: bool, bar_position: f32, at_ns: i64) bool {
+        return self.offer(.{ .repeat = .{
+            .elapsed_ms = elapsed_ms,
+            .second = second,
+            .pan = KeyMixer.panForPosition(bar_position),
+            .at_ns = at_ns,
         } });
     }
 
@@ -122,6 +199,30 @@ pub const Player = struct {
         self.volume.store(volume, .release);
     }
 
+    /// While `silent`, every frame `fill` writes is silence, whatever plays at whatever volume:
+    /// the voices still start, and are placed and kept as ever (`onsetsInto`), so that a phone
+    /// that must make no sound can still be measured for when its sounds would be heard (#386).
+    /// From the next `fill` on, across streams.
+    pub fn setSilent(self: *Player, silent: bool) void {
+        self.silent.store(silent, .release);
+    }
+
+    /// Copies the last sounds asked for by time into `out`, as many as fit, and returns how many.
+    /// A slot `fill` is writing in that instant is left out.
+    pub fn onsetsInto(self: *const Player, out: []Onset) usize {
+        var n: usize = 0;
+        for (&self.onsets) |*slot| {
+            if (n == out.len) break;
+            const asked = slot.asked.load(.acquire);
+            if (asked == 0) continue;
+            const heard = slot.heard.load(.acquire);
+            if (slot.asked.load(.acquire) != asked) continue;
+            out[n] = .{ .asked = asked, .heard = heard };
+            n += 1;
+        }
+        return n;
+    }
+
     // ---- The audio thread ----
 
     /// Fills `out`, interleaved frames of `channels` samples each, with the next stretch of
@@ -129,6 +230,13 @@ pub const Player = struct {
     /// channel gets the two mixed down; with more, the first two carry the sound and the rest
     /// stay silent. Samples past the last whole frame are zeroed.
     pub fn fill(self: *Player, out: []f32, channels: usize) void {
+        self.fillAt(out, channels, null);
+    }
+
+    /// `fill`, told when the first frame of `out` is heard (`first_ns`; null when the stream
+    /// cannot say yet): a sound asked for by time starts the frame it is to be heard at, or with
+    /// the buffer when that is past; with no `first_ns`, with the buffer.
+    pub fn fillAt(self: *Player, out: []f32, channels: usize, first_ns: ?i64) void {
         // Another family's voices, offered since the last fill: what starts from here on plays
         // from them. What is sounding fades out on the bank it began on, which is read until the
         // last of it is done (`settle`).
@@ -155,8 +263,14 @@ pub const Player = struct {
                 self.mixer.setMasterGain(KeyMixer.masterGain(bank.family, self.volume.load(.acquire)));
             }
             switch (command) {
-                .play => |p| _ = self.mixer.triggerAfter(p.voice, p.pan, KeyMixer.delayFrames(rate, p.after_ms)),
-                .repeat => |r| _ = self.mixer.triggerRepeatAt(r.elapsed_ms, r.second, r.pan),
+                .play => |p| {
+                    const wait = if (p.at_ns) |at| self.placeAt(at, first_ns, rate) else KeyMixer.delayFrames(rate, p.after_ms);
+                    _ = self.mixer.triggerAfter(p.voice, p.pan, wait);
+                },
+                .repeat => |r| {
+                    const wait = if (r.at_ns) |at| self.placeAt(at, first_ns, rate) else 0;
+                    _ = self.mixer.triggerRepeatAfter(r.elapsed_ms, r.second, r.pan, wait);
+                },
             }
             started += 1;
         }
@@ -170,6 +284,8 @@ pub const Player = struct {
             return @memset(out, 0.0);
         }
         defer self.settle();
+        // Rendered all the same, so that what sounds goes on as ever; then nothing of it is written.
+        defer if (self.silent.load(.acquire)) @memset(out, 0.0);
         const frames = out.len / channels;
         @memset(out[frames * channels ..], 0.0);
         _ = self.frames.fetchAdd(frames, .monotonic);
@@ -197,6 +313,16 @@ pub const Player = struct {
             }
             done += n;
         }
+    }
+
+    /// Frames into this fill a sound asked for at `at_ns` starts at, kept for `onsetsInto`.
+    fn placeAt(self: *Player, at_ns: i64, first_ns: ?i64, rate: u32) u32 {
+        const placed: Placed = if (first_ns) |first| place(at_ns, first, rate) else .{ .wait = 0, .heard_ns = unknown_heard };
+        const slot = &self.onsets[self.onset_next.fetchAdd(1, .monotonic) % onset_slots];
+        slot.asked.store(0, .release);
+        slot.heard.store(placed.heard_ns, .release);
+        slot.asked.store(if (at_ns == 0) 1 else at_ns, .release);
+        return placed.wait;
     }
 
     /// After a render: once no voice fades on the bank before a `change`, it is read no more,
@@ -947,4 +1073,176 @@ test "KeyPlayer: presses from one thread while another fills" {
     player.fill(&out, 2);
     try testing.expect(heard);
     try testing.expectEqual(@as(?Command, null), player.queue.pop());
+}
+
+// ---- Sounds asked for by when they are heard (#386) ----
+
+/// The ns 48 kHz takes for `frames` frames, as `place` rounds it.
+fn ns48(frames: i64) i64 {
+    return @divFloor(frames * std.time.ns_per_s, 48_000);
+}
+
+test "KeyPlayer: place and heardAt" {
+    // Due 100 frames into the buffer: 100 frames in, heard where frame 100 is.
+    try testing.expectEqual(Placed{ .wait = 100, .heard_ns = 5_000 + ns48(100) }, place(5_000 + ns48(100), 5_000, 48_000));
+    // Rounded to the nearest frame: half a frame late rounds up.
+    try testing.expectEqual(@as(u32, 1), place(1_000 + 10_417, 1_000, 48_000).wait);
+    try testing.expectEqual(@as(u32, 0), place(1_000 + 10_416, 1_000, 48_000).wait);
+    // Due at the buffer's first frame, or before it: with it, late.
+    try testing.expectEqual(Placed{ .wait = 0, .heard_ns = 7_000 }, place(7_000, 7_000, 48_000));
+    try testing.expectEqual(Placed{ .wait = 0, .heard_ns = 7_000 }, place(-9_000, 7_000, 48_000));
+    // Too far ahead: as far as `max_ahead_ns`.
+    try testing.expectEqual(@as(u32, 48_000), place(std.math.maxInt(i64), 0, 48_000).wait);
+    // No rate: with the buffer.
+    try testing.expectEqual(Placed{ .wait = 0, .heard_ns = 3 }, place(9, 3, 0));
+
+    // A stream that heard frame 480 at 1 s hears frame 960 10 ms later, and frame 0 10 ms before.
+    try testing.expectEqual(@as(i64, std.time.ns_per_s + 10 * std.time.ns_per_ms), heardAt(960, 480, std.time.ns_per_s, 48_000));
+    try testing.expectEqual(@as(i64, std.time.ns_per_s - 10 * std.time.ns_per_ms), heardAt(0, 480, std.time.ns_per_s, 48_000));
+    try testing.expectEqual(@as(i64, 42), heardAt(960, 480, 42, 0));
+    try testing.expectEqual(@as(i64, std.math.maxInt(i64)), heardAt(std.math.maxInt(i64), 0, std.math.maxInt(i64) - 1, 48_000));
+}
+
+test "KeyPlayer: a sound asked for by time starts the frame it is to be heard at, and is kept for measuring" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var player = steadyPlayer();
+    player.attach(&bank);
+
+    const first: i64 = 1_000 * std.time.ns_per_ms;
+    const at = first + ns48(100);
+    try testing.expect(player.playAt(@backingInt(Voice.base), 0.5, at));
+    var out: [200 * 2]f32 = undefined;
+    player.fillAt(&out, 2, first);
+
+    var reference = Mixer.init(.{ .vary = false });
+    const info = reference.trigger(.base, KeyMixer.panForPosition(0.5));
+    const src = bank.samples(.base, 0);
+    for (0..100) |i| try testing.expectEqual(@as(f32, 0.0), out[i * 2]);
+    for (100..200) |i| {
+        try testing.expectApproxEqAbs(src[i - 100] * info.gain_left, out[i * 2], 1e-6);
+        try testing.expectApproxEqAbs(src[i - 100] * info.gain_right, out[i * 2 + 1], 1e-6);
+    }
+    try testing.expectEqual(@as(u64, 1), player.voices.load(.monotonic));
+
+    var kept: [onset_slots]Onset = undefined;
+    try testing.expectEqual(@as(usize, 1), player.onsetsInto(&kept));
+    try testing.expectEqual(Onset{ .asked = at, .heard = at }, kept[0]);
+}
+
+test "KeyPlayer: a sound due past this buffer starts in a later one, one due already with this one" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var player = steadyPlayer();
+    player.attach(&bank);
+    const src = bank.samples(.esc, 0);
+    const gain = Mixer.init(.{ .vary = false }).master_gain * KeyMixer.dbToGain(Voice.esc.nominalLevelDb()) * KeyMixer.panGains(0.0).left;
+
+    var out: [200 * 2]f32 = undefined;
+    const first: i64 = 5_000 * std.time.ns_per_ms;
+    // 300 frames ahead: nothing in this buffer, the voice 100 frames into the next.
+    try testing.expect(player.playAt(@backingInt(Voice.esc), 0.5, first + ns48(300)));
+    player.fillAt(&out, 2, first);
+    for (out) |s| try testing.expectEqual(@as(f32, 0.0), s);
+    player.fillAt(&out, 2, first + ns48(200));
+    for (0..100) |i| try testing.expectEqual(@as(f32, 0.0), out[i * 2]);
+    for (100..200) |i| try testing.expectApproxEqAbs(src[i - 100] * gain, out[i * 2], 1e-6);
+
+    // Due 2 ms before this buffer is heard: it starts with it, and is kept as heard then, late.
+    var late = steadyPlayer();
+    late.attach(&bank);
+    try testing.expect(late.playAt(@backingInt(Voice.esc), 0.5, first - 2 * std.time.ns_per_ms));
+    late.fillAt(&out, 2, first);
+    for (0..200) |i| try testing.expectApproxEqAbs(src[i] * gain, out[i * 2], 1e-6);
+    var kept: [onset_slots]Onset = undefined;
+    try testing.expectEqual(@as(usize, 1), late.onsetsInto(&kept));
+    try testing.expectEqual(Onset{ .asked = first - 2 * std.time.ns_per_ms, .heard = first }, kept[0]);
+
+    // A stream that cannot say when its buffer is heard starts the sound with it, heard unknown.
+    var unsaid = steadyPlayer();
+    unsaid.attach(&bank);
+    try testing.expect(unsaid.playAt(@backingInt(Voice.esc), 0.5, first + ns48(50)));
+    unsaid.fillAt(&out, 2, null);
+    try testing.expectApproxEqAbs(src[0] * gain, out[0], 1e-6);
+    try testing.expectEqual(@as(usize, 1), unsaid.onsetsInto(&kept));
+    try testing.expectEqual(unknown_heard, kept[0].heard);
+
+    // With no stream, a sound asked for by time is refused like any other.
+    var closed = steadyPlayer();
+    try testing.expect(!closed.playAt(@backingInt(Voice.esc), 0.5, first));
+    try testing.expect(!closed.repeatTickAt(0.0, false, 0.5, first));
+    try testing.expect(!closed.playAt(@backingInt(Voice.tick_a), 0.5, first));
+}
+
+test "KeyPlayer: a repeat tick asked for by time keeps its level curve and starts on its beat" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var player = steadyPlayer();
+    player.attach(&bank);
+    const first: i64 = 9_000 * std.time.ns_per_ms;
+    try testing.expect(player.repeatTickAt(600.0, true, 0.5, first + ns48(40)));
+    var out: [300 * 2]f32 = undefined;
+    player.fillAt(&out, 2, first);
+    const gain = KeyMixer.default_master_gain * KeyMixer.repeatGain(600.0) * KeyMixer.panGains(0.0).left;
+    for (0..40) |i| try testing.expectEqual(@as(f32, 0.0), out[i * 2]);
+    for (bank.samples(.tick_b, 0)[0..200], 40..) |s, i| try testing.expectApproxEqAbs(s * gain, out[i * 2], 1e-6);
+}
+
+test "KeyPlayer: while silent every frame is silence, however loud, and the voices are still started and placed" {
+    var bank = try Bank.init(testing.allocator, 48_000, .blue, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    const first: i64 = 2_000 * std.time.ns_per_ms;
+    for ([_]usize{ 1, 2, 6 }) |channels| {
+        var player = steadyPlayer();
+        player.attach(&bank);
+        player.setVolume(.loud);
+        player.setSilent(true);
+        try testing.expect(player.play(@backingInt(Voice.esc), 0.0));
+        try testing.expect(player.playAt(@backingInt(Voice.enter), 1.0, first + ns48(10)));
+        try testing.expect(player.repeatTickAt(0.0, false, 0.5, first));
+        try testing.expect(player.playAfter(@backingInt(Voice.release), 0.5, 1.0));
+
+        var out: [700 * 6]f32 = @splat(0.5);
+        const buffer = out[0 .. 700 * channels];
+        player.fillAt(buffer, channels, first);
+        for (buffer) |s| try testing.expectEqual(@as(f32, 0.0), s);
+        try testing.expectEqual(@as(u64, 4), player.voices.load(.monotonic));
+        try testing.expect(player.mixer.activeVoices() > 0);
+        var kept: [onset_slots]Onset = undefined;
+        try testing.expectEqual(@as(usize, 2), player.onsetsInto(&kept));
+
+        // Silent through any number of fills and any volume.
+        player.setVolume(.loud);
+        player.fillAt(buffer, channels, first + ns48(700));
+        for (buffer) |s| try testing.expectEqual(@as(f32, 0.0), s);
+
+        // Let go of silence: what still sounds is heard again.
+        player.setSilent(false);
+        player.fillAt(buffer, channels, first + ns48(1400));
+        var heard = false;
+        for (buffer) |s| heard = heard or s != 0.0;
+        try testing.expect(heard);
+    }
+}
+
+test "KeyPlayer: the last sounds asked for by time are kept, the oldest given up first" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var player = steadyPlayer();
+    player.attach(&bank);
+    var out: [64 * 2]f32 = undefined;
+    const first: i64 = 1 * std.time.ns_per_s;
+    for (0..onset_slots + 5) |i| {
+        try testing.expect(player.playAt(@backingInt(Voice.base), 0.5, first + @as(i64, @intCast(i))));
+        player.fillAt(&out, 2, first);
+    }
+    var kept: [onset_slots + 8]Onset = undefined;
+    const n = player.onsetsInto(&kept);
+    try testing.expectEqual(onset_slots, n);
+    var lowest: i64 = std.math.maxInt(i64);
+    for (kept[0..n]) |o| lowest = @min(lowest, o.asked);
+    try testing.expectEqual(first + 5, lowest);
+    // A smaller room takes what fits.
+    var two: [2]Onset = undefined;
+    try testing.expectEqual(@as(usize, 2), player.onsetsInto(&two));
 }

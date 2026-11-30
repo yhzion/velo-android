@@ -347,8 +347,14 @@ pub const Mixer = struct {
     /// Triggers a held-key repeat tick at an explicit `elapsed_ms` hold duration, choosing
     /// `tick_b` when `alternate_b` is true and `tick_a` otherwise.
     pub fn triggerRepeatAt(self: *Mixer, elapsed_ms: f32, alternate_b: bool, pan: f32) TriggerInfo {
+        return self.triggerRepeatAfter(elapsed_ms, alternate_b, pan, 0);
+    }
+
+    /// `triggerRepeatAt`, with `delay_frames` of silence before the tick starts: a tick placed
+    /// on its hold's beat (#386).
+    pub fn triggerRepeatAfter(self: *Mixer, elapsed_ms: f32, alternate_b: bool, pan: f32, delay_frames: u32) TriggerInfo {
         const voice: Voice = if (alternate_b) .tick_b else .tick_a;
-        return self.triggerAtLevel(voice, repeatLevelDb(elapsed_ms), pan);
+        return self.start(voice, repeatLevelDb(elapsed_ms), pan, delay_frames);
     }
 
     /// Triggers `voice` at an explicit nominal `level_db` (at most `max_level_db`; -inf is
