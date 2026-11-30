@@ -271,7 +271,7 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
 | `legendClear` | 3, at every size | The least room between a legend and the face's sides. A cap is as wide as its legend with this and `faceSide` on each side (`keyLegendPadding`), and at least `key`. |
 | `focusRing`, `focusGap` | 2, 1 | The accent ring around the cap with the keyboard's focus, and its distance from the skirt. |
 
-- **Face.** Matte: top to bottom the colour changes by a little over 1 to 2.75 % of lightness (1.2 % on a base key, 1.6 % on a modifier, 2.2 % on Esc, 2.75 % on a navigation key), and a 1 dp light along its top and a 1 dp shade along its bottom (black 18 %). Held
+- **Face.** Matte: top to bottom the face's lightness (HSL) drops by 1.2 % on a base key, 1.6 % on a modifier, 2.2 % on Esc and 2.75 % on a navigation key, and a 1 dp light along its top and a 1 dp shade along its bottom (black 18 %). Held
   or armed, the light gives way to the shadow of the skirt's rim (black 35 %, 2 dp) and the bottom
   shade is 12 %; a held face is its bottom colour throughout. A grain lies over every face:
   `KeyCapGrain`, the canvas's own tile of soft noise (96 cells across, a cell 0.5 dp, so 48 dp a
@@ -284,7 +284,7 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
   widen to keep it `legendClear` inside the face. A screen reader says the full name (`spokenKeyName`).
 - **Motion.** The face is down in the frame after the touch, with no animation, and back in 90 ms
   (`KeyReleaseMillis`) counted from the moment the finger leaves, passing its rest by under 0.3 dp (`KeyReleaseEasing`). A touch that turns into
-  a scroll lifts it and sends no key. `KeyTouch` tells the finger's down, up and cancel. A key held long enough sends itself, then again every 60 ms (`KeyRepeatIntervalMillis`), and its feel repeats on that beat. The same moments, a finger's down, up, cancel, each repeat, and a click with no finger, are what the press feel follows (`KeyStroke.zig`, `KeyFeel.zig`; [Native core](native-core.md)).
+  a scroll lifts it and sends no key. `KeyTouch` tells the finger's down, up and cancel. A repeating key (Backspace, Delete and the four arrows) held for the long-press timeout sends itself, then again every 60 ms (`KeyRepeatIntervalMillis`), and its feel repeats on that beat. The same moments, a finger's down, up, cancel, each repeat, and a click with no finger, are what the press feel follows (`KeyStroke.zig`, `KeyFeel.zig`; [Native core](native-core.md)).
 - A paused bar draws every cap whole at 40 % (`KeyCapColors.pausedAlpha`): skirt, face and legend in
   their own colours, so each group's legend stays readable on its face. In chrome's `disabled` grey a
   modifier's legend was 1.06 to 1 on its face.
@@ -352,7 +352,7 @@ A plain number is the Large size read from the images; "at Medium" is the redesi
 | `sidebar` | 320 at Medium | The sidebar beside the panes (WsOpenDocked board; D12 365.9). |
 | `rail` | 60 at Medium | The rail: a control and 6 on each side (Rail board); never narrower than that at any size. |
 | `keyBar` | 56 at Medium: `keyCap` and a `keyGap` above and below it | The key bar strip in one row, across the pane column's whole width (#218). Two rows are 6 + 44 + 6 + 44 + 6 = 106. |
-| `key` | 36 at Medium | The least width of a key's cap (#218). Every cap takes the same share of the bar (#142); a key takes the taps up to halfway to the next key, and the first and the last up to the strip's ends. Below it, the bar shows the two-row grid on a window taller than wide, and scrolls sideways in one row on any other. A layout wider than the bar scrolls sideways, the two rows as one block, its caps kept at this width (36 dp at Medium: the key bar canvas draws 40 dp there, an approximation). |
+| `key` | 36 at Medium | The least width of a key's cap (#218). Every cap takes the same share of the bar (#142); a key takes the taps up to halfway to the next key, and the first and the last up to the strip's ends. Below it, the bar shows the two-row grid on a window taller than wide, and scrolls sideways in one row on any other. A layout wider than the bar scrolls sideways, the two rows as one block, its caps at least this width (wider where a legend needs it; the key bar canvas draws 40 dp there, an approximation). |
 | `keyIcon` | 18 at Medium | A key's icon on its cap and on the Keyboard settings' chips, arrows included, its lines 2 on a grid of 24 (#381: the Caps board). |
 | `keyCap` | 44 at Medium, kept at 44 (`MinKey`) | A key's cap inside the strip (#218). |
 | `keyGap` | 6 at Medium | Between two caps on the key bar, and between the caps and the strip's edge on every side (#218). |

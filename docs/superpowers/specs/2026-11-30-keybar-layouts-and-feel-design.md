@@ -70,8 +70,8 @@ The work fails, even if it functions, when:
 
 - Only the one-row layout decides, so editing the grid never changes which layout is in use.
   Split screen is judged by the window, like everything else.
-- The minimum cap width stays `sizes.key` (36 dp at Medium) and the gap `sizes.keyGap` (6 dp). A grid wider than the bar keeps its caps at that least width, as an overflowing one-row bar does; the canvas's `Bar` board draws 40 dp for it, an approximation of the drawing.
-- Today, a bar that does not fit in two rows falls back to one scrolling row; from now on the
+- The minimum cap width stays `sizes.key` (36 dp at Medium) and the gap `sizes.keyGap` (6 dp). A grid wider than the bar keeps its caps at that least width (wider only where a legend needs it), as an overflowing one-row bar does; the canvas's `Bar` board draws 40 dp for it, an approximation of the drawing.
+- Before this work, a bar that does not fit in two rows falls back to one scrolling row; from now on the
   two-row grid scrolls instead.
 
 ## Saved data
@@ -127,7 +127,7 @@ The work fails, even if it functions, when:
 - Each preview key has custom actions: one row "Move earlier", "Move later"; two rows "Move
   up", "Move down", "Move left", "Move right"; both "Remove".
 - In the two-row editor empty cells are read, e.g. "Empty, row 1, column 6".
-- After a move, a polite announcement names the new place, e.g. "Tab, row 2, column 2", read from the grid as saved (saving trims empty columns, so the column can differ from the one dropped on).
+- After a move, a polite announcement names the new place, e.g. "Tab, row 2, column 2", read from the grid as saved (saving trims empty columns, so the column can differ from the one dropped on); in one row "Tab, position 2 of 12".
 - After Remove (#393), a polite announcement says "Tab removed", and in the two rows "Tab removed, row 2". The focus goes to the key that took the cell, else the one before it, else the key list's heading. After **Split one row again** it says "Two rows follow the one-row order again" and the focus goes to the first key of the two rows. The bar's last key has no Remove action.
 - The key list stays checkboxes. Spoken names stay full words ("Control", "Home").
 
@@ -166,7 +166,7 @@ The canvas boards `Caps` and `Legends` are the reference.
 
 ## Haptics (press feel)
 
-Felt on touch down and on release, not on click as today. `Haptic feedback` (default on) and
+Felt on touch down and on release, not on click, as it was before this work. `Haptic feedback` (default on) and
 Android's touch-vibration setting both gate it.
 
 | Moment | Android 12+ with composition primitives | Fallback |
@@ -196,6 +196,9 @@ Recorded after the build (#384, #401):
 
 ## Key sounds
 
+A short synthesized sound per press, built at run time by modal synthesis (no recordings). The
+`Sound` board plays the same recipe in the browser.
+
 > Changed after this was written (decided 2026-11-30): the sounds became pebbles at the owner's request ("the old ones were too frivolous"), six key feel presets choose sound and touch together, and the volume is three steps. The recipe below is the first design; where it differs, `native/src/audio/KeySynth.zig` is the record.
 
 - **Presets.** Pebbles in hand (default), Pebbles by water, Pebbles on felt, Red switches, Blue switches, Capacitive domes: ids `hand`, `water`, `felt`, `red`, `blue`, `domes`, the values of the `keySound` setting. A preset sets sound and haptics together.
@@ -203,9 +206,6 @@ Recorded after the build (#384, #401):
 - **Decay scales.** The reference implementation (`canvas/synth.py`, the `Sound` board) reads the table's decay scales, ×0.8, ×1.2, ×1.3 and ×1.35, as scaling the first decay only, and a navigation key's contact band ×1.2; the core follows that reading, since the owner approved the sound heard there.
 - **High-pass filter.** The core keeps a 2nd-order high-pass at 300 Hz: a phone's speaker plays nothing below it and the energy there would only make it rattle.
 - **Fades.** A voice taken over is faded in 2.5 ms; a repeat tick is every 60 ms, as the key repeats.
-A short synthesized sound per press, built at run time by modal synthesis (no recordings). The
-`Sound` board plays the same recipe in the browser.
-
 - **Recipe.** A filtered noise contact (1.4 ms, decay 0.3 ms, band ~1.8–9 kHz) + four
   inharmonic plate modes at f0 × (1, 2.32, 4.25, 6.8) with decays (22, 11, 6, 3) ms and
   amplitudes (1, 0.5, 0.28, 0.12), the lowest settling 5% in pitch over 8 ms + an implied low
@@ -250,7 +250,7 @@ A short synthesized sound per press, built at run time by modal synthesis (no re
   two-row grid with empties), parsing and writing the saved strings, deriving the grid, every
   edit operation (insert, move, swap, place from the list, remove, tap-add, trim empty
   columns, the TalkBack moves), which layout a window uses, the drop target from a point and
-  the cell geometry, each key's group, and which feel and sound each event gets.
+  the cell geometry, each key's group, what happened to each key (`KeyStroke`), which armed modifiers stay armed (`keepArmed`), when a held key may scroll (`Reorder.scrollArmed`), and which feel and sound each event gets.
 - Pure Zig under `native/src/audio/`: the synthesizer, the voice mixer and the AAudio stream.
 - Kotlin keeps SharedPreferences, Compose drawing and gestures, `Vibrator` calls, `AudioManager`
   ringer state, lifecycle, and JNI wrappers. Robolectric tests use fake rules, as

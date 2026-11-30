@@ -911,7 +911,7 @@ strings. Its tests are in the file (`zig build test -Dtest-filter=KeyLayout`).
 - `keepArmed(armed, shown)`: the armed modifiers (`,`-joined) that stay armed when the bar shows
   the keys of `shown`; a latch on a key the layout in use no longer shows lets go, so that nothing
   unlit reaches the next key (#380). Null when every armed key is still shown.
-- `Grid` (two `ArrayList(?[]const u8)` rows of equal length; `columns`, `has`, `at`, `find`,
+- `Grid` (two `ArrayList(?[]const u8)` rows of equal length; `columns`, `has`, `at`, `count`, `find`,
   `trim`, and the edits `move`, `place`, `toggle`, `remove`, `step`), `Cell` (`row` 0 or 1,
   `column`; `column == columns` is the extra column), `Direction` (`enum(u8)`: `up` 0, `down` 1,
   `left` 2, `right` 3).
@@ -989,7 +989,8 @@ answer as it is told. Its tests are in the file (`zig build test -Dtest-filter=K
   constant (`constant`) or a composition of at most two steps (`compose`). Each row of the table
   has two columns. The rich one plays on Android 12 (API 31) and up when the device can play
   every primitive of the row: `PRIMITIVE_CLICK`, `THUD`, `TICK` and `LOW_TICK` in `Step`s, or for
-  the editor a newer constant. The plain one is a `HapticFeedbackConstants` constant played
+  the editor a newer constant (a row whose rich column is a constant, such as cross, drop and
+  remove, plays it on a device that plays `click` at all). The plain one is a `HapticFeedbackConstants` constant played
   through the view, for a device without primitives or an older Android; it has no strength and no
   character, so it is the same for every preset. A constant newer than the API in use stands down
   to an older one (`Constant.standIn`).
@@ -1013,8 +1014,8 @@ answer as it is told. Its tests are in the file (`zig build test -Dtest-filter=K
 - `Strength` (`enum(u8)`, 14 names: `press`, `press_escape`, `press_navigation`, `press_modifier`,
   `release`, `catch_click`, `catch_tick`, `unlatch`, `repeat`, `lift`, `follow`, `follow_escape`,
   `follow_navigation`, `follow_modifier`): each step of a row is named, so that a debug build can
-  try other strengths by name (`-e feel press=0.8,latch_delay=40` on `KeyBarPreviewActivity`)
-  whatever the preset.
+  try other strengths by their names, and the catch's delay by `latch_delay` in ms
+  (`-e feel press=0.8,latch_delay=40` on `KeyBarPreviewActivity`), whatever the preset.
 - `delayOf(steps, i, lengths)`: Android's pause before step `i`, for a device whose primitives last
   `lengths` (`Primitive.lengthIn`, a byte each in ms, 0 when the device did not say): the step's
   start minus when the one before ends, never less than nothing, and the whole start when the
@@ -1038,7 +1039,7 @@ click, thud, tick, low tick from the lowest. The app reaches it through `ui.KeyF
 `Vibrator.vibrate` with `USAGE_TOUCH` on API 33 and up, else a sonification `AudioAttributes`) when
 **Haptic feedback** and Android's touch-vibration setting both allow it; it asks which primitives the
 device plays, and how long, once off the main thread (until the answer comes a press plays its
-constant). The key bar plays it from `KeyBar`'s `onTouch`, the settings editor from
+constant). The workspace gives `KeyBar`'s `onTouch` and `onKey` to `KeyStrokes` (`rememberKeyStrokes`), which tells each moment to the feel player; the settings editor plays from
 `rememberKeyEditorFeel()` (Lift, Step, Confirm and Remove as `lift`, `cross`, `drop` and
 `remove`).
 
@@ -1165,9 +1166,11 @@ The app reaches them through `ui.ReorderRules` (`ui.NativeReorderRules` in `ui/R
 `LocalReorderRules`, with `RowPlace`, `RowSpan`, `RowDrag`, `KeepInView`, and `ui/SessionOrder.kt` /
 `ui/RemoteOrder.kt` translating indices to session or remote IDs); a JVM test passes its own
 (`FakeReorderRules`). The key bar editors in Settings › Keyboard and the page they sit on ask the
-same `scrollArmed` and `autoScroll` (#392), so that a held key scrolls the page, and the bar beside
-it, the way a held row scrolls the sidebar; `RowDrag` and `KeyDrag` pass `Lift.pressed`, the
-platform's touch slop and the finger's trail (`FingerTrail`) as `armed`, `slop` and `drift`.
+same `scrollArmed` and `autoScroll` (#392), so that a held key scrolls the page, and the bar it was
+lifted from, the way a held row scrolls the sidebar. `RowDrag` and `KeyDrag` keep `Lift.armed`,
+which the first `scrollArmed` turns on once the finger is a touch slop from `Lift.pressed` (where
+it lifted the row or key); they pass it with the platform's touch slop and the finger's drift
+(`FingerTrail`) as `armed`, `slop` and `drift`.
 
 ## `sidebar/RemoteIcon.zig` (Sidebar)
 
@@ -1262,7 +1265,7 @@ Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 (`input/KeyLayout.zig`; Kotlin `object KeyLayoutNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_KeyStrokeNative_step` (`input/KeyStroke.zig`; Kotlin `object KeyStrokeNative`), and
 `Java_io_github_yhzion_velo_KeyFeelNative_feel` (`input/KeyFeel.zig`; Kotlin `object KeyFeelNative`). The build's
-version script exports these prefixes and `JNI_OnLoad` only.
+version script exports the prefixes of these objects, the key sounds' (`KeySoundNative`) and `JNI_OnLoad` only.
 
 The RailNative functions that take no JNIEnv (all but the four `shake*`) are in `jni_rail.zig`,
 which `jni.zig` references in a `comptime` block so the library exports them. They spell JNI's
