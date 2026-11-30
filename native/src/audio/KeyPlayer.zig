@@ -132,17 +132,21 @@ pub const Player = struct {
             self.playing.store(null, .release);
             self.mixer.retire();
         }
-        // The bank's family at the owner's volume, before what was queued starts at it.
-        if (self.bank) |bank| {
-            self.mixer.setMasterGain(KeyMixer.masterGain(bank.family, self.volume.load(.acquire)));
-        }
         // No more than the queue holds: a producer that queues as fast as this thread starts
         // voices must not keep it from the render that follows. What it queues meanwhile waits
         // for the next fill.
-        for (0..queue_capacity) |_| switch (self.queue.pop() orelse break) {
-            .play => |p| _ = self.mixer.trigger(p.voice, p.pan),
-            .repeat => |r| _ = self.mixer.triggerRepeatAt(r.elapsed_ms, r.second, r.pan),
-        };
+        for (0..queue_capacity) |_| {
+            const command = self.queue.pop() orelse break;
+            // The bank's family at the owner's volume, read after the command was taken: a
+            // press queued after a volume was set is never started at the volume before it.
+            if (self.bank) |bank| {
+                self.mixer.setMasterGain(KeyMixer.masterGain(bank.family, self.volume.load(.acquire)));
+            }
+            switch (command) {
+                .play => |p| _ = self.mixer.trigger(p.voice, p.pan),
+                .repeat => |r| _ = self.mixer.triggerRepeatAt(r.elapsed_ms, r.second, r.pan),
+            }
+        }
 
         const bank = self.bank orelse return @memset(out, 0.0);
         if (channels == 0) {

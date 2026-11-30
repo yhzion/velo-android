@@ -445,7 +445,10 @@ fn changeVoicesWaiting(
 /// Looks every millisecond, until `wait_ms` have passed, whether `p` reads `bank` and no other.
 /// The time is the clock's, not a count of sleeps: a sleep may last longer than it was asked to.
 fn awaitPlaysFor(p: *const KeyPlayer.Player, bank: *const KeySynth.Bank, wait_ms: u32) bool {
-    const until_ns = monotonicNs() +| @as(i64, wait_ms) * std.time.ns_per_ms;
+    const from_ns = monotonicNs();
+    // A clock that could not be read gives no time to wait by: one look, and no wait.
+    if (from_ns == std.math.maxInt(i64)) return p.plays(bank);
+    const until_ns = from_ns +| @as(i64, wait_ms) * std.time.ns_per_ms;
     while (!p.plays(bank) and monotonicNs() < until_ns) {
         const millisecond: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
         _ = std.c.nanosleep(&millisecond, null);
@@ -782,7 +785,11 @@ test "KeyStream: a running stream gets another family's voices, and the old ones
     p.attach(&slots[live].?);
     var stop = std.atomic.Value(bool).init(false);
     const callback = try std.Thread.spawn(.{}, fillUntil, .{ &p, &stop });
-    const presser = try std.Thread.spawn(.{}, pressUntil, .{ &p, &stop });
+    const presser = std.Thread.spawn(.{}, pressUntil, .{ &p, &stop }) catch |err| {
+        stop.store(true, .release);
+        callback.join();
+        return err;
+    };
     var joined = false;
     defer if (!joined) {
         stop.store(true, .release);
