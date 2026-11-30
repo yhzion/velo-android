@@ -86,10 +86,14 @@ class KeySounds(
     private var open = false
     /** Counts the stretches in front: a ringer mode read for an earlier one is dropped. */
     private var stretch = 0
+    /** The stretch in which a change of the ringer mode was last heard; 0 for none. */
+    private var heardIn = 0
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
-            if (foreground) ringer(intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, KeySoundNative.RINGER_UNKNOWN))
+            if (!foreground) return
+            heardIn = stretch
+            ringer(intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, KeySoundNative.RINGER_UNKNOWN))
         }
     }
 
@@ -102,7 +106,9 @@ class KeySounds(
             systemCalls {
                 ContextCompat.registerReceiver(app, receiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
                 val mode = audio?.ringerMode ?: KeySoundNative.RINGER_UNKNOWN
-                main.post { if (mine == stretch) ringer(mode) }
+                // The receiver was registered before the read: a change heard since then is newer than this answer,
+                // which must not put the older mode back (a phone just silenced would sound).
+                main.post { if (mine == stretch && heardIn != mine) ringer(mode) }
             }
         } else {
             // The mode can change unseen while the app is behind: it is read again at the next return.

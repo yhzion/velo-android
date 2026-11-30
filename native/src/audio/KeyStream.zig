@@ -396,7 +396,13 @@ fn shut() void {
         break :taken s;
     } orelse return;
     // Presses are refused from here on; the callback may still run until the close returns.
-    player.live.store(false, .release);
+    // Under the producers' lock, so that a press already past its check has queued its command
+    // by now: `detach` clears it below, and it cannot turn up later in the next stream.
+    {
+        _ = std.c.pthread_mutex_lock(&produce_lock);
+        defer _ = std.c.pthread_mutex_unlock(&produce_lock);
+        player.live.store(false, .release);
+    }
     if (AAudioStream_requestStop(s) == aaudio_ok) {
         var next: i32 = 0;
         _ = AAudioStream_waitForStateChange(s, stream_state_stopping, &next, stop_wait_ns);

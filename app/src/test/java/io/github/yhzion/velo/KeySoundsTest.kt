@@ -258,6 +258,32 @@ class KeySoundsTest {
         assertEquals(KeySoundNative.RINGER_UNKNOWN, core.asked.last().ringerMode)
     }
 
+    @Test fun aChangeHeardBeforeTheFirstReadArrivesIsNotUndoneByIt() {
+        // The read on the way to the front said "normal"; before its answer reached the main thread the phone was
+        // silenced and the receiver, registered before the read, heard of it. The answer comes after, and is older.
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        sounds.foreground(true)
+        val receiver = shadowOf(app).registeredReceivers.single { it.intentFilter.hasAction(AudioManager.RINGER_MODE_CHANGED_ACTION) }.broadcastReceiver
+        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+        receiver.onReceive(app, Intent(AudioManager.RINGER_MODE_CHANGED_ACTION).putExtra(AudioManager.EXTRA_RINGER_MODE, AudioManager.RINGER_MODE_SILENT))
+        // Now the read's answer runs.
+        settle()
+
+        press()
+        assertTrue(core.streamAsks.isEmpty())
+        assertTrue(core.played.isEmpty())
+        assertEquals(AudioManager.RINGER_MODE_SILENT, core.asked.last().ringerMode)
+
+        // The next time in front starts afresh: with nothing heard, its read is what counts.
+        sounds.foreground(false)
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        sounds.foreground(true)
+        settle()
+        press()
+        assertEquals(listOf("open"), core.streamAsks)
+        assertEquals(1, core.played.size)
+    }
+
     @Test fun aRingerModeReadForAnEarlierTimeInFrontIsDropped() {
         // In front on a ringing phone, the read still waiting; then behind; then in front again on a silent one.
         holdSystemCalls = true

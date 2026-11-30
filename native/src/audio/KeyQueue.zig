@@ -110,16 +110,23 @@ test "KeyQueue: clear empties it and leaves it usable" {
 
 const stress_count: u32 = 200_000;
 
-fn stressProducer(q: *Spsc(u32, 16)) void {
+/// Pushes 0 up to `stress_count`, or until `stop`: a test that fails stops it and joins it.
+fn stressProducer(q: *Spsc(u32, 16), stop: *std.atomic.Value(bool)) void {
     var i: u32 = 0;
-    while (i < stress_count) {
+    while (i < stress_count and !stop.load(.acquire)) {
         if (q.push(i)) i += 1 else std.atomic.spinLoopHint();
     }
 }
 
 test "KeyQueue: one thread pushing and one popping lose nothing and keep the order" {
     var q: Spsc(u32, 16) = .{};
-    const producer = try std.Thread.spawn(.{}, stressProducer, .{&q});
+    var stop = std.atomic.Value(bool).init(false);
+    const producer = try std.Thread.spawn(.{}, stressProducer, .{ &q, &stop });
+    // On every way out, a failed expectation too: the producer uses `q`, which lives here.
+    defer {
+        stop.store(true, .release);
+        producer.join();
+    }
     var expected: u32 = 0;
     while (expected < stress_count) {
         if (q.pop()) |value| {
@@ -129,6 +136,5 @@ test "KeyQueue: one thread pushing and one popping lose nothing and keep the ord
             std.atomic.spinLoopHint();
         }
     }
-    producer.join();
     try testing.expectEqual(@as(?u32, null), q.pop());
 }

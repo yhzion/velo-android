@@ -369,9 +369,10 @@ test "KeyPlayer: a full queue drops the new press and keeps the old ones" {
     try testing.expect(player.play(@backingInt(Voice.release), 0.5));
 }
 
-fn pressFromAnotherThread(player: *Player, done: *std.atomic.Value(bool)) void {
+/// Presses 5000 times, or until `stop`: a test that fails stops it and joins it.
+fn pressFromAnotherThread(player: *Player, done: *std.atomic.Value(bool), stop: *std.atomic.Value(bool)) void {
     var sent: usize = 0;
-    while (sent < 5_000) {
+    while (sent < 5_000 and !stop.load(.acquire)) {
         const voice: Voice = if (sent % 2 == 0) .base else .release;
         if (player.play(@backingInt(voice), 0.3)) sent += 1 else std.atomic.spinLoopHint();
     }
@@ -385,7 +386,13 @@ test "KeyPlayer: presses from one thread while another fills" {
     var player: Player = .{};
     player.attach(&bank);
     var done = std.atomic.Value(bool).init(false);
-    const presser = try std.Thread.spawn(.{}, pressFromAnotherThread, .{ &player, &done });
+    var stop = std.atomic.Value(bool).init(false);
+    const presser = try std.Thread.spawn(.{}, pressFromAnotherThread, .{ &player, &done, &stop });
+    // On every way out, a failed expectation too: the presser uses `player`, which lives here.
+    defer {
+        stop.store(true, .release);
+        presser.join();
+    }
 
     var out: [96 * 2]f32 = undefined;
     var heard = false;
@@ -396,7 +403,6 @@ test "KeyPlayer: presses from one thread while another fills" {
             if (s != 0.0) heard = true;
         }
     }
-    presser.join();
     player.fill(&out, 2);
     try testing.expect(heard);
     try testing.expectEqual(@as(?Command, null), player.queue.pop());
