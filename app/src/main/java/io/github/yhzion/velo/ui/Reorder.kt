@@ -325,7 +325,8 @@ class RowDrag(private val list: LazyListState) {
         if (lift !== l) return
         l.settled = true
         follow(l)
-        val trail = FingerTrail().apply { add(Offset(0f, l.finger)) }
+        // The finger's way starts where it lifted the row: what it came before this loop began is its way too.
+        val trail = FingerTrail().apply { add(Offset(0f, l.pressed.y)) }
         while (lift === l) {
             val at = l.finger
             val armed = l.armed

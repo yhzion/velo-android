@@ -475,7 +475,9 @@ internal class KeyDrag {
         }
         l.settled = true
         follow(l)
-        val trail = FingerTrail().apply { add(onScreen(l)) }
+        // The finger's way starts where it lifted the key: what it came before this loop began is its way too, or a
+        // finger already leaving an edge would look at rest for the frames it takes to tell.
+        val trail = FingerTrail().apply { add(onScreen(l, l.pressed)) }
         while (lift === l) {
             val at = l.finger
             val armed = l.armed
@@ -502,10 +504,10 @@ internal class KeyDrag {
     }
 
     /**
-     * Where [l]'s finger is on the screen, but for where the screen starts: its place in the editor less how far the
-     * page is scrolled, which stays as it is while the page moves under a still finger.
+     * Where [l]'s finger, at [at] px of the editor, is on the screen, but for where the screen starts: its place in the
+     * editor less how far the page is scrolled, which stays as it is while the page moves under a still finger.
      */
-    private fun onScreen(l: Lift) = Offset(l.finger.x, l.finger.y - (page?.state?.value ?: 0))
+    private fun onScreen(l: Lift, at: Offset = l.finger) = Offset(at.x, at.y - (page?.state?.value ?: 0))
 
     private fun targetOf(l: Lift): BarDrop = onBar(l.middle)?.let { board?.target(l, it) } ?: BarDrop.Off
 

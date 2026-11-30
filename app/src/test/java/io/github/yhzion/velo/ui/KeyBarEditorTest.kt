@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.platform.LocalViewConfiguration
 import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.Composable
@@ -828,6 +829,29 @@ class KeyBarEditorTest {
         assertEquals(0f, ofPage.last())
         assertTrue("asked while the finger's way was still within the moment: $ofPage", ofPage.size > 2)
         letGo()
+    }
+
+    @Test fun theFingerSWayStartsWhereItLiftedTheKeyHoweverSoonItMoves() {
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.Off), reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        compose.onNodeWithTag("keyboard-chip-alt").performScrollTo()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("keyboard-chip-alt").performTouchInput { down(center) }
+        // The long press has just lifted the key, and the finger is off at once, before the lift is laid out.
+        var frames = 0
+        while (compose.onAllNodesWithTag("keyboard-key-lifted").fetchSemanticsNodes().isEmpty() && frames++ < 80) compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("keyboard-key-lifted").assertExists()
+        assertTrue("nothing asked yet: ${reorder.scrollAsked}", reorder.scrollAsked.isEmpty())
+        compose.onNodeWithTag("keyboard-chip-alt").performTouchInput { moveBy(Offset(0f, -45f)) }
+        compose.mainClock.advanceTimeBy(100)
+        // The first time the page is asked it is told the 45 px the finger has come up it, not that it is at rest.
+        val first = reorder.scrollAsked.indexOfFirst { it[2] == view }
+        assertEquals("asked with: ${reorder.driftAsked}", -45f, reorder.driftAsked[first].first, 0.01f)
+        compose.onNodeWithTag("keyboard-chip-alt").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
     }
 
     @Test fun aPageThatMovesUnderAStillFingerIsNoMoveOfTheFinger() {
