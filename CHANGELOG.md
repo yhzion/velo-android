@@ -9,6 +9,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 - The key bar's keys are drawn as keycaps: a colour for each kind of key, short ESC, CTL and ALT, arrows for Home and End, and a key that goes down the moment you touch it.
+- On a narrow upright screen the key bar shows its two-row layout with columns lined up and empty cells left blank; when it is too wide, both rows scroll together.
 
 ## 2.17.3 - 2026-11-30
 

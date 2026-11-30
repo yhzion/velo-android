@@ -105,8 +105,8 @@ class RailLayoutTest {
         app.setUp()
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalLayoutDirection provides direction, LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalLayoutDirection provides direction, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
                         Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
@@ -281,8 +281,8 @@ class RailLayoutTest {
         var settingsShown by mutableStateOf(false)
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
                         if (settingsShown) GroupCard { RailPositionSetting(app.settings, app.railRules, app.shakeSensor) }

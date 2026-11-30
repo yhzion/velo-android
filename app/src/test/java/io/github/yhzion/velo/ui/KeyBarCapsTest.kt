@@ -31,6 +31,10 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,9 +53,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The key bar's caps (#142, #218) drawn: one width across the bar, in two rows on the upright bar phone and scrolling
- * when it lies on its side, the bar as wide as the pane column, TAB, ENTER, SHIFT and SPACE drawn as icons, taps and
- * holds sent as before, the armed modifier selected and a paused bar taking no tap. [KeyCapLookTest] has the caps' look.
+ * The key bar's caps (#142, #218) drawn: one width across the bar, the two-row grid on the upright bar phone (#380) and
+ * one scrolling row when it lies on its side, the bar as wide as the pane column, TAB, ENTER, SHIFT and SPACE drawn as
+ * icons, taps and holds sent as before, the armed modifier selected and a paused bar taking no tap. [KeyCapLookTest]
+ * has the caps' look.
  */
 @RunWith(RobolectricTestRunner::class)
 // Native graphics: the labels measure as on a phone, which decides whether the caps fit.
@@ -66,11 +71,16 @@ class KeyBarCapsTest {
     private var enabled by mutableStateOf(true)
     private lateinit var inputMode: InputModeManager
 
-    private fun show(width: Dp, armed: Set<String> = emptySet(), upright: Boolean = true, keys: List<String> = this.keys) {
+    /** The core's answer whether to take the grid, and the questions the bar asked it. */
+    private val layouts = FakeKeyLayoutRules(groups = BoardKeyGroups)
+
+    private fun show(width: Dp, armed: Set<String> = emptySet(), upright: Boolean = true, keys: List<String> = this.keys, grid: KeyGrid? = null) {
         compose.setContent {
             inputMode = LocalInputModeManager.current
-            BoardTheme {
-                KeyBar(keys, armed, Modifier.width(width), enabled = enabled, upright = upright) { key, repeat -> sent += key to repeat }
+            CompositionLocalProvider(LocalKeyLayoutRules provides layouts) {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(keys, armed, Modifier.width(width), enabled = enabled, upright = upright, grid = grid) { key, repeat -> sent += key to repeat }
+                }
             }
         }
         compose.waitForIdle()
@@ -110,9 +120,12 @@ class KeyBarCapsTest {
         assertEquals(bar.right.value, key(keys.last()).getBoundsInRoot().right.value, 0.5f)
     }
 
-    @Test fun theUprightBarPhoneBarTakesTwoRowsOfOneWidth() {
-        // The bar phone upright (393 wide): its pane column is 325, under nine caps of 36 (#218).
-        show(325.dp)
+    @Test fun theUprightBarPhoneBarTakesTheGridTheCoreChooses() {
+        // The bar phone upright (393 wide): its pane column is 325, under nine caps of 36 (#218). The core takes the grid.
+        layouts.grid = true
+        show(325.dp, grid = UneditedKeyLayoutRules.halves(keys))
+        // The bar asked with the one row, which does not fit an upright window.
+        assertEquals(listOf(true to false), layouts.usesGridAsked.distinct())
         val bar = bounds("key-bar")
         val caps = keys.map { bounds(keyTestTag(it)) }
         // 6 + 44 + 6 + 44 + 6.
@@ -130,20 +143,131 @@ class KeyBarCapsTest {
         assertEquals(325f, width(bar), 0.5f)
     }
 
-    @Test fun theLastKeyOfAShortSecondRowTakesTheTapsToTheStripsEnd() {
-        // Eleven keys on the upright bar phone: six over five, the sixth place of the second row empty.
-        val eleven = keys + listOf("Enter", "Shift")
-        show(325.dp, keys = eleven)
+    @Test fun whereTheCoreKeepsOneRowTheGridIsNotDrawn() {
+        // The same bar given a grid, with the core's answer the one row: it scrolls in one row, as on a window lying down.
+        layouts.grid = false
+        show(325.dp, grid = UneditedKeyLayoutRules.halves(keys))
+        assertEquals(56f, height(bounds("key-bar")), 1f)
+    }
+
+    @Test fun aBarGivenNoGridNeverAsksAndKeepsOneRow() {
+        // The Keyboard settings' one-row preview.
+        layouts.grid = true
+        show(325.dp)
+        assertEquals(56f, height(bounds("key-bar")), 1f)
+        assertTrue("${layouts.usesGridAsked}", layouts.usesGridAsked.isEmpty())
+    }
+
+    @Test fun anEmptyCellTakesItsRoomAndNoTapAndTheKeyBesideItDoesNotGrow() {
+        // WsClosedKeyBar's grid: Up over Down, the sixth cell of row 1 empty.
+        val grid = KeyGrid(6, listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", null, "/", "Tab", "Enter", "Left", "Down", "Right"))
+        layouts.grid = true
+        show(405.dp, grid = grid)
         val bar = bounds("key-bar")
-        val caps = eleven.map { bounds(keyTestTag(it)) }
+        val cells = grid.cells.filterNotNull().associateWith { bounds(keyTestTag(it)) }
+        for (cap in cells.values) assertEquals(width(cells.getValue("Esc")), width(cap), 0.5f)
+        // Up stands over Down, and the empty cell keeps the column over Right: Right ends six from the strip's end.
+        assertEquals(cells.getValue("Down").left.value, cells.getValue("Up").left.value, 0.5f)
+        assertEquals(6f, bar.right.value - cells.getValue("Right").right.value, 0.5f)
+        // Up takes the taps to half the gap after it, as any key in the middle of a row, not over the empty cell.
+        assertEquals(cells.getValue("Up").right.value + 3f, key("Up").getBoundsInRoot().right.value, 0.5f)
+        // Nothing in the empty cell: no key a screen reader can reach, and a tap there sends nothing.
+        val keysDrawn = compose.onAllNodes(hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(11, keysDrawn.size)
+        val emptyX = (cells.getValue("Up").right.value + 6f + width(cells.getValue("Right")) / 2) - bar.left.value
+        val emptyY = (cells.getValue("Up").top.value + 22f) - bar.top.value
+        val density = compose.density.density
+        for (node in keysDrawn) assertTrue("${node.boundsInRoot}", !node.boundsInRoot.contains(
+            androidx.compose.ui.geometry.Offset((bar.left.value + emptyX) * density, (bar.top.value + emptyY) * density)))
+        compose.onNodeWithTag("key-bar").performTouchInput { click(androidx.compose.ui.geometry.Offset(emptyX * density, emptyY * density)) }
+        compose.waitForIdle()
+        assertTrue("$sent", sent.isEmpty())
+    }
+
+    @Test fun aGridWiderThanTheBarScrollsBothRowsAsOneBlock() {
+        // WsBarKeyBarScroll: more columns of the least caps than the bar phone's 325 holds.
+        val grid = KeyGrid(8, listOf("Esc", "Ctrl", "Alt", "Home", "PgUp", "Backspace", "Up", "Delete",
+            "/", "Tab", "Shift", "End", "PgDn", "Left", "Down", "Right"))
+        layouts.grid = true
+        show(325.dp, grid = grid)
+        val bar = bounds("key-bar")
         assertEquals(106f, height(bar), 1f)
-        for (cap in caps) assertEquals(width(caps.first()), width(cap), 0.5f)
-        // The last cap stands under the fifth, not stretched over the empty place.
-        assertEquals(caps[4].right.value, caps.last().right.value, 0.5f)
-        // Its key takes the taps over the empty place, up to the strip's end, as the last key of the first row does.
-        assertEquals(bar.right.value, key(eleven[5]).getBoundsInRoot().right.value, 0.5f)
-        assertEquals(bar.right.value, key(eleven.last()).getBoundsInRoot().right.value, 0.5f)
-        assertEquals(bar.bottom.value, key(eleven.last()).getBoundsInRoot().bottom.value, 0.5f)
+        // Where each cap lies, past the bar's end too (its bounds in the root are cut there).
+        fun left(key: String) = compose.onNodeWithTag(keyTestTag(key), useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x / compose.density.density
+        fun lefts() = grid.cells.filterNotNull().associateWith(::left)
+        val before = lefts()
+        // Each cap at the least width, or the widest legend's: wider together than the bar.
+        val esc = bounds(keyTestTag("Esc"))
+        assertTrue("${width(esc)}", width(esc) >= 36f - 0.5f)
+        assertTrue("${before.getValue("Right")}", before.getValue("Right") + width(esc) > bar.right.value)
+        // One swipe moves both rows by the same amount: the columns stay aligned.
+        compose.onNodeWithTag("key-bar").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        val after = lefts()
+        val moved = before.getValue("Esc") - after.getValue("Esc")
+        assertTrue("moved $moved", moved > 10f)
+        for (k in grid.cells.filterNotNull()) assertEquals(k, moved, before.getValue(k) - after.getValue(k), 0.5f)
+        assertEquals(after.getValue("Up"), after.getValue("Down"), 0.5f)
+    }
+
+    @Test fun aGridWithNoKeyLeftKeepsTheOneRow() {
+        // The two-row editor can take every key out of the grid (its saved form is ";"): the bar does not go empty.
+        layouts.grid = true
+        show(325.dp, grid = KeyGrid.Empty)
+        assertEquals(56f, height(bounds("key-bar")), 1f)
+        for (k in keys) compose.onNodeWithTag(keyTestTag(k), useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun inTheGridAHoldRepeatsAnArmedModifierIsSelectedAndAPausedBarTakesNoTap() {
+        layouts.grid = true
+        show(325.dp, armed = setOf("Ctrl"), grid = UneditedKeyLayoutRules.halves(keys))
+        assertEquals(106f, height(bounds("key-bar")), 1f)
+        key("Ctrl").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        // Down is in row 2.
+        compose.mainClock.autoAdvance = false
+        key("Down").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        key("Down").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("Down" to false, sent.first())
+        assertTrue("$sent", sent.size > 2 && sent.drop(1).all { it == ("Down" to true) })
+        sent.clear()
+        enabled = false
+        compose.waitForIdle()
+        key("Esc").performClick()
+        key("Backspace").performClick()
+        compose.waitForIdle()
+        assertTrue("$sent", sent.isEmpty())
+    }
+
+    @Test fun theBarTellsItsWidthEachTimeItShowsTheGridAndOnlyThen() {
+        val widths = mutableListOf<Float>()
+        var barWidth by mutableStateOf(325.dp)
+        layouts.grid = true
+        compose.setContent {
+            CompositionLocalProvider(LocalKeyLayoutRules provides layouts) {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(keys, emptySet(), Modifier.width(barWidth), enabled = enabled, upright = true, grid = UneditedKeyLayoutRules.halves(keys),
+                        onTwoRows = { widths += it }) { _, _ -> }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, widths.size)
+        assertEquals(325f, widths.single(), 0.5f)
+        // Drawn again at the same width: nothing more to tell.
+        enabled = false
+        compose.waitForIdle()
+        assertEquals(1, widths.size)
+        barWidth = 340.dp
+        compose.waitForIdle()
+        assertEquals(listOf(325f, 340f), widths.map { Math.round(it).toFloat() })
+        // The core keeps one row: the grid is not shown, and nothing is told.
+        layouts.grid = false
+        barWidth = 341.dp
+        compose.waitForIdle()
+        assertEquals(2, widths.size)
     }
 
     @Test fun inCompactStyleTheBarKeepsAGapToTheKeyboardUnderIt() {

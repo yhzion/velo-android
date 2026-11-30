@@ -116,8 +116,8 @@ class NoticeSpeechTest {
         val inSidebar = mutableStateOf(false)
         compose.setContent {
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 view = live.attach(LocalView.current)
                 VeloTheme {
@@ -207,8 +207,8 @@ class NoticeSpeechTest {
         val inSidebar = mutableStateOf(false)
         compose.setContent {
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 view = live.attach(LocalView.current)
                 val density = LocalDensity.current
@@ -344,8 +344,8 @@ class NoticeSpeechTest {
         val tall = mutableStateOf(height)
         compose.setContent {
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 view = live.attach(LocalView.current)
                 VeloTheme {
@@ -431,8 +431,8 @@ class NoticeSpeechTest {
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         compose.setContent {
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 view = live.attach(LocalView.current)
                 keyboardShown = WindowInsets.isImeVisible
@@ -501,8 +501,8 @@ class NoticeSpeechTest {
         val c = connection()
         compose.setContent {
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 view = live.attach(LocalView.current)
                 val density = LocalDensity.current
@@ -528,8 +528,8 @@ class NoticeSpeechTest {
         val c = connection()
         compose.setContent {
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 view = live.attach(LocalView.current)
                 VeloTheme { ErrorNotice(c, text = { needsAnswerText("studio") }) }

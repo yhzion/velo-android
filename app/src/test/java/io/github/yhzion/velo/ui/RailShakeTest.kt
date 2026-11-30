@@ -106,8 +106,8 @@ class RailShakeTest {
         app.setUp()
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalLifecycleOwner provides lifecycle, LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycle, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = settingsOpen, onSettings = {}, onTailscale = {})

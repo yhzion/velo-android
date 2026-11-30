@@ -120,8 +120,8 @@ class RailMoveSpeechTest {
             view = live.attach(LocalView.current)
             CompositionLocalProvider(
                 LocalLifecycleOwner provides lifecycle,
-                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(),
+                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
             ) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {

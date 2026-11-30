@@ -37,6 +37,8 @@ object VeloTheme {
     val surface: SurfaceColors @Composable @ReadOnlyComposable get() = LocalSurface.current
     val radii: VeloRadii @Composable @ReadOnlyComposable get() = LocalRadii.current
     val sizes: VeloSizes @Composable @ReadOnlyComposable get() = LocalSizes.current
+    /** The size the user chose, which [sizes] are drawn at. */
+    val uiSize: UiSize @Composable @ReadOnlyComposable get() = LocalUiSize.current
     val type: VeloType @Composable @ReadOnlyComposable get() = LocalType.current
     /** The redesign's spacing steps, 4 to 24 at Medium. */
     val space: VeloSpace @Composable @ReadOnlyComposable get() = LocalSpace.current

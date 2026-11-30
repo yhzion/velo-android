@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,19 +46,25 @@ import io.github.yhzion.velo.ui.theme.textAt
 // is the board's, so that a capture and a board are compared key for key. The fidelity scenes draw it
 // (KeyBarScenes.kt), and [KeyBarPreviewActivity] shows it on a device.
 
-/** The one-row order that splits into the rows of the boards' two-row grid, with a page key where the grid leaves a place empty (#380). */
-internal val KeyBarBoardKeys = listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "PgUp", "/", "Tab", "Enter", "Left", "Down", "Right")
+/** The boards' one-row order (WsOpenKeyBar). */
+internal val KeyBarBoardKeys = listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace")
+
+/** The boards' two-row grid as saved (WsClosedKeyBar, #380): Up over Down, the sixth cell of row 1 empty. */
+internal const val KeyBarBoardGrid = "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right"
 
 /**
  * Debug builds only. The key bar ([KeyBar]) on the key bar canvas's workspace frame, with no node and no connection,
- * filling the screen under hidden system bars so that the window is the board's: `-e keys Esc,Ctrl,Alt`,
- * `-e armed Ctrl`, `-e size small|medium|large`, `-e paused true` for the bar while the panes' input is paused.
+ * filling the screen under hidden system bars so that the window is the board's: `-e keys Esc,Ctrl,Alt` (the one row),
+ * `-e grid "Esc,Ctrl;Tab,"` (the two-row grid as saved: rows by `;`, cells by `,`, an empty cell empty; the boards' by
+ * default), `-e armed Ctrl`, `-e size small|medium|large`, `-e paused true` for the bar while the panes' input is
+ * paused. The core decides which layout shows, as on the workspace.
  * A tap arms or takes back a modifier and sends nothing.
  *
  *     adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity -e armed Ctrl
  */
 class KeyBarPreviewActivity : ComponentActivity() {
     private var keys by mutableStateOf(KeyBarBoardKeys)
+    private var grid by mutableStateOf(KeyBarBoardGrid)
     private var armed by mutableStateOf(emptySet<String>())
     private var size by mutableStateOf(UiSize.Medium)
     private var paused by mutableStateOf(false)
@@ -69,7 +76,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         read(intent)
         setContent {
-            KeyBarBoard(keys, armed, size, enabled = !paused) { key -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+            val rules = LocalKeyLayoutRules.current
+            val shown = remember(rules, grid, keys) { rules.grid(grid, keys) }
+            KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown) { key -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
         }
     }
 
@@ -80,6 +89,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
 
     private fun read(intent: Intent) {
         keys = intent.getStringExtra("keys")?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: KeyBarBoardKeys
+        grid = intent.getStringExtra("grid") ?: KeyBarBoardGrid
         armed = intent.getStringExtra("armed")?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
         size = UiSize.parse(intent.getStringExtra("size"))
         paused = intent.getStringExtra("paused").toBoolean()
@@ -95,9 +105,15 @@ private fun keyboardHeight(w: Int, h: Int) = when {
     else -> 290
 }
 
-/** The board's frame around the key bar of [keys], [armed] lit, at [size], paused unless [enabled]; [onKey] gets a tapped key. */
+/**
+ * The board's frame around the key bar of [keys], [armed] lit, at [size], paused unless [enabled]; [onKey] gets a tapped
+ * key. On an upright window where the one row does not fit, the bar shows [grid] (#380).
+ */
 @Composable
-internal fun KeyBarBoard(keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, onKey: (String) -> Unit = {}) {
+internal fun KeyBarBoard(
+    keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, grid: KeyGrid? = null,
+    onKey: (String) -> Unit = {},
+) {
     val window = LocalConfiguration.current
     val w = window.screenWidthDp
     val h = window.screenHeightDp
@@ -117,7 +133,7 @@ internal fun KeyBarBoard(keys: List<String>, armed: Set<String>, size: UiSize = 
                         Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFE07B53)))
                         Text("datamaker vm · work", style = textAt(13f), color = Color(0xFFB4B4BA), maxLines = 1)
                     }
-                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w) { key, _ -> onKey(key) }
+                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid) { key, _ -> onKey(key) }
                 }
                 Column(
                     Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0xFF0B0C0E)).padding(top = 10.dp),

@@ -45,6 +45,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /** Client-local appearance and keyboard settings, global to every host, persisted in private SharedPreferences. */
 class Settings(
@@ -199,9 +200,9 @@ class Settings(
         keyBarGrid = v
         prefs.edit().apply { if (v == null) remove("keyBarGrid") else putString("keyBarGrid", v) }.apply()
     }
-    /** Saves the bar's width in dp while it shows the two-row grid (#380); unchanged, nothing is written. */
+    /** Saves the bar's width in dp while it shows the two-row grid (#380); changed by less than 1 dp, nothing is written. */
     fun saveTwoRowWidth(dp: Float) {
-        if (twoRowWidth == dp) return
+        if (twoRowWidth?.let { abs(it - dp) < 1f } == true) return
         twoRowWidth = dp
         prefs.edit().putFloat("twoRowWidth", dp).apply()
     }

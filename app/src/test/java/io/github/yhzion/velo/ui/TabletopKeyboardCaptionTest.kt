@@ -83,7 +83,7 @@ class TabletopKeyboardCaptionTest {
             view = LocalView.current
             val hinge = (h / 2f * view.resources.displayMetrics.density).toInt()
             // The rail's connection mark draws the remote's icon (#325): the icon rules are fixed answers here.
-            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) { VeloTheme(UiSize.Medium) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides UneditedKeyLayoutRules()) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(tabletop = true, hingeTopPx = hinge), null,
                     remember { PaneNotificationLaunches() }, settingsOpen = false, onSettings = {}, onTailscale = {})
             } }

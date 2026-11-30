@@ -61,6 +61,8 @@ import io.github.yhzion.velo.ui.theme.ToastSurface
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.veloSizes
 import io.github.yhzion.velo.ui.theme.feel
 
 /** Fold posture as observed by the activity. */
@@ -155,9 +157,7 @@ internal fun Workspace(
     // The margins really used around the row: the width left beside the sidebar depends on them.
     val sizes = VeloTheme.sizes
     val compactStyle = s.paneStyle == "compact"
-    val gap = if (compactStyle) sizes.gapCompact else sizes.gap
-    val outerY = if (compactStyle) with(density) { sizes.compactOuterPx.toDp() } else gap
-    val outerX = if (compactStyle && !compact) with(density) { sizes.compactWideSidePx.toDp() } else outerY
+    val (gap, outerY, outerX) = workspaceMargins(VeloTheme.uiSize, compactStyle, compact, density.density)
     // Where the open sidebar covers the panes: on a small window, and where it would leave them too narrow,
     // unless the user docked it beside them where there is room for both (the unfolded screen upright).
     val fit = sidebarFit(s.sidebarDocked, gap, outerX)
@@ -969,8 +969,11 @@ internal fun Workspace(
                         compact = compactStyle, notification = notification)
                 }
                 if (keyBarShown) {
+                    // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
+                    // Keyboard settings' two-row preview (#380).
                     KeyBar(s.keyBar, armed, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, radius = radius) { k, repeated ->
+                        enabled = !paused && activeSearch == null && pendingSearch == null, radius = radius,
+                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth) { k, repeated ->
                         // A modifier is felt turning on or off, any other key as a key (#309).
                         if (!repeated) haptic(barKeyFeel(k, armed))
                         if (k in StickyKeys) {
@@ -1450,6 +1453,22 @@ internal fun keyBarClearance(compact: Boolean, outer: Dp, gapCompact: Dp): Dp =
     if (compact) (gapCompact - outer).coerceAtLeast(0.dp) else 0.dp
 
 /** True on the folded (cover) screen and on split-screen halves: the short side of the window is under 600dp. */
+/** The gap between the workspace's parts and its outer margins, top and bottom ([outerY]) and at the sides ([outerX]), in dp. */
+internal data class WorkspaceMargins(val gap: Dp, val outerY: Dp, val outerX: Dp)
+
+/**
+ * The workspace's [WorkspaceMargins] at [uiSize] on a screen of [density] px per dp: the pane style's gap, and for the
+ * [compactStyle] a few whole pixels round the row, fewer at the sides of a window that is not [compactWindow] ([isCompact]).
+ * The Keyboard settings judge the workspace's key bar with the same ones ([workspaceKeyBarWidth], #382).
+ */
+internal fun workspaceMargins(uiSize: UiSize, compactStyle: Boolean, compactWindow: Boolean, density: Float): WorkspaceMargins {
+    val sizes = veloSizes(uiSize)
+    val gap = if (compactStyle) sizes.gapCompact else sizes.gap
+    val outerY = if (compactStyle) (sizes.compactOuterPx / density).dp else gap
+    val outerX = if (compactStyle && !compactWindow) (sizes.compactWideSidePx / density).dp else outerY
+    return WorkspaceMargins(gap, outerY, outerX)
+}
+
 fun isCompact(widthDp: Float, heightDp: Float): Boolean = minOf(widthDp, heightDp) < 600f
 
 /**

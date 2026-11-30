@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalConfiguration
@@ -23,8 +24,11 @@ import io.github.yhzion.velo.ui.theme.KeyCap
 import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.KeyStrip
 import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.keyLegendPadding
+import io.github.yhzion.velo.ui.theme.veloSizes
+import kotlin.math.roundToInt
 
 internal val KEY_CODES = mapOf(
     "Esc" to KeyEvent.KEYCODE_ESCAPE, "Tab" to KeyEvent.KEYCODE_TAB, "BackTab" to KeyEvent.KEYCODE_TAB, "Enter" to KeyEvent.KEYCODE_ENTER,
@@ -134,36 +138,28 @@ internal fun moveKey(saved: List<String>, key: String, delta: Int): List<String>
 
 /**
  * How the key bar lays out its caps ([keyCaps]): [widths] for the caps of one row, in [rows] rows of
- * [columns] (the last row may hold one fewer), [gap] between two of them; a bar that [scrolls] is
- * wider than its room and moves sideways.
+ * [columns], [gap] between two of them; a bar that [scrolls] is wider than its room and moves sideways.
  */
 internal data class KeyCaps(val widths: List<Int>, val gap: Int, val rows: Int = 1, val scrolls: Boolean = false) {
-    /** The caps in a row: all of them in one row, half of them (the first row the larger half) in two. */
+    /** The cells in a row: every key of the one row, or the two-row grid's columns. */
     val columns: Int get() = widths.size
 }
 
 /**
- * The caps of the keys on a bar with [available] room inside its padding (#218): a touch bar's
- * keys, every cap the same width and all of them across the bar, [gap] between two of them. A cap
- * needs the widest legend with its room in [need], and at least [floor]. When one row
- * leaves a cap less than that, a bar on an [upright] window puts the keys in two rows; one that is
- * not, or one too narrow even for two rows, keeps one row of caps at the widest need, and scrolls.
- * A pixel the share cannot split goes to the first caps.
+ * The caps of a bar with [available] room inside its padding (#218): [columns] cells in each of [rows]
+ * rows (one row: one cell for each key), every cap the same width, [gap] between two of them. A cap
+ * needs the widest legend with its room in [need], and at least [floor]. When the columns leave a cap
+ * that much, they share the room, a pixel the share cannot split going to the first ones; when they
+ * do not, every cap takes that least width and the bar scrolls, all its rows as one block (#380).
+ * Whether an upright bar takes the two-row grid is the core's rule ([KeyLayoutRules.usesGrid]), from
+ * whether the one row fits here ([keyBarOneRowFits]).
  */
-internal fun keyCaps(need: List<Int>, floor: Int, gap: Int, available: Int, upright: Boolean = false): KeyCaps {
-    if (need.isEmpty()) return KeyCaps(emptyList(), gap)
-    val least = maxOf(floor, need.max())
-    fun fits(columns: Int) = least * columns + gap * (columns - 1) <= available
-    fun share(columns: Int, rows: Int): KeyCaps {
-        val room = available - gap * (columns - 1)
-        return KeyCaps(List(columns) { room / columns + if (it < room % columns) 1 else 0 }, gap, rows)
-    }
-    val twoRows = (need.size + 1) / 2
-    return when {
-        fits(need.size) -> share(need.size, 1)
-        upright && need.size > 1 && fits(twoRows) -> share(twoRows, 2)
-        else -> KeyCaps(List(need.size) { maxOf(floor, need.max()) }, gap, scrolls = true)
-    }
+internal fun keyCaps(need: List<Int>, floor: Int, gap: Int, available: Int, columns: Int = need.size, rows: Int = 1): KeyCaps {
+    if (columns <= 0) return KeyCaps(emptyList(), gap, rows)
+    val least = maxOf(floor, need.maxOrNull() ?: floor)
+    if (least * columns + gap * (columns - 1) > available) return KeyCaps(List(columns) { least }, gap, rows, scrolls = true)
+    val room = available - gap * (columns - 1)
+    return KeyCaps(List(columns) { room / columns + if (it < room % columns) 1 else 0 }, gap, rows)
 }
 
 /**
@@ -175,6 +171,41 @@ fun rememberKeyCapGroup(key: String): KeyCapGroup {
     val rules = LocalKeyLayoutRules.current
     return remember(rules, key) { rules.group(key) }
 }
+
+/**
+ * The key bar's measures in whole pixels (#380), the same for the workspace's bar and for a screen that judges it from
+ * outside (the Keyboard settings, #382): [gap] between two caps and around them, two halves of whole pixels, and the
+ * least cap [floor] (`sizes.key`).
+ */
+internal data class KeyBarMetrics(val gap: Int, val floor: Int)
+
+/** [KeyBarMetrics] at [uiSize] on a screen of [density] px per dp. */
+internal fun keyBarMetrics(uiSize: UiSize, density: Float): KeyBarMetrics {
+    val sizes = veloSizes(uiSize)
+    fun px(dp: Dp) = (dp.value * density).roundToInt()
+    return KeyBarMetrics(gap = px(sizes.keyGap / 2) * 2, floor = px(sizes.key))
+}
+
+/**
+ * The workspace key bar's width in dp (#380, #382): the pane column it spans, on a window [windowWidthDp] wide inside its
+ * safe-drawing insets at [uiSize]. The column is what the outer margins ([outerXDp] on each side), the rail and the
+ * [gapDp] beside it leave, less an open sidebar beside the panes ([sidebarBesideDp], 0 for none or one over them) and
+ * the gap beside it. [workspaceMargins] gives the gap and the margins. Take the window's width from its pixels (px ÷
+ * density), not `Configuration.screenWidthDp`, which is cut to a whole dp; the workspace rounds the rail and the gap to
+ * whole pixels, so near the edge of fitting the answer can still be a pixel or two off.
+ */
+internal fun workspaceKeyBarWidth(windowWidthDp: Float, uiSize: UiSize, outerXDp: Float, gapDp: Float, sidebarBesideDp: Float = 0f): Float =
+    windowWidthDp - 2 * outerXDp - veloSizes(uiSize).rail.value - gapDp - if (sidebarBesideDp > 0f) sidebarBesideDp + gapDp else 0f
+
+/**
+ * Whether the keys of the one row fit in one row on a bar [barWidth] px wide (#380): every cap at least
+ * [KeyBarMetrics.floor] and as wide as the widest legend with its room. [need] is each key's legend with that room, in
+ * px: the max intrinsic width of its `KeyLegend`, padded by [keyLegendPadding] on each side, at the cap's height (a cap
+ * never gives the room back). An upright window whose one row does not fit takes the two-row grid
+ * ([KeyLayoutRules.usesGrid]); the workspace's bar judges by this.
+ */
+internal fun keyBarOneRowFits(need: List<Int>, barWidth: Int, metrics: KeyBarMetrics): Boolean =
+    !keyCaps(need, metrics.floor, metrics.gap, barWidth - 2 * metrics.gap).scrolls
 
 /** The test tag of [key]'s cap, as the KeyBar board names it: `key-slash`, `key-ctrl`, `key-left`. */
 internal fun keyTestTag(key: String): String = "key-" + when (key) {
@@ -188,9 +219,12 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
  * pane card above it does ([radius]); the caps keep their own corners. A cap is as wide as the widest legend
  * with its room ([keyLegendPadding]), so a word set larger by Android's font scale widens every cap.
  * Each key takes the taps up to halfway to the next, and the first and the last of a row up to the
- * strip's ends. When the caps would be narrower than `sizes.key`, a bar on an [upright] window puts its keys
- * in two rows, and any other scrolls sideways, the edge with more keys beyond it fading out. A sticky
- * key in [armed] stays down, in the latched blue, until the next key uses it. While the bar is not [enabled]
+ * strip's ends. When the one row would leave the caps narrower than `sizes.key` on an [upright] window,
+ * a bar given a [grid] shows that two-row grid instead (#380, [KeyLayoutRules.usesGrid]): its columns of
+ * one width, an empty cell taking its room with nothing drawn, no tap and no screen reader focus. Each
+ * time it shows the grid it tells [onTwoRows] its width in dp. A bar too narrow for its layout scrolls
+ * sideways, two rows as one block, the edge with more keys beyond it fading out. A sticky key in
+ * [armed] stays down, in the latched blue, until the next key uses it. While the bar is not [enabled]
  * (the panes' input is paused: [paneInputPaused]) every key is drawn faded, whole, and takes no tap.
  * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
  * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
@@ -199,41 +233,60 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
 internal fun KeyBar(
     keys: List<String>, armed: Set<String>, modifier: Modifier, enabled: Boolean = true,
     radius: Dp = VeloTheme.radii.pane, upright: Boolean = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
+    grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
     val scroll = rememberScrollState()
     val density = LocalDensity.current
+    val rules = LocalKeyLayoutRules.current
     // The gap is two halves of whole pixels, so that it is the same between every two caps, and the strip's padding is one gap.
-    val gap = with(density) { (sizes.keyGap / 2).roundToPx() } * 2
+    val metrics = keyBarMetrics(VeloTheme.uiSize, density.density)
+    val gap = metrics.gap
+    val floor = metrics.floor
     val capHeight = with(density) { sizes.keyCap.roundToPx() }
     // The room on each side of a legend, which a cap keeps: the face's inset and the clear room inside the face.
     val legendPadding = keyLegendPadding()
-    val floor = with(density) { sizes.key.roundToPx() }
-    KeyStrip(modifier.testTag("key-bar"), radius) {
+    // Every key a layout can draw, so that either one's caps fit their labels: the grid keeps its own keys (#379).
+    val legends = remember(keys, grid) { (keys + grid?.cells.orEmpty().filterNotNull()).distinct() }
+    // Whether the last layout showed the grid, set while it is measured; read once the strip is placed, for [onTwoRows].
+    val showsGrid = remember { booleanArrayOf(false) }
+    var twoRowWidth by remember { mutableStateOf<Float?>(null) }
+    val onTwoRowsNow by rememberUpdatedState(onTwoRows)
+    LaunchedEffect(twoRowWidth) { twoRowWidth?.let { onTwoRowsNow(it) } }
+    KeyStrip(modifier.testTag("key-bar").onPlaced { twoRowWidth = if (showsGrid[0]) it.size.width / density.density else null }, radius) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val viewport = constraints.maxWidth
             SubcomposeLayout(Modifier.fillMaxWidth().horizontalScroll(scroll)) { _ ->
-                // The legends alone first: how wide they are decides whether the keys take one row or two.
+                // The labels alone first: how wide they are decides whether the one row fits, and so which layout the bar takes.
                 val labels = subcompose(KeyBarSlot.Labels) {
-                    for (key in keys) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendPadding))
+                    for (key in legends) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendPadding))
                 }
-                val need = labels.map { maxOf(floor, it.maxIntrinsicWidth(capHeight)) }
-                val caps = keyCaps(need, floor, gap, viewport - 2 * gap, upright = upright)
+                val needOf = legends.zip(labels) { key, label -> key to label.maxIntrinsicWidth(capHeight) }.toMap()
+                val room = viewport - 2 * gap
+                val rowNeed = keys.map(needOf::getValue)
+                // A grid with no key left in it would leave the bar empty: the one row then stays.
+                val twoRows = grid != null && grid.columns > 0 && rules.usesGrid(upright, oneRowFits = keyBarOneRowFits(rowNeed, viewport, metrics))
+                showsGrid[0] = twoRows
+                // The cells row 1 first, null for an empty one: the one row's keys, or the grid's two rows.
+                val cells: List<String?> = if (twoRows) grid!!.cells else keys
+                val caps = if (twoRows) keyCaps(cells.filterNotNull().map(needOf::getValue), floor, gap, room, columns = grid!!.columns, rows = 2)
+                    else keyCaps(rowNeed, floor, gap, room)
                 val columns = caps.columns
-                // Between two caps, the first takes half the gap and the second the rest; at the strip's edge, a key takes the padding.
+                // Between two cells, the first takes half the gap and the second the rest; at the strip's edge, a cell takes the
+                // padding. Each cell keeps its own: a key does not grow over an empty cell beside it.
                 fun start(i: Int) = if (i % columns == 0) gap else gap - gap / 2
-                // The last key of a short second row also takes the taps over the empty places after it, up to the strip's end.
-                fun end(i: Int) = when {
-                    i % columns == columns - 1 -> gap
-                    i == keys.lastIndex -> gap + (i % columns + 1 until columns).sumOf { caps.widths[it] + gap }
-                    else -> gap / 2
-                }
+                fun end(i: Int) = if (i % columns == columns - 1) gap else gap / 2
                 fun top(i: Int) = if (i < columns) gap else gap - gap / 2
                 fun bottom(i: Int) = if (i / columns == caps.rows - 1) gap else gap / 2
                 val buttons = subcompose(KeyBarSlot.Keys) {
-                    for ((i, key) in keys.withIndex()) {
+                    for ((i, key) in cells.withIndex()) {
+                        if (key == null) {
+                            // An empty cell: its room and nothing else, no node a finger or a screen reader can find.
+                            key(i) { Box(Modifier) }
+                            continue
+                        }
                         key(key) {
                             // The cap stands inside the part of the bar it takes the taps in, half a gap from the next.
                             val insets = with(density) {
@@ -252,9 +305,9 @@ internal fun KeyBar(
                     val height = capHeight + top(i) + bottom(i)
                     button.measure(Constraints.fixed(width, height))
                 }
-                val rowHeight = { row: Int -> children.filterIndexed { i, _ -> i / columns == row }.maxOf { it.height } }
+                val rowHeight = { row: Int -> capHeight + top(row * columns) + bottom(row * columns) }
                 val height = if (children.isEmpty()) capHeight + 2 * gap else (0 until caps.rows).sumOf(rowHeight)
-                layout(maxOf(viewport, children.filterIndexed { i, _ -> i < columns }.sumOf { it.width }), height) {
+                layout(maxOf(viewport, children.take(columns).sumOf { it.width }), height) {
                     var x = 0
                     var y = 0
                     for ((i, child) in children.withIndex()) {

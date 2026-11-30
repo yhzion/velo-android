@@ -211,7 +211,7 @@ class ConnectionMarkIconTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides iconRules, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalRemoteIconRules provides iconRules, LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})

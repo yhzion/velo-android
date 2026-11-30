@@ -84,6 +84,20 @@ class SettingsKeyBarGridTest {
         assertEquals(412f, prefs.getFloat("twoRowWidth", 0f))
     }
 
+    @Test fun theWidthIsWrittenOnlyWhenItMovesByADpOrMore() {
+        val prefs = FakePrefs()
+        val settings = Settings(prefs)
+        settings.saveTwoRowWidth(325f)
+        prefs.edit().remove("twoRowWidth").commit()
+        // Less than 1 dp: a rounding of the same bar, not written.
+        settings.saveTwoRowWidth(325.5f)
+        settings.saveTwoRowWidth(324.2f)
+        assertFalse(prefs.contains("twoRowWidth"))
+        assertEquals(325f, settings.twoRowWidth)
+        settings.saveTwoRowWidth(326f)
+        assertEquals(326f, prefs.getFloat("twoRowWidth", 0f))
+    }
+
     @Test fun eachCodeIsTheCoresAndReadsBack() {
         val zig = coreSource()
         for (g in KeyCapGroup.entries) {

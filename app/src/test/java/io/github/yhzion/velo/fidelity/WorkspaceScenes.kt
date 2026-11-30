@@ -5,6 +5,8 @@ import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeReorderRules
 import io.github.yhzion.velo.ui.LocalReorderRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
+import io.github.yhzion.velo.ui.UneditedKeyLayoutRules
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
@@ -348,7 +350,11 @@ internal fun WorkspaceFrame(
         if (sidebar != SidebarPlace.Covers) Column(paneColumnSlot()) {
             paneArea()
             caption(captionSlot(gap))
-            KeyBar(Settings.DEFAULT_KEY_BAR.split(','), emptySet(), keyBarSlot(gap)) { _, _ -> }
+            // The default keys nobody arranged: on an upright bar phone, the one row split in half (#380).
+            val keys = Settings.DEFAULT_KEY_BAR.split(',')
+            CompositionLocalProvider(LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                KeyBar(keys, emptySet(), keyBarSlot(gap), grid = UneditedKeyLayoutRules.halves(keys)) { _, _ -> }
+            }
         }
     }) {
         val window = panes.windows.single { it.id == basis.shown }
