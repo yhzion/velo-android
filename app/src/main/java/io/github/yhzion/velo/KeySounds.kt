@@ -171,8 +171,6 @@ class KeySounds(
     private val volume: () -> String = { DefaultKeySoundVolume },
     /** The clock a held key's repeat ticks are told the time by, in ms: one that only goes forward. */
     private val uptimeMillis: () -> Long = SystemClock::uptimeMillis,
-    /** The clock a sound's moment is told on, in ns: `System.nanoTime`'s, which the core's stream keeps too (#386). */
-    private val nanoTime: () -> Long = System::nanoTime,
     private val systemCalls: (() -> Unit) -> Unit = SystemCalls::submit,
 ) {
     // The application's: a registration that ends after an activity has gone is no leak of it.
@@ -270,19 +268,22 @@ class KeySounds(
      * A moment of a key's stroke on a key bar, for a key at [barPosition] across the bar (0 its left edge, 1 its right):
      * it is heard, if it may be, as the core's table says ([KeySoundCore.sound]). A held key's repeat ticks alternate
      * and get quieter by how long ago its first one was. A stroke the key bar planned is heard from its moment
-     * ([KeyStroke.onset], #386); any other as soon as it can be: asked for now, the core places it at the start of the
-     * next stretch the stream writes, as it places a sound with no time. Either way the core keeps where it placed it,
-     * for a debug build that measures (`KeySoundNative.onsets`).
+     * ([KeyStroke.onset], #386), and the core keeps where it placed it, for a debug build that measures
+     * (`KeySoundNative.onsets`). Any other is played as it always was, with the next stretch the stream writes: no
+     * stream's timestamp can hold it back.
      */
     fun stroke(stroke: KeyStroke, barPosition: Float) {
         if (!sync()) return
-        val at = if (stroke.onset.atOnce) nanoTime() else stroke.onset.soundNanos
+        val at = stroke.onset.takeUnless { it.atOnce }?.soundNanos
         // The core says which moments are ticks; whatever is not one ends the key's run of them.
         when (val answer = core.sound(stroke.key, stroke.moment, stroke.latched)) {
-            KeySoundAnswer.Tick -> holds[stroke.key] = core.repeatTickAt(holds[stroke.key] ?: KeySoundNative.NO_HOLD, uptimeMillis(), barPosition, at)
+            KeySoundAnswer.Tick -> {
+                val hold = holds[stroke.key] ?: KeySoundNative.NO_HOLD
+                holds[stroke.key] = if (at == null) core.repeatTick(hold, uptimeMillis(), barPosition) else core.repeatTickAt(hold, uptimeMillis(), barPosition, at)
+            }
             is KeySoundAnswer.Play -> {
                 holds -= stroke.key
-                core.playAt(answer.voice, barPosition, at)
+                if (at == null) core.play(answer.voice, barPosition) else core.playAt(answer.voice, barPosition, at)
             }
             KeySoundAnswer.None -> holds -= stroke.key
         }

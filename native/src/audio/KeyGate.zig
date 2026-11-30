@@ -32,6 +32,60 @@ pub fn streamWanted(silent: bool, foreground: bool, enabled: bool, ringer_mode: 
     return audible(foreground, enabled, ringer_mode, bar_shown, previewing) or (silent and foreground and (bar_shown or previewing));
 }
 
+/// When the key sounds' stream writes silence for a phone being measured (#386,
+/// `KeyStream.measure`). A stream is never made audible while it is open: one opened while the
+/// phone is measured, or for a request made then, or open at any moment while it is, writes
+/// nothing but silence until it is shut. Measuring may end before the stream that served it has
+/// closed (the close is only asked for), and the phone it ran on may be one that must make no
+/// sound. A request made once measuring is over has the stream that wrote silence shut, and a
+/// fresh one opened for it.
+pub const Silence = struct {
+    /// The last `measure`: whether the phone is measured.
+    asked: bool = false,
+    /// The stream last asked for (`want`) was asked for while the phone was measured, or was
+    /// still wanted when measuring began.
+    for_request: bool = false,
+    /// The open stream writes silence until it is shut. Only the stream's thread changes it.
+    stream: bool = false,
+
+    /// Measuring begins (`on`) or ends; `wanted`: a stream is asked for now.
+    pub fn measure(self: *Silence, on: bool, wanted: bool) void {
+        self.asked = on;
+        if (on and wanted) self.for_request = true;
+    }
+
+    /// A stream is asked for (`value`), or none.
+    pub fn want(self: *Silence, value: bool) void {
+        self.for_request = value and self.asked;
+    }
+
+    /// Whether a stream opened now writes silence.
+    pub fn opensSilent(self: Silence) bool {
+        return self.asked or self.for_request;
+    }
+
+    /// Whether the open stream (`open`) is to be shut before what is asked for now can be heard:
+    /// it writes silence, and nothing measured asks for it any more.
+    pub fn shuts(self: Silence, open: bool) bool {
+        return open and self.stream and !self.opensSilent();
+    }
+
+    /// The stream was shut: the next is judged afresh.
+    pub fn shut(self: *Silence) void {
+        self.stream = false;
+    }
+
+    /// After the stream's thread has opened or shut what is wanted (`open`: a stream is open).
+    pub fn settle(self: *Silence, open: bool) void {
+        self.stream = open and (self.stream or self.opensSilent());
+    }
+
+    /// Whether every frame written now is silence.
+    pub fn writesSilence(self: Silence) bool {
+        return self.asked or self.stream;
+    }
+};
+
 /// How long after a sound was tried in the settings the stream stays open with no key bar on
 /// screen, in ms. derived: the longest voice is 90 ms and a tried lift follows its press by a
 /// tenth of a second; two seconds let the next try, a moment later, find the stream open
@@ -266,4 +320,84 @@ test "KeyGate: a silent player opens the stream past the setting and the ringer,
     try std.testing.expect(streamWanted(true, true, false, 0, true, false));
     try std.testing.expect(!streamWanted(true, false, false, 0, true, false));
     try std.testing.expect(!streamWanted(true, true, false, 0, false, false));
+}
+
+test "KeyGate: a stream that wrote silence for a measured phone writes nothing else until it is shut" {
+    // Measuring a phone whose stream is asked for and opened.
+    var q: Silence = .{};
+    q.measure(true, false);
+    q.want(true);
+    try std.testing.expect(q.opensSilent());
+    q.settle(true);
+    try std.testing.expect(q.writesSilence());
+    // Measuring ends before the stream's close is acted on: still silence, and not shut by it.
+    q.measure(false, true);
+    try std.testing.expect(!q.shuts(true));
+    q.settle(true);
+    try std.testing.expect(q.writesSilence());
+    // The close: once it is shut, nothing is silenced.
+    q.want(false);
+    q.shut();
+    q.settle(false);
+    try std.testing.expect(!q.writesSilence());
+    try std.testing.expect(!q.opensSilent());
+}
+
+test "KeyGate: a stream asked for while measuring opens silent though measuring ended first" {
+    var q: Silence = .{};
+    q.measure(true, false);
+    q.want(true);
+    q.measure(false, true);
+    // The stream's thread had not opened it yet, and sees no stream: none to keep silent, but the
+    // one it opens next writes silence.
+    q.settle(false);
+    try std.testing.expect(!q.writesSilence());
+    try std.testing.expect(q.opensSilent());
+    q.settle(true);
+    try std.testing.expect(q.writesSilence());
+}
+
+test "KeyGate: a request once measuring is over shuts the stream that wrote silence and opens it afresh" {
+    var q: Silence = .{};
+    q.measure(true, false);
+    q.want(true);
+    q.settle(true);
+    q.measure(false, true);
+    q.settle(true);
+    // Asked for again with nothing measured (the setting and the ringer said yes).
+    q.want(true);
+    try std.testing.expect(q.shuts(true));
+    q.shut();
+    try std.testing.expect(!q.opensSilent());
+    q.settle(true);
+    try std.testing.expect(!q.writesSilence());
+    try std.testing.expect(!q.shuts(true));
+}
+
+test "KeyGate: a stream open when measuring begins writes silence until it is shut or asked for afresh" {
+    var q: Silence = .{};
+    q.want(true);
+    q.settle(true);
+    try std.testing.expect(!q.writesSilence());
+    q.measure(true, true);
+    try std.testing.expect(q.writesSilence());
+    q.settle(true);
+    q.measure(false, true);
+    q.settle(true);
+    try std.testing.expect(q.writesSilence());
+    try std.testing.expect(!q.shuts(true));
+    q.want(true);
+    try std.testing.expect(q.shuts(true));
+}
+
+test "KeyGate: with nothing measured no stream is silenced or shut" {
+    var q: Silence = .{};
+    for ([_]bool{ false, true }) |value| {
+        q.want(value);
+        for ([_]bool{ false, true }) |open| {
+            try std.testing.expect(!q.shuts(open));
+            q.settle(open);
+            try std.testing.expect(!q.writesSilence());
+        }
+    }
 }

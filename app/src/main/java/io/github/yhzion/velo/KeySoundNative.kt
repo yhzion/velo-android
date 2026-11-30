@@ -72,7 +72,8 @@ object KeySoundNative {
     /**
      * Debug builds only, to measure a phone that must make no sound (#386): while [on], every frame the stream writes is
      * silence, whatever plays and however loud (the core forces it), and the stream may open past the Key sounds
-     * setting and the ringer ([audible]). Sounds are still placed, and [onsets] tells where.
+     * setting and the ringer ([audible]). Sounds are still placed, and [onsets] tells where. Silence ends only with the
+     * stream that wrote it: a stream open or asked for while measuring writes nothing else until the core shuts it.
      */
     @JvmStatic external fun measure(on: Boolean)
     /**

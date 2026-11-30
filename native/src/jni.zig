@@ -1738,7 +1738,8 @@ export fn Java_io_github_yhzion_velo_KeySoundNative_tickAt(_: Env, _: c.jclass, 
 }
 
 /// KeySoundNative.measure(on: Boolean)  Measuring (debug builds): every frame written is
-/// silence, and the stream opens past the setting and the ringer.
+/// silence, and the stream opens past the setting and the ringer. Silence ends only with the
+/// stream that wrote it (`KeyStream.measure`).
 export fn Java_io_github_yhzion_velo_KeySoundNative_measure(_: Env, _: c.jclass, on: c.jboolean) callconv(.c) void {
     key_stream.measure(on != 0);
 }

@@ -67,11 +67,13 @@ pub const Placed = struct { wait: u32, heard_ns: i64 };
 
 pub fn place(at_ns: i64, first_ns: i64, rate: u32) Placed {
     if (rate == 0 or at_ns <= first_ns) return .{ .wait = 0, .heard_ns = first_ns };
-    const ahead: i64 = @min(at_ns - first_ns, max_ahead_ns);
+    // Saturating: a stream's timestamp can be any number, and a first frame far before the sound
+    // only means it starts as far ahead as any.
+    const ahead: i64 = @min(at_ns -| first_ns, max_ahead_ns);
     const wait: i64 = @divFloor(ahead * @as(i64, rate) + std.time.ns_per_s / 2, std.time.ns_per_s);
     return .{
         .wait = @intCast(wait),
-        .heard_ns = first_ns + @divFloor(wait * std.time.ns_per_s, @as(i64, rate)),
+        .heard_ns = first_ns +| @divFloor(wait * std.time.ns_per_s, @as(i64, rate)),
     };
 }
 
@@ -1245,4 +1247,14 @@ test "KeyPlayer: the last sounds asked for by time are kept, the oldest given up
     // A smaller room takes what fits.
     var two: [2]Onset = undefined;
     try testing.expectEqual(@as(usize, 2), player.onsetsInto(&two));
+}
+
+test "KeyPlayer: a sound placed against a first frame as far off as a timestamp can be starts as far ahead as any" {
+    const min = std.math.minInt(i64);
+    const max = std.math.maxInt(i64);
+    const far = place(max, min, 48_000);
+    try std.testing.expectEqual(@as(u32, 48_000), far.wait);
+    try std.testing.expectEqual(min + std.time.ns_per_s, far.heard_ns);
+    try std.testing.expectEqual(place(max_ahead_ns, 0, 48_000), place(max, 0, 48_000));
+    try std.testing.expectEqual(@as(u32, 0), place(min, max, 48_000).wait);
 }

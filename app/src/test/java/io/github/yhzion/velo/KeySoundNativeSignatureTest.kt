@@ -130,8 +130,10 @@ class KeySoundNativeSignatureTest {
         assertTrue(zig.contains("key_gate.streamWanted(key_stream.measuring(), foreground != 0, enabled != 0, ringer_mode, bar_shown != 0, previewing != 0)"))
         assertTrue(zig.contains("key_stream.measure(on != 0);"))
         val stream = source("../native/src/audio/KeyStream.zig", "native/src/audio/KeyStream.zig")
-        assertTrue(stream.contains("pub fn measure(on: bool) void {\n    player.setSilent(on);\n}"))
-        assertTrue(stream.contains("pub fn measuring() bool {\n    return player.silent.load(.acquire);\n}"))
+        // Measuring silences the player at once, and the gate reads the core's own ask; the silence then ends only with
+        // the stream that wrote it (KeyGate.Silence, tested in the core).
+        assertTrue(stream.contains("    silence.measure(on, wanted);\n    if (on) player.setSilent(true);\n"))
+        assertTrue(stream.contains("    return silence.asked;\n}"))
     }
 
     private fun kotlinExternals(): Map<String, Signature> {

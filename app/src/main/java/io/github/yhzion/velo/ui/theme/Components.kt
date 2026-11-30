@@ -480,10 +480,18 @@ internal fun keyLegendPadding(): Dp {
 private const val KeyRepeatIntervalMillis = 60L
 
 /**
- * How long a held key's timer waits for its [n]th repeat (1 the first after the hold's first send at [firstMillis]),
- * at [nowMillis]: the repeats keep one beat, [KeyRepeatIntervalMillis] apart counted from the first, so a timer that
- * wakes late waits that much less for the next instead of putting every one after it late too (#386). Never longer
- * than one interval: a clock that has not moved since the first waits one interval each, as a plain timer does.
+ * Which place on a held key's beat its timer waits for next, at [nowMillis], after the place [last] (0 before the
+ * first repeat): the places are [KeyRepeatIntervalMillis] apart counted from the hold's first send at [firstMillis]
+ * (#386). The one after [last], or, for a timer woken late past whole places (the main thread was busy), the first
+ * still ahead: the places missed are skipped, never sent all at once.
+ */
+internal fun nextRepeat(firstMillis: Long, last: Long, nowMillis: Long): Long =
+    maxOf(last + 1, Math.floorDiv(nowMillis - firstMillis, KeyRepeatIntervalMillis) + 1)
+
+/**
+ * How long a held key's timer waits at [nowMillis] for the place [n] on its beat ([nextRepeat]): a timer that wakes
+ * late waits that much less for the next instead of putting every one after it late too. Never longer than one
+ * interval: a clock that has not moved since the first waits one interval each, as a plain timer does.
  */
 internal fun repeatWait(firstMillis: Long, n: Long, nowMillis: Long): Long =
     (firstMillis + n * KeyRepeatIntervalMillis - nowMillis).coerceIn(0L, KeyRepeatIntervalMillis)
@@ -514,7 +522,9 @@ private fun keyPress(
                     val first = SystemClock.uptimeMillis()
                     var n = 0L
                     while (true) {
-                        delay(repeatWait(first, ++n, SystemClock.uptimeMillis()))
+                        val now = SystemClock.uptimeMillis()
+                        n = nextRepeat(first, n, now)
+                        delay(repeatWait(first, n, now))
                         repeat()
                     }
                 }

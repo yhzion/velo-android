@@ -363,14 +363,24 @@ The debug build's key bar preview measures each press (`-e measure on`,
 |---|---|
 | The touch | the `MotionEvent`'s own time |
 | The frame | Choreographer's time of the frame that draws the moved face |
-| Seen | the present fence of a transaction applied with that frame's draw (API 34 and up) |
+| Seen | the present fence of a transaction applied with that frame's draw (API 34 and up); see below |
 | Felt | the accelerometer at its highest rate: the first sample after the vibration was asked for that is further from rest than the noise before it |
 | Heard | where the core placed the sound's first frame, by the audio stream's timestamps (`KeySoundNative.onsets`) |
 
 While it measures, the core writes silence (`KeySoundNative.measure`): every frame of the key
-sounds' stream is zero whatever plays, and only then may the stream open on a silent phone. A
+sounds' stream is zero whatever plays, and only then may the stream open on a silent phone. The
+silence ends only with the stream that wrote it: a stream open or asked for while measuring writes
+nothing else until the core has shut it (`KeyGate.Silence`), however soon measuring ends. A
 sound's "heard" is AAudio's own estimate of when its first frame reaches the output, not a
 recording.
+
+A sound with no plan (every sound in an `off` run) is asked for by the time it is told, in the
+preview only, so that the core keeps where it placed it. Placed that way it starts with the next
+stretch the stream writes, as a release build's untimed sound does.
+
+"Seen" is when the display shows the frame the moment was told in. That this frame is the first
+with the face moved is not measured here: it is what the key cap's way down and up are written to
+do (#413, `KeyCapRiseFrameTest`). A frame trace or a high-speed recording would show it.
 
 Each press goes to logcat (`VeloKeyOnset`) and to `key-onsets.csv` in the app's external files,
 with its spread (the latest of seen, felt and heard less the earliest) and whether it was heard

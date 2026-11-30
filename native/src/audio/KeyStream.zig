@@ -181,8 +181,8 @@ pub fn latencyMicros(frames_written: i64, at_frame: i64, at_ns: i64, now_ns: i64
 
 // ---- State ----
 
-/// Guards `wanted`, `family_wanted`, `preview_wanted`, `dirty` and `serving`; the stream's thread
-/// sleeps on `wake` under it.
+/// Guards `wanted`, `family_wanted`, `preview_wanted`, `dirty`, `serving` and `silence` (but its
+/// `stream`, the stream's thread's own); the stream's thread sleeps on `wake` under it.
 var lock: std.c.pthread_mutex_t = .{};
 var wake: std.c.pthread_cond_t = .{};
 /// Whether a stream is wanted: the last of `open` and `close`.
@@ -195,6 +195,10 @@ var preview_wanted = false;
 var dirty = false;
 /// Whether the stream's thread was started.
 var serving = false;
+/// Whether the stream writes silence for a phone being measured (#386, `measure`). The player's
+/// `silent` follows it: set at once when measuring begins, and cleared by the stream's thread
+/// alone, which knows whether the stream that wrote silence is still open.
+var silence: KeyGate.Silence = .{};
 
 /// Guards `stream` and `facts`: held to read them (`report`) and to change them, so a report
 /// never asks a stream that is being closed.
@@ -249,6 +253,7 @@ fn want(value: bool) void {
     _ = std.c.pthread_mutex_lock(&lock);
     defer _ = std.c.pthread_mutex_unlock(&lock);
     wanted = value;
+    silence.want(value);
     dirty = true;
     if (!serving) {
         // No thread yet and none needed to close nothing. A thread that could not be made left
@@ -341,15 +346,38 @@ pub fn repeatTickAt(elapsed_ms: f32, second: bool, bar_position: f32, at_ns: i64
 
 /// Measuring (#386): while `on`, every frame written is silence, whatever plays and however
 /// loud, and the stream may open past the setting and the ringer (`KeyGate.streamWanted`), so
-/// that a phone that must make no sound is measured for when its sounds would be heard. The one
-/// flag is the player's: the stream is never wanted past them unless it writes silence.
+/// that a phone that must make no sound is measured for when its sounds would be heard. Silence
+/// starts at once. It ends only with the stream that wrote it (`KeyGate.Silence`): a stream asked
+/// to close a moment before measuring ends is still open, and plays on until its thread shuts it.
 pub fn measure(on: bool) void {
-    player.setSilent(on);
+    _ = std.c.pthread_mutex_lock(&lock);
+    defer _ = std.c.pthread_mutex_unlock(&lock);
+    silence.measure(on, wanted);
+    if (on) player.setSilent(true);
+    if (serving) {
+        // The thread latches silence on an open stream, or lifts it once none is open.
+        dirty = true;
+        _ = std.c.pthread_cond_signal(&wake);
+    } else {
+        // No thread, so no stream.
+        silence.settle(false);
+        player.setSilent(silence.writesSilence());
+    }
 }
 
-/// Whether the phone is being measured (`measure`): every frame written is silence.
+/// Whether the phone is being measured (`measure`): the stream may open past the setting and the
+/// ringer, and every frame it writes is silence.
 pub fn measuring() bool {
-    return player.silent.load(.acquire);
+    _ = std.c.pthread_mutex_lock(&lock);
+    defer _ = std.c.pthread_mutex_unlock(&lock);
+    return silence.asked;
+}
+
+/// After the stream's thread has opened or shut what is wanted, under `lock`: whether the
+/// stream writes silence, from what is open now.
+fn settleSilence() void {
+    silence.settle(stream != null);
+    player.setSilent(silence.writesSilence());
 }
 
 /// The last sounds asked for by time and when each was placed to be heard (`KeyPlayer.Onset`),
@@ -629,7 +657,12 @@ fn serve() void {
         const family = family_wanted;
         const previewing = preview_wanted;
         preview_wanted = false;
+        const quiet = silence;
         _ = std.c.pthread_mutex_unlock(&lock);
+
+        // A stream that wrote silence for a measured phone is never made audible: asked for
+        // again with nothing measured, it is shut and opened afresh below.
+        if (quiet.shuts(stream != null)) shut();
 
         // An open stream plays from `banks[active]`, so its family is the stream's.
         const stale = playsAnother(if (banks[active]) |b| b.family else null, family);
@@ -658,6 +691,8 @@ fn serve() void {
         }
         if (step.shut) shut();
         if (step.start) {
+            // Silent from its first callback when it opens for a measured phone.
+            if (quiet.opensSilent()) player.setSilent(true);
             if (!start(family)) state.store(.failed, .release);
         } else if (!want_open) {
             state.store(.closed, .release);
@@ -665,6 +700,7 @@ fn serve() void {
         if (stream != null and judging.pending() and monotonicNs() >= judge_at_ns) judgeStream();
 
         _ = std.c.pthread_mutex_lock(&lock);
+        settleSilence();
         // After the stream and its voices are what is wanted: the sound picked is the one heard.
         // Not on a stream that is no longer wanted (the phone was silenced while the voices
         // were made): it closes at the next turn, and must not sound first.
@@ -801,6 +837,7 @@ fn shut() void {
     }
     _ = AAudioStream_close(s);
     player.detach();
+    silence.shut();
     judging = .{};
     judge_due_ns.store(0, .release);
     paused.store(judging.paused, .release);
@@ -1364,7 +1401,8 @@ test "KeyStream: the app is told when to read the verdict by the judgement that 
     try testing.expectEqual(KeyGate.read_slack_ms, readAfterMillis());
 }
 
-test "KeyStream: measuring is the player's silence, one flag" {
+test "KeyStream: with no stream's thread, measuring is the player's silence at once" {
+    try testing.expect(!serving);
     defer measure(false);
     try testing.expect(!measuring());
     measure(true);
@@ -1372,5 +1410,49 @@ test "KeyStream: measuring is the player's silence, one flag" {
     try testing.expect(player.silent.load(.acquire));
     measure(false);
     try testing.expect(!measuring());
+    try testing.expect(!player.silent.load(.acquire));
+}
+
+test "KeyStream: a stream asked to close as measuring ends writes silence until its thread shuts it" {
+    // As if the stream's thread were there with a stream open: nothing waits on the condition
+    // here, and the stream is a stand-in nothing calls.
+    serving = true;
+    stream = @ptrFromInt(0x1000);
+    defer {
+        stream = null;
+        serving = false;
+        dirty = false;
+        wanted = false;
+        silence = .{};
+        player.setSilent(false);
+    }
+    // `open` and `close` as they leave things for the thread (calling them here would bring in the
+    // thread itself, and AAudio with it).
+    wanted = true;
+    silence.want(true);
+    measure(true);
+    _ = std.c.pthread_mutex_lock(&lock);
+    settleSilence();
+    _ = std.c.pthread_mutex_unlock(&lock);
+    try testing.expect(player.silent.load(.acquire));
+
+    // The measuring screen goes: the close is asked for, then measuring ends (KeyBarPreview).
+    wanted = false;
+    silence.want(false);
+    measure(false);
+    try testing.expect(!measuring());
+    try testing.expect(dirty);
+    try testing.expect(player.silent.load(.acquire));
+    // The thread's turn before it has shut the stream.
+    _ = std.c.pthread_mutex_lock(&lock);
+    settleSilence();
+    _ = std.c.pthread_mutex_unlock(&lock);
+    try testing.expect(player.silent.load(.acquire));
+    // Once it is shut, the next stream is heard.
+    stream = null;
+    silence.shut();
+    _ = std.c.pthread_mutex_lock(&lock);
+    settleSilence();
+    _ = std.c.pthread_mutex_unlock(&lock);
     try testing.expect(!player.silent.load(.acquire));
 }

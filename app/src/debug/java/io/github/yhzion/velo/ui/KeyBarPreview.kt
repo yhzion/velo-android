@@ -40,8 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import io.github.yhzion.velo.KeySoundCore
 import io.github.yhzion.velo.KeySoundNative
 import io.github.yhzion.velo.KeySounds
+import io.github.yhzion.velo.KeyVoice
 import io.github.yhzion.velo.NativeKeySoundCore
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -152,10 +154,20 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private fun startMeasuring(mode: String) {
         stopMeasuring()
         KeySoundNative.measure(true)
-        sounds = KeySounds(this, NativeKeySoundCore, enabled = { true }).also { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) it.foreground(true) }
+        sounds = KeySounds(this, TimedKeySoundCore, enabled = { true }).also { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) it.foreground(true) }
         measure = KeyOnsetMeasure(this, mode).also { it.start() }
         // A run of presses outlasts the screen's timeout: the screen stays on while measuring, and only then.
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /**
+     * The core, with every sound asked for by time: one with no plan (each sense at once, "off") is asked for now, so
+     * that the core keeps where it placed it too (`KeySoundNative.onsets`). Placed that way it starts with the next
+     * stretch the stream writes, as a sound with no time does, while the stream's timestamps are sound.
+     */
+    private object TimedKeySoundCore : KeySoundCore by NativeKeySoundCore {
+        override fun play(voice: KeyVoice, barPosition: Float) = playAt(voice, barPosition, System.nanoTime())
+        override fun repeatTick(hold: Long, nowMillis: Long, barPosition: Float): Long = repeatTickAt(hold, nowMillis, barPosition, System.nanoTime())
     }
 
     private fun stopMeasuring() {

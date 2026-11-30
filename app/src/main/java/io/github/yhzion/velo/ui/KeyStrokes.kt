@@ -235,7 +235,11 @@ class KeyStrokes(
     /** Each key's state; a key not here is idle. */
     private val states = HashMap<String, Int>()
 
-    /** A held key's run of repeats: when the first was told, and how many came. */
+    /**
+     * A held key's run of repeats: when the first was told, and how many came. A timer woken late skips the places it
+     * missed (`nextRepeat`), so the count can fall behind the beat: a repeat whose place is past is planned as one told
+     * late, its senses together as soon as they can start (`KeyOnset.unframed`), which is where the timer has put it.
+     */
     private class Run(val firstNanos: Long) {
         var count = 0
     }

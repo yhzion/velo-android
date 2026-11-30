@@ -246,12 +246,12 @@ test "the repeat interval is the app's and the key sounds'" {
 
 test "planCodes: as it crosses JNI" {
     const velvet = delaysOf("caymanlm").?;
-    const press = planCodes("caymanlm", @intFromEnum(Shown.press), 1_001 * ms, 1_000 * ms, 0, period_60).?;
+    const press = planCodes("caymanlm", @backingInt(Shown.press), 1_001 * ms, 1_000 * ms, 0, period_60).?;
     try testing.expectEqual([plan_len]i64{ 1_000 * ms + velvet.press_display, 1_000 * ms + velvet.press_display - velvet.haptic, 1_000 * ms + velvet.press_display }, press);
-    const lift = planCodes("caymanlm", @intFromEnum(Shown.lift), 1_001 * ms, 1_000 * ms, 0, period_60).?;
+    const lift = planCodes("caymanlm", @backingInt(Shown.lift), 1_001 * ms, 1_000 * ms, 0, period_60).?;
     try testing.expectEqual(1_000 * ms + velvet.lift_display, lift[0]);
     // The third repeat of a hold whose first was at 2 s: on its beat, a frame period of slack.
-    const repeat = planCodes("caymanlm", @intFromEnum(Shown.none), 2_121 * ms, 2_000 * ms, 2, period_60).?;
+    const repeat = planCodes("caymanlm", @backingInt(Shown.none), 2_121 * ms, 2_000 * ms, 2, period_60).?;
     const due = 2_000 * ms + 2 * repeat_interval_ms * ms;
     try testing.expectEqual(due + velvet.lead() + period_60, repeat[0]);
     try testing.expectEqual(repeat[0] - velvet.haptic, repeat[1]);
@@ -269,4 +269,16 @@ test "far times saturate instead of wrapping" {
     try testing.expectEqual(max - 12 * ms, p.haptic);
     try testing.expectEqual(max, beat(max - 5, 1000));
     try testing.expectEqual(max, unframed(max - 1, max - 1, period_60, d).onset);
+}
+
+test "the Velvet's lift is taken a frame after its press: a lift's first frame there is often a frame late" {
+    // docs/perf.md, "Key press feel": no sound before the face outranks a tight spread (#419).
+    const velvet = delaysOf("caymanlm").?;
+    try testing.expect(velvet.lift_display >= velvet.press_display + 16 * ms);
+}
+
+test "a slack below zero is none: a repeat never comes before its beat's own lead" {
+    const d: Delays = .{ .press_display = 30 * ms, .lift_display = 49 * ms, .haptic = 12 * ms, .audio = 16 * ms };
+    const due: i64 = 3_000 * ms;
+    try testing.expectEqual(unframed(due, due, 0, d), unframed(due, due, -10 * ms, d));
 }

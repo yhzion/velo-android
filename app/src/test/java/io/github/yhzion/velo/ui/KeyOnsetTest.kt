@@ -9,6 +9,7 @@ import io.github.yhzion.velo.KeySoundAnswer
 import io.github.yhzion.velo.KeySounds
 import io.github.yhzion.velo.KeyVoice
 import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.nextRepeat
 import io.github.yhzion.velo.ui.theme.repeatWait
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -112,7 +113,7 @@ class KeyOnsetTest {
         val core = FakeKeySoundCore()
         val probe = RecordingProbe()
         val feel = KeyFeelPlayer(feelRules, haptics, { hapticsOn }, { true }, later = timer, nanoTime = { clock }, probe = { probe })
-        val sounds = KeySounds(app, core, enabled = { soundsOn }, uptimeMillis = { clock / Ms }, nanoTime = { clock }) { it() }
+        val sounds = KeySounds(app, core, enabled = { soundsOn }, uptimeMillis = { clock / Ms }) { it() }
         val strokes = KeyStrokes({ rules }, { listOf(feel, { s: KeyStroke -> sounds.stroke(s, 0.5f) }) }, { frames }, { clock }, { probe })
 
         init {
@@ -137,7 +138,7 @@ class KeyOnsetTest {
         assertTrue("no frame is waited for", bar.frames.waiting.isEmpty())
         assertEquals("felt at once", listOf(FakeKeyFeelRules.mark(KeyMoment.Down)), bar.haptics.played)
         assertEquals("heard at once", listOf(KeyVoice.Base to 0.5f), bar.core.played)
-        assertEquals("asked for as it is told", listOf(FakeKeySoundCore.Timed(KeyVoice.Base, 1_000 * Ms)), bar.core.timed)
+        assertTrue("played as it always was, by no time", bar.core.timed.isEmpty())
         assertTrue("no vibration waits", bar.timer.asked.isEmpty())
         assertEquals(KeyOnset.AtOnce, bar.probe.seen.single().first.onset)
     }
@@ -249,6 +250,70 @@ class KeyOnsetTest {
     }
 
     @Test
+    fun aConstantVibrationLessThanHalfAMillisecondAheadIsAskedForAtOnce() {
+        for ((aheadNanos, waits) in listOf(300_000L to false, 499_999L to false, 500_000L to true, 2 * Ms to true)) {
+            val rules = AlignedRules().apply { plan = { KeyOnset(it.now + 10 * Ms, it.now + aheadNanos, it.now + 10 * Ms) } }
+            val bar = Bar(rules)
+            bar.touch("Tab", KeyTouch.Down)
+            bar.clock = 5_000 * Ms
+            bar.frames.frame(4_999 * Ms, 5_000 * Ms)
+            assertEquals("$aheadNanos ns ahead", if (waits) listOf(5_000 * Ms + aheadNanos) else emptyList(), bar.timer.asked)
+            assertEquals("$aheadNanos ns ahead", if (waits) 0 else 1, bar.haptics.played.size)
+        }
+    }
+
+    @Test
+    fun aComposedFeelsPauseIsTheWaitToTheNearestMillisecond() {
+        val step = FeelStep(HapticPrimitive.Click.code, 0.7f, 0, FeelStrength.Press)
+        val rules = FakeKeyFeelRules(byMoment = mapOf(KeyMoment.Down to Haptic.Compose(listOf(step))))
+        for ((aheadNanos, pause) in listOf(400_000L to 0, 600_000L to 1, 1_499_999L to 1, 1_500_000L to 2)) {
+            val bar = Bar(AlignedRules().apply { plan = { KeyOnset(it.now + 10 * Ms, it.now + aheadNanos, it.now + 10 * Ms) } }, feelRules = rules)
+            bar.touch("Tab", KeyTouch.Down)
+            bar.clock = 6_000 * Ms
+            bar.frames.frame(5_999 * Ms, 6_000 * Ms)
+            assertEquals("$aheadNanos ns ahead", listOf(Haptic.Compose(listOf(step.copy(delayMillis = pause)))), bar.haptics.played)
+        }
+    }
+
+    @Test
+    fun aTouchTakenAwayIsPlannedAsALift() {
+        assertEquals(KeyShown.Press, KeyShown.of(KeyMoment.Down))
+        assertEquals(KeyShown.Lift, KeyShown.of(KeyMoment.Up))
+        assertEquals(KeyShown.Lift, KeyShown.of(KeyMoment.Cancel))
+        assertEquals(KeyShown.None, KeyShown.of(KeyMoment.Repeat))
+        val rules = AlignedRules()
+        val bar = Bar(rules)
+        bar.touch("Tab", KeyTouch.Down)
+        bar.frames.frame(7_000 * Ms, 7_001 * Ms)
+        bar.touch("Tab", KeyTouch.Cancel)
+        bar.frames.frame(7_017 * Ms, 7_018 * Ms)
+        assertEquals(KeyMoment.Cancel, bar.probe.seen.last().first.moment)
+        assertEquals(listOf(KeyShown.Press, KeyShown.Lift), rules.asked.map { it.shown })
+    }
+
+    @Test
+    fun theMainThreadsTimerRunsAVibrationAtItsNearestMillisecondPastAFrameWaitingToBeDrawn() {
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        val now = android.os.SystemClock.uptimeMillis()
+        var ran = false
+        // A frame waiting to be drawn holds back the main thread's ordinary messages (a sync barrier); not this one.
+        val queue = Looper.getMainLooper().queue
+        val barrier = org.robolectric.util.ReflectionHelpers.callInstanceMethod<Int>(queue, "postSyncBarrier")
+        try {
+            MainKeyTimer.at(now * Ms + 5 * Ms + 600_000L) { ran = true }
+            looper.idleFor(java.time.Duration.ofMillis(5))
+            assertTrue("not before its millisecond", !ran)
+            looper.idleFor(java.time.Duration.ofMillis(1))
+            assertTrue("at 6 ms, the nearest", ran)
+        } finally {
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+                queue, "removeSyncBarrier", org.robolectric.util.ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, barrier),
+            )
+        }
+    }
+
+    @Test
     fun aHoldsRepeatsArePlannedOnOneBeatCountedFromTheFirst() {
         // The core says a hold's first send is a repeat, and so is each send after it.
         val moments = FakeKeyStrokeRules(mapOf(StrokeEvent.Sent to StrokeStep(2, KeyMoment.Repeat), StrokeEvent.SentRepeat to StrokeStep(2, KeyMoment.Repeat)))
@@ -307,5 +372,29 @@ class KeyOnsetTest {
         assertEquals(0L, repeatWait(1_000, 2, 1_130))
         // A clock that has not moved (a test's frozen one): one interval each, as a plain timer.
         for (n in 1L..5L) assertEquals(60L, repeatWait(1_000, n, 1_000))
+    }
+
+    @Test
+    fun aHeldKeysTimerWokenLateSkipsThePlacesItMissedInsteadOfSendingThemAtOnce() {
+        // On time, or a little late: the next place.
+        assertEquals(1L, nextRepeat(firstMillis = 1_000, last = 0, nowMillis = 1_000))
+        assertEquals(3L, nextRepeat(1_000, 2, 1_127))
+        // Woken 300 ms late for the second place (the main thread was busy): the second is sent late, in the seventh's
+        // place, and the timer waits for the eighth, the first still ahead, a whole interval on; never one at once
+        // after another.
+        var now = 1_420L
+        var n = 2L
+        val sent = mutableListOf(now)
+        repeat(3) {
+            n = nextRepeat(1_000, n, now)
+            val wait = repeatWait(1_000, n, now)
+            assertTrue("$n waits $wait", wait > 0)
+            now += wait
+            sent += now
+        }
+        assertEquals(listOf(1_420L, 1_480L, 1_540L, 1_600L), sent)
+        assertEquals(10L, n)
+        // A clock that has not moved: the next place each time.
+        assertEquals(6L, nextRepeat(1_000, 5, 1_000))
     }
 }

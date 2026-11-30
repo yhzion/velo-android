@@ -16,7 +16,9 @@ import android.view.SurfaceControl
 import io.github.yhzion.velo.KeySoundNative
 import java.io.File
 import java.time.Duration
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 
 /**
@@ -40,7 +42,8 @@ import kotlin.math.sqrt
 internal class KeyOnsetMeasure(private val activity: Activity, private val mode: String) : KeyOnsetProbe, SensorEventListener {
     private val thread = HandlerThread("velo-key-onset").apply { start() }
     private val worker = Handler(thread.looper)
-    private val fences = Executors.newSingleThreadExecutor()
+    /** Where the present fences are waited for. Once it is shut, a fence still to come is dropped, not thrown at its binder thread. */
+    private val fences = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(), ThreadPoolExecutor.DiscardPolicy())
     private val sensors = activity.getSystemService(SensorManager::class.java)
     private val accel: Sensor? = sensors?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
@@ -88,13 +91,17 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
             "fastest=${accel?.minDelay}us listening=$listening present=${Build.VERSION.SDK_INT >= 34}")
     }
 
+    /**
+     * Stops once the moments told last are finished: each is read [FinishAfterMillis] after it was told, with the
+     * accelerometer still listening, and the report follows them.
+     */
     fun stop() {
-        sensors?.unregisterListener(this)
-        worker.post {
+        worker.postDelayed({
+            sensors?.unregisterListener(this)
             report()
             thread.quitSafely()
-        }
-        fences.shutdown()
+            fences.shutdown()
+        }, FinishAfterMillis + StopSlackMillis)
     }
 
     /** A touch on the window, before the views see it. */
@@ -238,6 +245,8 @@ internal class KeyOnsetMeasure(private val activity: Activity, private val mode:
         /** About 16 s at 500 Hz. */
         const val Samples = 8_192
         const val FinishAfterMillis = 700L
+        /** How long after the last moment's finish [stop] ends: past it, whatever the worker's clock reads. */
+        const val StopSlackMillis = 50L
         const val FenceWaitMillis = 500L
         /** The samples before a vibration taken for the noise, and how long after it to look. */
         const val BaselineNanos = 60_000_000L
