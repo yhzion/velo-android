@@ -669,9 +669,12 @@ internal fun ListKeyOrigin(modifier: Modifier = Modifier) {
     Box(modifier.testTag("keyboard-chip-origin").drawBehind { dashedBox(accent, line.toPx(), corner.toPx()) })
 }
 
+/** How far under the remove zone's middle its words stand: a lifted cap is about 54 high, and the canvas sets the words 31.5 under its middle. */
+private val RemoveLabelDrop = 40.dp
+
 /**
  * What the list of keys turns into while a key of the bar is held off the bar (board SetClosedKeyboardTwoRemove):
- * dashes of the red on 10% of it, rounded 12, with a bin and "Drop to remove". Letting go there takes the key off;
+ * dashes of the red on 10% of it, rounded 12, with a bin and "Drop to remove" a little under its middle. Letting go there takes the key off;
  * letting go off the bar anywhere else leaves the key where it was.
  */
 @Composable
@@ -681,7 +684,9 @@ internal fun RemoveZone(modifier: Modifier = Modifier) {
     val corner = VeloTheme.medium(12.dp)
     Box(modifier.testTag("keyboard-remove-zone").drawBehind { dashedBox(c.dangerText, line.toPx(), corner.toPx(), c.danger.copy(alpha = 0.10f)) },
         contentAlignment = Alignment.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8)) {
+        // Under the zone's middle, where the canvas has it under the key: a key held in the middle does not cover the words.
+        Row(Modifier.testTag("keyboard-remove-zone-label").padding(top = VeloTheme.medium(RemoveLabelDrop) * 2),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8)) {
             Icon(BinIcon, null, Modifier.size(VeloTheme.medium(18.dp)), tint = c.dangerText)
             Text(RemoveZoneLabel, style = textAt(15f, FontWeight.SemiBold), color = c.dangerText, maxLines = 1)
         }

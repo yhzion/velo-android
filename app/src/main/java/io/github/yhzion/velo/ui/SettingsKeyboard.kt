@@ -166,7 +166,7 @@ private fun LayoutRow(layout: KeyBarLayout, used: KeyBarLayout, onPick: (KeyBarL
     Row(Modifier.fillMaxWidth().padding(top = VeloTheme.medium(2.dp), bottom = VeloTheme.space.s12), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SegmentMark)) {
         Box(Modifier.size(SegmentMark).clip(Capsule).background(c.accent))
-        Text(usedLayoutNote(used), Modifier.testTag("keyboard-layout-caption"), style = VeloTheme.type.caption, color = c.secondary)
+        Text(usedLayoutNote(used), Modifier.testTag("keyboard-layout-caption"), style = VeloTheme.type.caption.paragraph(CaptionLine), color = c.secondary)
     }
 }
 
@@ -254,6 +254,9 @@ private fun OneRowEditor(s: Settings) {
 /** The line of the hint under the preview: 19 at the caption's 13, as the canvas sets it. */
 private val HintLine = (19f / 13f).em
 
+/** The line of the page's other captions, what the screen uses and the list's group names: 18 at 13, as the canvas sets them. */
+private val CaptionLine = (18f / 13f).em
+
 /**
  * The keys that can be on the bar, by group, each as a keycap: one on the bar is dimmed and ticked, and a tap takes it
  * off or puts another on ([onTap]). A saved key that is no longer offered stays removable. A long press lifts a key to
@@ -266,6 +269,7 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, lifted: String?, hidden:
     val space = VeloTheme.space
     val offered = Settings.ALL_KEYS + onBar.filter { it !in Settings.ALL_KEYS }.distinct()
     val between = VeloTheme.medium(10.dp)
+    val caption = VeloTheme.type.caption.paragraph(CaptionLine)
     Column(
         Modifier.groupBleed().testTag("keyboard-key-chips").fillMaxWidth().then(if (hidden) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier)
             .padding(top = space.s4, bottom = space.s16, start = space.s16, end = space.s16),
@@ -275,7 +279,7 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, lifted: String?, hidden:
             val keys = offered.filter { keyGroup(it) == group }
             if (keys.isEmpty()) continue
             Text(group.caption, Modifier.fillMaxWidth().testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between)
-                .lineBox(VeloTheme.type.caption).semantics { heading() }, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
+                .lineBox(caption).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(between), verticalArrangement = Arrangement.spacedBy(between)) {
                 for (choice in keys) key(choice) { ListKey(choice, choice in onBar, choice == lifted, drag) { onTap(choice) } }
             }

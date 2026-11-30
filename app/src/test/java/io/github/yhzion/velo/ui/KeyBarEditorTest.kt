@@ -145,6 +145,13 @@ class KeyBarEditorTest {
         show(keyRules, opens = null)
         compose.onNodeWithTag("keyboard-layout-label", useUnmergedTree = true).assertTextEquals("Layout")
         compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses one row.")
+        // The captions are set on the canvas's line of 18: what the screen uses, and the list's group names.
+        // A group's name has 10 above it inside its box.
+        for ((tag, tall) in listOf("keyboard-layout-caption" to 18f, "keyboard-chip-group-modifiers" to 28f, "keyboard-chip-group-editing" to 28f,
+            "keyboard-chip-group-navigation" to 28f)) {
+            val box = compose.onNodeWithTag(tag).getBoundsInRoot()
+            assertEquals(tag, tall, (box.bottom - box.top).value, 0.5f)
+        }
         // The one row is chosen and marked; its editor shows.
         mark("One row").assertExists()
         mark("Two rows").assertDoesNotExist()
@@ -376,6 +383,9 @@ class KeyBarEditorTest {
         assertEquals(listOf("key-slash", "key-ctrl", "key-esc", "key-left"), previewOrder(bar).take(4))
         // The zone is as large as the list was, so the page does not move under the finger.
         val zone = compose.onNodeWithTag("keyboard-remove-zone").getBoundsInRoot()
+        // Its words stand 40 under its middle, clear of a key held there.
+        val words = compose.onNodeWithText("Drop to remove").getBoundsInRoot()
+        assertEquals(40f, ((words.top + words.bottom) / 2 - (zone.top + zone.bottom) / 2).value, 1f)
         val list = compose.onNodeWithTag("keyboard-key-chips").getBoundsInRoot()
         assertTrue("the zone lies inside the list's place", zone.top >= list.top && zone.bottom <= list.bottom && zone.left >= list.left && zone.right <= list.right)
         forgetHaptic()
