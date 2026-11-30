@@ -10,11 +10,12 @@
 //! `setMasterGain`, `setVary` and `reset`.
 //!
 //! The `Bank` is only borrowed for the length of a `render` call, and it has no locking either:
-//! it must stay alive and unchanged while a `render` may be running. To replace it (a new output
-//! sample rate), stop the stream first, or hand the new bank to the audio thread through the same
-//! queue and free the old one only after the callback has confirmed the switch. Switching to a
-//! bank of another rate with voices still sounding is safe on the audio thread, but they are cut
-//! or play at the wrong pitch: call `reset` with the switch.
+//! it must stay alive and unchanged while a `render` may be running. To replace it for one of
+//! another sample rate, stop the stream first and call `reset`: voices still sounding would be
+//! cut or play at the wrong pitch. To replace it for another family's at the same rate while the
+//! stream runs, call `retire` and render with `renderWith`, passing the old bank until
+//! `retiring` is false: the voices that began on the old bank fade out on it over
+//! `steal_fade_ms`, and new ones play from the new (`KeyPlayer.zig` does this).
 //!
 //! Manages overlapping voice slots, per-voice nominal gains, the overall gain of a sound family
 //! at the volume the owner picked (`masterGain`), equal-power stereo panning clamped to ±20% by
@@ -237,8 +238,12 @@ pub const Mixer = struct {
         rate: f64 = 1.0,
         gain_left: f32 = 0.0,
         gain_right: f32 = 0.0,
-        /// Set when a newer voice took this one's place: it fades out and then stops.
+        /// Set when a newer voice took this one's place, or its bank was retired: it fades out
+        /// and then stops.
         fading: bool = false,
+        /// Set by `retire`: the voice began on the bank before the one played now, and reads its
+        /// samples from there while it fades.
+        old: bool = false,
         /// Frames of the fade already rendered.
         fade_pos: u32 = 0,
     };
@@ -265,6 +270,26 @@ pub const Mixer = struct {
     /// Immediately silences all currently playing voices without changing configuration.
     pub fn reset(self: *Mixer) void {
         self.slots = @splat(.{});
+    }
+
+    /// The bank is about to be replaced by another family's at the same rate: every voice that
+    /// sounds starts fading out, as one that was taken over does, and goes on reading the bank
+    /// it began on, which `renderWith` is passed as `previous` until `retiring` is false.
+    pub fn retire(self: *Mixer) void {
+        for (&self.slots) |*slot| {
+            if (!slot.active) continue;
+            // One already fading keeps its place in its fade.
+            slot.fading = true;
+            slot.old = true;
+        }
+    }
+
+    /// Whether a voice that began on a retired bank still fades: that bank is still read.
+    pub fn retiring(self: *const Mixer) bool {
+        for (self.slots) |slot| {
+            if (slot.active and slot.old) return true;
+        }
+        return false;
     }
 
     /// Returns the number of voices still sounding, including taken-over voices that are fading
@@ -358,6 +383,13 @@ pub const Mixer = struct {
     /// of stereo frames written (`out.len / 2`): always the whole buffer, silence included. If
     /// `out.len` is odd, the trailing sample is zeroed.
     pub fn render(self: *Mixer, bank: *const Bank, out: []f32) usize {
+        return self.renderWith(bank, null, out);
+    }
+
+    /// `render`, with the bank that was retired (`retire`) for the voices still fading out on it;
+    /// null when there is none, and such a voice then stops at once. Both banks are of the same
+    /// sample rate.
+    pub fn renderWith(self: *Mixer, bank: *const Bank, previous: ?*const Bank, out: []f32) usize {
         @memset(out, 0.0);
         const frames = out.len / 2;
         if (frames == 0) return 0;
@@ -368,7 +400,11 @@ pub const Mixer = struct {
         var any_active = false;
         for (&self.slots) |*slot| {
             if (!slot.active) continue;
-            const buf = bank.samples(slot.voice, slot.variant);
+            const source = if (slot.old) previous orelse {
+                slot.active = false;
+                continue;
+            } else bank;
+            const buf = source.samples(slot.voice, slot.variant);
             if (buf.len == 0 or (slot.fading and slot.fade_pos >= fade_frames)) {
                 slot.active = false;
                 continue;
@@ -802,6 +838,114 @@ test "KeyMixer: repeat level curve eases monotonically from -16 dB to -24 dB ove
     try testing.expectEqual(Voice.tick_a.nominalLevelDb(), repeat_start_db);
     try testing.expectEqual(Voice.tick_b.nominalLevelDb(), repeat_start_db);
     try testing.expectEqual(@as(f32, -8.0), repeat_end_db - repeat_start_db);
+}
+
+test "KeyMixer: a retired bank's voices fade out on it over 2.5 ms while new ones play from the new bank" {
+    var hand = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer hand.deinit(testing.allocator);
+    var felt = try Bank.init(testing.allocator, 48_000, .felt, KeySynth.default_seed);
+    defer felt.deinit(testing.allocator);
+    const fade = stealFadeFrames(48_000);
+    try testing.expectEqual(@as(u32, 120), fade);
+
+    var mixer = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    try testing.expect(!mixer.retiring());
+    const space = mixer.trigger(.space, 0.0);
+    var before: [300 * 2]f32 = undefined;
+    _ = mixer.render(&hand, &before);
+    const hand_space = hand.samples(.space, 0);
+    for (0..300) |i| try testing.expectApproxEqAbs(hand_space[i] * space.gain_left, before[i * 2], 1e-7);
+
+    // The hand's voices are retired, and a press starts on the felt's in the same instant.
+    mixer.retire();
+    try testing.expect(mixer.retiring());
+    const base = mixer.trigger(.base, 0.0);
+    try testing.expectEqual(@as(usize, 2), mixer.activeVoices());
+
+    // In bursts shorter than the fade, as a callback gives them: Space goes on from where it
+    // was, in the hand's samples, down a straight ramp to silence; the new press is the felt's,
+    // from its first sample.
+    const felt_base = felt.samples(.base, 0);
+    var out: [48 * 2]f32 = undefined;
+    var frame: usize = 0;
+    var previous = before[299 * 2];
+    var largest_step: f32 = 0.0;
+    for (0..4) |burst| {
+        // Still read through the whole fade, and no longer after it.
+        try testing.expectEqual(burst * 48 < fade, mixer.retiring());
+        _ = mixer.renderWith(&felt, &hand, &out);
+        for (0..48) |i| {
+            const ramp: f32 = if (frame < fade) @as(f32, @floatFromInt(fade - frame)) / @as(f32, @floatFromInt(fade)) else 0.0;
+            const tail = hand_space[300 + frame] * space.gain_left * ramp;
+            const fresh = felt_base[frame] * base.gain_left;
+            try testing.expectApproxEqAbs(tail + fresh, out[i * 2], 1e-6);
+            // The old voice alone, to judge the click: the output less the new press.
+            const old_alone = out[i * 2] - fresh;
+            largest_step = @max(largest_step, @abs(old_alone - previous));
+            previous = old_alone;
+            frame += 1;
+        }
+    }
+    try testing.expect(!mixer.retiring());
+    try testing.expectEqual(@as(usize, 1), mixer.activeVoices());
+
+    // No click: the faded voice never steps further between two samples than the voice itself
+    // does while it rings (its own slope) plus one step of the ramp. Cut dead it could step by
+    // its whole level, several times that.
+    var slope: f32 = 0.0;
+    var level: f32 = 0.0;
+    for (300..300 + fade) |i| {
+        slope = @max(slope, @abs(hand_space[i] - hand_space[i - 1]) * space.gain_left);
+        level = @max(level, @abs(hand_space[i]) * space.gain_left);
+    }
+    try testing.expect(largest_step <= slope + level / @as(f32, @floatFromInt(fade)) + 1e-6);
+    try testing.expect(level > 3.0 * largest_step);
+
+    // With the retired bank no longer passed, a voice still fading on it stops at once: nothing
+    // is read from a bank that is not there.
+    var late = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    _ = late.trigger(.space, 0.0);
+    late.retire();
+    _ = late.trigger(.base, 0.0);
+    _ = late.renderWith(&felt, null, &out);
+    try testing.expect(!late.retiring());
+    try testing.expectEqual(@as(usize, 1), late.activeVoices());
+    for (0..48) |i| try testing.expectApproxEqAbs(felt_base[i] * base.gain_left, out[i * 2], 1e-7);
+
+    // A voice that was already fading (it was taken over) keeps its place in its fade: 100
+    // frames into it, it is done 20 frames after the bank is retired, while the sixteen that
+    // only now begin to fade last their whole 120.
+    var crowded = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    for (0..max_voices + 1) |_| _ = crowded.trigger(.enter, 0.0);
+    var hundred: [100 * 2]f32 = undefined;
+    _ = crowded.render(&hand, &hundred);
+    try testing.expectEqual(max_voices + 1, crowded.activeVoices());
+    crowded.retire();
+    try testing.expect(crowded.retiring());
+    _ = crowded.renderWith(&felt, &hand, &out);
+    try testing.expectEqual(max_voices, crowded.activeVoices());
+    _ = crowded.renderWith(&felt, &hand, &out);
+    try testing.expectEqual(max_voices, crowded.activeVoices());
+    try testing.expect(crowded.retiring());
+    _ = crowded.renderWith(&felt, &hand, &out);
+    try testing.expect(!crowded.retiring());
+    try testing.expectEqual(@as(usize, 0), crowded.activeVoices());
+
+    // Plain `render` knows of no retired bank: a voice left fading on one stops at once, and is
+    // not played on from the bank given.
+    var plain = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    _ = plain.trigger(.space, 0.0);
+    plain.retire();
+    _ = plain.render(&hand, &out);
+    try testing.expect(!plain.retiring());
+    try testing.expectEqual(@as(usize, 0), plain.activeVoices());
+    for (out) |s| try testing.expectEqual(@as(f32, 0.0), s);
+
+    // `reset` forgets the retired voices too.
+    _ = mixer.trigger(.nav, 0.0);
+    mixer.retire();
+    mixer.reset();
+    try testing.expect(!mixer.retiring());
 }
 
 test "KeyMixer: three volumes 6 dB apart, and a family's trim on top, as the Sound board plays them" {
