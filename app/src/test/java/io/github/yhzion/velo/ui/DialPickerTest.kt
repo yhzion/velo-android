@@ -5,7 +5,11 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.*
@@ -29,6 +33,38 @@ import org.robolectric.annotation.GraphicsMode
 class DialPickerTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    @Test fun focusedDialBrowsesDismissesAndDropsAKeyHeldAcrossReplacement() {
+        var open by mutableStateOf(false)
+        var generation by mutableLongStateOf(0)
+        var index by mutableIntStateOf(0)
+        var confirmations = 0
+        compose.setContent {
+            Box(Modifier.testTag("dial-input").dialNavigation(
+                "Next action dial 1", true, open, if (open) "Confirm choice" else "Open preview",
+                if (open) "Choice $index" else null, generation,
+                activate = { if (open) confirmations++; open = !open },
+                turn = { index += it; true }, dismiss = { open = false },
+            ))
+        }
+        val dial = compose.onNodeWithTag("dial-input")
+        dial.performSemanticsAction(SemanticsActions.RequestFocus)
+        dial.performKeyInput { pressKey(Key.Enter) }
+        compose.runOnIdle { assertTrue(open); assertEquals(0, confirmations) }
+        dial.performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertEquals(1, index) }
+        val actions = dial.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle { assertTrue(actions.single { it.label == "Previous choice" }.action()); assertEquals(0, index) }
+        dial.performKeyInput { keyDown(Key.Enter) }
+        compose.runOnIdle { generation++ }
+        dial.performKeyInput { keyUp(Key.Enter) }
+        compose.runOnIdle { assertTrue(open); assertEquals(0, confirmations) }
+        dial.performKeyInput { pressKey(Key.Escape) }
+        compose.runOnIdle { assertFalse(open); assertEquals(0, confirmations) }
+        dial.performClick()
+        dial.performClick()
+        compose.runOnIdle { assertFalse(open); assertEquals(1, confirmations) }
+    }
 
     @Test fun changeOneDuplicateInPlaceAndReloadItsRole() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("dial-layout", Context.MODE_PRIVATE)

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -10,6 +11,19 @@ class ActionDialTest {
         assertNull(DialRole.of("Dial.Next.0"))
         assertNull(DialRole.of("Dial.Next.1.extra"))
         assertEquals("Next action dial 3", spokenKeyName("Dial.Next.3"))
+    }
+
+    @Test fun changingHandsRestoresOnlyTheChoiceFromTheSameQuestionAndPane() {
+        val pane = PaneAddress("session", "tab", "left")
+        val screen = ActionScreen(5, 8, ActionRecord("request", "blocked", "question", "now", "pi", 9, "Pick"), "One or Two")
+        val options = listOf(ActionOption("One", "First", "1"), ActionOption("Two", "Second", "2"))
+        fun menu(target: PaneAddress, source: ActionScreen, entries: List<ActionOption> = options) =
+            PaneMenu.Terminal(ActionPreview("host", target, source, entries, null, TabAgent.Pi))
+        val mark = DialBookmark("Dial.Next.2", menu(pane, screen), 1)
+        assertEquals(1, mark.indexIn(menu(pane, screen)))
+        assertEquals(0, mark.indexIn(menu(pane, screen.copy(revision = 9))))
+        assertEquals(0, mark.indexIn(menu(pane.copy(block = "right"), screen)))
+        assertEquals(0, mark.indexIn(menu(pane, screen, options.take(1))))
     }
 
     @Test fun revealOnlyTheClippedDialWhenNoCompleteEquivalentIsVisible() {
