@@ -24,12 +24,16 @@ import (
 // which leaves a copy waiting on a remote that stays quiet after the core is gone. One
 // bridge serves both routes: the stream is an SSH channel either way (the tailnet only
 // carries the SSH connection under it), so newConn's tailnet server is not involved.
-//
-// done is closed when both goroutines have returned.
-func bridge(conn net.Conn) (fd int, done <-chan struct{}, err error) {
+func bridge(conn net.Conn) (int, error) {
+	return bridgeWithDone(conn, nil)
+}
+
+// bridgeWithDone is bridge with an optional done channel (used by tests to observe both
+// copy goroutines returning); when done is nil no watcher goroutine is spawned.
+func bridgeWithDone(conn net.Conn, done chan<- struct{}) (int, error) {
 	fds, err := socketpair()
 	if err != nil {
-		return -1, nil, err
+		return -1, err
 	}
 	f := os.NewFile(uintptr(fds[1]), "rexssh-bridge")
 	// FileConn dups the fd as non-blocking on the poller, so Close wakes a blocked Read;
@@ -38,9 +42,10 @@ func bridge(conn net.Conn) (fd int, done <-chan struct{}, err error) {
 	f.Close()
 	if err != nil {
 		syscall.Close(fds[0])
-		return -1, nil, err
+		return -1, err
 	}
-	return fds[0], pipe(c, conn), nil
+	pipe(c, conn, done)
+	return fds[0], nil
 }
 
 func socketpair() ([2]int, error) {
@@ -56,7 +61,7 @@ func socketpair() ([2]int, error) {
 }
 
 // pipe copies between local (the Go end of the socketpair) and remote until either ends.
-func pipe(local, remote net.Conn) <-chan struct{} {
+func pipe(local, remote net.Conn, done chan<- struct{}) {
 	var once sync.Once
 	closeBoth := func() {
 		once.Do(func() {
@@ -64,10 +69,7 @@ func pipe(local, remote net.Conn) <-chan struct{} {
 			remote.Close()
 		})
 	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { // remote → core
-		defer wg.Done()
+	remoteToCore := func() {
 		buf := make([]byte, 32<<10)
 		coreGone := false
 		for {
@@ -85,16 +87,28 @@ func pipe(local, remote net.Conn) <-chan struct{} {
 				return
 			}
 		}
-	}()
-	go func() { // core → remote
-		defer wg.Done()
+	}
+	coreToRemote := func() {
 		io.Copy(remote, local)
 		closeBoth()
+	}
+	if done == nil {
+		go remoteToCore()
+		go coreToRemote()
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		remoteToCore()
 	}()
-	done := make(chan struct{})
+	go func() {
+		defer wg.Done()
+		coreToRemote()
+	}()
 	go func() {
 		wg.Wait()
 		close(done)
 	}()
-	return done
 }

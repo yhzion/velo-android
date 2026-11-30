@@ -10,7 +10,6 @@ object VeloCore {
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
     @JvmStatic external fun connect(core: Long, url: String, reconnectToken: String?)
-    @JvmStatic external fun disconnect(core: Long)
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun destroy(core: Long)
     @JvmStatic external fun selectSession(core: Long, sessionId: String)
@@ -26,7 +25,6 @@ object VeloCore {
     /** [live]: a pinch is still changing [scale]; a scale that is not live follows when it settles. */
     @JvmStatic external fun paneScale(core: Long, block: String, scale: Float, live: Boolean)
     @JvmStatic external fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float)
-    @JvmStatic external fun paneTouch(core: Long, block: String, action: Int, x: Float, y: Float)
     @JvmStatic external fun paneFind(core: Long, block: String, needle: String, direction: Int): Long
     @JvmStatic external fun paneCopy(core: Long, block: String, viewport: Boolean): String
     @JvmStatic external fun paneBracketedPaste(core: Long, block: String): Boolean

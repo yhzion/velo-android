@@ -99,8 +99,6 @@ class VeloSizes(
     val control: Dp = 48.dp,
     /** The thickness of a capsule that holds several icons: its round controls and 2 around them (Sidebar board, sidebar-actions: 52). */
     val capsule: Dp = 48.dp + medium(2f) * 2,
-    /** One icon's share of that capsule's length (L06 55.5). */
-    val capsuleCell: Dp = 56.dp,
     /** How far a selected cell stays inside its capsule (Controls board: the segmented track's 3 around its cells). */
     val cellInset: Dp = medium(3f),
     /** An icon in a control (D12 ink 22.0 to 27.8; a Material icon inks five sixths of its box). */
@@ -111,10 +109,6 @@ class VeloSizes(
     val row: Dp = medium(60f),
     /** A tab's row in the sidebar (Controls board, sample-tab-row: 56). */
     val tabRow: Dp = medium(56f),
-    /** A section header of the list (Sidebar board, session header: 44; kept at the least touch target). */
-    val sectionHeader: Dp = medium(44f),
-    /** The selected pill's distance from the list's edge (D12 18.1, L06 17.9). */
-    val rowInset: Dp = 18.dp,
     /** From the pill's edge to the row's tile (L06 19.7). */
     val rowPadding: Dp = 20.dp,
     /** From the tile to the title (D12 15.5; L06 puts the title 69.3 from the pill's edge, which is padding, tile and this). */
@@ -279,14 +273,11 @@ fun veloSizes(size: UiSize): VeloSizes {
     return VeloSizes(
         control = control,
         capsule = control + medium(2f) * (2 * f),
-        capsuleCell = base.capsuleCell.at(MinTouch),
         cellInset = base.cellInset.s(),
         icon = base.icon.s(),
         iconSmall = base.iconSmall.s(),
         row = base.row.at(MinTouch),
         tabRow = base.tabRow.at(MinTouch),
-        sectionHeader = base.sectionHeader.at(MinTouch),
-        rowInset = base.rowInset.s(),
         rowPadding = base.rowPadding.s(),
         rowGap = base.rowGap.s(),
         mark = base.mark.at(6.dp),

@@ -717,13 +717,12 @@ fun rowAnchor(tabs: List<String>, closing: Set<String>, anchor: String): Int {
 }
 
 /**
- * Whether a tab's close waits a while for Undo before it is sent (#228): only a close nobody was
- * [asked] about, since a question was an answer already, and only while the overview is [inSight]
- * to show the Undo note. Not the [lastTab]'s, whose close takes the overview away with it, unless
- * the overview [stays] after it (with the session strip, #247).
+ * Whether a tab's close waits a while for Undo before it is sent (#228): only while the overview
+ * is [inSight] to show the Undo note. Not the [lastTab]'s, whose close takes the overview away with
+ * it, unless the overview [stays] after it (with the session strip, #247).
  */
-fun undoable(asked: Boolean, lastTab: Boolean, inSight: Boolean, stays: Boolean = false): Boolean =
-    !asked && (!lastTab || stays) && inSight
+fun undoable(lastTab: Boolean, inSight: Boolean, stays: Boolean = false): Boolean =
+    (!lastTab || stays) && inSight
 
 /**
  * The close that waits for Undo, one at a time: another close, leaving the overview or the end of

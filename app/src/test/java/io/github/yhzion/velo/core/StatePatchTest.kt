@@ -14,7 +14,7 @@ class StatePatchTest {
         assertEquals(1, requests)
     }
 
-    private val scalars = """"status":"connected","server":"rex","url":"wss://rex","account":"me","hosts":[],"hostsHash":"","session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","session":"s","window":"w","focused":"b","forwards":[]"""
     private val collections = """"sessions":[{"id":"s","tabs":[{"id":"w"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"old"}}"""
     private val full = "{$scalars,$collections}"
 

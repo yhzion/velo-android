@@ -47,6 +47,7 @@ class GalleryActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
         val pattern = PatternView(this)
+        measureBackdrop = true
         val source = BackdropSource(views = { listOf(pattern) }, window = window)
         setContent {
             VeloTheme {

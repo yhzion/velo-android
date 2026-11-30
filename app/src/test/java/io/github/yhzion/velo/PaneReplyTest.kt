@@ -24,7 +24,7 @@ class PaneReplyTest {
     }
 
     private fun plan(reason: String?, agent: String?, choices: List<String>? = listOf("A", "B"), kind: PaneAlertKind = PaneAlertKind.Blocked,
-                     record: String = "claude", updatedAt: String? = at) = replyPlan(kind, reason, agent, choices, record, updatedAt)
+                     updatedAt: String? = at) = replyPlan(kind, reason, agent, choices, updatedAt)
 
     @Test fun onlyMeasuredPromptsGetButtons() {
         val question = replyButtons(plan("question", "claude-code"))
@@ -62,8 +62,6 @@ class PaneReplyTest {
         // Nothing to check the prompt against.
         assertNull(plan("permission", "claude", updatedAt = null))
         assertNull(plan("permission", "claude", updatedAt = ""))
-        // Claude Code and Codex report their own prompts on the root record, whose id is "".
-        assertEquals(ReplyPlan.Permission(ReplyAgent.Claude), plan("permission", "claude-code", record = ""))
         assertEquals(emptyList<ReplyButton>(), replyButtons(null))
     }
 

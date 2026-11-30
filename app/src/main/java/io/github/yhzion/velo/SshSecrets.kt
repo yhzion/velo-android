@@ -203,7 +203,7 @@ class SshSecrets(
      */
     @Synchronized
     fun keys(): List<SshKey> {
-        val phone = sshKey(PHONE_ID, true, publicLine())
+        val phone = phoneKey(publicLine())
         return listOf(phone) + importedIds().mapNotNull { id -> prefs.getString(IMPORTED_PUBLIC + id, null)?.let { importedKey(id, it) } }
     }
 
@@ -497,7 +497,7 @@ class SshSecrets(
     private fun importedIds(): List<String> =
         prefs.getString(IMPORTED_IDS, null)?.split(ID_SEPARATOR)?.filter { it.isNotEmpty() }.orEmpty()
 
-    private fun sshKey(id: String, phone: Boolean, line: String) = SshKey(id, phone, line, sshFingerprint(line).orEmpty())
+    private fun phoneKey(line: String) = SshKey(PHONE_ID, true, line, sshFingerprint(line).orEmpty())
 
     /** The imported key [id] whose public line is [line], with the comment kept for it. */
     private fun importedKey(id: String, line: String) = SshKey(id, false, line, sshFingerprint(line).orEmpty(), prefs.getString(IMPORTED_COMMENT + id, null))
@@ -505,7 +505,7 @@ class SshSecrets(
     /** The key kept whose public key is [line]'s (its type and Base64; a comment does not count); null when none. */
     private fun kept(line: String): SshKey? {
         val key = publicKeyOf(line)
-        prefs.getString(PUBLIC, null)?.takeIf { publicKeyOf(it) == key }?.let { return sshKey(PHONE_ID, true, it) }
+        prefs.getString(PUBLIC, null)?.takeIf { publicKeyOf(it) == key }?.let { return phoneKey(it) }
         for (id in importedIds()) {
             val other = prefs.getString(IMPORTED_PUBLIC + id, null) ?: continue
             if (publicKeyOf(other) == key) return importedKey(id, other)

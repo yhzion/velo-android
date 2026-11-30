@@ -143,10 +143,6 @@ class HostConnection(
      */
     var failure by mutableStateOf<ConnectionFailure?>(null)
         private set
-    /** [failure]'s text. */
-    val lastFailure: String? get() = failure?.text
-    /** The one-line command that fixes [failure], for "Copy command"; null when it has none. */
-    val failureFix: String? get() = failure?.fix?.ifEmpty { null }
 
     /**
      * The failure the core stopped on ([mayReconnectAutomatically] false): only [reconnect] dials
@@ -347,9 +343,6 @@ class HostConnection(
     /** Main-thread API. Keep data immutable until done, which runs once on main; null
      * means confirmed. A failure can be partial ([ComposerFailure.wroteNothing] is false then):
      * never automatically retry it. */
-    fun sendComposer(session: String, block: String, text: String, name: String?, data: ByteArray?, done: (ComposerFailure?) -> Unit) =
-        sendComposer(session, block, text, name, data, composerTarget(session, block), done)
-
     fun sendComposer(session: String, block: String, text: String, name: String?, data: ByteArray?, epoch: Long, done: (ComposerFailure?) -> Unit): Boolean {
         fun reject(failure: ComposerFailure): Boolean {
             done(failure)
@@ -465,7 +458,6 @@ class HostConnection(
     fun pan(block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
         if (!destroyed) VeloCore.panePan(core, block, dxPx, dyPx, xPx, yPx)
     }
-    fun touch(block: String, action: Int, x: Float, y: Float) { if (!destroyed) VeloCore.paneTouch(core, block, action, x, y) }
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
     fun find(block: String, needle: String, direction: Int = 0): Long =
         if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction)

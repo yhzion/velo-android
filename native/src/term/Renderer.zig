@@ -161,7 +161,6 @@ const R = struct {
     img_tex_above: std.ArrayList(gl.GLuint) = .empty,
     clear_rgb: [3]u8 = .{ 0, 0, 0 },
     scratch: std.ArrayList(u8) = .empty,
-    last_gen: u64 = 0,
     /// Leading instances of `frame` that are cell backgrounds.
     bg_count: usize = 0,
     /// Where the keyboard's composition starts in `frame`; it runs to the end.
@@ -1001,7 +1000,6 @@ fn buildRows(r: *R) !c.GhosttyRenderStateColors {
     var dirty: c.GhosttyRenderStateDirty = 0;
     _ = c.ghostty_render_state_get(r.state, c.GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
     if (dirty == c.GHOSTTY_RENDER_STATE_DIRTY_FULL) full = true;
-    r.last_gen = p.generation();
 
     var colors: c.GhosttyRenderStateColors = .{ .size = @sizeOf(c.GhosttyRenderStateColors) };
     _ = c.ghostty_render_state_get(r.state, c.GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
@@ -1804,9 +1802,8 @@ test "operator bitmap slices preserve cursor, style and selection cell boundarie
     defer r.frame.deinit(allocator);
 
     // Select the final '=' only, keeping '!' on the preceding cell unselected.
-    p.touch(0, 8 * 6 + 1, 2);
-    p.touch(1, 9 * 6 + 1, 2);
-    p.touch(2, 9 * 6 + 1, 2);
+    p.selectWord(8 * 6 + 1, 2);
+    _ = p.moveSelectionHandle(true, 8 * 6 + 1, 2);
     try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_update(r.state, p.term));
     var colors: c.GhosttyRenderStateColors = .{ .size = @sizeOf(c.GhosttyRenderStateColors) };
     _ = c.ghostty_render_state_get(r.state, c.GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);

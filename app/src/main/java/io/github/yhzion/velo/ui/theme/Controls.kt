@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -153,23 +152,18 @@ fun GroupHeader(text: String, modifier: Modifier = Modifier, first: Boolean = fa
 }
 
 /**
- * A group of rows. On the sheet it is drawn as the redesign's group: no fill, a border of the
- * divider, the group radius (Controls board). On an overlay it is a glass card (Overlays board,
- * the examples in Add Remote). Put a [GroupDivider] between two rows.
+ * A group of rows on the settings sheet: no fill, a border of the divider, the group radius
+ * (Controls board). Put a [GroupDivider] between two rows.
  */
 @Composable
 fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val s = VeloTheme.sizes
     val c = VeloTheme.surface
-    val onOverlay = c === VeloTheme.colors.overlay
-    val frame = if (onOverlay) Modifier.clip(rounded(VeloTheme.radii.card)).background(c.glass)
-    else rounded(VeloTheme.radii.group).let { shape -> Modifier.clip(shape).border(hairline(), c.divider, shape) }
-    val start = VeloTheme.medium(if (onOverlay) 14.dp else GroupStart)
-    val end = VeloTheme.medium(if (onOverlay) 14.dp else GroupEnd)
+    val shape = rounded(VeloTheme.radii.group)
+    val start = VeloTheme.medium(GroupStart)
+    val end = VeloTheme.medium(GroupEnd)
     // On the sheet the rows sit inside the border, as the boards' do (their border adds to the group).
-    val rim = if (onOverlay) 0.dp else hairline()
     CompositionLocalProvider(LocalGroupEnd provides end, LocalGroupStart provides start) {
-        Column(modifier.fillMaxWidth().then(frame).padding(rim).padding(start = start, end = end), content = content)
+        Column(modifier.fillMaxWidth().clip(shape).border(hairline(), c.divider, shape).padding(hairline()).padding(start = start, end = end), content = content)
     }
 }
 
@@ -494,42 +488,25 @@ fun VeloSlider(
 
 /**
  * One choice of a few (Controls board, sample-segmented): a glass track with an even rim whose
- * selected cell is the lighter glass. The cells are as wide as their words; where the control
- * is given more room they share it, and where it is given less they are cut short alike. In the
- * settings sheet the choices wrap instead of being cut. The whole height of the track takes a
- * cell's tap; the lighter cell is drawn inside it. [optionTag] gives each cell its test tag,
- * such as `appearance-size-medium`; the control's own is set on [modifier].
+ * selected cell is the lighter glass. Whole choices wrap instead of abbreviating their names.
+ * The whole height of the track takes a cell's tap; the lighter cell is drawn inside it.
+ * [optionTag] gives each cell its test tag, such as `appearance-size-medium`; the control's
+ * own is set on [modifier].
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> VeloSegmented(
     options: List<T>, selected: T, label: (T) -> String, modifier: Modifier = Modifier, optionTag: ((T) -> String)? = null,
     /** The room at each side of a cell's words: 12, or more where the words are short (Row, Grid: 14). */
     cellPadding: Dp = VeloTheme.space.s12,
-    /** In the settings sheet, the cells share the width the control is given (a filter as wide as its page). */
+    /** When true, the cells share the width the control is given (a filter as wide as its page). */
     stretch: Boolean = false,
     onPick: (T) -> Unit,
 ) {
-    val s = VeloTheme.sizes
     fun tag(option: T) = if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier
-    if (LocalSettingsPanel.current) {
-        SettingsChoices(options, selected, label, modifier, ::tag, cellPadding, stretch, onPick)
-        return
-    }
-    Layout(
-        content = { for (option in options) SegmentCell(label(option), option == selected, Modifier.fillMaxHeight(), tag(option), cellPadding) { onPick(option) } },
-        modifier = modifier.height(s.control).glassControl(Capsule).selectableGroup().padding(horizontal = s.cellInset),
-    ) { measurables, constraints ->
-        val height = constraints.maxHeight
-        val wanted = measurables.map { it.maxIntrinsicWidth(height) }
-        val widths = segmentWidths(wanted, constraints.minWidth, constraints.maxWidth)
-        val cells = measurables.mapIndexed { i, m -> m.measure(Constraints.fixed(widths[i], height)) }
-        layout(widths.sum(), height) {
-            var x = 0
-            for (cell in cells) {
-                cell.placeRelative(x, 0)
-                x += cell.width
-            }
-        }
+    // The pill radius is half the track's height: one line reads as a capsule, two as a rounded box.
+    FlowRow(modifier.glassControl(rounded(VeloTheme.radii.pill)).selectableGroup().padding(horizontal = VeloTheme.sizes.cellInset)) {
+        for (option in options) SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f) else Modifier, tag(option), cellPadding) { onPick(option) }
     }
 }
 
@@ -556,18 +533,6 @@ private fun SegmentCell(text: String, current: Boolean, modifier: Modifier, tag:
             text, Modifier.padding(horizontal = padding).saidBy(text), style = VeloTheme.type.control, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
             color = if (current) c.onGlass else c.secondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-/** Keep choices together on the track, but wrap whole choices instead of abbreviating their names. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> SettingsChoices(
-    options: List<T>, selected: T, label: (T) -> String, modifier: Modifier, tag: (T) -> Modifier, cellPadding: Dp, stretch: Boolean, onPick: (T) -> Unit,
-) {
-    // The pill radius is half the track's height: one line reads as a capsule, two as a rounded box.
-    FlowRow(modifier.glassControl(rounded(VeloTheme.radii.pill)).selectableGroup().padding(horizontal = VeloTheme.sizes.cellInset)) {
-        for (option in options) SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f) else Modifier, tag(option), cellPadding) { onPick(option) }
     }
 }
 
@@ -679,18 +644,5 @@ fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier, contentDescr
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(Icons.Default.Close, contentDescription, Modifier.size(if (small) VeloTheme.medium(18.dp) else VeloTheme.space.s20), tint = c.onGlass) }
-}
-
-/**
- * The widths of the cells of a segmented capsule that want [wanted], in a capsule at least
- * [min] and at most [max] wide: what they want when it fits, with the room left over shared
- * evenly, and otherwise each cut by the same share.
- */
-fun segmentWidths(wanted: List<Int>, min: Int, max: Int): List<Int> {
-    if (wanted.isEmpty()) return wanted
-    val total = wanted.sum()
-    if (total > max) return wanted.map { (it.toLong() * max / total).toInt() }
-    val spare = (min - total).coerceAtLeast(0)
-    return wanted.mapIndexed { i, w -> w + spare / wanted.size + if (i < spare % wanted.size) 1 else 0 }
 }
 

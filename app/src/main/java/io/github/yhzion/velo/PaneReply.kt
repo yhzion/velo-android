@@ -101,10 +101,9 @@ internal fun claudeChoices(message: String?): List<String>? {
  * The plan for a notification of [kind] with the program's [reason] (`kind` of its status),
  * from [agent], with the [choices] its message lists. Only a blocked status record with a
  * report time gets one: without it the answer could not be checked against the prompt that
- * is up. [record] is the record's id, "" for the root record, which is how Claude Code and
- * Codex report their own prompts.
+ * is up.
  */
-internal fun replyPlan(kind: PaneAlertKind, reason: String?, agent: String?, choices: List<String>?, record: String, updatedAt: String?): ReplyPlan? {
+internal fun replyPlan(kind: PaneAlertKind, reason: String?, agent: String?, choices: List<String>?, updatedAt: String?): ReplyPlan? {
     if (kind != PaneAlertKind.Blocked || updatedAt.isNullOrEmpty()) return null
     val who = when (TabAgent.from(agent)) {
         TabAgent.Claude -> ReplyAgent.Claude
@@ -223,7 +222,7 @@ internal data class ReplyTarget(
     val id: Int,
     val title: String,
 ) {
-    val plan: ReplyPlan? get() = replyPlan(PaneAlertKind.Blocked, reason, agent, choices, record, updatedAt)
+    val plan: ReplyPlan? get() = replyPlan(PaneAlertKind.Blocked, reason, agent, choices, updatedAt)
     /** Names the prompt: its pane's record and report. A newer prompt has another. */
     val prompt: String get() = listOf(address.session, address.block, record, reason.orEmpty(), updatedAt.orEmpty()).joinToString("\u0000")
 

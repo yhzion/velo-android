@@ -349,7 +349,6 @@ private fun readKeyFile(context: Context, uri: Uri): String? = try {
 internal fun SshKeySettings(secrets: SshSecrets, io: CoroutineContext = Dispatchers.IO) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sizes = VeloTheme.sizes
     val c = VeloTheme.surface
     // Each change of the keys reads them again.
     var reads by remember { mutableIntStateOf(0) }

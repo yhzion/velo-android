@@ -63,14 +63,8 @@ pub const methods = struct {
     /// Takes `blockCall`. Whether the terminal echoes typed input; not_found on Windows.
     pub const terminalInputMode = "com.superlogical.terminal.input_mode";
     pub const terminalResize = "com.superlogical.terminal.resize";
-    /// Takes `blockCall`.
-    pub const terminalSize = "com.superlogical.terminal.size";
     /// Takes no payload.
     pub const whoami = "server.whoami";
-    /// Takes no payload.
-    pub const hostsList = "hosts.list";
-    pub const hostsPut = "hosts.put";
-    pub const hostsRemove = "hosts.remove";
     pub const moveSession = "session.move";
 };
 
@@ -783,35 +777,6 @@ pub fn terminalBlobRead(gpa: Allocator, session: Id, block: Id, id: i64, offset:
     return b.finish();
 }
 
-/// `hosts.put` of a new entry with one endpoint. The app never rewrites an existing entry,
-/// so it never has to carry fields it does not know.
-pub fn hostsPut(gpa: Allocator, id: []const u8, label: []const u8, url: []const u8) Allocator.Error![]u8 {
-    var b: Builder = .init(gpa);
-    defer b.deinit();
-    b.begin();
-    b.key("host");
-    b.begin();
-    b.field("id", id);
-    b.field("label", label);
-    b.key("endpoints");
-    b.beginArray();
-    b.string(url);
-    b.endArray();
-    b.field("added_from", "Velo");
-    b.end();
-    b.end();
-    return b.finish();
-}
-
-pub fn hostsRemove(gpa: Allocator, id: []const u8) Allocator.Error![]u8 {
-    var b: Builder = .init(gpa);
-    defer b.deinit();
-    b.begin();
-    b.field("id", id);
-    b.end();
-    return b.finish();
-}
-
 /// The shell starts in `cwd` when it is given. The server takes an absolute path only: it
 /// does not expand `~`, and any other path starts the shell in the home directory.
 fn shellLayout(b: *Builder, cwd: ?[]const u8) void {
@@ -1018,8 +983,6 @@ pub const Intent = union(enum) {
     /// A finger went down on this pane.
     touch: Id,
     setting: struct { key: []const u8, value: json.Value },
-    hosts_put: struct { id: []const u8, label: []const u8, url: []const u8 },
-    hosts_remove: []const u8,
     /// Detach the selected session; the control connection stays.
     detach,
     /// Resume a parked session, preferring this id when it is still listed.
@@ -1056,7 +1019,7 @@ pub const UndoMove = union(enum) {
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
-/// hostsPut{id,label,url}, hostsRemove{id}, detach, resumeSession{session?}, fence{prefix?},
+/// detach, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1); a paste without `confirmed` is not confirmed. Everything returned
@@ -1068,7 +1031,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, hostsPut, hostsRemove, detach, resumeSession, fence, moveSession };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, detach, resumeSession, fence, moveSession };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1203,12 +1166,6 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .key = model.str(model.get(root, "key")) orelse return .unknown,
             .value = model.get(root, "value") orelse json.Value.null,
         } },
-        .hostsPut => return .{ .hosts_put = .{
-            .id = model.str(model.get(root, "id")) orelse return .unknown,
-            .label = model.str(model.get(root, "label")) orelse return .unknown,
-            .url = model.str(model.get(root, "url")) orelse return .unknown,
-        } },
-        .hostsRemove => return .{ .hosts_remove = model.str(model.get(root, "id")) orelse return .unknown },
         .detach => return .detach,
         .resumeSession => return .{ .resume_session = session },
         .fence => {

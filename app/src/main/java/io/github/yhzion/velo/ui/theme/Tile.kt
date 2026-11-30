@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -327,7 +326,6 @@ fun TabTile(
     val fill = if (progress != null) fillOf(TileBrand.Terminal) else fillOf(brand)
     val filledFace = brand.filled && progress == null
     val corner = u(tileCorner(s))
-    val shape = RoundedCornerShape(corner)
     val laidOut = if (!byFace) Modifier else Modifier.layout { measurable, _ ->
         val box = measurable.measure(Constraints())
         // The face's pixels, as the face below is sized, so its centre is the reported centre.

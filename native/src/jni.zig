@@ -251,12 +251,6 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_connect(
     self.core.connect(url_text.bytes, if (token_text) |text| text.bytes else null);
 }
 
-/// disconnect(core: Long)
-export fn Java_io_github_yhzion_velo_core_VeloCore_disconnect(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    self.core.disconnect();
-}
-
 /// requestState(core: Long)
 export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
@@ -557,22 +551,6 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePan(
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     self.core.panePan(block_text.bytes, dx, dy, x, y);
-}
-
-/// paneTouch(core: Long, block: String, action: Int, x: Float, y: Float)
-export fn Java_io_github_yhzion_velo_core_VeloCore_paneTouch(
-    env: Env,
-    _: c.jclass,
-    handle: c.jlong,
-    block: c.jstring,
-    action: c.jint,
-    x: c.jfloat,
-    y: c.jfloat,
-) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const block_text = Text.init(env, block) orelse return;
-    defer block_text.deinit();
-    self.core.paneTouch(block_text.bytes, std.math.cast(u8, action) orelse return, x, y);
 }
 
 /// Negative values mean unavailable. Otherwise bits 32..61 hold the count,

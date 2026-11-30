@@ -18,7 +18,6 @@ import kotlinx.serialization.json.Json
 data class UiState(
     val status: String = "idle",
     val server: String = "",
-    val url: String = "",
     /** Operating system account the server runs as; "" until the server says. */
     val account: String = "",
     val sessions: List<SessionInfo> = emptyList(),
@@ -121,7 +120,6 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
     override fun deserialize(decoder: Decoder): UiState = decoder.decodeStructure(descriptor) {
         var status = base?.status
         var server = base?.server
-        var url = base?.url
         var account = base?.account
         var session = base?.session
         var window = base?.window
@@ -140,7 +138,6 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
             when (descriptor.getElementName(i)) {
                 "status" -> status = decodeStringElement(descriptor, i)
                 "server" -> server = decodeStringElement(descriptor, i)
-                "url" -> url = decodeStringElement(descriptor, i)
                 "account" -> account = decodeStringElement(descriptor, i)
                 "session" -> session = decodeSerializableElement(descriptor, i, idSerializer)
                 "window" -> window = decodeSerializableElement(descriptor, i, idSerializer)
@@ -157,7 +154,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         val scalars = seen and scalarMask
         require(seen != 0 && (scalars == 0 || scalars == scalarMask)) { "Incomplete state group" }
         if (base == null) require(seen == fullMask) { "Incomplete full state" }
-        UiState(status = requireNotNull(status), server = requireNotNull(server), url = requireNotNull(url),
+        UiState(status = requireNotNull(status), server = requireNotNull(server),
             account = requireNotNull(account), session = session, window = window, focused = focused,
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
             forwards = requireNotNull(forwards))
@@ -171,7 +168,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         private val forwardsSerializer = ListSerializer(ForwardInfo.serializer())
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
-        private val scalarMask = listOf("status", "server", "url", "account", "session", "window", "focused", "forwards")
+        private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }
 }
@@ -275,7 +272,6 @@ data class BlockInfo(
     val program: String = "",
     val cwd: String = "",
     val activity: String = "idle",
-    val attention: Boolean = false,
     val since: Long? = null,
     val statusTitle: String = "",
     val kind: String? = null,

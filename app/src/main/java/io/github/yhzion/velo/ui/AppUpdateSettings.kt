@@ -274,7 +274,6 @@ private fun WhatsNew(changes: List<ReleaseChanges>) {
     if (changes.isEmpty()) return
     val colors = VeloTheme.surface
     val type = VeloTheme.type
-    val space = VeloTheme.space
     Text("What’s new", Modifier.fillMaxWidth().testTag("whats-new-title").semantics { heading() }, style = type.body, fontWeight = FontWeight.SemiBold, color = colors.text)
     var n = 0
     for (release in changes) {

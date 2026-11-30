@@ -40,8 +40,6 @@ object VeloTheme {
     val type: VeloType @Composable @ReadOnlyComposable get() = LocalType.current
     /** The redesign's spacing steps, 4 to 24 at Medium. */
     val space: VeloSpace @Composable @ReadOnlyComposable get() = LocalSpace.current
-    /** The Size setting the tokens are drawn at. */
-    val size: UiSize @Composable @ReadOnlyComposable get() = LocalUiSize.current
 
     /** A length a redesign board gives at Medium, at the current size ([mediumAt]): for a board's number that no token holds. */
     @Composable @ReadOnlyComposable

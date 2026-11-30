@@ -22,8 +22,6 @@ const Core = core_mod.Core;
 const view_json = @embedFile("testdata/view.json");
 const view_floating_json = @embedFile("testdata/view_floating.json");
 const stream_bin = @embedFile("testdata/stream.bin");
-const hosts_json = @embedFile("testdata/hosts.json");
-const hosts_hash = "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b";
 
 // Blocks of the recorded views.
 const block_a = "block:00000000-0000-7000-a000-000000000005"; // focused
@@ -36,15 +34,6 @@ test "keyAction maps Android KeyEvent actions" {
     try testing.expectEqual(@as(?u8, 2), core_mod.keyAction(2)); // ACTION_MULTIPLE → repeat
     try testing.expectEqual(@as(?u8, null), core_mod.keyAction(3));
     try testing.expectEqual(@as(?u8, null), core_mod.keyAction(255));
-}
-
-test "touchAction maps Android MotionEvent actions to pane actions" {
-    try testing.expectEqual(@as(?u8, 0), core_mod.touchAction(0)); // ACTION_DOWN → down
-    try testing.expectEqual(@as(?u8, 2), core_mod.touchAction(1)); // ACTION_UP → up
-    try testing.expectEqual(@as(?u8, 1), core_mod.touchAction(2)); // ACTION_MOVE → move
-    try testing.expectEqual(@as(?u8, 2), core_mod.touchAction(3)); // ACTION_CANCEL → up
-    try testing.expectEqual(@as(?u8, null), core_mod.touchAction(4)); // ACTION_OUTSIDE
-    try testing.expectEqual(@as(?u8, null), core_mod.touchAction(5)); // ACTION_POINTER_DOWN
 }
 
 test "a REJECT for a connection the server still holds is tried again within 4 s, not 15 s" {
@@ -573,18 +562,20 @@ test "Core: a change of status does not resend the pane catalog" {
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    var gate: Gate = .{};
+    const core = try Core.create(testing.allocator, recorder.host(), gate.net(), 1);
     defer core.destroy();
+    defer gate.set(false);
     core.connect("ftp://not-a-server", null);
     try testing.expect(recorder.last_full);
     try testing.expectEqual(@as(u64, 1), recorder.last_gen);
     _ = try recorder.lastValue(arena.allocator(), "sessions");
-    core.disconnect();
-    try testing.expectEqualStrings("idle", try recorder.lastStatus(arena.allocator()));
+    core.connect("https://rex.example.ts.net", null);
+    try testing.expectEqualStrings("connecting", try recorder.lastStatus(arena.allocator()));
     try testing.expectError(error.NoField, recorder.lastValue(arena.allocator(), "sessions"));
     try testing.expect(!recorder.last_full);
     try testing.expectEqual(@as(u64, 2), recorder.last_gen);
-    core.disconnect(); // unchanged: no new generation
+    core.connect("https://rex.example.ts.net", null); // unchanged: no new generation
     try testing.expectEqual(@as(u64, 2), recorder.last_gen);
     core.requestState();
     try testing.expect(recorder.last_full);
@@ -600,7 +591,6 @@ test "Core: create and destroy without a connection" {
     core.key("block:none", 66, 0, 0, 0);
     core.paneScale("block:none", 2, false);
     core.panePan("block:none", 4, -3, 8, 9);
-    core.paneTouch("block:none", 0, 1, 1);
     core.paneSurface("block:none", null, 0, 0);
     try testing.expectError(error.UnknownBlock, core.paneCopy(testing.allocator, "block:none"));
     try testing.expect(!core.paneReady("block:none"));
@@ -623,8 +613,6 @@ test "Core: a locator the core does not connect to is an error state" {
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
     try testing.expectEqualStrings("bad_url", recorder.errors.items[0]);
 
-    core.disconnect();
-    try testing.expectEqualStrings("idle", try recorder.lastStatus(arena.allocator()));
     core.destroy();
     try testing.expectEqual(@as(usize, 0), recorder.tokens);
 }
@@ -1532,19 +1520,6 @@ test "Core: commands without a connection report errors and settings apply" {
     try testing.expectEqualStrings("bad_request", recorder.errors.items[3]);
 }
 
-test "Core: hosts intents without a connection report not_connected" {
-    var recorder: Recorder = .{};
-    defer recorder.deinit();
-    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
-    defer core.destroy();
-
-    core.command("{\"op\":\"hostsRemove\",\"id\":\"host:x\"}");
-    core.command("{\"op\":\"hostsPut\",\"id\":\"host:x\",\"label\":\"studio\",\"url\":\"https://studio.example.ts.net\"}");
-    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
-    try testing.expectEqualStrings("not_connected", recorder.errors.items[0]);
-    try testing.expectEqualStrings("not_connected", recorder.errors.items[1]);
-}
-
 test "Core: detach without a connection clears the selection" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -1752,7 +1727,7 @@ test "Core: a reconnect after detach attaches nothing" {
     try testing.expectEqual(@as(usize, 1), queued(core, "session.attach"));
 
     // Without a detach the server's pick is shown.
-    core.disconnect();
+    core.connect("ftp://other", null);
     try testing.expect(core_mod.bootstrapAttach(core.selected, core.auto_pick) == .pick);
 }
 
@@ -1779,40 +1754,6 @@ test "Core: a session selected before connecting is the one the bootstrap names"
     core.lock.lock();
     defer core.lock.unlock();
     try testing.expect(core_mod.bootstrapAttach(core.selected, core.auto_pick) == .pick);
-}
-
-test "Core: hosts.list answers are published and hosts_changed asks only for a new hash" {
-    var recorder: Recorder = .{};
-    defer recorder.deinit();
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const core = try bootstrapped(&recorder);
-    defer core.destroy();
-
-    // The bootstrap asked for the list.
-    try testing.expectEqualStrings("", try recorder.lastString(arena.allocator(), "hostsHash"));
-    const list_id = (try pendingId(core, .hosts_list)) orelse return error.NoHostsRequest;
-    try testing.expectEqual(@as(usize, 1), queued(core, "hosts.list"));
-    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{s}}}", .{ list_id, hosts_json });
-
-    // (a) The state carries the list and its hash.
-    try testing.expectEqualStrings(hosts_hash, try recorder.lastString(arena.allocator(), "hostsHash"));
-    const hosts = model.items(try recorder.lastValue(arena.allocator(), "hosts"));
-    try testing.expectEqual(@as(usize, 2), hosts.len);
-    try testing.expectEqualStrings("demo_user", model.str(model.get(hosts[0], "label")).?);
-    try testing.expectEqualStrings("globe", model.str(model.get(hosts[1], "icon")).?);
-    try testing.expectEqual(@as(?u64, null), try pendingId(core, .hosts_list));
-
-    // (b) The same hash: no new request.
-    core.receive("{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"hosts_changed\",\"payload\":{\"hash\":\"" ++ hosts_hash ++ "\"}}}");
-    try testing.expectEqual(@as(?u64, null), try pendingId(core, .hosts_list));
-    try testing.expectEqual(@as(usize, 1), queued(core, "hosts.list"));
-
-    // (c) Another hash: the list is asked for again.
-    core.receive("{\"type\":\"event\",\"seq\":4,\"payload\":{\"type\":\"hosts_changed\",\"payload\":{\"hash\":\"0000\"}}}");
-    try testing.expect(try pendingId(core, .hosts_list) != null);
-    try testing.expectEqual(@as(usize, 2), queued(core, "hosts.list"));
-    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
 // ------------------------------------------------- terminal size: the rules
@@ -2473,10 +2414,7 @@ test "Core: the app is told whether a pane has a selection" {
     core.entries.get(term_block).?.pane.write("\x1b[2J\x1b[Habcdef ghijkl");
     core.lock.unlock();
     try testing.expect(!core.paneHasSelection(term_block));
-    // Android's down, move and up: a drag along the first row.
-    core.paneTouch(term_block, 0, 1, 1);
-    core.paneTouch(term_block, 2, 200, 1);
-    core.paneTouch(term_block, 1, 200, 1);
+    core.paneSelectWord(term_block, 1, 1);
     try testing.expect(core.paneHasSelection(term_block));
     try testing.expect(!core.paneHasSelection("block:none"));
     // A tap on the pane clears it.
@@ -2652,18 +2590,18 @@ test "Core: no take for a block this client owns; a setting asks where the fit c
     defer core.destroy();
 
     core.paneSurface(term_block, &fake_window, 1000, 600);
-    core.paneTouch(term_block, 0, 10, 10);
+    core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     core.key(term_block, 66, 0, 0, 0); // KEYCODE_ENTER
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"ls\"}");
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(usize, 1), queued(core, resize));
 
     // 20 px on every side: 960 x 560 px for cells of 8 x 16.
-    core.command("{\"op\":\"setting\",\"key\":\"panePaddingPx\",\"value\":20}");
+    core.command("{\"op\":\"setting\",\"key\":\"display\",\"value\":{\"pxPerSp\":1,\"panePaddingPx\":20}}");
     try testing.expectEqual(@as(usize, 2), queued(core, resize));
     try expectLastResize(core, "\"columns\":120,\"rows\":35,\"cell_width_px\":8,\"cell_height_px\":16");
     // The same values again change nothing.
-    core.command("{\"op\":\"setting\",\"key\":\"panePaddingPx\",\"value\":20}");
+    core.command("{\"op\":\"setting\",\"key\":\"display\",\"value\":{\"pxPerSp\":1,\"panePaddingPx\":20}}");
     core.command("{\"op\":\"setting\",\"key\":\"fontSize\",\"value\":13}");
     core.command("{\"op\":\"setting\",\"key\":\"fontLineHeight\",\"value\":1.2}");
     try testing.expectEqual(@as(usize, 2), queued(core, resize));
@@ -2694,9 +2632,9 @@ test "Core: a new display scale fits every pane once, at its new font size and p
     defer core.destroy();
 
     core.command("{\"op\":\"setting\",\"key\":\"fontSize\",\"value\":13}");
-    core.command("{\"op\":\"setting\",\"key\":\"panePaddingPx\",\"value\":10}");
+    core.command("{\"op\":\"setting\",\"key\":\"display\",\"value\":{\"pxPerSp\":1,\"panePaddingPx\":10}}");
     core.paneSurface(term_block, &fake_window, 1000, 600);
-    core.paneTouch(term_block, 0, 10, 10);
+    core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     const before = queued(core, resize);
     // The display's scale doubled (Display size): cells of 16 x 32 px for the same 13 sp, and
     // 20 px of padding on every side, so 960 x 560 px. One resize, not one for each value.
@@ -2721,7 +2659,6 @@ test "Core: input takes a block another client owns, with one take in flight" {
     // Typing before the answer sends no second take.
     core.key(term_block, 66, 0, 0, 0);
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"ls\"}");
-    core.paneTouch(term_block, 0, 10, 10);
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     try answerTake(core, me);
@@ -2742,25 +2679,17 @@ test "Core: input takes a block another client owns, with one take in flight" {
     try answerTake(core, me);
 
     try ownerChanged(core, other);
-    core.paneTouch(term_block, 2, 10, 10); // a move takes nothing
-    core.paneTouch(term_block, 1, 10, 10); // nor does a finger going up
-    try testing.expectEqual(@as(usize, 3), queued(core, own_block));
-    core.paneTouch(term_block, 0, 10, 10);
-    try testing.expectEqual(@as(usize, 4), queued(core, own_block));
-    try answerTake(core, me);
-
-    try ownerChanged(core, other);
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
-    try testing.expectEqual(@as(usize, 5), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 4), queued(core, own_block));
 
     // A refused take is no error for the user and is not sent again by itself.
     const id = (try pendingId(core, .take)) orelse return error.NoTakeRequest;
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"error\":{{\"code\":\"bad_request\",\"message\":\"no such block\",\"status\":400}}}}", .{id});
-    try testing.expectEqual(@as(usize, 5), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 4), queued(core, own_block));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     // The next use tries again.
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
-    try testing.expectEqual(@as(usize, 6), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 5), queued(core, own_block));
 
     // Through all of it the size was asked for once.
     try testing.expectEqual(@as(usize, 1), queued(core, resize));
@@ -3276,7 +3205,7 @@ test "Core: a setting asks for the shown pane and not for the preview beside it"
     try testing.expectEqual(@as(usize, 3), queued(core, resize));
     try testing.expectEqual(@as(usize, 2), queuedFor(core, resize, term_block));
     try expectLastResize(core, "\"columns\":62,\"rows\":18,\"cell_width_px\":16,\"cell_height_px\":32");
-    core.command("{\"op\":\"setting\",\"key\":\"panePaddingPx\",\"value\":20}");
+    core.command("{\"op\":\"setting\",\"key\":\"display\",\"value\":{\"pxPerSp\":1,\"panePaddingPx\":20}}");
     core.command("{\"op\":\"setting\",\"key\":\"fontLineHeight\",\"value\":1.5}");
     try testing.expectEqual(@as(usize, 4), queuedFor(core, resize, term_block));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, resize, other_block));
@@ -3294,7 +3223,6 @@ test "Core: on a pane that is only a preview, touch and fit queue nothing and ty
     const before = queuedApart(core, protocol.methods.dataConnect);
     core.command("{\"op\":\"fit\",\"block\":\"" ++ term_block ++ "\"}");
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
-    core.paneTouch(term_block, 0, 10, 10);
     core.command("{\"op\":\"setting\",\"key\":\"fontSize\",\"value\":26}");
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(usize, 0), queued(core, resize));
@@ -4107,7 +4035,6 @@ test "Core: the state lists every session's tabs, one session selected and the o
     try testing.expectEqualStrings("~/notes", field(tabs[1], "cwd"));
     try testing.expectEqualStrings("notes.md", field(tabs[1], "title"));
     try testing.expectEqualStrings("blocked", field(tabs[1], "activity"));
-    try testing.expectEqual(true, model.boolean(model.get(tabs[1], "attention")).?);
     try testing.expectEqualStrings("", field(tabs[0], "program"));
 
     // Followed sessions have no pane, and their blocks are not in `blocks`.
@@ -5724,7 +5651,7 @@ const Live = struct {
     const TerminalSize = struct { cols: i64, rows: i64, cell_w: i64, cell_h: i64, owner: ?[]const u8 };
 
     fn size(self: *Live, session: []const u8, block: []const u8) !TerminalSize {
-        const v = try self.callOn(session, protocol.methods.terminalSize, protocol.blockCall(testing.allocator, session, block));
+        const v = try self.callOn(session, "com.superlogical.terminal.size", protocol.blockCall(testing.allocator, session, block));
         return .{
             .cols = model.int(model.get(v, "columns")) orelse return error.NoColumns,
             .rows = model.int(model.get(v, "rows")) orelse return error.NoRows,
@@ -8195,7 +8122,7 @@ test "Core: the sweep leaves a block that became a forward while it asked about 
 test "Core: a listener takes its port again while the last one's connections wait out TIME_WAIT" {
     const io = testing.io;
     const port = try freePort();
-    var first = try core_mod.listenLoopback(io, port);
+    var first = try core_mod.listenLoopback(port);
     try testing.expectEqual(port, first.socket.address.getPort());
     {
         const browser = try connectLoopback(port);
@@ -8208,11 +8135,11 @@ test "Core: a listener takes its port again while the last one's connections wai
         try testing.expectEqual(@as(usize, 0), try browser.read(io, &data));
     }
     first.deinit(io);
-    var second = try core_mod.listenLoopback(io, port);
+    var second = try core_mod.listenLoopback(port);
     defer second.deinit(io);
     try testing.expectEqual(port, second.socket.address.getPort());
     // A listener still keeps its port: another forward gets a free one.
-    var third = try core_mod.listenLoopback(io, port);
+    var third = try core_mod.listenLoopback(port);
     defer third.deinit(io);
     try testing.expect(third.socket.address.getPort() != port);
 }

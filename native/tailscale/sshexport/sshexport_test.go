@@ -835,9 +835,18 @@ func sshHost(t *testing.T) string {
 
 // The socket hand-off.
 
+func bridgeTracked(conn net.Conn) (int, <-chan struct{}, error) {
+	done := make(chan struct{})
+	fd, err := bridgeWithDone(conn, done)
+	if err != nil {
+		return -1, nil, err
+	}
+	return fd, done, nil
+}
+
 func TestBridgeCarriesBothWaysAndTheCoreFdBlocks(t *testing.T) {
 	remote, far := net.Pipe()
-	fd, done, err := bridge(remote)
+	fd, done, err := bridgeTracked(remote)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +880,7 @@ func TestBridgeCarriesBothWaysAndTheCoreFdBlocks(t *testing.T) {
 // remote gets the bytes, then the end, and no goroutine is left.
 func TestBridgeCoreCloseEndsTheRemote(t *testing.T) {
 	remote, far := net.Pipe()
-	fd, done, err := bridge(remote)
+	fd, done, err := bridgeTracked(remote)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +904,7 @@ func TestBridgeCoreCloseEndsTheRemote(t *testing.T) {
 // stream; its writes then fail, and no goroutine is left.
 func TestBridgeRemoteCloseEndsTheCore(t *testing.T) {
 	remote, far := net.Pipe()
-	fd, done, err := bridge(remote)
+	fd, done, err := bridgeTracked(remote)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -918,7 +927,7 @@ func TestBridgeRemoteCloseEndsTheCore(t *testing.T) {
 // The core goes away while the remote is sending: the remote is closed too.
 func TestBridgeCoreCloseWhileRemoteSends(t *testing.T) {
 	remote, far := net.Pipe()
-	fd, done, err := bridge(remote)
+	fd, done, err := bridgeTracked(remote)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -949,7 +958,7 @@ func TestBridgeCoreCloseWhileRemoteSends(t *testing.T) {
 // request, and the stream ends.
 func TestBridgeDrainsRemoteAfterLocalWriteError(t *testing.T) {
 	remote, far := net.Pipe()
-	fd, done, err := bridge(remote)
+	fd, done, err := bridgeTracked(remote)
 	if err != nil {
 		t.Fatal(err)
 	}

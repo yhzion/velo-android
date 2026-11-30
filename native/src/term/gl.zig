@@ -53,10 +53,8 @@ pub const GLsizeiptr = isize;
 
 pub const GL_TRIANGLE_STRIP: GLenum = 0x0005;
 pub const GL_ONE: GLenum = 1;
-pub const GL_SRC_ALPHA: GLenum = 0x0302;
 pub const GL_ONE_MINUS_SRC_ALPHA: GLenum = 0x0303;
 pub const GL_BLEND: GLenum = 0x0BE2;
-pub const GL_SCISSOR_TEST: GLenum = 0x0C11;
 pub const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
 pub const GL_TEXTURE_2D: GLenum = 0x0DE1;
 pub const GL_UNSIGNED_BYTE: GLenum = 0x1401;
@@ -86,7 +84,6 @@ pub extern "GLESv3" fn glViewport(x: GLint, y: GLint, w: GLsizei, h: GLsizei) vo
 pub extern "GLESv3" fn glClearColor(r: GLfloat, g: GLfloat, b: GLfloat, a: GLfloat) void;
 pub extern "GLESv3" fn glClear(mask: GLbitfield) void;
 pub extern "GLESv3" fn glEnable(cap: GLenum) void;
-pub extern "GLESv3" fn glDisable(cap: GLenum) void;
 pub extern "GLESv3" fn glBlendFunc(s: GLenum, d: GLenum) void;
 pub extern "GLESv3" fn glPixelStorei(pname: GLenum, param: GLint) void;
 pub extern "GLESv3" fn glCreateShader(kind: GLenum) GLuint;

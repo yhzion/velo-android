@@ -607,8 +607,6 @@ pub const Pane = struct {
     search_gen: u64 = 0,
     encoder: c.GhosttyKeyEncoder = null,
     key_event: c.GhosttyKeyEvent = null,
-    gesture: c.GhosttySelectionGesture = null,
-    gesture_event: [3]c.GhosttySelectionGestureEvent = .{ null, null, null },
     gen: std.atomic.Value(u64) = .init(1),
     /// The frames the pane's surfaces have taken, each a swap of a frame that drew something
     /// new (`Renderer.present`). The same number twice is the same picture on the surface: the
@@ -699,23 +697,11 @@ pub const Pane = struct {
         errdefer self.freeHandles();
         if (c.ghostty_key_encoder_new(null, &self.encoder) != c.GHOSTTY_SUCCESS) return error.OutOfMemory;
         if (c.ghostty_key_event_new(null, &self.key_event) != c.GHOSTTY_SUCCESS) return error.OutOfMemory;
-        if (c.ghostty_selection_gesture_new(null, &self.gesture) != c.GHOSTTY_SUCCESS) return error.OutOfMemory;
-        const kinds = [3]c_int{
-            c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS,
-            c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG,
-            c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE,
-        };
-        for (kinds, 0..) |k, i| {
-            if (c.ghostty_selection_gesture_event_new(null, &self.gesture_event[i], @intCast(k)) != c.GHOSTTY_SUCCESS)
-                return error.OutOfMemory;
-        }
         return self;
     }
 
     fn freeHandles(self: *Pane) void {
         c.ghostty_search_free(self.search);
-        if (self.gesture != null) c.ghostty_selection_gesture_free(self.gesture, self.term);
-        for (self.gesture_event) |e| if (e != null) c.ghostty_selection_gesture_event_free(e);
         if (self.key_event != null) c.ghostty_key_event_free(self.key_event);
         if (self.encoder != null) c.ghostty_key_encoder_free(self.encoder);
         c.ghostty_terminal_free(self.term);
@@ -764,7 +750,6 @@ pub const Pane = struct {
         self.lock.lock();
         defer self.lock.unlock();
         self.closeSearchLocked();
-        c.ghostty_selection_gesture_reset(self.gesture, self.term);
         self.force_full = true;
         self.scroll_off = 0;
         self.wheel_rem = 0;
@@ -1431,7 +1416,6 @@ pub const Pane = struct {
     pub fn selectWord(self: *Pane, x: f32, y: f32) void {
         self.lock.lock();
         defer self.lock.unlock();
-        c.ghostty_selection_gesture_reset(self.gesture, self.term);
         const word = self.wordLocked(x, y);
         self.setSelectionLocked(if (word) |*sel| sel else null);
     }
@@ -1489,64 +1473,6 @@ pub const Pane = struct {
         const h = @min(self.surface_h, std.math.maxInt(i32));
         if (left < 0 or left >= w or right <= 0 or right > w or first <= 0 or last > h) return null;
         return .{ @intCast(left), @intCast(first), @intCast(right), @intCast(last) };
-    }
-
-    /// action: 0 down, 1 move, 2 up (selection gestures). x/y in surface px.
-    pub fn touch(self: *Pane, action: u8, x: f32, y: f32) void {
-        if (action > 2) return;
-        self.lock.lock();
-        defer self.lock.unlock();
-        const cs = self.cellSizeLocked();
-        const cols = self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS);
-        const rows = self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS);
-        if (cols == 0 or rows == 0) return;
-        const origin = self.originLocked();
-        const fx = @max(x - origin.x, 0);
-        var fy = @max(y - origin.y, 0);
-        if (self.bandRow(y) != null) {
-            // The pointer goes with the row the band shows, a whole row off the viewport's.
-            fy = if (self.scroll_off > 0)
-                (y - origin.y) + @as(f32, @floatFromInt(cs.h))
-            else
-                (y - origin.y) - @as(f32, @floatFromInt(rows)) * @as(f32, @floatFromInt(cs.h));
-        }
-
-        var ref: c.GhosttyGridRef = .{};
-        var have_ref = false;
-        if (self.hitLocked(x, y, true)) |h| {
-            ref = h;
-            have_ref = true;
-        }
-
-        const ev = self.gesture_event[action];
-        const kind: c_int = switch (action) {
-            0 => c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF,
-            else => c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF,
-        };
-        _ = c.ghostty_selection_gesture_event_set(ev, @intCast(kind), if (have_ref) &ref else null);
-        if (action != 2) {
-            const pos: c.GhosttySurfacePosition = .{ .x = fx, .y = fy };
-            _ = c.ghostty_selection_gesture_event_set(ev, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &pos);
-        }
-        if (action == 1) {
-            const geo: c.GhosttySelectionGestureGeometry = .{
-                .columns = cols,
-                .cell_width = cs.w,
-                .padding_left = 0,
-                .screen_height = @max(self.surface_h, cs.h * rows),
-            };
-            _ = c.ghostty_selection_gesture_event_set(ev, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geo);
-        }
-        if (action != 2 and !have_ref) return;
-        var sel: c.GhosttySelection = .{};
-        const r = c.ghostty_selection_gesture_event(self.gesture, self.term, ev, &sel);
-        if (r == c.GHOSTTY_SUCCESS) {
-            _ = c.ghostty_terminal_set(self.term, c.GHOSTTY_TERMINAL_OPT_SELECTION, &sel);
-        } else if (r == c.GHOSTTY_NO_VALUE and action == 0) {
-            _ = c.ghostty_terminal_set(self.term, c.GHOSTTY_TERMINAL_OPT_SELECTION, null);
-        }
-        self.wake = true;
-        self.lock.signal();
     }
 
     fn setSearchHitLocked(self: *Pane, hit: ?SearchHit) void {

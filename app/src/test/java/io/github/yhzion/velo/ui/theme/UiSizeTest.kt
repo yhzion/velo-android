@@ -54,7 +54,7 @@ class UiSizeTest {
     @Test fun whatTakesATapStaysAtLeastTheLeastTouchTarget() {
         for (size in UiSize.entries) {
             val s = veloSizes(size)
-            for (target in listOf(s.control, s.capsule, s.capsuleCell, s.row, s.sectionHeader, s.field, s.menuItem)) {
+            for (target in listOf(s.control, s.capsule, s.row, s.field, s.menuItem)) {
                 assertTrue("$size $target", target >= MinTouch)
             }
             // A key's cap may be narrower (#218: 36); its cell takes the bar's room ([keyCaps]), and the cap is never lower than a key.

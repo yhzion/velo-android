@@ -62,6 +62,10 @@ internal const val BackdropScale = 8
 /** Milliseconds between two copies while an overlay is open; docs/design-tokens.md says why this rate. */
 internal const val BackdropRefreshMillis = 100L
 
+/** Enables timing capture for the debug gallery report; off in production. */
+@Volatile
+internal var measureBackdrop = false
+
 /** How long the last copy took, request to drawn bitmap, in milliseconds: for measuring the rate's cost. */
 @Volatile
 internal var lastBackdropCopyMillis = 0f
@@ -195,7 +199,7 @@ private class BackdropCopier(private val fill: Int) {
         for (v in over) canvas.drawBitmap(v.bitmap, null, v.part.dest.toRect(), paint)
         back = front
         front = out
-        lastBackdropCopyMillis = (System.nanoTime() - began) / 1e6f
+        if (measureBackdrop) lastBackdropCopyMillis = (System.nanoTime() - began) / 1e6f
         return out
     }
 
@@ -242,7 +246,7 @@ internal fun rememberBackdrop(source: BackdropSource, fill: Int, target: () -> I
                 val first = image.value == null
                 // A new wrapper each time: the two bitmaps alternate, and the state must see a change.
                 image.value = copier.copy(source, at)?.asImageBitmap()
-                if (first && image.value != null) lastBackdropWaitMillis = (System.nanoTime() - began) / 1e6f
+                if (measureBackdrop && first && image.value != null) lastBackdropWaitMillis = (System.nanoTime() - began) / 1e6f
                 delay(BackdropRefreshMillis)
             } else {
                 // Not laid out yet: look again at the next frame, so the first picture is not a refresh late.

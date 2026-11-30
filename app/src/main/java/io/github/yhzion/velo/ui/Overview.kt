@@ -584,8 +584,8 @@ internal class OverviewState(
     /** The names of the tabs whose close was sent, until they are gone: a late answer still closes one. */
     private val sentNames = HashMap<String, String>()
 
-    /** A shell tab's close that waits for Undo: its tab, its name and how it is sent (false when it cannot be). */
-    private class Waiting(val id: String, val name: String, val send: () -> Boolean)
+    /** A shell tab's close that waits for Undo: its tab and how it is sent (false when it cannot be). */
+    private class Waiting(val id: String, val send: () -> Boolean)
     private val undo = UndoSlot<Waiting>()
     /** The tab whose close waits for Undo, by name, shown under the row with the Undo button; null when none waits. */
     var undoName by mutableStateOf<String?>(null)
@@ -995,12 +995,12 @@ internal class OverviewState(
      */
     fun closeLater(id: String, name: String, send: () -> Boolean) {
         if (id !in away) return
-        if (!undoable(asked = false, lastTab = allTabs.all { it in away }, inSight = isOpen, stays = stripShown())) {
+        if (!undoable(lastTab = allTabs.all { it in away }, inSight = isOpen, stays = stripShown())) {
             if (send()) flownAway(id, closed = true, name = name) else flownAway(id, closed = false)
             return
         }
         // One close waits at a time: the one before goes now.
-        undo.hold(Waiting(id, name, send))?.let(::sendNow)
+        undo.hold(Waiting(id, send))?.let(::sendNow)
         closing[id] = Unit
         undoName = name
         liftMotion.remove(id)?.cancel()

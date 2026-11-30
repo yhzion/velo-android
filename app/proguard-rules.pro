@@ -1,12 +1,36 @@
 # JNI entry points and callbacks are looked up by name from the Zig core.
--keep class io.github.yhzion.velo.core.VeloCore { *; }
--keep interface io.github.yhzion.velo.core.CoreListener { *; }
--keep class * implements io.github.yhzion.velo.core.CoreListener { *; }
--keep class io.github.yhzion.velo.TailnetNative { *; }
--keep class io.github.yhzion.velo.SshNative { *; }
--keep class io.github.yhzion.velo.RailNative { *; }
--keep interface io.github.yhzion.velo.ui.RailShakeListener { *; }
--keep class * implements io.github.yhzion.velo.ui.RailShakeListener { *; }
--keep class io.github.yhzion.velo.SidebarNative { *; }
--keep class io.github.yhzion.velo.RemoteIconNative { *; }
--keep class io.github.yhzion.velo.ReorderNative { *; }
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.core.VeloCore {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.TailnetNative {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.SshNative {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.RailNative {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.SidebarNative {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.RemoteIconNative {
+    native <methods>;
+}
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.ReorderNative {
+    native <methods>;
+}
+-keep interface io.github.yhzion.velo.core.CoreListener { <methods>; }
+-keepclassmembers class * implements io.github.yhzion.velo.core.CoreListener {
+    public void onState(long, boolean, java.lang.String);
+    public void onPaneReport(java.lang.String);
+    public void onPaneWrite(java.lang.String, java.lang.String, java.lang.String);
+    public void onPaneScreen(java.lang.String, java.lang.String);
+    public void onReconnectToken(java.lang.String);
+    public void onError(java.lang.String, java.lang.String, java.lang.String);
+    public byte[] rasterizeGlyph(byte[], boolean, boolean, int, int, int);
+}
+-keep interface io.github.yhzion.velo.ui.RailShakeListener { <methods>; }
+-keepclassmembers class * implements io.github.yhzion.velo.ui.RailShakeListener {
+    public void onShake();
+}

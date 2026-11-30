@@ -36,10 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -52,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -121,21 +118,15 @@ fun GlassIconSwitch(
     ) { Icon(icon, contentDescription, Modifier.size(s.icon), tint = c.onGlass) }
 }
 
-private val LocalCapsuleVertical = staticCompositionLocalOf { false }
-
 /**
- * One glass capsule that holds several icons ([CapsuleIcon]), side by side or, [vertical], one under
- * the other. Its round controls keep the same distance from its ends as from its sides (Sidebar
- * board, sidebar-actions: 2 around 48).
+ * One glass capsule that holds several icons ([CapsuleIcon]) side by side. Its round controls keep
+ * the same distance from its ends as from its sides (Sidebar board, sidebar-actions: 2 around 48).
  */
 @Composable
-fun GlassCapsule(modifier: Modifier = Modifier, vertical: Boolean = false, content: @Composable () -> Unit) {
+fun GlassCapsule(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val thickness = VeloTheme.sizes.capsule
     val end = ((thickness - VeloTheme.sizes.control) / 2).coerceAtLeast(0.dp)
-    CompositionLocalProvider(LocalCapsuleVertical provides vertical) {
-        if (vertical) Column(modifier.width(thickness).glass().padding(vertical = end), horizontalAlignment = Alignment.CenterHorizontally) { content() }
-        else Row(modifier.height(thickness).glass().padding(horizontal = end), verticalAlignment = Alignment.CenterVertically) { content() }
-    }
+    Row(modifier.height(thickness).glass().padding(horizontal = end), verticalAlignment = Alignment.CenterVertically) { content() }
 }
 
 /**
@@ -143,13 +134,6 @@ fun GlassCapsule(modifier: Modifier = Modifier, vertical: Boolean = false, conte
  * [badge] puts the raised accent dot on its corner ([AttentionBadge]; [badgeModifier] goes on the
  * dot). [stateDescription] says a toggle's state aloud.
  */
-@Composable
-fun CapsuleIcon(
-    icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean = false, badge: Boolean = false,
-) = CapsuleIcon(rememberVectorPainter(icon), contentDescription, onClick, modifier, enabled, selected, badge)
-
-/** A [CapsuleIcon] whose icon is a drawable: the toolbar's own eye, gear and command glyphs. */
 @Composable
 fun CapsuleIcon(
     icon: Painter, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -243,21 +227,6 @@ fun RowIconButton(icon: ImageVector, contentDescription: String, onClick: () -> 
     val c = VeloTheme.surface
     Box(modifier.size(VeloTheme.sizes.control).clip(Capsule).clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription, Modifier.size(VeloTheme.sizes.iconSmall), tint = if (enabled) c.secondary else c.disabled)
-    }
-}
-
-/** The heading of a group of rows in the sidebar: a session's name, with the group's own buttons at its end ([RowIconButton]) (Sidebar board). */
-@Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, onClickLabel: String? = null, trailing: (@Composable RowScope.() -> Unit)? = null) {
-    val s = VeloTheme.sizes
-    Row(
-        modifier.fillMaxWidth().height(s.sectionHeader).clip(Capsule)
-            .then(if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, onClick = onClick) else Modifier)
-            .padding(start = s.rowPadding),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, Modifier.weight(1f), style = VeloTheme.type.header, color = VeloTheme.colors.textOnRaised, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (trailing != null) trailing()
     }
 }
 

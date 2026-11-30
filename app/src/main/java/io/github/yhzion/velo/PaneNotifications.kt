@@ -46,7 +46,7 @@ internal const val SCREEN_LABEL = "On screen:"
 
 /** Whether [alert]'s notification has buttons that answer the pane's prompt ([replyPlan]). */
 internal fun asksScreen(alert: PaneAlert) =
-    replyPlan(alert.kind, alert.reason, alert.agent, claudeChoices(alert.message), alert.record, alert.updatedAt) != null
+    replyPlan(alert.kind, alert.reason, alert.agent, claudeChoices(alert.message), alert.updatedAt) != null
 
 /** The lines of [text] (`Core.screenTail`) that hold text, each without control characters. */
 internal fun screenLines(text: String?): List<String> = text.orEmpty().split('\n').mapNotNull { it.oneLine() }
@@ -158,7 +158,7 @@ internal class PaneNotifications(private val context: Context) {
         val sub = alert.subscription
         val text = paneNoteText(alert, screen)
         val target = ReplyTarget.of(alert, text.title)
-        val plan = replyPlan(alert.kind, alert.reason, alert.agent, target.choices, alert.record, alert.updatedAt)
+        val plan = replyPlan(alert.kind, alert.reason, alert.agent, target.choices, alert.updatedAt)
         val note = builder(alert.kind, sub.token, text.title, text.text, text.expanded, text.program)
             .addExtras(Bundle().apply { putString(PROMPT, target.prompt) })
             .apply { buttons(target, plan) }.build()

@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -46,6 +45,7 @@ import io.github.yhzion.velo.SshKey
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.isSshLocator
+import io.github.yhzion.velo.ui.theme.ActionRow
 import io.github.yhzion.velo.ui.theme.Capsule
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
@@ -179,7 +179,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                     }
                 }
             }
-            AddRemoteRow { adding = true }
+            ActionRow(AddRemoteCommand, Icons.Default.Add, { adding = true }, tag = "remotes-add-remote-row")
         }
     }
     if (adding) {
@@ -291,18 +291,4 @@ private fun remoteActionTag(action: RemoteAction) = when (action) {
     RemoteAction.ChangeIcon -> "change-icon"
     RemoteAction.MoveUp -> "move-up"
     RemoteAction.MoveDown -> "move-down"
-}
-
-/** Add Remote…: the saved group's last row, in the accent, as a link to the dialog. */
-@Composable
-private fun AddRemoteRow(onClick: () -> Unit) {
-    val c = VeloTheme.surface
-    Row(
-        Modifier.groupBleed().testTag("remotes-add-remote-row").fillMaxWidth().heightIn(min = VeloTheme.medium(56.dp))
-            .clickable(role = Role.Button, onClick = onClick).groupInset().padding(end = VeloTheme.space.s4),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
-    ) {
-        Icon(Icons.Default.Add, null, Modifier.size(VeloTheme.medium(22.dp)), tint = c.accent)
-        Text(AddRemoteCommand, style = VeloTheme.type.body, fontWeight = FontWeight.Medium, color = c.accent)
-    }
 }

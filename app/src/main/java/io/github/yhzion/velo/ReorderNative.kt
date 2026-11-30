@@ -3,7 +3,7 @@ package io.github.yhzion.velo
 /**
  * JNI bridge to the sidebar's reorder rules (`native/src/sidebar/Reorder.zig`, through libvelocore.so,
  * `native/src/jni.zig`). Pure decisions with no state: a row is its index among its siblings. A place crosses as one
- * Int: the index of the row it goes before (0 or more), [PLACE_END] for the end, or [PLACE_NONE] for no move.
+ * Int: the index of the row it goes before (0 or more), [PLACE_END] for the end, or -2 for no move.
  * Use it through [io.github.yhzion.velo.ui.ReorderRules] ([io.github.yhzion.velo.ui.NativeReorderRules]).
  */
 object ReorderNative {
@@ -11,9 +11,9 @@ object ReorderNative {
         System.loadLibrary("velocore")
     }
 
-    /** Move Up ([up]) or Move Down of the row at [index] of [count]: the place it goes to, or [PLACE_NONE] at the end it faces. */
+    /** Move Up ([up]) or Move Down of the row at [index] of [count]: the place it goes to, or -2 at the end it faces. */
     @JvmStatic external fun step(count: Int, index: Int, up: Boolean): Int
-    /** The place a drop of the row at [moving] on index [target] sends, or [PLACE_NONE] at its own place. */
+    /** The place a drop of the row at [moving] on index [target] sends, or -2 at its own place. */
     @JvmStatic external fun before(count: Int, moving: Int, target: Int): Int
     /** The order after the row at [moving] goes to [place], as the indices of the order it leaves; null without memory. */
     @JvmStatic external fun moved(count: Int, moving: Int, place: Int): IntArray?
@@ -33,17 +33,13 @@ object ReorderNative {
     @JvmStatic external fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean
     /**
      * How the list shows a row Move Up or Move Down moved, its top [top] px along the list and [height] tall, in a view
-     * from [viewTop] to [viewBottom]: [KEEP_STAY], [KEEP_TOP] or [KEEP_BOTTOM]. A row not laid out has a top of minus
+     * from [viewTop] to [viewBottom]: 0 (stay), [KEEP_TOP] or [KEEP_BOTTOM]. A row not laid out has a top of minus
      * or plus infinity, and one never laid out a [height] of NaN.
      */
     @JvmStatic external fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): Int
 
     /** The place after every row (`place_end` in jni.zig). */
     const val PLACE_END = -1
-    /** No move (`place_none` in jni.zig). */
-    const val PLACE_NONE = -2
-    /** The moved row stays where it is (`Keep.stay` in Reorder.zig). */
-    const val KEEP_STAY = 0
     /** Its top goes to the view's top (`Keep.top`). */
     const val KEEP_TOP = 1
     /** Its bottom goes to the view's bottom (`Keep.bottom`). */

@@ -43,21 +43,4 @@ class ControlsTest {
         // A track no wider than the knob has nowhere to go.
         assertEquals(0f, sliderFraction(10f, 20f, 14f), 0f)
     }
-
-    @Test fun cellsThatFitShareTheRoomLeftOver() {
-        assertEquals(listOf(10, 20), segmentWidths(listOf(10, 20), min = 0, max = 100))
-        assertEquals(listOf(15, 25), segmentWidths(listOf(10, 20), min = 40, max = 100))
-        assertEquals(listOf(16, 25), segmentWidths(listOf(10, 20), min = 41, max = 100))
-    }
-
-    @Test fun cellsThatDoNotFitAreCutByOneShare() {
-        val widths = segmentWidths(listOf(60, 40), min = 0, max = 50)
-        assertEquals(listOf(30, 20), widths)
-        val odd = segmentWidths(listOf(33, 33, 34), min = 0, max = 50)
-        assertEquals(true, odd.sum() <= 50)
-    }
-
-    @Test fun noCellsNoWidths() {
-        assertEquals(emptyList<Int>(), segmentWidths(emptyList(), min = 10, max = 100))
-    }
 }

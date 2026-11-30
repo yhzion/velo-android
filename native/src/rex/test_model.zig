@@ -13,7 +13,6 @@ const events_jsonl = @embedFile("testdata/events.jsonl");
 const view_json = @embedFile("testdata/view.json");
 const view_floating_json = @embedFile("testdata/view_floating.json");
 const stream_bin = @embedFile("testdata/stream.bin");
-const hosts_json = @embedFile("testdata/hosts.json");
 
 const session_id = "session:00000000-0000-7000-9000-000000000004";
 const window_id = "window:00000000-0000-7000-a000-000000000006";
@@ -196,7 +195,6 @@ test "stateSnapshot: whole changed groups reconstruct the next state" {
     const base: model.UiState = .{
         .status = .connected,
         .server = "rex",
-        .url = "https://rex",
         .session = session_id,
         .sessions = &.{},
         .view = &view,
@@ -210,7 +208,7 @@ test "stateSnapshot: whole changed groups reconstruct the next state" {
     // Each bit independently changes one group. Include disjoint groups to exercise
     // joining fragments whose original neighbours are not in the patch.
     const groups = [_][]const []const u8{
-        &.{ "status", "server", "url", "account", "hosts", "hostsHash", "session", "window", "focused", "forwards" },
+        &.{ "status", "server", "account", "session", "window", "focused", "forwards" },
         &.{"sessions"},
         &.{"windows"},
         &.{"blocks"},
@@ -273,7 +271,6 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     const text = try model.stateJson(testing.allocator, .{
         .status = .connected,
         .server = "rex.test.example",
-        .url = "https://rex.test.example",
         .account = "alice",
         .sessions = &sessions,
         .session = session_id,
@@ -283,10 +280,9 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     defer testing.allocator.free(text);
 
     const root = try parseValue(a, text);
-    try expectFields(root, &.{ "status", "server", "url", "account", "hosts", "hostsHash", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
+    try expectFields(root, &.{ "status", "server", "account", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
     try expectStr(root, "status", "connected");
     try expectStr(root, "server", "rex.test.example");
-    try expectStr(root, "url", "https://rex.test.example");
     try expectStr(root, "account", "alice");
     try expectStr(root, "session", session_id);
     try expectStr(root, "window", window_id);
@@ -328,19 +324,17 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     const blocks = model.get(root, "blocks").?;
     try testing.expectEqual(@as(usize, 4), blocks.object.count());
     const plain = blocks.object.get(block_a).?;
-    try expectFields(plain, &.{ "titleIsLabel", "title", "program", "cwd", "activity", "attention" });
+    try expectFields(plain, &.{ "titleIsLabel", "title", "program", "cwd", "activity" });
     try expectStr(plain, "title", "shell"); // falls back to the label
     try expectStr(plain, "program", "");
     try expectStr(plain, "activity", "idle");
-    try testing.expectEqual(false, model.boolean(model.get(plain, "attention")).?);
     const waiting = blocks.object.get(block_b).?;
     try expectStr(waiting, "title", "vim \"notes\""); // reported title
     try expectStr(waiting, "program", "vim");
     try expectStr(waiting, "cwd", "~/notes");
     try expectStr(waiting, "activity", "blocked");
-    try testing.expectEqual(true, model.boolean(model.get(waiting, "attention")).?);
     // Since when it waits; an idle block names no time.
-    try expectFields(waiting, &.{ "icon", "title", "program", "cwd", "activity", "since", "attention" });
+    try expectFields(waiting, &.{ "icon", "title", "program", "cwd", "activity", "since" });
     // Its program names it, as a tab's lead pane is named (#217).
     try expectStr(waiting, "icon", "vim");
     try testing.expectEqual(@as(?i64, at_1003), model.int(model.get(waiting, "since")));
@@ -486,7 +480,6 @@ test "stateJson: view_floating.json emits the floating entry and blocks map" {
     const text = try model.stateJson(testing.allocator, .{
         .status = .reconnecting,
         .server = "",
-        .url = "",
         .sessions = &.{},
         .session = session_id,
         .view = &view,
@@ -528,7 +521,6 @@ test "stateJson: no view, every status, invalid UTF-8 and allocation failure" {
         const text = try model.stateJson(testing.allocator, .{
             .status = @field(model.Status, name),
             .server = "bad \xff name",
-            .url = "",
             .sessions = &.{},
             .session = null,
             .view = null,
@@ -553,100 +545,12 @@ fn stateJsonOnce(gpa: std.mem.Allocator, view: *const model.View, infos: *const 
     const text = try model.stateJson(gpa, .{
         .status = .connected,
         .server = "s",
-        .url = "u",
         .sessions = &.{.{ .id = "session:x", .label = "x" }},
         .session = "session:x",
         .view = view,
         .blocks = infos,
     });
     gpa.free(text);
-}
-
-// --- hosts ----------------------------------------------------------------------------
-
-test "parseHosts: hosts.json" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-
-    const hosts = try model.parseHosts(a, try parseValue(a, hosts_json));
-    try testing.expectEqual(@as(usize, 2), hosts.len);
-    try testing.expectEqualStrings("host:00000000-0000-7000-a000-000000000001", hosts[0].id);
-    try testing.expectEqualStrings("demo_user", hosts[0].label);
-    try testing.expectEqual(@as(usize, 2), hosts[0].endpoints.len);
-    try testing.expectEqualStrings("ssh://demo_user@192.0.2.10", hosts[0].endpoints[0]);
-    try testing.expectEqualStrings("https://rex.fixture.example", hosts[0].endpoints[1]);
-    try testing.expectEqualStrings("", hosts[0].icon);
-    try testing.expectEqualStrings("host:00000000-0000-4000-9000-00000000001c", hosts[1].id);
-    try testing.expectEqualStrings("demo_user@192.0.2.10", hosts[1].label);
-    try testing.expectEqualStrings("globe", hosts[1].icon);
-    try testing.expectEqual(@as(usize, 1), hosts[1].endpoints.len);
-    try testing.expectEqualStrings("ssh://demo_user@192.0.2.10", hosts[1].endpoints[0]);
-
-    // Entries without a label or with an empty one are skipped; a missing id or icon is "";
-    // null lists are empty.
-    const odd = try model.parseHosts(a, try parseValue(a,
-        \\{"hosts":[{"id":"host:x","endpoints":["https://a.example"]},
-        \\ {"id":"host:y","label":"","endpoints":["https://c.example"]},
-        \\ {"label":"bare","endpoints":null},
-        \\ {"label":"mixed","endpoints":["https://b.example",7,null]}],"hash":"h"}
-    ));
-    try testing.expectEqual(@as(usize, 2), odd.len);
-    try testing.expectEqualStrings("bare", odd[0].label);
-    try testing.expectEqualStrings("", odd[0].id);
-    try testing.expectEqualStrings("", odd[0].icon);
-    try testing.expectEqual(@as(usize, 0), odd[0].endpoints.len);
-    try testing.expectEqual(@as(usize, 1), odd[1].endpoints.len);
-    try testing.expectEqualStrings("https://b.example", odd[1].endpoints[0]);
-    try testing.expectEqual(@as(usize, 0), (try model.parseHosts(a, try parseValue(a, "{\"hosts\":null,\"hash\":\"h\"}"))).len);
-    try testing.expectError(error.InvalidView, model.parseHosts(a, try parseValue(a, "[]")));
-}
-
-test "stateJson: hosts and hostsHash" {
-    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const infos: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
-
-    const hosts = try model.parseHosts(a, try parseValue(a, hosts_json));
-    const text = try model.stateJson(testing.allocator, .{
-        .status = .connected,
-        .server = "s",
-        .url = "u",
-        .hosts = hosts,
-        .hosts_hash = "3a7bd3e2",
-        .sessions = &.{},
-        .session = null,
-        .view = null,
-        .blocks = &infos,
-    });
-    defer testing.allocator.free(text);
-    const root = try parseValue(a, text);
-    try expectStr(root, "hostsHash", "3a7bd3e2");
-    const list = model.items(model.get(root, "hosts"));
-    try testing.expectEqual(@as(usize, 2), list.len);
-    try expectFields(list[0], &.{ "id", "label", "endpoints", "icon" });
-    try expectStr(list[0], "id", "host:00000000-0000-7000-a000-000000000001");
-    try expectStr(list[0], "label", "demo_user");
-    try expectStr(list[0], "icon", "");
-    const endpoints = model.items(model.get(list[0], "endpoints"));
-    try testing.expectEqual(@as(usize, 2), endpoints.len);
-    try testing.expectEqualStrings("ssh://demo_user@192.0.2.10", endpoints[0].string);
-    try testing.expectEqualStrings("https://rex.fixture.example", endpoints[1].string);
-    try expectStr(list[1], "icon", "globe");
-
-    const empty = try model.stateJson(testing.allocator, .{
-        .status = .idle,
-        .server = "",
-        .url = "",
-        .sessions = &.{},
-        .session = null,
-        .view = null,
-        .blocks = &infos,
-    });
-    defer testing.allocator.free(empty);
-    try testing.expect(std.mem.find(u8, empty, "\"hosts\":[]") != null);
-    try testing.expect(std.mem.find(u8, empty, "\"hostsHash\":\"\"") != null);
 }
 
 test "stateJson: every session lists its tabs with their lead block" {
@@ -704,7 +608,6 @@ test "stateJson: every session lists its tabs with their lead block" {
     const text = try model.stateJson(testing.allocator, .{
         .status = .connected,
         .server = "rex.test.example",
-        .url = "https://rex.test.example",
         .sessions = &sessions,
         .session = "session:one",
         .view = &one,
@@ -716,7 +619,7 @@ test "stateJson: every session lists its tabs with their lead block" {
     // The exact text of the selected session's entry: field names and their order.
     try testing.expect(std.mem.find(u8, text, "{\"id\":\"session:one\",\"label\":\"one\",\"tabs\":[" ++
         "{\"id\":\"window:1\",\"label\":\"Window 11111111\",\"icon\":\"ssh\",\"panes\":1,\"terminalBlocks\":[\"block:1\"],\"active\":true,\"minimized\":false,\"block\":\"block:1\"," ++
-        "\"title\":\"alice@mac:~\",\"program\":\"zsh\",\"cwd\":\"~\",\"activity\":\"idle\",\"attention\":false}]}") != null);
+        "\"title\":\"alice@mac:~\",\"program\":\"zsh\",\"cwd\":\"~\",\"activity\":\"idle\"}]}") != null);
 
     const root = try parseValue(a, text);
     const list = model.items(model.get(root, "sessions"));
@@ -733,7 +636,7 @@ test "stateJson: every session lists its tabs with their lead block" {
 
     const tabs = model.items(model.get(list[1], "tabs"));
     try testing.expectEqual(@as(usize, 4), tabs.len);
-    const full = [_][]const u8{ "id", "label", "icon", "panes", "terminalBlocks", "active", "minimized", "block", "title", "program", "cwd", "activity", "attention" };
+    const full = [_][]const u8{ "id", "label", "icon", "panes", "terminalBlocks", "active", "minimized", "block", "title", "program", "cwd", "activity" };
 
     // Window order; tiled and floating blocks both count; the lead is the focused block.
     try expectFields(tabs[0], &(full ++ .{ "since", "others" }));
@@ -751,9 +654,8 @@ test "stateJson: every session lists its tabs with their lead block" {
     try expectStr(tabs[0], "program", "node");
     try expectStr(tabs[0], "cwd", "~/src/app");
     try expectStr(tabs[0], "activity", "blocked");
-    try testing.expectEqual(true, model.boolean(model.get(tabs[0], "attention")).?);
     // `since` stands beside the state it times, as epoch milliseconds.
-    try testing.expect(std.mem.find(u8, text, "\"activity\":\"blocked\",\"since\":1795168980000,\"attention\":true,") != null);
+    try testing.expect(std.mem.find(u8, text, "\"activity\":\"blocked\",\"since\":1795168980000,") != null);
 
     // Without a focused block the lead is the first; without a title its label stands in.
     // Its program works and the server gave no time: `since` is left out.
@@ -767,16 +669,15 @@ test "stateJson: every session lists its tabs with their lead block" {
     try expectStr(tabs[1], "program", "/usr/bin/vim");
     try expectStr(tabs[1], "cwd", "/etc");
     try expectStr(tabs[1], "activity", "working");
-    try testing.expectEqual(false, model.boolean(model.get(tabs[1], "attention")).?);
 
     // A tab without blocks names no lead block.
-    try expectFields(tabs[2], &.{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity", "attention" });
+    try expectFields(tabs[2], &.{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity" });
     try expectStr(tabs[2], "id", "window:c");
     try expectNum(model.get(tabs[2], "panes"), 0);
     try testing.expectEqual(false, model.boolean(model.get(tabs[2], "active")).?);
     try expectStr(tabs[2], "title", "");
     // Minimized layers are not counted: a tab with nothing else shows no pane and no lead.
-    try expectFields(tabs[3], &.{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity", "attention" });
+    try expectFields(tabs[3], &.{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity" });
     try expectStr(tabs[3], "id", "window:d");
     try expectNum(model.get(tabs[3], "panes"), 0);
     try expectStr(tabs[3], "title", "");
@@ -850,7 +751,6 @@ test "stateJson: minimized tells an empty tab, one whose panes are all minimized
         const text = try model.stateJson(testing.allocator, .{
             .status = .connected,
             .server = "rex.test.example",
-            .url = "https://rex.test.example",
             .sessions = &sessions,
             .session = if (selected) "session:s" else null,
             .view = if (selected) &view else null,
@@ -907,7 +807,6 @@ test "stateJson: every minimized pane is named, grouped by layer, with its block
     const text = try model.stateJson(testing.allocator, .{
         .status = .connected,
         .server = "rex.test.example",
-        .url = "https://rex.test.example",
         .sessions = &sessions,
         .session = "session:s",
         .view = &view,
@@ -944,7 +843,6 @@ test "stateJson: every minimized pane is named, grouped by layer, with its block
     const plain = try model.stateJson(testing.allocator, .{
         .status = .connected,
         .server = "rex.test.example",
-        .url = "https://rex.test.example",
         .sessions = &.{},
         .session = "session:s",
         .view = &lone,
@@ -1284,25 +1182,6 @@ test "payload builders: documented field names" {
         try expectStr(model.get(p, "args").?, "data", typed);
     }
     {
-        const p = try parseValue(a, try protocol.hostsPut(a, "host:x", "studio", "https://studio.example.ts.net"));
-        try expectFields(p, &.{"host"});
-        const host = model.get(p, "host").?;
-        try expectFields(host, &.{ "id", "label", "endpoints", "added_from" });
-        try expectStr(host, "id", "host:x");
-        try expectStr(host, "label", "studio");
-        try expectStr(host, "added_from", "Velo");
-        const endpoints = model.items(model.get(host, "endpoints"));
-        try testing.expectEqual(@as(usize, 1), endpoints.len);
-        try testing.expectEqualStrings("https://studio.example.ts.net", endpoints[0].string);
-        try testing.expectEqualStrings(
-            "{\"host\":{\"id\":\"host:x\",\"label\":\"studio\",\"endpoints\":[\"https://studio.example.ts.net\"],\"added_from\":\"Velo\"}}",
-            try protocol.hostsPut(a, "host:x", "studio", "https://studio.example.ts.net"),
-        );
-    }
-    {
-        try testing.expectEqualStrings("{\"id\":\"host:x\"}", try protocol.hostsRemove(a, "host:x"));
-    }
-    {
         // Exact text: the requests that close and rename.
         try testing.expectEqualStrings(
             "{\"session_id\":\"" ++ session_id ++ "\",\"window_id\":\"" ++ window_id ++ "\"}",
@@ -1367,12 +1246,8 @@ test "payload builders: documented field names" {
     try testing.expectEqualStrings("com.superlogical.terminal.title", protocol.methods.terminalTitle);
     try testing.expectEqualStrings("session.create", protocol.methods.createSession);
     try testing.expectEqualStrings("com.superlogical.terminal.write", protocol.methods.terminalWrite);
-    try testing.expectEqualStrings("hosts.list", protocol.methods.hostsList);
-    try testing.expectEqualStrings("hosts.put", protocol.methods.hostsPut);
-    try testing.expectEqualStrings("hosts.remove", protocol.methods.hostsRemove);
     try testing.expectEqualStrings("session.own_block", protocol.methods.ownBlock);
     try testing.expectEqualStrings("com.superlogical.terminal.resize", protocol.methods.terminalResize);
-    try testing.expectEqualStrings("com.superlogical.terminal.size", protocol.methods.terminalSize);
 }
 
 test "builders survive allocation failure without leaking" {
@@ -1393,10 +1268,6 @@ fn buildAll(gpa: std.mem.Allocator) !void {
     defer gpa.free(boot);
     const create = try protocol.createSession(gpa, "work");
     defer gpa.free(create);
-    const put = try protocol.hostsPut(gpa, "host:x", "studio", "https://studio.example.ts.net");
-    defer gpa.free(put);
-    const remove = try protocol.hostsRemove(gpa, "host:x");
-    defer gpa.free(remove);
     const close = try protocol.closeWindow(gpa, session_id, window_id);
     defer gpa.free(close);
     const destroy = try protocol.destroySession(gpa, session_id);
@@ -1568,11 +1439,6 @@ test "parseIntent: every op Kotlin sends" {
     const flag = try protocol.parseIntent(a, "{\"op\":\"setting\",\"key\":\"paneStyle\",\"value\":true}");
     try testing.expectEqual(true, flag.setting.value.bool);
 
-    const put = try protocol.parseIntent(a, "{\"op\":\"hostsPut\",\"id\":\"host:x\",\"label\":\"studio\",\"url\":\"https://studio.example.ts.net\"}");
-    try testing.expectEqualStrings("host:x", put.hosts_put.id);
-    try testing.expectEqualStrings("studio", put.hosts_put.label);
-    try testing.expectEqualStrings("https://studio.example.ts.net", put.hosts_put.url);
-    try testing.expectEqualStrings("host:x", (try protocol.parseIntent(a, "{\"op\":\"hostsRemove\",\"id\":\"host:x\"}")).hosts_remove);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"detach\"}") == .detach);
     try testing.expectEqualStrings("velo-test-3-", (try protocol.parseIntent(a, "{\"op\":\"fence\",\"prefix\":\"velo-test-3-\"}")).fence);
     // No prefix, or an empty one: no fence.
@@ -1585,8 +1451,6 @@ test "parseIntent: every op Kotlin sends" {
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"split\",\"block\":\"block:a\",\"dir\":\"up\"}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"block\":\"block:a\"}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "[]") == .unknown);
-    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"hostsPut\",\"id\":\"host:x\",\"label\":\"studio\"}") == .unknown);
-    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"hostsRemove\"}") == .unknown);
     try testing.expect(std.meta.isError(protocol.parseIntent(a, "{\"op\":")));
 }
 
@@ -1821,7 +1685,6 @@ test "stateJson: a forward is listed with the phone's port among the scalars" {
     const snapshot = try model.stateSnapshot(testing.allocator, .{
         .status = .connected,
         .server = "rex",
-        .url = "https://rex",
         .session = null,
         .sessions = &.{},
         .view = null,
@@ -1831,7 +1694,7 @@ test "stateJson: a forward is listed with the phone's port among the scalars" {
     defer snapshot.deinit(testing.allocator);
     try testing.expect(std.mem.find(u8, snapshot.text, "\"forwards\":[{\"block\":\"block:fwd\",\"host\":\"localhost\",\"port\":5173,\"localPort\":41000,\"connections\":2}]") != null);
     // A change of a forward alone sends the scalars again, not the sessions or the panes.
-    const before = try model.stateSnapshot(testing.allocator, .{ .status = .connected, .server = "rex", .url = "https://rex", .session = null, .sessions = &.{}, .view = null, .blocks = &.empty });
+    const before = try model.stateSnapshot(testing.allocator, .{ .status = .connected, .server = "rex", .session = null, .sessions = &.{}, .view = null, .blocks = &.empty });
     defer before.deinit(testing.allocator);
     var scratch: std.ArrayList(u8) = .empty;
     defer scratch.deinit(testing.allocator);
@@ -1873,7 +1736,6 @@ test "stateJson: a tab of another session names its other panes' programs in lay
     const text = try model.stateJson(testing.allocator, .{
         .status = .connected,
         .server = "rex.test.example",
-        .url = "https://rex.test.example",
         .sessions = &sessions,
         .session = "session:me",
         .view = &own,

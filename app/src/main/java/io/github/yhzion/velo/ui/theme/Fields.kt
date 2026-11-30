@@ -86,7 +86,6 @@ fun VeloTextField(
     inputModifier: Modifier = Modifier,
 ) {
     val c = VeloTheme.surface
-    val s = VeloTheme.sizes
     val type = VeloTheme.type
     val description = fieldDescription(label, placeholder)
     val interaction = remember { MutableInteractionSource() }

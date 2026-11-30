@@ -263,12 +263,14 @@ private fun AddRemote() {
                 ) { Icon(Icons.Default.QrCodeScanner, "Scan QR code", Modifier.size(VeloTheme.medium(18.dp)), tint = VeloTheme.surface.onGlass) }
             },
         )
-        GroupCard(Modifier.testTag("add-remote-examples")) {
-            Column(Modifier.padding(vertical = VeloTheme.space.s12), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp))) {
-                Eyebrow("EXAMPLES", color = VeloTheme.surface.secondary)
-                for (example in listOf("https://rex.example.ts.net", "ssh://user@rex.example.ts.net")) {
-                    Text(example, style = VeloTheme.type.caption, fontFamily = FontFamily.Monospace, color = VeloTheme.surface.text)
-                }
+        Column(
+            Modifier.fillMaxWidth().testTag("add-remote-examples").clip(rounded(VeloTheme.space.s16)).background(VeloTheme.surface.glass)
+                .padding(horizontal = VeloTheme.medium(14.dp), vertical = VeloTheme.space.s12),
+            verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
+        ) {
+            Eyebrow("EXAMPLES", color = VeloTheme.surface.secondary)
+            for (example in listOf("https://rex.example.ts.net", "ssh://user@rex.example.ts.net")) {
+                Text(example, style = VeloTheme.type.caption, fontFamily = FontFamily.Monospace, color = VeloTheme.surface.text)
             }
         }
     }

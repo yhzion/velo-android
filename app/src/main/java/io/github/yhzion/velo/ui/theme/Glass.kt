@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +33,6 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -64,17 +62,16 @@ fun Modifier.glass(shape: Shape = Capsule, selected: Boolean = false): Modifier 
 }
 
 /**
- * Glass as the redesign draws a control (Controls board): the fill ([selected]: the selected
- * cell's) and one even rim all round. On an overlay the rim is the overlay's lighter glass
- * (Overlays board, a dialog's field). [ring] replaces the rim with a line twice as wide: a
- * field's focus or its error.
+ * Glass as the redesign draws a control (Controls board): the fill and one even rim all round.
+ * On an overlay the rim is the overlay's lighter glass (Overlays board, a dialog's field).
+ * [ring] replaces the rim with a line twice as wide: a field's focus or its error.
  */
 @Composable
-fun Modifier.glassControl(shape: Shape = Capsule, selected: Boolean = false, ring: Color? = null): Modifier {
+fun Modifier.glassControl(shape: Shape = Capsule, ring: Color? = null): Modifier {
     val c = VeloTheme.surface
     val rim = ring ?: if (c === VeloTheme.colors.overlay) c.glassSelected else c.glassEdge
     val width = if (ring != null) VeloTheme.sizes.edge * 2 else VeloTheme.sizes.edge
-    return clip(shape).background(if (selected) c.glassSelected else c.glass).border(width, rim, shape)
+    return clip(shape).background(c.glass).border(width, rim, shape)
 }
 
 /** [glass] with the colours and the edge width given, for callers outside a composition's read of the theme. */
@@ -82,12 +79,11 @@ fun Modifier.glass(colors: SurfaceColors, shape: Shape, edge: Dp, selected: Bool
     clip(shape).background(if (selected) colors.glassSelected else colors.glass).border(edge, glassEdge(colors), shape)
 
 /**
- * The edge of glass. On dark glass the Duo lights the rim at the top and the bottom and leaves
- * the sides near the fill (D12, PK); on light glass it is one thin line all round (M01, MB1).
+ * The edge of glass: on dark glass the Duo lights the rim at the top and the bottom and leaves
+ * the sides near the fill (D12, PK).
  */
 private fun glassEdge(colors: SurfaceColors): Brush {
     val edge = colors.glassEdge
-    if (colors.glass.luminance() >= 0.5f) return Brush.linearGradient(listOf(edge, edge))
     val side = edge.copy(alpha = 0.35f)
     return Brush.verticalGradient(0f to edge, 0.3f to side, 0.7f to side, 1f to edge)
 }
@@ -105,9 +101,6 @@ internal fun LayoutCoordinates.onScreen(): IntRect {
     return IntRect(x, y, x + size.width, y + size.height)
 }
 
-// Group cards and choice tracks inside Settings are laid out on opaque pane chrome.
-internal val LocalSettingsPanel = staticCompositionLocalOf { false }
-
 /**
  * Settings sits above the workspace, but is opaque. On the unfolded screen it is a sheet with the
  * sheet radius and a ring of the divider (the redesign's settings, 20); [fullScreen], on a folded
@@ -124,7 +117,7 @@ internal fun SettingsPanelSurface(modifier: Modifier = Modifier, fullScreen: Boo
                 .background(sheet.surface).then(if (fullScreen) Modifier else Modifier.border(sizes.edge, sheet.divider, shape))
                 // Empty panel space, unlike the scrim, must not dismiss the sheet.
                 .pointerInput(Unit) { detectTapGestures { } },
-        ) { CompositionLocalProvider(LocalSettingsPanel provides true, content = content) }
+        ) { content() }
     }
 }
 

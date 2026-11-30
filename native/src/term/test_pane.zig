@@ -84,15 +84,14 @@ test "write after restore, title, copyText" {
     try std.testing.expectEqualStrings("first line\nsecond bold", std.mem.trim(u8, text, "\n "));
 }
 
-test "touch selection then copyText returns selection" {
+test "selection then copyText returns selection" {
     const p = try newPane();
     defer p.destroy();
     p.setFontSizePx(10); // cell 6x12
     p.write("\x1b[2J\x1b[Habcdef ghijkl");
-    // Drag from col 0 to col 2 on row 0.
-    p.touch(0, 1, 2);
-    p.touch(1, 2 * 6 + 5, 2);
-    p.touch(2, 2 * 6 + 5, 2);
+    // Select col 0..2 on row 0.
+    p.selectWord(1, 2);
+    _ = p.moveSelectionHandle(false, 2 * 6 + 5, 2);
     const text = try p.copyText(std.testing.allocator);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings("abc", text);
@@ -218,13 +217,10 @@ test "hasSelection: says whether copyText copies a selection or the screen" {
     p.write("\x1b[2J\x1b[Habcdef ghijkl");
     // No selection: the text of the screen is all that copyText can give.
     try std.testing.expect(!p.hasSelection());
-    p.touch(0, 1, 2);
-    p.touch(1, 2 * 6 + 5, 2);
-    p.touch(2, 2 * 6 + 5, 2);
+    p.selectWord(1, 2);
     try std.testing.expect(p.hasSelection());
-    // A new touch-down replaces the selection: a press that lifts where it went down leaves none.
-    p.touch(0, 4 * 6 + 1, 2);
-    p.touch(2, 4 * 6 + 1, 2);
+    // Selecting a blank cell clears the selection.
+    p.selectWord(6 * 6 + 1, 2);
     try std.testing.expect(!p.hasSelection());
     const text = try p.copyText(std.testing.allocator);
     defer std.testing.allocator.free(text);
@@ -236,9 +232,7 @@ test "clearSelection: the selection goes and copyText copies the screen again" {
     defer p.destroy();
     p.setFontSizePx(10); // cell 6x12
     p.write("\x1b[2J\x1b[Habcdef ghijkl");
-    p.touch(0, 1, 2);
-    p.touch(1, 2 * 6 + 5, 2);
-    p.touch(2, 2 * 6 + 5, 2);
+    p.selectWord(1, 2);
     try std.testing.expect(p.hasSelection());
     p.clearSelection();
     try std.testing.expect(!p.hasSelection());
@@ -597,7 +591,7 @@ test "pan: the offset goes with the font size, the padding and a restored snapsh
     try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
 }
 
-test "pan: a touch selects the cells where they are drawn, with the offset" {
+test "pan: a selection picks the cells where they are drawn, with the offset" {
     const p = try newPane();
     defer p.destroy();
     p.setFontSizePx(10); // cell 6x12
@@ -608,10 +602,9 @@ test "pan: a touch selects the cells where they are drawn, with the offset" {
     _ = p.pan(0, 4, 0, 0); // the rows are drawn 4 px lower
     const o = p.originLocked();
     try std.testing.expectEqual(@as(f32, 4), o.y);
-    // 'ab' is drawn 4 px lower, in the second row from the bottom: a drag along the bottom of 'b'.
-    p.touch(0, 7, 4 + 22 * 12 + 11);
-    p.touch(1, 10, 4 + 22 * 12 + 11);
-    p.touch(2, 10, 4 + 22 * 12 + 11);
+    // 'ab' is drawn 4 px lower, in the second row from the bottom: narrow selection to 'b'.
+    p.selectWord(7, 4 + 22 * 12 + 11);
+    _ = p.moveSelectionHandle(true, 7, 4 + 22 * 12 + 11);
     try expectSelected(p, "b");
 }
 
@@ -711,7 +704,7 @@ test "pan: the render thread waits only until the offset's settle is due" {
     try std.testing.expectEqual(@as(?u64, null), p.scrollWait(t1 + 300 * ms));
 }
 
-test "pan: a touch in the band above the viewport selects the row it shows" {
+test "pan: a selection in the band above the viewport selects the row it shows" {
     const p = try newPane();
     defer p.destroy();
     p.setFontSizePx(10); // cell 6x12
@@ -724,13 +717,11 @@ test "pan: a touch in the band above the viewport selects the row it shows" {
     }
     _ = p.pan(0, 24, 0, 0); // two rows back: the viewport's top is line 5 ('f')
     _ = p.pan(0, 4, 0, 0); // and 4 px lower: the band above the viewport shows line 4 ('e')
-    p.touch(0, 1, 1);
-    p.touch(1, 4, 1);
-    p.touch(2, 4, 1);
+    p.selectWord(1, 1);
     try expectSelected(p, "e");
 }
 
-test "pan: a touch in the band below the viewport selects the row it shows" {
+test "pan: a selection in the band below the viewport selects the row it shows" {
     const p = try newPane();
     defer p.destroy();
     p.setFontSizePx(10); // cell 6x12
@@ -743,11 +734,7 @@ test "pan: a touch in the band below the viewport selects the row it shows" {
     }
     _ = p.pan(0, 24, 0, 0); // two rows back: the viewport's last row is line 28 ('c')
     _ = p.pan(0, -4, 0, 0); // and 4 px higher: the band below the viewport shows line 29 ('d')
-    p.touch(0, 1, 285);
-    p.touch(1, 4, 285);
-    p.touch(2, 4, 285);
-    try expectSelected(p, "d");
-    p.selectWord(1, 285); // and the word the band shows is that row's
+    p.selectWord(1, 285);
     try expectSelected(p, "d");
 }
 
@@ -758,9 +745,7 @@ test "pan: a selection handle dragged below the grid holds at the last row" {
     p.setFontSizePx(10); // cell 6x12
     p.write("ab\r\ncd\r\nlast");
     // A selection on "ab" (row 0, drawn at y 0..12).
-    p.touch(0, 1, 1);
-    p.touch(1, 11, 1);
-    p.touch(2, 11, 1);
+    p.selectWord(1, 1);
     try expectSelected(p, "ab");
     // The end handle, dragged below the grid, extends to the last row's last cell.
     _ = p.moveSelectionHandle(false, 20, 400);
@@ -780,9 +765,7 @@ test "pan: a selection handle in the band above the viewport extends to the row 
     }
     _ = p.pan(0, 24, 0, 0); // two rows back: the viewport's top is line 5 ('f')
     _ = p.pan(0, 4, 0, 0); // and 4 px lower: the band above shows line 4 ('e')
-    p.touch(0, 1, 10);
-    p.touch(1, 7, 10);
-    p.touch(2, 7, 10);
+    p.selectWord(1, 10);
     try expectSelected(p, "f");
     _ = p.moveSelectionHandle(true, 1, 1); // the start handle, in the band above: the row it shows
     try expectSelected(p, "e\nf");
@@ -852,7 +835,7 @@ test "fitGrid: a surface smaller than one cell, or than its padding, is 1 x 1" {
     try std.testing.expectEqual(@as(u16, 65535), p.fitGrid(1_000_000, 10).cols);
 }
 
-test "touch maps through padding and pan to the cell under the finger" {
+test "selection maps through padding and pan to the cell under the finger" {
     const p = try newPane();
     defer p.destroy();
     p.setFontSizePx(10); // cell 6x12
@@ -860,10 +843,10 @@ test "touch maps through padding and pan to the cell under the finger" {
     p.surface_w = 300;
     p.write("\x1b[2J\x1b[Habcdef ghijkl");
     _ = p.pan(-12, 0, 0, 0); // grid origin moves to x = 10 - 12 = -2
-    // Column c (index 2) spans x = 10..16. Drag from c to e.
-    p.touch(0, 11, 12);
-    p.touch(1, -2 + 4 * 6 + 5, 12);
-    p.touch(2, -2 + 4 * 6 + 5, 12);
+    // Column c (index 2) spans x = 10..16. Select from c to e.
+    p.selectWord(11, 12);
+    _ = p.moveSelectionHandle(true, 11, 12);
+    _ = p.moveSelectionHandle(false, -2 + 4 * 6 + 5, 12);
     const text = try p.copyText(std.testing.allocator);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings("cde", text);
@@ -1807,7 +1790,7 @@ test "atlas packs A8 and RGBA, negative entries, page growth" {
     try std.testing.expect(a.mask.pages.items.len >= 2);
 }
 
-test "reader formats only visible cells independently of the touch selection" {
+test "reader formats only visible cells independently of the selection" {
     const p = try newPane();
     defer p.destroy();
     p.setFontSizePx(10);
@@ -1815,9 +1798,8 @@ test "reader formats only visible cells independently of the touch selection" {
     p.surface_w = 12 * 6;
     p.surface_h = 2 * 12;
     p.write("offscreen\r\nfirst line\r\nsecond line");
-    p.touch(0, 1, 2);
-    p.touch(1, 17, 2);
-    p.touch(2, 17, 2);
+    p.selectWord(1, 2);
+    _ = p.moveSelectionHandle(false, 17, 2);
     const text = try p.viewportText(std.testing.allocator);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings("first line\nsecond line", text);

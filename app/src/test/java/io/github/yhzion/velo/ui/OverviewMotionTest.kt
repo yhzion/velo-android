@@ -714,24 +714,22 @@ class OverviewMotionTest {
     // ---------------------------------------------------------------- taking a close back (#228)
 
     @Test fun aShellTabClosedUnaskedCanBeTakenBack() {
-        assertTrue(undoable(asked = false, lastTab = false, inSight = true))
+        assertTrue(undoable(lastTab = false, inSight = true))
     }
 
-    @Test fun aTabThatWasAskedAboutOrIsTheLastClosesAtOnce() {
-        assertFalse(undoable(asked = true, lastTab = false, inSight = true))
-        assertFalse(undoable(asked = false, lastTab = true, inSight = true))
+    @Test fun theLastTabClosesAtOnceWithoutStrip() {
+        assertFalse(undoable(lastTab = true, inSight = true))
     }
 
     @Test fun theLastTabCanBeTakenBackWhereTheOverviewStays() {
         // #247: with the strip the overview stays after the last tab, so its Undo note has a place.
-        assertTrue(undoable(asked = false, lastTab = true, inSight = true, stays = true))
-        assertFalse(undoable(asked = true, lastTab = true, inSight = true, stays = true))
-        assertFalse(undoable(asked = false, lastTab = true, inSight = false, stays = true))
+        assertTrue(undoable(lastTab = true, inSight = true, stays = true))
+        assertFalse(undoable(lastTab = true, inSight = false, stays = true))
     }
 
     @Test fun aCloseWhoseUndoCouldNotBeSeenIsSentAtOnce() {
         // The overview was left while the card flew: no note would show its Undo.
-        assertFalse(undoable(asked = false, lastTab = false, inSight = false))
+        assertFalse(undoable(lastTab = false, inSight = false))
     }
 
     @Test fun anotherCloseSendsTheOneThatWaited() {

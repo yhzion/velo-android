@@ -33,7 +33,6 @@ import java.lang.ref.WeakReference
  */
 object LayoutProbe {
     const val TAG = "VeloLayoutProbe"
-    const val ACTION = "io.github.yhzion.velo.debug.PROBE"
 
     /** The activity in front, while it is resumed. */
     @Volatile var front: WeakReference<Activity>? = null

@@ -123,7 +123,7 @@ func (e *Exports) Dial(sd int, locator string, timeout time.Duration) (fd int, e
 	if err != nil {
 		return -1, errorJSON(ErrorFor(t, err)), -1
 	}
-	fd, _, err = bridge(conn)
+	fd, err = bridge(conn)
 	if err != nil {
 		conn.Close()
 		var errno syscall.Errno

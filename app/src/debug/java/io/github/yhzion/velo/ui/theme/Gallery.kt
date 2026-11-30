@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,9 +54,12 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.ui.KeyBar
@@ -103,8 +107,9 @@ private fun SidebarSample(modifier: Modifier) {
     val s = VeloTheme.sizes
     var query by remember { mutableStateOf("") }
     var activity by remember { mutableStateOf(false) }
+    val rowInset = 18.dp
     Box(modifier.background(VeloTheme.surface.surface)) {
-        Column(Modifier.padding(horizontal = s.rowInset)) {
+        Column(Modifier.padding(horizontal = rowInset)) {
             Row(Modifier.padding(vertical = s.gap), verticalAlignment = Alignment.CenterVertically) {
                 GlassIconButton(ImageVector.vectorResource(R.drawable.ic_toolbar_sidebar), "Toggle Sidebar", {})
                 Spacer(Modifier.weight(1f))
@@ -119,19 +124,19 @@ private fun SidebarSample(modifier: Modifier) {
                 leading = { Icon(Icons.Outlined.Smartphone, "This Device", Modifier.size(s.icon), tint = VeloTheme.surface.text) }, trailing = { StatusMark(Status.Ok, "Connected") })
             ListRow("workstation", {}, strong = true, leading = { Icon(Icons.Outlined.LaptopMac, "Remote", Modifier.size(s.icon), tint = VeloTheme.surface.text) },
                 trailing = { StatusMark(Status.Ok, "Connected"); RowIconButton(Icons.Default.MoreHoriz, "Remote menu", {}) })
-            SectionHeader("ios-crash-report", trailing = {
+            GallerySectionHeader("ios-crash-report", trailing = {
                 RowIconButton(Icons.Default.AddCircleOutline, "New Tab", {})
                 RowIconButton(Icons.Default.ExpandMore, "Collapse", {})
             })
             ListRow("Activity mode tab bar", {}, selected = true, leading = { TabTile(TileBrand.Terminal) }, trailing = { StatusMark(Status.Active, "Working") })
             ListRow("zsh ~/src/velo-android", {}, leading = { TabTile(TileBrand.Zsh) })
-            SectionHeader("docs", trailing = { RowIconButton(Icons.Default.AddCircleOutline, "New Tab", {}, enabled = false) })
+            GallerySectionHeader("docs", trailing = { RowIconButton(Icons.Default.AddCircleOutline, "New Tab", {}, enabled = false) })
             ListRow("nvim notes.md", {}, dimmed = true, leading = { TabTile(TileBrand.Neovim) }, trailing = { StatusMark(Status.Warning, "Waiting") })
             ListRow("laptop", {}, subtitle = "offline", dimmed = true, strong = true, leading = { Icon(Icons.Outlined.LaptopMac, "Remote", Modifier.size(s.icon), tint = VeloTheme.surface.secondary) },
                 trailing = { StatusMark(Status.Danger, "Not connected") })
             ListRow("New Session", {}, enabled = false, leading = { Icon(Icons.Default.Add, null, Modifier.size(s.icon), tint = VeloTheme.surface.disabled) })
         }
-        SearchField(query, { query = it }, Modifier.align(Alignment.BottomCenter).padding(horizontal = s.rowInset + s.gap).padding(bottom = s.rowInset))
+        SearchField(query, { query = it }, Modifier.align(Alignment.BottomCenter).padding(horizontal = rowInset + s.gap).padding(bottom = rowInset))
     }
 }
 
@@ -148,7 +153,8 @@ private fun PaneSample(pattern: SurfaceView, modifier: Modifier, open: GalleryOv
                 Text("ios-crash-report", style = VeloTheme.type.caption, color = VeloTheme.surface.secondary, maxLines = 1)
             }
             GlassCapsule {
-                for (i in 0 until 3) CapsuleIcon(Icons.Default.Terminal, "Tab ${i + 1}", { tab = i }, selected = tab == i)
+                val icon = rememberVectorPainter(Icons.Default.Terminal)
+                for (i in 0 until 3) CapsuleIcon(icon, "Tab ${i + 1}", { tab = i }, selected = tab == i)
             }
             GlassIconButton(Icons.Default.Add, "New Tab", {})
             Box {
@@ -265,7 +271,7 @@ private fun FlatSample() {
             GlassIconButton(Icons.Default.Delete, "Remove", {}, enabled = false)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(s.overlayPadding), verticalAlignment = Alignment.CenterVertically) {
-            SearchField(query, { query = it }, Modifier.width(s.sidebar - s.rowInset * 2))
+            SearchField(query, { query = it }, Modifier.width(s.sidebar - 36.dp))
             for ((status, word) in listOf(Status.Ok to "Connected", Status.Warning to "Connecting", Status.Danger to "Not connected", Status.Active to "Working", Status.Off to "Off")) {
                 StatusMark(status, word)
                 Text(word, style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
@@ -306,3 +312,14 @@ private fun FlatSample() {
 
 @Composable
 private fun Title(text: String) = Text(text, style = VeloTheme.type.header, color = VeloTheme.surface.secondary)
+
+@Composable
+private fun GallerySectionHeader(text: String, trailing: (@Composable RowScope.() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().height(VeloTheme.medium(40.dp)).clip(Capsule).padding(start = VeloTheme.sizes.rowPadding),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f), style = VeloTheme.type.header, color = VeloTheme.colors.textOnRaised, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (trailing != null) trailing()
+    }
+}

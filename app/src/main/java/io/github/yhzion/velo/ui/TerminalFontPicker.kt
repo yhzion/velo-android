@@ -80,7 +80,6 @@ private const val ROWS_PER_ITEM = 20
 @Composable
 internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modifier, top: @Composable () -> Unit = {}) {
     val settings = host.settings
-    val sizes = VeloTheme.sizes
     val space = VeloTheme.space
     val c = VeloTheme.surface
     val scope = rememberCoroutineScope()

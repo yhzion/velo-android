@@ -291,36 +291,6 @@ fn dupeOpt(arena: Allocator, s: ?[]const u8) Allocator.Error!?[]const u8 {
     return if (s) |x| try arena.dupe(u8, x) else null;
 }
 
-// --- hosts.list -----------------------------------------------------------------------
-
-/// One entry of the server's host list. Fields other than these are not kept: the app
-/// never sends an entry back.
-pub const HostEntry = struct { id: []const u8, label: []const u8, endpoints: []const []const u8, icon: []const u8 };
-
-/// Parse a `hosts.list` result (`{hosts:[{id,label,endpoints,icon,…}], hash}`). Entries
-/// without a `label`, or with an empty one, are skipped; a missing `id` or `icon` is "",
-/// and endpoints that are not strings are left out. All memory from `arena`.
-pub fn parseHosts(arena: Allocator, value: json.Value) ParseError![]HostEntry {
-    if (value != .object) return error.InvalidView;
-    var hosts: std.ArrayList(HostEntry) = .empty;
-    for (items(get(value, "hosts"))) |h| {
-        const label = str(get(h, "label")) orelse continue;
-        if (label.len == 0) continue;
-        var endpoints: std.ArrayList([]const u8) = .empty;
-        for (items(get(h, "endpoints"))) |e| {
-            const endpoint = str(e) orelse continue;
-            try endpoints.append(arena, try arena.dupe(u8, endpoint));
-        }
-        try hosts.append(arena, .{
-            .id = try arena.dupe(u8, str(get(h, "id")) orelse ""),
-            .label = try arena.dupe(u8, label),
-            .endpoints = try endpoints.toOwnedSlice(arena),
-            .icon = try arena.dupe(u8, str(get(h, "icon")) orelse ""),
-        });
-    }
-    return hosts.toOwnedSlice(arena);
-}
-
 // --- UI state -------------------------------------------------------------------------
 
 pub const Status = enum { idle, connecting, connected, reconnecting, @"error" };
@@ -437,13 +407,9 @@ pub const ForwardInfo = struct {
 pub const UiState = struct {
     status: Status,
     server: []const u8,
-    url: []const u8,
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     pane_watches: []const PaneAddress = &.{},
-    /// The server's host list (`hosts.list`) and its hash; "" before the first answer.
-    hosts: []const HostEntry = &.{},
-    hosts_hash: []const u8 = "",
     sessions: []const Session,
     session: ?Id,
     view: ?*const View,
@@ -465,11 +431,11 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, url, account, hosts:[{id,label,endpoints:[…],icon}], hostsHash,
+/// {status, server, account,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
-///  activity,since?,progress?,attention,others?}]}], session, windows:[{id,label,icon?,
+///  activity,since?,progress?,others?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h}]}], window, focused,
-///  blocks:{id:{icon?,title,program,cwd,activity,since?,progress?,attention}}}
+///  blocks:{id:{icon?,title,program,cwd,activity,since?,progress?}}}
 /// `tabs` are the session's windows in order. It is left out while the windows are not
 /// known (`Session.view` null); `[]` is a session without windows. `panes` counts the
 /// tab's blocks (not those of minimized layers), `active` marks the session's active
@@ -548,30 +514,9 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try jw.write(@tagName(state.status));
     try jw.objectField("server");
     try writeString(jw, state.server);
-    try jw.objectField("url");
-    try writeString(jw, state.url);
     try jw.objectField("account");
     try writeString(jw, state.account);
 
-    try jw.objectField("hosts");
-    try jw.beginArray();
-    for (state.hosts) |h| {
-        try jw.beginObject();
-        try jw.objectField("id");
-        try writeString(jw, h.id);
-        try jw.objectField("label");
-        try writeString(jw, h.label);
-        try jw.objectField("endpoints");
-        try jw.beginArray();
-        for (h.endpoints) |e| try writeString(jw, e);
-        try jw.endArray();
-        try jw.objectField("icon");
-        try writeString(jw, h.icon);
-        try jw.endObject();
-    }
-    try jw.endArray();
-    try jw.objectField("hostsHash");
-    try writeString(jw, state.hosts_hash);
     try jw.objectField("session");
     try writeOptString(jw, state.session);
     try jw.objectField("window");
@@ -890,8 +835,6 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
             try jw.write(ms);
         }
     }
-    try jw.objectField("attention");
-    try jw.write(info.activity == .blocked or info.activity == .@"error");
 }
 
 /// The view's active window, or its first window when the view names none.

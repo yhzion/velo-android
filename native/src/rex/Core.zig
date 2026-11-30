@@ -176,17 +176,6 @@ pub fn keyAction(android_action: u8) ?u8 {
     };
 }
 
-/// Android `MotionEvent` action (0 down, 1 up, 2 move, 3 cancel) → Pane touch action
-/// (0 down, 1 move, 2 up). Null for anything else.
-pub fn touchAction(android_action: u8) ?u8 {
-    return switch (android_action) {
-        0 => 0,
-        2 => 1,
-        1, 3 => 2,
-        else => null,
-    };
-}
-
 fn layoutHas(layout: *const model.Layout, block: []const u8) bool {
     return switch (layout.*) {
         .block => |id| std.mem.eql(u8, id, block),
@@ -496,8 +485,6 @@ const Pending = union(enum) {
     download,
     /// `server.whoami`: the account the server runs as.
     whoami,
-    /// `hosts.list`: the server's host list.
-    hosts_list,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
     /// Entry serial: `com.superlogical.terminal.process`, for the pane's composition.
@@ -870,8 +857,7 @@ const Forward = struct {
 
 /// The phone's `127.0.0.1:port`, or a free port when another program has it or Android
 /// keeps it from apps (below 1024).
-pub fn listenLoopback(io: std.Io, port: u16) !std.Io.net.Server {
-    _ = io;
+pub fn listenLoopback(port: u16) !std.Io.net.Server {
     return listenOn(port) catch |err| switch (err) {
         error.AddressInUse, error.AccessDenied => listenOn(0),
         else => err,
@@ -947,9 +933,8 @@ pub const Core = struct {
 
     lock: pane.Lock = .{},
     quit: bool = false,
-    /// Bumped by connect/disconnect/destroy: the control thread drops what it is doing.
+    /// Bumped by connect/destroy: the control thread drops what it is doing.
     epoch: u64 = 0,
-    url: []u8 = &.{},
     /// The server's locator (`net/Endpoint.zig`) as given, trimmed: what the control
     /// connection and the data streams connect to. Empty when there is nothing to connect to.
     server: []u8 = &.{},
@@ -1044,11 +1029,6 @@ pub const Core = struct {
     account: []u8 = &.{},
     /// The account's home directory, from the last `process` answer; "" before the first.
     home: []u8 = &.{},
-    /// The server's host list from the last `hosts.list` answer, and its hash ("" before
-    /// the first answer). Both live in `hosts_arena`.
-    hosts_arena: ?std.heap.ArenaAllocator = null,
-    hosts: []const model.HostEntry = &.{},
-    hosts_hash: []const u8 = "",
     next_serial: u64 = 1,
     /// Data stream threads that have not ended yet (including removed entries).
     live_streams: usize = 0,
@@ -1113,7 +1093,6 @@ pub const Core = struct {
 
         const gpa = self.gpa;
         self.clearLink();
-        self.clearHosts();
         self.outbox.deinit(gpa);
         self.pending.deinit(gpa);
         self.sessions.deinit(gpa);
@@ -1134,7 +1113,6 @@ pub const Core = struct {
         self.freeNotes(&self.notes);
         if (self.last_state) |last| last.deinit(gpa);
         self.patch_buf.deinit(gpa);
-        gpa.free(self.url);
         gpa.free(self.server);
         if (self.token) |t| gpa.free(t);
         self.threaded.deinit();
@@ -1177,19 +1155,6 @@ pub const Core = struct {
             return;
         }
         self.status = .connecting;
-    }
-
-    pub fn disconnect(self: *Core) void {
-        self.lock.lock();
-        defer self.release();
-        if (self.quit) return;
-        self.epoch += 1;
-        if (self.ws) |w| w.close();
-        self.clearModel();
-        self.clearTarget();
-        self.status = .idle;
-        self.dirty = true;
-        self.lock.signal();
     }
 
     /// Attach to `session` (a `session:<uuid>` id) and show it.
@@ -1250,14 +1215,6 @@ pub const Core = struct {
             .minimize_floating => |m| if (self.sessionForCommand()) |session| self.minimizeFloating(session, m.window, m.minimize),
             .pane_watches => |value| self.setPaneWatches(value),
             .setting => |s| self.applySetting(s.key, s.value),
-            .hosts_put => |h| {
-                if (!self.ready) return self.noteError("not_connected", "not connected to the server");
-                self.sendCommand(protocol.methods.hostsPut, protocol.hostsPut(gpa, h.id, h.label, h.url));
-            },
-            .hosts_remove => |id| {
-                if (!self.ready) return self.noteError("not_connected", "not connected to the server");
-                self.sendCommand(protocol.methods.hostsRemove, protocol.hostsRemove(gpa, id));
-            },
             .detach => {
                 if (self.ready) if (self.selected) |old| self.detach(old);
                 var pending = self.pending.valueIterator();
@@ -1743,16 +1700,6 @@ pub const Core = struct {
         return true;
     }
 
-    /// An Android touch event (action: 0 down, 1 up, 2 move, 3 cancel), in surface px.
-    pub fn paneTouch(self: *Core, block: []const u8, action: u8, x: f32, y: f32) void {
-        const pane_action = touchAction(action) orelse return;
-        self.lock.lock();
-        defer self.lock.unlock();
-        const entry = self.entries.get(block) orelse return;
-        entry.pane.touch(pane_action, x, y);
-        if (pane_action == 0) self.sizeStep(entry, .used);
-    }
-
     pub fn paneFind(self: *Core, block: []const u8, needle: []const u8, direction: i32) !@import("pane").SearchResult {
         self.lock.lock();
         defer self.lock.unlock();
@@ -2134,7 +2081,7 @@ pub const Core = struct {
         };
         var session_owned = true;
         defer if (session_owned) self.gpa.free(session);
-        var listener = listenLoopback(self.io, port) catch |err| {
+        var listener = listenLoopback(port) catch |err| {
             log.warn("could not listen for a forward: {s}", .{@errorName(err)});
             return forwardRefusal(gpa, "listen_failed", "Velo could not listen on a port of this phone.");
         };
@@ -2602,10 +2549,7 @@ pub const Core = struct {
         return model.stateSnapshot(self.gpa, .{
             .status = self.status,
             .server = self.server,
-            .url = self.url,
             .account = self.account,
-            .hosts = self.hosts,
-            .hosts_hash = self.hosts_hash,
             .sessions = sessions,
             .session = self.selected,
             .view = if (self.view) |*v| v else null,
@@ -2698,15 +2642,6 @@ pub const Core = struct {
                 entry.*.pane.setFont(self.line_height);
                 self.sizeStep(entry.*, .fit);
             }
-        } else if (std.mem.eql(u8, name, "panePaddingPx")) {
-            const px = model.num(value) orelse return;
-            if (!std.math.isFinite(px) or px < 0) return;
-            self.pad_px = @floatCast(px);
-            var it = self.entries.valueIterator();
-            while (it.next()) |entry| {
-                entry.*.pane.setPaddingPx(self.pad_px);
-                self.sizeStep(entry.*, .fit);
-            }
         }
     }
 
@@ -2715,10 +2650,8 @@ pub const Core = struct {
     /// Nothing to connect to.
     fn clearTarget(self: *Core) void {
         const gpa = self.gpa;
-        gpa.free(self.url);
         gpa.free(self.server);
         if (self.token) |t| gpa.free(t);
-        self.url = &.{};
         self.server = &.{};
         self.token = null;
     }
@@ -2727,20 +2660,13 @@ pub const Core = struct {
     fn setTarget(self: *Core, locator: []const u8, token: ?[]const u8) bool {
         const gpa = self.gpa;
         const trimmed = std.mem.trim(u8, locator, " \t\r\n");
-        const url_copy = gpa.dupe(u8, trimmed) catch return false;
-        const server_copy = gpa.dupe(u8, trimmed) catch {
-            gpa.free(url_copy);
-            return false;
-        };
+        const server_copy = gpa.dupe(u8, trimmed) catch return false;
         const token_copy: ?[]u8 = if (token) |t| (if (t.len == 0) null else gpa.dupe(u8, t) catch {
-            gpa.free(url_copy);
             gpa.free(server_copy);
             return false;
         }) else null;
-        gpa.free(self.url);
         gpa.free(self.server);
         if (self.token) |t| gpa.free(t);
-        self.url = url_copy;
         self.server = server_copy;
         self.token = token_copy;
         return true;
@@ -3610,14 +3536,6 @@ pub const Core = struct {
                 if (err != null) return;
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
-            .hosts_list => {
-                if (err) |e| {
-                    // A server older than the host list leaves it empty.
-                    if (std.mem.eql(u8, e.code, "method_not_found") or std.mem.eql(u8, e.code, "not_found")) return;
-                    return self.noteResponseError(e);
-                }
-                self.applyHosts(payload orelse .null);
-            },
             .input_mode => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
                 const check = if (entry.preedit_ask) |*v| v else return;
@@ -3772,7 +3690,6 @@ pub const Core = struct {
         if (fenced) if (self.selected) |s| if (!self.exists(s)) self.setSelected(null);
 
         _ = self.sendRequest(protocol.methods.whoami, &.{}, .whoami);
-        self.requestHosts();
         if (self.pane_watches) |watches| for (watches.items) |*w| self.requestPaneBaseline(w);
 
         // `selected_session` when the server picked, `attached_sessions` when we named one.
@@ -3824,13 +3741,6 @@ pub const Core = struct {
     }
 
     fn handleEvent(self: *Core, event_session: ?[]const u8, kind_name: []const u8, payload: json.Value) void {
-        // Sent to every connection, attached or not. Before the bootstrap answer there is
-        // nothing to do: the bootstrap asks for the list.
-        if (std.mem.eql(u8, kind_name, "hosts_changed")) {
-            const hash = model.str(model.get(payload, "hash")) orelse "";
-            if (!std.mem.eql(u8, hash, self.hosts_hash)) self.requestHosts();
-            return;
-        }
         // Scope `all` also brings the client events and kinds a newer server adds: none of
         // them is a reason to ask the server anything.
         const Kind = enum {
@@ -3904,9 +3814,7 @@ pub const Core = struct {
                 self.sessionRevision(session orelse return, revision);
             },
             .event_dropped => if (session == null) {
-                if (std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "hosts_changed"))
-                    self.requestHosts()
-                else
+                if (!std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "hosts_changed"))
                     self.requestList();
             } else if (mine) {
                 self.requestView();
@@ -4204,30 +4112,6 @@ pub const Core = struct {
         self.clearFollows();
         self.freeSessions();
         self.ever_connected = false;
-        self.clearHosts();
-        self.dirty = true;
-    }
-
-    /// Replace the host list with a `hosts.list` result. The same hash is the same list.
-    fn applyHosts(self: *Core, payload: json.Value) void {
-        const hash = model.str(model.get(payload, "hash")) orelse "";
-        if (hash.len > 0 and std.mem.eql(u8, hash, self.hosts_hash)) return;
-        var arena: std.heap.ArenaAllocator = .init(self.gpa);
-        const a = arena.allocator();
-        const hosts = model.parseHosts(a, payload) catch return arena.deinit();
-        const hash_copy = a.dupe(u8, hash) catch return arena.deinit();
-        self.clearHosts();
-        self.hosts_arena = arena;
-        self.hosts = hosts;
-        self.hosts_hash = hash_copy;
-        self.dirty = true;
-    }
-
-    fn clearHosts(self: *Core) void {
-        if (self.hosts_arena) |arena| arena.deinit();
-        self.hosts_arena = null;
-        self.hosts = &.{};
-        self.hosts_hash = "";
         self.dirty = true;
     }
 
@@ -4265,10 +4149,6 @@ pub const Core = struct {
 
     fn requestList(self: *Core) void {
         _ = self.sendRequest("session.list", &.{}, .list);
-    }
-
-    fn requestHosts(self: *Core) void {
-        _ = self.sendRequest(protocol.methods.hostsList, &.{}, .hosts_list);
     }
 
     fn requestView(self: *Core) void {

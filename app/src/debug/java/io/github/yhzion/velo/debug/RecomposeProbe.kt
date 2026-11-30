@@ -41,7 +41,6 @@ import java.util.IdentityHashMap
 @OptIn(ExperimentalComposeRuntimeApi::class)
 object RecomposeProbe {
     const val TAG = "VeloRecomposeProbe"
-    const val ACTION = "io.github.yhzion.velo.debug.RECOMPOSE"
 
     private class Count(var ran: Int = 0, var entered: Int = 0, var checked: Int = 0)
 

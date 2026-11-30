@@ -611,7 +611,7 @@ internal fun Workspace(
         input.onMovePaneShortcut = { direction ->
             val live = conn.state.windows
             if (movePaneChord(canAcceptInput, overlayOpen, conn.connected, liveWindow(live), focused, direction, rtl, moveBusy(live))) {
-                { focused?.let { movePaneToward(it, direction) }; Unit }
+                { focused?.let { movePaneToward(it, direction) } }
             } else null
         }
         input.onPasteQuestion = { keyboardPaste = it }
@@ -1425,7 +1425,7 @@ internal fun captionWords(window: WindowInfo?, state: UiState, readState: Activi
     val row = window?.row(state, state.session.orEmpty(), true)
     val title = listOf(host, row?.name.orEmpty()).filter(String::isNotEmpty).joinToString(" · ")
     val activity = row?.let { readState.activity(it, connected) }
-    val tile = if (row != null && activity != null) tabTile(row, activity).let { if (window?.zoomed != null) it.copy(panes = 1) else it } else null
+    val tile = if (row != null && activity != null) tabTile(row, activity).let { if (window.zoomed != null) it.copy(panes = 1) else it } else null
     return listOfNotNull(title.ifEmpty { null }, tile?.let { tabTileDescription(it, activity?.icon) }).joinToString(", ").ifEmpty { null }
 }
 

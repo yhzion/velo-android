@@ -22,14 +22,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -528,16 +526,13 @@ private fun DialogButton(text: String, onClick: () -> Unit, modifier: Modifier, 
     }
 }
 
-/** How long a toast stays: three seconds (Overlays board), longer where the accessibility settings ask for it. */
-const val ToastMillis = 3000L
-
 /**
  * A short note at the bottom of the screen (Overlays board, toast): an optional [icon] in
  * [iconTint] (the ok green unless given), the [message], and an optional action in the accent.
  * It is a polite live region, so a screen reader reads it out, unless [live] is false: a toast
  * that only moved to another place has been read already (io.github.yhzion.velo.ui.HeardNotices).
- * Its test tags are the board's: `toast`, `toast-message`, `toast-action`. The caller places it
- * ([VeloToast] times it).
+ * Its test tags are the board's: `toast`, `toast-message`, `toast-action`. The caller places and
+ * times it.
  */
 @Composable
 fun ToastSurface(
@@ -567,25 +562,6 @@ fun ToastSurface(
             }
         }
     }
-}
-
-/**
- * A [ToastSurface] while [message] is set, which calls [onDismiss] after [ToastMillis], or after
- * as long as the accessibility settings ask for. A new message starts the time again.
- */
-@Composable
-fun VeloToast(
-    message: String?, onDismiss: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, iconTint: Color? = null,
-    actionLabel: String? = null, onAction: (() -> Unit)? = null,
-) {
-    if (message == null) return
-    val accessibility = LocalAccessibilityManager.current
-    val dismiss by rememberUpdatedState(onDismiss)
-    LaunchedEffect(message) {
-        delay(accessibility?.calculateRecommendedTimeoutMillis(ToastMillis, containsIcons = icon != null, containsText = true, containsControls = onAction != null) ?: ToastMillis)
-        dismiss()
-    }
-    ToastSurface(message, modifier, icon, iconTint, actionLabel, onAction)
 }
 
 /**
