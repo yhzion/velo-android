@@ -84,6 +84,19 @@ jobs:
         working-directory: native
         run: zig build test
 
+      # The dependency cache that pushes to main fill (pr-check-android.yml, #257), read only: a tag
+      # run may read the default branch's caches and never a pull request's, and this workflow saves
+      # none. Without it the v2.18.0-edge.1 run failed three times in an hour on HTTP 429 from Maven
+      # Central and an unresolved Compose plugin, while pull request checks that restored it passed.
+      # A miss still builds from fresh downloads. Keep path and key the same as pr-check-android.yml.
+      - name: Restore the dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ runner.os }}-gradle-9.6.0-${{ hashFiles('*.gradle.kts', 'app/*.gradle.kts', 'gradle.properties', 'gradle/**') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+
       # gradle-retry.sh runs the step again only when a repository could not be reached, as in
       # pr-check-android.yml (#269: the v2.16.1 run's first attempt failed to resolve the Compose
       # plugin). A compile error or a failing test still ends the release at once. The signing

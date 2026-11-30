@@ -64,8 +64,8 @@ jobs:
 
       # Gradle's downloaded plugins and libraries (#257), Robolectric's android-all jar among them:
       # app/build.gradle.kts resolves it as the robolectricSdk configuration since #214, so it is
-      # no longer fetched into ~/.m2. release.yml keeps no cache on purpose: what ships is built
-      # from downloads checked at that moment. The Gradle distribution is not cached:
+      # no longer fetched into ~/.m2. release.yml restores this cache too (read only, since the
+      # v2.18.0-edge.1 run failed on 429s); keep its path and key the same. The Gradle distribution is not cached:
       # services.gradle.org has not failed a run, and the step above checks its hash. The key
       # names the Gradle version above, which no hashed file holds; change it here with that step.
       # A new key starts from the newest older cache and saves the result under itself, but only
