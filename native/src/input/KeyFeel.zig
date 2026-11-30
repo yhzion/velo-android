@@ -16,9 +16,8 @@
 //! Every preset's steps are in `specs`, the one place to tune them: the reference's numbers
 //! (`sound-presets/presets.js`, `haptic(id, moment, group)`), to be tuned by hand on the device
 //! (#386). A step starts at a time on the sound's own clock (`Step.start_ms`), so a second beat
-//! lands with the sound's; `pack` turns that into Android's delay (`delayOf`): a pause after the
-//! step before ends, its length taken off, or from Android 16 a time after it starts when the
-//! device did not say how long it lasts.
+//! lands with the sound's; `pack` turns that into Android's pause after the step before
+//! (`delayOf`), the device's lengths taken off.
 const std = @import("std");
 const key_layout = @import("KeyLayout.zig");
 const key_stroke = @import("KeyStroke.zig");
@@ -173,10 +172,6 @@ pub const latch_delay_ms: u16 = 35;
 /// The first API the rich column plays on (Android 12): the primitives `thud` and `low_tick`
 /// came in 31, and the board names Android 12.
 pub const rich_since: u16 = 31;
-
-/// The first API whose compositions take a delay from the start of the step before (Android 16,
-/// `Composition.DELAY_TYPE_RELATIVE_START_OFFSET`), not only a pause after it ends.
-pub const from_start_since: u16 = 36;
 
 /// One primitive of a composition.
 pub const Step = struct {
@@ -391,68 +386,42 @@ pub fn feel(preset: Preset, g: Group, moment: Moment, latched: bool, sdk: u16, s
     return .{ .constant = k.standIn(sdk) };
 }
 
-/// How Android counts a step's delay (`Composition.DELAY_TYPE_*`: the codes are Android's).
-pub const DelayType = enum(u8) {
-    /// A pause after the step before ends (`DELAY_TYPE_PAUSE`, every API).
-    pause = 0,
-    /// A time after the step before starts (`DELAY_TYPE_RELATIVE_START_OFFSET`, API 36).
-    from_start = 1,
-};
-
-/// Android's delay before a step: `ms`, counted as `type` says.
-pub const Delay = struct { ms: u16, type: DelayType = .pause };
-
-/// Android's delay before step `i` of `steps` on API `sdk`, for a device whose primitives last
-/// `lengths` (`Primitive.lengthIn`, 0 when it did not say), so that each step starts when it says
-/// (`Step.start_ms`). A step with a start pauses for what is left once the step before has
-/// played, never less than nothing. When the device did not say how long the step before lasts,
-/// Android 16 and up counts from its start instead (the device knows); below it the step waits
-/// its whole start. A step without a start comes right behind.
+/// Android's delay before step `i` of `steps` (`Composition.addPrimitive`: a pause after the
+/// step before ends), for a device whose primitives last `lengths` (`Primitive.lengthIn`, 0 when
+/// it did not say), so that each step starts when it says (`Step.start_ms`). A step with a start
+/// pauses for what is left once the steps before it have played, never less than nothing: the
+/// whole start when the device did not say how long they last. A step without a start comes
+/// right behind.
 ///
-/// Counting from the start only then: Android drops a step that would start before the one
+/// Always a pause, never Android 16's delay from the start of the step before
+/// (`DELAY_TYPE_RELATIVE_START_OFFSET`): Android drops a step that would start before the one
 /// before it ends (measured on the emulator, API 37, whose primitives all last 100 ms: the
-/// catch's tick at 35 ms from the start never played). A pause never drops one: on such a
+/// catch's tick 35 ms after the click's start never played). A pause never drops one; on such a
 /// device the tick comes late, right behind.
-pub fn delayOf(steps: []const Step, i: usize, sdk: u16, lengths: u32) Delay {
-    var begin: u32 = 0; // when the step before starts, ms after the moment
-    var end: u32 = 0; // when the step before ends
-    var delay: Delay = .{ .ms = 0 };
-    for (steps[0 .. i + 1], 0..) |s, n| {
-        const at = s.start_ms orelse {
-            // Right behind the step before.
-            begin = end;
-            end = begin + s.primitive.lengthIn(lengths);
-            delay = .{ .ms = 0 };
-            continue;
-        };
-        if (n > 0 and sdk >= from_start_since and steps[n - 1].primitive.lengthIn(lengths) == 0) {
-            const ms = at -| begin;
-            begin += ms;
-            delay = .{ .ms = @intCast(ms), .type = .from_start };
-        } else {
-            const ms = at -| end;
-            begin = end + ms;
-            delay = .{ .ms = @intCast(@min(ms, std.math.maxInt(u16))) };
-        }
-        end = begin + s.primitive.lengthIn(lengths);
+pub fn delayOf(steps: []const Step, i: usize, lengths: u32) u16 {
+    var end: u32 = 0; // when the step before ends, ms after the moment
+    var delay: u32 = 0;
+    for (steps[0 .. i + 1]) |s| {
+        delay = if (s.start_ms) |at| at -| end else 0;
+        end += delay + s.primitive.lengthIn(lengths);
     }
-    return delay;
+    return @intCast(@min(delay, std.math.maxInt(u16)));
 }
 
 // ---- Across JNI ----
 
 /// How many a step takes in `pack`.
-pub const packed_step = 5;
+pub const packed_step = 4;
 
 /// The longest `pack`: a kind and two steps.
 pub const packed_max = 1 + 2 * packed_step;
 
-/// `answer` as it crosses JNI for a device on API `sdk` whose primitives last `lengths`
+/// `answer` as it crosses JNI for a device whose primitives last `lengths`
 /// (`Primitive.lengthIn`), into `out`; gives how many are used. `[0]` is nothing,
-/// `[1, constant]` a feedback constant, and `[2, …]` a composition: five for each step, its
-/// primitive, its scale in thousandths, Android's delay before it in ms and how that counts
-/// (`delayOf`, `DelayType`), and its `Strength` code.
-pub fn pack(answer: Answer, sdk: u16, lengths: u32, out: *[packed_max]i32) usize {
+/// `[1, constant]` a feedback constant, and `[2, …]` a composition: four for each step, its
+/// primitive, its scale in thousandths, Android's pause before it in ms (`delayOf`) and its
+/// `Strength` code.
+pub fn pack(answer: Answer, lengths: u32, out: *[packed_max]i32) usize {
     switch (answer) {
         .none => {
             out[0] = 0;
@@ -467,8 +436,7 @@ pub fn pack(answer: Answer, sdk: u16, lengths: u32, out: *[packed_max]i32) usize
             out[0] = 2;
             var n: usize = 1;
             for (steps, 0..) |s, i| {
-                const d = delayOf(steps, i, sdk, lengths);
-                out[n..][0..packed_step].* = .{ @intFromEnum(s.primitive), @intFromFloat(@round(s.scale * 1000)), d.ms, @intFromEnum(d.type), @intFromEnum(s.strength) };
+                out[n..][0..packed_step].* = .{ @intFromEnum(s.primitive), @intFromFloat(@round(s.scale * 1000)), delayOf(steps, i, lengths), @intFromEnum(s.strength) };
                 n += packed_step;
             }
             return n;
@@ -650,7 +618,7 @@ test "every composition starts with its moment: the sound never starts before th
         switch (feel(preset, g, m, latched, 34, all_primitives)) {
             .compose => |steps| {
                 try testing.expectEqual(@as(?u16, 0), steps[0].start_ms);
-                for ([_]u16{ 34, 36 }) |sdk| try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 0, sdk, lengthsOf(12, 20, 6, 10)));
+                try testing.expectEqual(@as(u16, 0), delayOf(steps, 0, lengthsOf(12, 20, 6, 10)));
             },
             else => {},
         }
@@ -659,27 +627,20 @@ test "every composition starts with its moment: the sound never starts before th
 
 test "the catch's second step starts 35 ms after its first, with the sound's second stone" {
     try testing.expectEqual(@as(u16, 35), latch_delay_ms);
-    const lengths = [_]u32{ 0, lengthsOf(12, 20, 6, 10), lengthsOf(34, 40, 30, 35), lengthsOf(100, 100, 100, 100) };
-    for (std.enums.values(Preset)) |preset| for (lengths) |l| {
+    const lengths = [_]u32{ lengthsOf(12, 20, 6, 10), lengthsOf(34, 40, 30, 35), lengthsOf(1, 1, 1, 1) };
+    for (std.enums.values(Preset)) |preset| {
         const steps = feel(preset, .modifier, .up, false, 34, all_primitives).compose;
         try testing.expectEqual(@as(?u16, latch_delay_ms), steps[1].start_ms);
-        const first = steps[0].primitive.lengthIn(l);
-        if (first == 0) {
-            // The device did not say: from Android 16, 35 ms after the first starts; below it, all 35 ms.
-            for ([_]u16{ 36, 37 }) |sdk| try testing.expectEqual(Delay{ .ms = 35, .type = .from_start }, delayOf(steps, 1, sdk, l));
-            for ([_]u16{ 31, 34, 35 }) |sdk| try testing.expectEqual(Delay{ .ms = 35 }, delayOf(steps, 1, sdk, l));
-            continue;
+        // Android's pause is what is left of 35 ms once the first step has played.
+        for (lengths) |l| {
+            const first = steps[0].primitive.lengthIn(l);
+            try testing.expectEqual(@as(u16, 35) - first, delayOf(steps, 1, l));
+            try testing.expectEqual(@as(u32, latch_delay_ms), first + delayOf(steps, 1, l));
         }
-        // Otherwise, on every API, the pause is what is left of 35 ms once the first step has played.
-        for ([_]u16{ 31, 34, 35, 36, 37 }) |sdk| {
-            if (first > 35) {
-                try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, sdk, l));
-                continue;
-            }
-            try testing.expectEqual(Delay{ .ms = 35 - first }, delayOf(steps, 1, sdk, l));
-            try testing.expectEqual(@as(u32, latch_delay_ms), first + delayOf(steps, 1, sdk, l).ms);
-        }
-    };
+        // A device that did not say how long its primitives last: the whole 35 ms, late rather
+        // than lost.
+        try testing.expectEqual(@as(u16, 35), delayOf(steps, 1, 0));
+    }
 }
 
 test "a press's second step plays right behind its first: Blue's tick then click, the domes' click then low tick" {
@@ -688,34 +649,24 @@ test "a press's second step plays right behind its first: Blue's tick then click
         const blue = feel(.blue, g, .down, false, 34, all_primitives).compose;
         try testing.expectEqual(Primitive.tick, blue[0].primitive);
         try testing.expectEqual(Primitive.click, blue[1].primitive);
-        for ([_]u16{ 34, 36 }) |sdk| try testing.expectEqual(Delay{ .ms = 0 }, delayOf(blue, 1, sdk, l));
+        try testing.expectEqual(@as(u16, 0), delayOf(blue, 1, l));
         const domes = feel(.domes, g, .down, false, 34, all_primitives).compose;
         try testing.expectEqual(Primitive.click, domes[0].primitive);
         try testing.expectEqual(Primitive.low_tick, domes[1].primitive);
-        for ([_]u16{ 34, 36 }) |sdk| try testing.expectEqual(Delay{ .ms = 0 }, delayOf(domes, 1, sdk, l));
+        try testing.expectEqual(@as(u16, 0), delayOf(domes, 1, l));
     }
 }
 
-test "a first step longer than the beat leaves no pause, never a negative one, and never drops the second" {
+test "a first step longer than the beat leaves no pause, never a negative one" {
     const steps = feel(.hand, .modifier, .up, false, 34, all_primitives).compose;
-    for ([_]u16{ 35, 36, 37 }) |sdk| {
-        try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, sdk, lengthsOf(60, 0, 0, 0)));
-        try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, sdk, lengthsOf(35, 0, 0, 0)));
-        try testing.expectEqual(Delay{ .ms = 1 }, delayOf(steps, 1, sdk, lengthsOf(34, 0, 0, 0)));
-    }
-    // The emulator says 100 ms for every primitive. Counted from the click's start, Android dropped
-    // the tick; a pause plays it, right behind.
-    try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, 37, lengthsOf(100, 100, 100, 100)));
-    // Only the length of the step before counts: a tick the device did not time changes nothing.
-    try testing.expectEqual(Delay{ .ms = 23 }, delayOf(steps, 1, 37, lengthsOf(12, 0, 0, 0)));
-    try testing.expectEqual(Delay{ .ms = 35, .type = .from_start }, delayOf(steps, 1, 37, lengthsOf(0, 0, 6, 0)));
-}
-
-test "the delay types are Android's" {
-    // Composition.DELAY_TYPE_PAUSE and DELAY_TYPE_RELATIVE_START_OFFSET.
-    try testing.expectEqual(@as(u8, 0), @intFromEnum(DelayType.pause));
-    try testing.expectEqual(@as(u8, 1), @intFromEnum(DelayType.from_start));
-    try testing.expectEqual(@as(u16, 36), from_start_since);
+    try testing.expectEqual(@as(u16, 0), delayOf(steps, 1, lengthsOf(60, 0, 0, 0)));
+    try testing.expectEqual(@as(u16, 0), delayOf(steps, 1, lengthsOf(35, 0, 0, 0)));
+    try testing.expectEqual(@as(u16, 1), delayOf(steps, 1, lengthsOf(34, 0, 0, 0)));
+    // The emulator says 100 ms for every primitive: the tick right behind the click.
+    try testing.expectEqual(@as(u16, 0), delayOf(steps, 1, lengthsOf(100, 100, 100, 100)));
+    // Only the length of the step before counts.
+    try testing.expectEqual(@as(u16, 23), delayOf(steps, 1, lengthsOf(12, 0, 0, 0)));
+    try testing.expectEqual(@as(u16, 35), delayOf(steps, 1, lengthsOf(0, 0, 6, 0)));
 }
 
 test "a primitive's length is its byte of what the device says" {
@@ -831,21 +782,18 @@ test "the codes are Android's" {
     try testing.expectEqual(@as(u32, 0b1_1000_0110), all_primitives);
 }
 
-test "pack: the kind, then the constant or five for each step, its delay timed for the device" {
+test "pack: the kind, then the constant or four for each step, its pause from the device's lengths" {
     var out: [packed_max]i32 = undefined;
-    try testing.expectEqualSlices(i32, &.{0}, out[0..pack(.none, 34, 0, &out)]);
-    try testing.expectEqualSlices(i32, &.{ 1, 7 }, out[0..pack(.{ .constant = .keyboard_release }, 34, 0, &out)]);
+    try testing.expectEqualSlices(i32, &.{0}, out[0..pack(.none, 0, &out)]);
+    try testing.expectEqualSlices(i32, &.{ 1, 7 }, out[0..pack(.{ .constant = .keyboard_release }, 0, &out)]);
     const catches = feel(.hand, .modifier, .up, false, 34, all_primitives);
     // A device that did not say how long its click lasts: the catch's tick waits the whole 35 ms.
-    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 35, 0, 6 }, out[0..pack(catches, 34, 0, &out)]);
+    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 5, 7, 500, 35, 6 }, out[0..pack(catches, 0, &out)]);
     // A click of 12 ms: 23 ms more, so the tick still starts 35 ms after the click.
-    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 23, 0, 6 }, out[0..pack(catches, 34, lengthsOf(12, 20, 6, 10), &out)]);
-    // The same on Android 16; there, a device that did not say counts 35 ms from the click's start.
-    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 23, 0, 6 }, out[0..pack(catches, 36, lengthsOf(12, 20, 6, 10), &out)]);
-    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 35, 1, 6 }, out[0..pack(catches, 36, 0, &out)]);
-    try testing.expectEqualSlices(i32, &.{ 2, 1, 550, 0, 0, 2 }, out[0..pack(feel(.hand, .navigation, .down, false, 34, all_primitives), 34, 0, &out)]);
+    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 5, 7, 500, 23, 6 }, out[0..pack(catches, lengthsOf(12, 20, 6, 10), &out)]);
+    try testing.expectEqualSlices(i32, &.{ 2, 1, 550, 0, 2 }, out[0..pack(feel(.hand, .navigation, .down, false, 34, all_primitives), 0, &out)]);
     // Blue switches: the tick, then the click right behind it.
-    try testing.expectEqualSlices(i32, &.{ 2, 7, 600, 0, 0, 0, 1, 700, 0, 0, 10 }, out[0..pack(feel(.blue, .base, .down, false, 36, all_primitives), 36, lengthsOf(12, 20, 6, 10), &out)]);
+    try testing.expectEqualSlices(i32, &.{ 2, 7, 600, 0, 0, 1, 700, 0, 10 }, out[0..pack(feel(.blue, .base, .down, false, 34, all_primitives), lengthsOf(12, 20, 6, 10), &out)]);
 }
 
 test "feelCodes: an unknown preset is the default, an unknown group a base key, an unknown moment or API nothing" {

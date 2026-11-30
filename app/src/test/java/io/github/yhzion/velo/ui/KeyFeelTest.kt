@@ -22,25 +22,20 @@ class KeyFeelTest {
         assertEquals(Haptic.Constant(7), Haptic.unpack(intArrayOf(1, 7)))
         assertEquals(
             Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 23, FeelStrength.CatchTick))),
-            Haptic.unpack(intArrayOf(2, 1, 800, 0, 0, 5, 7, 500, 23, 0, 6)),
+            Haptic.unpack(intArrayOf(2, 1, 800, 0, 5, 7, 500, 23, 6)),
         )
-        // Android 16: the tick 35 ms after the click starts.
-        assertEquals(
-            Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 35, FeelStrength.CatchTick, fromStart = true))),
-            Haptic.unpack(intArrayOf(2, 1, 800, 0, 0, 5, 7, 500, 35, 1, 6)),
-        )
-        assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.55f, 0, FeelStrength.PressNavigation))), Haptic.unpack(intArrayOf(2, 1, 550, 0, 0, 2)))
+        assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.55f, 0, FeelStrength.PressNavigation))), Haptic.unpack(intArrayOf(2, 1, 550, 0, 2)))
         // Blue switches' press: the tick, then the click right behind it.
         assertEquals(
             Haptic.Compose(listOf(FeelStep(7, 0.6f, 0, FeelStrength.Press), FeelStep(1, 0.7f, 0, FeelStrength.Follow))),
-            Haptic.unpack(intArrayOf(2, 7, 600, 0, 0, 0, 1, 700, 0, 0, 10)),
+            Haptic.unpack(intArrayOf(2, 7, 600, 0, 0, 1, 700, 0, 10)),
         )
         // Nothing for what the core never gives: no memory, an unknown kind, a step cut short.
         assertEquals(Haptic.None, Haptic.unpack(null))
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf()))
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf(3, 1)))
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf(2, 1, 800)))
-        assertEquals("a step of the old four", Haptic.None, Haptic.unpack(intArrayOf(2, 1, 800, 0, 5)))
+        assertEquals("a step cut short", Haptic.None, Haptic.unpack(intArrayOf(2, 1, 800, 0, 5, 7)))
     }
 
     @Test fun aStepUnpacksAsTheCorePacksIt() {
@@ -80,11 +75,8 @@ class KeyFeelTest {
         assertEquals("Strength values", FeelStrength.entries.size, feel.section("Strength").valueCount())
         assertEquals("Primitive values", HapticPrimitive.entries.size, feel.section("Primitive").valueCount())
         assertEquals("Preset values", KeyFeelPreset.entries.size, feel.section("Preset").valueCount())
-        // A packed step's size and the start-to-start delay type are the core's and Android's.
+        // A packed step's size is the core's.
         assertTrue(feel.contains("pub const packed_step = ${Haptic.PackedStep};"))
-        assertTrue(feel.section("DelayType").has("from_start", Haptic.DelayFromStart))
-        assertEquals(android.os.VibrationEffect.Composition.DELAY_TYPE_RELATIVE_START_OFFSET, Haptic.DelayFromStart)
-        assertEquals(android.os.VibrationEffect.Composition.DELAY_TYPE_PAUSE, 0)
         // Android's own codes.
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_CLICK, HapticPrimitive.Click.code)
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_THUD, HapticPrimitive.Thud.code)

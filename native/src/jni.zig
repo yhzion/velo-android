@@ -1506,11 +1506,11 @@ const key_feel = @import("input/KeyFeel.zig");
 /// lengths: Int): IntArray?  What a device on API `sdk` that plays the primitives `supported`
 /// (bit `code` for each), each lasting its byte of `lengths` in ms (key_feel.Primitive.lengthIn),
 /// plays for `moment` on a key of `group` in `preset` (#401), packed as key_feel.pack: [0]
-/// nothing, [1, constant], or [2, then primitive, scale in thousandths, delay ms, delay type,
-/// strength for each step]. Null without memory.
+/// nothing, [1, constant], or [2, then primitive, scale in thousandths, pause ms, strength for
+/// each step]. Null without memory.
 export fn Java_io_github_yhzion_velo_KeyFeelNative_feel(env: Env, _: c.jclass, preset: c.jint, group: c.jint, moment: c.jint, latched: c.jboolean, sdk: c.jint, supported: c.jint, lengths: c.jint) callconv(.c) c.jintArray {
     var ints: [key_feel.packed_max]i32 = undefined;
-    const n = key_feel.pack(key_feel.feelCodes(preset, group, moment, latched != 0, sdk, supported), std.math.cast(u16, sdk) orelse 0, @bitCast(lengths), &ints);
+    const n = key_feel.pack(key_feel.feelCodes(preset, group, moment, latched != 0, sdk, supported), @bitCast(lengths), &ints);
     const out = env.*.*.NewIntArray.?(env, @intCast(n)) orelse return null;
     env.*.*.SetIntArrayRegion.?(env, out, 0, @intCast(n), &ints);
     return out;

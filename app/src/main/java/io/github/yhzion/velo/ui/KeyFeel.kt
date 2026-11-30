@@ -110,11 +110,11 @@ enum class HapticPrimitive(val code: Int, internal val zigName: String) {
 }
 
 /**
- * One primitive of a composed feel: [primitive]'s code at [scale] (0 to 1), as [strength]. [delayMillis] is Android's
- * delay before it, which the core timed so that a second step starts on the sound's beat: a pause after the one before
- * ends, or with [fromStart] (Android 16 and up) a time after the one before starts.
+ * One primitive of a composed feel: [primitive]'s code at [scale] (0 to 1), as [strength]; [delayMillis] is Android's
+ * pause after the one before ends, which the core timed from the device's lengths so that a second step starts on the
+ * sound's beat.
  */
-data class FeelStep(val primitive: Int, val scale: Float, val delayMillis: Int, val strength: FeelStrength?, val fromStart: Boolean = false)
+data class FeelStep(val primitive: Int, val scale: Float, val delayMillis: Int, val strength: FeelStrength?)
 
 /** What the table says to play. */
 sealed interface Haptic {
@@ -127,17 +127,14 @@ sealed interface Haptic {
 
     companion object {
         /** How many a step takes in a packed answer (`KeyFeel.zig` `packed_step`). */
-        const val PackedStep = 5
-
-        /** The core's `DelayType.from_start`: `VibrationEffect.Composition.DELAY_TYPE_RELATIVE_START_OFFSET`. */
-        const val DelayFromStart = 1
+        const val PackedStep = 4
 
         /** An answer packed as the core packs it (`KeyFeel.zig` `pack`); anything else is nothing. */
         fun unpack(ints: IntArray?): Haptic = when {
             ints == null || ints.isEmpty() -> None
             ints[0] == 1 && ints.size == 2 -> Constant(ints[1])
             ints[0] == 2 && ints.size > 1 && (ints.size - 1) % PackedStep == 0 -> Compose((1 until ints.size step PackedStep).map { i ->
-                FeelStep(ints[i], ints[i + 1] / 1000f, ints[i + 2], FeelStrength.ofCode(ints[i + 4]), fromStart = ints[i + 3] == DelayFromStart)
+                FeelStep(ints[i], ints[i + 1] / 1000f, ints[i + 2], FeelStrength.ofCode(ints[i + 3]))
             })
             else -> None
         }
@@ -210,14 +207,8 @@ class DeviceHapticOutput(
         val v = vibrator ?: return
         if (steps.isEmpty()) return
         val composition = VibrationEffect.startComposition()
-        for (s in steps) {
-            val scale = s.scale.coerceIn(0f, 1f)
-            val delay = s.delayMillis.coerceAtLeast(0)
-            // The core asks for a start-to-start delay only on Android 16 and up.
-            if (s.fromStart && Build.VERSION.SDK_INT >= 36) {
-                composition.addPrimitive(s.primitive, scale, delay, VibrationEffect.Composition.DELAY_TYPE_RELATIVE_START_OFFSET)
-            } else composition.addPrimitive(s.primitive, scale, delay)
-        }
+        // Each delay a pause after the step before: Android drops a step timed from the start of one still playing.
+        for (s in steps) composition.addPrimitive(s.primitive, s.scale.coerceIn(0f, 1f), s.delayMillis.coerceAtLeast(0))
         val effect = composition.compose()
         // A touch's usage: the system's touch intensity scales it, and Off silences it.
         if (Build.VERSION.SDK_INT >= 33) v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
