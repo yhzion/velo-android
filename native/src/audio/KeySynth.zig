@@ -2,26 +2,32 @@
 //! no global state: renders the eleven key voices of one sound family into f32 mono buffers at
 //! the caller's sample rate, with two deterministically seeded renderings per voice.
 //!
-//! The sounds are pebbles. A voice is one stone touching down (two for Space and for the catch),
-//! and a stone is two layers: a short burst of band-limited noise, the surfaces meeting, and two
-//! or three damped sine modes, the stone ringing. Both swell from nothing (`rise_ms`) instead of
-//! starting at full level: no edge, so no click. Then a soft tanh saturation, a 300 Hz
-//! second-order Butterworth high-pass, the family's low-pass, a 10 ms squared fade-out, and peak
-//! normalisation to -3 dBFS.
+//! A voice is built from struck things. A struck thing (`Stone`) is two layers: a short burst
+//! of band-limited noise, the surfaces meeting, and a few damped sine modes, the thing ringing.
+//! Both swell from nothing (`rise_ms`) instead of starting at full level: no edge, so no click
+//! but where a recipe means one. Then a soft tanh saturation, a 300 Hz second-order Butterworth
+//! high-pass, the family's low-pass, a 10 ms squared fade-out, and peak normalisation to
+//! -3 dBFS.
 //!
-//! A `Family` is one sound the owner can pick: pebbles in the hand, by the water, on felt. Each
-//! is one base stone (`Stone`), and a key's stone is the base stone scaled by a size (`sizes`):
-//! frequencies and noise bands divide by it; decays, rises and settle times multiply by it. A
-//! bigger stone is lower, slower and rounder. A family need not be made of stones: `recipe` is
-//! the one place that says how a family's voices are built, and one that is added there is
-//! rendered, banked and tested like these.
+//! A `Family` is one sound the owner can pick, and `recipe` is the one place that says how a
+//! family's voices are built:
+//! - Three are pebbles: in the hand, by the water, on felt. Each is one base stone, and a key's
+//!   stone is the base stone scaled by a size (`Sizes`): frequencies and noise bands divide by
+//!   it; decays, rises and settle times multiply by it. A bigger stone is lower, slower and
+//!   rounder. A voice is one stone touching down, two for Space and for the catch.
+//! - Three are key switches (`Switch`): a linear one, a clicky one, and a slider on a rubber
+//!   dome. What bottoms out is struck like a stone and scaled by the key's size the same way.
+//!   A clicky switch has its click first, the same on every key, and lands a few milliseconds
+//!   later; a dome has the slider's plastic beside its knock; a wide key has its stabiliser's
+//!   wire ticking after it.
 //!
-//! The reference implementation is `pebble.js`, whose code the design's Sound board carries too
-//! (`pebbleFamily`, `pebbleVoice`). It follows this file step for step, down to the order the
-//! random numbers are drawn in. Two tests hold a sound to it. Every number of a recipe is data,
-//! and the recipe test compares each one with the reference's. What the renderer makes of those
-//! numbers is compared with what the reference's renderer makes of them, a millisecond at a time
-//! (the reference test). A sound cannot change without one of them changing too.
+//! The reference implementation is `presets.js`, whose code the design's boards carry too (for
+//! the pebbles it is `pebble.js`, number for number). It follows this file step for step, down
+//! to the order the random numbers are drawn in. Two tests hold a sound to it. Every number of
+//! a recipe is data, and the recipe test compares each one with the reference's. What the
+//! renderer makes of those numbers is compared with what the reference's renderer makes of
+//! them, a millisecond at a time (the reference test). A sound cannot change without one of
+//! them changing too.
 //!
 //! Three things here are what make every family and every seed pass #385's tests; undoing one
 //! while tuning by ear fails the test named with it:
@@ -44,8 +50,9 @@ pub const default_seed: u32 = 7;
 pub const peak_dbfs: f32 = -3.0;
 
 /// Supported sample-rate bounds in Hz: the range the voices are tested over. Every mode of every
-/// family stays under 2.6 kHz, the start of a note and its jitter included, far below the
-/// lowest rate's Nyquist (8 kHz), so nothing folds back.
+/// family stays under 6.3 kHz, its jitter included (the highest is the ring of a clicky
+/// switch's second click in the catch, 3.9 kHz × 1.08 × 1.47), below the lowest rate's Nyquist
+/// (8 kHz), so nothing folds back.
 pub const min_sample_rate: u32 = 16_000;
 pub const max_sample_rate: u32 = 192_000;
 
@@ -64,6 +71,12 @@ pub const Family = enum(u8) {
     water = 1,
     /// Pebbles on felt: a muffled, low "tuk".
     felt = 2,
+    /// Red switches: a linear key switch, one hard, clean landing.
+    red = 3,
+    /// Blue switches: a clicky key switch, a crisp click and then the landing.
+    blue = 4,
+    /// Capacitive domes: a slider on a rubber dome, one deep, rounded knock.
+    domes = 5,
 
     /// All families in enum order.
     pub const all: []const Family = std.enums.values(Family);
@@ -93,29 +106,34 @@ pub const Family = enum(u8) {
             .hand => stones.hand.trim_db,
             .water => stones.water.trim_db,
             .felt => stones.felt.trim_db,
+            .red => switches.red.landing.trim_db,
+            .blue => switches.blue.landing.trim_db,
+            .domes => switches.domes.landing.trim_db,
         };
     }
 };
 
 /// The eleven key sounds every family has. Their lengths and levels are the same in all of them.
 pub const Voice = enum(u8) {
-    /// A base editing key going down (70 ms, 0 dB): the family's base stone.
+    /// A base editing key going down (70 ms, 0 dB): the family's base stone, or its switch
+    /// bottoming out.
     base = 0,
-    /// A navigation key going down (55 ms, 0 dB): a smaller, higher stone.
+    /// A navigation key going down (55 ms, 0 dB): smaller and higher.
     nav = 1,
-    /// Escape going down (85 ms, +1 dB): the biggest, lowest stone.
+    /// Escape going down (85 ms, +1 dB): bigger, lower and fuller than a base key.
     esc = 2,
-    /// A modifier going down (70 ms, 0 dB): a stone a little bigger than a base key's.
+    /// A modifier going down (70 ms, 0 dB): a little bigger than a base key.
     mod_down = 3,
-    /// A modifier latching as the finger lifts (55 ms, -12 dB): two small stones seating, the
-    /// second one `latch_second_ms` after the first.
+    /// A modifier latching as the finger lifts (55 ms, -12 dB): two small sounds, the second
+    /// one `latch_second_ms` after the first.
     mod_latch = 4,
-    /// A modifier letting go as the finger lifts (40 ms, -10 dB): one short stone, its pitch
+    /// A modifier letting go as the finger lifts (40 ms, -10 dB): one short sound, its pitch
     /// easing down.
     mod_unlatch = 5,
-    /// Space going down (90 ms, 0 dB): a big stone, then a small one beside it 6.5 ms later.
+    /// Space going down (90 ms, 0 dB): a big, low sound, then a small one after it (a second
+    /// stone, or the stabiliser's wire).
     space = 6,
-    /// Enter going down (90 ms, +1 dB): a big stone with the fullest body.
+    /// Enter going down (90 ms, +1 dB): big, with the fullest body.
     enter = 7,
     /// A finger lifting off a key (40 ms, -10 dB): a small, short touch whose pitch eases up.
     release = 8,
@@ -414,7 +432,7 @@ pub const jitter_span: f64 = 0.03;
 /// The longest contact of any recipe, in ms; sizes the scratch buffer contacts are built in.
 /// The felt family's Esc: its 7 ms touch on the biggest stone (× 1.26).
 pub const max_contact_ms: f64 = 8.82;
-/// When the catch's second stone lands, in ms after the first: the second pulse of the haptic
+/// When the catch's second sound lands, in ms after the first: the second pulse of the haptic
 /// catch (`KeyFeel.latch_delay_ms`). The two move together.
 pub const latch_second_ms: f64 = 35.0;
 
@@ -425,22 +443,27 @@ pub fn recipe(family: Family, voice: Voice) Recipe {
         .hand => pebble(stones.hand, voice),
         .water => pebble(stones.water, voice),
         .felt => pebble(stones.felt, voice),
+        .red => keySwitch(switches.red, voice),
+        .blue => keySwitch(switches.blue, voice),
+        .domes => keySwitch(switches.domes, voice),
     };
 }
 
-/// A pebble family's base stone, the one a base key plays, and what its repeat grains are.
+/// One struck thing, and what its repeat grains are: a pebble family's base stone, the one a
+/// base key plays, or what bottoms out in a key switch (the stem and the keycap on the
+/// housing).
 const Stone = struct {
-    /// The lowest mode of the base stone, in Hz.
+    /// The mode the others are counted from, in Hz.
     f0: f64,
     drive: f64,
     lowpass_hz: f64,
     /// See `Family.trimDb`.
     trim_db: f32,
     /// The modes: each one's frequency over `f0`, decay and amplitude. Short voices use the
-    /// first two.
-    ratios: [3]f64,
-    taus_ms: [3]f64,
-    amps: [3]f64,
+    /// first few.
+    ratios: []const f64,
+    taus_ms: []const f64,
+    amps: []const f64,
     /// Round start of the modes.
     rise_ms: f64,
     /// Pitch settling of the modes: how far above, and the time constant.
@@ -448,13 +471,16 @@ const Stone = struct {
     settle_ms: f64,
     body_gain: f64,
     /// The touch: the noise of the surfaces meeting.
-    touch: struct { ms: f64, rise_ms: f64, tau_ms: f64, lo_hz: f64, hi_hz: f64, gain: f64 },
-    /// Repeat grain A's lowest mode, in Hz; grain B's is `tick_b` times it.
+    touch: Noise,
+    /// Repeat grain A's `f0`, in Hz; grain B's is `tick_b` times it.
     tick_hz: f64,
     tick_b: f64,
     /// A grain's decays, over those of a stone of its size.
     tick_decay: f64,
 };
+
+/// A burst of noise as a recipe names it, before a voice scales and places it.
+const Noise = struct { ms: f64, rise_ms: f64, tau_ms: f64, lo_hz: f64, hi_hz: f64, gain: f64 };
 
 const stones = struct {
     /// Dry and round: inharmonic ratios close to a real stone's, the plainest touch.
@@ -463,9 +489,9 @@ const stones = struct {
         .drive = 0.9,
         .lowpass_hz = 4500.0,
         .trim_db = 5.2,
-        .ratios = .{ 1.0, 1.53, 2.37 },
-        .taus_ms = .{ 10.0, 5.0, 3.0 },
-        .amps = .{ 1.0, 0.34, 0.14 },
+        .ratios = &.{ 1.0, 1.53, 2.37 },
+        .taus_ms = &.{ 10.0, 5.0, 3.0 },
+        .amps = &.{ 1.0, 0.34, 0.14 },
         .rise_ms = 0.35,
         .settle = 0.04,
         .settle_ms = 4.0,
@@ -481,9 +507,9 @@ const stones = struct {
         .drive = 0.7,
         .lowpass_hz = 3200.0,
         .trim_db = 3.6,
-        .ratios = .{ 1.0, 2.0, 3.2 },
-        .taus_ms = .{ 13.0, 5.0, 2.5 },
-        .amps = .{ 1.0, 0.16, 0.05 },
+        .ratios = &.{ 1.0, 2.0, 3.2 },
+        .taus_ms = &.{ 13.0, 5.0, 2.5 },
+        .amps = &.{ 1.0, 0.16, 0.05 },
         .rise_ms = 1.1,
         .settle = 0.05,
         .settle_ms = 20.0,
@@ -499,9 +525,9 @@ const stones = struct {
         .drive = 0.7,
         .lowpass_hz = 2000.0,
         .trim_db = 6.5,
-        .ratios = .{ 1.0, 1.5, 2.0 },
-        .taus_ms = .{ 8.0, 4.5, 3.0 },
-        .amps = .{ 1.0, 0.3, 0.12 },
+        .ratios = &.{ 1.0, 1.5, 2.0 },
+        .taus_ms = &.{ 8.0, 4.5, 3.0 },
+        .amps = &.{ 1.0, 0.3, 0.12 },
         .rise_ms = 1.6,
         .settle = 0.05,
         .settle_ms = 6.0,
@@ -513,26 +539,37 @@ const stones = struct {
     };
 };
 
-/// How big each key's stone is, relative to the base key's.
-const sizes = struct {
-    const nav: f64 = 0.82;
-    const mod_down: f64 = 1.08;
-    const enter: f64 = 1.15;
-    const space: f64 = 1.2;
-    const esc: f64 = 1.26;
-    const release: f64 = 0.89;
-    /// The catch's two small stones.
-    const latch_first: f64 = 0.62;
-    const latch_second: f64 = 0.52;
-    /// The small stone beside Space's big one.
-    const space_second: f64 = 0.93;
+/// How big each key's stone is, relative to the base key's (1).
+const Sizes = struct {
+    nav: f64,
+    mod_down: f64,
+    esc: f64,
+    enter: f64,
+    space: f64,
+    release: f64,
+    /// The catch's two small sounds.
+    latch_first: f64,
+    latch_second: f64,
 };
+
+const pebble_sizes: Sizes = .{
+    .nav = 0.82,
+    .mod_down = 1.08,
+    .enter = 1.15,
+    .space = 1.2,
+    .esc = 1.26,
+    .release = 0.89,
+    .latch_first = 0.62,
+    .latch_second = 0.52,
+};
+/// The small stone beside Space's big one.
+const pebble_space_second: f64 = 0.93;
 
 /// What one stone of a voice does with the family's base stone.
 const Touch = struct {
     size: f64 = 1.0,
-    /// How many of the base stone's modes ring.
-    partials: usize = 3,
+    /// How many of the base stone's modes ring; null for all of them.
+    partials: ?usize = null,
     /// Scales the decays, on top of the size.
     decay: f64 = 1.0,
     /// Scales the modes' round start, on top of the size.
@@ -558,12 +595,14 @@ fn r3(v: f64) f64 {
 }
 
 /// One stone: its touch, then its modes. The order of every product is the reference's, so the
-/// rounding lands on the same side.
-fn stone(comptime s: Stone, comptime t: Touch) [2]Layer {
+/// rounding lands on the same side. The layers are made at compile time, here and in the
+/// builders below, whoever calls: a slice of them made as the program runs would point into a
+/// stack frame that is gone.
+fn stone(comptime s: Stone, comptime t: Touch) []const Layer {
     // The reference leaves a silent touch out, and with it the noise it would have drawn from
     // the voice's generator: every layer after it would differ. None is silent today.
     if (s.touch.gain * t.touch <= 0.0) @compileError("a stone with no touch: leave the contact layer out, as the reference does");
-    const n = t.partials;
+    const n = t.partials orelse s.ratios.len;
     const ratios = s.ratios[0..n].*;
     const amps = s.amps[0..n].*;
     const taus = comptime scaled: {
@@ -571,7 +610,7 @@ fn stone(comptime s: Stone, comptime t: Touch) [2]Layer {
         for (&out, s.taus_ms[0..n]) |*tau, base| tau.* = r3(base * t.size * t.decay);
         break :scaled out;
     };
-    return .{
+    return comptime &.{
         .{ .contact = .{
             .ms = r3(s.touch.ms * t.size),
             .rise_ms = r3(s.touch.rise_ms * t.size),
@@ -596,38 +635,297 @@ fn stone(comptime s: Stone, comptime t: Touch) [2]Layer {
     };
 }
 
-/// A repeat grain at `f_hz`: the stone small enough to ring there, with shorter decays and a
-/// quicker start than its size alone would give, and the base stone's own settle time.
-fn grain(comptime s: Stone, comptime f_hz: f64) [2]Layer {
-    return stone(s, .{
+/// What a repeat grain at `f_hz` does with the base stone: small enough to ring there, with
+/// shorter decays and a quicker start than its size alone would give, the base stone's own
+/// settle time, `partials` of its modes and `noise` of its touch.
+fn grainTouch(comptime s: Stone, comptime f_hz: f64, comptime partials: usize, comptime noise: f64) Touch {
+    return .{
         .size = s.f0 / f_hz,
-        .partials = 2,
+        .partials = partials,
         .decay = (f_hz / s.f0) * s.tick_decay,
         .rise = (f_hz / s.f0) * 0.7,
+        .touch = noise,
         .settle_ms = s.settle_ms * f_hz / s.f0,
-    });
+    };
 }
 
 /// The eleven voices of the pebble family whose base stone is `s`.
 fn pebble(comptime s: Stone, voice: Voice) Recipe {
+    const z = pebble_sizes;
     const layers: []const Layer = switch (voice) {
-        .base => comptime &stone(s, .{}),
-        .nav => comptime &stone(s, .{ .size = sizes.nav, .weight = 0.9 }),
-        .esc => comptime &stone(s, .{ .size = sizes.esc, .weight = 1.1 }),
-        .mod_down => comptime &stone(s, .{ .size = sizes.mod_down }),
+        .base => comptime stone(s, .{}),
+        .nav => comptime stone(s, .{ .size = z.nav, .weight = 0.9 }),
+        .esc => comptime stone(s, .{ .size = z.esc, .weight = 1.1 }),
+        .mod_down => comptime stone(s, .{ .size = z.mod_down }),
         // Two small stones seating, the second with the haptic catch's second pulse.
-        .mod_latch => comptime &(stone(s, .{ .size = sizes.latch_first, .partials = 2, .decay = 0.7, .touch = 0.7 }) ++
-            stone(s, .{ .size = sizes.latch_second, .partials = 2, .decay = 0.75, .touch = 0.5, .at_ms = latch_second_ms, .gain = 0.55, .ms = 20.0 })),
+        .mod_latch => comptime stone(s, .{ .size = z.latch_first, .partials = 2, .decay = 0.7, .touch = 0.7 }) ++
+            stone(s, .{ .size = z.latch_second, .partials = 2, .decay = 0.75, .touch = 0.5, .at_ms = latch_second_ms, .gain = 0.55, .ms = 20.0 }),
         // Letting go: one stone, its pitch easing down.
-        .mod_unlatch => comptime &stone(s, .{ .partials = 2, .decay = 0.6, .touch = 0.5, .settle = 0.05, .settle_ms = 10.0 }),
+        .mod_unlatch => comptime stone(s, .{ .partials = 2, .decay = 0.6, .touch = 0.5, .settle = 0.05, .settle_ms = 10.0 }),
         // The wide key: a big stone, then a small one touching down beside it.
-        .space => comptime &(stone(s, .{ .size = sizes.space }) ++
-            stone(s, .{ .size = sizes.space_second, .partials = 2, .decay = 0.5, .touch = 0.5, .at_ms = 6.5, .gain = 0.26, .ms = 25.0 })),
-        .enter => comptime &stone(s, .{ .size = sizes.enter, .weight = 1.15, .decay = 1.1 }),
+        .space => comptime stone(s, .{ .size = z.space }) ++
+            stone(s, .{ .size = pebble_space_second, .partials = 2, .decay = 0.5, .touch = 0.5, .at_ms = 6.5, .gain = 0.26, .ms = 25.0 }),
+        .enter => comptime stone(s, .{ .size = z.enter, .weight = 1.15, .decay = 1.1 }),
         // Lifting off: a smaller, shorter touch whose pitch eases up instead of down.
-        .release => comptime &stone(s, .{ .size = sizes.release, .partials = 2, .decay = 0.55, .touch = 0.45, .settle = -0.03, .settle_ms = 5.0 }),
-        .tick_a => comptime &grain(s, s.tick_hz),
-        .tick_b => comptime &grain(s, s.tick_hz * s.tick_b),
+        .release => comptime stone(s, .{ .size = z.release, .partials = 2, .decay = 0.55, .touch = 0.45, .settle = -0.03, .settle_ms = 5.0 }),
+        .tick_a => comptime stone(s, grainTouch(s, s.tick_hz, 2, 1.0)),
+        .tick_b => comptime stone(s, grainTouch(s, s.tick_hz * s.tick_b, 2, 1.0)),
+    };
+    return .{ .layers = layers, .drive = s.drive, .lowpass_hz = s.lowpass_hz };
+}
+
+/// A key switch: what bottoms out (`landing`, struck like a stone: the stem and the keycap on
+/// the housing), and what a kind of switch has before it (`click`), beside it (`snap`) and, on
+/// a stabilised key, after it (`wire`). A key's size scales the landing as it scales a stone;
+/// the click is the same on every key, because every key has the same switch under it.
+const Switch = struct {
+    landing: Stone,
+    sizes: Sizes,
+    /// The click jacket of a clicky switch snapping at the actuation point, `lead_ms` before
+    /// the stem lands.
+    click: ?Click = null,
+    lead_ms: f64 = 0.0,
+    /// The slider's plastic beside a dome's knock: one more short burst of noise, scaled like
+    /// the landing.
+    snap: ?Noise = null,
+    wire: Wire,
+};
+
+/// A click: a very short burst of high noise and the jacket's own ring.
+const Click = struct {
+    noise: Noise,
+    f_hz: f64,
+    ratios: []const f64,
+    taus_ms: []const f64,
+    amps: []const f64,
+    rise_ms: f64,
+    ms: f64,
+    gain: f64,
+};
+
+/// The stabiliser's wire ticking in its housing `at_ms` after a wide key lands: a burst of
+/// noise and one mode.
+const Wire = struct { at_ms: f64, noise: Noise, f_hz: f64, tau_ms: f64, gain: f64 };
+
+const switches = struct {
+    /// A linear switch (Cherry MX Red and its kin): one hard, clean landing, nothing before it.
+    const red: Switch = .{
+        .landing = .{
+            .f0 = 1150.0,
+            .drive = 0.8,
+            .lowpass_hz = 6000.0,
+            .trim_db = 7.6,
+            .ratios = &.{ 0.5, 1.0, 1.62, 2.55 },
+            .taus_ms = &.{ 6.0, 4.2, 3.0, 2.0 },
+            .amps = &.{ 0.25, 1.0, 0.9, 0.7 },
+            .rise_ms = 0.2,
+            .settle = 0.02,
+            .settle_ms = 3.0,
+            .body_gain = 0.9,
+            .touch = .{ .ms = 3.0, .rise_ms = 0.12, .tau_ms = 0.7, .lo_hz = 1500.0, .hi_hz = 5500.0, .gain = 0.6 },
+            .tick_hz = 1500.0,
+            .tick_b = 0.94,
+            .tick_decay = 0.6,
+        },
+        .sizes = .{ .nav = 0.92, .mod_down = 1.08, .esc = 1.14, .enter = 1.3, .space = 1.5, .release = 0.87, .latch_first = 0.66, .latch_second = 0.56 },
+        .wire = .{
+            .at_ms = 7.0,
+            .noise = .{ .ms = 1.6, .rise_ms = 0.1, .tau_ms = 0.4, .lo_hz = 2200.0, .hi_hz = 5500.0, .gain = 0.1 },
+            .f_hz = 2350.0,
+            .tau_ms = 1.6,
+            .gain = 0.09,
+        },
+    };
+    /// A clicky switch (Cherry MX Blue and its kin): the click jacket snaps at the actuation
+    /// point, and the stem lands 6 ms later.
+    const blue: Switch = .{
+        .landing = .{
+            .f0 = 1300.0,
+            .drive = 0.8,
+            .lowpass_hz = 7000.0,
+            .trim_db = 7.9,
+            .ratios = &.{ 0.5, 1.0, 1.46, 2.5 },
+            .taus_ms = &.{ 6.0, 4.2, 3.2, 2.2 },
+            .amps = &.{ 0.22, 1.0, 0.9, 0.75 },
+            .rise_ms = 0.18,
+            .settle = 0.02,
+            .settle_ms = 3.0,
+            .body_gain = 0.9,
+            .touch = .{ .ms = 2.6, .rise_ms = 0.1, .tau_ms = 0.6, .lo_hz = 1800.0, .hi_hz = 5500.0, .gain = 0.5 },
+            .tick_hz = 1650.0,
+            .tick_b = 0.94,
+            .tick_decay = 0.6,
+        },
+        .sizes = .{ .nav = 0.92, .mod_down = 1.08, .esc = 1.14, .enter = 1.3, .space = 1.5, .release = 0.87, .latch_first = 0.7, .latch_second = 0.6 },
+        .click = .{
+            .noise = .{ .ms = 1.8, .rise_ms = 0.06, .tau_ms = 0.3, .lo_hz = 3000.0, .hi_hz = 7000.0, .gain = 0.55 },
+            .f_hz = 3900.0,
+            .ratios = &.{ 1.0, 1.47 },
+            .taus_ms = &.{ 0.9, 0.55 },
+            .amps = &.{ 1.0, 0.5 },
+            .rise_ms = 0.08,
+            .ms = 6.0,
+            .gain = 0.48,
+        },
+        .lead_ms = 6.0,
+        .wire = .{
+            .at_ms = 7.0,
+            .noise = .{ .ms = 1.6, .rise_ms = 0.1, .tau_ms = 0.4, .lo_hz = 2200.0, .hi_hz = 5500.0, .gain = 0.1 },
+            .f_hz = 2350.0,
+            .tau_ms = 1.6,
+            .gain = 0.09,
+        },
+    };
+    /// A slider on a rubber dome (Topre and its kin). The dome swallows the landing: a low,
+    /// round knock with a trace of plastic in it, and a higher one as the slider comes back up.
+    const domes: Switch = .{
+        .landing = .{
+            .f0 = 520.0,
+            .drive = 0.7,
+            .lowpass_hz = 3800.0,
+            .trim_db = 8.2,
+            .ratios = &.{ 1.0, 1.6, 2.45 },
+            .taus_ms = &.{ 7.0, 5.0, 3.0 },
+            .amps = &.{ 1.0, 0.6, 0.2 },
+            .rise_ms = 1.2,
+            .settle = 0.08,
+            .settle_ms = 9.0,
+            .body_gain = 0.9,
+            .touch = .{ .ms = 6.0, .rise_ms = 0.7, .tau_ms = 1.6, .lo_hz = 450.0, .hi_hz = 1400.0, .gain = 0.36 },
+            .tick_hz = 880.0,
+            .tick_b = 0.94,
+            .tick_decay = 0.4,
+        },
+        .sizes = .{ .nav = 0.9, .mod_down = 1.06, .esc = 1.14, .enter = 1.1, .space = 1.15, .release = 0.45, .latch_first = 0.62, .latch_second = 0.52 },
+        .snap = .{ .ms = 2.0, .rise_ms = 0.15, .tau_ms = 0.5, .lo_hz = 2200.0, .hi_hz = 4200.0, .gain = 0.18 },
+        .wire = .{
+            .at_ms = 8.0,
+            .noise = .{ .ms = 2.4, .rise_ms = 0.3, .tau_ms = 0.7, .lo_hz = 1200.0, .hi_hz = 3000.0, .gain = 0.07 },
+            .f_hz = 1500.0,
+            .tau_ms = 2.2,
+            .gain = 0.07,
+        },
+    };
+};
+
+/// The click of a clicky switch, or nothing for one without: at `at_ms`, at `gain` of its own
+/// level, its ring at `pitch` times its own frequency. It does not scale with the key.
+fn clickOf(comptime w: Switch, comptime gain: f64, comptime at_ms: f64, comptime pitch: f64) []const Layer {
+    const c = w.click orelse return comptime &.{};
+    return comptime &.{
+        .{ .contact = .{
+            .ms = c.noise.ms,
+            .rise_ms = c.noise.rise_ms,
+            .tau_ms = c.noise.tau_ms,
+            .lo_hz = c.noise.lo_hz,
+            .hi_hz = c.noise.hi_hz,
+            .at_ms = at_ms,
+            .gain = r3(c.noise.gain * gain),
+        } },
+        .{ .modes = .{
+            .f_hz = r3(c.f_hz * pitch),
+            .ratios = c.ratios,
+            .taus_ms = c.taus_ms,
+            .amps = c.amps,
+            .ms = c.ms,
+            .rise_ms = c.rise_ms,
+            .at_ms = at_ms,
+            .gain = r3(c.gain * gain),
+        } },
+    };
+}
+
+/// The slider's plastic beside the landing of a key of `size`, or nothing for a switch
+/// without: scaled like the landing.
+fn snapOf(comptime w: Switch, comptime size: f64, comptime at_ms: f64) []const Layer {
+    const p = w.snap orelse return comptime &.{};
+    return comptime &.{.{ .contact = .{
+        .ms = r3(p.ms * size),
+        .rise_ms = r3(p.rise_ms * size),
+        .tau_ms = r3(p.tau_ms * size),
+        .lo_hz = r3(p.lo_hz / size),
+        .hi_hz = r3(p.hi_hz / size),
+        .at_ms = at_ms,
+        .gain = r3(p.gain),
+    } }};
+}
+
+/// The stabiliser's wire, `gain` of its own level, after a landing at `landing_ms`.
+fn wireOf(comptime w: Switch, comptime gain: f64, comptime landing_ms: f64) []const Layer {
+    const at_ms = landing_ms + w.wire.at_ms;
+    return comptime &.{
+        .{ .contact = .{
+            .ms = w.wire.noise.ms,
+            .rise_ms = w.wire.noise.rise_ms,
+            .tau_ms = w.wire.noise.tau_ms,
+            .lo_hz = w.wire.noise.lo_hz,
+            .hi_hz = w.wire.noise.hi_hz,
+            .at_ms = at_ms,
+            .gain = r3(w.wire.noise.gain * gain),
+        } },
+        .{ .modes = .{
+            .f_hz = w.wire.f_hz,
+            .ratios = &.{1.0},
+            .taus_ms = &.{w.wire.tau_ms},
+            .amps = &.{1.0},
+            .ms = 12.0,
+            .rise_ms = 0.1,
+            .at_ms = at_ms,
+            .gain = r3(w.wire.gain * gain),
+        } },
+    };
+}
+
+/// A key going down: the click if the switch has one, at `click` of its level, then the landing
+/// (`t`, which names no time of its own) and the slider's plastic beside it.
+fn pressOf(comptime w: Switch, comptime t: Touch, comptime click: f64) []const Layer {
+    if (t.at_ms != 0.0) @compileError("a press's landing takes its time from the switch's lead: name none");
+    const lead_ms = if (w.click != null) w.lead_ms else 0.0;
+    var landing = t;
+    landing.at_ms = lead_ms;
+    return clickOf(w, click, 0.0, 1.0) ++ stone(w.landing, landing) ++ snapOf(w, t.size, lead_ms);
+}
+
+/// The eleven voices of the key switch `w`.
+fn keySwitch(comptime w: Switch, voice: Voice) Recipe {
+    const s = w.landing;
+    const z = w.sizes;
+    const clicks = w.click != null;
+    const lead_ms = if (clicks) w.lead_ms else 0.0;
+    // A short voice rings the two strongest modes, and the half-frequency one under them if the
+    // switch has one.
+    const few: usize = if (s.ratios[0] < 1.0) 3 else 2;
+    const layers: []const Layer = switch (voice) {
+        .base => comptime pressOf(w, .{}, 1.0),
+        // A lighter touch on a small key: the landing is softer and a little higher.
+        .nav => comptime pressOf(w, .{ .size = z.nav, .weight = 0.8, .touch = 0.8 }, 0.9),
+        // The heavy key: lower, fuller.
+        .esc => comptime pressOf(w, .{ .size = z.esc, .weight = 1.1 }, 1.0),
+        .mod_down => comptime pressOf(w, .{ .size = z.mod_down }, 1.0),
+        // The catch: two light sounds, the second with the haptic catch's second pulse. On a
+        // clicky switch each one is the click itself over a small landing.
+        .mod_latch => comptime clickOf(w, 1.0, 0.0, 1.0) ++
+            stone(s, .{ .size = z.latch_first, .partials = few, .decay = 0.7, .touch = 0.7, .gain = if (clicks) 0.6 else 1.0 }) ++
+            clickOf(w, 0.6, latch_second_ms, 1.08) ++
+            stone(s, .{ .size = z.latch_second, .partials = few, .decay = 0.75, .touch = 0.5, .at_ms = latch_second_ms, .gain = if (clicks) 0.35 else 0.55, .ms = 20.0 }),
+        // Letting go: one soft landing, no click, its pitch easing down.
+        .mod_unlatch => comptime stone(s, .{ .partials = few, .decay = 0.6, .touch = 0.5, .settle = 0.05, .settle_ms = 10.0 }),
+        // The wide keys sit on a stabiliser: a bigger, lower landing, then the wire.
+        .space => comptime pressOf(w, .{ .size = z.space }, 1.0) ++ wireOf(w, 1.0, lead_ms),
+        .enter => comptime pressOf(w, .{ .size = z.enter, .weight = 1.15, .decay = 1.1 }, 1.0) ++ wireOf(w, 0.6, lead_ms),
+        // Lifting off: the stem meets the top of the housing, smaller and shorter. A clicky
+        // switch's jacket resets first, a small tick 9 ms before the top. A dome's slider comes
+        // back up with a stronger touch and a longer ring than a switch's stem.
+        .release => comptime if (clicks)
+            clickOf(w, 0.5, 0.0, 0.92) ++
+                stone(s, .{ .size = z.release, .partials = few, .decay = 0.55, .touch = 0.45, .settle = -0.03, .settle_ms = 5.0, .at_ms = 9.0 })
+        else if (w.snap != null)
+            stone(s, .{ .size = z.release, .partials = few, .decay = 0.9, .touch = 0.7, .settle = -0.03, .settle_ms = 5.0, .rise = 0.9 })
+        else
+            stone(s, .{ .size = z.release, .partials = few, .decay = 0.55, .touch = 0.45, .settle = -0.03, .settle_ms = 5.0 }),
+        // A repeat grain: a faint click if the switch has one, over a small landing.
+        .tick_a => comptime clickOf(w, 0.45, 0.0, 1.0) ++ stone(s, grainTouch(s, s.tick_hz, few, 0.8)),
+        .tick_b => comptime clickOf(w, 0.45, 0.0, 1.0) ++ stone(s, grainTouch(s, s.tick_hz * s.tick_b, few, 0.8)),
     };
     return .{ .layers = layers, .drive = s.drive, .lowpass_hz = s.lowpass_hz };
 }
@@ -952,10 +1250,10 @@ test "KeySynth: every voice's length, level and press flag, in enum order" {
 }
 
 // The sounds the owner picked between, value by value. The numbers below are the reference
-// implementation's (`pebble.js`: `family('a')`, `family('b')`, `family('c')`, the layers the Sound
-// board plays), not this file's: a recipe constant that changes must be changed here too, on
-// purpose. Values are compared, not rendered samples, which could differ between x86-64 and
-// aarch64. No value is kept different from the reference's.
+// implementation's (`presets.js`: `family(id)`, the layers the design's boards play; for the
+// pebbles the same numbers as `pebble.js`), not this file's: a recipe constant that changes
+// must be changed here too, on purpose. Values are compared, not rendered samples, which could
+// differ between x86-64 and aarch64. No value is kept different from the reference's.
 const ExpectedVoice = struct { voice: Voice, layers: []const Layer };
 const ExpectedFamily = struct {
     family: Family,
@@ -966,6 +1264,11 @@ const ExpectedFamily = struct {
     lowpass_hz: ?f64,
     trim_db: f32,
     voices: []const ExpectedVoice,
+    base_hz: f64,
+    press_hz: [2]f64,
+    tick_hz: [2]f64,
+    /// How long before a press lands its click comes; 0 for a family with no click.
+    lead_ms: f64,
 };
 
 /// A stone's touch: noise for `ms`, swelling over `rise_ms` and decaying over `tau_ms`, between
@@ -1163,10 +1466,202 @@ const felt_voices = [_]ExpectedVoice{
     } },
 };
 
+const red_voices = [_]ExpectedVoice{
+    .{ .voice = .base, .layers = &.{
+        touch(0.0, 3.0, 0.12, 0.7, 1500.0, 5500.0, 0.6),
+        ring(0.0, 1150.0, &.{ 0.5, 1.0, 1.62, 2.55 }, &.{ 6.0, 4.2, 3.0, 2.0 }, &.{ 0.25, 1.0, 0.9, 0.7 }, 0.2, 0.02, 3.0, 0.9, null),
+    } },
+    .{ .voice = .nav, .layers = &.{
+        touch(0.0, 2.76, 0.11, 0.644, 1630.435, 5978.261, 0.48),
+        ring(0.0, 1250.0, &.{ 0.5, 1.0, 1.62, 2.55 }, &.{ 5.52, 3.864, 2.76, 1.84 }, &.{ 0.25, 1.0, 0.9, 0.7 }, 0.184, 0.02, 2.76, 0.72, null),
+    } },
+    .{ .voice = .esc, .layers = &.{
+        touch(0.0, 3.42, 0.137, 0.798, 1315.789, 4824.561, 0.6),
+        ring(0.0, 1008.772, &.{ 0.5, 1.0, 1.62, 2.55 }, &.{ 6.84, 4.788, 3.42, 2.28 }, &.{ 0.25, 1.0, 0.9, 0.7 }, 0.228, 0.02, 3.42, 0.99, null),
+    } },
+    .{ .voice = .mod_down, .layers = &.{
+        touch(0.0, 3.24, 0.13, 0.756, 1388.889, 5092.593, 0.6),
+        ring(0.0, 1064.815, &.{ 0.5, 1.0, 1.62, 2.55 }, &.{ 6.48, 4.536, 3.24, 2.16 }, &.{ 0.25, 1.0, 0.9, 0.7 }, 0.216, 0.02, 3.24, 0.9, null),
+    } },
+    .{ .voice = .mod_latch, .layers = &.{
+        touch(0.0, 1.98, 0.079, 0.462, 2272.727, 8333.333, 0.42),
+        ring(0.0, 1742.424, &.{ 0.5, 1.0, 1.62 }, &.{ 2.772, 1.94, 1.386 }, &.{ 0.25, 1.0, 0.9 }, 0.132, 0.02, 1.98, 0.9, null),
+        touch(35.0, 1.68, 0.067, 0.392, 2678.571, 9821.429, 0.165),
+        ring(35.0, 2053.571, &.{ 0.5, 1.0, 1.62 }, &.{ 2.52, 1.764, 1.26 }, &.{ 0.25, 1.0, 0.9 }, 0.112, 0.02, 1.68, 0.495, 20.0),
+    } },
+    .{ .voice = .mod_unlatch, .layers = &.{
+        touch(0.0, 3.0, 0.12, 0.7, 1500.0, 5500.0, 0.3),
+        ring(0.0, 1150.0, &.{ 0.5, 1.0, 1.62 }, &.{ 3.6, 2.52, 1.8 }, &.{ 0.25, 1.0, 0.9 }, 0.2, 0.05, 10.0, 0.9, null),
+    } },
+    .{ .voice = .space, .layers = &.{
+        touch(0.0, 4.5, 0.18, 1.05, 1000.0, 3666.667, 0.6),
+        ring(0.0, 766.667, &.{ 0.5, 1.0, 1.62, 2.55 }, &.{ 9.0, 6.3, 4.5, 3.0 }, &.{ 0.25, 1.0, 0.9, 0.7 }, 0.3, 0.02, 4.5, 0.9, null),
+        touch(7.0, 1.6, 0.1, 0.4, 2200.0, 5500.0, 0.1),
+        ring(7.0, 2350.0, &.{1.0}, &.{1.6}, &.{1.0}, 0.1, 0.0, 8.0, 0.09, 12.0),
+    } },
+    .{ .voice = .enter, .layers = &.{
+        touch(0.0, 3.9, 0.156, 0.91, 1153.846, 4230.769, 0.6),
+        ring(0.0, 884.615, &.{ 0.5, 1.0, 1.62, 2.55 }, &.{ 8.58, 6.006, 4.29, 2.86 }, &.{ 0.25, 1.0, 0.9, 0.7 }, 0.26, 0.02, 3.9, 1.035, null),
+        touch(7.0, 1.6, 0.1, 0.4, 2200.0, 5500.0, 0.06),
+        ring(7.0, 2350.0, &.{1.0}, &.{1.6}, &.{1.0}, 0.1, 0.0, 8.0, 0.054, 12.0),
+    } },
+    .{ .voice = .release, .layers = &.{
+        touch(0.0, 2.61, 0.104, 0.609, 1724.138, 6321.839, 0.27),
+        ring(0.0, 1321.839, &.{ 0.5, 1.0, 1.62 }, &.{ 2.871, 2.01, 1.436 }, &.{ 0.25, 1.0, 0.9 }, 0.174, -0.03, 4.35, 0.9, null),
+    } },
+    .{ .voice = .tick_a, .layers = &.{
+        touch(0.0, 2.3, 0.092, 0.537, 1956.522, 7173.913, 0.48),
+        ring(0.0, 1500.0, &.{ 0.5, 1.0, 1.62 }, &.{ 3.6, 2.52, 1.8 }, &.{ 0.25, 1.0, 0.9 }, 0.14, 0.02, 3.0, 0.9, null),
+    } },
+    .{ .voice = .tick_b, .layers = &.{
+        touch(0.0, 2.447, 0.098, 0.571, 1839.13, 6743.478, 0.48),
+        ring(0.0, 1410.0, &.{ 0.5, 1.0, 1.62 }, &.{ 3.6, 2.52, 1.8 }, &.{ 0.25, 1.0, 0.9 }, 0.14, 0.02, 3.0, 0.9, null),
+    } },
+};
+
+const blue_voices = [_]ExpectedVoice{
+    .{ .voice = .base, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.55),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.48, 6.0),
+        touch(6.0, 2.6, 0.1, 0.6, 1800.0, 5500.0, 0.5),
+        ring(6.0, 1300.0, &.{ 0.5, 1.0, 1.46, 2.5 }, &.{ 6.0, 4.2, 3.2, 2.2 }, &.{ 0.22, 1.0, 0.9, 0.75 }, 0.18, 0.02, 3.0, 0.9, null),
+    } },
+    .{ .voice = .nav, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.495),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.432, 6.0),
+        touch(6.0, 2.392, 0.092, 0.552, 1956.522, 5978.261, 0.4),
+        ring(6.0, 1413.043, &.{ 0.5, 1.0, 1.46, 2.5 }, &.{ 5.52, 3.864, 2.944, 2.024 }, &.{ 0.22, 1.0, 0.9, 0.75 }, 0.166, 0.02, 2.76, 0.72, null),
+    } },
+    .{ .voice = .esc, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.55),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.48, 6.0),
+        touch(6.0, 2.964, 0.114, 0.684, 1578.947, 4824.561, 0.5),
+        ring(6.0, 1140.351, &.{ 0.5, 1.0, 1.46, 2.5 }, &.{ 6.84, 4.788, 3.648, 2.508 }, &.{ 0.22, 1.0, 0.9, 0.75 }, 0.205, 0.02, 3.42, 0.99, null),
+    } },
+    .{ .voice = .mod_down, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.55),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.48, 6.0),
+        touch(6.0, 2.808, 0.108, 0.648, 1666.667, 5092.593, 0.5),
+        ring(6.0, 1203.704, &.{ 0.5, 1.0, 1.46, 2.5 }, &.{ 6.48, 4.536, 3.456, 2.376 }, &.{ 0.22, 1.0, 0.9, 0.75 }, 0.194, 0.02, 3.24, 0.9, null),
+    } },
+    .{ .voice = .mod_latch, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.55),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.48, 6.0),
+        touch(0.0, 1.82, 0.07, 0.42, 2571.429, 7857.143, 0.21),
+        ring(0.0, 1857.143, &.{ 0.5, 1.0, 1.46 }, &.{ 2.94, 2.058, 1.568 }, &.{ 0.22, 1.0, 0.9 }, 0.126, 0.02, 2.1, 0.54, null),
+        touch(35.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.33),
+        ring(35.0, 4212.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.288, 6.0),
+        touch(35.0, 1.56, 0.06, 0.36, 3000.0, 9166.667, 0.088),
+        ring(35.0, 2166.667, &.{ 0.5, 1.0, 1.46 }, &.{ 2.7, 1.89, 1.44 }, &.{ 0.22, 1.0, 0.9 }, 0.108, 0.02, 1.8, 0.315, 20.0),
+    } },
+    .{ .voice = .mod_unlatch, .layers = &.{
+        touch(0.0, 2.6, 0.1, 0.6, 1800.0, 5500.0, 0.25),
+        ring(0.0, 1300.0, &.{ 0.5, 1.0, 1.46 }, &.{ 3.6, 2.52, 1.92 }, &.{ 0.22, 1.0, 0.9 }, 0.18, 0.05, 10.0, 0.9, null),
+    } },
+    .{ .voice = .space, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.55),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.48, 6.0),
+        touch(6.0, 3.9, 0.15, 0.9, 1200.0, 3666.667, 0.5),
+        ring(6.0, 866.667, &.{ 0.5, 1.0, 1.46, 2.5 }, &.{ 9.0, 6.3, 4.8, 3.3 }, &.{ 0.22, 1.0, 0.9, 0.75 }, 0.27, 0.02, 4.5, 0.9, null),
+        touch(13.0, 1.6, 0.1, 0.4, 2200.0, 5500.0, 0.1),
+        ring(13.0, 2350.0, &.{1.0}, &.{1.6}, &.{1.0}, 0.1, 0.0, 8.0, 0.09, 12.0),
+    } },
+    .{ .voice = .enter, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.55),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.48, 6.0),
+        touch(6.0, 3.38, 0.13, 0.78, 1384.615, 4230.769, 0.5),
+        ring(6.0, 1000.0, &.{ 0.5, 1.0, 1.46, 2.5 }, &.{ 8.58, 6.006, 4.576, 3.146 }, &.{ 0.22, 1.0, 0.9, 0.75 }, 0.234, 0.02, 3.9, 1.035, null),
+        touch(13.0, 1.6, 0.1, 0.4, 2200.0, 5500.0, 0.06),
+        ring(13.0, 2350.0, &.{1.0}, &.{1.6}, &.{1.0}, 0.1, 0.0, 8.0, 0.054, 12.0),
+    } },
+    .{ .voice = .release, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.275),
+        ring(0.0, 3588.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.24, 6.0),
+        touch(9.0, 2.262, 0.087, 0.522, 2068.966, 6321.839, 0.225),
+        ring(9.0, 1494.253, &.{ 0.5, 1.0, 1.46 }, &.{ 2.871, 2.01, 1.531 }, &.{ 0.22, 1.0, 0.9 }, 0.157, -0.03, 4.35, 0.9, null),
+    } },
+    .{ .voice = .tick_a, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.248),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.216, 6.0),
+        touch(0.0, 2.048, 0.079, 0.473, 2284.615, 6980.769, 0.4),
+        ring(0.0, 1650.0, &.{ 0.5, 1.0, 1.46 }, &.{ 3.6, 2.52, 1.92 }, &.{ 0.22, 1.0, 0.9 }, 0.126, 0.02, 3.0, 0.9, null),
+    } },
+    .{ .voice = .tick_b, .layers = &.{
+        touch(0.0, 1.8, 0.06, 0.3, 3000.0, 7000.0, 0.248),
+        ring(0.0, 3900.0, &.{ 1.0, 1.47 }, &.{ 0.9, 0.55 }, &.{ 1.0, 0.5 }, 0.08, 0.0, 8.0, 0.216, 6.0),
+        touch(0.0, 2.179, 0.084, 0.503, 2147.538, 6561.923, 0.4),
+        ring(0.0, 1551.0, &.{ 0.5, 1.0, 1.46 }, &.{ 3.6, 2.52, 1.92 }, &.{ 0.22, 1.0, 0.9 }, 0.126, 0.02, 3.0, 0.9, null),
+    } },
+};
+
+const domes_voices = [_]ExpectedVoice{
+    .{ .voice = .base, .layers = &.{
+        touch(0.0, 6.0, 0.7, 1.6, 450.0, 1400.0, 0.36),
+        ring(0.0, 520.0, &.{ 1.0, 1.6, 2.45 }, &.{ 7.0, 5.0, 3.0 }, &.{ 1.0, 0.6, 0.2 }, 1.2, 0.08, 9.0, 0.9, null),
+        touch(0.0, 2.0, 0.15, 0.5, 2200.0, 4200.0, 0.18),
+    } },
+    .{ .voice = .nav, .layers = &.{
+        touch(0.0, 5.4, 0.63, 1.44, 500.0, 1555.556, 0.288),
+        ring(0.0, 577.778, &.{ 1.0, 1.6, 2.45 }, &.{ 6.3, 4.5, 2.7 }, &.{ 1.0, 0.6, 0.2 }, 1.08, 0.08, 8.1, 0.72, null),
+        touch(0.0, 1.8, 0.135, 0.45, 2444.444, 4666.667, 0.18),
+    } },
+    .{ .voice = .esc, .layers = &.{
+        touch(0.0, 6.84, 0.798, 1.824, 394.737, 1228.07, 0.36),
+        ring(0.0, 456.14, &.{ 1.0, 1.6, 2.45 }, &.{ 7.98, 5.7, 3.42 }, &.{ 1.0, 0.6, 0.2 }, 1.368, 0.08, 10.26, 0.99, null),
+        touch(0.0, 2.28, 0.171, 0.57, 1929.825, 3684.211, 0.18),
+    } },
+    .{ .voice = .mod_down, .layers = &.{
+        touch(0.0, 6.36, 0.742, 1.696, 424.528, 1320.755, 0.36),
+        ring(0.0, 490.566, &.{ 1.0, 1.6, 2.45 }, &.{ 7.42, 5.3, 3.18 }, &.{ 1.0, 0.6, 0.2 }, 1.272, 0.08, 9.54, 0.9, null),
+        touch(0.0, 2.12, 0.159, 0.53, 2075.472, 3962.264, 0.18),
+    } },
+    .{ .voice = .mod_latch, .layers = &.{
+        touch(0.0, 3.72, 0.434, 0.992, 725.806, 2258.065, 0.252),
+        ring(0.0, 838.71, &.{ 1.0, 1.6 }, &.{ 3.038, 2.17 }, &.{ 1.0, 0.6 }, 0.744, 0.08, 5.58, 0.9, null),
+        touch(35.0, 3.12, 0.364, 0.832, 865.385, 2692.308, 0.099),
+        ring(35.0, 1000.0, &.{ 1.0, 1.6 }, &.{ 2.73, 1.95 }, &.{ 1.0, 0.6 }, 0.624, 0.08, 4.68, 0.495, 20.0),
+    } },
+    .{ .voice = .mod_unlatch, .layers = &.{
+        touch(0.0, 6.0, 0.7, 1.6, 450.0, 1400.0, 0.18),
+        ring(0.0, 520.0, &.{ 1.0, 1.6 }, &.{ 4.2, 3.0 }, &.{ 1.0, 0.6 }, 1.2, 0.05, 10.0, 0.9, null),
+    } },
+    .{ .voice = .space, .layers = &.{
+        touch(0.0, 6.9, 0.805, 1.84, 391.304, 1217.391, 0.36),
+        ring(0.0, 452.174, &.{ 1.0, 1.6, 2.45 }, &.{ 8.05, 5.75, 3.45 }, &.{ 1.0, 0.6, 0.2 }, 1.38, 0.08, 10.35, 0.9, null),
+        touch(0.0, 2.3, 0.173, 0.575, 1913.043, 3652.174, 0.18),
+        touch(8.0, 2.4, 0.3, 0.7, 1200.0, 3000.0, 0.07),
+        ring(8.0, 1500.0, &.{1.0}, &.{2.2}, &.{1.0}, 0.1, 0.0, 8.0, 0.07, 12.0),
+    } },
+    .{ .voice = .enter, .layers = &.{
+        touch(0.0, 6.6, 0.77, 1.76, 409.091, 1272.727, 0.36),
+        ring(0.0, 472.727, &.{ 1.0, 1.6, 2.45 }, &.{ 8.47, 6.05, 3.63 }, &.{ 1.0, 0.6, 0.2 }, 1.32, 0.08, 9.9, 1.035, null),
+        touch(0.0, 2.2, 0.165, 0.55, 2000.0, 3818.182, 0.18),
+        touch(8.0, 2.4, 0.3, 0.7, 1200.0, 3000.0, 0.042),
+        ring(8.0, 1500.0, &.{1.0}, &.{2.2}, &.{1.0}, 0.1, 0.0, 8.0, 0.042, 12.0),
+    } },
+    .{ .voice = .release, .layers = &.{
+        touch(0.0, 2.7, 0.315, 0.72, 1000.0, 3111.111, 0.252),
+        ring(0.0, 1155.556, &.{ 1.0, 1.6 }, &.{ 2.835, 2.025 }, &.{ 1.0, 0.6 }, 0.486, -0.03, 2.25, 0.9, null),
+    } },
+    .{ .voice = .tick_a, .layers = &.{
+        touch(0.0, 3.545, 0.414, 0.945, 761.538, 2369.231, 0.288),
+        ring(0.0, 880.0, &.{ 1.0, 1.6 }, &.{ 2.8, 2.0 }, &.{ 1.0, 0.6 }, 0.84, 0.08, 9.0, 0.9, null),
+    } },
+    .{ .voice = .tick_b, .layers = &.{
+        touch(0.0, 3.772, 0.44, 1.006, 715.846, 2227.077, 0.288),
+        ring(0.0, 827.2, &.{ 1.0, 1.6 }, &.{ 2.8, 2.0 }, &.{ 1.0, 0.6 }, 0.84, 0.08, 9.0, 0.9, null),
+    } },
+};
+
+// `base_hz` is where a base key rings loudest; `press_hz` and `tick_hz` are the bands that hold
+// that mode for every press and for the two repeat grains, and no other mode as strong.
 const expected_families = [_]ExpectedFamily{
-    .{ .family = .hand, .name = "hand", .code = 0, .drive = 0.9, .lowpass_hz = 4500.0, .trim_db = 5.2, .voices = &hand_voices },
-    .{ .family = .water, .name = "water", .code = 1, .drive = 0.7, .lowpass_hz = 3200.0, .trim_db = 3.6, .voices = &water_voices },
-    .{ .family = .felt, .name = "felt", .code = 2, .drive = 0.7, .lowpass_hz = 2000.0, .trim_db = 6.5, .voices = &felt_voices },
+    .{ .family = .hand, .name = "hand", .code = 0, .drive = 0.9, .lowpass_hz = 4500.0, .trim_db = 5.2, .voices = &hand_voices, .base_hz = 660.0, .press_hz = .{ 350.0, 950.0 }, .tick_hz = .{ 700.0, 1500.0 }, .lead_ms = 0.0 },
+    .{ .family = .water, .name = "water", .code = 1, .drive = 0.7, .lowpass_hz = 3200.0, .trim_db = 3.6, .voices = &water_voices, .base_hz = 610.0, .press_hz = .{ 350.0, 950.0 }, .tick_hz = .{ 700.0, 1500.0 }, .lead_ms = 0.0 },
+    .{ .family = .felt, .name = "felt", .code = 2, .drive = 0.7, .lowpass_hz = 2000.0, .trim_db = 6.5, .voices = &felt_voices, .base_hz = 560.0, .press_hz = .{ 350.0, 950.0 }, .tick_hz = .{ 700.0, 1500.0 }, .lead_ms = 0.0 },
+    .{ .family = .red, .name = "red", .code = 3, .drive = 0.8, .lowpass_hz = 6000.0, .trim_db = 7.6, .voices = &red_voices, .base_hz = 1150.0, .press_hz = .{ 850.0, 1450.0 }, .tick_hz = .{ 1200.0, 1800.0 }, .lead_ms = 0.0 },
+    .{ .family = .blue, .name = "blue", .code = 4, .drive = 0.8, .lowpass_hz = 7000.0, .trim_db = 7.9, .voices = &blue_voices, .base_hz = 1300.0, .press_hz = .{ 950.0, 1600.0 }, .tick_hz = .{ 1300.0, 1900.0 }, .lead_ms = 6.0 },
+    .{ .family = .domes, .name = "domes", .code = 5, .drive = 0.7, .lowpass_hz = 3800.0, .trim_db = 8.2, .voices = &domes_voices, .base_hz = 520.0, .press_hz = .{ 350.0, 700.0 }, .tick_hz = .{ 650.0, 1100.0 }, .lead_ms = 0.0 },
 };
 
 /// Equal within rounding: a product rounded to three decimals and the literal need not be the
@@ -1228,9 +1723,18 @@ test "KeySynth: every family's recipes hold the reference implementation's value
                 }
             }
         }
-        // The catch's second stone lands with the haptic catch's second pulse.
-        try testing.expectEqual(latch_second_ms, recipe(family, .mod_latch).layers[2].contact.at_ms);
-        try testing.expectEqual(latch_second_ms, recipe(family, .mod_latch).layers[3].modes.at_ms);
+        // The catch is two sounds: noise and a ring as it starts, and noise and a ring again
+        // with the haptic catch's second pulse. Nothing of it comes at another time.
+        var first = [2]usize{ 0, 0 };
+        var second = [2]usize{ 0, 0 };
+        for (recipe(family, .mod_latch).layers) |layer| {
+            const at_ms, const kind: usize = switch (layer) {
+                .contact => |c| .{ c.at_ms, 0 },
+                .modes => |m| .{ m.at_ms, 1 },
+            };
+            if (at_ms == 0.0) first[kind] += 1 else if (at_ms == latch_second_ms) second[kind] += 1 else return error.TestUnexpectedResult;
+        }
+        for (first ++ second) |count| try testing.expect(count >= 1);
     }
     try testing.expectEqual(@as(f64, 35.0), latch_second_ms);
     // A longer contact would be cut short by the scratch buffer; a shorter bound would do.
@@ -1674,26 +2178,126 @@ test "KeySynth: deterministic output for the same seed, pairwise-distinct seeds 
     }
 }
 
-test "KeySynth: in every family a bigger stone is lower: Esc < Base < Nav, and tick_b < tick_a" {
-    var base_hz: [Family.count]f64 = undefined;
-    for (Family.all, &base_hz) |family, *hz| {
-        var bank = try Bank.init(testing.allocator, 48_000, family, default_seed);
+test "KeySynth: in every family a bigger key is lower: Esc < Base < Nav, and tick_b < tick_a" {
+    for (expected_families) |want| {
+        var bank = try Bank.init(testing.allocator, 48_000, want.family, default_seed);
         defer bank.deinit(testing.allocator);
 
-        const f_esc = dominantFreqHz(bank.samples(.esc, 0), 48_000, 350.0, 950.0);
-        const f_base = dominantFreqHz(bank.samples(.base, 0), 48_000, 350.0, 950.0);
-        const f_nav = dominantFreqHz(bank.samples(.nav, 0), 48_000, 350.0, 950.0);
+        const lo, const hi = want.press_hz;
+        const f_esc = dominantFreqHz(bank.samples(.esc, 0), 48_000, lo, hi);
+        const f_base = dominantFreqHz(bank.samples(.base, 0), 48_000, lo, hi);
+        const f_nav = dominantFreqHz(bank.samples(.nav, 0), 48_000, lo, hi);
         try testing.expect(f_esc < f_base);
         try testing.expect(f_base < f_nav);
+        // The base key rings where its family says, give or take the rendering's jitter and
+        // the search's 10 Hz steps: each family is its own sound, not a neighbour's.
+        try testing.expectApproxEqAbs(want.base_hz, f_base, want.base_hz * 0.03 + 10.0);
 
-        const f_tick_b = dominantFreqHz(bank.samples(.tick_b, 0), 48_000, 700.0, 1500.0);
-        const f_tick_a = dominantFreqHz(bank.samples(.tick_a, 0), 48_000, 700.0, 1500.0);
+        const tick_lo, const tick_hi = want.tick_hz;
+        const f_tick_b = dominantFreqHz(bank.samples(.tick_b, 0), 48_000, tick_lo, tick_hi);
+        const f_tick_a = dominantFreqHz(bank.samples(.tick_a, 0), 48_000, tick_lo, tick_hi);
         try testing.expect(f_tick_b < f_tick_a);
-        hz.* = f_base;
     }
-    // The base stones themselves: felt (560 Hz) under water (610 Hz) under hand (660 Hz).
-    try testing.expect(base_hz[@backingInt(Family.felt)] < base_hz[@backingInt(Family.water)]);
-    try testing.expect(base_hz[@backingInt(Family.water)] < base_hz[@backingInt(Family.hand)]);
+}
+
+test "KeySynth: a clicky switch clicks first and lands 6 ms later, and no other family has a click" {
+    for (expected_families) |want| {
+        // In the recipes: every press of a family with a click starts with it and lands `lead_ms`
+        // later; with none, the landing is the first thing heard.
+        for ([_]Voice{ .base, .nav, .esc, .mod_down, .space, .enter }) |voice| {
+            const layers = recipe(want.family, voice).layers;
+            var landing_ms: ?f64 = null;
+            for (layers) |layer| switch (layer) {
+                // The landing's modes are the ones that run to the end of the voice.
+                .modes => |m| if (m.ms == null) {
+                    try testing.expectEqual(@as(?f64, null), landing_ms);
+                    landing_ms = m.at_ms;
+                },
+                .contact => {},
+            };
+            try testing.expectEqual(@as(?f64, want.lead_ms), landing_ms);
+            try testing.expectEqual(@as(f64, 0.0), layers[0].contact.at_ms);
+            // A click is a ring that stops by itself before the landing. A family with no lead
+            // has none: every ring before the stabiliser's wire runs to the end of the voice.
+            for (layers) |layer| switch (layer) {
+                .modes => |m| if (m.ms != null and m.at_ms == 0.0) try testing.expect(want.lead_ms > 0.0),
+                .contact => {},
+            };
+        }
+        if (want.lead_ms == 0.0) continue;
+
+        // In the sound: before the landing the voice rings high (the jacket's own frequency),
+        // and from the landing on it rings where the family's base key does.
+        var bank = try Bank.init(testing.allocator, 48_000, want.family, default_seed);
+        defer bank.deinit(testing.allocator);
+        const base = bank.samples(.base, 0);
+        const jacket_hz = recipe(want.family, .base).layers[1].modes.f_hz;
+        const lead_frames = msToSamples(48_000, want.lead_ms);
+        const click_hz = dominantFreqHz(base[0 .. lead_frames - 48], 48_000, 500.0, 6000.0);
+        const landing_hz = dominantFreqHz(base[lead_frames..], 48_000, 500.0, 6000.0);
+        try testing.expectApproxEqAbs(jacket_hz, click_hz, jacket_hz * 0.1);
+        try testing.expect(jacket_hz > 2.0 * want.base_hz);
+        try testing.expectApproxEqAbs(want.base_hz, landing_hz, want.base_hz * 0.03 + 10.0);
+        // The landing is the louder of the two: more energy after 6 ms than before.
+        try testing.expect(earlyEnergyRatio(base, lead_frames) < 0.5);
+    }
+    try testing.expectEqual(@as(f64, 6.0), switches.blue.lead_ms);
+    // The switches without a click, as the data has them.
+    try testing.expect(switches.red.click == null and switches.domes.click == null);
+    try testing.expect(switches.blue.click != null);
+}
+
+test "KeySynth: every mode of every recipe stays under the lowest sample rate's Nyquist" {
+    // A mode at its highest: its frequency with the rendering's jitter (half the span up) and,
+    // as it starts, its settle above that. Past half the sample rate it would fold back down
+    // into the voice as a tone that is not in the recipe. The bound is the one the comment on
+    // `min_sample_rate` names.
+    const nyquist: f64 = @as(f64, @floatFromInt(min_sample_rate)) / 2.0;
+    var highest: f64 = 0.0;
+    for (Family.all) |family| {
+        for (Voice.all) |voice| {
+            for (recipe(family, voice).layers) |layer| switch (layer) {
+                .contact => {},
+                .modes => |m| for (m.ratios) |ratio| {
+                    const top = m.f_hz * ratio * (1.0 + jitter_span / 2.0) * (1.0 + @max(m.settle, 0.0));
+                    try testing.expect(top < nyquist);
+                    highest = @max(highest, top);
+                },
+            };
+        }
+    }
+    // What the comment says: under 6.3 kHz, and that much is a clicky switch's second click.
+    try testing.expect(highest < 6300.0);
+    try testing.expect(highest > 6200.0);
+}
+
+test "KeySynth: a switch with a click and a slider's plastic has both land with the stem" {
+    // No family has both today, so the recipes cannot show it: a clicky switch with the dome's
+    // plastic. The click comes first; the landing and the plastic beside it come `lead_ms` later.
+    const both = comptime made: {
+        var w = switches.blue;
+        w.snap = switches.domes.snap;
+        break :made w;
+    };
+    const layers = comptime pressOf(both, .{ .size = 1.5 }, 1.0);
+    try testing.expectEqual(@as(usize, 5), layers.len);
+    try testing.expectEqual(@as(f64, 0.0), layers[0].contact.at_ms);
+    try testing.expectEqual(@as(f64, 0.0), layers[1].modes.at_ms);
+    try testing.expectEqual(@as(f64, 6.0), layers[2].contact.at_ms);
+    try testing.expectEqual(@as(f64, 6.0), layers[3].modes.at_ms);
+    try testing.expectEqual(@as(f64, 6.0), layers[4].contact.at_ms);
+    // The plastic is scaled like the landing: a key half as big again, half as long again.
+    try expectValue(3.0, layers[4].contact.ms);
+    try expectValue(0.18, layers[4].contact.gain);
+
+    // A switch with neither is the landing alone, at once.
+    const plain = comptime pressOf(switches.red, .{}, 1.0);
+    try testing.expectEqual(@as(usize, 2), plain.len);
+    try testing.expectEqual(@as(f64, 0.0), plain[0].contact.at_ms);
+    // The wire follows the landing, wherever that is: 7 ms after it on the clicky switch.
+    const wire = comptime wireOf(both, 1.0, 6.0);
+    try testing.expectEqual(@as(f64, 13.0), wire[0].contact.at_ms);
+    try testing.expectEqual(@as(f64, 13.0), wire[1].modes.at_ms);
 }
 
 fn dominantFreqHz(samples: []const f32, sample_rate: u32, lo_hz: f64, hi_hz: f64) f64 {
@@ -1727,13 +2331,15 @@ fn millisecondRms(samples: []const f32, ms: usize) f64 {
     return @sqrt(sum / 48.0);
 }
 
-// What the reference implementation's own renderer makes of four voices of each family
-// (`pebble.js`: `bank(48000, id, 7)[voice][0]`, the first rendering at 48 kHz from the default
-// seed): the RMS of each of the milliseconds in `reference_ms`. The first twelve hold the
-// touch, the swell of the modes and Space's second stone (6.5 ms); 35 to 39 hold the catch's
-// second stone. A renderer that reads a recipe another way than the reference does (a swell
-// counted from the start of the voice instead of the layer's, an envelope applied twice, a
-// filter moved) is caught here though every recipe value is right.
+// What the reference implementation's own renderer makes of seven voices of each family
+// (`presets.js`: `bank(48000, id, 7)[voice][0]`, the first rendering at 48 kHz from the default
+// seed): the RMS of each of the milliseconds in `reference_ms`, 0 for one past the voice's end.
+// The first twelve hold the touch, the swell of the modes, a clicky switch's click and the
+// landing after it, Space's second stone (6.5 ms) and a wide key's wire; 35 to 39 hold the
+// catch's second sound. A renderer that reads a recipe another way than the reference does (a
+// swell counted from the start of the voice instead of the layer's, an envelope applied
+// twice, a filter moved) is caught here though every recipe value is right. So is a recipe
+// changed together with its row in the table above, for the voices held here.
 // Levels a millisecond long, not samples: the two renderers agree to the last bit at 48 kHz on
 // x86-64, and another processor's `exp` and `sin` may differ in it, far inside the tolerance.
 const ReferenceRendering = struct { family: Family, voice: Voice, rms: [reference_ms.len]f64 };
@@ -1742,27 +2348,57 @@ const reference_ms = [_]usize{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 35, 36, 37,
 
 const reference_renderings = [_]ReferenceRendering{
     .{ .family = .hand, .voice = .base, .rms = .{ 0.303936753, 0.378076749, 0.430479624, 0.454069489, 0.302494197, 0.342046694, 0.323184790, 0.244301800, 0.255976493, 0.235218917, 0.192607491, 0.187373741, 0.0151051671, 0.0164433797, 0.0145645596, 0.0111982208, 0.0120997379 } },
+    .{ .family = .hand, .voice = .nav, .rms = .{ 0.360975128, 0.399732423, 0.475794540, 0.358535110, 0.360800924, 0.284860600, 0.294716531, 0.222390960, 0.216474925, 0.203633548, 0.142250151, 0.169422913, 0.00849998019, 0.00720684585, 0.00584506788, 0.00605696354, 0.00469896404 } },
     .{ .family = .hand, .voice = .space, .rms = .{ 0.251240589, 0.364878051, 0.434407974, 0.503015235, 0.360941911, 0.305054292, 0.336884737, 0.251423473, 0.221178564, 0.321341557, 0.346094632, 0.249981832, 0.0322627694, 0.0286537639, 0.0263630591, 0.0237916926, 0.0213891172 } },
+    .{ .family = .hand, .voice = .enter, .rms = .{ 0.293996604, 0.350648323, 0.465979492, 0.432531896, 0.324852276, 0.315258598, 0.414488507, 0.311713496, 0.262641849, 0.278172191, 0.246036209, 0.207266242, 0.0346094638, 0.0339648941, 0.0320914496, 0.0302496725, 0.0264100227 } },
     .{ .family = .hand, .voice = .mod_latch, .rms = .{ 0.373942839, 0.494079267, 0.354691351, 0.322458579, 0.219726375, 0.196399803, 0.153170576, 0.128041655, 0.101768267, 0.0753647072, 0.0604310490, 0.0470773986, 0.229582299, 0.270948056, 0.200750666, 0.146363262, 0.125929886 } },
     .{ .family = .hand, .voice = .release, .rms = .{ 0.416840499, 0.387741191, 0.467124120, 0.317541491, 0.272315571, 0.248247680, 0.175937093, 0.163979138, 0.124440453, 0.103677494, 0.0848769876, 0.0686840948, 0.000107966592, 0.0000528744231, 0.0000231748121, 0.00000707528677, 0.00000120338686 } },
+    .{ .family = .hand, .voice = .tick_a, .rms = .{ 0.342791727, 0.477901665, 0.309971995, 0.282359017, 0.189348296, 0.154350215, 0.110077185, 0.0855280998, 0.0593593312, 0.0334963458, 0.0218961834, 0.0110564894, 0.00000000, 0.00000000, 0.00000000, 0.00000000, 0.00000000 } },
     .{ .family = .water, .voice = .base, .rms = .{ 0.124791786, 0.449417218, 0.425679970, 0.447719108, 0.476663427, 0.419512129, 0.366229087, 0.351832738, 0.367685092, 0.321656431, 0.258958099, 0.277757757, 0.0409924176, 0.0426394643, 0.0398477519, 0.0330417576, 0.0293747459 } },
+    .{ .family = .water, .voice = .nav, .rms = .{ 0.185419857, 0.419242769, 0.502977177, 0.384770525, 0.457796674, 0.352992272, 0.385356166, 0.291164543, 0.314586313, 0.252198141, 0.260425898, 0.211927099, 0.0212235580, 0.0238134928, 0.0174896584, 0.0197890010, 0.0144822245 } },
     .{ .family = .water, .voice = .space, .rms = .{ 0.0891282783, 0.285498848, 0.422969830, 0.456713959, 0.457440825, 0.456285805, 0.391762793, 0.392891561, 0.424937594, 0.447709880, 0.349566287, 0.281925323, 0.0672613679, 0.0632309719, 0.0588956691, 0.0553520467, 0.0516205764 } },
+    .{ .family = .water, .voice = .enter, .rms = .{ 0.122202119, 0.332742368, 0.435687169, 0.489542437, 0.426223432, 0.439151522, 0.380547834, 0.393948898, 0.360645547, 0.373746597, 0.350722017, 0.326824187, 0.0740520499, 0.0690061646, 0.0643668218, 0.0612284937, 0.0583688881 } },
     .{ .family = .water, .voice = .mod_latch, .rms = .{ 0.252803966, 0.464681413, 0.448476121, 0.392658410, 0.334810060, 0.282504104, 0.237201788, 0.198663219, 0.166162710, 0.138887788, 0.116064175, 0.0969958321, 0.164800139, 0.281637837, 0.226311422, 0.213580213, 0.160276011 } },
     .{ .family = .water, .voice = .release, .rms = .{ 0.182554974, 0.464165526, 0.392120029, 0.428466628, 0.396060212, 0.276654161, 0.285128927, 0.249549056, 0.176784268, 0.183241659, 0.152417419, 0.112294120, 0.000666982797, 0.000278715585, 0.000147037334, 0.0000516716657, 0.00000496456198 } },
+    .{ .family = .water, .voice = .tick_a, .rms = .{ 0.234045286, 0.480817843, 0.461575578, 0.385747068, 0.306229950, 0.241117790, 0.192827219, 0.157514421, 0.120175017, 0.0792054092, 0.0496235132, 0.0293322051, 0.00000000, 0.00000000, 0.00000000, 0.00000000, 0.00000000 } },
     .{ .family = .felt, .voice = .base, .rms = .{ 0.0794023457, 0.357118565, 0.426001823, 0.492050812, 0.352335611, 0.284022381, 0.299241626, 0.315743490, 0.231387063, 0.208785275, 0.205084331, 0.156658334, 0.00791880457, 0.00715296213, 0.00655798384, 0.00603926639, 0.00534994983 } },
+    .{ .family = .felt, .voice = .nav, .rms = .{ 0.128916704, 0.416272189, 0.387349144, 0.478682915, 0.269019349, 0.311925807, 0.308434886, 0.188774797, 0.218423216, 0.184686853, 0.123786964, 0.143615430, 0.00314661689, 0.00270764353, 0.00267698404, 0.00193049961, 0.00177289488 } },
     .{ .family = .felt, .voice = .space, .rms = .{ 0.0795667728, 0.173186093, 0.258033382, 0.390623773, 0.477777598, 0.407583523, 0.313898350, 0.371797056, 0.384923453, 0.315115694, 0.191585866, 0.175218646, 0.0174842519, 0.0158294026, 0.0147023128, 0.0134291041, 0.0120207509 } },
+    .{ .family = .felt, .voice = .enter, .rms = .{ 0.120603006, 0.148284593, 0.259088724, 0.353149626, 0.450194563, 0.343314990, 0.282690422, 0.305896452, 0.312355181, 0.252028692, 0.208291509, 0.206071838, 0.0195769815, 0.0179879018, 0.0164998958, 0.0147314746, 0.0131175880 } },
     .{ .family = .felt, .voice = .mod_latch, .rms = .{ 0.244926160, 0.459972387, 0.412562069, 0.275806950, 0.259995589, 0.179486506, 0.147690565, 0.102051279, 0.0756173177, 0.0549773596, 0.0432749958, 0.0344628193, 0.0987141906, 0.229894060, 0.207030499, 0.160522006, 0.105435771 } },
     .{ .family = .felt, .voice = .release, .rms = .{ 0.228519390, 0.419943177, 0.456524930, 0.382679611, 0.311547225, 0.259964742, 0.212721788, 0.140906988, 0.119940444, 0.105184121, 0.0683363196, 0.0512692352, 0.0000256288007, 0.0000106569673, 0.00000529766265, 0.00000172434419, 1.81463289e-7 } },
+    .{ .family = .felt, .voice = .tick_a, .rms = .{ 0.199360024, 0.352606406, 0.455404904, 0.255089009, 0.231608015, 0.159692846, 0.116870257, 0.0752311849, 0.0466658785, 0.0272443501, 0.0159192161, 0.00864191514, 0.00000000, 0.00000000, 0.00000000, 0.00000000, 0.00000000 } },
+    .{ .family = .red, .voice = .base, .rms = .{ 0.245848437, 0.436124574, 0.276827294, 0.239058551, 0.190928214, 0.168837786, 0.0943672773, 0.0940049481, 0.0845452779, 0.0456742529, 0.0499590178, 0.0297247986, 0.000260723995, 0.000289983256, 0.000201583674, 0.000218280524, 0.000179308485 } },
+    .{ .family = .red, .voice = .nav, .rms = .{ 0.273760664, 0.421030766, 0.293211403, 0.209500773, 0.158857531, 0.125285773, 0.117980861, 0.0641145713, 0.0596448336, 0.0497604569, 0.0314653530, 0.0307034666, 0.000192728902, 0.000162182597, 0.000126465094, 0.000109546115, 0.0000781772055 } },
+    .{ .family = .red, .voice = .space, .rms = .{ 0.228870080, 0.326758730, 0.395541289, 0.208335812, 0.276337192, 0.210071253, 0.185625632, 0.127636746, 0.149626389, 0.0694680693, 0.117529230, 0.0464452831, 0.00188473513, 0.00270594098, 0.00127439537, 0.00201028714, 0.00116573408 } },
+    .{ .family = .red, .voice = .enter, .rms = .{ 0.263868434, 0.372322862, 0.331159798, 0.311872652, 0.223289444, 0.233721957, 0.120627942, 0.188737799, 0.0822837638, 0.133824412, 0.0564599943, 0.0918457819, 0.00157070928, 0.00223452611, 0.00113385646, 0.00126272704, 0.00141204454 } },
+    .{ .family = .red, .voice = .mod_latch, .rms = .{ 0.333759493, 0.295019870, 0.194789878, 0.105720089, 0.0619318954, 0.0369152058, 0.0206035780, 0.0143483268, 0.0104939248, 0.00632982044, 0.00449756258, 0.00286306284, 0.221027348, 0.149113630, 0.0904353755, 0.0553376815, 0.0252121218 } },
+    .{ .family = .red, .voice = .release, .rms = .{ 0.326655913, 0.408099832, 0.212467395, 0.129149278, 0.0820540484, 0.0370898086, 0.0377153651, 0.0193529223, 0.0101801130, 0.00983203829, 0.00457483829, 0.00382503654, 1.30815000e-7, 6.45410443e-8, 2.71118699e-8, 5.77448779e-9, 7.08026817e-10 } },
+    .{ .family = .red, .voice = .tick_a, .rms = .{ 0.273154653, 0.353474307, 0.230313315, 0.136894078, 0.107168412, 0.0760704833, 0.0465704835, 0.0250301339, 0.0209408418, 0.0126940104, 0.00576667270, 0.00205867113, 0.00000000, 0.00000000, 0.00000000, 0.00000000, 0.00000000 } },
+    .{ .family = .blue, .voice = .base, .rms = .{ 0.111184177, 0.0469335182, 0.0153161533, 0.00503221327, 0.00165032957, 0.000533487235, 0.299718339, 0.368516335, 0.214613063, 0.254550203, 0.160887104, 0.126593353, 0.000781937722, 0.000716877100, 0.000426815244, 0.000469430281, 0.000416597874 } },
+    .{ .family = .blue, .voice = .nav, .rms = .{ 0.130393808, 0.0515348663, 0.0166183779, 0.00543238188, 0.00169676715, 0.000565180872, 0.282433979, 0.377030458, 0.201418713, 0.198290661, 0.168991186, 0.0980048803, 0.000351973020, 0.000382953194, 0.000345665098, 0.000193442831, 0.000226918267 } },
+    .{ .family = .blue, .voice = .space, .rms = .{ 0.134157434, 0.0428168477, 0.0149458795, 0.00488301270, 0.00162494753, 0.000541737447, 0.312126948, 0.220797858, 0.413301494, 0.242588394, 0.267424894, 0.215882303, 0.00280537826, 0.00564366240, 0.00243118135, 0.00419796840, 0.00212832123 } },
+    .{ .family = .blue, .voice = .enter, .rms = .{ 0.101598872, 0.0422086874, 0.0133935562, 0.00437926585, 0.00145976706, 0.000485380596, 0.311359563, 0.259869886, 0.401172070, 0.155772880, 0.309507442, 0.108056666, 0.00258572149, 0.00462739641, 0.00209168773, 0.00339347935, 0.00171568911 } },
+    .{ .family = .blue, .voice = .mod_latch, .rms = .{ 0.313944841, 0.310659721, 0.190342565, 0.109666947, 0.0634858293, 0.0386283794, 0.0237132299, 0.0154961501, 0.00958126826, 0.00621744831, 0.00400985016, 0.00251514988, 0.168547008, 0.189272118, 0.0910966331, 0.0478820410, 0.0300027218 } },
+    .{ .family = .blue, .voice = .release, .rms = .{ 0.0961294740, 0.0354461272, 0.0106011314, 0.00371247683, 0.00119893807, 0.000385796207, 0.0000419854634, 0.00000178626186, 8.44383524e-7, 0.337036456, 0.378693081, 0.179281058, 0.00000297382692, 9.95220208e-7, 5.06047044e-7, 1.08069058e-7, 1.90976820e-8 } },
+    .{ .family = .blue, .voice = .tick_a, .rms = .{ 0.255055441, 0.362615071, 0.228533970, 0.133141711, 0.0898164892, 0.0615741802, 0.0486743840, 0.0281281410, 0.0201052638, 0.0104053269, 0.00543976923, 0.00229037650, 0.00000000, 0.00000000, 0.00000000, 0.00000000, 0.00000000 } },
+    .{ .family = .domes, .voice = .base, .rms = .{ 0.129550156, 0.236443990, 0.426471575, 0.426288146, 0.188679804, 0.286049646, 0.275361663, 0.156475949, 0.163604241, 0.184505838, 0.119233845, 0.0999362833, 0.00358831082, 0.00293393559, 0.00285423877, 0.00231760460, 0.00187731369 } },
+    .{ .family = .domes, .voice = .nav, .rms = .{ 0.139126620, 0.264094530, 0.490280254, 0.347235191, 0.205979759, 0.349588171, 0.182499152, 0.166515488, 0.179085434, 0.116827895, 0.121295715, 0.117734645, 0.00198333426, 0.00174000377, 0.00144883277, 0.00124999217, 0.00121876157 } },
+    .{ .family = .domes, .voice = .space, .rms = .{ 0.117482543, 0.181889281, 0.338241751, 0.489862916, 0.441267294, 0.238960113, 0.323697860, 0.334763902, 0.201666958, 0.174032956, 0.230779308, 0.169440298, 0.00757689895, 0.00746623530, 0.00599234947, 0.00507988513, 0.00516260784 } },
+    .{ .family = .domes, .voice = .enter, .rms = .{ 0.183870207, 0.156056518, 0.315573567, 0.483351787, 0.402558242, 0.206677843, 0.357353710, 0.331207025, 0.159401225, 0.210926761, 0.243772855, 0.154967904, 0.00980811752, 0.00784460786, 0.00795224146, 0.00731350504, 0.00580113941 } },
+    .{ .family = .domes, .voice = .mod_latch, .rms = .{ 0.222278999, 0.408765770, 0.292166107, 0.227471146, 0.177626471, 0.121431733, 0.0778001111, 0.0671808466, 0.0415007159, 0.0310047753, 0.0233438431, 0.0171825661, 0.102748883, 0.243532035, 0.136526172, 0.131126235, 0.0792544410 } },
+    .{ .family = .domes, .voice = .release, .rms = .{ 0.247477020, 0.464466020, 0.269316727, 0.207875431, 0.162797647, 0.101025592, 0.0729937629, 0.0529688650, 0.0349944329, 0.0259321648, 0.0181860101, 0.0117848826, 5.13214774e-7, 2.33879586e-7, 9.51167746e-8, 2.36625831e-8, 2.61676273e-9 } },
+    .{ .family = .domes, .voice = .tick_a, .rms = .{ 0.198573384, 0.421867246, 0.323236588, 0.284391752, 0.131379936, 0.142610841, 0.0740816576, 0.0681803567, 0.0376542026, 0.0213422501, 0.0111229537, 0.00571609323, 0.00000000, 0.00000000, 0.00000000, 0.00000000, 0.00000000 } },
 };
 
 test "KeySynth: the renderer makes of each family's recipes what the reference's renderer makes of them" {
-    // Every family is held: four voices of each.
+    // Every family is held: seven voices of each.
     for (Family.all) |family| {
         var held: usize = 0;
         for (reference_renderings) |r| {
             if (r.family == family) held += 1;
         }
-        try testing.expectEqual(@as(usize, 4), held);
+        try testing.expectEqual(@as(usize, 7), held);
     }
     for (reference_renderings) |want| {
         var bank = try Bank.init(testing.allocator, 48_000, want.family, default_seed);

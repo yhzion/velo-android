@@ -114,6 +114,8 @@ pub fn masterGain(family: Family, volume: Volume) f32 {
 }
 
 const master_gains: [Family.count][Volume.count]f32 = gains: {
+    // `pow`, eighteen times over, takes more steps at compile time than the default allows.
+    @setEvalBranchQuota(20_000);
     var table: [Family.count][Volume.count]f32 = undefined;
     for (Family.all) |family| {
         for (Volume.all) |volume| {
@@ -974,13 +976,16 @@ test "KeyMixer: three volumes 6 dB apart, and a family's trim on top, as the Sou
     try testing.expectEqual(@as(?Volume, null), Volume.fromCode(@intCast(Volume.count)));
 
     // The board's expression, 0.48 × 10^((level + trim) / 20), worked out by hand for the trims
-    // of the three pebble families (5.2, 3.6 and 6.5 dB).
+    // of the six families (5.2, 3.6, 6.5, 7.6, 7.9 and 8.2 dB).
     try testing.expectEqual(@as(f32, 0.48), board_gain);
     const GainRow = struct { family: Family, soft: f32, medium: f32, loud: f32 };
     const gains = [_]GainRow{
         .{ .family = .hand, .soft = 0.109962, .medium = 0.219402, .loud = 0.437765 },
         .{ .family = .water, .soft = 0.091462, .medium = 0.182491, .loud = 0.364117 },
         .{ .family = .felt, .soft = 0.127715, .medium = 0.254825, .loud = 0.508442 },
+        .{ .family = .red, .soft = 0.144958, .medium = 0.289229, .loud = 0.577087 },
+        .{ .family = .blue, .soft = 0.150052, .medium = 0.299393, .loud = 0.597367 },
+        .{ .family = .domes, .soft = 0.155325, .medium = 0.309914, .loud = 0.618360 },
     };
     try testing.expectEqual(Family.count, gains.len);
     for (gains, Family.all) |row, family| {
