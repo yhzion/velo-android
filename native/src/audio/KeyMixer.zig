@@ -9,12 +9,19 @@
 //! queue and drains it at the top of the callback, before `render`. The same goes for
 //! `setMasterGain`, `setVary` and `reset`.
 //!
+//! The `Bank` is only borrowed for the length of a `render` call, and it has no locking either:
+//! it must stay alive and unchanged while a `render` may be running. To replace it (a new output
+//! sample rate), stop the stream first, or hand the new bank to the audio thread through the same
+//! queue and free the old one only after the callback has confirmed the switch. Switching to a
+//! bank of another rate with voices still sounding is safe on the audio thread, but they are cut
+//! or play at the wrong pitch: call `reset` with the switch.
+//!
 //! Manages overlapping voice slots, per-voice nominal gains from the #385 table, equal-power
 //! stereo panning clamped to ±20% by the key's horizontal position on the bar, ±1.5% playback
 //! rate variation (linear interpolation), ±1.5 dB per-play level variation, strict round-robin
 //! alternation between each voice's two pre-rendered variants, the held-key repeat level curve
-//! (-14 dB easing to -22 dB over ~0.6 s), and a short fade-out for a voice whose slot is taken
-//! over when all slots are busy.
+//! (-14 dB easing to -22 dB over ~0.6 s), and a short fade-out for the oldest voice when a new
+//! one arrives with `max_voices` already playing.
 const std = @import("std");
 const KeySynth = @import("KeySynth.zig");
 
@@ -128,9 +135,10 @@ pub fn panGains(pan: f32) PanGains {
 
 /// Repeat tick level in dB as a function of elapsed repeat time in milliseconds. Starts at
 /// -14 dB at 0 ms and eases monotonically (linear in dB, exponential in linear amplitude) to
-/// -22 dB at 600 ms (~0.6 s), holding at -22 dB thereafter.
+/// -22 dB at 600 ms (~0.6 s), holding at -22 dB thereafter (also for +inf). NaN and negative
+/// times count as 0 ms.
 pub fn repeatLevelDb(elapsed_ms: f32) f32 {
-    if (!std.math.isFinite(elapsed_ms) or elapsed_ms <= 0.0) return repeat_start_db;
+    if (std.math.isNan(elapsed_ms) or elapsed_ms <= 0.0) return repeat_start_db;
     if (elapsed_ms >= repeat_ease_ms) return repeat_end_db;
     const t = elapsed_ms / repeat_ease_ms;
     return repeat_start_db + (repeat_end_db - repeat_start_db) * t;
@@ -182,7 +190,7 @@ pub const Mixer = struct {
         };
     }
 
-    /// Sets the overall linear output gain (negative or non-finite values clamp to 0).
+    /// Sets the overall linear output gain, within `[0, max_master_gain]` (NaN counts as 0).
     pub fn setMasterGain(self: *Mixer, gain: f32) void {
         self.master_gain = sanitizeGain(gain);
     }
@@ -229,8 +237,8 @@ pub const Mixer = struct {
         return self.triggerAtLevel(voice, repeatLevelDb(elapsed_ms), pan);
     }
 
-    /// Triggers `voice` at an explicit nominal `level_db` (at most `max_level_db`; non-finite
-    /// values fall back to the table level) and stereo `pan` (clamped to ±20%). Alternates
+    /// Triggers `voice` at an explicit nominal `level_db` (at most `max_level_db`; -inf is
+    /// silence; NaN falls back to the table level) and stereo `pan` (clamped to ±20%). Alternates
     /// between the voice's two pre-rendered variants and applies per-play pitch/level variation
     /// when `self.vary` is true. The voice starts at the first frame of the next `render`.
     pub fn triggerAtLevel(self: *Mixer, voice: Voice, level_db: f32, pan: f32) TriggerInfo {
@@ -238,10 +246,10 @@ pub const Mixer = struct {
         const variant = self.next_variant[vi];
         self.next_variant[vi] ^= 1;
 
-        const clean_db = if (std.math.isFinite(level_db))
-            @min(level_db, max_level_db)
+        const clean_db = if (std.math.isNan(level_db))
+            voice.nominalLevelDb()
         else
-            voice.nominalLevelDb();
+            @min(level_db, max_level_db);
         const rate: f32 = if (self.vary)
             1.0 + self.rng.uniformSigned() * rate_jitter_max
         else
@@ -284,8 +292,9 @@ pub const Mixer = struct {
 
     /// Fills `out` with interleaved stereo f32 frames (`[L0, R0, L1, R1, ...]`) mixed from all
     /// active voices using buffers from `bank`. Overwrites any prior contents of `out`, clamps
-    /// each output sample to `[-1.0, 1.0]`, and returns the number of stereo frames written
-    /// (`out.len / 2`). If `out.len` is odd, the trailing sample is zeroed.
+    /// each output sample to `[-1.0, 1.0]` (a non-finite one becomes 0), and returns the number
+    /// of stereo frames written (`out.len / 2`): always the whole buffer, silence included. If
+    /// `out.len` is odd, the trailing sample is zeroed.
     pub fn render(self: *Mixer, bank: *const Bank, out: []f32) usize {
         @memset(out, 0.0);
         const frames = out.len / 2;
@@ -363,10 +372,8 @@ pub const Mixer = struct {
                 }
             }
         }
-        if (playing >= max_voices) {
-            self.slots[oldest].fading = true;
-            self.slots[oldest].fade_pos = 0;
-        }
+        // A playing slot's `fade_pos` is still 0: `triggerAtLevel` wrote the whole slot.
+        if (playing >= max_voices) self.slots[oldest].fading = true;
         // With fewer than `max_voices` playing, a free slot always exists: at most
         // `max_steal_tails` slots are fading. `oldest` is a fallback that cannot be reached.
         return &self.slots[free orelse tail orelse oldest];
@@ -374,7 +381,7 @@ pub const Mixer = struct {
 };
 
 fn sanitizeGain(gain: f32) f32 {
-    if (!std.math.isFinite(gain) or gain < 0.0) return 0.0;
+    if (std.math.isNan(gain) or gain < 0.0) return 0.0;
     return @min(gain, max_master_gain);
 }
 
@@ -522,6 +529,11 @@ test "KeyMixer: variant alternation and per-play rate (±1.5%) and level (±1.5 
         try testing.expect(info.jitter_db >= -level_jitter_db_max);
         try testing.expect(info.jitter_db <= level_jitter_db_max);
 
+        // The level variation is in the gain the voice plays at (base: 0 dB, centred), in dB.
+        const varied = 0.5 * dbToGain(info.jitter_db) * panGains(0.0).left;
+        try testing.expectApproxEqAbs(varied, info.gain_left, 1e-6);
+        try testing.expectApproxEqAbs(varied, info.gain_right, 1e-6);
+
         min_rate = @min(min_rate, info.rate);
         max_rate = @max(max_rate, info.rate);
         min_db = @min(min_db, info.jitter_db);
@@ -629,13 +641,25 @@ test "KeyMixer: variant alternation and per-play rate (±1.5%) and level (±1.5 
     for (silent) |s| try testing.expectEqual(@as(f32, 0.0), s);
     muted.setMasterGain(1e30);
     try testing.expectEqual(max_master_gain, muted.master_gain);
+    muted.setMasterGain(std.math.inf(f32));
+    try testing.expectEqual(max_master_gain, muted.master_gain);
+    muted.setMasterGain(-std.math.inf(f32));
+    try testing.expectEqual(@as(f32, 0.0), muted.master_gain);
 
-    // A trigger level is capped as well, and a non-finite one falls back to the table level, so
-    // no gain is ever infinite.
-    const too_loud = muted.triggerAtLevel(.base, 1000.0, 0.0);
-    try testing.expectEqual(max_level_db, too_loud.level_db);
-    try testing.expect(std.math.isFinite(too_loud.gain_left));
-    try testing.expectEqual(@as(f32, 1.0), muted.triggerAtLevel(.esc, std.math.inf(f32), 0.0).level_db);
+    // A trigger level is capped as well, so no gain is ever infinite. -inf dB is silence, as a
+    // volume of zero turned into dB would be; NaN falls back to the table level.
+    var levels = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    for ([_]f32{ 1000.0, std.math.inf(f32) }) |db| {
+        const too_loud = levels.triggerAtLevel(.base, db, 0.0);
+        try testing.expectEqual(max_level_db, too_loud.level_db);
+        try testing.expectApproxEqAbs(dbToGain(max_level_db) * panGains(0.0).left, too_loud.gain_left, 1e-6);
+    }
+    const silent_voice = levels.triggerAtLevel(.base, -std.math.inf(f32), 0.0);
+    try testing.expectEqual(@as(f32, 0.0), silent_voice.gain_left);
+    try testing.expectEqual(@as(f32, 0.0), silent_voice.gain_right);
+    const fallback = levels.triggerAtLevel(.esc, std.math.nan(f32), 0.0);
+    try testing.expectEqual(@as(f32, 1.0), fallback.level_db);
+    try testing.expectApproxEqAbs(dbToGain(1.0) * panGains(0.0).left, fallback.gain_left, 1e-6);
 }
 
 test "KeyMixer: repeat level curve eases monotonically from -14 dB to -22 dB over ~0.6 s and alternates tick_a / tick_b" {
@@ -649,6 +673,8 @@ test "KeyMixer: repeat level curve eases monotonically from -14 dB to -22 dB ove
     try testing.expectApproxEqAbs(@as(f32, -22.0), repeatLevelDb(600.0), 1e-6);
     try testing.expectApproxEqAbs(@as(f32, -22.0), repeatLevelDb(1500.0), 1e-6);
     try testing.expectApproxEqAbs(@as(f32, -14.0), repeatLevelDb(std.math.nan(f32)), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -14.0), repeatLevelDb(-std.math.inf(f32)), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -22.0), repeatLevelDb(std.math.inf(f32)), 1e-6);
 
     // The default spacing is the app's key repeat interval (KeyRepeatIntervalMillis).
     try testing.expectEqual(@as(u32, 60), repeat_interval_ms);
@@ -874,4 +900,45 @@ test "KeyMixer: a full mixer fades the oldest voice out over 2.5 ms and starts t
         try testing.expect(std.math.isFinite(s));
         try testing.expect(s >= -1.0 and s <= 1.0);
     }
+}
+
+test "KeyMixer: a bank of another sample rate, or a freed one, under sounding voices is safe" {
+    var bank_hi = try Bank.init(testing.allocator, KeySynth.max_sample_rate, KeySynth.default_seed);
+    defer bank_hi.deinit(testing.allocator);
+    var bank_lo = try Bank.init(testing.allocator, KeySynth.min_sample_rate, KeySynth.default_seed);
+    defer bank_lo.deinit(testing.allocator);
+
+    var buf: [4000 * 2]f32 = undefined;
+
+    // High rate to low: after 4000 frames at 192 kHz every voice is past the end of its 16 kHz
+    // buffer (Enter: 17280 samples against 1440), a fading one included. They just stop.
+    var mixer = Mixer.init(.{ .vary = false });
+    for (0..max_voices) |_| _ = mixer.trigger(.enter, 0.0);
+    _ = mixer.trigger(.enter, 0.0);
+    try testing.expectEqual(max_voices + 1, mixer.activeVoices());
+    _ = mixer.render(&bank_hi, buf[0 .. 100 * 2]);
+    try testing.expectEqual(max_voices + 1, mixer.activeVoices());
+    _ = mixer.render(&bank_hi, buf[0 .. 3900 * 2]);
+    try testing.expectEqual(max_voices, mixer.activeVoices());
+    try testing.expectEqual(@as(usize, 64), mixer.render(&bank_lo, buf[0 .. 64 * 2]));
+    try testing.expectEqual(@as(usize, 0), mixer.activeVoices());
+    for (buf[0 .. 64 * 2]) |s| try testing.expectEqual(@as(f32, 0.0), s);
+
+    // Low rate to high: the voices play on from where they were, inside the longer buffers.
+    _ = mixer.trigger(.enter, 0.0);
+    _ = mixer.trigger(.tick_a, 0.0);
+    _ = mixer.render(&bank_lo, buf[0 .. 200 * 2]);
+    try testing.expectEqual(@as(usize, 2), mixer.activeVoices());
+    _ = mixer.render(&bank_hi, &buf);
+    for (buf) |s| try testing.expect(std.math.isFinite(s) and s >= -1.0 and s <= 1.0);
+
+    // A bank freed on the same thread: its voices stop and the output is silence.
+    var bank_gone = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    mixer.reset();
+    _ = mixer.trigger(.space, 0.0);
+    _ = mixer.render(&bank_gone, buf[0 .. 100 * 2]);
+    bank_gone.deinit(testing.allocator);
+    _ = mixer.render(&bank_gone, buf[0 .. 100 * 2]);
+    try testing.expectEqual(@as(usize, 0), mixer.activeVoices());
+    for (buf[0 .. 100 * 2]) |s| try testing.expectEqual(@as(f32, 0.0), s);
 }
