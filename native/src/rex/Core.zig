@@ -1476,6 +1476,10 @@ pub const Core = struct {
             const record = NextAction.record(payload orelse .null) orelse return self.notePaneWrite(w.tag, .changed, "no current record");
             if (!NextAction.same(record, guard, w.expect.id, w.expect.kind, w.expect.updated_at))
                 return self.notePaneWrite(w.tag, .changed, "the request changed");
+            // Only ready-editor commands use a guarded PTY write. A terminal prompt has
+            // no atomic compare-and-consume operation; its choices are display-only.
+            if (record.kind != null or !(std.mem.eql(u8, record.state, "idle") or std.mem.eql(u8, record.state, "done") or std.mem.eql(u8, record.state, "error")))
+                return self.notePaneWrite(w.tag, .not_sent, "answer in the terminal");
         } else if (!statusHolds(w.expect, payload orelse .null)) return self.notePaneWrite(w.tag, .changed, "the prompt was answered or changed");
         // Any program that writes to the pane can report a status, so a record that still
         // holds says nothing of which program would read the answer. The server names the

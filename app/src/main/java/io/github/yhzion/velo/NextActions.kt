@@ -89,7 +89,10 @@ internal class ActionRanks(private val prefs: SharedPreferences) {
 
 internal data class ActionOption(val title: String, val detail: String, val input: String, val command: AgentCommand? = null, val slash: SlashCommand? = null)
 internal class ActionPreview(val remote: String, val address: PaneAddress, val screen: ActionScreen, val options: List<ActionOption>,
-                             val stage: WorkStage?, val agent: TabAgent)
+                             val stage: WorkStage?, val agent: TabAgent) {
+    // The PTY reports the question, but cannot consume its identity with the keystrokes.
+    val answerInTerminal get() = screen.record.state == "blocked"
+}
 
 /** State belongs to one foreground consumer. Preview identity is the confirmation token.
  * Call cancel on dismissal, loss of input focus or an obscuring overlay. Only confirm writes.
@@ -144,6 +147,7 @@ internal class NextActions(private val ranks: ActionRanks, private val durable: 
         cancel()
         val option = preview.options.getOrNull(index)
         if (inFlight || current != preview.address || option == null) return done(PaneWriteResult.Changed)
+        if (preview.answerInTerminal) return done(PaneWriteResult.NotSent)
         val learning = learningGeneration
         if (option.slash != null) handledSlash = (preview.remote to current) to (preview.screen.epoch to preview.screen.revision)
         else answered[preview.remote to current] = stamp(preview.screen.record)

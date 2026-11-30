@@ -8797,7 +8797,7 @@ test "next action rechecks exact report version, owner, focus and live screen be
     p.surface_h = 36;
     p.last_change_ns = 0;
     const status =
-        \\{"records":[{"id":"q","app":"codex","state":"blocked","kind":"permission","owner":{"pid":42},"updated_at":"2026-11-30T00:00:00.000001Z"}]}
+        \\{"records":[{"id":"q","app":"codex","state":"idle","owner":{"pid":42},"updated_at":"2026-11-30T00:00:00.000001Z"}]}
     ;
     const changed = try std.mem.replaceOwned(u8, testing.allocator, status, ".000001Z", ".000002Z");
     defer testing.allocator.free(changed);
@@ -8805,9 +8805,25 @@ test "next action rechecks exact report version, owner, focus and live screen be
         \\{"foreground":{"pid":42,"name":"codex"}}
     ;
     const req = try std.fmt.allocPrint(testing.allocator,
-        \\{{"op":"paneWrite","tag":"fixture","session":"session:a","block":"{s}","text":"y","expect":{{"id":"q","kind":"permission","updatedAt":"2026-11-30T00:00:00.000001Z"}},"guard":{{"epoch":{d},"revision":{d},"owner":42,"agent":"codex","state":"blocked"}}}}
+        \\{{"op":"paneWrite","tag":"fixture","session":"session:a","block":"{s}","text":"go","expect":{{"id":"q","updatedAt":"2026-11-30T00:00:00.000001Z"}},"guard":{{"epoch":{d},"revision":{d},"owner":42,"agent":"codex","state":"idle"}}}}
     , .{ term_block, core.composerTarget("session:a", term_block, false), p.actionRevision().? });
     defer testing.allocator.free(req);
+    const blocked_status =
+        \\{"records":[{"id":"q","app":"codex","state":"blocked","kind":"permission","owner":{"pid":42},"updated_at":"2026-11-30T00:00:00.000001Z"}]}
+    ;
+    const blocked_req = try std.fmt.allocPrint(testing.allocator,
+        \\{{"op":"paneWrite","tag":"preview","session":"session:a","block":"{s}","text":"y","expect":{{"id":"q","kind":"permission","updatedAt":"2026-11-30T00:00:00.000001Z"}},"guard":{{"epoch":{d},"revision":{d},"owner":42,"agent":"codex","state":"blocked"}}}}
+    , .{ term_block, core.composerTarget("session:a", term_block, false), p.actionRevision().? });
+    defer testing.allocator.free(blocked_req);
+    for (0..2) |_| {
+        core.command(blocked_req);
+        try answer(core, (try pendingId(core, .pane_write_check)).?, blocked_status);
+        try recorder.expectPaneWrite("preview", .not_sent);
+    }
+    core.command(blocked_req);
+    try answer(core, (try pendingId(core, .pane_write_check)).?, changed);
+    try recorder.expectPaneWrite("preview", .changed);
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
     core.command(req);
     try answer(core, (try pendingId(core, .pane_write_check)).?, changed);
     try recorder.expectPaneWrite("fixture", .changed);
@@ -8819,8 +8835,8 @@ test "next action rechecks exact report version, owner, focus and live screen be
     core.command(req);
     try answer(core, (try pendingId(core, .pane_write_check)).?, status);
     try answer(core, (try pendingId(core, .pane_write_owner)).?, same_process);
-    try expectRequest(core, protocol.methods.terminalWrite, "{\"session_id\":\"session:a\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"y\"}}");
-    try answer(core, (try pendingId(core, .pane_write)).?, "{\"bytes_written\":1}");
+    try expectRequest(core, protocol.methods.terminalWrite, "{\"session_id\":\"session:a\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"go\"}}");
+    try answer(core, (try pendingId(core, .pane_write)).?, "{\"bytes_written\":2}");
     try recorder.expectPaneWrite("fixture", .sent);
     core.command(req);
     try answer(core, (try pendingId(core, .pane_write_check)).?, status);

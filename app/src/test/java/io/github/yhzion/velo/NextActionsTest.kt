@@ -68,11 +68,21 @@ class NextActionsTest {
         assertNull(open(q.copy(tail = "> " + q.tail)))
         assertNull(open(q.copy(tail = q.tail + "\nold transcript")))
         val current = open(q)!!
+        assertTrue(current.answerInTerminal)
+        assertEquals("2", current.options[1].input)
+        val second = q.copy(record = record.copy(updatedAt = "new-question"))
+        val next = open(second)!!
         val writes = mutableListOf<String>()
-        repeat(2) { actions.confirm(current, 1, addr, { choice, ack -> writes += choice.input; ack(PaneWriteResult.Sent) }) {} }
-        assertEquals(listOf("2"), writes)
-        assertNull(open(q))
-        assertNotNull(open(q, "other-host"))
+        fun tryAnswer(handle: ActionPreview, expected: PaneWriteResult) {
+            actions.confirm(handle, 1, addr, { option, ack -> writes += option.input; ack(PaneWriteResult.Sent) }) {
+                assertEquals(expected, it)
+            }
+        }
+        tryAnswer(current, PaneWriteResult.Changed)
+        tryAnswer(next, PaneWriteResult.NotSent)
+        tryAnswer(next, PaneWriteResult.Changed)
+        tryAnswer(open(second)!!, PaneWriteResult.NotSent)
+        assertTrue(writes.isEmpty())
         assertTrue(prefs.all.isEmpty())
     }
 

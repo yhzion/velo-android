@@ -5,6 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
+- Add a dial in Settings › Keyboard to browse next actions, scroll or switch tabs and sessions. Answer ordinary CLI questions in the terminal and linked ACP permissions on the dial.
 - Key bar keys are heard as your finger lands and as it lifts, in a soft pebble sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Key sounds turns it off.
 
 ### Changed

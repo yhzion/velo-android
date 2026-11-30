@@ -94,6 +94,7 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     private var dataVersion: Pair<String?,Long?>? = null
     private var lastTick = -100L
     val role get() = key?.let(DialRole::of)
+    val answerInTerminal get() = (menu as? ActionMenu.Terminal)?.preview?.answerInTerminal == true
     private fun valid(): Boolean {
         val dest = address ?: return false
         val info = conn.state.blocks[dest.block]
@@ -191,9 +192,12 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                 listOfNotNull(question.text, selected.label.takeUnless { it.equals(title, ignoreCase = true) },
                     m.form.scope).joinToString("\n") + "\n\nInput · " + wire
             }
-            else -> option.detail + "\n\nInput · " + wire
+            is ActionMenu.Terminal -> if (m.preview.answerInTerminal) {
+                option.detail + "\n\nTerminal keys · " + wire.trim()
+            } else option.detail + "\n\nInput · " + wire
         }
-        DialItem(title, "To · $to\n\n$detail")
+        val recipient = if (m is ActionMenu.Terminal && m.preview.answerInTerminal) "Answer in terminal\nTo · $to" else "To · $to"
+        DialItem(title, "$recipient\n\n$detail")
     }
     fun move(steps: Int, cellTravel: Float): Boolean {
         if (!valid()) { cancel(); return false }
@@ -232,6 +236,7 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
         when (role) {
             DialRole.Next -> {
                 if (m == null || loading) return
+                if (answerInTerminal) { cancel(); return }
                 // Keep the one-use backend handle until its asynchronous guard has run.
                 val g = ++generation
                 key = null; menu = null; items = emptyList(); bubble = Rect.Zero
@@ -352,7 +357,7 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
             if (enabled) state.caps[id] = it.boundsInRoot()
         }.testTag("dial-$id").semantics {
             this.role = Role.Button; contentDescription = role.label + " dial"
-            if (enabled) onClick { val again = state.start(id); state.finish(again, feedback); true } else disabled()
+            if (enabled) onClick(label = if (state.key == id && state.answerInTerminal) "Close preview" else null) { val again = state.start(id); state.finish(again, feedback); true } else disabled()
         }) {
             val r = size.minDimension * .45f
             val c = center + Offset(0f, (-1f + travel * 2f).dp.toPx())

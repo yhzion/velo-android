@@ -221,15 +221,15 @@ class NextActionProbe : Instrumentation() {
                     check(first.screen.record.agent == mode && first.screen.record.message == "Select a fixture")
                     check(first.options.map { it.title } == listOf("One", "Two"))
                     val index = 1
-                    check(choose(first, index) == PaneWriteResult.Sent)
+                    check(choose(first, index) == PaneWriteResult.NotSent)
                     check(choose(first, index) == PaneWriteResult.Changed)
-                    report.append("$mode single choice acknowledged once.")
+                    report.append("$mode choice previewed; sending was refused.")
                 } else if (mode == "claude") {
                     check(first.screen.record.kind == "question")
                     val index = first.options.indexOfFirst { it.title == "Green" && it.detail.startsWith("Color for fixture?") }
-                    check(index >= 0 && choose(first, index) == PaneWriteResult.Sent)
+                    check(index >= 0 && choose(first, index) == PaneWriteResult.NotSent)
                     check(choose(first, index) == PaneWriteResult.Changed)
-                    report.append("Claude single choice acknowledged once.")
+                    report.append("Claude choice previewed; sending was refused.")
                 } else {
                     val replaced = mode == "replacement"
                     if (replaced) {
@@ -240,7 +240,7 @@ class NextActionProbe : Instrumentation() {
                             val info = conn.state.blocks[block]
                             info?.activity == "blocked" && info.since != java.time.Instant.parse(before).toEpochMilli()
                         }
-                        check(choose(first) == PaneWriteResult.Changed)
+                        check(choose(first) in setOf(PaneWriteResult.Changed, PaneWriteResult.NotSent))
                         report.append("Changed question rejected.\n")
                         first = current()
                     }
@@ -255,9 +255,9 @@ class NextActionProbe : Instrumentation() {
                     focus(block)
                     val approved = current()
                     check(approved.options.first().detail == first.options.first().detail)
-                    check(choose(approved) == PaneWriteResult.Sent)
+                    check(choose(approved) == PaneWriteResult.NotSent)
                     check(choose(approved) == PaneWriteResult.Changed)
-                    report.append("Other pane rejected; explicit choice acknowledged; duplicate rejected.")
+                    report.append("Other pane rejected; current choice stayed manual; duplicate rejected.")
                 }
             } finally { main { conn.surface(block, null, 0, 0) }; surface.release(); texture.release() }
         }
