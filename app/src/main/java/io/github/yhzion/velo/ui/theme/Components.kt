@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -275,13 +278,38 @@ enum class KeyTouch {
 
 /**
  * A cap's press: whether a finger holds it, and how far down its face is drawn once nothing holds it ([keyFaceTop]).
- * The pointer input writes both as the finger comes down, so what is drawn never waits for a composition.
+ * The pointer input writes both as the finger comes down, so what is drawn never waits for a composition, and starts
+ * the way back up as the finger leaves. [scope] lives as long as the cap, so a way back up outlasts the pointer
+ * input that began it.
  */
-private class KeyCapPress {
+private class KeyCapPress(private val scope: CoroutineScope) {
     var held by mutableStateOf(false)
     var depth by mutableFloatStateOf(0f)
     /** Counts the fingers that came down: a press that began and ended between two compositions is still seen to have ended. */
     var count by mutableIntStateOf(0)
+    private var rising: Job? = null
+
+    /** A finger came down: the face is down at once. */
+    fun down() {
+        stay()
+        held = true
+        count++
+    }
+
+    /** The face is down and stays there: a finger, or the latch, holds it. */
+    fun stay() {
+        rising?.cancel()
+        rising = null
+        depth = 1f
+    }
+
+    /** The face comes back up from where it is, unless it is on its way already. */
+    fun rise() {
+        if (rising?.isActive == true || depth == 0f) return
+        rising = scope.launch {
+            animate(depth, 0f, animationSpec = tween(KeyReleaseMillis, easing = KeyReleaseEasing)) { value, _ -> depth = value }
+        }
+    }
 }
 
 /**
@@ -298,6 +326,9 @@ private class KeyCapPress {
  * [onClick] sends the key when the finger leaves, or when a screen reader or a keyboard clicks. With [holdRepeat], a
  * hold sends [onClick] at the long-press timeout, then [onRepeat] until release or cancellation.
  *
+ * The way back up starts in the frame after the finger leaves. A [sticky] key is one a tap arms instead of sending
+ * (Ctrl, Alt, Shift): whether its face stays down is known only once [armed] comes back, so its way up waits for that.
+ *
  * A key that is not [enabled] keeps its cap, draws its legend in the disabled colour and takes no tap. The cap with
  * the keyboard's focus has a ring of the accent around it.
  */
@@ -307,7 +338,7 @@ fun KeyCap(
     armed: Boolean = false, contentDescription: String? = null, enabled: Boolean = true,
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
-    group: KeyCapGroup = keyCapGroup(label), onTouch: (KeyTouch) -> Unit = {},
+    group: KeyCapGroup = keyCapGroup(label), sticky: Boolean = false, onTouch: (KeyTouch) -> Unit = {},
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
@@ -318,30 +349,33 @@ fun KeyCap(
     val keyHeldState = presses.collectIsPressedAsState()
     val keyHeld by keyHeldState
     val focused by presses.collectIsFocusedAsState()
-    val press = remember { KeyCapPress() }
+    val scope = rememberCoroutineScope()
+    val press = remember(scope) { KeyCapPress(scope) }
     val down = press.held || keyHeld || latched
     // Back up only once neither a finger nor the latch holds the face: a modifier that latches as the finger leaves never rises.
-    LaunchedEffect(down, press.count) {
-        if (down) press.depth = 1f
-        else animate(press.depth, 0f, animationSpec = tween(KeyReleaseMillis, easing = KeyReleaseEasing)) { value, _ -> press.depth = value }
-    }
+    // A key that is not sticky is on its way already, from the pointer input.
+    LaunchedEffect(down, press.count) { if (down) press.stay() else press.rise() }
     val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
     // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes.
     val depth = remember(press, latched) { { if (press.held || keyHeldState.value || latched) 1f else press.depth } }
     // A held face is its bottom colour throughout; an armed one keeps the blue's own gradient.
     val darken = remember(press, latched) { { if (press.held || keyHeldState.value) 1f else if (latched) 0f else press.depth } }
     val color = if (enabled) tone.legend else c.disabled
+    val seed = label.hashCode()
+    val ring = if (focused && enabled) c.accent else null
+    // One modifier while nothing it draws with changes: a press, read where the cap is drawn, builds nothing anew.
+    val body = remember(tone, unit, seed, ring, depth, darken) { Modifier.keyCapBody(tone, unit, seed, ring, depth, darken) }
     Box(
         modifier.width(IntrinsicSize.Max)
             // Clicks of a screen reader and a keyboard; no ripple: the face shows the press.
             .clickable(presses, indication = null, enabled = enabled, role = Role.Button) { if (enabled) onClick() }
-            .then(if (enabled) keyPress(label, press, holdRepeat, onClick, onRepeat, onTouch) else Modifier)
+            .then(if (enabled) keyPress(label, press, holdRepeat, sticky, onClick, onRepeat, onTouch) else Modifier)
             .semantics { if (latched) selected = true; this.contentDescription = contentDescription ?: label },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.padding(capInsets).then(capModifier).fillMaxWidth().widthIn(min = s.key).height(s.keyCap)
-                .keyCapBody(tone, unit, label.hashCode(), if (focused && enabled) c.accent else null, depth, darken),
+            // A layer of its own: a face on its way up redraws this cap, not every cap of the bar.
+            Modifier.padding(capInsets).then(capModifier).fillMaxWidth().widthIn(min = s.key).height(s.keyCap).graphicsLayer().then(body),
             contentAlignment = Alignment.Center,
         ) {
             // The legend stands in the middle of the face and moves with it; a cap narrower than its legend's room keeps the legend whole.
@@ -368,20 +402,18 @@ private const val KeyRepeatIntervalMillis = 60L
 // The one place a touch on a key is told from ([KeyTouch]) and the press is drawn from ([KeyCapPress.held]).
 @Composable
 private fun keyPress(
-    label: String, press: KeyCapPress, holdRepeat: Boolean, onClick: () -> Unit, onRepeat: () -> Unit, onTouch: (KeyTouch) -> Unit,
+    label: String, press: KeyCapPress, holdRepeat: Boolean, sticky: Boolean, onClick: () -> Unit, onRepeat: () -> Unit, onTouch: (KeyTouch) -> Unit,
 ): Modifier {
     val click by rememberUpdatedState(onClick)
     val repeat by rememberUpdatedState(onRepeat)
     val touch by rememberUpdatedState(onTouch)
-    return Modifier.pointerInput(label, holdRepeat) {
+    return Modifier.pointerInput(label, holdRepeat, sticky, press) {
         coroutineScope {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
                 down.consume()
-                press.held = true
-                press.depth = 1f
-                press.count++
+                press.down()
                 touch(KeyTouch.Down)
                 var sent = false
                 val timer = if (!holdRepeat) null else launch {
@@ -400,6 +432,8 @@ private fun keyPress(
                 } finally {
                     timer?.cancel()
                     press.held = false
+                    // Up in the next frame. A sticky key's latch is known only after its click: the composition lifts it, or keeps it down.
+                    if (!sticky) press.rise()
                     touch(if (up != null) KeyTouch.Up else KeyTouch.Cancel)
                 }
                 up?.consume()

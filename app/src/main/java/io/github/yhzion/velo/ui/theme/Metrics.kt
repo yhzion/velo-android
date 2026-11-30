@@ -431,15 +431,26 @@ fun rememberMono(): FontFamily {
 /** The face of a key's word on its cap: JetBrains Mono SemiBold, shipped for these legends alone (fonts/PROVENANCE.txt). */
 internal const val KeyLegendFont = "fonts/JetBrainsMono-SemiBold.ttf"
 
-/** JetBrains Mono SemiBold, which a key's word is set in (Caps board); a letter it lacks comes from the device's monospace. */
+/**
+ * JetBrains Mono SemiBold, which a key's word is set in (Caps board); a letter it lacks comes from the device's
+ * monospace. The file is read once for the app, however many legends are drawn.
+ */
 @Composable
 fun rememberKeyLegendFont(): FontFamily {
     val assets = LocalContext.current.assets
-    return remember(assets) {
-        val semiBold = android.graphics.fonts.Font.Builder(assets, KeyLegendFont).build()
-        FontFamily(Typeface(android.graphics.Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(semiBold).build())
-            .setSystemFallback("monospace").build()))
-    }
+    return remember(assets) { keyLegendFont(assets) }
+}
+
+private var keyLegendFontOf: Pair<android.content.res.AssetManager, FontFamily>? = null
+
+/** The key legends' face from [assets], kept for the next caller with the same assets. Called from the main thread only. */
+private fun keyLegendFont(assets: android.content.res.AssetManager): FontFamily {
+    keyLegendFontOf?.let { (from, family) -> if (from === assets) return family }
+    val semiBold = android.graphics.fonts.Font.Builder(assets, KeyLegendFont).build()
+    val family = FontFamily(Typeface(android.graphics.Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(semiBold).build())
+        .setSystemFallback("monospace").build()))
+    keyLegendFontOf = assets to family
+    return family
 }
 
 /** Every style of [this] with its line on a whole pixel ([TextStyle.onPixels]). */

@@ -1,7 +1,14 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Typeface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -139,12 +146,12 @@ class KeyCapLookTest {
         }
     }
 
-    @Test fun aWordLegendIsSetInJetBrainsMonoSemiBoldElevenAndAnIconIsEighteen() {
+    @Test fun aWordLegendIsElevenWithItsLettersApartAndAnIconIsEighteen() {
         show(listOf("Esc", "Ctrl", "Alt", "Home", "End"), 400.dp)
         for (word in listOf("Esc", "Ctrl", "Alt")) {
             val box = legend(word).getBoundsInRoot()
-            // Three letters of 0.6 em each, 0.02 em apart, at 11: 20.5 wide, on the face's line of 14.
-            assertEquals(word, 20.46f, (box.right - box.left).value, 0.8f)
+            // Three letters of 0.6 em each, 0.02 em apart, at 11: 20.46 wide, where letters set solid are 19.8; on the face's line of 14.
+            assertEquals(word, 20.46f, (box.right - box.left).value, 0.3f)
             assertEquals(word, 14f, (box.bottom - box.top).value, 0.6f)
         }
         for (icon in listOf("Home", "End")) {
@@ -152,6 +159,35 @@ class KeyCapLookTest {
             assertEquals(icon, 18f, (box.right - box.left).value, 0.3f)
             assertEquals(icon, 18f, (box.bottom - box.top).value, 0.3f)
         }
+    }
+
+    @Test fun aWordIsDrawnWithJetBrainsMonoSemiBoldItself() {
+        // The legend beside the same word set from the SemiBold file and from the Regular one: a monospace's width
+        // does not tell its weight, so the ink is compared.
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                val assets = LocalContext.current.assets
+                fun face(file: String) = FontFamily(Typeface(android.graphics.Typeface.createFromAsset(assets, file)))
+                Column(Modifier.background(Color.Black)) {
+                    KeyLegend("Esc", Color.White)
+                    Text("ESC", Modifier.testTag("semibold"), style = VeloTheme.type.key.copy(fontFamily = face("fonts/JetBrainsMono-SemiBold.ttf")), color = Color.White, maxLines = 1)
+                    Text("ESC", Modifier.testTag("regular"), style = VeloTheme.type.key.copy(fontFamily = face("fonts/JetBrainsMono-Regular.ttf")), color = Color.White, maxLines = 1)
+                    Text("ESC", Modifier.testTag("default"), style = VeloTheme.type.key, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun drawn(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().toPixelMap()
+        fun ink(map: PixelMap) = (0 until map.height).sumOf { y -> (0 until map.width).sumOf { x -> map[x, y].red.toDouble() } }
+        val legend = drawn(KeyWordTag)
+        val semiBold = drawn("semibold")
+        assertEquals(semiBold.width, legend.width)
+        assertEquals(semiBold.height, legend.height)
+        val differing = (0 until legend.height).sumOf { y -> (0 until legend.width).count { x -> apart(legend[x, y], semiBold[x, y]) > 2f } }
+        assertEquals("pixels that differ from the SemiBold file's", 0, differing)
+        // Heavier than the Regular face, and not the device's default face.
+        assertTrue("${ink(legend)} against ${ink(drawn("regular"))}", ink(legend) > ink(drawn("regular")) * 1.08)
+        assertTrue(drawn("default").let { it.width != legend.width || ink(it) != ink(legend) })
     }
 
     private fun toneOf(key: String, armed: Boolean = false) = if (armed) KeyCapColors.latched else KeyCapColors.of(keyCapGroup(key))
@@ -257,8 +293,11 @@ class KeyCapLookTest {
         key("Home").performTouchInput { up() }
         assertEquals(listOf("Home" to false), sent)
         assertEquals(listOf("Home" to KeyTouch.Down, "Home" to KeyTouch.Up), touches)
-        // Back within its 90 ms, and still there after.
-        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 32L)
+        // On its way up in the frame after the one that saw the finger leave, back within its 90 ms from there, and still there after.
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        assertTrue("${faceInsets("Home", tone)}", faceInsets("Home", tone).second > 2f)
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis.toLong())
         assertEquals(1f, faceInsets("Home", tone).first, 0.4f)
         compose.mainClock.advanceTimeBy(500)
         assertEquals(1f, faceInsets("Home", tone).first, 0.4f)
@@ -270,9 +309,9 @@ class KeyCapLookTest {
         val risen = (0..1000).map { KeyReleaseEasing.transform(it / 1000f) }
         assertEquals(0f, risen.first(), 0.001f)
         assertEquals(1f, risen.last(), 0.001f)
-        // The top travels 2 and the bottom 3: the most a face passes its rest by, in dp.
+        // The top travels 2 and the bottom 3 at Medium, and as much more at Large: the most a face passes its rest by, in dp.
         val over = risen.max() - 1f
-        assertTrue("$over", over > 0f && over * 3f <= 0.3f)
+        assertTrue("$over", over > 0f && over * 3f * UiSize.Large.factor / UiSize.Medium.factor <= 0.3f)
         // It rises all the way first, without going back down.
         val peak = risen.indexOf(risen.max())
         for (i in 1..peak) assertTrue(risen[i] >= risen[i - 1])
@@ -335,16 +374,63 @@ class KeyCapLookTest {
     }
 
     @Test fun aHeldRepeatKeyThatBecomesAScrollStopsRepeating() {
-        val keys = listOf("Esc", "Tab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Space", "Backspace")
+        // Twelve caps in 200: the bar scrolls, and Backspace, which repeats, is in sight before and after.
+        val keys = listOf("Esc", "Enter", "Ctrl", "Backspace", "Alt", "Shift", "Left", "Down", "Up", "Right", "Space", "Tab")
         show(keys, 200.dp)
         compose.mainClock.autoAdvance = false
-        key("Enter").performTouchInput { down(center) }
-        key("Enter").performTouchInput { repeat(6) { moveBy(Offset(-viewConfiguration.touchSlop, 0f)) } }
-        compose.mainClock.advanceTimeBy(2_000)
-        key("Enter").performTouchInput { up() }
+        key("Backspace").performTouchInput { down(center) }
+        // Held past the long press: the key is sent, then repeated.
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals("Backspace" to false, sent.firstOrNull())
+        assertTrue("$sent", sent.size > 2 && sent.drop(1).all { it == ("Backspace" to true) })
+        val before = sent.size
+        key("Backspace").performTouchInput { repeat(6) { moveBy(Offset(-viewConfiguration.touchSlop, 0f)) } }
+        compose.mainClock.advanceTimeBy(1_000)
+        // The scroll ended the hold: nothing more is sent, and the face is back up under the finger.
+        assertEquals("$sent", before, sent.size)
+        assertEquals(4f, faceInsets("Backspace", KeyCapColors.base).second, 0.4f)
+        key("Backspace").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("$sent", before, sent.size)
+        assertEquals(listOf("Backspace" to KeyTouch.Down, "Backspace" to KeyTouch.Cancel), touches)
+    }
+
+    @Test fun aTouchThatIsTakenAwayLiftsTheFaceAndSendsNoKey() {
+        show(listOf("Esc", "Tab", "Home"), 400.dp)
+        compose.mainClock.autoAdvance = false
+        key("Tab").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, faceInsets("Tab", KeyCapColors.base).second, 0.4f)
+        key("Tab").performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 32L)
+        assertEquals(4f, faceInsets("Tab", KeyCapColors.base).second, 0.4f)
+        assertTrue("$sent", sent.isEmpty())
+        assertEquals(listOf("Tab" to KeyTouch.Down, "Tab" to KeyTouch.Cancel), touches)
+    }
+
+    @Test fun aBarPausedUnderAFingerLiftsTheFaceAndSendsNoKey() {
+        var enabled by mutableStateOf(true)
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                KeyBar(listOf("Esc", "Tab", "Home"), emptySet(), Modifier.width(400.dp), enabled = enabled, upright = false,
+                    onTouch = { key, touch -> touches += key to touch }) { key, repeat -> sent += key to repeat }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        key("Tab").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, faceInsets("Tab", KeyCapColors.base).second, 0.4f)
+        // The panes' input is paused while the finger is down.
+        enabled = false
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 48L)
+        assertEquals(4f, faceInsets("Tab", KeyCapColors.base).second, 0.4f)
+        key("Tab").performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         assertTrue("$sent", sent.isEmpty())
+        assertEquals(listOf("Tab" to KeyTouch.Down, "Tab" to KeyTouch.Cancel), touches)
     }
 
     @Test fun aScreenReadersClickSendsTheKeyWithoutATouch() {

@@ -57,8 +57,10 @@ class KeyCapTokensTest {
         // The front wall: 3 at rest, 1 held or armed, with the skirt's last dp under it either way.
         assertEquals(4f, keyFaceBottom(0f, 1f), 0f)
         assertEquals(1f, keyFaceBottom(1f, 1f), 0f)
-        assertEquals(-1.5f, keyLegendShift(0f, 1f), 0f)
-        assertEquals(1f, keyLegendShift(1f, 1f), 0f)
+        // A legend stands in the middle of its face, on a whole pixel at rest and down: at 420 dpi, 4 px over the cap's middle and 3 under it.
+        assertEquals(-4f, keyLegendShift(0f, 2.625f), 0f)
+        assertEquals(3f, keyLegendShift(1f, 2.625f), 0f)
+        assertEquals(-0.5f, keyLegendShift(0.5f, 2.625f), 0f)
         assertEquals(6f, KeyCapShape.skirtRadius.value, 0f)
         assertEquals(4f, KeyCapShape.faceRadius.value, 0f)
         // On a phone's pixels the face's edges are whole ones, at rest and down.

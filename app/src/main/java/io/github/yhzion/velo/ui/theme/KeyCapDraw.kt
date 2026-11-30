@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -97,8 +98,14 @@ internal fun keyCapFace(size: Size, depth: Float, unit: Float): Rect {
     return Rect(side, keyFaceTop(depth, unit), size.width - side, size.height - keyFaceBottom(depth, unit))
 }
 
-/** How far under the cap's middle the face's middle is at [depth]: a legend moves with its face. */
-internal fun keyLegendShift(depth: Float, unit: Float): Float = (keyFaceTop(depth, unit) - keyFaceBottom(depth, unit)) / 2f
+/**
+ * How far under the cap's middle the face's middle is at [depth]: a legend moves with its face. At rest and down it
+ * is a whole pixel, so a legend that stays there is not drawn between two.
+ */
+internal fun keyLegendShift(depth: Float, unit: Float): Float {
+    fun middle(at: Float) = Math.round((keyFaceTop(at, unit) - keyFaceBottom(at, unit)) / 2f).toFloat()
+    return lerp(middle(0f), middle(1f), depth)
+}
 
 /**
  * The grain of a face: soft noise that repeats every [Tile] pixels, laid over the face at
@@ -156,25 +163,32 @@ private fun shadowPaint(blur: Float, alpha: Float) = android.graphics.Paint(andr
 /** The strength of a shadow blurred by one dp, at each half dp from the edge it falls from. */
 private val SoftEdge = floatArrayOf(0.5f, 0.309f, 0.159f, 0.067f, 0.023f, 0.006f, 0f)
 
+/** The same from the top of a box, where the shadow's edge lies one dp under it: two half steps earlier. */
+private val SoftTop = floatArrayOf(0.841f, 0.691f) + SoftEdge
+
 /**
  * A shadow inside the top of [box], as CSS draws `inset 0 1dp 2dp`: black at [alpha], darkest along the
- * top and fading in three dp, and a fainter line down each side. The caller clips to the shape.
+ * top and fading in three dp, and a fainter line down each side. Built once for a box that stays; [draw] is
+ * called inside a clip to the box's shape. [dp] is the pixels of a dp.
  */
-internal fun DrawScope.insetTopShadow(box: Rect, alpha: Float) {
-    val dp = density
-    // The shadow's edge lies one dp under the top: the top itself is two half steps before it.
-    val top = floatArrayOf(0.841f, 0.691f) + SoftEdge
-    fun stops(strengths: FloatArray, reversed: Boolean = false) = Array(strengths.size) { i ->
-        val at = i / (strengths.size - 1f)
-        val strength = strengths[if (reversed) strengths.size - 1 - i else i]
-        at to Color.Black.copy(alpha = alpha * strength)
+internal class InsetTopShadow(private val box: Rect, alpha: Float, dp: Float) {
+    private val deep = (SoftTop.size - 1) / 2f * dp
+    private val wide = (SoftEdge.size - 1) / 2f * dp
+
+    private fun stops(strengths: FloatArray, alpha: Float, reversed: Boolean = false) = Array(strengths.size) { i ->
+        i / (strengths.size - 1f) to Color.Black.copy(alpha = alpha * strengths[if (reversed) strengths.size - 1 - i else i])
     }
-    val deep = (top.size - 1) / 2f * dp
-    drawRect(Brush.verticalGradient(*stops(top), startY = box.top, endY = box.top + deep), box.topLeft, Size(box.width, deep))
-    val wide = (SoftEdge.size - 1) / 2f * dp
-    drawRect(Brush.horizontalGradient(*stops(SoftEdge), startX = box.left, endX = box.left + wide), box.topLeft, Size(wide, box.height))
-    drawRect(Brush.horizontalGradient(*stops(SoftEdge, reversed = true), startX = box.right - wide, endX = box.right),
-        Offset(box.right - wide, box.top), Size(wide, box.height))
+
+    private val top = Brush.verticalGradient(*stops(SoftTop, alpha), startY = box.top, endY = box.top + deep)
+    private val left = Brush.horizontalGradient(*stops(SoftEdge, alpha), startX = box.left, endX = box.left + wide)
+    private val right = Brush.horizontalGradient(*stops(SoftEdge, alpha, reversed = true), startX = box.right - wide, endX = box.right)
+
+    /** Draws the shadow at [strength] of its alpha. */
+    fun draw(scope: DrawScope, strength: Float = 1f) = with(scope) {
+        drawRect(top, box.topLeft, Size(box.width, deep), alpha = strength)
+        drawRect(left, box.topLeft, Size(wide, box.height), alpha = strength)
+        drawRect(right, Offset(box.right - wide, box.top), Size(wide, box.height), alpha = strength)
+    }
 }
 
 /**
@@ -199,7 +213,12 @@ internal fun Modifier.keyCapBody(
     val cut = Path()
     val grainX = Math.floorMod(seed, KeyCapGrain.Tile).toFloat()
     val grainY = Math.floorMod(seed / KeyCapGrain.Tile, KeyCapGrain.Tile).toFloat()
+    // What a cap that stays as it is draws with, at rest, armed and held: only a face on its way builds its own.
     val restFace = keyCapFace(size, 0f, unit).let { Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), it.top, it.bottom) }
+    val downRect = keyCapFace(size, 1f, unit)
+    val downFace = Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), downRect.top, downRect.bottom)
+    val heldFace = SolidColor(tone.faceBottom)
+    val rimShadow = InsetTopShadow(downRect, 0.35f, dp)
 
     /** [block] drawn where the face is not also [other]: the line the face shows along one edge. */
     fun DrawScope.outside(other: Rect, block: DrawScope.() -> Unit) {
@@ -221,8 +240,12 @@ internal fun Modifier.keyCapBody(
         drawRoundRect(skirt, cornerRadius = skirtRadius)
 
         val face = keyCapFace(size, d, unit)
-        val fill = if (d == 0f && dark == 0f) restFace
-        else Brush.verticalGradient(listOf(lerp(tone.faceTop, tone.faceBottom, dark), tone.faceBottom), face.top, face.bottom)
+        val fill = when {
+            dark == 1f -> heldFace
+            dark == 0f && d == 0f -> restFace
+            dark == 0f && d == 1f -> downFace
+            else -> Brush.verticalGradient(listOf(lerp(tone.faceTop, tone.faceBottom, dark), tone.faceBottom), face.top, face.bottom)
+        }
         drawRoundRect(fill, face.topLeft, face.size, faceRadius)
         facePath.rewind()
         facePath.addRoundRect(RoundRect(face, faceRadius))
@@ -231,7 +254,7 @@ internal fun Modifier.keyCapBody(
             val light = tone.topLight * (1f - sunk)
             if (light > 0f) outside(face.translate(0f, line)) { drawRect(Color.White.copy(alpha = light), face.topLeft, face.size) }
             outside(face.translate(0f, -line)) { drawRect(Color.Black.copy(alpha = lerp(0.18f, 0.12f, sunk)), face.topLeft, face.size) }
-            if (sunk > 0f) insetTopShadow(face, 0.35f * sunk)
+            if (d == 1f) rimShadow.draw(this) else if (sunk > 0f) InsetTopShadow(face, 0.35f, dp).draw(this, sunk)
             // The canvas moves, and the tile with it: each key shows its own patch.
             translate(-grainX, -grainY) {
                 drawRect(KeyCapGrain.brush, Offset(face.left + grainX, face.top + grainY), face.size, alpha = KeyCapGrain.Strength, blendMode = BlendMode.Overlay)
@@ -253,9 +276,10 @@ internal fun Modifier.keyStripBody(radius: Dp): Modifier = drawWithCache {
     val corner = CornerRadius(radius.toPx())
     val edge = Math.round(density).coerceAtLeast(1).toFloat()
     val shape = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), corner)) }
+    val shadow = InsetTopShadow(Rect(Offset.Zero, size), 0.6f, density)
     onDrawBehind {
         drawRoundRect(KeyCapColors.strip, cornerRadius = corner)
-        clipPath(shape) { insetTopShadow(Rect(Offset.Zero, size), 0.6f) }
+        clipPath(shape) { shadow.draw(this) }
         drawRoundRect(KeyCapColors.stripEdge, Offset(edge / 2f, edge / 2f), Size(size.width - edge, size.height - edge),
             CornerRadius((corner.x - edge / 2f).coerceAtLeast(0f)), style = Stroke(edge))
     }
