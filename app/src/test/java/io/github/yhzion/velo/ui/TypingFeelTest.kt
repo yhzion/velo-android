@@ -52,14 +52,25 @@ class TypingFeelTest {
     }
 
     @Test fun theSixFeelsAndTheThreeLoudnessesKeepTheIdsTheSoundsAndTheHapticsTake() {
-        assertEquals(listOf("hand", "water", "felt", "red", "blue", "domes"), KeyFeelChoice.entries.map { it.id })
+        assertEquals(listOf("hand", "water", "felt", "red", "blue", "domes"), KeyFeelPreset.entries.map { it.setting })
         assertEquals(listOf("soft", "medium", "loud"), KeyVolume.entries.map { it.id })
-        assertEquals(KeyFeelChoice.Hand, KeyFeelChoice.of("hand"))
-        assertEquals(KeyFeelChoice.Domes, KeyFeelChoice.of("domes"))
         assertEquals(KeyVolume.Loud, KeyVolume.of("loud"))
         // A value this build does not know is the default, as the sounds take it.
-        assertEquals(KeyFeelChoice.Hand, KeyFeelChoice.of("marbles"))
         assertEquals(KeyVolume.Medium, KeyVolume.of(""))
+    }
+
+    @Test fun eachFeelHasTheBoardsNameAndLine() {
+        assertEquals(
+            listOf(
+                "Pebbles in hand" to "Two smooth stones meeting in your palm",
+                "Pebbles by water" to "Wet stones touching, clear and round",
+                "Pebbles on felt" to "A stone set down on felt, soft and low",
+                "Red switches" to "Linear keys, smooth with a soft landing",
+                "Blue switches" to "Clicky keys, a crisp snap down and back up",
+                "Capacitive domes" to "Domed keys, a deep and rounded thock",
+            ),
+            KeyFeelPreset.entries.map { it.label to it.line },
+        )
     }
 
     @Test fun aKeysPlaceAcrossTheBarIsTheMiddleOfItsCell() {

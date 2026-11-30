@@ -115,12 +115,14 @@ private class AnsweringTap(private val scope: CoroutineScope) {
         // A tap that follows one still down keeps the key down: it comes up with the last one's release.
         down++
         shown = true
-        feel.play(group, KeyMoment.Down)
+        // The feel as it is set now, for the press and for its release: a pick made before the release is another tap's.
+        val preset = s.keyFeelPreset
+        feel.play(group, KeyMoment.Down, preset = preset)
         sounds.preview(s.keySound, s.keySoundVolume)
         scope.launch {
             delay(rules.tapMillis.toLong())
             if (--down == 0) shown = false
-            feel.play(group, KeyMoment.Up)
+            feel.play(group, KeyMoment.Up, preset = preset)
         }
     }
 
@@ -141,8 +143,9 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
     val space = VeloTheme.space
     val rules = LocalTypingFeelRules.current
     val group = rules.group(s.haptics, s.keySounds, sounds.ringerMode)
-    // The setting itself, read at each moment: the switch turned on is felt in the tap that answers it.
-    val feel = rememberKeyFeel { s.haptics }
+    // The settings themselves, read at each moment: the switch turned on is felt in the tap that answers it, and a feel
+    // picked is the one a key of the bar has from then on.
+    val feel = rememberKeyFeel({ s.haptics }, { s.keyFeelPreset })
     val scope = rememberCoroutineScope()
     val tap = remember(scope) { AnsweringTap(scope) }
     tap.rules = rules
@@ -179,8 +182,8 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
             }
         }
         GroupDivider()
-        KeyFeelList(KeyFeelChoice.of(s.keySound), group.feelDimmed) { choice ->
-            s.saveKeySound(choice.id)
+        KeyFeelList(s.keyFeelPreset, group.feelDimmed) { choice ->
+            s.saveKeySound(choice.setting)
             sounds.settingChanged()
             tap.answer(TypingChange.Feel)
         }
@@ -196,7 +199,7 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
  * the chosen one keeps its fill and its tick.
  */
 @Composable
-private fun KeyFeelList(chosen: KeyFeelChoice, dimmed: Boolean, onPick: (KeyFeelChoice) -> Unit) {
+private fun KeyFeelList(chosen: KeyFeelPreset, dimmed: Boolean, onPick: (KeyFeelPreset) -> Unit) {
     val c = VeloTheme.surface
     val space = VeloTheme.space
     val caption = VeloTheme.type.caption.paragraph(CaptionLine)
@@ -205,10 +208,10 @@ private fun KeyFeelList(chosen: KeyFeelChoice, dimmed: Boolean, onPick: (KeyFeel
     if (dimmed) Text(FeelOffNote, Modifier.groupBleed().testTag("keyboard-feel-off-note").fillMaxWidth()
         .padding(start = space.s16, end = space.s16, bottom = space.s4), style = caption, color = c.secondary)
     Column(Modifier.groupBleed().testTag("keyboard-feel-list").fillMaxWidth().padding(start = space.s4, end = space.s4, bottom = space.s8).selectableGroup()) {
-        for (choice in KeyFeelChoice.entries) {
+        for (choice in KeyFeelPreset.entries) {
             val checked = choice == chosen
             Row(
-                Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.id}").heightIn(min = VeloTheme.medium(56.dp)).clip(rounded(VeloTheme.medium(10.dp)))
+                Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.setting}").heightIn(min = VeloTheme.medium(56.dp)).clip(rounded(VeloTheme.medium(10.dp)))
                     .background(if (checked) c.selected else Color.Transparent)
                     .selectable(checked, enabled = !dimmed, role = Role.RadioButton) { onPick(choice) }
                     .padding(horizontal = space.s12, vertical = space.s8),
@@ -216,9 +219,9 @@ private fun KeyFeelList(chosen: KeyFeelChoice, dimmed: Boolean, onPick: (KeyFeel
                 horizontalArrangement = Arrangement.spacedBy(space.s12),
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(1.dp))) {
-                    Text(choice.label, Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.id}-name"), style = VeloTheme.type.body,
+                    Text(choice.label, Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.setting}-name"), style = VeloTheme.type.body,
                         color = if (dimmed) c.disabled else c.text)
-                    Text(choice.line, Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.id}-line"), style = caption,
+                    Text(choice.line, Modifier.fillMaxWidth().testTag("keyboard-feel-${choice.setting}-line"), style = caption,
                         color = if (dimmed) c.disabled else c.secondary)
                 }
                 if (checked) Icon(Icons.Default.Check, null, Modifier.testTag("keyboard-feel-check").size(space.s20), tint = if (dimmed) c.disabled else c.accent)

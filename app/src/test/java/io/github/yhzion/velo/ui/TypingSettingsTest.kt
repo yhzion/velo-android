@@ -215,7 +215,7 @@ class TypingSettingsTest {
             "blue" to ("Blue switches" to "Clicky keys, a crisp snap down and back up"),
             "domes" to ("Capacitive domes" to "Domed keys, a deep and rounded thock"),
         )
-        assertEquals(said.map { it.first }, KeyFeelChoice.entries.map { it.id })
+        assertEquals(said.map { it.first }, KeyFeelPreset.entries.map { it.setting })
         var above = Float.NEGATIVE_INFINITY
         for ((id, words) in said) {
             val row = node("keyboard-feel-$id").assert(radio).assertIsEnabled()
@@ -271,6 +271,39 @@ class TypingSettingsTest {
         letTheTapEnd()
         assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down), mark(KeyMoment.Up), mark(KeyMoment.Up)), out.played)
         assertEquals("Tab is back up", up, pixelsOf(tab))
+    }
+
+    @Test fun aFeelPickedIsFeltInItsOwnAnswerAndByEveryKeyAfterIt() {
+        show()
+        node("keyboard-feel-blue").performScrollTo().performClick()
+        compose.waitForIdle()
+        letTheTapEnd()
+        // The tap that answers the pick is Blue switches' already: the player reads the feel as it plays.
+        assertEquals(listOf(KeyFeelPreset.Blue, KeyFeelPreset.Blue), feel.presets)
+        bringTryBar()
+        tap("Esc")
+        tap("Ctrl")
+        assertEquals(List(6) { KeyFeelPreset.Blue }, feel.presets)
+        node("keyboard-feel-domes").performScrollTo().performClick()
+        compose.waitForIdle()
+        letTheTapEnd()
+        bringTryBar()
+        tap("Space")
+        assertEquals(List(6) { KeyFeelPreset.Blue } + List(4) { KeyFeelPreset.Domes }, feel.presets)
+    }
+
+    @Test fun aTapsReleaseIsFeltAsItsPressWasWhenAnotherFeelIsPickedBeforeIt() {
+        show()
+        compose.mainClock.autoAdvance = false
+        node("keyboard-feel-water").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(60)
+        node("keyboard-feel-red").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(300)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        // Water's press, Red's press, Water's release, Red's release.
+        assertEquals(listOf(KeyMoment.Down, KeyMoment.Down, KeyMoment.Up, KeyMoment.Up), feel.asked.map { it.second })
+        assertEquals(listOf(KeyFeelPreset.Water, KeyFeelPreset.Red, KeyFeelPreset.Water, KeyFeelPreset.Red), feel.presets)
     }
 
     @Test fun theChosenFeelPickedAgainIsPlayedAgain() {
@@ -349,7 +382,7 @@ class TypingSettingsTest {
         typing.group = typing.group.copy(feelDimmed = true)
         compose.waitForIdle()
         node("keyboard-feel-off-note").assertTextEquals("Turn on Haptic feedback or Key sounds to choose a feel.")
-        for (choice in KeyFeelChoice.entries) node("keyboard-feel-${choice.id}").assert(radio).assertIsNotEnabled()
+        for (choice in KeyFeelPreset.entries) node("keyboard-feel-${choice.setting}").assert(radio).assertIsNotEnabled()
         node("keyboard-feel-hand").assertIsSelected()
         node("keyboard-feel-check").assertExists()
         node("keyboard-feel-blue").performScrollTo().performClick()

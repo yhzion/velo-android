@@ -121,23 +121,27 @@ object SilentTypingSounds : TypingSounds {
     override fun barShown(owner: Any, shown: Boolean) {}
 }
 
-/**
- * A key feel (#400, #401): one choice sets the sound and the haptics of every key. [id] is what the setting keeps and
- * the sounds and the haptics take; [label] and [line] are what the group says of it (board SetTyping).
- */
-enum class KeyFeelChoice(val id: String, val label: String, val line: String) {
-    Hand("hand", "Pebbles in hand", "Two smooth stones meeting in your palm"),
-    Water("water", "Pebbles by water", "Wet stones touching, clear and round"),
-    Felt("felt", "Pebbles on felt", "A stone set down on felt, soft and low"),
-    Red("red", "Red switches", "Linear keys, smooth with a soft landing"),
-    Blue("blue", "Blue switches", "Clicky keys, a crisp snap down and back up"),
-    Domes("domes", "Capacitive domes", "Domed keys, a deep and rounded thock");
-
-    companion object {
-        /** The feel saved as [id]; one this build does not know is the first, as the sounds take it. */
-        fun of(id: String): KeyFeelChoice = entries.firstOrNull { it.id == id } ?: Hand
+/** What the Typing group calls a key feel ([KeyFeelPreset], #401): its name on the board SetTyping. */
+val KeyFeelPreset.label: String
+    get() = when (this) {
+        KeyFeelPreset.Hand -> "Pebbles in hand"
+        KeyFeelPreset.Water -> "Pebbles by water"
+        KeyFeelPreset.Felt -> "Pebbles on felt"
+        KeyFeelPreset.Red -> "Red switches"
+        KeyFeelPreset.Blue -> "Blue switches"
+        KeyFeelPreset.Domes -> "Capacitive domes"
     }
-}
+
+/** What the Typing group says under a key feel's name: one line of what it is like. */
+val KeyFeelPreset.line: String
+    get() = when (this) {
+        KeyFeelPreset.Hand -> "Two smooth stones meeting in your palm"
+        KeyFeelPreset.Water -> "Wet stones touching, clear and round"
+        KeyFeelPreset.Felt -> "A stone set down on felt, soft and low"
+        KeyFeelPreset.Red -> "Linear keys, smooth with a soft landing"
+        KeyFeelPreset.Blue -> "Clicky keys, a crisp snap down and back up"
+        KeyFeelPreset.Domes -> "Domed keys, a deep and rounded thock"
+    }
 
 /** How loud the key sounds are: [id] is what the setting keeps and the sounds take. */
 enum class KeyVolume(val id: String, val label: String) {
