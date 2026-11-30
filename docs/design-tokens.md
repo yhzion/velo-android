@@ -260,6 +260,7 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
 | `navigation` | Left, Down, Up, Right, Home, End, PgUp, PgDn | `#D4D3CF` → `#CDCCC8` | `#9C9B97` → `#8A8985` | `#1A1A1C` | white 35 % |
 | `latched` | an armed Ctrl, Alt or Shift | `#86ABF6` → `#7FA6F5` | `#3F5E9C` → `#334E84` | `#0B0C11` | none: it is down |
 | `strip`, `stripEdge` | the strip under the caps | `#111214` | a 1 dp hairline `#26272B` | | a shadow inside its top, black 60 %, 2 dp |
+| `mark` | the Keyboard settings' marks on a key while the bar is arranged (#382): a lifted key's outline, the dashes of its slot and of the place it left | `#7FA6F5` | | | |
 
 | `KeyCapShape` | dp at Medium | for |
 |---|---|---|

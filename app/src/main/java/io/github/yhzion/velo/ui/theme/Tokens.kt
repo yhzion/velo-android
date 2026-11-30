@@ -357,6 +357,12 @@ object KeyCapColors {
      */
     const val pausedAlpha = 0.4f
 
+    /**
+     * The marks the Keyboard settings draw on a key while the bar is arranged (#382; the key bar canvas's Main board,
+     * "edit marks"): the outline of a lifted key, the dashes of the place it lands in and of the place it left.
+     */
+    val mark = Color(0xFF7FA6F5)
+
     /** The strip the caps stand on. */
     val strip = Color(0xFF111214)
     /** The hairline around the strip. */

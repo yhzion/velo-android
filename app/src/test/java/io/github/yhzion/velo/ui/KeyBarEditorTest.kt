@@ -153,7 +153,7 @@ class KeyBarEditorTest {
         compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
         compose.onNodeWithTag("keyboard-key-bar-hint").assertTextEquals("Long-press a key to move it. Drag it off the bar to remove it.")
         // An upright window, and the nine keys do not fit its bar in one row: the rule was asked so.
-        assertEquals(true to false, keyRules.usesAsked.last())
+        assertEquals(true to false, keyRules.usesGridAsked.last())
     }
 
     @Test fun aScreenThatUsesTwoRowsOpensOnThemAndKeepsItsMarkWhenTheOneRowIsChosen() {
@@ -201,7 +201,7 @@ class KeyBarEditorTest {
         settings.saveKeyBar(listOf("Esc", "Tab", "Up"))
         val keyRules = FakeKeyLayoutRules()
         show(keyRules, opens = null)
-        assertEquals(true to true, keyRules.usesAsked.last())
+        assertEquals(true to true, keyRules.usesGridAsked.last())
     }
 
     @Test fun thereIsNoOrderRowAndNoArrowList() {

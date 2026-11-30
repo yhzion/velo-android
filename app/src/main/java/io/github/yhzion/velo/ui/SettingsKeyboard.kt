@@ -1,5 +1,9 @@
 package io.github.yhzion.velo.ui
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -116,14 +120,7 @@ internal const val KeySoundsCaption = "Only while the phone's sound is on."
 @Composable
 private fun KeyBarSettings(s: Settings) {
     val opens = LocalSettingsOpen.current.keyBarLayout
-    // The workspace's margin at the window's sides, as it takes it (Workspace): the bar is the window less two of them.
-    val sizes = VeloTheme.sizes
-    val density = LocalDensity.current
-    val window = LocalConfiguration.current
-    val compactStyle = s.paneStyle == "compact"
-    val outerY = if (compactStyle) with(density) { sizes.compactOuterPx.toDp() } else sizes.gap
-    val outerX = if (compactStyle && !isCompact(window.screenWidthDp.toFloat(), window.screenHeightDp.toFloat())) with(density) { sizes.compactWideSidePx.toDp() } else outerY
-    WithUsedLayout(s.keyBar, outerX) { used ->
+    WithUsedLayout(s.keyBar, workspaceKeyBarWidthPx(s)) { used ->
         // The page opens on the layout this window uses and stays on the chosen one: an edit that changes which layout
         // the window uses moves the dot, not the editor under the hand.
         var layout by rememberSaveable { mutableStateOf(opens ?: used) }
@@ -136,6 +133,26 @@ private fun KeyBarSettings(s: Settings) {
             }
         }
     }
+}
+
+/**
+ * How wide the workspace's key bar is in this window, in px, as the workspace lays it out ([workspaceKeyBarWidth],
+ * [workspaceMargins]): the window inside its safe-drawing insets, less the margins, the rail and its gap. A sidebar
+ * docked beside the panes is taken as open, which the settings cannot see.
+ */
+@Composable
+private fun workspaceKeyBarWidthPx(s: Settings): Int {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val window = LocalConfiguration.current
+    val uiSize = VeloTheme.uiSize
+    val margins = workspaceMargins(uiSize, s.paneStyle == "compact", isCompact(window.screenWidthDp.toFloat(), window.screenHeightDp.toFloat()), density.density)
+    val docked = s.sidebarDocked && sidebarFit(true, margins.gap, margins.outerX).place == SidebarPlace.Beside
+    val safe = WindowInsets.screenSafeDrawing
+    // The window's width from its pixels: `screenWidthDp` is cut to a whole dp.
+    val inside = LocalWindowInfo.current.containerSize.width - safe.getLeft(density, direction) - safe.getRight(density, direction)
+    val bar = workspaceKeyBarWidth(inside / density.density, uiSize, margins.outerX.value, margins.gap.value, if (docked) VeloTheme.sizes.sidebar.value else 0f)
+    return (bar * density.density).roundToInt()
 }
 
 /** Layout: the one row or the two rows, the [used] one marked with a dot, and under the switch which one this screen uses. */
@@ -283,7 +300,7 @@ private fun ListKey(key: String, onBar: Boolean, lifted: Boolean, drag: KeyDrag,
             .semantics { contentDescription = spokenKeyName(key) },
     ) {
         // The cap keeps its room while it is lifted, so the keys after it stay where they are.
-        KeyFace(key, Modifier.fillMaxHeight().widthIn(min = VeloTheme.medium(48.dp)).alpha(if (lifted) 0f else if (onBar) OnBarAlpha else 1f),
+        KeyFace(key, Modifier.fadedWhole(if (lifted) 0f else if (onBar) OnBarAlpha else 1f, VeloTheme.medium(4.dp)).fillMaxHeight().widthIn(min = VeloTheme.medium(48.dp)),
             legendRoom = VeloTheme.medium(11.dp))
         if (lifted) ListKeyOrigin(Modifier.matchParentSize())
         else if (onBar) OnBarBadge(Modifier.align(Alignment.TopEnd).offset(x = out, y = -out))

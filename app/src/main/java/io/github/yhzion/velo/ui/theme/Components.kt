@@ -488,7 +488,7 @@ enum class ButtonKind { Primary, Secondary, Destructive, Text }
  * is glass with a rim; [ButtonKind.Destructive] is a rim of the red with red words; [ButtonKind.Text]
  * is the accent's words alone. A button that is not [enabled] is the selected fill with grey words.
  * [small] is the 40 high button of a list row, such as Connect; [row] the 44 high one at the end of
- * a settings row, such as Edit order. [icon] goes before the words, or
+ * a settings row, such as Rename. [icon] goes before the words, or
  * after them with [iconAtEnd] (a link that leaves the app). Every button keeps the least touch target.
  */
 @Composable

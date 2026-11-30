@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.snap
@@ -86,11 +88,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.yhzion.velo.ui.theme.Feel
-import io.github.yhzion.velo.ui.theme.KeyLegendPadding
+import io.github.yhzion.velo.ui.theme.KeyCapColors
+import io.github.yhzion.velo.ui.theme.KeyCapShape
 import io.github.yhzion.velo.ui.theme.KeyStrip
-import io.github.yhzion.velo.ui.theme.VeloSurface
 import io.github.yhzion.velo.ui.theme.VeloTheme
-import io.github.yhzion.velo.ui.theme.keyCapRadius
+import io.github.yhzion.velo.ui.theme.keyCapBody
+import io.github.yhzion.velo.ui.theme.keyLegendPadding
+import io.github.yhzion.velo.ui.theme.keyLegendShift
+import io.github.yhzion.velo.ui.theme.of
 import io.github.yhzion.velo.ui.theme.rounded
 import io.github.yhzion.velo.ui.theme.textAt
 import kotlinx.coroutines.CancellationException
@@ -424,26 +429,41 @@ internal val KeyScrollEdge = 56.dp
 internal val KeyScrollStep = 12.dp
 
 /**
- * A key's cap as the bar draws it, for the editor: the cap and its legend alone, with no press and no button's role,
- * since a tap on a key of the preview does nothing. [legendRoom] is the room it keeps at each side of its legend.
- *
- * A stand-in for the Velo keycap's body: #381 draws the cap (`keyCapBody`), and this draws with it once this branch
- * stands on that one. Until then it is the cap [io.github.yhzion.velo.ui.theme.KeyCap] draws at rest.
+ * A key's cap as the bar draws it, for the editor: the Velo keycap's body at rest (#381, `keyCapBody`) and its legend
+ * alone, with no press and no button's role, since a tap on a key of the preview does nothing. [legendRoom] is the
+ * room it keeps at each side of its legend.
  */
 @Composable
-internal fun KeyFace(key: String, modifier: Modifier = Modifier, legendRoom: Dp = VeloTheme.medium(KeyLegendPadding)) {
-    val c = VeloTheme.surface
-    Box(modifier.clip(rounded(keyCapRadius(VeloTheme.radii.pane))).background(c.glass), contentAlignment = Alignment.Center) {
-        // A cap narrower than its legend's room keeps the legend whole, as the bar's does.
-        KeyLegend(key, c.onGlass, Modifier.wrapContentWidth(unbounded = true).padding(horizontal = legendRoom))
+internal fun KeyFace(key: String, modifier: Modifier = Modifier, legendRoom: Dp = keyLegendPadding()) {
+    val tone = KeyCapColors.of(rememberKeyCapGroup(key))
+    val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
+    // One modifier while nothing it draws with changes, as the bar's caps keep theirs: the cap's drawing is built once.
+    val body = remember(tone, unit, key) { Modifier.keyCapBody(tone, unit, key.hashCode(), null, AtRest, AtRest) }
+    Box(modifier.then(body), contentAlignment = Alignment.Center) {
+        // The legend stands in the middle of the face; a cap narrower than its legend's room keeps the legend whole, as the bar's does.
+        KeyLegend(key, tone.legend, Modifier.wrapContentWidth(unbounded = true).padding(horizontal = legendRoom)
+            .graphicsLayer { translationY = keyLegendShift(0f, unit) })
     }
 }
 
-/** The corners of a cap's slot, its outline and an empty place (the canvas's 6). */
-private val CapCorner = 6.dp
+/** A face that is up: neither held nor armed. */
+private val AtRest: () -> Float = { 0f }
 
-/** The colour of the editor's marks on the keys: the key bar's own accent (the canvas's `#7FA6F5`), on the bar and in the list alike. */
-private val keyMark: Color @Composable get() = VeloTheme.colors.chrome.accent
+/**
+ * Draws what follows whole at [alpha], with [room] around it inside the layer: a keycap's shadow falls a little
+ * outside the cap, and a layer as large as the cap alone would cut it. The layout keeps the cap's size and place.
+ */
+internal fun Modifier.fadedWhole(alpha: Float, room: Dp): Modifier = if (alpha == 1f) this else layout { measurable, constraints ->
+    val around = room.roundToPx()
+    val placeable = measurable.measure(constraints.offset(2 * around, 2 * around))
+    layout(placeable.width - 2 * around, placeable.height - 2 * around) { placeable.place(-around, -around) }
+}.graphicsLayer { this.alpha = alpha }.padding(room)
+
+/** The corners of a cap's slot, its outline and an empty place: the cap's own (the canvas's 6). */
+private val CapCorner = KeyCapShape.skirtRadius
+
+/** The colour of the editor's marks on the keys ([KeyCapColors.mark]), on the bar and in the list alike. */
+private val keyMark: Color get() = KeyCapColors.mark
 
 /** A dashed outline of a cap's place, [width] wide inside the box, on [fill] (the canvas's `1.5px dashed`). */
 private fun DrawScope.dashedBox(color: Color, width: Float, corner: Float, fill: Color? = null) {
@@ -484,12 +504,12 @@ internal fun OneRowPreview(
 ) {
     val sizes = VeloTheme.sizes
     val density = LocalDensity.current
-    // As the bar's: the gap is two halves of whole pixels, and the strip's padding is one gap.
-    val gap = with(density) { (sizes.keyGap / 2).roundToPx() } * 2
+    // The bar's own measures ([keyBarMetrics]): the gap is two halves of whole pixels, and the strip's padding is one gap.
+    val metrics = keyBarMetrics(VeloTheme.uiSize, density.density)
+    val gap = metrics.gap
+    val floor = metrics.floor
     val capHeight = with(density) { sizes.keyCap.roundToPx() }
-    val legendRoom = VeloTheme.medium(KeyLegendPadding)
-    val give = with(density) { legendRoom.roundToPx() } * 2
-    val floor = with(density) { sizes.key.roundToPx() }
+    val legendRoom = keyLegendPadding()
     val lift = drag.lift
     val shown = remember(board.rules, keys, lift, lift?.target, lift?.overZone) { board.shown(lift) }
     // The row a drop on the bar would leave: the places a held key may take are measured for it.
@@ -502,8 +522,9 @@ internal fun OneRowPreview(
                 val legends = subcompose(EditorSlot.Legends) {
                     for (key in measured) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
                 }
-                val need = measured.zip(legends.map { maxOf(floor, it.maxIntrinsicWidth(capHeight)) }).toMap()
-                fun caps(row: List<String>) = keyCaps(row.map(need::getValue), floor, gap, viewport - 2 * gap, give = give, upright = false)
+                val need = measured.zip(legends.map { it.maxIntrinsicWidth(capHeight) }).toMap()
+                // One row whatever the window: the caps share the bar, or take their least width and the row scrolls.
+                fun caps(row: List<String>) = keyCaps(row.map(need::getValue), floor, gap, viewport - 2 * gap)
                 // One width stands for every cell: a pixel the share could not split is in the first caps.
                 val places = caps(landing)
                 val cell = if (places.widths.isEmpty()) floor.toFloat() else places.widths.sum().toFloat() / places.widths.size
@@ -533,7 +554,7 @@ internal fun OneRowPreview(
 @Composable
 private fun BoxScope.ScrollFades(scroll: ScrollState) {
     if (!scroll.canScrollBackward && !scroll.canScrollForward) return
-    val surface = VeloTheme.surface.surface
+    val surface = KeyCapColors.strip
     val clear = surface.copy(alpha = 0f)
     val toStart = remember(surface) { Brush.horizontalGradient(listOf(surface, clear)) }
     val toEnd = remember(surface) { Brush.horizontalGradient(listOf(clear, surface)) }
@@ -591,31 +612,27 @@ internal fun LiftedKey(lift: KeyDrag.Lift, removing: Boolean, bounds: Size) {
     val line = VeloTheme.medium(2.dp)
     val around = VeloTheme.medium(1.dp)
     val corner = VeloTheme.medium(CapCorner)
-    val shape = rounded(keyCapRadius(VeloTheme.radii.pane))
+    val shape = rounded(corner)
     val cap = with(density) { DpSize(lift.size.width.toDp(), lift.size.height.toDp()) }
-    val body: @Composable () -> Unit = {
-        Box(
-            Modifier.offset {
-                // The whole of it stays inside the editor, its outline too: the group clips what is drawn past its border.
-                val middle = lift.middle
-                val reach = around.toPx() + line.toPx()
-                val halfWide = lift.size.width * LiftScale / 2 + reach
-                val halfHigh = lift.size.height * LiftScale / 2 + reach
-                val x = if (bounds.width > 2 * halfWide) middle.x.coerceIn(halfWide, bounds.width - halfWide) else middle.x
-                val y = if (bounds.height > 2 * halfHigh) middle.y.coerceIn(halfHigh, bounds.height - halfHigh) else middle.y
-                IntOffset((x - lift.size.width / 2).roundToInt(), (y - lift.size.height / 2).roundToInt())
-            }.size(cap).testTag("keyboard-key-lifted").graphicsLayer { scaleX = LiftScale; scaleY = LiftScale }
-                // The canvas's CSS blur of 18 is a Gaussian of sigma 9; Android turns a blur radius r into a sigma of 0.57735 r + 0.5.
-                .dropShadow(shape, Shadow(radius = VeloTheme.medium(15.dp), color = Color.Black, offset = DpOffset(0.dp, VeloTheme.medium(12.dp)), alpha = 0.65f))
-                .drawBehind {
-                    val out = around.toPx() + line.toPx() / 2
-                    drawRoundRect(outline, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(corner.toPx() + out), Stroke(line.toPx()))
-                }
-                .clearAndSetSemantics { },
-        ) { KeyFace(lift.key, Modifier.fillMaxSize()) }
-    }
-    // A key of the bar keeps the bar's colours wherever it is held.
-    if (lift.origin is KeyOrigin.Bar) VeloSurface(VeloTheme.colors.chrome, body) else body()
+    Box(
+        Modifier.offset {
+            // The whole of it stays inside the editor, its outline too: the group clips what is drawn past its border.
+            val middle = lift.middle
+            val reach = around.toPx() + line.toPx()
+            val halfWide = lift.size.width * LiftScale / 2 + reach
+            val halfHigh = lift.size.height * LiftScale / 2 + reach
+            val x = if (bounds.width > 2 * halfWide) middle.x.coerceIn(halfWide, bounds.width - halfWide) else middle.x
+            val y = if (bounds.height > 2 * halfHigh) middle.y.coerceIn(halfHigh, bounds.height - halfHigh) else middle.y
+            IntOffset((x - lift.size.width / 2).roundToInt(), (y - lift.size.height / 2).roundToInt())
+        }.size(cap).testTag("keyboard-key-lifted").graphicsLayer { scaleX = LiftScale; scaleY = LiftScale }
+            // The canvas's CSS blur of 18 is a Gaussian of sigma 9; Android turns a blur radius r into a sigma of 0.57735 r + 0.5.
+            .dropShadow(shape, Shadow(radius = VeloTheme.medium(15.dp), color = Color.Black, offset = DpOffset(0.dp, VeloTheme.medium(12.dp)), alpha = 0.65f))
+            .drawBehind {
+                val out = around.toPx() + line.toPx() / 2
+                drawRoundRect(outline, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(corner.toPx() + out), Stroke(line.toPx()))
+            }
+            .clearAndSetSemantics { },
+    ) { KeyFace(lift.key, Modifier.fillMaxSize()) }
 }
 
 private fun lineIcon(name: String, path: String, stroke: Float): ImageVector = ImageVector.Builder(
@@ -693,29 +710,24 @@ internal fun KeyMoveAnnouncement(moved: KeyMoved?, onClear: () -> Unit) {
 
 /**
  * Whether the workspace's bar shows the two-row grid in this window, for the row [keys]: the core's rule
- * ([KeyLayoutRules.usesGrid]) for a window taller than wide and whether the one row fits the bar there. The bar is as
- * wide as the window less the workspace's margins ([outer] at each side), and its caps are measured as it measures
- * them ([keyCaps]). [content] is composed with the answer, in the same frame.
+ * ([KeyLayoutRules.usesGrid]) for a window taller than wide and whether the one row fits a bar [barWidth] px wide,
+ * judged as the bar judges it ([keyBarOneRowFits], with the legends measured as it measures them). [content] is
+ * composed with the answer, in the same frame.
  */
 @Composable
-internal fun WithUsedLayout(keys: List<String>, outer: Dp, modifier: Modifier = Modifier, content: @Composable (KeyBarLayout) -> Unit) {
+internal fun WithUsedLayout(keys: List<String>, barWidth: Int, modifier: Modifier = Modifier, content: @Composable (KeyBarLayout) -> Unit) {
     val rules = LocalKeyLayoutRules.current
-    val sizes = VeloTheme.sizes
     val density = LocalDensity.current
     val window = LocalConfiguration.current
     val upright = window.screenHeightDp > window.screenWidthDp
-    val bar = with(density) { (window.screenWidthDp.dp - outer * 2).roundToPx() }
-    val gap = with(density) { (sizes.keyGap / 2).roundToPx() } * 2
-    val capHeight = with(density) { sizes.keyCap.roundToPx() }
-    val legendRoom = VeloTheme.medium(KeyLegendPadding)
-    val give = with(density) { legendRoom.roundToPx() } * 2
-    val floor = with(density) { sizes.key.roundToPx() }
+    val metrics = keyBarMetrics(VeloTheme.uiSize, density.density)
+    val capHeight = with(density) { VeloTheme.sizes.keyCap.roundToPx() }
+    val legendRoom = keyLegendPadding()
     SubcomposeLayout(modifier) { constraints ->
         val legends = subcompose(EditorSlot.Legends) {
             for (key in keys) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
         }
-        val need = legends.map { maxOf(floor, it.maxIntrinsicWidth(capHeight)) }
-        val fits = !keyCaps(need, floor, gap, bar - 2 * gap, give = give, upright = false).scrolls
+        val fits = keyBarOneRowFits(legends.map { it.maxIntrinsicWidth(capHeight) }, barWidth, metrics)
         val used = if (rules.usesGrid(upright, fits)) KeyBarLayout.TwoRows else KeyBarLayout.OneRow
         val page = subcompose(EditorSlot.Keys) { content(used) }.map { it.measure(constraints) }
         layout(page.maxOfOrNull { it.width } ?: constraints.minWidth, page.maxOfOrNull { it.height } ?: constraints.minHeight) {
@@ -731,11 +743,9 @@ internal fun WithUsedLayout(keys: List<String>, outer: Dp, modifier: Modifier = 
  */
 @Composable
 internal fun GridPreview(grid: KeyGrid, radius: Dp, modifier: Modifier = Modifier) {
-    val sizes = VeloTheme.sizes
     val density = LocalDensity.current
-    val gap = with(density) { (sizes.keyGap / 2).roundToPx() } * 2
-    val capHeight = with(density) { sizes.keyCap.roundToPx() }
-    val floor = with(density) { sizes.key.roundToPx() }
+    val (gap, floor) = keyBarMetrics(VeloTheme.uiSize, density.density)
+    val capHeight = with(density) { VeloTheme.sizes.keyCap.roundToPx() }
     val scroll = rememberScrollState()
     val cells = (0 until 2 * grid.columns).mapNotNull { i -> grid.cells[i]?.let { i to it } }
     KeyStrip(modifier.testTag("keyboard-key-grid-preview"), radius) {
@@ -750,7 +760,7 @@ internal fun GridPreview(grid: KeyGrid, radius: Dp, modifier: Modifier = Modifie
                 modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
             ) { measurables, _ ->
                 val columns = grid.columns
-                val widths = keyCaps(List(columns) { floor }, floor, gap, viewport - 2 * gap).widths
+                val widths = keyCaps(emptyList(), floor, gap, viewport - 2 * gap, columns = columns, rows = 2).widths
                 val lefts = widths.runningFold(gap) { left, width -> left + width + gap }
                 val caps = measurables.mapIndexed { i, it -> it.measure(Constraints.fixed(widths[cells[i].first % columns], capHeight)) }
                 layout(maxOf(viewport, lefts.lastOrNull() ?: 0), 2 * capHeight + 3 * gap) {
