@@ -78,12 +78,21 @@ class TypingSettingsTest {
     private val strokes = FakeKeyStrokeRules()
     private val out = RecordingHapticOutput()
     private var pageShown by mutableStateOf(true)
+    /** Each time the page asked what time it is, on the clock of the test's frames. */
+    private val timeAsked = mutableListOf<Long>()
+
+    // A Key sounds setting saved tells the app's gate itself, as the app wires it ([io.github.yhzion.velo.AppController]):
+    // kept among the sounds' calls, to see that the gate hears of a save before it is asked to play with it.
+    init {
+        settings.onKeySoundSetting = { sounds.calls += "changed" }
+    }
 
     private fun show() {
         compose.setContent {
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides BoardKeyRules, LocalReorderRules provides FakeReorderRules(), LocalTypingFeelRules provides typing,
                 LocalKeyFeelRules provides feel, LocalKeyStrokeRules provides strokes, LocalHapticOutput provides out,
+                LocalUptimeMillis provides { compose.mainClock.currentTime.also { timeAsked += it } },
             ) {
                 VeloTheme(UiSize.Medium) {
                     if (pageShown) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, sounds) }
@@ -143,17 +152,29 @@ class TypingSettingsTest {
 
     @Test fun theGroupAsksTheRulesWithTheTwoSwitchesAndThePhonesRingerAndAgainWhenTheRingerChanges() {
         show()
-        assertEquals(Triple(true, true, AudioManager.RINGER_MODE_NORMAL), typing.groupAsked.last())
+        assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_NORMAL), typing.groupAsked.last())
         // The phone is put on vibrate while the page is open: the sounds' gate hears of it, and the group asks again.
         sounds.ringerMode = AudioManager.RINGER_MODE_VIBRATE
         compose.waitForIdle()
-        assertEquals(Triple(true, true, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
+        assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
         node("keyboard-key-sounds-row").performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(Triple(true, false, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
+        assertEquals(FakeTypingFeelRules.GroupAsked(true, false, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
         node("keyboard-haptics-row").performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(Triple(false, false, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
+        assertEquals(FakeTypingFeelRules.GroupAsked(false, false, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
+    }
+
+    @Test fun theGroupAsksTheRulesAgainWhenTheSoundsOutputIsJudgedTooSlowOrFastAgain() {
+        show()
+        assertFalse(typing.groupAsked.last().outputSlow)
+        // The gate hears that the output is too slow a moment after the stream opened, while the page is open.
+        sounds.outputSlow = true
+        compose.waitForIdle()
+        assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_NORMAL, outputSlow = true), typing.groupAsked.last())
+        sounds.outputSlow = false
+        compose.waitForIdle()
+        assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_NORMAL), typing.groupAsked.last())
     }
 
     @Test fun theSwitchesSayWhatTheyDo() {
@@ -172,6 +193,10 @@ class TypingSettingsTest {
         typing.group = typing.group.copy(note = PhoneNote.Muted)
         compose.waitForIdle()
         compose.onNodeWithTag("keyboard-ringer-note").assertTextEquals("Your phone is muted, so keys make no sound.").assert(polite)
+        // An output too slow for key sounds (#385): the same place says that they pause.
+        typing.group = typing.group.copy(note = PhoneNote.Paused)
+        compose.waitForIdle()
+        compose.onNodeWithTag("keyboard-ringer-note").assertTextEquals("Paused: this audio output is too slow.").assert(polite)
         typing.group = typing.group.copy(note = PhoneNote.None)
         compose.waitForIdle()
         compose.onNodeWithTag("keyboard-ringer-note").assertDoesNotExist()
@@ -191,6 +216,7 @@ class TypingSettingsTest {
             TryHint.Vibrate to "No sound while your phone is on vibrate. Nothing is sent to the terminal.",
             TryHint.Muted to "No sound while your phone is muted. Nothing is sent to the terminal.",
             TryHint.OnlyMove to "Haptic feedback and Key sounds are off, so the keys only move.",
+            TryHint.Paused to "No sound while this audio output is too slow. Nothing is sent to the terminal.",
         )
         assertEquals(TryHint.entries.toSet(), words.keys)
         for ((hint, said) in words) {
@@ -488,6 +514,40 @@ class TypingSettingsTest {
         assertEquals("no other key moves", other, pixelsOf(esc))
         letTheTapEnd()
         assertEquals("Tab is back up", up, pixelsOf(tab))
+    }
+
+    @Test fun theAnsweringTapsTabIsOnItsWayUpInTheFramesAfterItsReleaseIsFeltAndUpNinetyMillisAfterIt() {
+        show()
+        bringTryBar()
+        val tab = keyTestTag("Tab", "keyboard-try")
+        val up = pixelsOf(tab)
+        compose.mainClock.autoAdvance = false
+        val picked = compose.mainClock.currentTime
+        node("keyboard-feel-water").performSemanticsAction(SemanticsActions.OnClick)
+        // Down from the frame after the pick, and still down in the last frame before its release.
+        compose.mainClock.advanceTimeByFrame()
+        val down = pixelsOf(tab)
+        assertTrue("Tab is drawn down", down != up)
+        compose.mainClock.advanceTimeBy(80)
+        assertEquals(picked + 96, compose.mainClock.currentTime)
+        assertEquals("Tab is still down", down, pixelsOf(tab))
+        assertEquals(listOf(mark(KeyMoment.Down)), out.played)
+        // The release is felt 110 ms after the press, and the key is let go at that very moment, by that time.
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Up)), out.played)
+        assertEquals(listOf(picked + 110), timeAsked)
+        // The first frame after it (a test's frame comes 16 ms after it is asked for) draws the face on its way:
+        // neither down nor up. Left to the composition that sees the tap end, it would still be down here, and for
+        // a frame more: seen two or three frames after it was felt.
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(picked + 128, compose.mainClock.currentTime)
+        val rising = pixelsOf(tab)
+        assertTrue("Tab is on its way up", rising != down && rising != up)
+        // Up 90 ms after the release, at the first frame past it.
+        compose.mainClock.advanceTimeBy(80)
+        assertEquals(picked + 208, compose.mainClock.currentTime)
+        assertEquals("Tab is back up", up, pixelsOf(tab))
+        compose.mainClock.autoAdvance = true
     }
 
     @Test fun aFingerOnTabIsToldToTheRules() {

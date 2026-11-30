@@ -1,18 +1,20 @@
 package io.github.yhzion.velo.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
-import io.github.yhzion.velo.KeySoundNative
 import io.github.yhzion.velo.TypingFeelNative
 
 // The Typing group of Settings › Keyboard lets the user choose and try the key feel (#402, boards SetTyping,
-// SetFeelSpec). What it dims, what it says of the phone and when a change is answered with a tap are the core's
-// (native/src/input/TypingFeel.zig); this file names its answers, the six feels and the three loudnesses.
+// SetFeelSpec). What it dims, what it says of the phone and of the audio output, and when a change is answered with a
+// tap are the core's (native/src/input/TypingFeel.zig); this file names its answers, the six feels and the three
+// loudnesses.
 
-/** What the group says under Key sounds of a phone that keeps them silent: the core's `Note`. */
+/** What the group says under Key sounds of what keeps them silent, the phone or the audio output: the core's `Note`. */
 enum class PhoneNote(val code: Int, internal val zigName: String, val words: String?) {
     None(0, "none", null),
     Vibrate(1, "vibrate", "Your phone is on vibrate, so keys make no sound."),
-    Muted(2, "muted", "Your phone is muted, so keys make no sound.");
+    Muted(2, "muted", "Your phone is muted, so keys make no sound."),
+    /** The output the key sounds would play on is too slow for them (Bluetooth, an output with no fast path, #385). */
+    Paused(3, "paused", "Paused: this audio output is too slow.");
 
     companion object {
         fun ofCode(code: Int): PhoneNote = entries.firstOrNull { it.code == code } ?: None
@@ -24,7 +26,8 @@ enum class TryHint(val code: Int, internal val zigName: String, val words: Strin
     Press(0, "press", "Press a key to hear and feel it. Nothing is sent to the terminal."),
     Vibrate(1, "vibrate", "No sound while your phone is on vibrate. Nothing is sent to the terminal."),
     Muted(2, "muted", "No sound while your phone is muted. Nothing is sent to the terminal."),
-    OnlyMove(3, "only_move", "Haptic feedback and Key sounds are off, so the keys only move.");
+    OnlyMove(3, "only_move", "Haptic feedback and Key sounds are off, so the keys only move."),
+    Paused(4, "paused", "No sound while this audio output is too slow. Nothing is sent to the terminal.");
 
     companion object {
         fun ofCode(code: Int): TryHint = entries.firstOrNull { it.code == code } ?: Press
@@ -51,7 +54,7 @@ data class TypingGroup(val volumeDimmed: Boolean, val feelDimmed: Boolean, val n
     companion object {
         /** A group packed as the core packs it (`TypingFeel.zig` `pack`). */
         fun unpack(packed: Int): TypingGroup =
-            TypingGroup(packed and 1 != 0, packed and 2 != 0, PhoneNote.ofCode((packed shr 2) and 3), TryHint.ofCode((packed shr 4) and 3))
+            TypingGroup(packed and 1 != 0, packed and 2 != 0, PhoneNote.ofCode((packed shr 2) and 3), TryHint.ofCode((packed shr 4) and 7))
     }
 }
 
@@ -61,8 +64,11 @@ data class TypingGroup(val volumeDimmed: Boolean, val feelDimmed: Boolean, val n
  * [LocalTypingFeelRules].
  */
 interface TypingFeelRules {
-    /** The group with Haptic feedback [haptics], Key sounds [keySounds] and the phone's ringer in [ringerMode] (`AudioManager`'s). */
-    fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int): TypingGroup
+    /**
+     * The group with Haptic feedback [haptics], Key sounds [keySounds], the phone's ringer in [ringerMode]
+     * (`AudioManager`'s) and the key sounds paused on an output too slow for them or not ([outputSlow]).
+     */
+    fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): TypingGroup
 
     /**
      * Whether [change] is answered with one tap of the Try it bar's Tab key. [on]: what a switch was turned to (true for
@@ -76,7 +82,8 @@ interface TypingFeelRules {
 
 /** The core's rules for the Typing group ([TypingFeelNative]). */
 object NativeTypingFeelRules : TypingFeelRules {
-    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int) = TypingGroup.unpack(TypingFeelNative.group(haptics, keySounds, ringerMode))
+    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean) =
+        TypingGroup.unpack(TypingFeelNative.group(haptics, keySounds, ringerMode, outputSlow))
     override fun tap(change: TypingChange, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean) =
         TypingFeelNative.tap(change.code, on, haptics, keySounds, tabHeld)
     override val tapMillis: Int by lazy { TypingFeelNative.tapMillis() }
@@ -87,7 +94,8 @@ val LocalTypingFeelRules = staticCompositionLocalOf<TypingFeelRules> { NativeTyp
 
 /**
  * The key sounds as the Typing group uses them: the app's [io.github.yhzion.velo.KeySounds] (#385), whose gate decides
- * what is heard. A test gives one that records.
+ * what is heard. A test gives one that records. A setting saved needs no telling here: the settings tell the gate
+ * themselves ([io.github.yhzion.velo.Settings.saveKeySound] and the two beside it).
  */
 interface TypingSounds {
     /**
@@ -96,8 +104,11 @@ interface TypingSounds {
      */
     val ringerMode: Int
 
-    /** Key sounds, the key feel or the loudness was saved: the sounds follow it. */
-    fun settingChanged()
+    /**
+     * Whether the key sounds pause because their output is too slow for them, as the gate last heard of it, a state:
+     * the group says so under Key sounds. False with no sound to play.
+     */
+    val outputSlow: Boolean
 
     /** Plays the press and the release of the feel [preset] once at [volume], if a key sound may be heard. */
     fun preview(preset: String, volume: String)
@@ -107,18 +118,6 @@ interface TypingSounds {
 
     /** A bar of keys of [owner] is [shown] or gone: the sounds are ready while any is shown. */
     fun barShown(owner: Any, shown: Boolean)
-}
-
-/**
- * No key sounds: nothing is heard, and nothing is known of the phone's ringer. What the Keyboard settings get where
- * no host gives them the app's.
- */
-object SilentTypingSounds : TypingSounds {
-    override val ringerMode: Int get() = KeySoundNative.RINGER_UNKNOWN
-    override fun settingChanged() {}
-    override fun preview(preset: String, volume: String) {}
-    override fun stroke(stroke: KeyStroke, barPosition: Float) {}
-    override fun barShown(owner: Any, shown: Boolean) {}
 }
 
 /** What the Typing group calls a key feel ([KeyFeelPreset], #401): its name on the board SetTyping. */

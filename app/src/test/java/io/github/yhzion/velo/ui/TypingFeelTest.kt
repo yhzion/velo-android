@@ -25,6 +25,10 @@ class TypingFeelTest {
         assertEquals(TypingGroup(volumeDimmed = true, feelDimmed = true, note = PhoneNote.None, hint = TryHint.OnlyMove), TypingGroup.unpack(0b11_0011))
         assertEquals(plain.copy(note = PhoneNote.Muted, hint = TryHint.Muted), TypingGroup.unpack(0b10_1000))
         assertEquals(plain.copy(note = PhoneNote.Vibrate, hint = TryHint.Vibrate), TypingGroup.unpack(0b01_0100))
+        // The note of an output too slow, and the hint that takes a third bit.
+        assertEquals(plain.copy(note = PhoneNote.Paused), TypingGroup.unpack(0b1100))
+        assertEquals(plain.copy(hint = TryHint.Paused), TypingGroup.unpack(0b100_0000))
+        assertEquals(plain.copy(note = PhoneNote.Paused, hint = TryHint.Paused), TypingGroup.unpack(0b100_1100))
     }
 
     @Test fun eachCodeIsTheCores() {

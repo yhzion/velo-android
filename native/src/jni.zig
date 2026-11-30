@@ -1667,11 +1667,11 @@ export fn Java_io_github_yhzion_velo_KeySoundNative_report(env: Env, _: c.jclass
 
 const typing_feel = @import("input/TypingFeel.zig");
 
-/// group(haptics: Boolean, keySounds: Boolean, ringerMode: Int): Int  The group as it is shown,
-/// packed as typing_feel.pack: Volume dimmed in bit 0, the key feels dimmed in bit 1, the note
-/// about the phone in bits 2-3 and the Try it bar's hint in bits 4-5.
-export fn Java_io_github_yhzion_velo_TypingFeelNative_group(_: Env, _: c.jclass, haptics: c.jboolean, key_sounds: c.jboolean, ringer_mode: c.jint) callconv(.c) c.jint {
-    return typing_feel.groupCodes(haptics != 0, key_sounds != 0, ringer_mode);
+/// group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): Int  The
+/// group as it is shown, packed as typing_feel.pack: Volume dimmed in bit 0, the key feels dimmed
+/// in bit 1, the note under Key sounds in bits 2-3 and the Try it bar's hint in bits 4-6.
+export fn Java_io_github_yhzion_velo_TypingFeelNative_group(_: Env, _: c.jclass, haptics: c.jboolean, key_sounds: c.jboolean, ringer_mode: c.jint, output_slow: c.jboolean) callconv(.c) c.jint {
+    return typing_feel.groupCodes(haptics != 0, key_sounds != 0, ringer_mode, output_slow != 0);
 }
 
 /// tap(change: Int, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean): Boolean

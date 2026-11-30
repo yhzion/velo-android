@@ -79,7 +79,7 @@ class TypingSpeechTest {
         sounds.ringerMode = AudioManager.RINGER_MODE_VIBRATE
         typing.group = typing.group.copy(note = PhoneNote.Vibrate, hint = TryHint.Vibrate)
         live.settle()
-        assertEquals(Triple(true, true, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
+        assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
         assertEquals(
             setOf(
                 polite to listOf("Your phone is on vibrate, so keys make no sound."),

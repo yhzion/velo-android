@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import android.media.AudioManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -27,9 +28,21 @@ val BoardKeyRules: KeyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
  */
 val BoardTypingRules: TypingFeelRules = object : TypingFeelRules {
     private val plain = TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)
-    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int) = plain
+    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean) = plain
     override fun tap(change: TypingChange, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean) = true
     override val tapMillis = 110
+}
+
+/**
+ * Key sounds that play nothing and keep nothing, on a phone that rings: what a test that only draws the Keyboard
+ * settings gives them (#402). One for all, as [BoardTypingRules] is.
+ */
+val BoardTypingSounds: TypingSounds = object : TypingSounds {
+    override val ringerMode = AudioManager.RINGER_MODE_NORMAL
+    override val outputSlow = false
+    override fun preview(preset: String, volume: String) {}
+    override fun stroke(stroke: KeyStroke, barPosition: Float) {}
+    override fun barShown(owner: Any, shown: Boolean) {}
 }
 
 /** [content] with [BoardKeyRules], and [BoardTypingRules] for a test that draws the Keyboard settings. */

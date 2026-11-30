@@ -49,6 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -281,7 +283,7 @@ enum class KeyTouch {
  * the way back up as the finger leaves. [scope] lives as long as the cap, so a way back up outlasts the pointer
  * input that began it.
  */
-private class KeyCapPress(private val scope: CoroutineScope) {
+internal class KeyCapPress(private val scope: CoroutineScope) {
     var held by mutableStateOf(false)
     var depth by mutableFloatStateOf(0f)
     /** Counts the fingers that came down: a press that began and ended between two compositions is still seen to have ended. */
@@ -326,6 +328,52 @@ private class KeyCapPress(private val scope: CoroutineScope) {
 private const val MaxRiseLeadNanos = 100_000_000L
 
 /**
+ * A tap shown on a key with no finger on it (the Keyboard settings' answer to a change, #402): the [KeyCap] given it
+ * draws its face held from [down] to [up]. Like a finger's press it never waits for a composition: [up] starts the
+ * face's way back at once, counted from when the tap ended, so the release is seen at the moment it is felt and heard.
+ */
+@Stable
+class ShownTap {
+    /** Whether the face is drawn held now. */
+    var held by mutableStateOf(false)
+        private set
+    /** The press of the cap that shows the tap, while one does, and whether anything else holds that cap's face down. */
+    private var press: KeyCapPress? = null
+    private var heldOtherwise: () -> Boolean = { false }
+
+    /** The key goes down: its face is drawn held from the next frame. */
+    fun down() {
+        held = true
+        press?.stay()
+    }
+
+    /**
+     * The key comes back up, as after a finger: [sinceMillis] is when the tap ended, on the clock the frames are told
+     * by, and the way up is counted from then ([KeyCapPress.rise]). A face a finger or a latch holds stays where it is:
+     * the tap is no longer shown, and what holds the face lifts it.
+     */
+    fun up(sinceMillis: Long? = null) {
+        if (!held) return
+        held = false
+        if (!heldOtherwise()) press?.rise(sinceMillis)
+    }
+
+    /** The cap whose press is [press] shows the tap from now on; [heldOtherwise] says whether a finger, a key or a latch holds its face. */
+    internal fun shownOn(press: KeyCapPress, heldOtherwise: () -> Boolean) {
+        this.press = press
+        this.heldOtherwise = heldOtherwise
+        if (held) press.stay()
+    }
+
+    /** The cap whose press is [press] is gone. */
+    internal fun leftBy(press: KeyCapPress) {
+        if (this.press !== press) return
+        this.press = null
+        heldOtherwise = { false }
+    }
+}
+
+/**
  * A key on the key bar, drawn as a Velo keycap (Caps board, #381): a skirt `sizes.keyCap` high and at least
  * `sizes.key` wide, and standing in it a flat matte face that carries the legend. [label] names the key, not the glyph
  * drawn on it, and [group] picks the cap's colours (the key layout rules' answer for [label] unless given). The key takes the taps in all the room its bar gives it; its cap
@@ -345,8 +393,9 @@ private const val MaxRiseLeadNanos = 100_000_000L
  * A key that is not [enabled] takes no tap and is drawn whole at [KeyCapColors.pausedAlpha], its colours and its legend
  * as they are. The cap with the keyboard's focus has a ring of the accent around it.
  *
- * While [pressed], the face is drawn as a finger holds it, with none on it, and comes back up as after a finger once
- * it ends: a tap the screen shows on its own (the Keyboard settings' answer to a change, #402). It tells no [onTouch].
+ * While [shown] is held ([ShownTap]), the face is drawn as a finger holds it, with none on it, and comes back up as
+ * after a finger from the moment it ends: a tap the screen shows on its own (the Keyboard settings' answer to a change,
+ * #402). It tells no [onTouch].
  */
 @Composable
 fun KeyCap(
@@ -355,7 +404,7 @@ fun KeyCap(
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
     group: KeyCapGroup = rememberKeyCapGroup(label), sticky: Boolean = false, onTouch: (KeyTouch) -> Unit = {},
-    pressed: Boolean = false,
+    shown: ShownTap? = null,
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
@@ -368,15 +417,20 @@ fun KeyCap(
     val focused by presses.collectIsFocusedAsState()
     val scope = rememberCoroutineScope()
     val press = remember(scope) { KeyCapPress(scope) }
-    val down = press.held || keyHeld || latched || pressed
+    val latchedNow by rememberUpdatedState(latched)
+    if (shown != null) DisposableEffect(shown, press) {
+        shown.shownOn(press) { press.held || keyHeldState.value || latchedNow }
+        onDispose { shown.leftBy(press) }
+    }
+    val down = press.held || keyHeld || latched || shown?.held == true
     // Back up only once neither a finger nor the latch holds the face: a modifier that latches as the finger leaves never rises.
     // A key that is not sticky is on its way already, from the pointer input.
     LaunchedEffect(down, press.count) { if (down) press.stay() else press.rise() }
     val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
     // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes.
-    val depth = remember(press, latched, pressed) { { if (press.held || keyHeldState.value || latched || pressed) 1f else press.depth } }
+    val depth = remember(press, latched, shown) { { if (press.held || keyHeldState.value || latched || shown?.held == true) 1f else press.depth } }
     // A held face is its bottom colour throughout; an armed one keeps the blue's own gradient.
-    val darken = remember(press, latched, pressed) { { if (press.held || keyHeldState.value || pressed) 1f else if (latched) 0f else press.depth } }
+    val darken = remember(press, latched, shown) { { if (press.held || keyHeldState.value || shown?.held == true) 1f else if (latched) 0f else press.depth } }
     val color = tone.legend
     val seed = label.hashCode()
     val ring = if (focused && enabled) c.accent else null

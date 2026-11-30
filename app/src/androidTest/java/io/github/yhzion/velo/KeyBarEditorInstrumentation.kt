@@ -21,10 +21,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import io.github.yhzion.velo.ui.KeyBarLayout
+import io.github.yhzion.velo.ui.KeyStroke
 import io.github.yhzion.velo.ui.KeyboardSettings
 import io.github.yhzion.velo.ui.LocalSettingsOpen
 import io.github.yhzion.velo.ui.SettingsOpen
 import io.github.yhzion.velo.ui.StartPreviewActivity
+import io.github.yhzion.velo.ui.TypingSounds
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 
@@ -98,7 +100,7 @@ class KeyBarEditorInstrumentation : Instrumentation() {
                     setContent {
                         CompositionLocalProvider(LocalSettingsOpen provides SettingsOpen(keyBarLayout = layout)) {
                             VeloTheme(UiSize.Medium) {
-                                Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+                                Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, NoTypingSounds) }
                             }
                         }
                     }
@@ -405,4 +407,13 @@ class KeyBarEditorInstrumentation : Instrumentation() {
         val ROW = listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace")
         val MOVES = setOf("Move earlier", "Move later", "Remove")
     }
+}
+
+/** No key sounds: this instrumentation is about the key bar's editor, and the phone it runs on stays silent. */
+private object NoTypingSounds : TypingSounds {
+    override val ringerMode: Int get() = KeySoundNative.RINGER_UNKNOWN
+    override val outputSlow: Boolean get() = false
+    override fun preview(preset: String, volume: String) {}
+    override fun stroke(stroke: KeyStroke, barPosition: Float) {}
+    override fun barShown(owner: Any, shown: Boolean) {}
 }

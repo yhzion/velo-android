@@ -39,7 +39,7 @@ class KeyboardChipsTest {
             CompositionLocalProvider(
                 LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides FakeReorderRules(),
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.OneRow),
-            ) { VeloTheme(UiSize.Medium) { KeyboardSettings(settings) } }
+            ) { VeloTheme(UiSize.Medium) { KeyboardSettings(settings, BoardTypingSounds) } }
         }
         compose.waitForIdle()
     }

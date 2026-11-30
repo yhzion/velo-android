@@ -101,12 +101,12 @@ class KeyBarEditorTest {
      */
     @Composable
     private fun Page(pageHeight: Dp?, offered: Boolean) {
-        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
         else {
             val scroll = rememberPageScroll().also { page = it }
             // A page that scrolls and does not offer its scroll is one the editor cannot scroll.
             Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) {
-                CompositionLocalProvider(LocalPageScroll provides scroll.takeIf { offered }) { KeyboardSettings(settings) }
+                CompositionLocalProvider(LocalPageScroll provides scroll.takeIf { offered }) { KeyboardSettings(settings, BoardTypingSounds) }
             }
         }
     }

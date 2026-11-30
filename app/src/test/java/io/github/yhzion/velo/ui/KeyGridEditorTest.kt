@@ -91,10 +91,10 @@ class KeyGridEditorTest {
      */
     @Composable
     private fun Page(pageHeight: Dp?) {
-        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
         else {
             val scroll = rememberPageScroll().also { page = it }
-            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings) } }
+            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings, BoardTypingSounds) } }
         }
     }
 

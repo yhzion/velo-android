@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +42,7 @@ import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.SettingRow
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.VeloSegmented
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -53,9 +56,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Typing, in Settings › Keyboard (#402, boards SetTyping and SetFeelSpec): the switches, how loud the key sounds are,
-// the six key feels, and a bar of keys to try them on. What is dimmed, what is said of the phone and when a change is
-// answered with a tap are the core's ([TypingFeelRules]); the bar is the workspace's own ([KeyBar], [KeyStrokes]), with
-// nowhere to send its keys.
+// the six key feels, and a bar of keys to try them on. What is dimmed, what is said of the phone and of the audio
+// output, and when a change is answered with a tap are the core's ([TypingFeelRules]); the bar is the workspace's own
+// ([KeyBar], [KeyStrokes]), with nowhere to send its keys.
 
 /** What Typing's switches say under their names. */
 internal const val HapticsCaption = "Each key clicks as it goes down and comes back up."
@@ -87,18 +90,25 @@ internal fun tryKeyName(key: String): String = "Try ${spokenKeyName(key)}"
 internal fun tryKeyPosition(key: String): Float = (TryKeys.indexOf(key).coerceAtLeast(0) + 0.5f) / TryKeys.size
 
 /**
+ * The time now, in ms, on the clock the frames and the touches are told by (`SystemClock.uptimeMillis`): when the tap
+ * that answers a change ends, for the key's way back up ([ShownTap.up]). A test, whose frames have a clock of their
+ * own, gives that one.
+ */
+internal val LocalUptimeMillis = staticCompositionLocalOf<() -> Long> { SystemClock::uptimeMillis }
+
+/**
  * The tap that answers a change of setting (board SetTyping `tap`): the bar's Tab key is shown going down and, after
  * the rules' time, coming back up, and it is felt and heard as far as the senses are on, as the group is set at that
  * moment. Whether a change is answered is the core's ([TypingFeelRules.tap]).
  *
  * The sound of a tap is one call that plays its press and its release, and nothing takes the release back. So every
  * tap is felt whole too: its release is felt the rules' time after its press, whatever follows it (another pick before
- * it ends, a finger on the key), and the feel stays on the sound's beat.
+ * it ends, a finger on the key), and the feel stays on the sound's beat. The key's way back up is counted from the
+ * moment its release is felt ([uptimeMillis]), as a finger's is from its leaving.
  */
-private class AnsweringTap(private val scope: CoroutineScope) {
-    /** Whether the bar draws the key down now, with no finger on it. */
-    var shown by mutableStateOf(false)
-        private set
+private class AnsweringTap(private val scope: CoroutineScope, private val uptimeMillis: () -> Long) {
+    /** The tap as the bar's key shows it: down now, with no finger on it, or not. */
+    val shown = ShownTap()
     private var held = false
     /** The taps whose release is still to come. */
     private var down = 0
@@ -114,14 +124,15 @@ private class AnsweringTap(private val scope: CoroutineScope) {
         if (!rules.tap(change, on, s.haptics, s.keySounds, held)) return
         // A tap that follows one still down keeps the key down: it comes up with the last one's release.
         down++
-        shown = true
+        shown.down()
         // The feel as it is set now, for the press and for its release: a pick made before the release is another tap's.
         val preset = s.keyFeelPreset
         feel.play(group, KeyMoment.Down, preset = preset)
         sounds.preview(s.keySound, s.keySoundVolume)
         scope.launch {
             delay(rules.tapMillis.toLong())
-            if (--down == 0) shown = false
+            // Seen from the moment it is felt: the face is on its way up in the frame that follows.
+            if (--down == 0) shown.up(uptimeMillis())
             feel.play(group, KeyMoment.Up, preset = preset)
         }
     }
@@ -129,7 +140,7 @@ private class AnsweringTap(private val scope: CoroutineScope) {
     /** A finger did [touch] on the key: from its landing the finger holds the face, and the tap is no longer shown. */
     fun finger(touch: KeyTouch) {
         held = touch == KeyTouch.Down
-        if (held) shown = false
+        if (held) shown.up()
     }
 }
 
@@ -142,12 +153,13 @@ private class AnsweringTap(private val scope: CoroutineScope) {
 internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
     val space = VeloTheme.space
     val rules = LocalTypingFeelRules.current
-    val group = rules.group(s.haptics, s.keySounds, sounds.ringerMode)
+    val group = rules.group(s.haptics, s.keySounds, sounds.ringerMode, sounds.outputSlow)
     // The settings themselves, read at each moment: the switch turned on is felt in the tap that answers it, and a feel
     // picked is the one a key of the bar has from then on.
     val feel = rememberKeyFeel({ s.haptics }, { s.keyFeelPreset })
     val scope = rememberCoroutineScope()
-    val tap = remember(scope) { AnsweringTap(scope) }
+    val uptimeMillis = LocalUptimeMillis.current
+    val tap = remember(scope, uptimeMillis) { AnsweringTap(scope, uptimeMillis) }
     tap.rules = rules
     tap.feel = feel
     tap.sounds = sounds
@@ -164,11 +176,11 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
         GroupDivider()
         SwitchRow("Key sounds", s.keySounds, { on ->
             s.saveKeySounds(on)
-            sounds.settingChanged()
             tap.answer(TypingChange.KeySounds, on)
         }, subtitle = KeySoundsCaption, tag = "keyboard-key-sounds", subtitleLine = CaptionLine)
         group.note.words?.let { words ->
-            // Said once as it comes and as it changes: the phone was silenced, or let ring, while the page is open.
+            // Said once as it comes and as it changes: the phone was silenced or let ring, or the output was judged too
+            // slow, while the page is open.
             WarningNote(words, Modifier.groupBleed().padding(start = space.s12, end = space.s12, bottom = space.s12).testTag("keyboard-ringer-note")
                 .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
         }
@@ -177,14 +189,12 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
             VeloSegmented(KeyVolume.entries, KeyVolume.of(s.keySoundVolume), { it.label }, Modifier.testTag("keyboard-volume-switch"),
                 optionTag = { "keyboard-volume-${it.id}" }, cellPadding = VeloTheme.medium(14.dp), enabled = !group.volumeDimmed) { volume ->
                 s.saveKeySoundVolume(volume.id)
-                sounds.settingChanged()
                 tap.answer(TypingChange.Volume)
             }
         }
         GroupDivider()
         KeyFeelList(s.keyFeelPreset, group.feelDimmed) { choice ->
             s.saveKeySound(choice.setting)
-            sounds.settingChanged()
             tap.answer(TypingChange.Feel)
         }
         TryIt(s, sounds, feel, tap)
@@ -241,6 +251,7 @@ private fun TryIt(s: Settings, sounds: TypingSounds, feel: KeyFeelPlayer, tap: A
     val layout = LocalKeyLayoutRules.current
     val groups = remember(layout) { TryKeys.associateWith(layout::group) }
     var armed by remember { mutableStateOf(emptySet<String>()) }
+    val taps = remember(tap) { mapOf(TryTapKey to tap.shown) }
     val strokes = rememberKeyStrokes(feel, { stroke -> sounds.stroke(stroke, tryKeyPosition(stroke.key)) })
     val owner = remember { Any() }
     DisposableEffect(sounds) {
@@ -256,14 +267,12 @@ private fun TryIt(s: Settings, sounds: TypingSounds, feel: KeyFeelPlayer, tap: A
                 if (key == TryTapKey) tap.finger(touch)
                 strokes.touch(key, groups.getValue(key), touch, key in REPEAT_KEYS, key in armed)
             },
-            tag = "keyboard-try", spoken = ::tryKeyName, pressed = if (tap.shown) TryTapped else emptySet()) { key, repeated ->
+            tag = "keyboard-try", spoken = ::tryKeyName, taps = taps) { key, repeated ->
             strokes.sent(key, groups.getValue(key), repeated, key in REPEAT_KEYS, key in armed)
             armed = if (key in StickyKeys) toggleSticky(armed, key) else emptySet()
         }
     }
 }
-
-private val TryTapped = setOf(TryTapKey)
 
 /** The line of the Try it bar's title: 16 at 12, as the canvas sets it. */
 private val TryTitleLine = (16f / 12f).em

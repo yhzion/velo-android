@@ -1,28 +1,33 @@
 //! What the Typing group of Settings › Keyboard shows and answers with (#402, boards SetTyping,
-//! SetFeelSpec): which of its controls are dimmed, what it says of a phone that keeps the key
-//! sounds silent, what the line under the Try it bar says, and whether a change of setting is
-//! answered with one tap of the bar's Tab key.
+//! SetFeelSpec): which of its controls are dimmed, what it says of a phone or an audio output
+//! that keeps the key sounds silent, what the line under the Try it bar says, and whether a
+//! change of setting is answered with one tap of the bar's Tab key.
 //!
 //! Pure, std only, no state. The phone's ringer mode is `AudioManager.getRingerMode()` as the
-//! gate of the key sounds reads it (`audio/KeyGate.zig`): the note and the gate judge by the
-//! same number, so the group never says the keys sound while the gate keeps them silent.
+//! gate of the key sounds reads it (`audio/KeyGate.zig`), and whether the output is too slow is
+//! what the stream was judged (`KeyGate.Judging`): the note and the gate judge by the same
+//! facts, so the group never says the keys sound while the gate keeps them silent.
 const std = @import("std");
 const key_gate = @import("../audio/KeyGate.zig");
+const key_stroke = @import("KeyStroke.zig");
 
 /// Android's `AudioManager.RINGER_MODE_SILENT`.
 pub const ringer_silent: i32 = 0;
 /// Android's `AudioManager.RINGER_MODE_VIBRATE`.
 pub const ringer_vibrate: i32 = 1;
 
-/// What the group says under Key sounds of a phone that keeps them silent. Codes cross JNI as
-/// these numbers.
+/// What the group says under Key sounds of what keeps them silent: the phone, or the audio
+/// output. Codes cross JNI as these numbers.
 pub const Note = enum(u8) {
-    /// Nothing: the phone rings, its mode is not known yet, or Key sounds is off.
+    /// Nothing: the phone rings on an output fast enough, its mode is not known yet, or Key
+    /// sounds is off.
     none = 0,
     /// "Your phone is on vibrate, so keys make no sound."
     vibrate = 1,
     /// "Your phone is muted, so keys make no sound."
     muted = 2,
+    /// "Paused: this audio output is too slow."
+    paused = 3,
 };
 
 /// What the line under the Try it bar says. Codes cross JNI as these numbers.
@@ -35,6 +40,8 @@ pub const Hint = enum(u8) {
     muted = 2,
     /// "Haptic feedback and Key sounds are off, so the keys only move."
     only_move = 3,
+    /// "No sound while this audio output is too slow. Nothing is sent to the terminal."
+    paused = 4,
 };
 
 /// The group as it is shown.
@@ -48,11 +55,12 @@ pub const Group = struct {
     hint: Hint,
 };
 
-/// The group with Haptic feedback `haptics`, Key sounds `key_sounds` and the phone's ringer in
-/// `ringer_mode`. The Try it bar is never dimmed: with both senses off its keys still move, and
+/// The group with Haptic feedback `haptics`, Key sounds `key_sounds`, the phone's ringer in
+/// `ringer_mode`, and the key sounds' stream judged too slow or not (`output_slow`; false with
+/// no stream). The Try it bar is never dimmed: with both senses off its keys still move, and
 /// the hint says so.
-pub fn group(haptics: bool, key_sounds: bool, ringer_mode: i32) Group {
-    const note = silentPhone(key_sounds, ringer_mode);
+pub fn group(haptics: bool, key_sounds: bool, ringer_mode: i32, output_slow: bool) Group {
+    const note = silenced(key_sounds, ringer_mode, output_slow);
     return .{
         .volume_dimmed = !key_sounds,
         .feel_dimmed = !haptics and !key_sounds,
@@ -61,23 +69,25 @@ pub fn group(haptics: bool, key_sounds: bool, ringer_mode: i32) Group {
             .none => .press,
             .vibrate => .vibrate,
             .muted => .muted,
+            .paused => .paused,
         },
     };
 }
 
-/// A phone on vibrate or muted keeps the key sounds silent: said only while Key sounds is on, and
-/// only of a mode that was read. A mode this does not know says nothing.
-fn silentPhone(key_sounds: bool, ringer_mode: i32) Note {
+/// What keeps the key sounds silent, said only while Key sounds is on. A phone on vibrate or
+/// muted comes first, and only a mode that was read is spoken of: a mode this does not know
+/// says nothing of the phone. Otherwise an output too slow for key sounds pauses them.
+fn silenced(key_sounds: bool, ringer_mode: i32, output_slow: bool) Note {
     if (!key_sounds) return .none;
     return switch (ringer_mode) {
         ringer_vibrate => .vibrate,
         ringer_silent => .muted,
-        else => .none,
+        else => if (output_slow) .paused else .none,
     };
 }
 
 /// A group as it crosses JNI: `volume_dimmed` in bit 0, `feel_dimmed` in bit 1, the note's code
-/// in bits 2-3, the hint's in bits 4-5.
+/// in bits 2-3, the hint's in bits 4-6.
 pub fn pack(g: Group) i32 {
     return @as(i32, @intFromBool(g.volume_dimmed)) |
         (@as(i32, @intFromBool(g.feel_dimmed)) << 1) |
@@ -98,9 +108,9 @@ pub const Change = enum(u8) {
 };
 
 /// How long after it went down the Tab key of an answering tap comes back up, in ms (board
-/// SetTyping `tapMs`): the press and the release are seen, felt and heard this far apart.
-/// It stands here until `KeyStroke.tap_ms` (#385, which the sound's preview keeps too) is in.
-pub const tap_ms: u16 = 110;
+/// SetTyping `tapMs`): the press and the release are seen, felt and heard this far apart. It is
+/// the quick tap the sound's preview plays (`KeyStroke.tap_ms`), so the three keep one beat.
+pub const tap_ms: u16 = key_stroke.tap_ms;
 
 /// Whether `change` is answered with one tap of the Try it bar's Tab key, seen, and felt and
 /// heard as far as the senses are on. `on`: what a switch was turned to (a pick passes true).
@@ -120,8 +130,8 @@ pub fn tap(change: Change, on: bool, haptics: bool, key_sounds: bool, tab_held: 
 }
 
 /// `group` as it crosses JNI.
-pub fn groupCodes(haptics: bool, key_sounds: bool, ringer_mode: i32) i32 {
-    return pack(group(haptics, key_sounds, ringer_mode));
+pub fn groupCodes(haptics: bool, key_sounds: bool, ringer_mode: i32, output_slow: bool) i32 {
+    return pack(group(haptics, key_sounds, ringer_mode, output_slow));
 }
 
 /// `tap` from a code as it crosses JNI: an unknown change answers nothing.
@@ -144,19 +154,19 @@ test "the ringer modes are Android's, and the gate's" {
 
 test "the board's five states (SetFeelSpec, the states table)" {
     // Both on, the phone rings: everything can be chosen, nothing is said of the phone.
-    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .press }, group(true, true, ringer_normal));
+    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .press }, group(true, true, ringer_normal, false));
     // Both on, the phone on vibrate, then muted: the note and the hint say why nothing is heard.
-    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .vibrate, .hint = .vibrate }, group(true, true, ringer_vibrate));
-    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .muted, .hint = .muted }, group(true, true, ringer_silent));
+    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .vibrate, .hint = .vibrate }, group(true, true, ringer_vibrate, false));
+    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .muted, .hint = .muted }, group(true, true, ringer_silent, false));
     // Key sounds off: Volume is dimmed, whatever the phone is set to; the feels stay.
     for ([_]i32{ ringer_normal, ringer_vibrate, ringer_silent, ringer_unknown }) |mode| {
-        try testing.expectEqual(Group{ .volume_dimmed = true, .feel_dimmed = false, .note = .none, .hint = .press }, group(true, false, mode));
+        try testing.expectEqual(Group{ .volume_dimmed = true, .feel_dimmed = false, .note = .none, .hint = .press }, group(true, false, mode, false));
     }
     // Haptic feedback off, Key sounds on: nothing is dimmed.
-    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .press }, group(false, true, ringer_normal));
+    try testing.expectEqual(Group{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .press }, group(false, true, ringer_normal, false));
     // Both off: Volume and the feels are dimmed, and the keys only move.
     for ([_]i32{ ringer_normal, ringer_vibrate, ringer_silent, ringer_unknown }) |mode| {
-        try testing.expectEqual(Group{ .volume_dimmed = true, .feel_dimmed = true, .note = .none, .hint = .only_move }, group(false, false, mode));
+        try testing.expectEqual(Group{ .volume_dimmed = true, .feel_dimmed = true, .note = .none, .hint = .only_move }, group(false, false, mode, false));
     }
 }
 
@@ -164,7 +174,7 @@ test "Volume is dimmed exactly while Key sounds is off; the feels exactly while 
     for ([_]bool{ false, true }) |haptics| {
         for ([_]bool{ false, true }) |sounds| {
             for ([_]i32{ ringer_silent, ringer_vibrate, ringer_normal, ringer_unknown, 3, -7 }) |mode| {
-                const g = group(haptics, sounds, mode);
+                const g = group(haptics, sounds, mode, false);
                 try testing.expectEqual(!sounds, g.volume_dimmed);
                 try testing.expectEqual(!haptics and !sounds, g.feel_dimmed);
             }
@@ -175,27 +185,57 @@ test "Volume is dimmed exactly while Key sounds is off; the feels exactly while 
 test "the phone is spoken of only while Key sounds is on, and only of a mode that keeps them silent" {
     // Haptic feedback changes nothing of the note.
     for ([_]bool{ false, true }) |haptics| {
-        try testing.expectEqual(Note.vibrate, group(haptics, true, ringer_vibrate).note);
-        try testing.expectEqual(Note.muted, group(haptics, true, ringer_silent).note);
-        try testing.expectEqual(Note.none, group(haptics, true, ringer_normal).note);
+        try testing.expectEqual(Note.vibrate, group(haptics, true, ringer_vibrate, false).note);
+        try testing.expectEqual(Note.muted, group(haptics, true, ringer_silent, false).note);
+        try testing.expectEqual(Note.none, group(haptics, true, ringer_normal, false).note);
         // Not read yet, or a mode Android adds later: nothing is claimed of the phone.
-        try testing.expectEqual(Note.none, group(haptics, true, ringer_unknown).note);
-        try testing.expectEqual(Note.none, group(haptics, true, 3).note);
-        try testing.expectEqual(Note.none, group(haptics, true, std.math.minInt(i32)).note);
+        try testing.expectEqual(Note.none, group(haptics, true, ringer_unknown, false).note);
+        try testing.expectEqual(Note.none, group(haptics, true, 3, false).note);
+        try testing.expectEqual(Note.none, group(haptics, true, std.math.minInt(i32), false).note);
         // Key sounds off: the phone's mode is not why the keys are silent.
-        try testing.expectEqual(Note.none, group(haptics, false, ringer_vibrate).note);
-        try testing.expectEqual(Note.none, group(haptics, false, ringer_silent).note);
+        try testing.expectEqual(Note.none, group(haptics, false, ringer_vibrate, false).note);
+        try testing.expectEqual(Note.none, group(haptics, false, ringer_silent, false).note);
+    }
+}
+
+test "an output too slow pauses the key sounds: said while Key sounds is on and the phone is not what silences them" {
+    for ([_]bool{ false, true }) |haptics| {
+        // The phone rings, or its mode is not one that silences: the output is why nothing is heard.
+        for ([_]i32{ ringer_normal, ringer_unknown, 3, -7 }) |mode| {
+            try testing.expectEqual(Note.paused, group(haptics, true, mode, true).note);
+            try testing.expectEqual(Hint.paused, group(haptics, true, mode, true).hint);
+        }
+        // A silent phone comes first: nothing would be heard on a fast output either.
+        try testing.expectEqual(Note.vibrate, group(haptics, true, ringer_vibrate, true).note);
+        try testing.expectEqual(Hint.vibrate, group(haptics, true, ringer_vibrate, true).hint);
+        try testing.expectEqual(Note.muted, group(haptics, true, ringer_silent, true).note);
+        try testing.expectEqual(Hint.muted, group(haptics, true, ringer_silent, true).hint);
+        // Key sounds off: no sound is paused.
+        for ([_]i32{ ringer_silent, ringer_vibrate, ringer_normal, ringer_unknown }) |mode| {
+            try testing.expectEqual(Note.none, group(haptics, false, mode, true).note);
+        }
+    }
+    try testing.expectEqual(Hint.press, group(true, false, ringer_normal, true).hint);
+    try testing.expectEqual(Hint.only_move, group(false, false, ringer_normal, true).hint);
+    // What is dimmed does not follow the output.
+    for ([_]bool{ false, true }) |haptics| {
+        for ([_]bool{ false, true }) |sounds| {
+            const fast = group(haptics, sounds, ringer_normal, false);
+            const slow = group(haptics, sounds, ringer_normal, true);
+            try testing.expectEqual(fast.volume_dimmed, slow.volume_dimmed);
+            try testing.expectEqual(fast.feel_dimmed, slow.feel_dimmed);
+        }
     }
 }
 
 test "the hint follows the note, unless neither sense is on" {
     // With the sound alone on, a silent phone leaves nothing to hear: the hint says so.
-    try testing.expectEqual(Hint.vibrate, group(false, true, ringer_vibrate).hint);
-    try testing.expectEqual(Hint.muted, group(false, true, ringer_silent).hint);
-    try testing.expectEqual(Hint.press, group(false, true, ringer_unknown).hint);
+    try testing.expectEqual(Hint.vibrate, group(false, true, ringer_vibrate, false).hint);
+    try testing.expectEqual(Hint.muted, group(false, true, ringer_silent, false).hint);
+    try testing.expectEqual(Hint.press, group(false, true, ringer_unknown, false).hint);
     // With the haptics alone on, the phone's mode is not spoken of.
-    try testing.expectEqual(Hint.press, group(true, false, ringer_silent).hint);
-    try testing.expectEqual(Hint.only_move, group(false, false, ringer_silent).hint);
+    try testing.expectEqual(Hint.press, group(true, false, ringer_silent, false).hint);
+    try testing.expectEqual(Hint.only_move, group(false, false, ringer_silent, false).hint);
 }
 
 test "the note and the hint of every state" {
@@ -210,14 +250,14 @@ test "the note and the hint of every state" {
     };
     for (table) |want| {
         for (modes, 0..) |mode, i| {
-            const g = group(want.haptics, want.sounds, mode);
+            const g = group(want.haptics, want.sounds, mode, false);
             try testing.expectEqual(want.notes[i], g.note);
             try testing.expectEqual(want.hints[i], g.hint);
         }
     }
 }
 
-test "a group crosses JNI in six bits" {
+test "a group crosses JNI in seven bits" {
     try testing.expectEqual(@as(i32, 0), pack(.{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .press }));
     try testing.expectEqual(@as(i32, 0b01), pack(.{ .volume_dimmed = true, .feel_dimmed = false, .note = .none, .hint = .press }));
     try testing.expectEqual(@as(i32, 0b10), pack(.{ .volume_dimmed = false, .feel_dimmed = true, .note = .none, .hint = .press }));
@@ -226,9 +266,25 @@ test "a group crosses JNI in six bits" {
     try testing.expectEqual(@as(i32, 0b01_0000), pack(.{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .vibrate }));
     try testing.expectEqual(@as(i32, 0b10_0000), pack(.{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .muted }));
     try testing.expectEqual(@as(i32, 0b11_0011), pack(.{ .volume_dimmed = true, .feel_dimmed = true, .note = .none, .hint = .only_move }));
-    try testing.expectEqual(@as(i32, 0b10_1000), groupCodes(true, true, ringer_silent));
-    try testing.expectEqual(@as(i32, 0b01_0100), groupCodes(false, true, ringer_vibrate));
-    try testing.expectEqual(@as(i32, 0b11_0011), groupCodes(false, false, ringer_vibrate));
+    try testing.expectEqual(@as(i32, 0b1100), pack(.{ .volume_dimmed = false, .feel_dimmed = false, .note = .paused, .hint = .press }));
+    try testing.expectEqual(@as(i32, 0b100_0000), pack(.{ .volume_dimmed = false, .feel_dimmed = false, .note = .none, .hint = .paused }));
+    // No two groups share a packing: every note with every hint and both flags.
+    var seen: [128]bool = @splat(false);
+    for (std.enums.values(Note)) |note| {
+        for (std.enums.values(Hint)) |hint| {
+            for ([_]bool{ false, true }) |volume| {
+                for ([_]bool{ false, true }) |feel| {
+                    const code: usize = @intCast(pack(.{ .volume_dimmed = volume, .feel_dimmed = feel, .note = note, .hint = hint }));
+                    try testing.expect(!seen[code]);
+                    seen[code] = true;
+                }
+            }
+        }
+    }
+    try testing.expectEqual(@as(i32, 0b10_1000), groupCodes(true, true, ringer_silent, false));
+    try testing.expectEqual(@as(i32, 0b100_1100), groupCodes(true, true, ringer_normal, true));
+    try testing.expectEqual(@as(i32, 0b01_0100), groupCodes(false, true, ringer_vibrate, false));
+    try testing.expectEqual(@as(i32, 0b11_0011), groupCodes(false, false, ringer_vibrate, false));
 }
 
 test "a pick answers with a tap; a switch answers as it is turned on, and not as it is turned off" {
@@ -262,7 +318,7 @@ test "a pick of a dimmed control answers nothing" {
     // It agrees with what the group dims, in every state.
     for ([_]bool{ false, true }) |haptics| {
         for ([_]bool{ false, true }) |sounds| {
-            const g = group(haptics, sounds, ringer_normal);
+            const g = group(haptics, sounds, ringer_normal, false);
             try testing.expectEqual(!g.volume_dimmed, tap(.volume, true, haptics, sounds, false));
             try testing.expectEqual(!g.feel_dimmed, tap(.feel, true, haptics, sounds, false));
         }
@@ -290,6 +346,7 @@ test "codes: an unknown change answers nothing" {
     try testing.expectEqual(@as(u8, 3), @intFromEnum(Change.key_sounds));
 }
 
-test "the answering tap comes back up 110 ms after it went down (board SetTyping tapMs)" {
+test "the answering tap comes back up 110 ms after it went down (board SetTyping tapMs), the sound's own quick tap" {
     try testing.expectEqual(@as(u16, 110), tap_ms);
+    try testing.expectEqual(key_stroke.tap_ms, tap_ms);
 }

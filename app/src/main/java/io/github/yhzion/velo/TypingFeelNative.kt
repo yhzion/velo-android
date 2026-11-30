@@ -11,11 +11,11 @@ object TypingFeelNative {
     }
 
     /**
-     * The group with Haptic feedback [haptics], Key sounds [keySounds] and the phone's ringer in [ringerMode]
-     * (`AudioManager`'s). Packed: Volume dimmed in bit 0, the key feels dimmed in bit 1, the note about the phone in
-     * bits 2-3, the Try it bar's hint in bits 4-5.
+     * The group with Haptic feedback [haptics], Key sounds [keySounds], the phone's ringer in [ringerMode]
+     * (`AudioManager`'s) and the key sounds' output judged too slow or not ([outputSlow]). Packed: Volume dimmed in
+     * bit 0, the key feels dimmed in bit 1, the note under Key sounds in bits 2-3, the Try it bar's hint in bits 4-6.
      */
-    @JvmStatic external fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int): Int
+    @JvmStatic external fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): Int
 
     /**
      * Whether [change] (the core's `Change` code) is answered with one tap of the Try it bar's Tab key. [on]: what a

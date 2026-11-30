@@ -19,15 +19,16 @@ class FakeTypingFeelRules(
     /** A state: the page is drawn again when a test changes the answer. */
     var group by mutableStateOf(group)
 
-    /** The (haptics, keySounds, ringerMode) of each [group], in order. */
-    val groupAsked = mutableListOf<Triple<Boolean, Boolean, Int>>()
+    /** One question of [group]. */
+    data class GroupAsked(val haptics: Boolean, val keySounds: Boolean, val ringerMode: Int, val outputSlow: Boolean = false)
+    val groupAsked = mutableListOf<GroupAsked>()
 
     /** One question of [tap]. */
     data class TapAsked(val change: TypingChange, val on: Boolean, val haptics: Boolean, val keySounds: Boolean, val tabHeld: Boolean)
     val tapAsked = mutableListOf<TapAsked>()
 
-    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int): TypingGroup {
-        groupAsked += Triple(haptics, keySounds, ringerMode)
+    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): TypingGroup {
+        groupAsked += GroupAsked(haptics, keySounds, ringerMode, outputSlow)
         return group
     }
 
@@ -38,22 +39,19 @@ class FakeTypingFeelRules(
 }
 
 /**
- * Key sounds that only record what the Typing group asks of them. [ringerMode] is a state a test sets, as the app's
- * gate would hear of the phone's.
+ * Key sounds that only record what the Typing group asks of them. [ringerMode] and [outputSlow] are states a test sets,
+ * as the app's gate would hear of the phone's ringer and judge its output.
  */
 class RecordingTypingSounds(ringerMode: Int = KeySoundNative.RINGER_UNKNOWN) : TypingSounds {
     override var ringerMode by mutableIntStateOf(ringerMode)
+    override var outputSlow by mutableStateOf(false)
 
-    /** Each call in order: "changed", "preview <preset> <volume>", "stroke <key> <moment>", "bar shown" and "bar gone". */
+    /** Each call in order: "preview <preset> <volume>", "stroke <key> <moment>", "bar shown" and "bar gone". */
     val calls = mutableListOf<String>()
     val previews = mutableListOf<Pair<String, String>>()
     val strokes = mutableListOf<Pair<KeyStroke, Float>>()
     /** The owners whose bar is shown now. */
     val bars = mutableSetOf<Any>()
-
-    override fun settingChanged() {
-        calls += "changed"
-    }
 
     override fun preview(preset: String, volume: String) {
         calls += "preview $preset $volume"

@@ -98,7 +98,7 @@ internal const val EnterWarning = "Enter sends whatever is typed in the terminal
  * with the key feel to choose and to try ([TypingSettings], #402), whose sounds are [sounds]; the tap gestures.
  */
 @Composable
-internal fun KeyboardSettings(s: Settings, sounds: TypingSounds = SilentTypingSounds) {
+internal fun KeyboardSettings(s: Settings, sounds: TypingSounds) {
     val space = VeloTheme.space
     Column(Modifier.fillMaxWidth().testTag("keyboard-content").padding(bottom = space.s24)) {
         GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)

@@ -23,6 +23,7 @@ import io.github.yhzion.velo.ui.theme.KeyCap
 import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.KeyStrip
 import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.keyLegendPadding
@@ -214,8 +215,8 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  * Each time the bar places its keys it tells [places] where they stand across it ([KeyPlaces]).
  *
  * A bar that is not the workspace's (the Keyboard settings' Try it bar, #402) names its parts with its own [tag]
- * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and draws the keys in [pressed] as held with no finger
- * on them.
+ * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and shows on a key of [taps] the tap given for it
+ * ([ShownTap]): the key held with no finger on it.
  */
 @Composable
 internal fun KeyBar(
@@ -224,7 +225,7 @@ internal fun KeyBar(
     grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {}, onShown: (List<String>) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     places: KeyPlaces? = null,
-    tag: String = "key", spoken: (String) -> String = ::spokenKeyName, pressed: Set<String> = emptySet(),
+    tag: String = "key", spoken: (String) -> String = ::spokenKeyName, taps: Map<String, ShownTap> = emptyMap(),
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -295,7 +296,7 @@ internal fun KeyBar(
                                 contentDescription = spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
                                 capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)), sticky = key in StickyKeys,
-                                onTouch = { onTouch(key, it) }, pressed = key in pressed)
+                                onTouch = { onTouch(key, it) }, shown = taps[key])
                         }
                     }
                 }

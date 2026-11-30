@@ -290,6 +290,8 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "settings-typing-sound" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)) },
     "settings-typing-vibrate" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Vibrate, hint = TryHint.Vibrate)) },
     "settings-typing-mute" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Muted, hint = TryHint.Muted)) },
+    // No board draws it: the note and the line of an output too slow for key sounds (#385), for the scans.
+    "settings-typing-paused" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Paused, hint = TryHint.Paused)) },
     "settings-typing-sounds-off" to {
         TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)) { saveKeySounds(false) }
     },
