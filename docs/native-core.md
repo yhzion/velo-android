@@ -5,11 +5,11 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`) | std only |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively) | each other (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
@@ -21,7 +21,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
-`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`), `jni_rail.zig`,
+`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
@@ -906,7 +906,11 @@ strings. Its tests are in the file (`zig build test -Dtest-filter=KeyLayout`).
   at `to` of the row after; past the end is the end), `rowInsert(saved, key, at)` (a key on the
   bar moves), `rowToggle(saved, key)` (remove, else `/` first, before a trailing Backspace, else
   last), `rowRemove(saved, key)`, `rowStep(saved, index, later)` (one place; null at the end it
-  faces).
+  faces). The bar keeps one key at least (#383): `rowToggle` and `rowRemove` give null for its
+  only key, and so do `Grid.toggle` and `Grid.remove` (false) in the grid, for the grid's only key.
+- `keepArmed(armed, shown)`: the armed modifiers (`,`-joined) that stay armed when the bar shows
+  the keys of `shown`; a latch on a key the layout in use no longer shows lets go, so that nothing
+  unlit reaches the next key (#380). Null when every armed key is still shown.
 - `Grid` (two `ArrayList(?[]const u8)` rows of equal length; `columns`, `has`, `at`, `find`,
   `trim`, and the edits `move`, `place`, `toggle`, `remove`, `step`), `Cell` (`row` 0 or 1,
   `column`; `column == columns` is the extra column), `Direction` (`enum(u8)`: `up` 0, `down` 1,
@@ -934,7 +938,8 @@ or no memory); a negative row, column or index is no cell.
 `usesGrid(upright, oneRowFits): Boolean`, `group(key): Int`, `dropTarget(x, y, cellWidth,
 cellHeight, gap, padding, columns, rows, scroll, width, extra): Int` (`packDrop`),
 `rowMove(oneRow, from, to)`, `rowInsert(oneRow, key, at)`, `rowToggle(oneRow, key)`,
-`rowRemove(oneRow, key)`, `rowStep(oneRow, index, later)`, `grid(grid, oneRow): Array<String>?`
+`rowRemove(oneRow, key)`, `rowStep(oneRow, index, later)`, `keepArmed(armed, shown): String?`,
+`grid(grid, oneRow): Array<String>?`
 (row 1 then row 2, `""` for an empty cell), `gridMove(grid, oneRow, fromRow, fromColumn, toRow,
 toColumn)`, `gridPlace(grid, oneRow, key, row, column)`, `gridToggle(grid, oneRow, key)`,
 `gridRemove(grid, oneRow, key)`, `gridStep(grid, oneRow, row, column, direction)`.
@@ -942,6 +947,100 @@ The app reaches them through `ui.KeyLayoutRules` (`ui.NativeKeyLayoutRules` in
 `ui/KeyLayoutRules.kt`, via `LocalKeyLayoutRules`, with `KeyCapGroup`, `GridCell`, `GridMove`,
 `KeyGrid`, `BarGeometry`, `BarDrop`); a JVM test passes its own (`FakeKeyLayoutRules`). `Settings`
 keeps `keyBarGrid` (null while none is saved) and `twoRowWidth` (dp, null until known).
+
+## `input/KeyStroke.zig` (Input)
+
+What happened to a key of the key bar (#384): the one source of every key's moments, which the
+feel (`KeyFeel.zig`) plays and the key sound (#385) and the alignment of the senses (#386) take.
+Pure, std only, with no state of its own: the caller keeps one `State` for each key and passes it
+back. Its tests are in the file (`zig build test -Dtest-filter=KeyStroke`).
+
+- `State` (`enum(u8)`): `idle` 0, `held` 1 (a finger holds the key and the bar has not sent it),
+  `held_sent` 2 (a hold sent it, so no send follows the finger's leaving), `released` 3 (the
+  finger just left and the bar sends the key next; that send is not told again).
+- `Event` (`enum(u8)`): `down` 0, `up` 1, `cancel` 2 (the touch became a scroll, left the key or
+  was taken away), `sent` 3, `sent_repeat` 4.
+- `Moment` (`enum(u8)`): `down` 0, `up` 1, `cancel` 2, `repeat` 3, `click` 4 (a key sent with no
+  finger, as a screen reader or a keyboard does).
+- `step(state, event, repeats) Step` (`{ state, moment: ?Moment }`): a finger's key is told as it
+  lands and as it leaves and not again when the bar sends it; each key a hold sends is a repeat
+  (a hold sends it at the long-press timeout, then at each repeat); a key that does not repeat and
+  is sent while held is a click; a touch taken away tells only `cancel`.
+
+JNI (`KeyStrokeNative`, `io.github.yhzion.velo`, in `jni.zig`): `step(state: Int, event: Int,
+repeats: Boolean): Int`, the state in bits 0-7 and the moment plus one in bits 8-15 (0 for none).
+The app keeps each key's state in `ui.KeyStrokes` (`KeyStrokeRules`, `NativeKeyStrokeRules`,
+`LocalKeyStrokeRules`; `KeyMoment`, `StrokeEvent`) and hands each moment to its outputs, which
+take a `KeyStroke(key, group, moment, latched)`; a JVM test passes `FakeKeyStrokeRules`.
+
+## `input/KeyFeel.zig` (Input)
+
+Which feel each touch of the key bar and each moment of its editor gets (#384, #401). A key is
+felt twice, like a real key: as the finger lands and as it lifts. Pure, std only, with no state:
+the caller names the preset, the group, the moment and what the device can play, and plays the
+answer as it is told. Its tests are in the file (`zig build test -Dtest-filter=KeyFeel`).
+
+- `Preset` (`enum(u8)`): `hand` 0 (default), `water` 1, `felt` 2, `red` 3, `blue` 4, `domes` 5.
+  Their names are the values of the stored `keySound` setting, so that one choice sets sound and
+  touch together. An unknown code is `hand`.
+- `Moment` (`enum(u8)`): the five of `KeyStroke.Moment` with the same codes (a compile-time check),
+  then the editor's `lift` 5, `cross` 6, `drop` 7, `remove` 8.
+- `feel(preset, group, moment, latched, sdk, supported) Answer`: nothing (`none`), a feedback
+  constant (`constant`) or a composition of at most two steps (`compose`). Each row of the table
+  has two columns. The rich one plays on Android 12 (API 31) and up when the device can play
+  every primitive of the row: `PRIMITIVE_CLICK`, `THUD`, `TICK` and `LOW_TICK` in `Step`s, or for
+  the editor a newer constant. The plain one is a `HapticFeedbackConstants` constant played
+  through the view, for a device without primitives or an older Android; it has no strength and no
+  character, so it is the same for every preset. A constant newer than the API in use stands down
+  to an older one (`Constant.standIn`).
+- Rows. Down: a step or two by the key's group (`escape`, `base`, `modifier`, `navigation`); the
+  plain column `KEYBOARD_PRESS`. Up: one step; plain `KEYBOARD_RELEASE`. A modifier's up is the
+  catch (`latch`: two steps, the second `latch_delay_ms` = 35 ms after the first; plain
+  `TOGGLE_ON`) when it was not latched, else the release of the latch (`unlatch`; plain
+  `TOGGLE_OFF`). Repeat: one step; plain `CLOCK_TICK`. Click (no finger): a modifier's catch or
+  unlatch as above, any other key as a down. Cancel: nothing. Editor: lift is `THUD` 0.6 (plain
+  `LONG_PRESS`); cross is `SEGMENT_TICK` (plain `CLOCK_TICK`); drop is `CONFIRM`; remove is `REJECT`
+  (plain `LONG_PRESS`).
+- Presets. Every preset's steps are in `specs`, the one place to tune them, as
+  `[primitive, scale, start]`: the start is ms after the moment on the sound's own clock, so that a
+  second beat lands with the sound's, and null means right behind the step before it. The numbers
+  are the reference's (`presets.js`); a test holds `specs` to a copy written out again. Hand: a
+  click of 1.0 (Esc), 0.7 (other keys, modifiers), 0.55 (navigation); a tick of 0.3 up; the catch
+  is a click of 0.8 then a tick of 0.5; the unlatch a tick of 0.6; the repeat a low tick of 0.4.
+  Water is a step gentler everywhere, felt only low ticks, red lighter clicks and ticks. Blue
+  and domes press with two steps (blue: a tick, then the click behind it; domes: a click, then a
+  low tick behind it).
+- `Strength` (`enum(u8)`, 14 names: `press`, `press_escape`, `press_navigation`, `press_modifier`,
+  `release`, `catch_click`, `catch_tick`, `unlatch`, `repeat`, `lift`, `follow`, `follow_escape`,
+  `follow_navigation`, `follow_modifier`): each step of a row is named, so that a debug build can
+  try other strengths by name (`-e feel press=0.8,latch_delay=40` on `KeyBarPreviewActivity`)
+  whatever the preset.
+- `delayOf(steps, i, lengths)`: Android's pause before step `i`, for a device whose primitives last
+  `lengths` (`Primitive.lengthIn`, a byte each in ms, 0 when the device did not say): the step's
+  start minus when the one before ends, never less than nothing, and the whole start when the
+  device did not say. It is always a pause. Android 16's delay from the start of the step before
+  (`DELAY_TYPE_RELATIVE_START_OFFSET`) is not used: Android drops a step that would start before the
+  one before it ends (measured on the emulator, API 37, whose primitives all last 100 ms: the
+  catch's tick 35 ms after the click's start never played). On such a device the second step comes
+  late, right behind the first.
+- `pack(answer, lengths, out) usize`: the answer as it crosses JNI, `[0]` for nothing, `[1,
+  constant]` for a constant, and `[2, …]` for a composition with four numbers for each step: its
+  primitive, its scale in thousandths, the pause before it in ms and its `Strength` code.
+
+JNI (`KeyFeelNative`, `io.github.yhzion.velo`, in `jni.zig`): `feel(preset: Int, group: Int,
+moment: Int, latched: Boolean, sdk: Int, supported: Int, lengths: Int): IntArray?` (an unknown
+group is `base`; an unknown moment or a negative API is nothing). `supported` has bit `code` for
+each primitive the device plays; `lengths` has the device's length of each primitive in a byte,
+click, thud, tick, low tick from the lowest. The app reaches it through `ui.KeyFeelRules`
+(`ui.NativeKeyFeelRules` in `ui/KeyFeel.kt`, which keeps its answers; a JVM test passes
+`FakeKeyFeelRules` with the answers it chooses). `KeyFeelPlayer` plays an answer through a
+`HapticOutput` (`DeviceHapticOutput`: a constant by `View.performHapticFeedback`, a composition by
+`Vibrator.vibrate` with `USAGE_TOUCH` on API 33 and up, else a sonification `AudioAttributes`) when
+**Haptic feedback** and Android's touch-vibration setting both allow it; it asks which primitives the
+device plays, and how long, once off the main thread (until the answer comes a press plays its
+constant). The key bar plays it from `KeyBar`'s `onTouch`, the settings editor from
+`rememberKeyEditorFeel()` (Lift, Step, Confirm and Remove as `lift`, `cross`, `drop` and
+`remove`).
 
 ## `sidebar/RemoteTap.zig` (Sidebar)
 
@@ -1010,9 +1109,19 @@ Its tests are in the file (`zig build test -Dtest-filter=Reorder`).
 - `within(rows: []const Row, lifted: usize, middle: f32) f32`: clamps `middle` between the lifted
   row's first-place middle and last-place middle so it stays within its group. Returns `middle`
   unchanged when `lifted >= rows.len` (including empty `rows`).
-- `autoScroll(y: f32, top: f32, bottom: f32, edge: f32, max: f32, first: f32, last: f32) f32`:
-  how many px the list scrolls this frame while holding the finger at `y` (negative toward start,
-  positive toward end, 0 between). Returns 0 unless `edge > 0`, `max > 0`, and `bottom > top`.
+- `scrollArmed(armed: bool, dx: f32, dy: f32, slop: f32) bool`: whether a lifted row or key may
+  scroll its list yet (#392). Not until the finger has moved `slop` (the touch slop) from where it
+  lifted the row, so that a long press that lands inside an edge band does not slide the list
+  from under a finger that has gone nowhere; once armed it stays armed, wherever the finger goes
+  next, back to where it began included.
+- `autoScroll(armed: bool, drift: f32, slop: f32, y: f32, top: f32, bottom: f32, edge: f32, max:
+  f32, first: f32, last: f32) f32`: how many px the list scrolls this frame while holding the
+  finger at `y` (negative toward start, positive toward end, 0 between). Returns 0 unless `armed`,
+  `edge > 0`, `max > 0`, and `bottom > top`. It does not scroll toward an edge the finger is
+  leaving either, which would move the list against the finger: `drift` is how far the finger has
+  come along the list in the last moment (the caller's, about a tenth of a second, below 0 toward
+  the start), and moving more than a quarter of `slop` away from the edge whose band it is in is
+  leaving it. At rest there, or moving toward the edge or across the list, it scrolls as follows.
   Within `edge` of `top` (taking the nearer edge when `from_top <= from_bottom`), scales by
   `depth = clamp(1 - inside / edge, 0, 1)` up to `-max`, stopping when `first >= top` and clamping
   the last step to `first - top`. Within `edge` of `bottom` (the top of the Filter band), scales
@@ -1045,8 +1154,9 @@ other than `PLACE_END` is out of range and leaves the order unchanged; null on a
 allocation failure),
 `within(tops: FloatArray, heights: FloatArray, lifted: Int, middle: Float): Float` (returns
 `middle` on allocation failure),
-`autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last:
-Float): Float`,
+`scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float): Boolean`,
+`autoScroll(armed: Boolean, drift: Float, slop: Float, y: Float, top: Float, bottom: Float,
+edge: Float, max: Float, first: Float, last: Float): Float`,
 `liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean`
 (negative `count` is 0),
 `keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float): Int` (`0` stay,
@@ -1054,7 +1164,10 @@ Float): Float`,
 The app reaches them through `ui.ReorderRules` (`ui.NativeReorderRules` in `ui/Reorder.kt`, via
 `LocalReorderRules`, with `RowPlace`, `RowSpan`, `RowDrag`, `KeepInView`, and `ui/SessionOrder.kt` /
 `ui/RemoteOrder.kt` translating indices to session or remote IDs); a JVM test passes its own
-(`FakeReorderRules`).
+(`FakeReorderRules`). The key bar editors in Settings › Keyboard and the page they sit on ask the
+same `scrollArmed` and `autoScroll` (#392), so that a held key scrolls the page, and the bar beside
+it, the way a held row scrolls the sidebar; `RowDrag` and `KeyDrag` pass `Lift.pressed`, the
+platform's touch slop and the finger's trail (`FingerTrail`) as `armed`, `slop` and `drift`.
 
 ## `sidebar/RemoteIcon.zig` (Sidebar)
 
@@ -1143,10 +1256,12 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `object SidebarNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
-`Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,autoScroll,liftable,keepInView}`
+`Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,scrollArmed,autoScroll,liftable,keepInView}`
 (`sidebar/Reorder.zig`; Kotlin `object ReorderNative` in `io.github.yhzion.velo`), and
-`Java_io_github_yhzion_velo_KeyLayoutNative_{usesGrid,group,dropTarget,rowMove,rowInsert,rowToggle,rowRemove,rowStep,grid,gridMove,gridPlace,gridToggle,gridRemove,gridStep}`
-(`input/KeyLayout.zig`; Kotlin `object KeyLayoutNative` in `io.github.yhzion.velo`). The build's
+`Java_io_github_yhzion_velo_KeyLayoutNative_{usesGrid,group,dropTarget,rowMove,rowInsert,rowToggle,rowRemove,rowStep,keepArmed,grid,gridMove,gridPlace,gridToggle,gridRemove,gridStep}`
+(`input/KeyLayout.zig`; Kotlin `object KeyLayoutNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_KeyStrokeNative_step` (`input/KeyStroke.zig`; Kotlin `object KeyStrokeNative`), and
+`Java_io_github_yhzion_velo_KeyFeelNative_feel` (`input/KeyFeel.zig`; Kotlin `object KeyFeelNative`). The build's
 version script exports these prefixes and `JNI_OnLoad` only.
 
 The RailNative functions that take no JNIEnv (all but the four `shake*`) are in `jni_rail.zig`,

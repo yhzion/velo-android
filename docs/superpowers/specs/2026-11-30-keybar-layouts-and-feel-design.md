@@ -70,7 +70,7 @@ The work fails, even if it functions, when:
 
 - Only the one-row layout decides, so editing the grid never changes which layout is in use.
   Split screen is judged by the window, like everything else.
-- The minimum cap width stays `sizes.key` (36 dp at Medium) and the gap `sizes.keyGap` (6 dp).
+- The minimum cap width stays `sizes.key` (36 dp at Medium) and the gap `sizes.keyGap` (6 dp). A grid wider than the bar keeps its caps at that least width, as an overflowing one-row bar does; the canvas's `Bar` board draws 40 dp for it, an approximation of the drawing.
 - Today, a bar that does not fit in two rows falls back to one scrolling row; from now on the
   two-row grid scrolls instead.
 
@@ -87,6 +87,8 @@ The work fails, even if it functions, when:
 - **Split one row again** clears `keyBarGrid`.
 - On save, columns empty in both rows are removed.
 - A saved key the app no longer offers stays removable, as today.
+- The bar keeps one key at least, in both layouts (decided in #383): the core refuses to remove, toggle off or drop off the only key (`rowRemove`, `rowToggle`, `Grid.remove`, `Grid.toggle`).
+- A modifier armed on one layout that the next layout lacks lets go (`KeyLayout.keepArmed`, #380), so that a latch nobody can see never reaches the next key.
 
 ## Settings › Keyboard › Key bar
 
@@ -109,7 +111,9 @@ The work fails, even if it functions, when:
 | Drag a key from the list onto the bar | Inserted where dropped | Placed in the cell dropped on; a key already there leaves the bar |
 | Tap a key in the list | Adds it (today's rule: end, before a trailing Backspace, `/` first) or removes it | Adds it to the first empty cell, else a new column; or removes it |
 | Drag near the bar's edge | The bar scrolls that way when it overflows | Same |
+| Drag near the page's top or bottom edge | The Keyboard page scrolls under the held key (#392), as far as the preview or the end of the key list | Same |
 
+- Scrolling while a key is held (#392): nothing scrolls, the bar or the page, before the finger has moved a touch slop from where it lifted the key (`Reorder.scrollArmed`); and nothing scrolls toward an edge the finger is leaving, moving more than a quarter of the slop away along the list (`Reorder.autoScroll`'s `drift`), so a list never moves against the finger. The sidebar's row drag follows the same rules.
 - Hint lines (English, as the app): one row "Long-press a key to move it. Drag it off the bar
   to remove it."; two rows (start) "Starts as your one row split in half. Move any key and the
   two rows are kept on their own."; two rows "Drop a key on another to swap them, or on an empty
@@ -123,7 +127,8 @@ The work fails, even if it functions, when:
 - Each preview key has custom actions: one row "Move earlier", "Move later"; two rows "Move
   up", "Move down", "Move left", "Move right"; both "Remove".
 - In the two-row editor empty cells are read, e.g. "Empty, row 1, column 6".
-- After a move, a polite announcement names the new place, e.g. "Tab, row 2, column 2".
+- After a move, a polite announcement names the new place, e.g. "Tab, row 2, column 2", read from the grid as saved (saving trims empty columns, so the column can differ from the one dropped on).
+- After Remove (#393), a polite announcement says "Tab removed", and in the two rows "Tab removed, row 2". The focus goes to the key that took the cell, else the one before it, else the key list's heading. After **Split one row again** it says "Two rows follow the one-row order again" and the focus goes to the first key of the two rows. The bar's last key has no Remove action.
 - The key list stays checkboxes. Spoken names stay full words ("Control", "Home").
 
 ## Velo keycaps
@@ -141,16 +146,15 @@ The canvas boards `Caps` and `Legends` are the reference.
 - Geometry: cap 44 dp high, at least 36 dp wide; skirt radius 6 dp, face radius 4 dp, face 2 dp
   in from the sides. Front wall 3 dp at rest, 1 dp pressed (the face moves down 2 dp). These
   radii replace the concentric 10 dp of #218 for the caps only; the strip keeps 16 dp.
-- Face: matte (top-to-bottom lightness within 2%), a 1 dp top light (white 8%, 35% on
+- Face: matte (top-to-bottom lightness differs by 1.2% on a base key, 1.6% on a modifier, 2.2% on Esc and 2.75% on a navigation key; the table's colours are the reference), a 1 dp top light (white 8%, 35% on
   navigation keys) and a 1 dp bottom shade (black 18%); pressed or latched, an inner top shadow
-  (black 35%, 2 dp blur) instead. A fine grain overlay (soft noise, 7%, overlay blend).
+  (black 35%, 2 dp blur) instead. A fine grain overlay (the canvas's own soft-noise tile, laid at 0.5 dp a cell, 7%, overlay blend).
 - Strip: `#111214`, 1 dp `#26272B` hairline, 16 dp radius, inner shadow black 60% 2 dp.
-- Legends: JetBrains Mono SemiBold 11 sp, centred, following Android's font scale as today; a cap widens to fit its legend (`keyCaps`' label need), and the layout decision uses that measured fit. Only Esc → `ESC`, Ctrl → `CTL`, Alt → `ALT`
-  and one-character keys (/ ~ | -) are words; every other key is an 18 dp icon (stroke 2).
+- Legends: JetBrains Mono SemiBold 11 sp, centred, following Android's font scale as today; a cap widens to fit its legend (`keyCaps`' label need), and the layout decision uses that measured fit. Only Esc → `ESC`, Ctrl → `CTL` and Alt → `ALT`
+  are words (decided in #381: the one-character keys / ~ | - are icons, as the canvas draws them); every other key is an 18 dp icon (stroke 2).
   Home is a north-west arrow into a corner, End a south-east one (paths on `Legends`).
   Measured on the canvas, the narrowest cap leaves 7.8 dp beside a word and 9 dp beside an icon.
-- The disabled bar (paused input) keeps today's behaviour: legends in the disabled colour, no
-  taps.
+- The disabled bar (paused input) draws every cap whole at 40% opacity, face, skirt and legend, and takes no taps (decided in #381: a grey legend on a modifier's face was 1.06 to 1).
 
 ## Motion
 
@@ -181,8 +185,24 @@ Android's touch-vibration setting both gate it.
 
 Numbers are starting values; final strengths are tuned on the Fold 8 and the Velvet.
 
+Recorded after the build (#384, #401):
+
+- The table above is the **Pebbles in hand** preset, the default. Each of the six key feel presets (Pebbles in hand, Pebbles by water, Pebbles on felt, Red switches, Blue switches, Capacitive domes) has its own steps, written `[primitive, scale, start]` in `KeyFeel.zig`'s `specs`, so that touch and sound are one key's. Fallback constants carry no strength and no character, so a device with no primitives feels the same on every preset.
+- A step's start is ms after the moment, on the sound's own clock; a null start follows the step before it. Android's composition delay is a pause after the step before, so the core pauses for the start minus what the device says its previous primitive lasts (`getPrimitiveDurations`), at least nothing, and the whole start when it does not say. The catch's second beat therefore lands 35 ms after its click's start when the device can time it. Android 16's delay from the start of the step before is not used: it drops a step that would start before the one before it ends (measured on the emulator, API 37, every primitive 100 ms). On a device whose click outlasts 35 ms the second beat follows right behind.
+- The editor adds Lift (`PRIMITIVE_THUD` 0.6, or `LONG_PRESS`) and Remove (`REJECT`, or `LONG_PRESS`); the one-key rule gives a refused remove the Remove feel too.
+- A repeating key feels on the same 60 ms beat as the key repeats (the app's `KeyRepeatIntervalMillis`; this document's earlier 55 ms is 60).
+- A device may play none of the primitives: the Velvet's vibrator reports an empty `supportedPrimitives` (API 36), so it always plays the constants; the strengths can only be felt on a device that composes (the Fold 8).
+- Strengths are tried by name in a debug build (`KeyBarPreviewActivity -e feel press=0.8,latch_delay=40`) and fixed in `specs`; the values here are the ones in `KeyFeel.zig`, and the sheet in the file is the one place to read them.
+
 ## Key sounds
 
+> Changed after this was written (decided 2026-11-30): the sounds became pebbles at the owner's request ("the old ones were too frivolous"), six key feel presets choose sound and touch together, and the volume is three steps. The recipe below is the first design; where it differs, `native/src/audio/KeySynth.zig` is the record.
+
+- **Presets.** Pebbles in hand (default), Pebbles by water, Pebbles on felt, Red switches, Blue switches, Capacitive domes: ids `hand`, `water`, `felt`, `red`, `blue`, `domes`, the values of the `keySound` setting. A preset sets sound and haptics together.
+- **Volume.** Soft, Medium (default) or Loud: −18, −12 and −6 dB from the reference's 0.48, applied after each preset's own trim (hand 5.2, water 3.6, felt 6.5, red 7.6, blue 7.9, domes 8.2 dB).
+- **Decay scales.** The reference implementation (`canvas/synth.py`, the `Sound` board) reads the table's decay scales, ×0.8, ×1.2, ×1.3 and ×1.35, as scaling the first decay only, and a navigation key's contact band ×1.2; the core follows that reading, since the owner approved the sound heard there.
+- **High-pass filter.** The core keeps a 2nd-order high-pass at 300 Hz: a phone's speaker plays nothing below it and the energy there would only make it rattle.
+- **Fades.** A voice taken over is faded in 2.5 ms; a repeat tick is every 60 ms, as the key repeats.
 A short synthesized sound per press, built at run time by modal synthesis (no recordings). The
 `Sound` board plays the same recipe in the browser.
 
@@ -221,7 +241,7 @@ A short synthesized sound per press, built at run time by modal synthesis (no re
 - Weight matches across senses: dark, heavy keys sound lower and click harder; light keys sound
   higher and click softer (table on `Unity`).
 - With one sense off, the other two keep the same timing. Repeats keep visual, haptic and sound
-  on the same 55 ms beat.
+  on the same 60 ms beat.
 - Verified on the device: 240 fps video, audio recording and accelerometer on one timeline.
 
 ## Native first
