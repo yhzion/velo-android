@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Velo can keep a second key bar layout for two rows, with empty cells, apart from the one-row order; arranging it in Settings comes in a later update.
+
 ## 2.17.3 - 2026-11-30
 
 ### Changed

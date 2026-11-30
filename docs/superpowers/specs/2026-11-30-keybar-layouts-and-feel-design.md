@@ -1,0 +1,265 @@
+# Key bar: one-row and two-row layouts, Velo keycaps, and press feel
+
+Approved by the owner on 2026-11-30. Design canvas:
+https://claude.ai/artifact/VU321m4MNR9uf25HpaqnLs (25 boards; the spec tables are on `Main`,
+`Caps`, `Haptics`, `Sound`, `Unity` and `Legends`).
+
+## Intent
+
+Arranging the key bar is hard today. Keys are added by toggling chips, the app decides where a
+new key goes, and **Edit order** turns the keys into a vertical list whose arrows move one key
+one step. Moving the ninth key to the front takes eight taps; a fully reversed bar of nine
+takes 36. The list is vertical while the bar is horizontal, so the user has to map one onto the
+other in their head.
+
+Two more needs came up while designing:
+
+- On a narrow upright screen the bar breaks into two rows, and there the owner wants a
+  keyboard-like arrangement (an inverted-T of arrows) that does not fit the one-row order.
+- The owner treats the key bar as an experience more than a feature: the keys should look like
+  a well-made physical device's buttons, and every press should be felt and heard as one
+  physical event.
+
+## Goals
+
+- Long-press a key on the settings preview and drag it where it should go; what the preview
+  shows is the bar.
+- Two saved layouts: a **one-row** order and a **two-row grid**. The bar uses the two-row grid
+  whenever it has to show two rows, on any device.
+- The two-row grid keeps columns aligned and allows empty cells.
+- One Velo keycap look for everyone: flat matte faces, low walls, four function colours.
+- Every press is felt twice (down and up) and, with sound allowed, heard as a short natural
+  synthesized click; a held repeating key has its own quiet sound.
+- Sight, touch and sound start together and carry the same weight.
+
+## Non-goals
+
+- Columns pinned while the rest scrolls.
+- Themes, a theme picker, or per-key colours.
+- Three or more rows.
+- Editing on the workspace's bar (its long press repeats keys).
+- Recorded sound files; changing when a key is sent (it stays as today).
+
+## Anti-goals
+
+The work fails, even if it functions, when:
+
+- the senses disagree: a sound before the key moves, a vibration that lags, a heavy-looking key
+  with a light sound;
+- the same key looks different on different screens (a legend that changes with width);
+- the sound reads as "a phone speaker playing a clip" or the repeat sound becomes irritating;
+- the bar becomes loud and tiring to look at.
+
+## Approaches considered
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where to drag | On the bar preview; in the vertical list with handles | Bar preview | The result is visible as it is made, and adding and placing become one gesture. |
+| What to save separately | By window width class; by the two-row situation | Two-row situation | Folded and unfolded inner screens are both upright, so width/orientation do not separate what the owner sees; "two rows" is exactly what they want to arrange differently. |
+| Two-row cells | Aligned grid with empty cells; aligned, no empties; free rows | Aligned with empty cells | Arrow clusters stay aligned whatever the key count, and moving one key never shifts others. |
+| Two rows wider than the bar | Scroll both rows together; scroll each row; shrink caps; cap the columns | Together | Keeps the grid aligned; same gesture as the one-row bar. Column caps break on other devices and text sizes. |
+| Word legends on narrow caps | Three letters everywhere; abbreviate when narrow; shrink the font; symbols | Three letters everywhere | Consistent on every screen and fits the narrowest cap at one size. |
+
+## Which layout the bar uses
+
+| Situation | Layout |
+|---|---|
+| Window taller than wide, and the one-row layout does not fit in one row at the minimum cap width | Two-row grid |
+| Every other case | One-row layout |
+| The chosen layout is wider than the bar | It scrolls sideways; two rows scroll as one block |
+
+- Only the one-row layout decides, so editing the grid never changes which layout is in use.
+  Split screen is judged by the window, like everything else.
+- The minimum cap width stays `sizes.key` (36 dp at Medium) and the gap `sizes.keyGap` (6 dp).
+- Today, a bar that does not fit in two rows falls back to one scrolling row; from now on the
+  two-row grid scrolls instead.
+
+## Saved data
+
+| Key | Content |
+|---|---|
+| `keyBar` (existing) | One-row layout, as today. Existing users keep theirs unchanged. |
+| `keyBarGrid` (new) | Two-row grid: two rows of equal length, each cell a key name or empty. Absent means "the one-row layout split in half" (first row takes the larger half). |
+| `twoRowWidth` (new) | The bar width (dp) the last time the two-row grid was shown. Used for the edge line in Settings. |
+
+- The grid is derived from the one-row layout until the user moves, adds or removes anything in
+  the two-row editor; from then on it is saved on its own and keeps its own key set.
+- **Split one row again** clears `keyBarGrid`.
+- On save, columns empty in both rows are removed.
+- A saved key the app no longer offers stays removable, as today.
+
+## Settings › Keyboard › Key bar
+
+- A segmented **Layout: One row | Two rows** above the preview. A dot marks the layout this
+  screen uses, and a line under it says "This screen uses one row." or "...two rows."
+- The preview is always editable; **Edit order** and the arrow list go away.
+- One row is drawn at the settings page's width and scrolls if it overflows. Two rows are drawn
+  at `twoRowWidth` (or the current bar width when unknown); columns past that width are dimmed
+  (black 55%) behind a 2 dp dashed accent line, with the caption "As on your last two-row
+  screen · N dp".
+- Below the preview, the keys that can be on the bar, grouped Modifiers / Editing / Navigation,
+  drawn as Velo keycaps. A key already on the bar is dimmed to 42% with an accent check badge.
+
+| Gesture | One row | Two rows |
+|---|---|---|
+| Long-press a bar key (Android long-press timeout) | The key lifts (1.08×, 2 dp accent outline, shadow) and follows the finger | Same; an extra dashed column appears at the right end while dragging |
+| Drag over another key | Neighbours slide aside to open a slot (150 ms, decelerate) | That key gets a 2 dp accent outline; dropping swaps the two |
+| Drag over an empty cell or the extra column | — | The cell shows accent dashes on 14% accent; dropping moves the key there and leaves its old cell empty |
+| Drag off the bar | The key list turns into a "Drop to remove" zone (1.5 dp dashed `#FF6B61` on 10% `#FF453A`); dropping removes it | Same; its cell becomes empty |
+| Drag a key from the list onto the bar | Inserted where dropped | Placed in the cell dropped on; a key already there leaves the bar |
+| Tap a key in the list | Adds it (today's rule: end, before a trailing Backspace, `/` first) or removes it | Adds it to the first empty cell, else a new column; or removes it |
+| Drag near the bar's edge | The bar scrolls that way when it overflows | Same |
+
+- Hint lines (English, as the app): one row "Long-press a key to move it. Drag it off the bar
+  to remove it."; two rows (start) "Starts as your one row split in half. Move any key and the
+  two rows are kept on their own."; two rows "Drop a key on another to swap them, or on an empty
+  cell to move it. Drag it off the bar to remove it."
+- On the unfolded sheet the same page sits beside the categories (board `SetOpenKeyboard`).
+- **Typing** gains **Key sounds** (default on) with "Only while the phone's sound is on.", and
+  **Haptic feedback** gets "Each key clicks as it goes down and comes back up."
+
+### TalkBack
+
+- Each preview key has custom actions: one row "Move earlier", "Move later"; two rows "Move
+  up", "Move down", "Move left", "Move right"; both "Remove".
+- In the two-row editor empty cells are read, e.g. "Empty, row 1, column 6".
+- After a move, a polite announcement names the new place, e.g. "Tab, row 2, column 2".
+- The key list stays checkboxes. Spoken names stay full words ("Control", "Home").
+
+## Velo keycaps
+
+The canvas boards `Caps` and `Legends` are the reference.
+
+| Group | Keys | Face (top → bottom) | Skirt (top → bottom) | Legend | Contrast |
+|---|---|---|---|---|---|
+| Escape | Esc | `#F05A2E` → `#E9532A` | `#A93A1A` → `#8F3015` | `#1A0B05` | 5.7 |
+| Base | Tab, BackTab, Enter, /, ~, \|, -, Space, Paste, Backspace, Delete | `#303135` → `#2D2E32` | `#1D1E21` → `#18191B` | `#ECECEC` | 11.5 |
+| Modifier | Ctrl, Alt, Shift | `#5A5C62` → `#56585E` | `#3C3D42` → `#333438` | `#F4F4F4` | 6.3 |
+| Navigation | arrows, Home, End, PgUp, PgDn | `#D4D3CF` → `#CDCCC8` | `#9C9B97` → `#8A8985` | `#1A1A1C` | 11.0 |
+| Latched modifier | an armed Ctrl/Alt/Shift | `#86ABF6` → `#7FA6F5` | `#3F5E9C` → `#334E84` | `#0B0C11` | 8.0 |
+
+- Geometry: cap 44 dp high, at least 36 dp wide; skirt radius 6 dp, face radius 4 dp, face 2 dp
+  in from the sides. Front wall 3 dp at rest, 1 dp pressed (the face moves down 2 dp). These
+  radii replace the concentric 10 dp of #218 for the caps only; the strip keeps 16 dp.
+- Face: matte (top-to-bottom lightness within 2%), a 1 dp top light (white 8%, 35% on
+  navigation keys) and a 1 dp bottom shade (black 18%); pressed or latched, an inner top shadow
+  (black 35%, 2 dp blur) instead. A fine grain overlay (soft noise, 7%, overlay blend).
+- Strip: `#111214`, 1 dp `#26272B` hairline, 16 dp radius, inner shadow black 60% 2 dp.
+- Legends: JetBrains Mono SemiBold 11 sp, centred, following Android's font scale as today; a cap widens to fit its legend (`keyCaps`' label need), and the layout decision uses that measured fit. Only Esc → `ESC`, Ctrl → `CTL`, Alt → `ALT`
+  and one-character keys (/ ~ | -) are words; every other key is an 18 dp icon (stroke 2).
+  Home is a north-west arrow into a corner, End a south-east one (paths on `Legends`).
+  Measured on the canvas, the narrowest cap leaves 7.8 dp beside a word and 9 dp beside an icon.
+- The disabled bar (paused input) keeps today's behaviour: legends in the disabled colour, no
+  taps.
+
+## Motion
+
+- Press: the face goes down at once (no animation), in the frame after the touch.
+- Release: the face returns in 90 ms with a tiny overshoot (at most 0.3 dp).
+- A latched modifier stays down until the next key uses it.
+- Nothing slides sideways, scales or flashes on the workspace bar. In Settings, neighbours move
+  aside in 150 ms with a decelerating curve; the lifted key scales to 1.08.
+
+## Haptics (press feel)
+
+Felt on touch down and on release, not on click as today. `Haptic feedback` (default on) and
+Android's touch-vibration setting both gate it.
+
+| Moment | Android 12+ with composition primitives | Fallback |
+|---|---|---|
+| Finger down on a key | `PRIMITIVE_CLICK` 0.7 | `KEYBOARD_PRESS` |
+| Finger down on Esc | `PRIMITIVE_CLICK` 1.0 | `KEYBOARD_PRESS` |
+| Finger down on a navigation key | `PRIMITIVE_CLICK` 0.55 | `KEYBOARD_PRESS` |
+| Finger down on a modifier | `PRIMITIVE_CLICK` 0.7 | `KEYBOARD_PRESS` |
+| Finger up | `PRIMITIVE_TICK` 0.3 | `KEYBOARD_RELEASE` |
+| Finger up that latches a modifier (the catch) | `CLICK` 0.8, then `TICK` 0.5 after 35 ms | `TOGGLE_ON` (API 34+), else `KEYBOARD_RELEASE` |
+| Finger up that unlatches a modifier | `PRIMITIVE_TICK` 0.6 | `TOGGLE_OFF` (API 34+), else `KEYBOARD_RELEASE` |
+| Each repeat of a held key | `PRIMITIVE_LOW_TICK` 0.4 | `CLOCK_TICK` |
+| Settings: lift | `PRIMITIVE_THUD` 0.6 | `LONG_PRESS` |
+| Settings: cross a cell boundary | `SEGMENT_TICK` | `CLOCK_TICK` |
+| Settings: drop / remove | `CONFIRM` / `REJECT` | `CONFIRM` / `LONG_PRESS` |
+
+Numbers are starting values; final strengths are tuned on the Fold 8 and the Velvet.
+
+## Key sounds
+
+A short synthesized sound per press, built at run time by modal synthesis (no recordings). The
+`Sound` board plays the same recipe in the browser.
+
+- **Recipe.** A filtered noise contact (1.4 ms, decay 0.3 ms, band ~1.8–9 kHz) + four
+  inharmonic plate modes at f0 × (1, 2.32, 4.25, 6.8) with decays (22, 11, 6, 3) ms and
+  amplitudes (1, 0.5, 0.28, 0.12), the lowest settling 5% in pitch over 8 ms + an implied low
+  body: harmonics 2, 3, 4 of f0/2 (decays 10, 7, 5 ms). 0.15 ms raised-cosine attack, 10 ms
+  fade, `tanh` soft saturation (drive 1.6), no reverb, nothing below 300 Hz.
+
+| Key | f0 | Character | Length | Level |
+|---|---|---|---|---|
+| Base | 620 Hz | clear "tok" | 70 ms | 0 dB |
+| Navigation | 760 Hz, shorter modes | lighter, brighter | 55 ms | 0 dB |
+| Esc | 470 Hz, modes ×1.2 | low, solid | 85 ms | +1 dB |
+| Modifier down | 560 Hz | a plain "tok" | 70 ms | 0 dB |
+| Modifier latches (finger up) | a 3.9 kHz metal catch | a small latch | 20 ms | −6 dB |
+| Space | 520 Hz + stabiliser touch 4.5 ms later | two-point landing | 90 ms | 0 dB |
+| Enter | 540 Hz, body ×1.15, modes ×1.35 | the fullest, most satisfying | 90 ms | +1 dB |
+| Release | modes at 1.35 × f0, decays (7, 4, 2) ms | short "tick" | 40 ms | −9 dB |
+| Repeat (held Backspace, arrows, Delete) | alternating 2.65 kHz / 2.38 kHz ticks, every repeat | a fine ratchet | 18 ms each | −14 dB, easing to −22 dB over ~0.6 s |
+
+- **Natural, not a speaker.** Every press varies pitch ±1.5% and level ±1.5 dB and alternates
+  between two renderings. On stereo devices the sound pans ±20% by the key's horizontal place.
+  Level stays well under system sounds.
+- **When.** Only with **Key sounds** on and the ringer in normal mode (never in silent or
+  vibrate). Played as `USAGE_ASSISTANCE_SONIFICATION`.
+- **Latency.** A low-latency native output stream (AAudio) is kept open while the key bar is
+  shown and closed when it is not; sounds are rendered ahead into memory.
+
+## One event: sight, touch, sound
+
+- All three start from the same touch-down event, aligned to the first frame that shows the
+  pressed key (≤ 8.3 ms at 120 Hz). Onset spread target ≤ 5 ms, pass ≤ 10 ms.
+- Sound never starts before the visual. Per-device latency offsets (measured on the Fold 8 and
+  the Velvet) delay the faster outputs to meet the slowest.
+- Weight matches across senses: dark, heavy keys sound lower and click harder; light keys sound
+  higher and click softer (table on `Unity`).
+- With one sense off, the other two keep the same timing. Repeats keep visual, haptic and sound
+  on the same 55 ms beat.
+- Verified on the device: 240 fps video, audio recording and accelerometer on one timeline.
+
+## Native first
+
+- Pure Zig under `native/src/input/` with `zig build test`: the layout model (one-row list,
+  two-row grid with empties), parsing and writing the saved strings, deriving the grid, every
+  edit operation (insert, move, swap, place from the list, remove, tap-add, trim empty
+  columns, the TalkBack moves), which layout a window uses, the drop target from a point and
+  the cell geometry, each key's group, and which feel and sound each event gets.
+- Pure Zig under `native/src/audio/`: the synthesizer, the voice mixer and the AAudio stream.
+- Kotlin keeps SharedPreferences, Compose drawing and gestures, `Vibrator` calls, `AudioManager`
+  ringer state, lifecycle, and JNI wrappers. Robolectric tests use fake rules, as
+  `FakeRailRules` does.
+
+## Tests and acceptance
+
+- Zig: every operation and rule above, including grid trim, derive, and serialization round
+  trips; the synthesizer's lengths, peak, and absence of energy below 300 Hz.
+- Compose/Robolectric: layout selection per window shape; settings gestures; TalkBack actions
+  and announcements; no legend wider than its face on the narrowest cap.
+- A design-fidelity review against the canvas after each UI PR (separate reviewer).
+- On device: the onset measurement; the owner listens to and approves the sounds on the Fold 8.
+  The Fold 8 is the owner's daily phone: ask before using it. The Velvet is the test phone.
+
+## Decided after the builder review
+
+| Question | Decision | Why |
+|---|---|---|
+| A touch on a bar that scrolls | The press answers at touch down on every bar. If the finger moves past the touch slop (a scroll) or the touch is cancelled, the face rises with no release feel or sound and no key is sent. The press is drawn from the cap's own pointer input, not `clickable`'s delayed press state inside a scroll container. | "One event at touch down" comes first; an overflowing bar is the rare case. |
+| When a modifier latches | Touch down gives a modifier's plain press; the catch (haptic double and metal sound) plays at finger up, when the latch really happens; unlatch plays at finger up too. | No sound without the state change it stands for. |
+| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; the Key sounds row says "Paused: this audio output is too slow." They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
+| Devices never measured | Audio latency from the run-time estimate, display latency one frame, haptic latency a default; measured values for the Fold 8 and the Velvet override them. | The app is public; only two phones can be measured. |
+| Font scale | Legends follow Android's font scale as today, caps widen to fit them, and the one-row fit is measured with that width in Kotlin. The legend-inside-the-face test runs at font scales 1.0 and 1.3. | Large-text users keep what they have. |
+| How the onset is measured | A debug-only measuring mode logs the touch time, the frame's present time, AAudio's output timestamp and the vibration's start in the phone's own accelerometer, and writes the spread per press. Run over adb on the Velvet; on the Fold 8 with the owner's permission. Filming is not required. The owner's final check is by hand. | Repeatable remotely; no owner time beyond the last check. |
+
+## Left to the builder
+
+- Exact easing curves within the limits above; AAudio buffer and sharing settings; the grain
+  texture's generation; the Home/End drawables (paths given); how the drag is wired in Compose.
+- Fine-tuning of the haptic and sound numbers on the devices, with the owner's sign-off on the
+  sounds.

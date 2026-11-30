@@ -5,11 +5,11 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`) | std only |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`) | std only |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
@@ -20,7 +20,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
-`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`), `jni_rail.zig`, and
+`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`), `jni_rail.zig`, and
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
@@ -884,6 +884,62 @@ Pure horizontal wrist-shake detector and accelerometer helpers for the Dynamic r
 - `GravityFilter.apply(ax, ay, az, t_ns) → [3]f32`: first-order high-pass filter seeded from the first sample so a resting device reads zero immediately in any orientation, then tracking gravity with `exp(-dt / tau_ns)` so behavior stays consistent across variable sampling intervals. Default `tau_ns = 300 ms` (~0.53 Hz cutoff, `alpha ≈ 0.94` at 50 Hz; a shake's first half-cycle from rest keeps 79–86% of its peak at 2.5–4 Hz). NaN and infinite samples read zero and leave the estimate alone. `GravityFilter.reset()` clears the estimate.
 - `toScreen(rotation: u2, x, y) → [2]f32`: maps device-frame `(x, y)` to screen-aligned `{ screen_x, screen_y }` for Android `Display.getRotation()` values 0 (0°), 1 (90°), 2 (180°) and 3 (270°).
 
+## `input/KeyLayout.zig` (Input)
+
+The key bar's two layouts and every edit to them (#379). Pure, std only, with no state: each
+function takes the saved strings and gives the string to save, or `null` when nothing changes, so
+a gesture that does nothing never saves a derived grid. Names in results are slices of the input
+strings. Its tests are in the file (`zig build test -Dtest-filter=KeyLayout`).
+
+- Saved strings: the one row (`keyBar`) is names joined by `,` (blank fields and repeats dropped on
+  reading, as `readKeyOrder`); the grid (`keyBarGrid`) is row 1 and row 2 joined by `;`, cells by
+  `,`, an empty cell as an empty field. A name is any non-blank text without `,` or `;`; unknown
+  names are kept. A grid with no column is `;`.
+- `Group` (`enum(u8)`: `escape` 0, `base` 1, `modifier` 2, `navigation` 3) and
+  `group(name) Group`: Esc; Ctrl, Alt, Shift; the arrows, Home, End, PgUp, PgDn; every other key
+  is `base`.
+- `usesGrid(upright, one_row_fits) bool`: `upright and !one_row_fits`.
+- One row: `readRow`, `writeRow`, and the edits `rowMove(saved, from, to)` (remove, then insert
+  at `to` of the row after; past the end is the end), `rowInsert(saved, key, at)` (a key on the
+  bar moves), `rowToggle(saved, key)` (remove, else `/` first, before a trailing Backspace, else
+  last), `rowRemove(saved, key)`, `rowStep(saved, index, later)` (one place; null at the end it
+  faces).
+- `Grid` (two `ArrayList(?[]const u8)` rows of equal length; `columns`, `has`, `at`, `find`,
+  `trim`, and the edits `move`, `place`, `toggle`, `remove`, `step`), `Cell` (`row` 0 or 1,
+  `column`; `column == columns` is the extra column), `Direction` (`enum(u8)`: `up` 0, `down` 1,
+  `left` 2, `right` 3).
+- `derive(keys) Grid`: row 1 takes `ceil(n/2)`, row 2 the rest and one empty cell when `n` is odd.
+  `parseGrid(saved) ?Grid` (null when not two rows of equal length, a blank name, or a key in two
+  cells; columns empty in both rows trimmed), `readGrid(saved: ?[]const u8, one_row) Grid` (the
+  saved grid, else derived), `writeGrid(*Grid)` (trims first).
+- Grid edits on the grid in use (`readGrid`): `gridMove(saved, one_row, from, to)` (to an empty
+  cell: the old one empties; onto a key: swap; to the extra column: a new column),
+  `gridPlace(saved, one_row, key, to)` (a key there leaves the bar; the key's old cell empties),
+  `gridToggle(saved, one_row, key)` (remove, else the first empty cell in reading order, else row
+  1 of a new column), `gridRemove(saved, one_row, key)`, `gridStep(saved, one_row, from, dir)`
+  (swap with a key there; null off the edge). Every write trims columns empty in both rows.
+- `Geometry` (`cell_width`, `cell_height`, `gap`, `padding`, `columns`, `rows`, `scroll`, `width`,
+  `extra`), `Drop` (`off`, `cell: Cell`, `extra: usize` row) and `dropTarget(geo, x, y) Drop`:
+  off outside the visible width or the height; else the nearest cell along each axis (a gap
+  belongs to the nearer cell, its middle to the later one; the padding to the cell beside it),
+  or the extra column past the last when `extra`. `packDrop(Drop) i32`: `-1` off, else the column
+  in bits 0-15, the row in bits 16-23, bit 24 for the extra column.
+
+JNI (`KeyLayoutNative`, `io.github.yhzion.velo`, in `jni.zig`): strings cross as saved; a grid
+argument is null while none is saved; an edit returns the `String?` to save (null for no change
+or no memory); a negative row, column or index is no cell.
+`usesGrid(upright, oneRowFits): Boolean`, `group(key): Int`, `dropTarget(x, y, cellWidth,
+cellHeight, gap, padding, columns, rows, scroll, width, extra): Int` (`packDrop`),
+`rowMove(oneRow, from, to)`, `rowInsert(oneRow, key, at)`, `rowToggle(oneRow, key)`,
+`rowRemove(oneRow, key)`, `rowStep(oneRow, index, later)`, `grid(grid, oneRow): Array<String>?`
+(row 1 then row 2, `""` for an empty cell), `gridMove(grid, oneRow, fromRow, fromColumn, toRow,
+toColumn)`, `gridPlace(grid, oneRow, key, row, column)`, `gridToggle(grid, oneRow, key)`,
+`gridRemove(grid, oneRow, key)`, `gridStep(grid, oneRow, row, column, direction)`.
+The app reaches them through `ui.KeyLayoutRules` (`ui.NativeKeyLayoutRules` in
+`ui/KeyLayoutRules.kt`, via `LocalKeyLayoutRules`, with `KeyCapGroup`, `GridCell`, `GridMove`,
+`KeyGrid`, `BarGeometry`, `BarDrop`); a JVM test passes its own (`FakeKeyLayoutRules`). `Settings`
+keeps `keyBarGrid` (null while none is saved) and `twoRowWidth` (dp, null until known).
+
 ## `sidebar/RemoteTap.zig` (Sidebar)
 
 The sidebar's remote row rules (#314, #315): what a tap on a remote's row does, and what the line
@@ -1083,9 +1139,11 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
 `object SidebarNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
-Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`), and
+Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,autoScroll,liftable,keepInView}`
-(`sidebar/Reorder.zig`; Kotlin `object ReorderNative` in `io.github.yhzion.velo`). The build's
+(`sidebar/Reorder.zig`; Kotlin `object ReorderNative` in `io.github.yhzion.velo`), and
+`Java_io_github_yhzion_velo_KeyLayoutNative_{usesGrid,group,dropTarget,rowMove,rowInsert,rowToggle,rowRemove,rowStep,grid,gridMove,gridPlace,gridToggle,gridRemove,gridStep}`
+(`input/KeyLayout.zig`; Kotlin `object KeyLayoutNative` in `io.github.yhzion.velo`). The build's
 version script exports these prefixes and `JNI_OnLoad` only.
 
 The RailNative functions that take no JNIEnv (all but the four `shake*`) are in `jni_rail.zig`,

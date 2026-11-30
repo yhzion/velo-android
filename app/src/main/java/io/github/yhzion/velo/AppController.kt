@@ -85,6 +85,16 @@ class Settings(
         readKeyOrder(it, prefs.getBoolean("keyBarOrdered", false))
     } ?: DEFAULT_KEY_BAR.split(','))
         private set
+    /**
+     * The key bar's two-row grid as saved (#379): row 1 and row 2 joined by `;`, cells by `,`, an empty cell as an
+     * empty field. Null while none is saved: the grid in use is then [keyBar] split in half
+     * ([io.github.yhzion.velo.ui.KeyLayoutRules.grid] reads it).
+     */
+    var keyBarGrid by mutableStateOf(prefs.getString("keyBarGrid", null))
+        private set
+    /** The bar's width in dp the last time it showed the two-row grid; null until it has. */
+    var twoRowWidth by mutableStateOf(if (prefs.contains("twoRowWidth")) prefs.getFloat("twoRowWidth", 0f) else null)
+        private set
     var activitySounds by mutableStateOf(prefs.getBoolean("activitySounds", true))
         private set
     var activityNotices by mutableStateOf(prefs.getBoolean("activityNotices", true))
@@ -184,6 +194,17 @@ class Settings(
     fun saveSidebarDocked(v: Boolean) { sidebarDocked = v; prefs.edit().putBoolean("sidebarDocked", v).apply() }
     fun saveCapsuleCorner(v: CapsuleCorner) { capsuleCorner = v; prefs.edit().putString("capsuleCorner", v.saved).apply() }
     fun saveKeyBar(v: List<String>) { keyBar = v; prefs.edit().putString("keyBar", v.joinToString(",")).putBoolean("keyBarOrdered", true).apply() }
+    /** Saves the two-row grid as an edit gave it; null clears it ("Split one row again"), so it is derived again. */
+    fun saveKeyBarGrid(v: String?) {
+        keyBarGrid = v
+        prefs.edit().apply { if (v == null) remove("keyBarGrid") else putString("keyBarGrid", v) }.apply()
+    }
+    /** Saves the bar's width in dp while it shows the two-row grid (#380); unchanged, nothing is written. */
+    fun saveTwoRowWidth(dp: Float) {
+        if (twoRowWidth == dp) return
+        twoRowWidth = dp
+        prefs.edit().putFloat("twoRowWidth", dp).apply()
+    }
     fun saveHaptics(v: Boolean) { haptics = v; prefs.edit().putBoolean("haptics", v).apply() }
     fun saveKeepKeyboard(v: Boolean) { keepKeyboard = v; prefs.edit().putBoolean("keepKeyboard", v).apply() }
     fun saveTapGestures(v: Boolean) { tapGestures = v; prefs.edit().putBoolean("tapGestures", v).apply() }

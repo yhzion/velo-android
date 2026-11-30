@@ -1314,3 +1314,170 @@ export fn Java_io_github_yhzion_velo_RemoteIconNative_gridColumn(_: Env, _: c.jc
 export fn Java_io_github_yhzion_velo_ReorderNative_keepInView(_: Env, _: c.jclass, top: c.jfloat, height: c.jfloat, view_top: c.jfloat, view_bottom: c.jfloat) callconv(.c) c.jint {
     return @intFromEnum(reorder.keepInView(top, height, view_top, view_bottom));
 }
+
+// ---- io.github.yhzion.velo.KeyLayoutNative: the key bar's two layouts (input/KeyLayout.zig, #379) ----
+//
+// The saved strings cross as they are saved: the one-row layout (`keyBar`, names joined by
+// `,`) and the grid (`keyBarGrid`, null when none is saved). Each edit gives the string to
+// save, or null when nothing changes (also without memory). A cell crosses as its row (0 is
+// row 1) and column; one below 0 is no cell.
+
+const key_layout = @import("input/KeyLayout.zig");
+
+/// A Java String argument as UTF-8 (caller frees); null for a null String, error without memory.
+fn keyLayoutText(env: Env, string: c.jstring) error{OutOfMemory}!?[]u8 {
+    if (string == null) return null;
+    return jni.stringToUtf8(gpa, env, string) catch return error.OutOfMemory;
+}
+
+/// The String to give Kotlin for an edit's result, freeing it; null for no change.
+fn keyLayoutResult(env: Env, result: error{OutOfMemory}!?[]u8) c.jstring {
+    const text = (result catch return null) orelse return null;
+    defer gpa.free(text);
+    return jni.newString(gpa, env, text);
+}
+
+fn keyLayoutCell(row: c.jint, column: c.jint) key_layout.Cell {
+    return .{ .row = indexOf(row), .column = indexOf(column) };
+}
+
+/// The strings of one call: the grid (null when none is saved), the one row and a key.
+const KeyLayoutArgs = struct {
+    grid: ?[]u8 = null,
+    one_row: []u8 = &.{},
+    key: []u8 = &.{},
+
+    fn read(env: Env, grid: c.jstring, one_row: c.jstring, key: c.jstring) error{OutOfMemory}!KeyLayoutArgs {
+        var args: KeyLayoutArgs = .{};
+        errdefer args.deinit();
+        args.grid = try keyLayoutText(env, grid);
+        if (try keyLayoutText(env, one_row)) |t| args.one_row = t;
+        if (try keyLayoutText(env, key)) |t| args.key = t;
+        return args;
+    }
+
+    fn deinit(args: KeyLayoutArgs) void {
+        if (args.grid) |g| gpa.free(g);
+        gpa.free(args.one_row);
+        gpa.free(args.key);
+    }
+};
+
+/// usesGrid(upright: Boolean, oneRowFits: Boolean): Boolean  Whether the bar shows the two-row grid.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_usesGrid(_: Env, _: c.jclass, upright: c.jboolean, one_row_fits: c.jboolean) callconv(.c) c.jboolean {
+    return if (key_layout.usesGrid(upright != 0, one_row_fits != 0)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// group(key: String): Int  The key's group: 0 Escape, 1 Base, 2 Modifier, 3 Navigation.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_group(env: Env, _: c.jclass, key: c.jstring) callconv(.c) c.jint {
+    const text = (keyLayoutText(env, key) catch null) orelse return @intFromEnum(key_layout.Group.base);
+    defer gpa.free(text);
+    return @intFromEnum(key_layout.group(text));
+}
+
+/// dropTarget(x: Float, y: Float, cellWidth: Float, cellHeight: Float, gap: Float, padding: Float,
+/// columns: Int, rows: Int, scroll: Float, width: Float, extra: Boolean): Int  Where a drop at
+/// (x, y) px of the bar lands (key_layout.packDrop): -1 off the bar; else the column in bits
+/// 0-15, the row in bits 16-23, and bit 24 for the extra column.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_dropTarget(_: Env, _: c.jclass, x: c.jfloat, y: c.jfloat, cell_width: c.jfloat, cell_height: c.jfloat, gap: c.jfloat, padding: c.jfloat, columns: c.jint, rows: c.jint, scroll: c.jfloat, width: c.jfloat, extra: c.jboolean) callconv(.c) c.jint {
+    return key_layout.packDrop(key_layout.dropTarget(.{
+        .cell_width = cell_width,
+        .cell_height = cell_height,
+        .gap = gap,
+        .padding = padding,
+        .columns = if (columns < 0) 0 else @intCast(columns),
+        .rows = if (rows < 0) 0 else @intCast(rows),
+        .scroll = scroll,
+        .width = width,
+        .extra = extra != 0,
+    }, x, y));
+}
+
+/// rowMove(oneRow: String, from: Int, to: Int): String?  The key at from goes to index to.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowMove(env: Env, _: c.jclass, one_row: c.jstring, from: c.jint, to: c.jint) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, null, one_row, null) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.rowMove(gpa, args.one_row, indexOf(from), indexOf(to)));
+}
+
+/// rowInsert(oneRow: String, key: String, at: Int): String?  The key dropped from the list at index at.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowInsert(env: Env, _: c.jclass, one_row: c.jstring, key: c.jstring, at: c.jint) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, null, one_row, key) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.rowInsert(gpa, args.one_row, args.key, indexOf(at)));
+}
+
+/// rowToggle(oneRow: String, key: String): String?  A tap on the key in the list.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowToggle(env: Env, _: c.jclass, one_row: c.jstring, key: c.jstring) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, null, one_row, key) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.rowToggle(gpa, args.one_row, args.key));
+}
+
+/// rowRemove(oneRow: String, key: String): String?  The key leaves the bar.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowRemove(env: Env, _: c.jclass, one_row: c.jstring, key: c.jstring) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, null, one_row, key) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.rowRemove(gpa, args.one_row, args.key));
+}
+
+/// rowStep(oneRow: String, index: Int, later: Boolean): String?  Move earlier or later by one.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowStep(env: Env, _: c.jclass, one_row: c.jstring, index: c.jint, later: c.jboolean) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, null, one_row, null) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.rowStep(gpa, args.one_row, indexOf(index), later != 0));
+}
+
+/// grid(grid: String?, oneRow: String): Array<String>?  The grid in use (the saved one, else the
+/// one derived from oneRow) as its cells, row 1 then row 2, an empty cell as ""; null without memory.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_grid(env: Env, _: c.jclass, grid: c.jstring, one_row: c.jstring) callconv(.c) c.jobjectArray {
+    const args = KeyLayoutArgs.read(env, grid, one_row, null) catch return null;
+    defer args.deinit();
+    var g = key_layout.readGrid(gpa, args.grid, args.one_row) catch return null;
+    defer g.deinit(gpa);
+    const cells = gpa.alloc([]const u8, g.columns() * 2) catch return null;
+    defer gpa.free(cells);
+    for (g.rows, 0..) |r, row| {
+        for (r.items, 0..) |name, column| cells[row * g.columns() + column] = name orelse "";
+    }
+    return stringArray(env, cells);
+}
+
+/// gridMove(grid: String?, oneRow: String, fromRow: Int, fromColumn: Int, toRow: Int, toColumn: Int): String?
+/// The key in the from cell goes to the to cell (the extra column at toColumn = columns).
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_gridMove(env: Env, _: c.jclass, grid: c.jstring, one_row: c.jstring, from_row: c.jint, from_column: c.jint, to_row: c.jint, to_column: c.jint) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, grid, one_row, null) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.gridMove(gpa, args.grid, args.one_row, keyLayoutCell(from_row, from_column), keyLayoutCell(to_row, to_column)));
+}
+
+/// gridPlace(grid: String?, oneRow: String, key: String, row: Int, column: Int): String?  The key
+/// from the list into that cell (or the extra column); a key there leaves the bar.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_gridPlace(env: Env, _: c.jclass, grid: c.jstring, one_row: c.jstring, key: c.jstring, row: c.jint, column: c.jint) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, grid, one_row, key) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.gridPlace(gpa, args.grid, args.one_row, args.key, keyLayoutCell(row, column)));
+}
+
+/// gridToggle(grid: String?, oneRow: String, key: String): String?  A tap on the key in the list.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_gridToggle(env: Env, _: c.jclass, grid: c.jstring, one_row: c.jstring, key: c.jstring) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, grid, one_row, key) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.gridToggle(gpa, args.grid, args.one_row, args.key));
+}
+
+/// gridRemove(grid: String?, oneRow: String, key: String): String?  The key's cell becomes empty.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_gridRemove(env: Env, _: c.jclass, grid: c.jstring, one_row: c.jstring, key: c.jstring) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, grid, one_row, key) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.gridRemove(gpa, args.grid, args.one_row, args.key));
+}
+
+/// gridStep(grid: String?, oneRow: String, row: Int, column: Int, direction: Int): String?  The
+/// screen reader's move: direction 0 up, 1 down, 2 left, 3 right.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_gridStep(env: Env, _: c.jclass, grid: c.jstring, one_row: c.jstring, row: c.jint, column: c.jint, direction: c.jint) callconv(.c) c.jstring {
+    const dir = key_layout.Direction.fromCode(direction) orelse return null;
+    const args = KeyLayoutArgs.read(env, grid, one_row, null) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.gridStep(gpa, args.grid, args.one_row, keyLayoutCell(row, column), dir));
+}

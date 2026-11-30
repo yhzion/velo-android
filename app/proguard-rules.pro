@@ -20,6 +20,9 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.ReorderNative {
     native <methods>;
 }
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.KeyLayoutNative {
+    native <methods>;
+}
 -keep interface io.github.yhzion.velo.core.CoreListener { <methods>; }
 -keepclassmembers class * implements io.github.yhzion.velo.core.CoreListener {
     public void onState(long, boolean, java.lang.String);

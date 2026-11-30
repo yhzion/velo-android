@@ -33,4 +33,6 @@ test {
     _ = @import("sidebar/RemoteTap.zig");
     _ = @import("sidebar/RemoteIcon.zig");
     _ = @import("sidebar/Reorder.zig");
+    // The key bar's two layouts and every edit to them (#379).
+    _ = @import("input/KeyLayout.zig");
 }
