@@ -73,6 +73,28 @@ class DialPickerTest {
         compose.runOnIdle { assertFalse(open); assertEquals(1, confirmations) }
     }
 
+    @Test fun aDirectDialTurnsFromKeyboardAndAccessibilityWithoutOpeningAPreview() {
+        var position = 0
+        compose.setContent {
+            val inputMode = LocalInputModeManager.current
+            SideEffect { inputMode.requestInputMode(InputMode.Keyboard) }
+            Box(Modifier.size(48.dp).testTag("direct").dialNavigation(
+                "Switch tabs dial 1", true, false, "Turn forward", null, 0L,
+                activate = { position++ }, turn = { position += it; true }, dismiss = {}, direct = true,
+            ))
+        }
+        val dial = compose.onNodeWithTag("direct")
+        dial.performSemanticsAction(SemanticsActions.RequestFocus)
+        dial.performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertEquals(1, position) }
+        val actions = dial.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle {
+            assertEquals(listOf("Turn backward", "Turn forward"), actions.map { it.label })
+            assertTrue(actions.first().action())
+            assertEquals(0, position)
+        }
+    }
+
     @Test fun changeOneDuplicateInPlaceAndReloadItsRole() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("dial-layout", Context.MODE_PRIVATE)
         val settings = Settings(prefs)
@@ -82,9 +104,9 @@ class DialPickerTest {
                 VeloTheme(UiSize.Medium) { Column(Modifier.verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) } }
             }
         }
-        compose.onNodeWithTag("keyboard-picker-switch").performScrollTo().performClick()
+        compose.onNodeWithText("Show dials").assertDoesNotExist()
         compose.onNodeWithTag("keyboard-chip-dial-next-3").assertExists()
-        compose.onNodeWithTag("keyboard-dial-role-Dial.Next.2").performScrollTo().performClick()
+        compose.onNodeWithTag("key-dial.next.2").performScrollTo().performClick()
         compose.onNodeWithText("Switch sessions").performClick()
         compose.runOnIdle { assertEquals(listOf("Dial.Next.1", "Esc", "Dial.Sessions.1"), Settings(prefs).keyBar) }
     }

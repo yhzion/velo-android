@@ -20,10 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -43,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.*
 import io.github.yhzion.velo.PaneMenu as ActionMenu
-import io.github.yhzion.velo.ui.theme.KeyCapColors
 import kotlin.math.*
 
 internal enum class DialRole(val label: String) {
@@ -105,8 +101,10 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     var items by mutableStateOf(emptyList<DialItem>())
     var availability by mutableStateOf<DialAvailability?>(null)
     var loading by mutableStateOf(false)
+    var reportUnavailable: (String) -> Unit = {}
     var reportFailure: (PaneWriteResult) -> Unit = {}
     var address: PaneAddress? = null
+    val turns = mutableStateMapOf<String, Int>()
     private var menu: ActionMenu? = null
     private var bookmark: DialBookmark? = null
     private var generation = 0L
@@ -116,10 +114,14 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     val role get() = key?.let(DialRole::of)
     val answerInTerminal get() = (menu as? ActionMenu.Terminal)?.preview?.answerInTerminal == true
     private fun valid(): Boolean {
+        if (app.active !== conn || conn.state.status != "connected") return false
         val dest = address ?: return false
+        if (role == DialRole.Sessions) return true
+        if (role == DialRole.Tabs) return conn.state.session == dest.session
+        if (actionAddress(conn.state) != dest) return false
+        if (role == DialRole.Scroll) return true
         val info = conn.state.blocks[dest.block]
-        return app.active === conn && actionAddress(conn.state) == dest && conn.composerTarget(dest.session,dest.block) == epoch &&
-            (role != DialRole.Next || dataVersion == (info?.activity to info?.since))
+        return conn.composerTarget(dest.session, dest.block) == epoch && dataVersion == (info?.activity to info?.since)
     }
     fun cancel() {
         generation++; app.nextActions.cancel(); menu = null; bookmark = null; key = null; held = null
@@ -162,9 +164,16 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
         if (key == id) { held = id; return same }
         val resume = bookmark?.takeIf { it.dial == id }
         cancel()
-        val dest = actionAddress(conn.state) ?: return false
-        val guard = conn.composerTarget(dest.session, dest.block)
-        if (guard == 0L) return false
+        val dest = actionAddress(conn.state)
+        if (dest == null) {
+            if (targetRole == DialRole.Next) reportUnavailable("Select a connected terminal pane first.")
+            return false
+        }
+        val guard = if (targetRole == DialRole.Next) conn.composerTarget(dest.session, dest.block) else 0L
+        if (targetRole == DialRole.Next && guard == 0L) {
+            reportUnavailable("This pane is not ready for input.")
+            return false
+        }
         key = id; held = id; address = dest; epoch = guard
         dataVersion = conn.state.blocks[dest.block].let { it?.activity to it?.since }
         val state = conn.state
@@ -177,7 +186,13 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                         loading = false; menu = m; items = m?.let(::options).orEmpty()
                         index = if (m != null && resume != null) resume.indexIn(m) else 0
                         availability = m.availability()
-                        if (items.isEmpty()) cancel() else onOpen()
+                        if (items.isEmpty()) {
+                            val message = if (conn.state.blocks[dest.block]?.activity == "working")
+                                "The agent is working. Check again when it pauses."
+                            else "No next action is available for this pane."
+                            cancel()
+                            reportUnavailable(message)
+                        } else onOpen()
                     }
                 }
             }
@@ -191,7 +206,6 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                 index = items.indexOfFirst { it.target == dest.session }.coerceAtLeast(0)
             }
         }
-        if (targetRole != DialRole.Next) onOpen()
         return false
     }
     private fun options(m: ActionMenu): List<DialItem> = m.options.mapIndexed { optionIndex, option ->
@@ -250,8 +264,22 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                 return true
             }
             if (loading || items.size < 2) return false
-            index = Math.floorMod(index + steps, items.size)
+            val next = Math.floorMod(index + steps, items.size)
+            val target = items[next].target
+            when (role) {
+                DialRole.Tabs -> {
+                    if (conn.state.windows.none { it.id == target }) { cancel(); return false }
+                    if (index != next) conn.op("selectWindow", "session" to address!!.session, "window" to target)
+                }
+                DialRole.Sessions -> {
+                    if (conn.state.sessions.none { it.id == target }) { cancel(); return false }
+                    if (index != next) conn.selectSession(target)
+                }
+                else -> Unit
+            }
+            index = next
         }
+        key?.let { turns[it] = Math.floorMod((turns[it] ?: 0) + steps, 12) }
         return true
     }
     fun tick(now: Long, feedback: () -> Unit) {
@@ -259,28 +287,17 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     }
     fun finish(tap: Boolean, feedback: (String) -> Unit) {
         held = null
-        if (!tap || bubble.isEmpty) return
-        if (!valid()) { cancel(); return }
-        val item = items.getOrNull(index) ?: return
+        if (role != DialRole.Next) { cancel(); return }
+        if (!tap || bubble.isEmpty || loading) return
+        if (!valid() || answerInTerminal) { cancel(); return }
+        val m = menu ?: return
         val confirmingDial = key ?: return
-        val m = menu
-        when (role) {
-            DialRole.Next -> {
-                if (m == null || loading) return
-                if (answerInTerminal) { cancel(); return }
-                // Keep the one-use backend handle until its asynchronous guard has run.
-                val g = ++generation
-                key = null; menu = null; items = emptyList(); bubble = Rect.Zero
-                app.nextActions.confirm(m, index) { result -> if (g == generation) {
-                    if (result == PaneWriteResult.Sent) feedback(confirmingDial) else reportFailure(result)
-                } }
-                return
-            }
-            DialRole.Tabs -> if (conn.state.windows.any { it.id == item.target }) conn.op("selectWindow","session" to address!!.session,"window" to item.target)
-            DialRole.Sessions -> if (conn.state.sessions.any { it.id == item.target }) conn.selectSession(item.target)
-            else -> Unit
-        }
-        feedback(confirmingDial); cancel()
+        // Keep the one-use backend handle until its asynchronous guard has run.
+        val g = ++generation
+        key = null; menu = null; items = emptyList(); bubble = Rect.Zero
+        app.nextActions.confirm(m, index) { result -> if (g == generation) {
+            if (result == PaneWriteResult.Sent) feedback(confirmingDial) else reportFailure(result)
+        } }
     }
 }
 
@@ -362,7 +379,7 @@ internal fun Modifier.dialGestures(state: ActionDialState, root: () -> Offset, o
 @Composable
 internal fun Modifier.dialNavigation(
     label: String, enabled: Boolean, open: Boolean, action: String, position: String?, generation: Long,
-    activate: () -> Unit, turn: (Int) -> Boolean, dismiss: () -> Unit,
+    activate: () -> Unit, turn: (Int) -> Boolean, dismiss: () -> Unit, direct: Boolean = false,
 ): Modifier {
     var down by remember(generation, open, position) { mutableStateOf<Key?>(null) }
     return onFocusChanged { if (!it.hasFocus) down = null }.onPreviewKeyEvent { event ->
@@ -377,9 +394,9 @@ internal fun Modifier.dialNavigation(
             }
             return@onPreviewKeyEvent true
         }
-        if (!open) return@onPreviewKeyEvent false
+        if (!open && !direct) return@onPreviewKeyEvent false
         when (key) {
-            Key.Escape -> { if (event.type == KeyEventType.KeyUp) dismiss(); true }
+            Key.Escape -> { if (direct) return@onPreviewKeyEvent false; if (event.type == KeyEventType.KeyUp) dismiss(); true }
             Key.DirectionLeft, Key.DirectionUp, Key.DirectionRight, Key.DirectionDown -> {
                 if (event.type == KeyEventType.KeyDown) turn(if (key == Key.DirectionLeft || key == Key.DirectionUp) -1 else 1)
                 true
@@ -392,7 +409,10 @@ internal fun Modifier.dialNavigation(
         if (position != null) stateDescription = position
         if (enabled) {
             onClick(label = action) { activate(); true }
-            if (open) customActions = listOf(
+            if (direct) customActions = listOf(
+                CustomAccessibilityAction("Turn backward") { turn(-1) },
+                CustomAccessibilityAction("Turn forward") { turn(1) },
+            ) else if (open) customActions = listOf(
                 CustomAccessibilityAction("Previous choice") { turn(-1) },
                 CustomAccessibilityAction("Next choice") { turn(1) },
                 CustomAccessibilityAction("Dismiss preview") { dismiss(); true },
@@ -417,29 +437,31 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
     SideEffect { if (signal != null) lastPigment = signal }
     val pigment = signal ?: lastPigment
     val light by animateFloatAsState(if (signal == null) 0f else 1f, tween(if (motion) 100 else 0), label = "Pane light")
-    var blink by remember { mutableFloatStateOf(.55f) }
+    var blink by remember { mutableFloatStateOf(.78f) }
     LaunchedEffect(waiting, info?.since, state.role == DialRole.Next, motion) {
-        blink = .55f
+        blink = .78f
         if (waiting && state.role != DialRole.Next && motion) while (true) {
             val t = Math.floorMod(System.currentTimeMillis() - (info?.since ?: 0L), 3700L)
-            blink = when { t < 81 -> .55f + .45f*t/81; t < 222 -> 1f - .45f*(t-81)/141; else -> .55f }
+            blink = when { t < 81 -> .78f + .22f*t/81; t < 222 -> 1f - .22f*(t-81)/141; else -> .78f }
             kotlinx.coroutines.delay(if (t < 222) 16L else 3700L-t)
         }
     }
     val scrollDistance = with(LocalDensity.current) { 42.dp.toPx() }
     val empty = role == DialRole.Next && state.availability == DialAvailability.Empty
-    val pressed = state.held == id && !empty
+    val pressed = state.held == id
     val travel by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed || !motion) 0 else 90), label = "Dial travel")
-    DisposableEffect(id, enabled) { onDispose { state.caps.remove(id); if (state.key == id) state.cancel() } }
+    DisposableEffect(id, enabled) { onDispose { state.caps.remove(id); state.turns.remove(id); if (state.key == id) state.cancel() } }
     Box(Modifier.fillMaxSize().padding(insets), contentAlignment = androidx.compose.ui.Alignment.Center) {
         Canvas(Modifier.fillMaxHeight().aspectRatio(1f).onGloballyPositioned {
             if (enabled) state.caps[id] = it.boundsInRoot()
         }.testTag("dial-$id").dialNavigation(
             label = spokenKeyName(id), enabled = enabled, open = state.key == id, generation = state.interactionVersion,
+            direct = role != DialRole.Next,
             action = when {
+                role != DialRole.Next -> "Turn forward"
                 empty -> "Check for next actions"
                 state.key != id -> "Open preview"
-                state.answerInTerminal || role == DialRole.Scroll -> "Close preview"
+                state.answerInTerminal -> "Close preview"
                 else -> "Confirm choice"
             },
             position = state.items.getOrNull(state.index)?.takeIf { state.key == id }?.let {
@@ -448,61 +470,20 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
             activate = {
                 val again = state.start(id, onOpen)
                 if (state.key == id) {
+                    if (role != DialRole.Next && state.move(1, scrollDistance)) state.tick(android.os.SystemClock.uptimeMillis(), onTick)
                     state.finish(again, feedback)
                 }
             },
             turn = { steps ->
-                state.move(steps, scrollDistance).also { moved ->
+                if (role != DialRole.Next) state.start(id, onOpen)
+                (state.key == id && state.move(steps, scrollDistance)).also { moved ->
                     if (moved) state.tick(android.os.SystemClock.uptimeMillis(), onTick)
+                    if (role != DialRole.Next && state.key == id) state.finish(false, feedback)
                 }
             },
             dismiss = state::cancel,
         )) {
-            val r = size.minDimension * .45f
-            val c = center + Offset(0f, (-1f + travel * 2f).dp.toPx())
-            if (light > 0f) {
-                val intensity = light * blink
-                val center = center + Offset(r*.08f,r*.87f)
-                drawOval(Brush.radialGradient(listOf(pigment.copy(alpha=intensity*.78f), pigment.copy(alpha=intensity*.13f),Color.Transparent), center, r*1.24f),
-                    Offset(center.x-r*1.18f, center.y-r*.41f), Size(r*2.36f,r*.92f))
-                drawArc(pigment.copy(alpha=intensity*.65f), 51f, 78f, false,
-                    topLeft=c-Offset(r,r*.90f), size=Size(2*r,2.02f*r), style=Stroke(.85.dp.toPx()))
-            }
-            val shadow = c + Offset(.6.dp.toPx(), 2.3.dp.toPx())
-            drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha=.62f), Color.Black.copy(alpha=.35f), Color.Transparent), shadow, r*1.13f),r*1.13f,shadow)
-            drawCircle(Brush.verticalGradient(listOf(Color(0xff48494d), KeyCapColors.base.skirtBottom)),r,c)
-            val face = c - Offset(0f,(2.1f - 1.3f * travel).dp.toPx())
-            drawCircle(Brush.linearGradient(listOf(Color(0xff5c5d60), Color(0xff303135),Color(0xff202124)),
-                face-Offset(r,r),face+Offset(r,r)),r*.94f,face)
-            drawCircle(Brush.linearGradient(listOf(Color(0xff444549),Color(0xff36373b),Color(0xff303135)),
-                face-Offset(r,r),face+Offset(r,r)),r*.83f,face)
-            drawCircle(Color.White.copy(alpha=.11f),r*.83f,face,style=Stroke(.55.dp.toPx()))
-            drawCircle(Color.Black.copy(alpha=.18f),r*.64f,face,style=Stroke(.65.dp.toPx()))
-            val ink = Color(0xffc4c4c7)
-            val q = r * .22f
-            val pen = 1.dp.toPx()
-            fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
-                drawLine(ink, face + Offset(x1*q, y1*q), face + Offset(x2*q, y2*q), pen)
-            when (role) {
-                DialRole.Next -> drawCircle(Color.White.copy(alpha=.08f),r*.28f,face,style=Stroke(.55.dp.toPx()))
-                DialRole.Scroll -> {
-                    line(0f, -1f, 0f, 1f)
-                    for (end in listOf(-1f, 1f)) {
-                        line(0f, end, -.55f, end*.4f); line(0f, end, .55f, end*.4f)
-                    }
-                }
-                DialRole.Tabs -> {
-                    line(-.9f, .65f, -.45f, -.65f); line(-.45f, -.65f, 1f, -.65f)
-                    line(1f, -.65f, .55f, .65f); line(.55f, .65f, -.9f,.65f)
-                }
-                DialRole.Sessions -> {
-                    drawRect(ink, face - Offset(q,q), Size(q*2,q*2), style=Stroke(pen))
-                    line(0f,-1f,0f,1f); line(-1f,0f,1f,0f)
-                }
-            }
-            val theta = (-95f + if (state.key == id) state.index * 30f else 0f) * PI.toFloat()/180f
-            val marker = Offset(cos(theta),sin(theta))
-            drawLine(KeyCapColors.escape.faceTop.copy(alpha = if (empty) .28f else 1f), face+marker*r*.50f, face+marker*r*.76f, 2.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
+            drawDialFace(role, travel, (state.turns[id] ?: 0) * 30f, pigment, light * blink)
         }
     }
 }
@@ -510,6 +491,7 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
 @Composable
 internal fun ActionDialBubble(state: ActionDialState) {
     val id = state.key ?: return
+    if (state.role != DialRole.Next) return
     LaunchedEffect(state, id) {
         while (state.role == DialRole.Next) {
             kotlinx.coroutines.delay(350)

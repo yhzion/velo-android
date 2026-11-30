@@ -756,6 +756,11 @@ internal fun Workspace(
         }
     }
     var dialRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var lastDialNotice by remember { mutableStateOf<android.widget.Toast?>(null) }
+    dialState.reportUnavailable = { message ->
+        lastDialNotice?.cancel()
+        lastDialNotice = android.widget.Toast.makeText(view.context, message, android.widget.Toast.LENGTH_SHORT).also { it.show() }
+    }
     dialState.reportFailure = { result ->
         val message = if (result == PaneWriteResult.Unconfirmed) "Delivery unconfirmed. Check the pane."
             else "The pane or question changed. Choose again."

@@ -275,7 +275,7 @@ class KeyBarEditorTest {
         compose.onNodeWithTag("keyboard-haptics-caption", useUnmergedTree = true).assertTextEquals("Each key clicks as it goes down and comes back up.")
         compose.onNodeWithTag("keyboard-key-sounds-caption", useUnmergedTree = true).assertTextEquals("Only while your phone's sound is on.")
         assertTrue(settings.keySounds)
-        compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOn().performClick()
+        compose.onNodeWithTag("keyboard-key-sounds-row").performScrollTo().assertIsOn().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOff()
         assertFalse(settings.keySounds)
@@ -592,15 +592,16 @@ class KeyBarEditorTest {
         compose.waitForIdle()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertIsNotDisplayed()
         val from = page!!.state.value
-        // The answers chosen for the page (the list asked along a view this high): six steps toward its top, then none.
-        var steps = 6
+        // The answers chosen for the page (the list asked along a view this high): whole steps back to the top, then none.
+        val toTop = (from / PageStep).toInt()
+        var steps = toTop
         reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
         val finger = placeOf("keyboard-chip-page-down").center
         val editor = placeOf("keyboard-key-bar-editing")
         longPress("keyboard-chip-page-down")
         compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
-        assertEquals("the page scrolled what the rule gave", from - 6 * PageStep.toInt(), page!!.state.value)
+        assertEquals("the page scrolled what the rule gave", from - toTop * PageStep.toInt(), page!!.state.value)
         compose.onNodeWithTag("keyboard-key-bar-editor").assertIsDisplayed()
         // Asked along the page's view with the cap's middle, between the editor's top and bottom as they lie in it.
         val asked = reorder.scrollAsked.first { it[2] == view }

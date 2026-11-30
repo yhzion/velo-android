@@ -5,12 +5,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
-- The next action dial dims when the current pane has no eligible action. Checking it then leaves the terminal clear.
+- The Next dial keeps its orange index and lights its rim for pane status. Checking a pane without actions gives a brief explanation.
 - Add a dial in Settings › Keyboard to browse next actions, scroll or switch tabs and sessions. Answer ordinary CLI questions in the terminal and linked ACP permissions on the dial.
 - Key bar keys are heard as your finger lands and as it lifts, in a sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Typing › Key sounds turns it off.
 - Settings › Keyboard › Typing chooses how keys feel and sound: six key feels, three volumes, a Try it bar to press. It says when a muted phone or a slow audio output keeps the keys silent.
 
 ### Changed
+- Add round dials directly in Keyboard settings and tap a placed dial to edit it. Scroll, tab and session dials act as you turn them.
 - In Settings › Keyboard the page scrolls while you hold a key near its top or bottom, so a key from the end of the list reaches a key bar that is out of view.
 - A sidebar row or key bar key you have just lifted no longer scrolls its list on its own: the list scrolls under it only once your finger has moved.
 

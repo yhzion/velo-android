@@ -244,7 +244,10 @@ private fun OneRowEditor(s: Settings) {
                 })
         },
         hint = { EditorHint(OneRowHint) },
-        onTap = { key -> rules.rowToggle(keys, key)?.let(s::saveKeyBar) })
+        onTap = { key -> rules.rowToggle(keys, key)?.let { row ->
+            s.saveKeyBar(row)
+            if (DialRole.of(key) != null && key in row) speech.say(keyMovedNote(key, row.indexOf(key) + 1, row.size), key)
+        } })
 }
 
 /**
@@ -325,7 +328,10 @@ private fun GridEditor(s: Settings) {
                 scope.launch { speech.focusThenSay(SplitAgainNote, first) }
             }, Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
         },
-        onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
+        onTap = { key -> rules.gridToggle(saved, keys, key)?.let { next ->
+            s.saveKeyBarGrid(next)
+            if (DialRole.of(key) != null) rules.grid(next, keys).cellOf(key)?.let { speech.say(gridMovedNote(key, it), key) }
+        } })
 }
 
 /** The line over the two-row preview: 16 at 12, as the canvas sets it. */
@@ -369,12 +375,14 @@ private fun KeyEditor(
     var bounds by remember { mutableStateOf(Size.Zero) }
     Box(Modifier.groupBleed().testTag("keyboard-key-bar-editing").onGloballyPositioned { drag.placed(it); bounds = it.size.toSize() }.keyDrag(drag)) {
         Column(Modifier.groupInset()) {
-            KeyBarPreviewBox(s, preview)
+            androidx.compose.runtime.CompositionLocalProvider(LocalDialRoleEdit provides { id, role ->
+                if (DialRole.of(id) != role) changeRole(id, DialRole.additions(onBar).first { DialRole.of(it) == role })
+            }) { KeyBarPreviewBox(s, preview) }
             hint()
             GroupDivider()
             // The list's place is the remove zone while a key of the bar is held off the bar.
             Box(Modifier.onGloballyPositioned { drag.zone = it }) {
-                KeyList(onBar, drag, speech, changeRole, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar, onTap = onTap)
+                KeyList(onBar, drag, speech, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar, onTap = onTap)
                 if (offBar) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
             }
         }
@@ -397,10 +405,8 @@ internal val CaptionLine = (18f / 13f).em
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, changeRole: (String, String) -> Unit, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
+private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
     val space = VeloTheme.space
-    var dials by rememberSaveable { mutableStateOf(false) }
-    val offered = if (dials) onBar.filter { DialRole.of(it) != null } + DialRole.additions(onBar) else Settings.ALL_KEYS
     val between = VeloTheme.medium(10.dp)
     val caption = VeloTheme.type.caption.paragraph(CaptionLine)
     Column(
@@ -408,24 +414,17 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, ch
             .padding(top = space.s4, bottom = space.s16, start = space.s16, end = space.s16),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
     ) {
-        var first = true
+        DialPalette(onBar, drag, lifted, onTap)
         for (group in KeyGroup.entries) {
-            val keys = offered.filter { keyGroup(it) == group }
+            val keys = Settings.ALL_KEYS.filter { keyGroup(it) == group }
             if (keys.isEmpty()) continue
-            // The list's first heading takes the focus of a removed key that had no key before it (#393).
-            val takesFocus = if (first) Modifier.takesFocusAfterRemove(speech, null) else Modifier
-            val isFirst = first
-            first = false
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                Text(group.caption, Modifier.testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between).lineBox(caption)
-                    .then(takesFocus).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
-                if (isFirst) DialPickerSwitch(dials) { dials = !dials }
-            }
+            val takesFocus = if (group == KeyGroup.Modifiers) Modifier.takesFocusAfterRemove(speech, null) else Modifier
+            Text(group.caption, Modifier.testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between).lineBox(caption)
+                .then(takesFocus).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(between), verticalArrangement = Arrangement.spacedBy(between)) {
                 for (choice in keys) key(choice) { ListKey(choice, choice in onBar, choice == lifted, drag) { onTap(choice) } }
             }
         }
-        if (dials) DialRoleAssignments(onBar, changeRole)
     }
 }
 
