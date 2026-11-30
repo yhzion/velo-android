@@ -19,11 +19,11 @@ internal sealed interface PaneMenu {
         override val address = preview.address
         override val options get() = preview.options
     }
-    sealed class Provider(override val address: PaneAddress, val connection: HostConnection, val stamp: String) : PaneMenu
-    class History(address: PaneAddress, conn: HostConnection, stamp: String, val history: ShellHistoryActions,
-                  override val options: List<ActionOption>, val hasMore: Boolean) : Provider(address, conn, stamp)
-    class Permission(address: PaneAddress, conn: HostConnection, stamp: String, val token: String, val form: AgentForm,
-                     val channel: AgentQuestionChannel, override val options: List<ActionOption>) : Provider(address, conn, stamp)
+    sealed class Provider(override val address: PaneAddress, val connection: HostConnection, val stamp: String, val token: String) : PaneMenu
+    class History(address: PaneAddress, conn: HostConnection, stamp: String, token: String, val history: ShellHistoryActions,
+                  override val options: List<ActionOption>, val hasMore: Boolean) : Provider(address, conn, stamp, token)
+    class Permission(address: PaneAddress, conn: HostConnection, stamp: String, token: String, val form: AgentForm,
+                     val channel: AgentQuestionChannel, override val options: List<ActionOption>) : Provider(address, conn, stamp, token)
 }
 
 private fun HostConnection.request(pane: PaneAddress, op: String, vararg args: String): String? {
@@ -112,7 +112,7 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
         }
     }
 
-    fun open(slashOnly: Boolean = false, done: (PaneMenu?) -> Unit) {
+    fun open(slashOnly: Boolean = false, resumeHistory: PaneMenu.History? = null, done: (PaneMenu?) -> Unit) {
         cancel()
         if (sending) return done(null)
         val gen = generation
@@ -129,7 +129,7 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
             if (gen != generation) return@stamp
             if (at == null) return@stamp publish(null)
             worker.execute {
-                val menu = runCatching { readProvider(conn, pane, at) }.getOrNull()
+                val menu = runCatching { readProvider(conn, pane, at, resumeHistory) }.getOrNull()
                 main.post {
                     if (gen == generation) {
                         if (menu == null) pty()
@@ -140,15 +140,18 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
         }
     }
 
-    private fun readProvider(conn: HostConnection, pane: PaneAddress, at: String): PaneMenu.Provider? {
+    private fun readProvider(conn: HostConnection, pane: PaneAddress, at: String, resume: PaneMenu.History? = null): PaneMenu.Provider? {
         val reply = conn.request(pane, "OPEN") ?: return null
         val head = reply.substringBefore('\n').split('\t')
         if (head.size != 2 || head[1].isBlank()) return null
         val token = head[1]
         return when (head[0]) {
             "S" -> {
-                val history = ShellHistoryActions.open(SshHistory(conn, pane, token, at)) ?: return null
-                historyMenu(conn, pane, at, history)
+                // Reuse already-read pages only after the foreground editor confirms the same prompt.
+                val history = resume?.takeIf {
+                    it.connection === conn && it.address == pane && it.stamp == at && it.token == token
+                }?.history ?: ShellHistoryActions.open(SshHistory(conn, pane, token, at)) ?: return null
+                historyMenu(conn, pane, at, token, history)
             }
             "A" -> {
                 val frame = Json.parseToJsonElement(reply.substringAfter('\n')).jsonObject
@@ -163,9 +166,9 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
         }
     }
 
-    private fun historyMenu(conn: HostConnection, pane: PaneAddress, stamp: String, h: ShellHistoryActions): PaneMenu.History {
+    private fun historyMenu(conn: HostConnection, pane: PaneAddress, stamp: String, token: String, h: ShellHistoryActions): PaneMenu.History {
         val options = (0 until h.size).map { i -> h.option(i)!!.let { ActionOption(it, it, it + "\r") } }
-        return PaneMenu.History(pane, conn, stamp, h, options, h.hasMore)
+        return PaneMenu.History(pane, conn, stamp, token, h, options, h.hasMore)
     }
 
     /** Ask only at the cached boundary. A returned page replaces the previous selection handle. */
@@ -178,7 +181,7 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
             if (now != menu.stamp) return@stamp done(null)
             worker.execute {
                 menu.history.readOlder()
-                val next = historyMenu(menu.connection, menu.address, now, menu.history)
+                val next = historyMenu(menu.connection, menu.address, now, menu.token, menu.history)
                 main.post { if (gen == generation) { active = next; done(next) } }
             }
         }

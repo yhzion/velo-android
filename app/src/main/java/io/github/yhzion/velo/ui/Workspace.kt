@@ -1073,7 +1073,7 @@ internal fun Workspace(
                         },
                         // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches (#384, #385).
                         onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) },
-                        dial = { id, insets, on -> DialCap(id, dialState, insets, on, ::dialCommit) },
+                        dial = { id, insets, on -> DialCap(id, dialState, insets, on, ::dialOpen, ::dialTick, ::dialCommit) },
                         places = keyPlaces) { k, repeated ->
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
                         if (k in StickyKeys) {
