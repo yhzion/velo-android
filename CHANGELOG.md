@@ -4,8 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.18.0 - 2026-11-30
+
 ### Added
-- Velo can keep a second key bar layout for two rows, with empty cells, apart from the one-row order; arranging it in Settings comes in a later update.
+- Velo keeps a second key bar layout for two rows, with empty cells, apart from the one-row order.
 
 ### Changed
 - The key bar's keys are drawn as keycaps: a colour for each kind of key, short ESC, CTL and ALT, arrows for Home and End, and a key that goes down the moment you touch it.
