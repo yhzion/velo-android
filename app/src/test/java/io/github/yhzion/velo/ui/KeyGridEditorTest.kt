@@ -152,10 +152,16 @@ class KeyGridEditorTest {
         compose.onNodeWithTag("keyboard-key-bar-hint").assertTextEquals(
             "Drop a key on another to swap them, or on an empty cell to move it. Drag it off the bar to remove it.")
         compose.onNodeWithText("Split one row again").assertExists()
+        live.settle()
+        val from = live.mark()
         compose.onNodeWithTag("keyboard-split-again-button").performClick()
-        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        live.settle()
         assertNull(settings.keyBarGrid)
         compose.onNodeWithTag("keyboard-split-again-button").assertDoesNotExist()
+        // The button is gone: the focus is on the first key of the two rows, and a screen reader hears what happened, once.
+        compose.onNodeWithTag(keyTestTag("Esc")).assertIsFocused()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Two rows follow the one-row order again")), live.liveEvents(from))
         compose.onNodeWithTag("keyboard-key-bar-hint").assertTextEquals("Starts as your one row split in half. Move any key and the two rows are kept on their own.")
     }
 
@@ -414,6 +420,23 @@ class KeyGridEditorTest {
         val tab = compose.onNodeWithTag(keyTestTag("Tab")).fetchSemanticsNode().config
         assertNull(tab.getOrNull(SemanticsProperties.Role))
         assertNull(tab.getOrNull(SemanticsActions.OnClick))
+    }
+
+    @Test fun theGridSOnlyKeyHasNoRemoveAndGoesBackWhenItIsLetGoOverTheRemoveZone() {
+        // The core keeps one key on the bar: it refuses the removal (null).
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = KeyGrid(1, listOf("Esc", null)), drop = BarDrop.OnCell(GridCell(0, 0)), saves = null)
+        show(keyRules)
+        assertEquals(listOf("Move down"), customActions(keyTestTag("Esc")).map { it.label })
+        longPress(Editor)
+        keyRules.drop = BarDrop.Off
+        carryToList()
+        compose.onNodeWithTag("keyboard-remove-zone").assertExists()
+        forgetHaptic()
+        letGo()
+        assertEquals(listOf("gridRemove", null, bar, "Esc"), keyRules.edits.last())
+        assertNull(settings.keyBarGrid)
+        assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
+        compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
     }
 
     @Test fun theRowsAreAGridAScreenReaderCanCount() {

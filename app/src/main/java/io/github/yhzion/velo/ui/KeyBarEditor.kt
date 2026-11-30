@@ -144,8 +144,9 @@ internal const val RemoveZoneLabel = "Drop to remove"
 internal const val TwoRowsStartHint = "Starts as your one row split in half. Move any key and the two rows are kept on their own."
 internal const val TwoRowsHint = "Drop a key on another to swap them, or on an empty cell to move it. Drag it off the bar to remove it."
 
-/** The button that goes back to the one row split in half. */
+/** The button that goes back to the one row split in half, and what a screen reader hears once it has. */
 internal const val SplitAgainLabel = "Split one row again"
+internal const val SplitAgainNote = "Two rows follow the one-row order again"
 
 /** The line over the two-row preview: whose width it is drawn at, [width] dp. */
 internal fun lastTwoRowNote(width: Float): String = "As on your last two-row screen · ${width.roundToInt()} dp"
@@ -201,12 +202,12 @@ internal class EditorSpeech {
     }
 
     /**
-     * A screen reader's Remove took a key off: the focus goes to [next] (a key of the preview, or the list's first
-     * heading for null), and once it has moved the removal is said with [words]. The steps are apart as far as Compose
-     * batches its accessibility events, so a screen reader hears the focus move and then the note, as SSH details'
-     * Forget does it.
+     * What a screen reader had its focus on is gone (a key its Remove took off, the button that split the one row
+     * again): the focus goes to [next] (a key of the preview, or the list's first heading for null), and once it has
+     * moved, [words] say what happened. The steps are apart as far as Compose batches its accessibility events, so a
+     * screen reader hears the focus move and then the note, as SSH details' Forget does it.
      */
-    suspend fun removed(words: String, next: String?) {
+    suspend fun focusThenSay(words: String, next: String?) {
         focusOn(next)
         delay(2 * FocusStepMillis)
         say(words, next)
@@ -550,7 +551,8 @@ internal class OneRowBoard(val scroll: ScrollState) : KeyBoard {
     }
 
     override fun drop(lift: KeyDrag.Lift): Feel {
-        val row = edit(lift) ?: return Feel.ThresholdOff
+        // The bar's only key stays on it (the core refuses): let go over the remove zone it goes back, and the hand is told no.
+        val row = edit(lift) ?: return if (lift.removes) Feel.Remove else Feel.ThresholdOff
         save(row)
         return if (lift.removes) Feel.Remove else Feel.Confirm
     }
@@ -728,11 +730,11 @@ private fun EditKey(
         delay(KeySlideMillis.toLong())
         shows.bringIntoView()
     }
-    // A move past an end is left out, as the sidebar leaves its rows'.
+    // A move past an end is left out, as the sidebar leaves its rows'; and Remove from the bar's only key, which stays.
     val actions = listOfNotNull(
         if (index > 0) CustomAccessibilityAction(MoveEarlierAction) { onStep(false) } else null,
         if (index < count - 1) CustomAccessibilityAction(MoveLaterAction) { onStep(true) } else null,
-        CustomAccessibilityAction(RemoveKeyAction) { onRemove() },
+        if (count > 1) CustomAccessibilityAction(RemoveKeyAction) { onRemove() } else null,
     )
     KeyFace(key, place.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key).clearAndSetSemantics {
         contentDescription = spokenKeyName(key)
@@ -969,7 +971,8 @@ internal class GridBoard(val scroll: ScrollState) : KeyBoard {
     }
 
     override fun drop(lift: KeyDrag.Lift): Feel {
-        val next = edit(lift) ?: return Feel.ThresholdOff
+        // The grid's only key stays on it (the core refuses): let go over the remove zone it goes back, and the hand is told no.
+        val next = edit(lift) ?: return if (lift.removes) Feel.Remove else Feel.ThresholdOff
         save(next)
         return if (lift.removes) Feel.Remove else Feel.Confirm
     }
@@ -1020,9 +1023,11 @@ internal fun GridEditorPreview(
     // or Move down moved: a key is one movable content, whichever row draws it.
     val step by rememberUpdatedState(onStep)
     val remove by rememberUpdatedState(onRemove)
+    // The grid's only key stays on the bar: it has no Remove.
+    val only by rememberUpdatedState(grid.cells.count { it != null } == 1)
     val caps = remember { HashMap<String, @Composable (GridCell, Int, Boolean) -> Unit>() }
     fun cap(key: String) = caps.getOrPut(key) {
-        movableContentOf { cell, columns, swaps -> GridKey(key, cell, columns, swaps, speech, { step(key, it) }, { remove(key) }) }
+        movableContentOf { cell, columns, swaps -> GridKey(key, cell, columns, swaps, removable = !only, speech, { step(key, it) }, { remove(key) }) }
     }
     SideEffect { caps.keys.retainAll(grid.cells.filterNotNull().toSet()) }
     // The lifted key's cell shows empty while it is held; a key of the list held over the bar is measured with the grid's.
@@ -1101,11 +1106,11 @@ private fun GridRows(widths: List<Int>, gap: Int, capHeight: Int, columns: Int, 
 /**
  * A key of the two-row preview in [cell]: its cap, with a 2 dp outline of the mark while a held key is over it and a
  * drop would swap the two ([swaps]). Not a button: a screen reader hears its name and finds its moves among its
- * actions, those the grid of [columns] has a cell for.
+ * actions, those the grid of [columns] has a cell for, and Remove while it is [removable] (the grid's only key stays).
  */
 @Composable
 private fun GridKey(
-    key: String, cell: GridCell, columns: Int, swaps: Boolean, speech: EditorSpeech, onStep: (GridMove) -> Boolean, onRemove: () -> Boolean,
+    key: String, cell: GridCell, columns: Int, swaps: Boolean, removable: Boolean, speech: EditorSpeech, onStep: (GridMove) -> Boolean, onRemove: () -> Boolean,
 ) {
     val line = VeloTheme.medium(2.dp)
     val around = VeloTheme.medium(1.dp)
@@ -1116,7 +1121,8 @@ private fun GridKey(
     val actions = listOfNotNull(
         GridMove.Up.takeIf { cell.row > 0 }, GridMove.Down.takeIf { cell.row < 1 },
         GridMove.Left.takeIf { cell.column > 0 }, GridMove.Right.takeIf { cell.column < columns - 1 },
-    ).map { move -> CustomAccessibilityAction(gridMoveAction(move)) { onStep(move) } } + CustomAccessibilityAction(RemoveKeyAction) { onRemove() }
+    ).map { move -> CustomAccessibilityAction(gridMoveAction(move)) { onStep(move) } } +
+        listOfNotNull(if (removable) CustomAccessibilityAction(RemoveKeyAction) { onRemove() } else null)
     // The outline is a node of its own around the cap, so that the cap keeps its own tag.
     Box(Modifier.fillMaxSize().then(if (swaps) Modifier.testTag("keyboard-grid-swap").drawWithContent {
         drawContent()

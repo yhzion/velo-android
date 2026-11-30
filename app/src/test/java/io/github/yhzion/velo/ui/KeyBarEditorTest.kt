@@ -604,15 +604,31 @@ class KeyBarEditorTest {
         compose.onNodeWithTag("keyboard-key-moved-note").assertContentDescriptionEquals("Backspace removed")
     }
 
-    @Test fun removingTheOnlyKeySendsTheFocusToTheListSHeading() {
+    @Test fun theBarSOnlyKeyHasNoRemoveAndGoesBackWhenItIsLetGoOverTheRemoveZone() {
         settings.saveKeyBar(listOf("Esc"))
-        show(FakeKeyLayoutRules(row = emptyList()))
-        assertTrue(act(keyTestTag("Esc"), "Remove"))
-        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        // The core keeps one key on the bar: it refuses the removal (null), by a drop and by a tap alike.
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null)
+        show(keyRules)
+        assertTrue("the only key has no action: ${customActions(keyTestTag("Esc")).map { it.label }}", customActions(keyTestTag("Esc")).isEmpty())
+        longPress("keyboard-key-bar-editor")
+        keyRules.drop = BarDrop.Off
+        carryToList()
+        compose.onNodeWithTag("keyboard-remove-zone").assertExists()
+        // Its place waits for it on the bar: the rule gives no row without it.
+        compose.onNodeWithTag("keyboard-key-slot").assertExists()
+        forgetHaptic()
+        letGo()
+        assertEquals(listOf("rowRemove", listOf("Esc"), "Esc"), keyRules.edits.last())
+        assertEquals(listOf("Esc"), settings.keyBar)
+        // The hand is told no, as for a removal.
+        assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
+        compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
+        // A tap on its key of the list leaves it too.
+        compose.onNodeWithTag("keyboard-chip-esc").performClick()
         compose.waitForIdle()
-        assertEquals(emptyList<String>(), settings.keyBar)
-        compose.onNodeWithTag("keyboard-chip-group-modifiers").assertIsFocused()
-        compose.onNodeWithTag("keyboard-key-moved-note").assertContentDescriptionEquals("Escape removed")
+        assertEquals(listOf("rowToggle", listOf("Esc"), "Esc"), keyRules.edits.last())
+        assertEquals(listOf("Esc"), settings.keyBar)
+        compose.onNodeWithTag("keyboard-chip-esc").assertIsSelected()
     }
 
     @Test fun aKeyTakesNoFocusUntilARemovalSendsItThere() {

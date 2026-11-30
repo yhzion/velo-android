@@ -41,7 +41,7 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
  * they do. The two rows: a key has the moves the grid has a cell for; a move saves the grid, kept on its own from then
  * on, and says the key's new cell; Remove leaves an empty cell that is read by its place, says the key's row and
  * sends the focus to the key before it; a click on a key of the list puts it in the first empty cell; Split one row
- * again forgets the grid.
+ * again forgets the grid, says so and sends the focus to the first key.
  *
  * The row is kept in a preferences file of its own, so the app's settings stay as they are. Run on a phone or an
  * emulator with a debug build and its test package installed:
@@ -237,10 +237,14 @@ class KeyBarEditorInstrumentation : Instrumentation() {
 
         // G5: Split one row again forgets the grid.
         val again = nodes().first { it.isClickable && it.said() == listOf("Split one row again") }
+        mark = heard()
         check(again.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         settle()
         note("G5 grid after Split one row again: ${settings.keyBarGrid}")
         check(settings.keyBarGrid == null)
+        // The button is gone: a note says what happened, and the focus is on the first key of the two rows.
+        expectSaid("G5", "Two rows follow the one-row order again", mark)
+        expectFocus("G5", "Slash")
         expectActions("Tab", listOf("Move down", "Move left", "Move right", "Remove"))
     }
 

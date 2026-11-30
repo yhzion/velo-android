@@ -230,7 +230,7 @@ private fun OneRowEditor(s: Settings) {
                     if (row != null) {
                         s.saveKeyBar(row)
                         // The focus goes to the key that came into its place, else to the one before it, else to the list.
-                        scope.launch { speech.removed(keyRemovedNote(key), row.getOrNull(at) ?: row.getOrNull(at - 1)) }
+                        scope.launch { speech.focusThenSay(keyRemovedNote(key), row.getOrNull(at) ?: row.getOrNull(at - 1)) }
                     }
                     row != null
                 })
@@ -294,7 +294,7 @@ private fun GridEditor(s: Settings) {
                             // grid as it is read now, else to the list.
                             val left = rules.grid(next, keys).cells.filterNotNull().toSet()
                             val before = grid.cells.filterNotNull().takeWhile { it != key }.lastOrNull { it in left }
-                            scope.launch { speech.removed(keyRemovedNote(key, from?.row), before) }
+                            scope.launch { speech.focusThenSay(keyRemovedNote(key, from?.row), before) }
                         }
                         next != null
                     })
@@ -303,8 +303,13 @@ private fun GridEditor(s: Settings) {
         hint = {
             EditorHint(if (saved == null) TwoRowsStartHint else TwoRowsHint, last = saved == null)
             // Its words start where the hint's do: the button's own room at its sides lies outside that line.
-            if (saved != null) VeloButton(SplitAgainLabel, { s.saveKeyBarGrid(null) }, Modifier.padding(bottom = VeloTheme.space.s8).offset(x = -VeloTheme.space.s12),
-                kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
+            if (saved != null) VeloButton(SplitAgainLabel, {
+                s.saveKeyBarGrid(null)
+                // The button is gone with the grid it forgot: the focus goes to the first key of the two rows as they are
+                // now, to go on from there, and a screen reader hears what happened.
+                val first = rules.grid(null, keys).cells.firstOrNull { it != null }
+                scope.launch { speech.focusThenSay(SplitAgainNote, first) }
+            }, Modifier.padding(bottom = VeloTheme.space.s8).offset(x = -VeloTheme.space.s12), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
         },
         onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
 }

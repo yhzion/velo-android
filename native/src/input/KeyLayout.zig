@@ -131,12 +131,13 @@ pub fn rowInsert(gpa: Allocator, saved: []const u8, key: []const u8, at: usize) 
 
 /// A tap on `key` in the list: a key on the bar leaves it; any other is added as the app always
 /// has: `/` first, else before a trailing Backspace, else at the end. Null for a name that
-/// cannot be a key.
+/// cannot be a key, and for the bar's only key: the bar keeps one key at least.
 pub fn rowToggle(gpa: Allocator, saved: []const u8, key: []const u8) Allocator.Error!?[]u8 {
     if (!validName(key)) return null;
     var keys = try editRow(gpa, saved);
     defer keys.deinit(gpa);
     if (indexOfName(keys.items, key)) |i| {
+        if (keys.items.len == 1) return null;
         _ = keys.orderedRemove(i);
     } else if (std.mem.eql(u8, key, "/")) {
         try keys.insert(gpa, 0, key);
@@ -148,11 +149,13 @@ pub fn rowToggle(gpa: Allocator, saved: []const u8, key: []const u8) Allocator.E
     return try writeRow(gpa, keys.items);
 }
 
-/// Remove: `key` leaves the bar. Null when it is not on it.
+/// Remove: `key` leaves the bar. Null when it is not on it, and for the bar's only key: the bar
+/// keeps one key at least.
 pub fn rowRemove(gpa: Allocator, saved: []const u8, key: []const u8) Allocator.Error!?[]u8 {
     var keys = try editRow(gpa, saved);
     defer keys.deinit(gpa);
     const i = indexOfName(keys.items, key) orelse return null;
+    if (keys.items.len == 1) return null;
     _ = keys.orderedRemove(i);
     return try writeRow(gpa, keys.items);
 }
@@ -227,6 +230,15 @@ pub const Grid = struct {
         g.rows[cell.row].items[cell.column] = key;
     }
 
+    /// How many keys the grid holds.
+    pub fn count(g: *const Grid) usize {
+        var n: usize = 0;
+        for (g.rows) |r| {
+            for (r.items) |name| n += @intFromBool(name != null);
+        }
+        return n;
+    }
+
     /// The cell that holds `key`, if any.
     pub fn find(g: *const Grid, key: []const u8) ?Cell {
         for (g.rows, 0..) |r, row| {
@@ -296,10 +308,12 @@ pub const Grid = struct {
 
     /// A tap on `key` in the list: a key on the bar leaves it (its cell becomes empty); any
     /// other goes into the first empty cell in reading order (row 1 left to right, then row 2),
-    /// else into row 1 of a new column. False for a name that cannot be a key.
+    /// else into row 1 of a new column. False for a name that cannot be a key, and for the
+    /// grid's only key: the bar keeps one key at least.
     pub fn toggle(g: *Grid, gpa: Allocator, key: []const u8) Allocator.Error!bool {
         if (!validName(key)) return false;
         if (g.find(key)) |cell| {
+            if (g.count() == 1) return false;
             g.set(cell, null);
             return true;
         }
@@ -314,9 +328,11 @@ pub const Grid = struct {
         return true;
     }
 
-    /// Remove: `key`'s cell becomes empty; no other key moves. False when it is not on the bar.
+    /// Remove: `key`'s cell becomes empty; no other key moves. False when it is not on the bar,
+    /// and for the grid's only key: the bar keeps one key at least.
     pub fn remove(g: *Grid, key: []const u8) bool {
         const cell = g.find(key) orelse return false;
+        if (g.count() == 1) return false;
         g.set(cell, null);
         return true;
     }
@@ -675,11 +691,16 @@ test "one row: a tap adds as today (end, before a trailing Backspace, / first) o
     try expectEdit("A,Backspace", try rowToggle(a, "A,B,Backspace", "B"));
     try expectEdit("A,B", try rowToggle(a, "A,B,Backspace", "Backspace"));
     try expectEdit(null, try rowToggle(a, "A", ""));
+    // The bar's only key stays: a tap on it changes nothing.
+    try expectEdit(null, try rowToggle(a, "A", "A"));
+    try expectEdit("B", try rowToggle(a, "A,B", "A"));
 }
 
 test "one row: remove drops the key" {
     try expectEdit("A,C", try rowRemove(a, "A,B,C", "B"));
-    try expectEdit("", try rowRemove(a, "A", "A"));
+    // The bar keeps one key at least: its only key is not removed.
+    try expectEdit(null, try rowRemove(a, "A", "A"));
+    try expectEdit("B", try rowRemove(a, "A,B", "A"));
     try expectEdit(null, try rowRemove(a, "A,B,C", "X"));
     // A saved key the app no longer offers is still removable.
     try expectEdit("A", try rowRemove(a, "A,F13", "F13"));
@@ -820,6 +841,9 @@ test "grid: a tap adds to the first empty cell in reading order, else a new colu
     try expectEdit("X;", try gridToggle(a, ";", "", "X"));
     // A key on the bar leaves it.
     try expectEdit(",B;C,D", try gridToggle(a, "A,B;C,D", "", "A"));
+    // The grid's only key stays: a tap on it changes nothing.
+    try expectEdit(null, try gridToggle(a, "A;", "", "A"));
+    try expectEdit(null, try gridToggle(a, null, "A", "A"));
     try expectEdit(null, try gridToggle(a, "A,B;C,D", "", " "));
 }
 
@@ -828,7 +852,12 @@ test "grid: remove empties the cell and moves no other key" {
     try expectEdit(null, try gridRemove(a, "A,B;C,D", "", "X"));
     // The last key of a column: the column goes.
     try expectEdit("A;C", try gridRemove(a, "A,B;C,", "", "B"));
-    try expectEdit(";", try gridRemove(a, "A;", "", "A"));
+    // The bar keeps one key at least: the grid's only key is not removed, in either row.
+    try expectEdit(null, try gridRemove(a, "A;", "", "A"));
+    try expectEdit(null, try gridRemove(a, ",;,A", "", "A"));
+    try expectEdit(";B", try gridRemove(a, "A;B", "", "A"));
+    // Nor from a grid still derived from a one row of one key.
+    try expectEdit(null, try gridRemove(a, null, "A", "A"));
     // An unknown saved key is removable.
     try expectEdit("A;", try gridRemove(a, "A;F13", "", "F13"));
 }

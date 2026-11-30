@@ -106,7 +106,10 @@ interface KeyLayoutRules {
     fun rowMove(keys: List<String>, from: Int, to: Int): List<String>?
     /** [key] dropped from the list at index [at]; a key already on the bar moves there. */
     fun rowInsert(keys: List<String>, key: String, at: Int): List<String>?
-    /** A tap on [key] in the list: removes it, or adds it as the app always has (`/` first, before a trailing Backspace, else last). */
+    /**
+     * A tap on [key] in the list: removes it, or adds it as the app always has (`/` first, before a trailing Backspace,
+     * else last). The bar keeps one key at least: its only key is not removed, by this or by [rowRemove].
+     */
     fun rowToggle(keys: List<String>, key: String): List<String>?
     /** [key] leaves the bar. */
     fun rowRemove(keys: List<String>, key: String): List<String>?
@@ -121,7 +124,7 @@ interface KeyLayoutRules {
     fun gridPlace(saved: String?, keys: List<String>, key: String, to: GridCell): String?
     /** A tap on [key] in the list: removes it, or adds it to the first empty cell in reading order, else a new column. */
     fun gridToggle(saved: String?, keys: List<String>, key: String): String?
-    /** [key]'s cell becomes empty; no other key moves. */
+    /** [key]'s cell becomes empty; no other key moves. The grid's only key stays, here and in [gridToggle]. */
     fun gridRemove(saved: String?, keys: List<String>, key: String): String?
     /** The screen reader's [move] of the key in [from]: one cell, swapping with a key there; null off the edge. */
     fun gridStep(saved: String?, keys: List<String>, from: GridCell, move: GridMove): String?
