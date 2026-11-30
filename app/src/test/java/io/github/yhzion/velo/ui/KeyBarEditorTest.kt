@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -77,7 +78,7 @@ class KeyBarEditorTest {
     /** A screen reader is on before anything is composed: Compose sends its events only then. */
     @Before fun screenReaderOn() = live.enableScreenReader()
 
-    private fun show(keyRules: FakeKeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow) {
+    private fun show(keyRules: KeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow) {
         compose.setContent {
             view = live.attach(LocalView.current)
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -106,6 +107,18 @@ class KeyBarEditorTest {
         compose.waitForIdle()
     }
 
+    /** The held finger carries the key down from the bar to the middle of the list's place. */
+    private fun carryToList() {
+        val bar = compose.onNodeWithTag("keyboard-key-bar-editor").getBoundsInRoot()
+        val list = compose.onNodeWithTag("keyboard-key-chips").getBoundsInRoot()
+        val down = with(compose.density) { ((list.top + list.bottom) / 2 - (bar.top + bar.bottom) / 2).toPx() }
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { moveBy(Offset(0f, down)) }
+        compose.waitForIdle()
+    }
+
+    private fun mark(choice: String) =
+        compose.onNode(hasTestTag(SegmentMarkTag) and hasAnyAncestor(hasContentDescription(choice)), useUnmergedTree = true)
+
     private fun letGo() {
         compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { up() }
         compose.waitForIdle()
@@ -133,7 +146,8 @@ class KeyBarEditorTest {
         compose.onNodeWithTag("keyboard-layout-label", useUnmergedTree = true).assertTextEquals("Layout")
         compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses one row.")
         // The one row is chosen and marked; its editor shows.
-        compose.onNode(hasTestTag(SegmentMarkTag) and hasAnyAncestor(hasTestTag("keyboard-layout-switch")), useUnmergedTree = true).assertExists()
+        mark("One row").assertExists()
+        mark("Two rows").assertDoesNotExist()
         compose.onNodeWithContentDescription("One row").assertIsSelected()
         compose.onNodeWithContentDescription("Two rows").assertIsNotSelected()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
@@ -148,12 +162,39 @@ class KeyBarEditorTest {
         compose.onNodeWithContentDescription("Two rows").assertIsSelected()
         compose.onNodeWithTag("keyboard-key-grid-preview").assertExists()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertDoesNotExist()
+        mark("Two rows").assertExists()
         compose.onNodeWithContentDescription("One row").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("One row").assertIsSelected()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
-        // What this screen uses did not change with the choice.
+        // What this screen uses did not change with the choice: the dot stays on the two rows.
         compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses two rows.")
+        mark("Two rows").assertExists()
+        mark("One row").assertDoesNotExist()
+    }
+
+    @Test fun anEditThatChangesTheLayoutThisScreenUsesMovesTheDotAndLeavesTheEditorOpen() {
+        // Three keys fit the bar in one row; the row the tap saves does not.
+        settings.saveKeyBar(listOf("Esc", "Tab", "Up"))
+        val many = listOf("/", "Ctrl", "Alt", "Shift", "Esc", "Tab", "Left", "Down", "Up", "Right", "Home", "End", "Backspace")
+        val fake = FakeKeyLayoutRules(row = many)
+        // The layout follows the fit, as the core's rule has it for an upright window.
+        val keyRules = object : KeyLayoutRules by fake {
+            override fun usesGrid(upright: Boolean, oneRowFits: Boolean) = upright && !oneRowFits
+        }
+        show(keyRules, opens = null)
+        compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses one row.")
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
+        compose.onNodeWithTag("keyboard-chip-alt").performClick()
+        compose.waitForIdle()
+        assertEquals(many, settings.keyBar)
+        // The screen uses two rows now, and says so; the page stays on the one row the hand is editing.
+        compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses two rows.")
+        mark("Two rows").assertExists()
+        compose.onNodeWithContentDescription("One row").assertIsSelected()
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
+        compose.onNodeWithTag("keyboard-key-chips").assertExists()
+        compose.onNodeWithTag("keyboard-key-grid-preview").assertDoesNotExist()
     }
 
     @Test fun aRowThatFitsTheBarIsAskedAsOneThatFits() {
@@ -262,11 +303,24 @@ class KeyBarEditorTest {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
         show(keyRules)
         longPress("keyboard-key-bar-editor")
+        // The long press was asked where the finger is, in px of the bar: its middle.
+        val size = compose.onNodeWithTag("keyboard-key-bar-editor").getBoundsInRoot().let { with(compose.density) { Offset((it.right - it.left).toPx(), (it.bottom - it.top).toPx()) } }
+        val (g, pressedX, pressedY) = keyRules.dropsAsked.first()
+        assertEquals(size.x / 2, pressedX, 1.5f)
+        assertEquals(size.y / 2, pressedY, 1.5f)
+        // From then on the lifted cap's middle is asked: the middle of the fourth cell, wherever in the cell the finger holds it.
+        val capX = g.padding + 3 * (g.cellWidth + g.gap) + g.cellWidth / 2
+        val capY = g.padding + g.cellHeight / 2
+        assertEquals(capX, keyRules.dropsAsked[1].second, 0.5f)
+        assertEquals(capY, keyRules.dropsAsked[1].third, 0.5f)
         nudge()
-        val geometry = keyRules.dropsAsked.last().first
+        val (geometry, x, y) = keyRules.dropsAsked.last()
+        assertEquals("the cap moved as far as the finger", capX + 12f, x, 0.5f)
+        assertEquals(capY, y, 0.5f)
         assertEquals(bar.size, geometry.columns)
         assertEquals(1, geometry.rows)
         assertFalse(geometry.extra)
+        assertEquals(0f, geometry.scroll)
         assertEquals(geometry.gap, geometry.padding)
         assertTrue("the cells are as wide as a key at least", geometry.cellWidth >= 36 * 2.625f - 1)
         letGo()
@@ -284,6 +338,26 @@ class KeyBarEditorTest {
         compose.onNodeWithTag(keyTestTag("Tab")).assertExists()
     }
 
+    @Test fun aBarKeyLetGoOffTheBarOutsideTheRemoveZoneStaysOnTheBar() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
+        show(keyRules)
+        longPress("keyboard-key-bar-editor")
+        // Off the bar by the rule, and still beside it: over the zone's place it is not.
+        keyRules.drop = BarDrop.Off
+        keyRules.row = bar - "Tab"
+        nudge()
+        // The zone shows where a drop would remove it, and its own place waits for it on the bar.
+        compose.onNodeWithTag("keyboard-remove-zone").assertExists()
+        compose.onNodeWithTag("keyboard-key-slot").assertExists()
+        assertTrue(keyRules.edits.none { it.first() == "rowRemove" })
+        forgetHaptic()
+        letGo()
+        assertEquals(bar, settings.keyBar)
+        assertEquals(HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE, lastHaptic())
+        compose.onNodeWithTag("keyboard-remove-zone").assertDoesNotExist()
+        compose.onNodeWithTag(keyTestTag("Tab")).assertExists()
+    }
+
     @Test fun aBarKeyHeldOffTheBarTurnsTheListIntoTheRemoveZoneAndADropThereRemovesIt() {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
         show(keyRules)
@@ -291,7 +365,7 @@ class KeyBarEditorTest {
         val without = bar - "Tab"
         keyRules.drop = BarDrop.Off
         keyRules.row = without
-        nudge()
+        carryToList()
         compose.mainClock.advanceTimeBy(KeySlideMillis + 50L)
         compose.onNodeWithTag("keyboard-remove-zone").assertExists()
         compose.onNodeWithText("Drop to remove").assertExists()
@@ -433,6 +507,8 @@ class KeyBarEditorTest {
         longPress("keyboard-key-bar-editor")
         compose.mainClock.advanceTimeBy(200)
         assertTrue("the bar scrolled toward its end", compose.onNodeWithTag("key-ctrl").getBoundsInRoot().left < before)
+        // The places are asked along the scrolled row from then on.
+        assertTrue(keyRules.dropsAsked.last().first.scroll > 0f)
         // Asked along the bar: from its start to its width, the row's own ends as they lie.
         val (_, top, bottom, edge, max) = reorder.scrollAsked.first()
         assertEquals(0f, top)

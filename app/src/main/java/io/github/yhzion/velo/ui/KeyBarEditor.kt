@@ -158,7 +158,7 @@ internal interface KeyBoard {
 /**
  * The long-press drag of a key in the Keyboard settings, for either layout: a long press on a key of the bar's preview
  * or of the list lifts it ([Feel.Lift]); it follows the finger, and each change of where it would drop ([Lift.target])
- * is a [Feel.Step]. Letting go drops it there ([KeyBoard.drop]); a second finger, Back or a touch the window loses puts
+ * and each time it comes over or leaves the remove zone, is a [Feel.Step]. Letting go drops it there ([KeyBoard.drop]); a second finger, Back or a touch the window loses puts
  * it back and saves nothing. This keeps the gesture's state and where things lie; the [KeyBoard] decides every place.
  */
 @Stable
@@ -173,14 +173,18 @@ internal class KeyDrag {
         /** Where it would drop now. */
         var target by mutableStateOf<BarDrop>(BarDrop.Off)
             internal set
+        /** Whether it is held over the list's place, which is the remove zone while a key of the bar is off the bar. */
+        var overZone by mutableStateOf(false)
+            internal set
     }
 
     var lift by mutableStateOf<Lift?>(null)
         private set
 
-    /** The editor (the preview, its hint and the list), the bar inside it, and the list's keys, as they were last placed. */
+    /** The editor (the preview, its hint and the list), the bar and the list's place inside it, and the list's keys, as they were last placed. */
     internal var editor: LayoutCoordinates? = null
     internal var bar: LayoutCoordinates? = null
+    internal var zone: LayoutCoordinates? = null
     private val listed = HashMap<String, LayoutCoordinates>()
 
     private var board: KeyBoard? = null
@@ -223,6 +227,7 @@ internal class KeyDrag {
             else Lift(key, KeyOrigin.List, size, at - editor.localPositionOf(cap, Offset(size.width / 2, size.height / 2)), at)
         } ?: return false
         picked.target = targetOf(picked)
+        picked.overZone = overZone(picked)
         lift = picked
         feel(Feel.Lift)
         return true
@@ -269,10 +274,19 @@ internal class KeyDrag {
 
     private fun targetOf(l: Lift): BarDrop = onBar(l.middle)?.let { board?.target(l, it) } ?: BarDrop.Off
 
+    /** Whether [l]'s middle is over the list's place. */
+    private fun overZone(l: Lift): Boolean {
+        val editor = editor?.takeIf { it.isAttached } ?: return false
+        val zone = zone?.takeIf { it.isAttached } ?: return false
+        return Rect(Offset.Zero, zone.size.toSize()).contains(zone.localPositionOf(editor, l.middle))
+    }
+
     private fun follow(l: Lift) {
         val target = targetOf(l)
-        if (target == l.target) return
+        val overZone = overZone(l)
+        if (target == l.target && overZone == l.overZone) return
         l.target = target
+        l.overZone = overZone
         feel(Feel.Step)
     }
 }
@@ -291,7 +305,8 @@ internal fun Modifier.keyDrag(drag: KeyDrag): Modifier = pointerInput(drag) {
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id }
+                // The finger that holds the key is the one the long press ended on: the first, unless it left while a second one stayed.
+                val change = event.changes.firstOrNull { it.id == pressed.id }
                 // The window lost the touch (a cancel): Compose lifts every finger with the change already consumed.
                 // Only a finger let go that no one took is a drop.
                 val lost = change == null || (!change.pressed && change.isConsumed)
@@ -361,7 +376,12 @@ internal class OneRowBoard(val scroll: ScrollState) : KeyBoard {
             is BarDrop.Extra -> keys.size
         }
         return when (val origin = lift.origin) {
-            is KeyOrigin.Bar -> if (at == null) rules.rowRemove(keys, lift.key) else rules.rowMove(keys, origin.cell.column, at)
+            // Off the bar a key of the bar is removed only over the remove zone; let go anywhere else, it stays.
+            is KeyOrigin.Bar -> when {
+                at != null -> rules.rowMove(keys, origin.cell.column, at)
+                lift.overZone -> rules.rowRemove(keys, lift.key)
+                else -> null
+            }
             KeyOrigin.List -> if (at == null) null else rules.rowInsert(keys, lift.key, at)
         }
     }
@@ -370,11 +390,15 @@ internal class OneRowBoard(val scroll: ScrollState) : KeyBoard {
     fun shown(lift: KeyDrag.Lift?): RowShown {
         lift ?: return RowShown(keys, null)
         val row = edit(lift) ?: keys
-        return RowShown(row, lift.key.takeIf { lift.target != BarDrop.Off && it in row })
+        // Its place is the slot where a drop puts it: on the bar, or back where it was for a key of the bar held off the bar.
+        return RowShown(row, lift.key.takeIf { it in row && (lift.target != BarDrop.Off || lift.origin is KeyOrigin.Bar) })
     }
 
-    /** Whether letting go of [lift] now takes its key off the bar: a key of the bar held off it. */
-    fun removes(lift: KeyDrag.Lift): Boolean = lift.origin is KeyOrigin.Bar && lift.target == BarDrop.Off
+    /** Whether a key of the bar is held off the bar: the list is the remove zone then. */
+    fun offBar(lift: KeyDrag.Lift): Boolean = lift.origin is KeyOrigin.Bar && lift.target == BarDrop.Off
+
+    /** Whether letting go of [lift] now takes its key off the bar: a key of the bar held over the remove zone. */
+    fun removes(lift: KeyDrag.Lift): Boolean = offBar(lift) && lift.overZone
 
     override fun drop(lift: KeyDrag.Lift): Feel {
         val row = edit(lift) ?: return Feel.ThresholdOff
@@ -467,7 +491,7 @@ internal fun OneRowPreview(
     val give = with(density) { legendRoom.roundToPx() } * 2
     val floor = with(density) { sizes.key.roundToPx() }
     val lift = drag.lift
-    val shown = remember(board.rules, keys, lift, lift?.target) { board.shown(lift) }
+    val shown = remember(board.rules, keys, lift, lift?.target, lift?.overZone) { board.shown(lift) }
     // The row a drop on the bar would leave: the places a held key may take are measured for it.
     val landing = if (lift != null && board.adds(lift)) keys + lift.key else keys
     KeyStrip(modifier.testTag("keyboard-key-bar-editor"), radius) {
@@ -630,7 +654,8 @@ internal fun ListKeyOrigin(modifier: Modifier = Modifier) {
 
 /**
  * What the list of keys turns into while a key of the bar is held off the bar (board SetClosedKeyboardTwoRemove):
- * dashes of the red on 10% of it, rounded 12, with a bin and "Drop to remove". Letting go there takes the key off.
+ * dashes of the red on 10% of it, rounded 12, with a bin and "Drop to remove". Letting go there takes the key off;
+ * letting go off the bar anywhere else leaves the key where it was.
  */
 @Composable
 internal fun RemoveZone(modifier: Modifier = Modifier) {

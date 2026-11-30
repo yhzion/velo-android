@@ -116,7 +116,6 @@ internal const val KeySoundsCaption = "Only while the phone's sound is on."
 @Composable
 private fun KeyBarSettings(s: Settings) {
     val opens = LocalSettingsOpen.current.keyBarLayout
-    var picked by rememberSaveable { mutableStateOf(opens) }
     // The workspace's margin at the window's sides, as it takes it (Workspace): the bar is the window less two of them.
     val sizes = VeloTheme.sizes
     val density = LocalDensity.current
@@ -125,9 +124,11 @@ private fun KeyBarSettings(s: Settings) {
     val outerY = if (compactStyle) with(density) { sizes.compactOuterPx.toDp() } else sizes.gap
     val outerX = if (compactStyle && !isCompact(window.screenWidthDp.toFloat(), window.screenHeightDp.toFloat())) with(density) { sizes.compactWideSidePx.toDp() } else outerY
     WithUsedLayout(s.keyBar, outerX) { used ->
-        val layout = picked ?: used
+        // The page opens on the layout this window uses and stays on the chosen one: an edit that changes which layout
+        // the window uses moves the dot, not the editor under the hand.
+        var layout by rememberSaveable { mutableStateOf(opens ?: used) }
         GroupCard(Modifier.testTag("keyboard-key-bar-group")) {
-            LayoutRow(layout, used) { picked = it }
+            LayoutRow(layout, used) { layout = it }
             when (layout) {
                 KeyBarLayout.OneRow -> OneRowEditor(s)
                 // The two rows as they are: their editor is #383's.
@@ -174,7 +175,7 @@ private fun KeyBarPreviewBox(s: Settings, bar: @Composable (radius: Dp) -> Unit)
 /**
  * The one row, to edit (boards SetClosedKeyboard, SetClosedKeyboardOneDrag): its preview, a line that says how, and
  * the keys that can be on the bar. A long press lifts a key of the preview or of the list ([KeyDrag]); while a key of
- * the bar is held off the bar the list is the remove zone. Each drop, each tap on a key of the list and each of a
+ * the bar is held off the bar the list is the remove zone, and letting go over it takes the key off. Each drop, each tap on a key of the list and each of a
  * screen reader's actions asks the core for the row ([KeyLayoutRules]) and saves it at once.
  */
 @Composable
@@ -198,6 +199,7 @@ private fun OneRowEditor(s: Settings) {
     val lift = drag.lift
     BackHandler(enabled = lift != null) { drag.cancel() }
     LaunchedEffect(lift) { lift?.let { drag.hold(it) } }
+    val offBar = lift != null && board.offBar(lift)
     val removing = lift != null && board.removes(lift)
     var moved by remember { mutableStateOf<KeyMoved?>(null) }
     var moves by remember { mutableLongStateOf(0L) }
@@ -219,11 +221,12 @@ private fun OneRowEditor(s: Settings) {
             Text(OneRowHint, Modifier.groupBleed().testTag("keyboard-key-bar-hint").fillMaxWidth().padding(horizontal = space.s16, vertical = space.s12),
                 style = VeloTheme.type.caption.paragraph(HintLine), color = VeloTheme.surface.secondary)
             GroupDivider()
-            Box {
-                KeyList(keys, drag, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = removing) { key ->
+            // The list's place is the remove zone while a key of the bar is held off the bar.
+            Box(Modifier.onGloballyPositioned { drag.zone = it }) {
+                KeyList(keys, drag, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar) { key ->
                     rules.rowToggle(keys, key)?.let(s::saveKeyBar)
                 }
-                if (removing) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
+                if (offBar) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
             }
         }
         if (lift != null) LiftedKey(lift, removing, bounds)

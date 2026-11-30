@@ -17,4 +17,8 @@
     <instrumentation
         android:name="io.github.yhzion.velo.GlyphRasterizerInstrumentation"
         android:targetPackage="io.github.yhzion.velo" />
+    <!-- adb shell am instrument -w io.github.yhzion.velo.test/io.github.yhzion.velo.KeyBarEditorInstrumentation -->
+    <instrumentation
+        android:name="io.github.yhzion.velo.KeyBarEditorInstrumentation"
+        android:targetPackage="io.github.yhzion.velo" />
 </manifest>
