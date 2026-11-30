@@ -887,12 +887,13 @@ Pure horizontal wrist-shake detector and accelerometer helpers for the Dynamic r
 ## `input/KeyLayout.zig` (Input)
 
 The key bar's two layouts and every edit to them (#379). Pure, std only, with no state: each
-function takes the saved strings and gives the string to save, or `null` when nothing changes, so
-a gesture that does nothing never saves a derived grid. Names in results are slices of the input
+function takes the saved strings and gives the string to save, or `null` when nothing changes
+(also when an edit writes the grid it read: a lone key moved to the extra column of its row), so a
+gesture that does nothing never saves a derived grid. Names in results are slices of the input
 strings. Its tests are in the file (`zig build test -Dtest-filter=KeyLayout`).
 
-- Saved strings: the one row (`keyBar`) is names joined by `,` (blank fields and repeats dropped on
-  reading, as `readKeyOrder`); the grid (`keyBarGrid`) is row 1 and row 2 joined by `;`, cells by
+- Saved strings: the one row (`keyBar`) is names joined by `,` (blank fields, repeats and names with `;`
+  dropped on reading); the grid (`keyBarGrid`) is row 1 and row 2 joined by `;`, cells by
   `,`, an empty cell as an empty field. A name is any non-blank text without `,` or `;`; unknown
   names are kept. A grid with no column is `;`.
 - `Group` (`enum(u8)`: `escape` 0, `base` 1, `modifier` 2, `navigation` 3) and

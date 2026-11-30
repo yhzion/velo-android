@@ -79,14 +79,15 @@ fn indexOfName(names: []const []const u8, name: []const u8) ?usize {
 
 // ---- One row ----
 
-/// The one-row layout saved as `saved`: its names in order, blank fields and repeats dropped.
+/// The one-row layout saved as `saved`: its names in order, blank fields, repeats and fields
+/// that cannot be a key (with a `;`, which the grid string could not hold) dropped.
 /// Slices of `saved`; the caller frees the list.
 pub fn readRow(gpa: Allocator, saved: []const u8) Allocator.Error![][]const u8 {
     var keys: std.ArrayList([]const u8) = .empty;
     errdefer keys.deinit(gpa);
     var it = std.mem.splitScalar(u8, saved, ',');
     while (it.next()) |field| {
-        if (isBlank(field) or indexOfName(keys.items, field) != null) continue;
+        if (!validName(field) or indexOfName(keys.items, field) != null) continue;
         try keys.append(gpa, field);
     }
     return keys.toOwnedSlice(gpa);
@@ -400,44 +401,67 @@ pub fn writeGrid(gpa: Allocator, g: *Grid) Allocator.Error![]u8 {
     return out.toOwnedSlice(gpa);
 }
 
-/// The string to save after an edit of `g` that `changed` it, or null; frees `g`.
-fn finish(gpa: Allocator, g: *Grid, changed: bool) Allocator.Error!?[]u8 {
+/// An edit of the grid in use.
+const Edit = union(enum) {
+    move: struct { from: Cell, to: Cell },
+    place: struct { key: []const u8, to: Cell },
+    toggle: []const u8,
+    remove: []const u8,
+    step: struct { from: Cell, dir: Direction },
+};
+
+/// `edit` on the grid in use (`readGrid`: the saved one, else the one derived from `one_row`):
+/// the grid string to save, or null when the written grid is the one read. An edit can change
+/// cells and leave the same grid (a key alone in the last column dropped on the extra column
+/// of its row: the old column is trimmed), and that saves nothing either, so a derived grid
+/// stays derived.
+fn editGrid(gpa: Allocator, saved: ?[]const u8, one_row: []const u8, edit: Edit) Allocator.Error!?[]u8 {
+    var g = try readGrid(gpa, saved, one_row);
     defer g.deinit(gpa);
-    return if (changed) try writeGrid(gpa, g) else null;
+    const before = try writeGrid(gpa, &g);
+    defer gpa.free(before);
+    const changed = switch (edit) {
+        .move => |e| try g.move(gpa, e.from, e.to),
+        .place => |e| try g.place(gpa, e.key, e.to),
+        .toggle => |key| try g.toggle(gpa, key),
+        .remove => |key| g.remove(key),
+        .step => |e| g.step(e.from, e.dir),
+    };
+    if (!changed) return null;
+    const after = try writeGrid(gpa, &g);
+    if (std.mem.eql(u8, before, after)) {
+        gpa.free(after);
+        return null;
+    }
+    return after;
 }
 
-// Each edit below reads the grid in use (`readGrid`: the saved one, else the one derived from
-// `one_row`) and gives the grid string to save, or null when nothing changes. Any edit of a
-// derived grid saves it, from then on kept on its own.
+// Each edit below gives the grid string to save, or null when nothing changes (`editGrid`).
+// Any edit that changes a derived grid saves it, from then on kept on its own.
 
 /// `Grid.move` on the grid in use.
 pub fn gridMove(gpa: Allocator, saved: ?[]const u8, one_row: []const u8, from: Cell, to: Cell) Allocator.Error!?[]u8 {
-    var g = try readGrid(gpa, saved, one_row);
-    return finish(gpa, &g, try g.move(gpa, from, to));
+    return editGrid(gpa, saved, one_row, .{ .move = .{ .from = from, .to = to } });
 }
 
 /// `Grid.place` on the grid in use.
 pub fn gridPlace(gpa: Allocator, saved: ?[]const u8, one_row: []const u8, key: []const u8, to: Cell) Allocator.Error!?[]u8 {
-    var g = try readGrid(gpa, saved, one_row);
-    return finish(gpa, &g, try g.place(gpa, key, to));
+    return editGrid(gpa, saved, one_row, .{ .place = .{ .key = key, .to = to } });
 }
 
 /// `Grid.toggle` on the grid in use.
 pub fn gridToggle(gpa: Allocator, saved: ?[]const u8, one_row: []const u8, key: []const u8) Allocator.Error!?[]u8 {
-    var g = try readGrid(gpa, saved, one_row);
-    return finish(gpa, &g, try g.toggle(gpa, key));
+    return editGrid(gpa, saved, one_row, .{ .toggle = key });
 }
 
 /// `Grid.remove` on the grid in use.
 pub fn gridRemove(gpa: Allocator, saved: ?[]const u8, one_row: []const u8, key: []const u8) Allocator.Error!?[]u8 {
-    var g = try readGrid(gpa, saved, one_row);
-    return finish(gpa, &g, g.remove(key));
+    return editGrid(gpa, saved, one_row, .{ .remove = key });
 }
 
 /// `Grid.step` on the grid in use.
 pub fn gridStep(gpa: Allocator, saved: ?[]const u8, one_row: []const u8, from: Cell, dir: Direction) Allocator.Error!?[]u8 {
-    var g = try readGrid(gpa, saved, one_row);
-    return finish(gpa, &g, g.step(from, dir));
+    return editGrid(gpa, saved, one_row, .{ .step = .{ .from = from, .dir = dir } });
 }
 
 // ---- Drop target ----
@@ -567,6 +591,8 @@ test "usesGrid: only upright with a one row that does not fit" {
 
 test "readRow drops blank fields and repeats, keeps unknown names" {
     try expectRow("/,Ctrl,,Esc, ,Ctrl,F13", &.{ "/", "Ctrl", "Esc", "F13" });
+    // A name the grid string could not hold.
+    try expectRow("A;B,C", &.{"C"});
     try expectRow("", &.{});
     try expectRow(",,", &.{});
 }
@@ -781,6 +807,33 @@ test "grid: any edit of the derived grid saves it" {
     try expectEdit("A,B;C,X", try gridToggle(a, null, "A,B,C", "X"));
     // An edit that does nothing saves nothing.
     try expectEdit(null, try gridMove(a, null, "A,B,C", .{ .row = 1, .column = 1 }, .{ .row = 0, .column = 0 }));
+    // Nor one that leaves the same grid: a key alone in the last column dropped on the extra
+    // column of its row (the old column is trimmed).
+    try expectEdit(null, try gridMove(a, null, "/,Ctrl,Esc,Tab,Left,Down,Up,Right,Backspace", .{ .row = 0, .column = 4 }, .{ .row = 0, .column = 5 }));
+    try expectEdit(null, try gridMove(a, null, "A,B,C", .{ .row = 0, .column = 1 }, .{ .row = 0, .column = 2 }));
+    try expectEdit(null, try gridPlace(a, null, "A,B,C", "B", .{ .row = 0, .column = 2 }));
+    try expectEdit(null, try gridMove(a, ";A", "", .{ .row = 1, .column = 0 }, .{ .row = 1, .column = 1 }));
+    // A malformed name in the one row never reaches a derived grid.
+    try expectEdit("C;X", try gridToggle(a, null, "A;B,C", "X"));
+}
+
+/// Each edit of a full nine-column grid (its rows' capacity used up, so a new column allocates)
+/// under every allocation failure in turn: no leak, no double free.
+fn editFullGrid(gpa: Allocator, which: u8) !void {
+    const full = "A,B,C,D,E,F,G,H,I;J,K,L,M,N,O,P,Q,R";
+    const to: Cell = .{ .row = 1, .column = 9 };
+    const result = switch (which) {
+        0 => try gridMove(gpa, full, "", .{ .row = 0, .column = 0 }, to),
+        1 => try gridPlace(gpa, full, "", "X", to),
+        2 => try gridToggle(gpa, full, "", "X"),
+        3 => try gridRemove(gpa, full, "", "A"),
+        else => try gridStep(gpa, full, "", .{ .row = 0, .column = 0 }, .right),
+    };
+    if (result) |r| gpa.free(r);
+}
+
+test "grid edits free everything under any allocation failure" {
+    for (0..5) |which| try testing.checkAllAllocationFailures(testing.allocator, editFullGrid, .{@as(u8, @intCast(which))});
 }
 
 test "grid: TalkBack moves up, down, left and right, swapping, nothing off the edges" {
