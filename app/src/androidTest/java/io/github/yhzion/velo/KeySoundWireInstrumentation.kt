@@ -12,7 +12,7 @@ import io.github.yhzion.velo.ui.KeyMoment
  * The key sounds' way from a key's stroke to the audio callback on a real device (#385), with the device's own core:
  * the core's table of which sound a moment makes, the names of the sounds and volumes, the stream opened for a
  * family, presses and repeat ticks taken by the callback (counted, [KeySoundNative.voices]), another family's voices
- * taken without the stream stopping, a preview, and an output too slow refusing every press.
+ * taken without the stream stopping, a preview, and an output too slow refusing every press once it is judged.
  *
  * **It makes no sound unless the phone is silent.** A press that reaches the callback is played, so before any press
  * it reads the phone's volumes: with any of them above zero it asks for no voice and only checks what needs none,
@@ -109,6 +109,18 @@ class KeySoundWireInstrumentation : Instrumentation() {
             return
         }
         check(first == KeySoundNative.STATE_OPEN) { "the stream neither opened nor failed in 5 s: state $first" }
+
+        // A stream just opened is not judged yet (the first asking comes 300 ms in), so it takes presses whatever
+        // its delay turns out to be: on an output that will be judged too slow this is the one moment in which a
+        // press can be followed to the callback.
+        if (triggers) {
+            val voices = KeySoundNative.voices()
+            val pressed = KeySoundNative.play(KeyVoice.Base.code, 0.5f)
+            val lifted = KeySoundNative.play(KeyVoice.Release.code, 0.5f)
+            val started = waitUntil(200) { (KeySoundNative.voices() - voices).takeIf { it >= 2 } }
+            report.append("before it was judged: a press and a lift taken ($pressed, $lifted), ${started ?: (KeySoundNative.voices() - voices)} voices started by the callback\n")
+            if (pressed && lifted) check(started == 2L) { "a press and a lift were queued and ${KeySoundNative.voices() - voices} started" }
+        }
 
         // The stream's thread asks a new stream for its delay a few times (every 300 ms, five times at most), and
         // pauses the sounds on one slower than 50 ms. It is judged by the time the core names.
