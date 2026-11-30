@@ -22,6 +22,8 @@ class FakeReorderRules(
 ) : ReorderRules {
     /** The (y, top, bottom, edge, max, first, last) of each [autoScroll], in order. */
     val scrollAsked = mutableListOf<List<Float>>()
+    /** The answer a test chose for each [autoScroll] by what it asks, where two lists ask (a bar and its page); else [scrolls]. */
+    var scrollOf: ((List<Float>) -> Float)? = null
     /** The (moving, target) of each [before], in order. */
     val drops = mutableListOf<Pair<Int, Int>>()
     /** The (activity, filtering, keepable, count) of each [liftable], in order. */
@@ -43,8 +45,9 @@ class FakeReorderRules(
     }
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) = middle
     override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float {
-        scrollAsked += listOf(y, top, bottom, edge, max, first, last)
-        return scrolls
+        val asked = listOf(y, top, bottom, edge, max, first, last)
+        scrollAsked += asked
+        return scrollOf?.invoke(asked) ?: scrolls
     }
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean {
         liftAsked += listOf(activity, filtering, keepable, count)

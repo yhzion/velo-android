@@ -1,5 +1,15 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import android.app.Application
 import android.content.Context
 import android.view.HapticFeedbackConstants
@@ -75,7 +85,20 @@ class KeyGridEditorTest {
 
     @Before fun screenReaderOn() = live.enableScreenReader()
 
-    private fun show(keyRules: FakeKeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), width: Float? = 320f) {
+    /**
+     * The page as the settings lay it out: [pageHeight] high where a test wants a view too short for the bar and the
+     * list at once, with its scroll offered to what lies on it ([LocalPageScroll], #392); else a plain scrolling column.
+     */
+    @Composable
+    private fun Page(pageHeight: Dp?) {
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+        else {
+            val scroll = rememberPageScroll().also { page = it }
+            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings) } }
+        }
+    }
+
+    private fun show(keyRules: FakeKeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), width: Float? = 320f, pageHeight: Dp? = null) {
         width?.let(settings::saveTwoRowWidth)
         compose.setContent {
             view = live.attach(LocalView.current)
@@ -85,13 +108,21 @@ class KeyGridEditorTest {
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.TwoRows),
             ) {
-                VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) } }
+                VeloTheme(UiSize.Medium) { Page(pageHeight) }
             }
         }
         compose.waitForIdle()
     }
 
     private fun fake(drop: BarDrop = BarDrop.Off, saves: String? = null) = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = grid, drop = drop, saves = saves)
+
+    private var page: PageScroll? = null
+
+    /** Where the node tagged [tag] is in the root, px, past what the page's view clips. */
+    private fun placeOf(tag: String): Rect {
+        val node = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+        return Rect(node.positionInRoot, node.size.toSize())
+    }
 
     private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", NoHaptic)
     private fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
@@ -441,6 +472,38 @@ class KeyGridEditorTest {
         compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
     }
 
+    // The page under a held key (#392), as under one of the one row.
+
+    @Test fun aListKeyHeldNearTheTopOfAShortPageScrollsItUntilTheGridIsInViewAndDropsThere() {
+        val keyRules = fake()
+        val reorder = FakeReorderRules()
+        show(keyRules, reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        compose.onNodeWithTag("keyboard-chip-page-down").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithTag(Editor).assertIsNotDisplayed()
+        val from = page!!.state.value
+        // The answers chosen for the page (the list asked along a view this high): ten steps toward its top, then none.
+        var steps = 10
+        reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
+        val finger = placeOf("keyboard-chip-page-down").center
+        longPress("keyboard-chip-page-down")
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals(from - 10 * PageStep.toInt(), page!!.state.value)
+        compose.onNodeWithTag(Editor).assertIsDisplayed()
+        val cap = placeOf("keyboard-key-lifted").center
+        assertEquals(finger.x, cap.x, 1f)
+        assertEquals(finger.y, cap.y, 1f)
+        // And from there it is carried onto the empty cell.
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 5))
+        keyRules.saves = "Esc,Ctrl,Alt,Backspace,Up,PgDn;/,Tab,Enter,Left,Down,Right"
+        nudge()
+        letGo()
+        assertEquals(listOf("gridPlace", null, bar, "PgDn", GridCell(0, 5)), keyRules.edits.last())
+        assertEquals("Esc,Ctrl,Alt,Backspace,Up,PgDn;/,Tab,Enter,Left,Down,Right", settings.keyBarGrid)
+    }
+
     @Test fun theRowsAreAGridAScreenReaderCanCount() {
         show(fake())
         val tab = compose.onNodeWithTag(keyTestTag("Tab")).fetchSemanticsNode().id
@@ -556,6 +619,10 @@ class KeyGridEditorTest {
         const val Editor = "keyboard-key-grid-editor"
         /** No haptic played: Robolectric's shadow starts at -1. */
         const val NoHaptic = -1
+
+        /** A page's view too short for the grid and the whole list (#392), and the step a test's rule gives it, px. */
+        val PageHeight = 320.dp
+        const val PageStep = 50f
 
         /** The answers chosen for the editor's moments (#384), as the one row's tests choose them. */
         val EditorFeels = mapOf(

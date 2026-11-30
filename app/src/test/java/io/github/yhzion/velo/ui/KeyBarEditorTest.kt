@@ -1,5 +1,15 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import android.app.Application
 import android.content.Context
 import android.view.HapticFeedbackConstants
@@ -72,6 +82,7 @@ class KeyBarEditorTest {
     private val live = LiveSpeech(compose)
     private lateinit var view: View
     private var back: OnBackPressedDispatcher? = null
+    private var page: PageScroll? = null
 
     private val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("key-bar-editor", Context.MODE_PRIVATE))
     private val bar = Settings.DEFAULT_KEY_BAR.split(',')
@@ -79,7 +90,20 @@ class KeyBarEditorTest {
     /** A screen reader is on before anything is composed: Compose sends its events only then. */
     @Before fun screenReaderOn() = live.enableScreenReader()
 
-    private fun show(keyRules: KeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow) {
+    /**
+     * The page as the settings lay it out: [pageHeight] high where a test wants a view too short for the bar and the
+     * list at once, with its scroll offered to what lies on it ([LocalPageScroll], #392); else a plain scrolling column.
+     */
+    @Composable
+    private fun Page(pageHeight: Dp?) {
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+        else {
+            val scroll = rememberPageScroll().also { page = it }
+            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings) } }
+        }
+    }
+
+    private fun show(keyRules: KeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow, pageHeight: Dp? = null) {
         compose.setContent {
             view = live.attach(LocalView.current)
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -89,10 +113,16 @@ class KeyBarEditorTest {
                 // The answers chosen for the key feel table (#384): constants, which the view records.
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
             ) {
-                VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) } }
+                VeloTheme(UiSize.Medium) { Page(pageHeight) }
             }
         }
         compose.waitForIdle()
+    }
+
+    /** Where the node tagged [tag] is in the root, px, past what the page's view clips. */
+    private fun placeOf(tag: String): Rect {
+        val node = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+        return Rect(node.positionInRoot, node.size.toSize())
     }
 
     private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", NoHaptic)
@@ -532,6 +562,84 @@ class KeyBarEditorTest {
         assertEquals(many, settings.keyBar)
     }
 
+    // The page under a held key (#392).
+
+    @Test fun aListKeyHeldNearTheTopOfAShortPageScrollsItUntilTheBarIsInViewAndDropsThere() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
+        val reorder = FakeReorderRules()
+        show(keyRules, reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        // The page shows the end of the list: the bar is above its view.
+        compose.onNodeWithTag("keyboard-chip-page-down").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertIsNotDisplayed()
+        val from = page!!.state.value
+        // The answers chosen for the page (the list asked along a view this high): six steps toward its top, then none.
+        var steps = 6
+        reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
+        val finger = placeOf("keyboard-chip-page-down").center
+        val editor = placeOf("keyboard-key-bar-editing")
+        longPress("keyboard-chip-page-down")
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals("the page scrolled what the rule gave", from - 6 * PageStep.toInt(), page!!.state.value)
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertIsDisplayed()
+        // Asked along the page's view with the cap's middle, between the editor's top and bottom as they lie in it.
+        val asked = reorder.scrollAsked.first { it[2] == view }
+        assertEquals(finger.y, asked[0], 1f)
+        assertEquals(0f, asked[1])
+        assertEquals(with(compose.density) { KeyScrollEdge.toPx() }, asked[3], 0.01f)
+        assertEquals(with(compose.density) { KeyScrollStep.toPx() }, asked[4], 0.01f)
+        assertEquals("the editor's top is above the view", editor.top, asked[5], 1f)
+        assertTrue(asked[5] < 0f)
+        assertEquals(editor.bottom, asked[6], 1f)
+        // Each next ask is of the page as it lies then: the editor's top is one step nearer.
+        val next = reorder.scrollAsked.filter { it[2] == view }[1]
+        assertEquals(asked[5] + PageStep, next[5], 0.01f)
+        assertEquals("the finger did not move", asked[0], next[0], 0.01f)
+        // The cap stayed under the finger, which did not move, while the page moved under both.
+        val cap = placeOf("keyboard-key-lifted").center
+        assertEquals(finger.x, cap.x, 1f)
+        assertEquals(finger.y, cap.y, 1f)
+        // And from there it is carried onto the bar.
+        val first = listOf("PgDn") + bar
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
+        keyRules.row = first
+        nudge()
+        assertEquals(listOf("rowInsert", bar, "PgDn", 0), keyRules.edits.last())
+        letGo()
+        assertEquals(first, settings.keyBar)
+    }
+
+    @Test fun aBarKeyHeldNearTheBottomOfAShortPageScrollsItTowardTheEndOfTheList() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)), row = null)
+        val reorder = FakeReorderRules()
+        show(keyRules, reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        var steps = 4
+        reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) PageStep else 0f }
+        longPress("keyboard-key-bar-editor")
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals(4 * PageStep.toInt(), page!!.state.value)
+        // The list's end is below the view, as the rule is told.
+        val asked = reorder.scrollAsked.first { it[2] == view }
+        assertTrue("the editor ends below the view: ${asked[6]} > $view", asked[6] > view)
+        letGo()
+        assertEquals(bar, settings.keyBar)
+    }
+
+    @Test fun aHeldKeyScrollsNoPageWhereNoneIsOffered() {
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.Off), reorder)
+        longPress("keyboard-chip-alt")
+        compose.mainClock.advanceTimeBy(200)
+        // The bar alone asks, along its own width.
+        val bar = with(compose.density) { compose.onNodeWithTag("keyboard-key-bar-editor").fetchSemanticsNode().size.width.toFloat() }
+        assertTrue(reorder.scrollAsked.all { it[2] <= bar })
+        letGo()
+    }
+
     // A screen reader.
 
     @Test fun aPreviewKeyIsNoButtonAndHasTheMovesItCanMakeAsActions() {
@@ -649,6 +757,10 @@ class KeyBarEditorTest {
     private companion object {
         /** No haptic played: Robolectric's shadow starts at -1. */
         const val NoHaptic = -1
+
+        /** A page's view too short for the bar and the whole list (#392), and the step a test's rule gives it, px. */
+        val PageHeight = 320.dp
+        const val PageStep = 50f
 
         /** The answers chosen for the editor's moments (#384): the constants this page played before the table. */
         val EditorFeels = mapOf(

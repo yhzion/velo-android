@@ -342,6 +342,9 @@ private fun KeyEditor(
     val space = VeloTheme.space
     // Lift, cross, drop and remove are the key feel table's moments (#384), for either layout.
     drag.bind(board, rememberKeyEditorFeel())
+    // A key held near the top or the bottom of the page's view scrolls the page, as one near an end of the bar scrolls the bar (#392).
+    drag.onPage(LocalPageScroll.current, LocalReorderRules.current,
+        with(LocalDensity.current) { VeloTheme.medium(KeyScrollEdge).toPx() }, with(LocalDensity.current) { VeloTheme.medium(KeyScrollStep).toPx() })
     // A layout changed under a held key is not the one it was lifted from.
     LaunchedEffect(changes) { drag.cancel() }
     val lift = drag.lift
@@ -349,7 +352,7 @@ private fun KeyEditor(
     LaunchedEffect(lift) { lift?.let { drag.hold(it) } }
     val offBar = lift?.offBar == true
     var bounds by remember { mutableStateOf(Size.Zero) }
-    Box(Modifier.groupBleed().testTag("keyboard-key-bar-editing").onGloballyPositioned { drag.editor = it; bounds = it.size.toSize() }.keyDrag(drag)) {
+    Box(Modifier.groupBleed().testTag("keyboard-key-bar-editing").onGloballyPositioned { drag.placed(it); bounds = it.size.toSize() }.keyDrag(drag)) {
         Column(Modifier.groupInset()) {
             KeyBarPreviewBox(s, preview)
             hint()

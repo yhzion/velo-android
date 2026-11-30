@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -223,6 +226,29 @@ internal fun SettingsPanel(host: SettingsHost, onClose: () -> Unit, start: Setti
 }
 
 /**
+ * How a settings page that does not scroll itself is scrolled, for what lies on it and has to scroll it: a key of the
+ * Keyboard page held near the top or the bottom of the page's [view] (#392). Its [state] is how far it is scrolled.
+ */
+@Stable
+internal class PageScroll(val state: ScrollState) {
+    /** The page's view, what it shows of what it scrolls, as it was last placed. */
+    var view: LayoutCoordinates? = null
+}
+
+/** The scroll of the page this lies on; null where none is offered, and nothing scrolls it then. */
+internal val LocalPageScroll = staticCompositionLocalOf<PageScroll?> { null }
+
+/** A page's scroll, kept as [rememberScrollState] keeps it. */
+@Composable
+internal fun rememberPageScroll(): PageScroll {
+    val state = rememberScrollState()
+    return remember(state) { PageScroll(state) }
+}
+
+/** Scrolls what is inside as a settings page does, and keeps where the page's view is for [scroll]. */
+internal fun Modifier.pageScroll(scroll: PageScroll): Modifier = onGloballyPositioned { scroll.view = it }.verticalScroll(scroll.state)
+
+/**
  * The settings around the open page: on the unfolded screen the sheet with its header, the
  * categories and the page beside them; on a folded screen the categories' screen or the page
  * with its header. [page] draws the page given what goes over it, its modifier, and how a page
@@ -251,7 +277,8 @@ private fun SettingsLayout(
                     }
                     val top: @Composable () -> Unit = { PageTitle(title, above, back) }
                     page(top, Modifier.weight(1f).fillMaxHeight().testTag("settings-detail").padding(horizontal = VeloTheme.space.s24)) { modifier, content ->
-                        Column(modifier.verticalScroll(rememberScrollState())) { content() }
+                        val scroll = rememberPageScroll()
+                        Column(modifier.pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } }
                     }
                 }
             }
@@ -266,7 +293,8 @@ private fun SettingsLayout(
                             }
                         }
                     } else page({}, Modifier.testTag("settings-detail").padding(start = VeloTheme.space.s16, end = VeloTheme.space.s16, top = VeloTheme.space.s4)) { modifier, content ->
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { Column(modifier) { content() } }
+                        val scroll = rememberPageScroll()
+                        Column(Modifier.fillMaxSize().pageScroll(scroll)) { Column(modifier) { CompositionLocalProvider(LocalPageScroll provides scroll) { content() } } }
                     }
                 }
             }

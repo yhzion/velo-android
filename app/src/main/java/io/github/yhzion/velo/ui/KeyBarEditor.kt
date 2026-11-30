@@ -319,6 +319,7 @@ internal class KeyDrag {
 
     /** The editor (the preview, its hint and the list), the bar and the list's place inside it, and the list's keys, as they were last placed. */
     internal var editor: LayoutCoordinates? = null
+        private set
     internal var bar: LayoutCoordinates? = null
     internal var zone: LayoutCoordinates? = null
     private val listed = HashMap<String, LayoutCoordinates>()
@@ -326,10 +327,56 @@ internal class KeyDrag {
     private var board: KeyBoard? = null
     private var feel: (Feel) -> Unit = {}
 
+    /** The page the editor lies on and how a held key scrolls it ([onPage]); no page, and nothing scrolls it. */
+    private var page: PageScroll? = null
+    private var pageRules: ReorderRules? = null
+    private var pageEdge = 0f
+    private var pageStep = 0f
+
+    /**
+     * The editor's top in what the page scrolls, px. Where the editor lies in the page's view is this less how far
+     * the page is scrolled now, which holds in the frame the page scrolled too, before it is laid out again.
+     */
+    private var topOnPage = 0f
+
     /** What the drag asks and tells: the caller updates these as it composes. */
     fun bind(board: KeyBoard, feel: (Feel) -> Unit) {
         this.board = board
         this.feel = feel
+    }
+
+    /**
+     * The [page] the editor lies on (#392): a key held within [edge] px of the top or the bottom of its view scrolls
+     * it, by [step] px a frame at most, as far as the [rules] give ([ReorderRules.autoScroll], as a key held near an
+     * end of the bar scrolls the bar).
+     */
+    fun onPage(page: PageScroll?, rules: ReorderRules, edge: Float, step: Float) {
+        this.page = page
+        pageRules = rules
+        pageEdge = edge
+        pageStep = step
+    }
+
+    /** The editor was placed [at]. */
+    fun placed(at: LayoutCoordinates) {
+        editor = at
+        val page = page ?: return
+        val view = page.view?.takeIf { it.isAttached } ?: return
+        topOnPage = view.localPositionOf(at, Offset.Zero).y + page.state.value
+    }
+
+    /**
+     * The px the page scrolls this frame under [l]: below 0 toward its top. Asked along the page's view with the
+     * cap's middle, and no farther than the editor reaches: up until the bar's preview is in view, down until the
+     * end of the list is.
+     */
+    private fun pageScroll(l: Lift): Float {
+        val page = page ?: return 0f
+        val rules = pageRules ?: return 0f
+        val view = page.view?.takeIf { it.isAttached } ?: return 0f
+        val editor = editor?.takeIf { it.isAttached } ?: return 0f
+        val top = topOnPage - page.state.value
+        return rules.autoScroll(top + l.middle.y, 0f, view.size.height.toFloat(), pageEdge, pageStep, top, top + editor.size.height)
     }
 
     /** A key of the list a long press may lift, where it is placed. */
@@ -394,8 +441,9 @@ internal class KeyDrag {
      * While [l] is lifted. A lift can change the layout under the key (the two rows gain a column, and every cell is
      * narrower): once that is laid out the cap glides from the finger to its own cell as it lies now, so that a drop
      * in place stays in place, as a lifted row of the sidebar does; until then it would drop where it was. From then
-     * on the bar scrolls each frame the key is held near an edge it has more keys beyond; elsewhere this waits for the
-     * finger.
+     * on the bar scrolls each frame the key is held near an edge it has more keys beyond, and the page each frame the
+     * key is held near the top or the bottom of its view with more of the editor beyond (#392: a key of the list
+     * reaches a bar that is out of view); elsewhere this waits for the finger.
      */
     suspend fun hold(l: Lift) {
         val board = board
@@ -413,16 +461,21 @@ internal class KeyDrag {
         follow(l)
         while (lift === l) {
             val at = l.finger
-            val step = onBar(l.middle)?.let { board?.scrollStep(l, it) } ?: 0f
-            if (step != 0f) {
+            val across = onBar(l.middle)?.let { board?.scrollStep(l, it) } ?: 0f
+            val down = pageScroll(l)
+            if (across != 0f || down != 0f) {
                 withFrameNanos { }
                 if (lift !== l) return
-                if (board?.scrollBy(step) != 0f) {
+                val bar = if (across != 0f) board?.scrollBy(across) ?: 0f else 0f
+                val page = if (down != 0f) page?.state?.scrollBy(down) ?: 0f else 0f
+                // The page moved under a finger that did not: the finger is that far along the editor, and the cap stays under it.
+                if (page != 0f) l.finger += Offset(0f, page)
+                if (bar != 0f || page != 0f) {
                     follow(l)
                     continue
                 }
             }
-            // Nothing to scroll, or the bar is at its end: the finger has to move first.
+            // Nothing to scroll, or the bar and the page are at their ends: the finger has to move first.
             snapshotFlow { l.finger to (lift === l) }.first { (finger, held) -> finger != at || !held }
         }
     }
