@@ -80,9 +80,11 @@ jobs:
           done
           exit 1
 
+      # zig-retry.sh runs it again only when the build runner died on a signal, never after a
+      # failing test or a compile error (the runner crashed on 4 of 5 runs on 2026-11-30).
       - name: Run host-native tests
         working-directory: native
-        run: zig build test
+        run: bash ../.github/scripts/zig-retry.sh zig build test
 
       # The dependency cache that pushes to main fill (pr-check-android.yml, #257), read only: a tag
       # run may read the default branch's caches and never a pull request's, and this workflow saves
