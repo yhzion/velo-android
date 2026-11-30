@@ -40,7 +40,8 @@ pub const max_voices: usize = 16;
 pub const steal_fade_ms: f32 = 2.5;
 
 /// How many taken-over voices can be fading out at the same time, on top of `max_voices`. Past
-/// this (five or more take-overs within `steal_fade_ms`), the fade nearest its end is cut.
+/// this (five or more take-overs within `steal_fade_ms`, or a press just after a full mixer's
+/// bank was retired), the fade nearest its end is cut.
 pub const max_steal_tails: usize = 4;
 
 /// Maximum stereo pan magnitude (±20% from centre).
@@ -472,8 +473,10 @@ pub const Mixer = struct {
         }
         // A playing slot's `fade_pos` is still 0: `triggerAtLevel` wrote the whole slot.
         if (playing >= max_voices) self.slots[oldest].fading = true;
-        // With fewer than `max_voices` playing, a free slot always exists: at most
-        // `max_steal_tails` slots are fading. `oldest` is a fallback that cannot be reached.
+        // With fewer than `max_voices` playing a free slot exists, unless a retired bank left
+        // more than `max_steal_tails` slots fading: then the fade nearest its end makes room.
+        // `oldest` is a fallback that cannot be reached: with no free slot and no fade, every
+        // slot plays, which is more than `max_voices`.
         return &self.slots[free orelse tail orelse oldest];
     }
 };

@@ -123,8 +123,9 @@ pub const Player = struct {
         // from them. What is sounding fades out on the bank it began on, which is read until the
         // last of it is done (`settle`).
         if (self.next.swap(null, .acq_rel)) |fresh| {
-            // The owner offers again only once the offer before is settled; were one still
-            // fading, its bank could not be kept as well, and its voices stop.
+            // Outside the owner's contract, which offers again only once the offer before is
+            // settled: were one still fading, its bank could not be kept as well as this one's,
+            // so every voice stops and nothing reads the bank that is dropped.
             if (self.retiring != null) self.mixer.reset();
             self.retiring = self.bank;
             self.bank = fresh;
@@ -574,6 +575,17 @@ test "KeyPlayer: another family's voices are taken at the start of the next fill
     player.fill(&burst, 2);
     try testing.expect(player.plays(&felt));
 
+    // A press after the change is settled is the new family's from its first frame, with no
+    // trace of the fade before it: here Enter, in the felt's samples at the felt's gain.
+    try testing.expect(player.play(@backingInt(Voice.enter), 0.5));
+    player.fill(&out, 2);
+    const felt_enter = felt.samples(.enter, 0);
+    const enter_gain = felt_gain * KeyMixer.dbToGain(Voice.enter.nominalLevelDb());
+    for (0..200) |i| try testing.expectApproxEqAbs(felt_enter[i] * enter_gain, out[i * 2], 1e-6);
+    // Let it ring out before what follows.
+    for (0..30) |_| player.fill(&out, 2);
+    try testing.expectEqual(@as(usize, 0), player.mixer.activeVoices());
+
     // With nothing sounding there is nothing to fade: the fill that takes the offer settles it.
     var quiet = steadyPlayer();
     quiet.attach(&felt);
@@ -636,6 +648,122 @@ test "KeyPlayer: another family's voices are taken at the start of the next fill
     player.attach(&felt);
     try testing.expectEqual(@as(?*const Bank, null), player.retiring);
     try testing.expect(player.plays(&felt));
+}
+
+test "KeyPlayer: a press right after a change of a full mixer's voices is the new family's" {
+    var hand = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer hand.deinit(testing.allocator);
+    var felt = try Bank.init(testing.allocator, 48_000, .felt, KeySynth.default_seed);
+    defer felt.deinit(testing.allocator);
+    const felt_gain = KeyMixer.masterGain(.felt, .medium) * KeyMixer.panGains(0.0).left;
+    const all_slots = KeyMixer.max_voices + KeyMixer.max_steal_tails;
+
+    // Every slot sounding: sixteen voices and four fading out under them.
+    var player = steadyPlayer();
+    player.attach(&hand);
+    var burst: [8 * 2]f32 = undefined;
+    for (0..all_slots) |_| try testing.expect(player.play(@backingInt(Voice.space), 0.5));
+    player.fill(&burst, 2);
+    try testing.expectEqual(all_slots, player.mixer.activeVoices());
+
+    // The voices change and a key is pressed with them: there is no free slot, so the press
+    // takes the place of the fade nearest its end, and it reads the new bank, not the old one
+    // that slot was reading.
+    player.change(&felt);
+    try testing.expect(player.play(@backingInt(Voice.nav), 0.5));
+    var out: [200 * 2]f32 = undefined;
+    player.fill(&out, 2);
+    try testing.expect(player.plays(&felt));
+    try testing.expectEqual(@as(usize, 1), player.mixer.activeVoices());
+    // After the 120 frames of fade only the press sounds: the felt's Nav, whole.
+    const nav = felt.samples(.nav, 0);
+    for (120..200) |i| try testing.expectApproxEqAbs(nav[i] * felt_gain, out[i * 2], 1e-6);
+
+    // An offer made while one is still fading is outside the owner's contract. Were it made,
+    // nothing may read the bank that is dropped: every voice stops, and the last one offered is
+    // the only one read.
+    var water = try Bank.init(testing.allocator, 48_000, .water, KeySynth.default_seed);
+    defer water.deinit(testing.allocator);
+    var hasty = steadyPlayer();
+    hasty.attach(&hand);
+    try testing.expect(hasty.play(@backingInt(Voice.space), 0.5));
+    hasty.fill(&burst, 2);
+    hasty.change(&felt);
+    hasty.fill(&burst, 2);
+    try testing.expect(!hasty.plays(&felt));
+    hasty.change(&water);
+    hasty.fill(&burst, 2);
+    try testing.expectEqual(@as(usize, 0), hasty.mixer.activeVoices());
+    try testing.expect(hasty.plays(&water));
+    try testing.expectEqual(@as(?*const Bank, null), hasty.retiring);
+}
+
+/// A stream's callback for a test: fills in bursts until told to stop, leaving the processor
+/// to the other threads between them.
+fn fillUntilStopped(player: *Player, stop: *std.atomic.Value(bool)) void {
+    var out: [96 * 2]f32 = undefined;
+    while (!stop.load(.acquire)) {
+        player.fill(&out, 2);
+        std.Thread.yield() catch {};
+    }
+}
+
+/// A finger for a test: presses, and turns the volume, until told to stop.
+fn pressUntilStopped(player: *Player, stop: *std.atomic.Value(bool)) void {
+    var n: usize = 0;
+    while (!stop.load(.acquire)) : (n += 1) {
+        _ = player.play(@backingInt(Voice.space), 0.3);
+        player.setVolume(if (n % 2 == 0) .loud else .soft);
+        std.Thread.yield() catch {};
+    }
+}
+
+test "KeyPlayer: the voices change while one thread fills and another presses" {
+    // The three kinds of caller at once, as on a phone: the callback, a finger, and the stream's
+    // owner changing the voices and freeing the old ones as soon as it may. Run under the
+    // thread sanitizer too (the pull request check does): an order between the threads that is
+    // weaker than it must be passes here on x86-64 and is reported there.
+    var slots: [2]?Bank = .{ null, null };
+    defer for (&slots) |*slot| if (slot.*) |*b| b.deinit(testing.allocator);
+    var live: usize = 0;
+    slots[0] = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    var player: Player = .{};
+    player.attach(&slots[0].?);
+
+    var stop = std.atomic.Value(bool).init(false);
+    const callback = try std.Thread.spawn(.{}, fillUntilStopped, .{ &player, &stop });
+    const finger = std.Thread.spawn(.{}, pressUntilStopped, .{ &player, &stop }) catch |err| {
+        stop.store(true, .release);
+        callback.join();
+        return err;
+    };
+    // On every way out, a failed expectation too: the threads use `player`, which lives here.
+    defer {
+        stop.store(true, .release);
+        callback.join();
+        finger.join();
+        player.detach();
+    }
+
+    for (0..12) |i| {
+        const spare = 1 - live;
+        slots[spare] = try Bank.init(testing.allocator, 48_000, KeySynth.Family.all[(i + 1) % KeySynth.Family.count], KeySynth.default_seed);
+        const fresh = &slots[spare].?;
+        player.change(fresh);
+        // The callback takes it at its next run and is done with the old voices 2.5 ms of
+        // sound later: far inside the ten seconds given, also under a sanitizer.
+        const since = std.Io.Clock.boot.now(testing.io).toMilliseconds();
+        while (!player.plays(fresh) and std.Io.Clock.boot.now(testing.io).toMilliseconds() - since < 10_000) {
+            std.Thread.yield() catch {};
+        }
+        // Not taken though the callback runs: both banks stay whole for the threads still
+        // running (they are freed once those have stopped), and the test fails.
+        try testing.expect(player.plays(fresh));
+        // Freed while the callback runs on: it reads only the new ones now.
+        slots[live].?.deinit(testing.allocator);
+        slots[live] = null;
+        live = spare;
+    }
 }
 
 test "KeyPlayer: a change fades out through one channel and through six as it does through two" {

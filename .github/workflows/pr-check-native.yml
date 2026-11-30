@@ -63,3 +63,11 @@ jobs:
       - name: Run host-native tests
         working-directory: native
         run: zig build test
+
+      # The key sounds' player is shared by the audio callback, the thread of a key press and the
+      # stream's thread (#385). The thread sanitizer judges by the happens-before order of the
+      # C11 memory model, not by what this processor happens to do, so an atomic order that is
+      # too weak is reported here on x86-64 though it would only misbehave on a phone.
+      - name: Run the key sounds' tests under the thread sanitizer
+        working-directory: native
+        run: zig test -fsanitize-thread -lc src/audio/KeyPlayer.zig

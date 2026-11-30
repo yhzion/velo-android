@@ -26,9 +26,9 @@
 //! A stream that cannot open (no output device, as on an emulator started without audio) leaves
 //! the state `failed` and is tried again at the next `open`. Nothing here is fatal.
 //!
-//! Only the parts that need no stream are tested on the host (`nextStep`, `bankFits`,
-//! `voicesFor`, `changeVoices`, `settleVoices`, `latencyMicros`, the report's order and the
-//! state's codes): the rest needs libaaudio.
+//! Only the parts that need no stream are tested on the host (`nextStep`, `afterChange`,
+//! `playsAnother`, `bankFits`, `voicesFor`, `changeVoices`, `settleVoices`, `latencyMicros`, the
+//! report's order and the state's codes): the rest needs libaaudio.
 const std = @import("std");
 const jni = @import("../sys/jni.zig");
 const Trace = @import("pane").Trace;
@@ -367,10 +367,13 @@ pub fn voicesFor(allocator: std.mem.Allocator, slot: *?KeySynth.Bank, rate: i32,
 pub const Change = enum {
     /// The stream plays the new voices: `live.*` is their slot, and the old ones are freed.
     changed,
-    /// Nothing changed (the voices could not be rendered, or the callback never came for
-    /// them): the old voices are in their slot, the other is empty. The caller replaces the
-    /// stream.
+    /// Nothing changed, because the callback never came for the new voices: the old ones are
+    /// in their slot, the other is empty. The caller replaces the stream.
     kept,
+    /// Nothing changed, because the new voices could not be rendered (no memory): the slots are
+    /// as `kept` leaves them. The caller replaces the stream, which most likely fails the same
+    /// way and leaves the state `failed`.
+    unrendered,
     /// The callback took the new voices and did not say it was done with the old ones: both
     /// slots are full and either may be read. The caller stops the stream, so that no callback
     /// runs, and then calls `settleVoices`.
@@ -415,9 +418,9 @@ fn changeVoicesWaiting(
     waiter: anytype,
 ) Change {
     const spare = 1 - live.*;
-    const old = &(slots[live.*] orelse return .kept);
+    const old = &(slots[live.*] orelse return .unrendered);
     std.debug.assert(slots[spare] == null);
-    slots[spare] = KeySynth.Bank.init(allocator, old.sample_rate, family, KeySynth.default_seed) catch return .kept;
+    slots[spare] = KeySynth.Bank.init(allocator, old.sample_rate, family, KeySynth.default_seed) catch return .unrendered;
     const fresh = &slots[spare].?;
 
     p.change(fresh);
@@ -439,14 +442,37 @@ fn changeVoicesWaiting(
     return .changed;
 }
 
-/// Looks every millisecond, for up to `wait_ms`, whether `p` reads `bank` and no other.
+/// Looks every millisecond, until `wait_ms` have passed, whether `p` reads `bank` and no other.
+/// The time is the clock's, not a count of sleeps: a sleep may last longer than it was asked to.
 fn awaitPlaysFor(p: *const KeyPlayer.Player, bank: *const KeySynth.Bank, wait_ms: u32) bool {
-    var waited: u32 = 0;
-    while (!p.plays(bank) and waited < wait_ms) : (waited += 1) {
+    const until_ns = monotonicNs() +| @as(i64, wait_ms) * std.time.ns_per_ms;
+    while (!p.plays(bank) and monotonicNs() < until_ns) {
         const millisecond: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
         _ = std.c.nanosleep(&millisecond, null);
     }
     return p.plays(bank);
+}
+
+/// The monotonic clock, in ns; a clock that cannot be read says the end of time, so that
+/// whoever waits on it stops waiting.
+fn monotonicNs() i64 {
+    var now: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.MONOTONIC, &now) != 0) return std.math.maxInt(i64);
+    return @as(i64, now.sec) * std.time.ns_per_s + @as(i64, now.nsec);
+}
+
+/// What the stream's thread does after `changeVoices`: nothing more when the voices changed;
+/// otherwise the stream is replaced, as a lost one is. `settle` (the voices the callback took
+/// are kept, `settleVoices`) comes after the stream is shut, so that no callback reads the old
+/// ones as they are freed, and before whether a stream is still wanted is asked again.
+pub const AfterChange = struct { shut: bool, settle: bool, again: bool };
+
+pub fn afterChange(how: Change) AfterChange {
+    return switch (how) {
+        .changed => .{ .shut = false, .settle = false, .again = false },
+        .kept, .unrendered => .{ .shut = true, .settle = false, .again = true },
+        .unsettled => .{ .shut = true, .settle = true, .again = true },
+    };
 }
 
 /// Both slots are full, and no callback reads the old voices (`slots[live.*]`) any more: they
@@ -471,20 +497,27 @@ fn serve() void {
 
         // An open stream plays from `banks[active]`, so its family is the stream's.
         const stale = playsAnother(if (banks[active]) |b| b.family else null, family);
-        var step = nextStep(want_open, stream != null, lost_generation.load(.acquire) == generation, stale);
-        var unsettled = false;
-        if (step.change) switch (changeVoices(gpa, &banks, &active, &player, family, change_wait_ms)) {
-            .changed => jni.log(.info, "keysound: the stream plays the {s} voices now", .{@tagName(family)}),
-            // The callback did not come: the stream is replaced, as a lost one is.
-            .kept, .unsettled => |how| {
-                jni.log(.warn, "keysound: the stream did not take the {s} voices; it is opened again", .{@tagName(family)});
-                step = .{ .shut = true, .start = true };
-                unsettled = how == .unsettled;
-            },
-        };
+        const step = nextStep(want_open, stream != null, lost_generation.load(.acquire) == generation, stale);
+        if (step.change) {
+            const how = changeVoices(gpa, &banks, &active, &player, family, change_wait_ms);
+            switch (how) {
+                .changed => jni.log(.info, "keysound: the stream plays the {s} voices now", .{@tagName(family)}),
+                .kept, .unsettled => jni.log(.warn, "keysound: the stream did not take the {s} voices; it is replaced", .{@tagName(family)}),
+                .unrendered => jni.log(.err, "keysound: the {s} voices could not be rendered; the stream is replaced", .{@tagName(family)}),
+            }
+            const next = afterChange(how);
+            if (next.shut) shut();
+            // With the stream closed no callback reads either bank: the new one is kept.
+            if (next.settle) settleVoices(gpa, &banks, &active);
+            if (next.again) {
+                // What is wanted may have changed while the voices were tried: it is read anew,
+                // and a stream is opened only if one is still wanted.
+                _ = std.c.pthread_mutex_lock(&lock);
+                dirty = true;
+                continue;
+            }
+        }
         if (step.shut) shut();
-        // With the stream closed no callback reads either bank: the new one is kept.
-        if (unsettled) settleVoices(gpa, &banks, &active);
         if (step.start) {
             if (!start(family)) state.store(.failed, .release);
         } else if (!want_open) {
@@ -790,11 +823,53 @@ test "KeyStream: a running stream gets another family's voices, and the old ones
     p.fill(&out, 2);
     try testing.expect(p.plays(&slots[0].?));
 
-    // No voices to change from: nothing to do.
+    // No voices to change from: nothing is rendered, and nothing is offered.
     var none: [2]?KeySynth.Bank = .{ null, null };
     var none_live: usize = 0;
-    try testing.expectEqual(Change.kept, changeVoices(testing.allocator, &none, &none_live, &p, .hand, 5));
+    try testing.expectEqual(Change.unrendered, changeVoices(testing.allocator, &none, &none_live, &p, .hand, 5));
     try testing.expectEqual(@as(?KeySynth.Bank, null), none[1]);
+
+    // No memory for the new voices: nothing changed, and the old ones still play.
+    var failing = std.testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    try testing.expectEqual(Change.unrendered, changeVoices(failing.allocator(), &slots, &live, &p, .water, 5));
+    try testing.expectEqual(@as(usize, 0), live);
+    try testing.expectEqual(@as(?KeySynth.Bank, null), slots[1]);
+    try testing.expectEqual(KeySynth.Family.felt, slots[0].?.family);
+    try testing.expect(p.plays(&slots[0].?));
+}
+
+test "KeyStream: a wait for the callback ends by the clock" {
+    var bank = try KeySynth.Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var other = try KeySynth.Bank.init(testing.allocator, 48_000, .felt, KeySynth.default_seed);
+    defer other.deinit(testing.allocator);
+    var p: KeyPlayer.Player = .{};
+    p.attach(&bank);
+    // Already so: no wait at all, even one of no time.
+    try testing.expect(awaitPlaysFor(&p, &bank, 0));
+    // Never so: the wait lasts what it was given, and not several times that.
+    const before = monotonicNs();
+    try testing.expect(!awaitPlaysFor(&p, &other, 20));
+    const waited_ms = @divTrunc(monotonicNs() - before, std.time.ns_per_ms);
+    try testing.expect(waited_ms >= 20);
+    try testing.expect(waited_ms < 2_000);
+}
+
+test "KeyStream: after a change that did not take, the stream is shut first, settled if it must be, and asked for anew" {
+    try testing.expectEqual(AfterChange{ .shut = false, .settle = false, .again = false }, afterChange(.changed));
+    // The callback never came, or there was no memory: nothing to settle, the old voices are
+    // the only ones.
+    try testing.expectEqual(AfterChange{ .shut = true, .settle = false, .again = true }, afterChange(.kept));
+    try testing.expectEqual(AfterChange{ .shut = true, .settle = false, .again = true }, afterChange(.unrendered));
+    // The callback holds both: stopped first, then the new ones are kept.
+    try testing.expectEqual(AfterChange{ .shut = true, .settle = true, .again = true }, afterChange(.unsettled));
+    // Voices are never settled under a running callback, and a stream that was shut is always
+    // asked for anew.
+    for (std.enums.values(Change)) |how| {
+        const next = afterChange(how);
+        try testing.expect(!next.settle or next.shut);
+        try testing.expectEqual(next.shut, next.again);
+    }
 }
 
 test "KeyStream: voices the callback took and never finished with are settled once the stream is stopped" {
@@ -832,8 +907,8 @@ test "KeyStream: voices the callback took and never finished with are settled on
 }
 
 /// A callback that comes for the new voices only in the instant the wait for it runs out: the
-/// first wait ends with them taken and a voice still fading on the old ones. `then` is what the
-/// second wait finds: the fade done (the callback went on running) or not (it stopped).
+/// first wait ends with them taken and a voice still fading on the old ones. `then_done` is what
+/// the second wait finds: the fade done (the callback went on running) or not (it stopped).
 const LateCallback = struct {
     then_done: bool,
     waits: usize = 0,
