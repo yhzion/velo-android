@@ -334,7 +334,8 @@ class KeyBarEditorInstrumentation : Instrumentation() {
     private fun expectActions(name: String, want: List<String>) {
         val have = previewKey(name).labels().filter { it in MOVES || it.startsWith("Move ") }
         note("T2/T3 actions of $name: $have")
-        check(have == want) { "$name has the actions $have, not $want" }
+        // By name: a service is given them in the order of their ids, which Compose keeps for a node it has given them before.
+        check(have.sorted() == want.sorted()) { "$name has the actions $have, not $want" }
     }
 
     private fun act(name: String, label: String) {
