@@ -16,9 +16,9 @@
 //! Every preset's steps are in `specs`, the one place to tune them: the reference's numbers
 //! (`sound-presets/presets.js`, `haptic(id, moment, group)`), to be tuned by hand on the device
 //! (#386). A step starts at a time on the sound's own clock (`Step.start_ms`), so a second beat
-//! lands with the sound's; `pack` turns that into Android's delay (`delayOf`): from Android 16 a
-//! time after the step before starts, below it a pause after it ends, the device's lengths taken
-//! off.
+//! lands with the sound's; `pack` turns that into Android's delay (`delayOf`): a pause after the
+//! step before ends, its length taken off, or from Android 16 a time after it starts when the
+//! device did not say how long it lasts.
 const std = @import("std");
 const key_layout = @import("KeyLayout.zig");
 const key_stroke = @import("KeyStroke.zig");
@@ -404,10 +404,15 @@ pub const Delay = struct { ms: u16, type: DelayType = .pause };
 
 /// Android's delay before step `i` of `steps` on API `sdk`, for a device whose primitives last
 /// `lengths` (`Primitive.lengthIn`, 0 when it did not say), so that each step starts when it says
-/// (`Step.start_ms`). From Android 16 a step with a start waits that long after the step before
-/// starts. Below it Android only pauses after the step before ends, so the step waits what is
-/// left once the steps before it have played: never less than nothing, and the whole start when
-/// the device did not say how long they last. A step without a start comes right behind.
+/// (`Step.start_ms`). A step with a start pauses for what is left once the step before has
+/// played, never less than nothing. When the device did not say how long the step before lasts,
+/// Android 16 and up counts from its start instead (the device knows); below it the step waits
+/// its whole start. A step without a start comes right behind.
+///
+/// Counting from the start only then: Android drops a step that would start before the one
+/// before it ends (measured on the emulator, API 37, whose primitives all last 100 ms: the
+/// catch's tick at 35 ms from the start never played). A pause never drops one: on such a
+/// device the tick comes late, right behind.
 pub fn delayOf(steps: []const Step, i: usize, sdk: u16, lengths: u32) Delay {
     var begin: u32 = 0; // when the step before starts, ms after the moment
     var end: u32 = 0; // when the step before ends
@@ -420,7 +425,7 @@ pub fn delayOf(steps: []const Step, i: usize, sdk: u16, lengths: u32) Delay {
             delay = .{ .ms = 0 };
             continue;
         };
-        if (n > 0 and sdk >= from_start_since) {
+        if (n > 0 and sdk >= from_start_since and steps[n - 1].primitive.lengthIn(lengths) == 0) {
             const ms = at -| begin;
             begin += ms;
             delay = .{ .ms = @intCast(ms), .type = .from_start };
@@ -658,12 +663,19 @@ test "the catch's second step starts 35 ms after its first, with the sound's sec
     for (std.enums.values(Preset)) |preset| for (lengths) |l| {
         const steps = feel(preset, .modifier, .up, false, 34, all_primitives).compose;
         try testing.expectEqual(@as(?u16, latch_delay_ms), steps[1].start_ms);
-        // Android 16 and up: 35 ms after the first starts, however long it lasts.
-        for ([_]u16{ 36, 37 }) |sdk| try testing.expectEqual(Delay{ .ms = 35, .type = .from_start }, delayOf(steps, 1, sdk, l));
-        // Below it, Android's pause is what is left of 35 ms once the first step has played.
         const first = steps[0].primitive.lengthIn(l);
-        if (first > 35) continue;
-        for ([_]u16{ 31, 34, 35 }) |sdk| {
+        if (first == 0) {
+            // The device did not say: from Android 16, 35 ms after the first starts; below it, all 35 ms.
+            for ([_]u16{ 36, 37 }) |sdk| try testing.expectEqual(Delay{ .ms = 35, .type = .from_start }, delayOf(steps, 1, sdk, l));
+            for ([_]u16{ 31, 34, 35 }) |sdk| try testing.expectEqual(Delay{ .ms = 35 }, delayOf(steps, 1, sdk, l));
+            continue;
+        }
+        // Otherwise, on every API, the pause is what is left of 35 ms once the first step has played.
+        for ([_]u16{ 31, 34, 35, 36, 37 }) |sdk| {
+            if (first > 35) {
+                try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, sdk, l));
+                continue;
+            }
             try testing.expectEqual(Delay{ .ms = 35 - first }, delayOf(steps, 1, sdk, l));
             try testing.expectEqual(@as(u32, latch_delay_ms), first + delayOf(steps, 1, sdk, l).ms);
         }
@@ -684,13 +696,19 @@ test "a press's second step plays right behind its first: Blue's tick then click
     }
 }
 
-test "below Android 16 a first step longer than the beat leaves no pause, never a negative one" {
+test "a first step longer than the beat leaves no pause, never a negative one, and never drops the second" {
     const steps = feel(.hand, .modifier, .up, false, 34, all_primitives).compose;
-    try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, 35, lengthsOf(60, 0, 0, 0)));
-    try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, 35, lengthsOf(35, 0, 0, 0)));
-    try testing.expectEqual(Delay{ .ms = 1 }, delayOf(steps, 1, 35, lengthsOf(34, 0, 0, 0)));
-    // The emulator says 100 ms for every primitive: from Android 16 the tick still starts at 35.
-    try testing.expectEqual(Delay{ .ms = 35, .type = .from_start }, delayOf(steps, 1, 37, lengthsOf(100, 100, 100, 100)));
+    for ([_]u16{ 35, 36, 37 }) |sdk| {
+        try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, sdk, lengthsOf(60, 0, 0, 0)));
+        try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, sdk, lengthsOf(35, 0, 0, 0)));
+        try testing.expectEqual(Delay{ .ms = 1 }, delayOf(steps, 1, sdk, lengthsOf(34, 0, 0, 0)));
+    }
+    // The emulator says 100 ms for every primitive. Counted from the click's start, Android dropped
+    // the tick; a pause plays it, right behind.
+    try testing.expectEqual(Delay{ .ms = 0 }, delayOf(steps, 1, 37, lengthsOf(100, 100, 100, 100)));
+    // Only the length of the step before counts: a tick the device did not time changes nothing.
+    try testing.expectEqual(Delay{ .ms = 23 }, delayOf(steps, 1, 37, lengthsOf(12, 0, 0, 0)));
+    try testing.expectEqual(Delay{ .ms = 35, .type = .from_start }, delayOf(steps, 1, 37, lengthsOf(0, 0, 6, 0)));
 }
 
 test "the delay types are Android's" {
@@ -822,8 +840,9 @@ test "pack: the kind, then the constant or five for each step, its delay timed f
     try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 35, 0, 6 }, out[0..pack(catches, 34, 0, &out)]);
     // A click of 12 ms: 23 ms more, so the tick still starts 35 ms after the click.
     try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 23, 0, 6 }, out[0..pack(catches, 34, lengthsOf(12, 20, 6, 10), &out)]);
-    // Android 16: 35 ms after the click starts.
-    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 35, 1, 6 }, out[0..pack(catches, 36, lengthsOf(12, 20, 6, 10), &out)]);
+    // The same on Android 16; there, a device that did not say counts 35 ms from the click's start.
+    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 23, 0, 6 }, out[0..pack(catches, 36, lengthsOf(12, 20, 6, 10), &out)]);
+    try testing.expectEqualSlices(i32, &.{ 2, 1, 800, 0, 0, 5, 7, 500, 35, 1, 6 }, out[0..pack(catches, 36, 0, &out)]);
     try testing.expectEqualSlices(i32, &.{ 2, 1, 550, 0, 0, 2 }, out[0..pack(feel(.hand, .navigation, .down, false, 34, all_primitives), 34, 0, &out)]);
     // Blue switches: the tick, then the click right behind it.
     try testing.expectEqualSlices(i32, &.{ 2, 7, 600, 0, 0, 0, 1, 700, 0, 0, 10 }, out[0..pack(feel(.blue, .base, .down, false, 36, all_primitives), 36, lengthsOf(12, 20, 6, 10), &out)]);
