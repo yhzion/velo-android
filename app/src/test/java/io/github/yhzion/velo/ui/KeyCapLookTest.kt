@@ -92,9 +92,11 @@ class KeyCapLookTest {
             val now = shown ?: return@setContent
             key(now) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, now.fontScale)) {
-                    VeloTheme(now.size) {
-                        KeyBar(now.keys, now.armed, Modifier.width(now.width), enabled = now.enabled, upright = now.upright,
-                            onTouch = { key, touch -> touches += key to touch }) { key, repeat -> sent += key to repeat }
+                    WithBoardKeyRules {
+                        VeloTheme(now.size) {
+                            KeyBar(now.keys, now.armed, Modifier.width(now.width), enabled = now.enabled, upright = now.upright,
+                                onTouch = { key, touch -> touches += key to touch }) { key, repeat -> sent += key to repeat }
+                        }
                     }
                 }
             }
@@ -190,7 +192,9 @@ class KeyCapLookTest {
         assertTrue(drawn("default").let { it.width != legend.width || ink(it) != ink(legend) })
     }
 
-    private fun toneOf(key: String, armed: Boolean = false) = if (armed) KeyCapColors.latched else KeyCapColors.of(keyCapGroup(key))
+    /** The tone the Caps board's table gives [key] ([BoardKeyGroups], which the test's key layout rules answer). */
+    private fun toneOf(key: String, armed: Boolean = false) =
+        if (armed) KeyCapColors.latched else KeyCapColors.of(BoardKeyGroups[key] ?: KeyCapGroup.Base)
 
     /**
      * Whether the face in [map] has ink of [colour]: a legend's colour is far from every colour of the face under it.
@@ -320,8 +324,10 @@ class KeyCapLookTest {
     @Test fun aModifierThatLatchesStaysDownAndRisesWhenItIsTakenBack() {
         var armed by mutableStateOf(emptySet<String>())
         compose.setContent {
-            VeloTheme(UiSize.Medium) {
-                KeyBar(listOf("Ctrl", "Tab"), armed, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+            WithBoardKeyRules {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(listOf("Ctrl", "Tab"), armed, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+                }
             }
         }
         compose.waitForIdle()
@@ -412,9 +418,11 @@ class KeyCapLookTest {
     @Test fun aBarPausedUnderAFingerLiftsTheFaceAndSendsNoKey() {
         var enabled by mutableStateOf(true)
         compose.setContent {
-            VeloTheme(UiSize.Medium) {
-                KeyBar(listOf("Esc", "Tab", "Home"), emptySet(), Modifier.width(400.dp), enabled = enabled, upright = false,
-                    onTouch = { key, touch -> touches += key to touch }) { key, repeat -> sent += key to repeat }
+            WithBoardKeyRules {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(listOf("Esc", "Tab", "Home"), emptySet(), Modifier.width(400.dp), enabled = enabled, upright = false,
+                        onTouch = { key, touch -> touches += key to touch }) { key, repeat -> sent += key to repeat }
+                }
             }
         }
         compose.waitForIdle()

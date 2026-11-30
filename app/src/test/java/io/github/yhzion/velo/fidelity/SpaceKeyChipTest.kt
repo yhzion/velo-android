@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.ui.BoardTheme
 import io.github.yhzion.velo.ui.SettingsCategory
 import io.github.yhzion.velo.ui.SettingsPanel
 import io.github.yhzion.velo.ui.SettingsRoute
@@ -46,7 +47,7 @@ class SpaceKeyChipTest {
             val context = LocalContext.current
             val host = remember { FakeSettingsHost(context).also { settings = it.settings } }
             val layer = remember { OverlayLayer() }
-            VeloTheme(UiSize.Medium) {
+            BoardTheme {
                 OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
                     SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard))
                 }

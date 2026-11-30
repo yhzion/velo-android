@@ -166,6 +166,16 @@ internal fun keyCaps(need: List<Int>, floor: Int, gap: Int, available: Int, upri
     }
 }
 
+/**
+ * The group of [key], which picks its cap's colours (#381): the key layout rules' answer ([KeyLayoutRules.group], the
+ * core's in the app), asked once for a key.
+ */
+@Composable
+fun rememberKeyCapGroup(key: String): KeyCapGroup {
+    val rules = LocalKeyLayoutRules.current
+    return remember(rules, key) { rules.group(key) }
+}
+
 /** The test tag of [key]'s cap, as the KeyBar board names it: `key-slash`, `key-ctrl`, `key-left`. */
 internal fun keyTestTag(key: String): String = "key-" + when (key) {
     "/" -> "slash"

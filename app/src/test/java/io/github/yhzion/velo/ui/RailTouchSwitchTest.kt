@@ -97,7 +97,7 @@ class RailTouchSwitchTest {
         app.settings.saveHaptics(haptics)
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {

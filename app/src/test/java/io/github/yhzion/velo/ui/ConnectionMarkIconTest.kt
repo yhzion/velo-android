@@ -98,7 +98,7 @@ class ConnectionMarkIconTest {
 
     private fun show() {
         compose.setContent {
-            CompositionLocalProvider(LocalRemoteIconRules provides iconRules) {
+            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides iconRules) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.background(ground).padding(8.dp)) { Box(Modifier.testTag("slot")) { slot() } }
                 }
@@ -211,7 +211,7 @@ class ConnectionMarkIconTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalRemoteIconRules provides iconRules, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides iconRules, LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})

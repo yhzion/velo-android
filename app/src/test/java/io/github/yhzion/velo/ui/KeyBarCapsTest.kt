@@ -69,7 +69,7 @@ class KeyBarCapsTest {
     private fun show(width: Dp, armed: Set<String> = emptySet(), upright: Boolean = true, keys: List<String> = this.keys) {
         compose.setContent {
             inputMode = LocalInputModeManager.current
-            VeloTheme(UiSize.Medium) {
+            BoardTheme {
                 KeyBar(keys, armed, Modifier.width(width), enabled = enabled, upright = upright) { key, repeat -> sent += key to repeat }
             }
         }
@@ -153,7 +153,7 @@ class KeyBarCapsTest {
         assertEquals(3.4f, gapCompact.value, 0.01f)
         val clearance = keyBarClearance(compact = true, outer = outer, gapCompact = gapCompact)
         compose.setContent {
-            VeloTheme(UiSize.Medium) {
+            BoardTheme {
                 Column(Modifier.width(325.dp).testTag("column")) {
                     KeyBar(keys, emptySet(), keyBarSlot(4.dp, clearance), upright = true) { _, _ -> }
                 }
@@ -183,7 +183,7 @@ class KeyBarCapsTest {
     @Test fun theBarIsAsWideAsThePaneColumn() {
         // The unfolded Fold8 upright: a pane column of 753, wider than the old 560 the bar stopped at.
         compose.setContent {
-            VeloTheme(UiSize.Medium) {
+            BoardTheme {
                 Column(Modifier.width(753.dp).testTag("column")) {
                     KeyBar(keys, emptySet(), keyBarSlot(8.dp), upright = true) { _, _ -> }
                 }

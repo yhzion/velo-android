@@ -1,6 +1,8 @@
 package io.github.yhzion.velo.fidelity
 
 import androidx.compose.runtime.CompositionLocalProvider
+import io.github.yhzion.velo.ui.BoardKeyRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeReorderRules
 import io.github.yhzion.velo.ui.LocalReorderRules
 import androidx.compose.foundation.background
@@ -241,7 +243,7 @@ internal fun rememberSceneBasis(sidebar: SidebarPlace?, twoPanes: Boolean = fals
 internal fun SceneLayer(content: @Composable () -> Unit) {
     val layer = remember { OverlayLayer() }
     CompositionLocalProvider(
-        LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+        LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         LocalReorderRules provides FakeReorderRules(),
         LocalRemoteTapRules provides SceneRemoteTaps,
     ) {
@@ -332,7 +334,7 @@ internal fun WorkspaceFrame(
             val host = SidebarHost(Remote("remote:studio", Host, "https://studio-mac.example.ts.net"), basis.state, basis.readState, active = true, removed = false)
             CompositionLocalProvider(
                 LocalRemoteTapRules provides SceneRemoteTaps,
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
@@ -599,7 +601,7 @@ internal fun RowCasesSidebar() {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
-            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
@@ -625,7 +627,7 @@ internal fun ProgressSidebar() {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
-            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
@@ -646,7 +648,7 @@ internal fun RemoteStatesSidebar() {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
-            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
@@ -718,7 +720,7 @@ internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
     Row(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalRemoteTapRules provides SceneRemoteTaps,
-            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),

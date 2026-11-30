@@ -26,17 +26,6 @@ class KeyBarTest {
         assertEquals("Home", spokenKeyName("Home"))
     }
 
-    @Test fun eachKeyIsInTheGroupThatPicksItsCapsColours() {
-        assertEquals(KeyCapGroup.Escape, keyCapGroup("Esc"))
-        for (key in listOf("Tab", "BackTab", "Enter", "/", "~", "|", "-", "Space", "Paste", "Backspace", "Delete"))
-            assertEquals(key, KeyCapGroup.Base, keyCapGroup(key))
-        for (key in listOf("Ctrl", "Alt", "Shift")) assertEquals(key, KeyCapGroup.Modifier, keyCapGroup(key))
-        for (key in listOf("Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn")) assertEquals(key, KeyCapGroup.Navigation, keyCapGroup(key))
-        // Every offered key has a group, and a key saved by an older Velo is drawn as a base key.
-        assertEquals(Settings.ALL_KEYS.size, Settings.ALL_KEYS.map(::keyCapGroup).size)
-        assertEquals(KeyCapGroup.Base, keyCapGroup("xY"))
-    }
-
     @Test fun unknownLabelsKeepTheirCase() {
         assertEquals("a", keyName("a"))
         assertEquals("Ctrl+x", keyName("Ctrl+x"))

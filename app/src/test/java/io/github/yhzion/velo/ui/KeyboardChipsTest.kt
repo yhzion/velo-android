@@ -32,7 +32,7 @@ class KeyboardChipsTest {
     private val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("keyboard-chips", Context.MODE_PRIVATE))
 
     private fun show() {
-        compose.setContent { VeloTheme(UiSize.Medium) { KeyboardSettings(settings) } }
+        compose.setContent { BoardTheme { KeyboardSettings(settings) } }
         compose.waitForIdle()
     }
 

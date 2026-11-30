@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.ui.BoardKeyRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import org.junit.Assert.assertEquals
@@ -65,7 +67,7 @@ class LeftOutOfOrderTest(private val width: ScanWidth) {
         lateinit var view: View
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 view = LocalView.current
                 // Tags as resource ids name the node a failure points at.
@@ -91,7 +93,7 @@ class LeftOutOfOrderTest(private val width: ScanWidth) {
         lateinit var view: View
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 view = LocalView.current
                 Box(Modifier.semantics { testTagsAsResourceId = true }) { FidelityScenes.getValue("start-2")() }

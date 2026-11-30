@@ -120,7 +120,7 @@ class RailMoveSpeechTest {
             view = live.attach(LocalView.current)
             CompositionLocalProvider(
                 LocalLifecycleOwner provides lifecycle,
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme(UiSize.Medium) {

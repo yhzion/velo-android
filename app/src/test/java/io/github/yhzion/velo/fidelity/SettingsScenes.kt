@@ -1,6 +1,8 @@
 package io.github.yhzion.velo.fidelity
 
 import io.github.yhzion.velo.SshKeyTool
+import io.github.yhzion.velo.ui.BoardKeyRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
@@ -197,7 +199,7 @@ private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> 
     val layer = remember { OverlayLayer() }
     VeloTheme(UiSize.Medium) {
         CompositionLocalProvider(
-            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         ) {
             OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
                 SettingsPanel(host, onClose = {}, start = route)

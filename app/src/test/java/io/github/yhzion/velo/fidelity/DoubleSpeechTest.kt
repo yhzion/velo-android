@@ -22,6 +22,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import io.github.yhzion.velo.ui.BoardKeyRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.WheelName
@@ -90,7 +92,7 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         var density = 1f
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 view = LocalView.current
                 drawn = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }

@@ -116,7 +116,7 @@ class NoticeSpeechTest {
         val inSidebar = mutableStateOf(false)
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = live.attach(LocalView.current)
@@ -207,7 +207,7 @@ class NoticeSpeechTest {
         val inSidebar = mutableStateOf(false)
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = live.attach(LocalView.current)
@@ -344,7 +344,7 @@ class NoticeSpeechTest {
         val tall = mutableStateOf(height)
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = live.attach(LocalView.current)
@@ -431,7 +431,7 @@ class NoticeSpeechTest {
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = live.attach(LocalView.current)
@@ -501,7 +501,7 @@ class NoticeSpeechTest {
         val c = connection()
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = live.attach(LocalView.current)
@@ -528,7 +528,7 @@ class NoticeSpeechTest {
         val c = connection()
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 view = live.attach(LocalView.current)

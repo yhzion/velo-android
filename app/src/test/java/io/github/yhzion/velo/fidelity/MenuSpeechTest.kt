@@ -35,6 +35,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import io.github.yhzion.velo.ui.BoardKeyRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.theme.OverlayLayer
@@ -216,7 +218,7 @@ class MenuSpeechTest(private val width: ScanWidth) {
         var density = 1f
         compose.setContent {
             CompositionLocalProvider(
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 view = LocalView.current
                 drawn = LocalConfiguration.current.let { it.screenWidthDp to it.screenHeightDp }

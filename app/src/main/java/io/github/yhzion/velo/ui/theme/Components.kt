@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.platform.LocalDensity
 import io.github.yhzion.velo.ui.KeyCapGroup
-import io.github.yhzion.velo.ui.keyCapGroup
+import io.github.yhzion.velo.ui.rememberKeyCapGroup
 import kotlin.math.ceil
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.PaddingValues
@@ -315,7 +315,7 @@ private class KeyCapPress(private val scope: CoroutineScope) {
 /**
  * A key on the key bar, drawn as a Velo keycap (Caps board, #381): a skirt `sizes.keyCap` high and at least
  * `sizes.key` wide, and standing in it a flat matte face that carries the legend. [label] names the key, not the glyph
- * drawn on it, and [group] picks the cap's colours. The key takes the taps in all the room its bar gives it; its cap
+ * drawn on it, and [group] picks the cap's colours (the key layout rules' answer for [label] unless given). The key takes the taps in all the room its bar gives it; its cap
  * stands in that room inside [capInsets], as wide as its legend with [keyLegendPadding] on each side. On its own the
  * key is as large as that cap and its insets. [capModifier] goes on the cap.
  *
@@ -338,7 +338,7 @@ fun KeyCap(
     armed: Boolean = false, contentDescription: String? = null, enabled: Boolean = true,
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
-    group: KeyCapGroup = keyCapGroup(label), sticky: Boolean = false, onTouch: (KeyTouch) -> Unit = {},
+    group: KeyCapGroup = rememberKeyCapGroup(label), sticky: Boolean = false, onTouch: (KeyTouch) -> Unit = {},
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes

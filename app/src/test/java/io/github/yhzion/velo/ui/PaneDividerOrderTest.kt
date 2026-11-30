@@ -115,7 +115,7 @@ class PaneDividerOrderTest {
             view = LocalView.current
             CompositionLocalProvider(
                 LocalLayoutDirection provides direction,
-                LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+                LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme(size) {

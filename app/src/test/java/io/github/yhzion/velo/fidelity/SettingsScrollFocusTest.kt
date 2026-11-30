@@ -29,6 +29,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.ui.BoardKeyRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.RailPosition
@@ -84,7 +86,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         var current by mutableStateOf(names.first())
         lateinit var view: View
         compose.setContent {
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 view = LocalView.current
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                     key(current) { FidelityScenes.getValue(current)() }
@@ -123,7 +125,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
             }
             val layer = remember { OverlayLayer() }
             VeloTheme(UiSize.Medium) {
-                CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black).semantics { testTagsAsResourceId = true }) {
                         SettingsPanel(host, onClose = {}, start = SettingsRoute())
                     }
