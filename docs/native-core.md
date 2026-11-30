@@ -5,13 +5,13 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), std |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
-| Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `sys/jni.zig` (logcat) and `pane` (its thread's name) |
+| Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
 `pane` (root `src/term/Pane.zig`, import `c`), `jni_c` (host translate-c of NDK `jni.h`).
@@ -1111,15 +1111,12 @@ wire a few ms after).
   to −24 dB).
 - Rules that tests hold, so that tuning by ear cannot undo them: under 1% of a voice's energy
   below 300 Hz (the high-pass, after the tanh: a phone's speaker plays nothing there and the
-  energy only rattles it); a silent last sample (order: tanh, filters, then the fade); 90% of the
+  energy only rattles it); a silent last sample (order: tanh, filters, then the fade); 90% of a press's
   energy in the first 40 ms; the clicky switch's click 6 ms before its landing and no other
   family clicking; the catch's second sound at 35 ms; the Zig renderer equal to the reference's
-  to within rounding (on x86-64 645 of 660 renderings are bit for bit equal and the rest differ by
-  at most 7.5e-9).
-- Differences from the reference: the 300 Hz high-pass, the order of tanh and fade, one jitter for
-  cap and body together, and drive 1.1 on the tick and the catch. The decay scales (×0.8, ×1.2,
-  ×1.3, ×1.35) and a navigation key's contact band (×1.2) follow the reference's reading, the
-  first decay only, because the owner approved the sound heard there.
+  (the RMS of each millisecond of seven voices of each family at 48 kHz, to 1e-6).
+- The core follows the reference (`presets.js`) value for value, and no number is kept different
+  (the recipe test); every stone draws a jitter of its own.
 - Supported sample rates are 16 to 192 kHz (every mode of every family stays under 6.3 kHz, below
   the lowest rate's Nyquist). `variants_per_voice` = 2, `default_seed` = 7.
 
@@ -1136,10 +1133,10 @@ wire a few ms after).
   them by ear; its 0 dB is `board_gain` = 0.48. `masterGain(family, volume) = 0.48 ×
   10^((level + trim)/20)`, a table lookup. Change a step by editing the three lines of
   `levelDb`. `max_master_gain` = 4 stops an extreme value from overflowing.
-- Repeat ticks (`triggerRepeatAt(elapsed_ms, second, pan)`): −16 dB, easing to −24 dB over 600 ms
+- Repeat ticks (`triggerRepeatAt(elapsed_ms, alternate_b, pan)`): −16 dB, easing to −24 dB over 600 ms
   of holding (`repeat_start_db`, `repeat_end_db`, `repeat_ease_ms`); `triggerRepeat` assumes the
   app's 60 ms beat (`repeat_interval_ms`).
-- `retire` and `renderWith(old, new)` change the family while the stream runs: the voices that
+- `retire` and `renderWith(new, previous)` change the family while the stream runs: the voices that
   began on the old bank fade out on it, the new ones play from the new, until `retiring` is false.
 
 ### `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`
@@ -1245,7 +1242,7 @@ output of a moment is told in the same order: the vibration first, the sound aft
 
 ### `input/TypingFeel.zig` (Input)
 
-What the Typing group of Settings › Keyboard shows and answers with (#402): which controls are dimmed, what is said of a phone or an audio output that keeps the key sounds silent, what the line under the Try it bar says, and whether a change of setting is answered with a tap of the bar's Tab key. Pure, std only, no state; it reads `KeyGate.ringer_normal` and `KeyStroke.tap_ms`. The note and the gate judge by the same facts (the ringer mode as the gate reads it, and whether the stream was judged too slow), so the group never says the keys sound while the gate keeps them silent. Its tests are in the file (`zig build test -Dtest-filter=TypingFeel`).
+What the Typing group of Settings › Keyboard shows and answers with (#402): which controls are dimmed, what is said of a phone or an audio output that keeps the key sounds silent, what the line under the Try it bar says, and whether a change of setting is answered with a tap of the bar's Tab key. Pure, std only, no state; it reads `KeyStroke.tap_ms`; its `ringer_silent` 0 and `ringer_vibrate` 1 are Android's, and its tests read `KeyGate.ringer_normal`. The note and the gate judge by the same facts (the ringer mode as the gate reads it, and whether the stream was judged too slow), so the group never says the keys sound while the gate keeps them silent. Its tests are in the file (`zig build test -Dtest-filter=TypingFeel`).
 
 - `group(haptics, key_sounds, ringer_mode, output_slow) Group`: `volume_dimmed` = Key sounds off; `feel_dimmed` = both senses off; `note` and `hint`. The Try it bar is never dimmed.
 - `Note` (`enum(u8)`: `none` 0, `vibrate` 1, `muted` 2, `paused` 3), said under Key sounds only while it is on. A vibrating or silent phone comes first (`AudioManager.RINGER_MODE_VIBRATE` 1, `SILENT` 0); a mode not read yet or unknown says nothing of the phone, and then a slow output is `paused`.

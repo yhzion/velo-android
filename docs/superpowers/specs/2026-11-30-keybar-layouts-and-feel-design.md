@@ -221,10 +221,7 @@ numbers that were decided.
 - **Natural, not a speaker.** Every press varies pitch ±1.5% and level ±1.5 dB, and alternates
   between two renderings. This is always on and is not a setting. On stereo devices the sound pans
   up to ±20% by the key's place across the bar.
-- **Decay scales.** The reference (`canvas/synth.py`, the `Sound` board) reads the old table's
-  decay scales (×0.8, ×1.2, ×1.3, ×1.35) as scaling the first decay only, and a navigation key's
-  contact band as ×1.2; the core follows that reading, since the owner approved the sound heard
-  there.
+- **Decay scales.** The first design's decay scales (×0.8, ×1.2, ×1.3, ×1.35, which the reference of the time, `canvas/synth.py`, read as scaling the first decay only, and a navigation key's contact band ×1.2) went with it. The pebble and switch recipes have none; the core follows `presets.js` value for value.
 
 | Family | Name | Base f0 | Output low-pass | `trim_db` | Character |
 |---|---|---|---|---|---|
@@ -238,13 +235,13 @@ numbers that were decided.
 The switches are built from a recording-based survey (`reports/feel-presets-research.md` in the
 status folder): the red's body at 1150 Hz (peaks 1.1 to 1.25 kHz and 2 to 3.3 kHz, decay 2 to 6 ms),
 the blue's click first (its landing 6 ms later, between the 4.5 and 7 ms the survey measured) and
-the click 12 dB under the landing, the dome's 520, 832 and 1274 Hz knock with its pitch easing
+the click's peak 12 dB under the landing's (the survey's design; the recordings showed 16 to 20), the dome's 520, 832 and 1274 Hz knock with its pitch easing
 down 8% over 9 ms. All three keep most of their energy below 2 kHz (15 to 25% above it, where a
 real switch has 30 to 55%), because a phone speaker stresses that band and the owner asked for
 sounds that are not frivolous.
 
 - **Trim.** `trim_db` makes the six as loud as each other at one volume (the A-weighted energy of
-  the base key, equal to within 0.04 dB).
+  the base key, equal to within the 0.1 dB the trims are given in).
 - **Volume.** Soft, Medium (default) or Loud, in **−18, −12 and −6 dB** from the reference
   board's gain of **0.48** (its 0 dB), applied after each family's trim: gain = 0.48 × 10^((level
   + trim)/20). The owner found the three by ear: the old board's "quiet", −6 dB, was loud to them.
@@ -324,8 +321,8 @@ sounds that are not frivolous.
 | Question | Decision | Why |
 |---|---|---|
 | A touch on a bar that scrolls | The press answers at touch down on every bar. If the finger moves past the touch slop (a scroll) or the touch is cancelled, the face rises with no release feel or sound and no key is sent. The press is drawn from the cap's own pointer input, not `clickable`'s delayed press state inside a scroll container. | "One event at touch down" comes first; an overflowing bar is the rare case. |
-| When a modifier latches | Touch down gives a modifier's plain press; the catch (haptic double and metal sound) plays at finger up, when the latch really happens; unlatch plays at finger up too. | No sound without the state change it stands for. |
-| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; a note under Key sounds says "Paused: this audio output is too slow." and the line under Try it says no sound is heard They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
+| When a modifier latches | Touch down gives a modifier's plain press; the catch (haptic double and the two small sounds, or the switch's click) plays at finger up, when the latch really happens; unlatch plays at finger up too. | No sound without the state change it stands for. |
+| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; a note under Key sounds says "Paused: this audio output is too slow." and the line under Try it says no sound is heard. They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
 | Devices never measured | Audio latency from the run-time estimate, display latency one frame, haptic latency a default; measured values for the Fold 8 and the Velvet override them. | The app is public; only two phones can be measured. |
 | Font scale | Legends follow Android's font scale as today, caps widen to fit them, and the one-row fit is measured with that width in Kotlin. The legend-inside-the-face test runs at font scales 1.0 and 1.3. | Large-text users keep what they have. |
 | How the onset is measured | A debug-only measuring mode logs the touch time, the frame's present time, AAudio's output timestamp and the vibration's start in the phone's own accelerometer, and writes the spread per press. Run over adb on the Velvet; on the Fold 8 with the owner's permission. Filming is not required. The owner's final check is by hand. | Repeatable remotely; no owner time beyond the last check. |
