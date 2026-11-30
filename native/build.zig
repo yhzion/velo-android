@@ -110,6 +110,7 @@ pub fn build(b: *std.Build) !void {
             \\    Java_io_github_yhzion_velo_KeyFeelNative_*;
             \\    Java_io_github_yhzion_velo_KeyStrokeNative_*;
             \\    Java_io_github_yhzion_velo_KeySoundNative_*;
+            \\    Java_io_github_yhzion_velo_TypingFeelNative_*;
             \\  local:
             \\    *;
             \\};

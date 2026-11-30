@@ -335,6 +335,18 @@ internal fun rememberTouchVibration(): () -> Boolean {
  */
 @Composable
 fun rememberKeyFeel(on: Boolean = LocalHapticsOn.current, preset: KeyFeelPreset = KeyFeelPreset.Default): KeyFeelPlayer {
+    val app by rememberUpdatedState(on)
+    val now by rememberUpdatedState(preset)
+    return rememberKeyFeel({ app }, { now })
+}
+
+/**
+ * [rememberKeyFeel] with the Haptic feedback setting ([on]) and the key feel ([preset]) asked at each moment. One that
+ * reads the settings themselves hears a change before the next composition: the Keyboard settings answer a switch as
+ * it is turned on, and a feel as it is picked, with that sense and that feel (#402).
+ */
+@Composable
+fun rememberKeyFeel(on: () -> Boolean, preset: () -> KeyFeelPreset = { KeyFeelPreset.Default }): KeyFeelPlayer {
     val view = LocalView.current
     val rules = LocalKeyFeelRules.current
     val given = LocalHapticOutput.current
@@ -343,7 +355,7 @@ fun rememberKeyFeel(on: Boolean = LocalHapticsOn.current, preset: KeyFeelPreset 
     val now by rememberUpdatedState(preset)
     val system = rememberTouchVibration()
     val output = remember(view, given) { given ?: DeviceHapticOutput(view) }
-    return remember(rules, output, tune, system) { KeyFeelPlayer(rules, output, { app }, system, tune = tune, preset = { now }) }
+    return remember(rules, output, tune, system) { KeyFeelPlayer(rules, output, { app() }, system, tune = tune, preset = { now() }) }
 }
 
 /**

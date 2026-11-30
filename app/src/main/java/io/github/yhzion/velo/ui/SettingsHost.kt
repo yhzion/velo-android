@@ -75,6 +75,10 @@ internal interface SettingsHost {
     fun removeRemote(id: String)
     /** Moves the saved remote [id] just before the remote [before], or to the end for null (#317). */
     fun moveRemote(id: String, before: String?)
+    // Keyboard
+    /** The key sounds as the Typing group uses them (#402): silent unless the host has them. */
+    val typingSounds: TypingSounds get() = SilentTypingSounds
+
     /** The rules Move Up and Move Down ask (#317): the core's; a JVM test, which cannot load it, gives its own. */
     val reorderRules: ReorderRules get() = NativeReorderRules
     /** The panel of what the phone keeps for the ssh remote [remote]. */

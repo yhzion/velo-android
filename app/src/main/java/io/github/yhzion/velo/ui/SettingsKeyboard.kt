@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -93,30 +94,19 @@ fun keyTagId(key: String): String = when (key) {
 internal const val EnterWarning = "Enter sends whatever is typed in the terminal right away."
 
 /**
- * Keyboard (the key bar canvas's SetKeyboard part, #382): the key bar, which the page edits where it shows it; typing;
- * the tap gestures.
+ * Keyboard (the key bar canvas's SetKeyboard part, #382): the key bar, which the page edits where it shows it; typing,
+ * with the key feel to choose and to try ([TypingSettings], #402), whose sounds are [sounds]; the tap gestures.
  */
 @Composable
-internal fun KeyboardSettings(s: Settings) {
+internal fun KeyboardSettings(s: Settings, sounds: TypingSounds = SilentTypingSounds) {
     val space = VeloTheme.space
     Column(Modifier.fillMaxWidth().testTag("keyboard-content").padding(bottom = space.s24)) {
         GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)
         KeyBarSettings(s)
-        GroupHeader("Typing", Modifier.testTag("keyboard-typing-header"))
-        GroupCard(Modifier.testTag("keyboard-typing-group")) {
-            SwitchRow("Keep keyboard open", s.keepKeyboard, s::saveKeepKeyboard, tag = "keyboard-keep-open")
-            GroupDivider()
-            SwitchRow("Haptic feedback", s.haptics, s::saveHaptics, subtitle = HapticsCaption, tag = "keyboard-haptics")
-            GroupDivider()
-            SwitchRow("Key sounds", s.keySounds, s::saveKeySounds, subtitle = KeySoundsCaption, tag = "keyboard-key-sounds")
-        }
+        TypingSettings(s, sounds)
         TapGestureSettings(s)
     }
 }
-
-/** What Typing's switches say under their names. */
-internal const val HapticsCaption = "Each key clicks as it goes down and comes back up."
-internal const val KeySoundsCaption = "Only while the phone's sound is on."
 
 /**
  * The key bar's group: the Layout switch, then the layout it chose, to edit. It opens on the layout the bar has in
@@ -174,22 +164,30 @@ private fun LayoutRow(layout: KeyBarLayout, used: KeyBarLayout, onPick: (KeyBarL
     }
 }
 
-/** The bar's preview on the panes' black, from border to border, with a line over and under it; [bar] draws the bar, rounded as the panes' cards are. */
+/** The bar's preview on the panes' black ([KeyBarBand]); [bar] draws the bar, rounded as the panes' cards are. */
 @Composable
-private fun KeyBarPreviewBox(s: Settings, bar: @Composable (radius: Dp) -> Unit) {
+private fun KeyBarPreviewBox(s: Settings, bar: @Composable (radius: Dp) -> Unit) = KeyBarBand(s, "keyboard-key-bar-preview") { bar(it) }
+
+/**
+ * A band of the panes' black for a key bar in a group, from border to border, with a line over and under it and 12
+ * around what it holds, [spacing] between two things in it. [content] gets the radius the panes' cards have, for the bar.
+ */
+@Composable
+internal fun KeyBarBand(s: Settings, tag: String, spacing: Dp = 0.dp, content: @Composable ColumnScope.(radius: Dp) -> Unit) {
     val c = VeloTheme.surface
     val line = hairline()
-    Box(
-        Modifier.groupBleed().testTag("keyboard-key-bar-preview").fillMaxWidth().background(VeloTheme.colors.backdrop.surface)
+    Column(
+        Modifier.groupBleed().testTag(tag).fillMaxWidth().background(VeloTheme.colors.backdrop.surface)
             .drawBehind {
                 val half = line.toPx() / 2
                 drawLine(c.divider, Offset(0f, half), Offset(size.width, half), line.toPx())
                 drawLine(c.divider, Offset(0f, size.height - half), Offset(size.width, size.height - half), line.toPx())
             }
             .padding(VeloTheme.space.s12).padding(vertical = line),
+        verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         // Rounded as the panes' cards are in the chosen pane style (#218).
-        bar(if (s.paneStyle == "compact") VeloTheme.radii.paneCompact else VeloTheme.radii.pane)
+        content(if (s.paneStyle == "compact") VeloTheme.radii.paneCompact else VeloTheme.radii.pane)
     }
 }
 
@@ -374,10 +372,10 @@ private fun KeyEditor(
 }
 
 /** The line of the hint under the preview: 19 at the caption's 13, as the canvas sets it. */
-private val HintLine = (19f / 13f).em
+internal val HintLine = (19f / 13f).em
 
 /** The line of the page's other captions, what the screen uses and the list's group names: 18 at 13, as the canvas sets them. */
-private val CaptionLine = (18f / 13f).em
+internal val CaptionLine = (18f / 13f).em
 
 /**
  * The keys that can be on the bar, by group, each as a keycap: one on the bar is dimmed and ticked, and a tap takes it

@@ -126,7 +126,7 @@ class KeyBarEditorTest {
             slop = LocalViewConfiguration.current.touchSlop
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
+                LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = opens),
                 // The answers chosen for the key feel table (#384): constants, which the view records.
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
@@ -273,7 +273,7 @@ class KeyBarEditorTest {
     @Test fun typingHasKeySoundsOnUntilTurnedOffAndSaysWhatEachSwitchDoes() {
         show(FakeKeyLayoutRules())
         compose.onNodeWithTag("keyboard-haptics-caption", useUnmergedTree = true).assertTextEquals("Each key clicks as it goes down and comes back up.")
-        compose.onNodeWithTag("keyboard-key-sounds-caption", useUnmergedTree = true).assertTextEquals("Only while the phone's sound is on.")
+        compose.onNodeWithTag("keyboard-key-sounds-caption", useUnmergedTree = true).assertTextEquals("Only while your phone's sound is on.")
         assertTrue(settings.keySounds)
         compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOn().performClick()
         compose.waitForIdle()

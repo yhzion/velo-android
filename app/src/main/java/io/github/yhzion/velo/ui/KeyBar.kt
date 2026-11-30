@@ -189,8 +189,8 @@ internal fun workspaceKeyBarWidth(windowWidthDp: Float, uiSize: UiSize, outerXDp
 internal fun keyBarOneRowFits(need: List<Int>, barWidth: Int, metrics: KeyBarMetrics): Boolean =
     !keyCaps(need, metrics.floor, metrics.gap, barWidth - 2 * metrics.gap).scrolls
 
-/** The test tag of [key]'s cap, as the KeyBar board names it: `key-slash`, `key-ctrl`, `key-left`. */
-internal fun keyTestTag(key: String): String = "key-" + when (key) {
+/** The test tag of [key]'s cap, as the KeyBar board names it: `key-slash`, `key-ctrl`, `key-left`; another bar's caps take its [prefix]. */
+internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-" + when (key) {
     "/" -> "slash"
     else -> key.lowercase()
 }
@@ -212,6 +212,10 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
  * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
  * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
  * Each time the bar places its keys it tells [places] where they stand across it ([KeyPlaces]).
+ *
+ * A bar that is not the workspace's (the Keyboard settings' Try it bar, #402) names its parts with its own [tag]
+ * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and draws the keys in [pressed] as held with no finger
+ * on them.
  */
 @Composable
 internal fun KeyBar(
@@ -220,6 +224,7 @@ internal fun KeyBar(
     grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {}, onShown: (List<String>) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     places: KeyPlaces? = null,
+    tag: String = "key", spoken: (String) -> String = ::spokenKeyName, pressed: Set<String> = emptySet(),
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -245,7 +250,7 @@ internal fun KeyBar(
     val onShownNow by rememberUpdatedState(onShown)
     LaunchedEffect(twoRowWidth) { twoRowWidth?.let { onTwoRowsNow(it) } }
     LaunchedEffect(shownKeys) { shownKeys?.let { onShownNow(it) } }
-    KeyStrip(modifier.testTag("key-bar").onPlaced {
+    KeyStrip(modifier.testTag("$tag-bar").onPlaced {
         twoRowWidth = if (showsGrid[0]) it.size.width / density.density else null
         shownKeys = measuredKeys[0]
     }, radius) {
@@ -287,10 +292,10 @@ internal fun KeyBar(
                                 PaddingValues(start = start(i).toDp(), end = end(i).toDp(), top = top(i).toDp(), bottom = bottom(i).toDp())
                             }
                             KeyCap(key, { onKey(key, false) }, armed = key in armed,
-                                contentDescription = spokenKeyName(key), enabled = enabled,
+                                contentDescription = spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
-                                capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key)), sticky = key in StickyKeys,
-                                onTouch = { onTouch(key, it) })
+                                capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)), sticky = key in StickyKeys,
+                                onTouch = { onTouch(key, it) }, pressed = key in pressed)
                         }
                     }
                 }

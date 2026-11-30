@@ -1,5 +1,19 @@
 package io.github.yhzion.velo.fidelity
 
+import android.media.AudioManager
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.ui.FakeTypingFeelRules
+import io.github.yhzion.velo.ui.PhoneNote
+import io.github.yhzion.velo.ui.RecordingTypingSounds
+import io.github.yhzion.velo.ui.TryHint
+import io.github.yhzion.velo.ui.TypingGroup
+import io.github.yhzion.velo.ui.TypingSettings
+import io.github.yhzion.velo.ui.theme.SettingsPanelSurface
+import io.github.yhzion.velo.ui.LocalTypingFeelRules
 import io.github.yhzion.velo.ui.BoardKeyGroups
 import io.github.yhzion.velo.ui.KeyBarLayout
 import io.github.yhzion.velo.ui.LocalReorderRules
@@ -90,6 +104,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override var railRules: RailRules = FakeRailRules()
     /** The key layout rules a scene gives the Keyboard page in place of the core's ([io.github.yhzion.velo.ui.LocalKeyLayoutRules]). */
     var keyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
+    /** The key sounds the Keyboard page's Typing group gets: they record, and the phone rings unless a scene says otherwise. */
+    override val typingSounds = RecordingTypingSounds(AudioManager.RINGER_MODE_NORMAL)
     override var shakeSensor = 1
     override val notifications = PaneNotifications(context)
     override val background = BackgroundConnection(context)
@@ -196,6 +212,24 @@ private fun FakeSettingsHost.railDynamic(action: RailSwitchAction) {
     settings.saveRailSwitchAction(action)
 }
 
+/**
+ * The Keyboard page's Typing group alone, 16 from the sides of the sheet, shown as [group] (the rules' answer for the
+ * state the scene draws) with the settings [prepare] leaves.
+ */
+@Composable
+private fun TypingScene(group: TypingGroup, prepare: Settings.() -> Unit = {}) {
+    val context = LocalContext.current
+    val host = remember { FakeSettingsHost(context).apply { settings.prepare() } }
+    val rules = remember { FakeTypingFeelRules(group) }
+    VeloTheme(UiSize.Medium) {
+        CompositionLocalProvider(LocalKeyLayoutRules provides host.keyLayoutRules, LocalTypingFeelRules provides rules) {
+            SettingsPanelSurface(Modifier.fillMaxSize(), fullScreen = true) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) { TypingSettings(host.settings, host.typingSounds) }
+            }
+        }
+    }
+}
+
 /** The settings at [route] as the app draws them, over the black the boards put around the sheet. */
 @Composable
 private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> Unit = {}) {
@@ -205,7 +239,7 @@ private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> 
     VeloTheme(UiSize.Medium) {
         CompositionLocalProvider(
             LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-            LocalKeyLayoutRules provides host.keyLayoutRules,
+            LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides host.keyLayoutRules,
             LocalReorderRules provides FakeReorderRules(),
         ) {
             OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
@@ -248,6 +282,21 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
             keyLayoutRules = FakeKeyLayoutRules(grid = true, groups = BoardKeyGroups)
             // The board's twelve keys.
             settings.saveKeyBar(listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace"))
+        }
+    },
+    // The Typing group in each of its states (#402, key bar canvas: SetTypingSound, SetTypingVibrate, SetTypingMute,
+    // SetTypingSoundsOff, SetTypingOff), alone on the sheet as those boards draw it. What a state dims and says is the
+    // core's rule (TypingFeel.zig); its answer for the board's state is written out here.
+    "settings-typing-sound" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)) },
+    "settings-typing-vibrate" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Vibrate, hint = TryHint.Vibrate)) },
+    "settings-typing-mute" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Muted, hint = TryHint.Muted)) },
+    "settings-typing-sounds-off" to {
+        TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)) { saveKeySounds(false) }
+    },
+    "settings-typing-off" to {
+        TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = true, note = PhoneNote.None, hint = TryHint.OnlyMove)) {
+            saveHaptics(false)
+            saveKeySounds(false)
         }
     },
     "settings-notif" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications)) { boardNotifications() } },

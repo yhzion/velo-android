@@ -103,7 +103,7 @@ class KeyGridEditorTest {
         compose.setContent {
             view = live.attach(LocalView.current)
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
+                LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
                 // The answers chosen for the key feel table (#384): constants, which the view records.
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.TwoRows),

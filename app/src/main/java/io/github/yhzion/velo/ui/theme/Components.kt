@@ -344,6 +344,9 @@ private const val MaxRiseLeadNanos = 100_000_000L
  *
  * A key that is not [enabled] takes no tap and is drawn whole at [KeyCapColors.pausedAlpha], its colours and its legend
  * as they are. The cap with the keyboard's focus has a ring of the accent around it.
+ *
+ * While [pressed], the face is drawn as a finger holds it, with none on it, and comes back up as after a finger once
+ * it ends: a tap the screen shows on its own (the Keyboard settings' answer to a change, #402). It tells no [onTouch].
  */
 @Composable
 fun KeyCap(
@@ -352,6 +355,7 @@ fun KeyCap(
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
     group: KeyCapGroup = rememberKeyCapGroup(label), sticky: Boolean = false, onTouch: (KeyTouch) -> Unit = {},
+    pressed: Boolean = false,
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
@@ -364,15 +368,15 @@ fun KeyCap(
     val focused by presses.collectIsFocusedAsState()
     val scope = rememberCoroutineScope()
     val press = remember(scope) { KeyCapPress(scope) }
-    val down = press.held || keyHeld || latched
+    val down = press.held || keyHeld || latched || pressed
     // Back up only once neither a finger nor the latch holds the face: a modifier that latches as the finger leaves never rises.
     // A key that is not sticky is on its way already, from the pointer input.
     LaunchedEffect(down, press.count) { if (down) press.stay() else press.rise() }
     val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
     // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes.
-    val depth = remember(press, latched) { { if (press.held || keyHeldState.value || latched) 1f else press.depth } }
+    val depth = remember(press, latched, pressed) { { if (press.held || keyHeldState.value || latched || pressed) 1f else press.depth } }
     // A held face is its bottom colour throughout; an armed one keeps the blue's own gradient.
-    val darken = remember(press, latched) { { if (press.held || keyHeldState.value) 1f else if (latched) 0f else press.depth } }
+    val darken = remember(press, latched, pressed) { { if (press.held || keyHeldState.value || pressed) 1f else if (latched) 0f else press.depth } }
     val color = tone.legend
     val seed = label.hashCode()
     val ring = if (focused && enabled) c.accent else null

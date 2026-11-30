@@ -335,7 +335,7 @@ private fun SettingsPageContent(
         else if (level == SettingsLevel.Licenses || level == SettingsLevel.License) OpenSourceLicenseList(host.licenses, open = openLicense)
         else when (category) {
             SettingsCategory.Appearance -> AppearanceSettings(host, openFont = { openLevel(SettingsLevel.Font) })
-            SettingsCategory.Keyboard -> KeyboardSettings(host.settings)
+            SettingsCategory.Keyboard -> KeyboardSettings(host.settings, host.typingSounds)
             SettingsCategory.Notifications -> NotificationSettings(host)
             SettingsCategory.Remotes -> RemoteSettings(host, openDevice = { openLevel(SettingsLevel.Device) },
                 openSshKey = { openLevel(SettingsLevel.SshKey) })

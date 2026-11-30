@@ -20,10 +20,16 @@ val BoardKeyGroups: Map<String, KeyCapGroup> =
  */
 val BoardKeyRules: KeyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
 
-/** [content] with [BoardKeyRules]. */
+/**
+ * Typing group rules that dim nothing and say nothing of the phone: what a test that only draws the Keyboard settings
+ * provides as [LocalTypingFeelRules] (#402).
+ */
+val BoardTypingRules: TypingFeelRules = FakeTypingFeelRules()
+
+/** [content] with [BoardKeyRules], and [BoardTypingRules] for a test that draws the Keyboard settings. */
 @Composable
 fun WithBoardKeyRules(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, content = content)
+    CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalTypingFeelRules provides BoardTypingRules, content = content)
 }
 
 /** [VeloTheme] at [size] with [BoardKeyRules]: the theme of a test that draws the key bar. */
