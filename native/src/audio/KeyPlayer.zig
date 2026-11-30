@@ -136,7 +136,10 @@ pub const Player = struct {
         if (self.bank) |bank| {
             self.mixer.setMasterGain(KeyMixer.masterGain(bank.family, self.volume.load(.acquire)));
         }
-        while (self.queue.pop()) |command| switch (command) {
+        // No more than the queue holds: a producer that queues as fast as this thread starts
+        // voices must not keep it from the render that follows. What it queues meanwhile waits
+        // for the next fill.
+        for (0..queue_capacity) |_| switch (self.queue.pop() orelse break) {
             .play => |p| _ = self.mixer.trigger(p.voice, p.pan),
             .repeat => |r| _ = self.mixer.triggerRepeatAt(r.elapsed_ms, r.second, r.pan),
         };
@@ -722,7 +725,10 @@ test "KeyPlayer: the voices change while one thread fills and another presses" {
     // The three kinds of caller at once, as on a phone: the callback, a finger, and the stream's
     // owner changing the voices and freeing the old ones as soon as it may. Run under the
     // thread sanitizer too (the pull request check does): an order between the threads that is
-    // weaker than it must be passes here on x86-64 and is reported there.
+    // weaker than it must be passes here on x86-64 and is reported there. The finger presses
+    // without a pause, faster than the callback starts voices under the sanitizer: a callback
+    // that emptied the queue before it rendered would never get to render, nor to take the
+    // voices offered.
     var slots: [2]?Bank = .{ null, null };
     defer for (&slots) |*slot| if (slot.*) |*b| b.deinit(testing.allocator);
     var live: usize = 0;
