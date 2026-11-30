@@ -10,6 +10,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.*
@@ -40,7 +44,9 @@ class DialPickerTest {
         var index by mutableIntStateOf(0)
         var confirmations = 0
         compose.setContent {
-            Box(Modifier.testTag("dial-input").dialNavigation(
+            val inputMode = LocalInputModeManager.current
+            SideEffect { inputMode.requestInputMode(InputMode.Keyboard) }
+            Box(Modifier.size(48.dp).testTag("dial-input").dialNavigation(
                 "Next action dial 1", true, open, if (open) "Confirm choice" else "Open preview",
                 if (open) "Choice $index" else null, generation,
                 activate = { if (open) confirmations++; open = !open },
@@ -49,6 +55,7 @@ class DialPickerTest {
         }
         val dial = compose.onNodeWithTag("dial-input")
         dial.performSemanticsAction(SemanticsActions.RequestFocus)
+        dial.assertIsFocused()
         dial.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertTrue(open); assertEquals(0, confirmations) }
         dial.performKeyInput { pressKey(Key.DirectionRight) }
@@ -61,8 +68,8 @@ class DialPickerTest {
         compose.runOnIdle { assertTrue(open); assertEquals(0, confirmations) }
         dial.performKeyInput { pressKey(Key.Escape) }
         compose.runOnIdle { assertFalse(open); assertEquals(0, confirmations) }
-        dial.performClick()
-        dial.performClick()
+        dial.performSemanticsAction(SemanticsActions.OnClick)
+        dial.performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle { assertFalse(open); assertEquals(1, confirmations) }
     }
 
