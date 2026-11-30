@@ -80,25 +80,27 @@ class KeyboardPageScrollTest {
     }
 
     /**
-     * A key at the end of the list is lifted with the bar ([editor]) above the page's view; the page scrolls what the
-     * rule gives, the cap stays under the finger, and the bar comes into view.
+     * A key at the end of the list is lifted with the bar ([editor]) above the page's view, the page scrolled until
+     * the node tagged [low] is in view; the page scrolls what the rule gives, the cap stays under the finger, and the
+     * bar comes into view.
      */
-    private fun liftAtTheEndOfTheListAndWaitForTheBar(editor: String) {
-        compose.onNodeWithTag("keyboard-chip-page-down").performScrollTo()
+    private fun liftAtTheEndOfTheListAndWaitForTheBar(editor: String, low: String = "keyboard-chip-page-down", steps: Int = Steps) {
+        compose.onNodeWithTag(low).performScrollTo()
         compose.waitForIdle()
         compose.onNodeWithTag(editor).assertIsNotDisplayed()
+        compose.onNodeWithTag("keyboard-chip-page-down").assertIsDisplayed()
         // The bar asks along its own width; the other list that asks is the page. Its answers: steps toward its top, then none.
         val barWidth = compose.onNodeWithTag(editor).fetchSemanticsNode().size.width.toFloat()
-        var steps = 0
-        reorder.scrollOf = { asked -> if (asked[2] != barWidth && steps++ < Steps) -Step else 0f }
+        var asked = 0
+        reorder.scrollOf = { ask -> if (ask[2] != barWidth && asked++ < steps) -Step else 0f }
         val finger = placeOf("keyboard-chip-page-down").center
         val before = placeOf("keyboard-key-bar-editing").top
         compose.onNodeWithTag("keyboard-chip-page-down").performTouchInput { down(center) }
         compose.mainClock.advanceTimeBy(1_000)
         compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
-        assertTrue("the page was asked", steps >= Steps)
-        assertEquals("the page scrolled what the rule gave", before + Steps * Step, placeOf("keyboard-key-bar-editing").top, 1f)
+        assertTrue("the page was asked", asked >= steps)
+        assertEquals("the page scrolled what the rule gave", before + steps * Step, placeOf("keyboard-key-bar-editing").top, 1f)
         compose.onNodeWithTag(editor).assertIsDisplayed()
         val cap = placeOf("keyboard-key-lifted").center
         assertEquals(finger.x, cap.x, 1f)
@@ -116,6 +118,7 @@ class KeyboardPageScrollTest {
     @Test fun onAFoldedScreenOnItsSideAListKeyReachesTheOneRowAboveTheView() {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
         show(KeyBarLayout.OneRow, keyRules)
+        compose.onNodeWithTag("settings-sheet").assertDoesNotExist()
         liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor")
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
         keyRules.row = listOf("PgDn") + bar
@@ -134,11 +137,14 @@ class KeyboardPageScrollTest {
         assertEquals("/,Ctrl,PgDn;Esc,Tab,", host.settings.keyBarGrid)
     }
 
-    @Config(qualifiers = "w821dp-h320dp-420dpi")
+    // The sheet is drawn where neither side of the window is under 600 dp: the page is its right part, and scrolls there.
+    @Config(qualifiers = "w900dp-h600dp-420dpi")
     @Test fun onTheUnfoldedScreenSSheetAListKeyReachesTheOneRowAboveTheView() {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
         show(KeyBarLayout.OneRow, keyRules)
-        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor")
+        compose.onNodeWithTag("settings-sheet").assertExists()
+        // A view this high shows the bar with the end of the list: the page is scrolled on to its last group.
+        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", low = "keyboard-tap-gestures-group", steps = 14)
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
         keyRules.row = listOf("PgDn") + bar
         dropAfterAMove("keyboard-key-bar-editor")
@@ -146,7 +152,7 @@ class KeyboardPageScrollTest {
     }
 
     private companion object {
-        /** The steps a test's rule gives the page, and each one's px toward the page's top. */
+        /** The steps a test's rule gives the page where the test names no other count, and each one's px toward the page's top. */
         const val Steps = 8
         const val Step = 50f
     }

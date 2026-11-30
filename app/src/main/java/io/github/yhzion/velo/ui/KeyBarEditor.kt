@@ -466,11 +466,12 @@ internal class KeyDrag {
             if (across != 0f || down != 0f) {
                 withFrameNanos { }
                 if (lift !== l) return
-                val bar = if (across != 0f) board?.scrollBy(across) ?: 0f else 0f
-                val page = if (down != 0f) page?.state?.scrollBy(down) ?: 0f else 0f
-                // The page moved under a finger that did not: the finger is that far along the editor, and the cap stays under it.
-                if (page != 0f) l.finger += Offset(0f, page)
-                if (bar != 0f || page != 0f) {
+                val movedAcross = if (across != 0f) board?.scrollBy(across) ?: 0f else 0f
+                val movedDown = if (down != 0f) page?.state?.scrollBy(down) ?: 0f else 0f
+                // The page moved under a finger that did not: the finger is as far along the editor as the page moved
+                // (which may be less than was asked, at its end), and the cap stays under it.
+                if (movedDown != 0f) l.finger += Offset(0f, movedDown)
+                if (movedAcross != 0f || movedDown != 0f) {
                     follow(l)
                     continue
                 }
@@ -623,7 +624,10 @@ internal class OneRowBoard(val scroll: ScrollState) : KeyBoard {
 /** How long the keys beside a slot take to slide aside, on a decelerating curve (the key bar's design, Motion). */
 internal const val KeySlideMillis = 150
 
-/** Within this of an end of the bar a held key scrolls it, by at most [KeyScrollStep] a frame, as the sidebar's rows do. */
+/**
+ * Within this of an end of the bar a held key scrolls the bar, and within it of the top or the bottom of the page's
+ * view the page (#392), by at most [KeyScrollStep] a frame, as the sidebar's rows do.
+ */
 internal val KeyScrollEdge = 56.dp
 internal val KeyScrollStep = 12.dp
 

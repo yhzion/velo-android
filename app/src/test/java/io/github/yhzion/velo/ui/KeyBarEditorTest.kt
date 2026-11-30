@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -95,15 +96,27 @@ class KeyBarEditorTest {
      * list at once, with its scroll offered to what lies on it ([LocalPageScroll], #392); else a plain scrolling column.
      */
     @Composable
-    private fun Page(pageHeight: Dp?) {
+    private fun Page(pageHeight: Dp?, offered: Boolean) {
         if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
         else {
             val scroll = rememberPageScroll().also { page = it }
-            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings) } }
+            // A page that scrolls and does not offer its scroll is one the editor cannot scroll.
+            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) {
+                CompositionLocalProvider(LocalPageScroll provides scroll.takeIf { offered }) { KeyboardSettings(settings) }
+            }
         }
     }
 
-    private fun show(keyRules: KeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow, pageHeight: Dp? = null) {
+    /** The page is scrolled to [px] from its top. */
+    private fun scrollPageTo(px: Int) {
+        compose.runOnIdle { runBlocking { page!!.state.scrollTo(px) } }
+        compose.waitForIdle()
+    }
+
+    private fun show(
+        keyRules: KeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow, pageHeight: Dp? = null,
+        offered: Boolean = true,
+    ) {
         compose.setContent {
             view = live.attach(LocalView.current)
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -113,7 +126,7 @@ class KeyBarEditorTest {
                 // The answers chosen for the key feel table (#384): constants, which the view records.
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
             ) {
-                VeloTheme(UiSize.Medium) { Page(pageHeight) }
+                VeloTheme(UiSize.Medium) { Page(pageHeight, offered) }
             }
         }
         compose.waitForIdle()
@@ -611,11 +624,12 @@ class KeyBarEditorTest {
         assertEquals(first, settings.keyBar)
     }
 
-    @Test fun aBarKeyHeldNearTheBottomOfAShortPageScrollsItTowardTheEndOfTheList() {
+    @Test fun aStepTowardThePageSEndScrollsItDownUnderAHeldBarKey() {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)), row = null)
         val reorder = FakeReorderRules()
         show(keyRules, reorder, pageHeight = PageHeight)
         val view = with(compose.density) { PageHeight.toPx() }
+        // Where the key is held is the rule's to weigh: the answer chosen here is four steps toward the page's end.
         var steps = 4
         reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) PageStep else 0f }
         longPress("keyboard-key-bar-editor")
@@ -629,14 +643,105 @@ class KeyBarEditorTest {
         assertEquals(bar, settings.keyBar)
     }
 
-    @Test fun aHeldKeyScrollsNoPageWhereNoneIsOffered() {
+    @Test fun thePageScrolledLessThanTheRuleGaveKeepsTheCapUnderTheFingerAndTheRuleIsAskedWithTheCapSMiddle() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)), row = null)
         val reorder = FakeReorderRules()
-        show(FakeKeyLayoutRules(drop = BarDrop.Off), reorder)
-        longPress("keyboard-chip-alt")
+        show(keyRules, reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        // The page is 20 px from its top, and the rule gives it 50 toward it.
+        scrollPageTo(20)
+        reorder.scrollOf = { asked -> if (asked[2] == view) -PageStep else 0f }
+        val tab = placeOf(keyTestTag("Tab"))
+        // The finger comes down near the key's top: the cap's middle is well below it.
+        compose.onNodeWithTag(keyTestTag("Tab")).performTouchInput { down(Offset(center.x, 4f)) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertEquals(0, page!!.state.value)
+        val asked = reorder.scrollAsked.first { it[2] == view }
+        assertEquals("asked with the cap's middle", tab.center.y, asked[0], 2f)
+        assertTrue("which is not where the finger is: ${asked[0]} against ${tab.top + 4f}", asked[0] - (tab.top + 4f) > 20f)
+        // The page moved 20 px under a finger that did not move: the cap is where it was on the screen.
+        val cap = placeOf("keyboard-key-lifted").center
+        assertEquals(tab.center.x, cap.x, 2f)
+        assertEquals(tab.center.y, cap.y, 2f)
+        letGo()
+        assertEquals(bar, settings.keyBar)
+    }
+
+    @Test fun thePageStopsWhenTheKeyIsLetGoOrPutBackWhileItScrolls() {
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.Off), reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        compose.onNodeWithTag("keyboard-chip-page-down").performScrollTo()
+        compose.waitForIdle()
+        val from = page!!.state.value
+        // A small step each frame, for as long as the page is asked.
+        reorder.scrollOf = { asked -> if (asked[2] == view) -4f else 0f }
+        // The clock goes on only as far as this says, or waiting for the page to be still would let it scroll to its top.
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("keyboard-chip-page-down").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(700)
+        val held = page!!.state.value
+        assertTrue("the page scrolls under the held key: $held < $from", held in 1 until from)
+        compose.onNodeWithTag("keyboard-chip-page-down").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals("the page stops where the key was let go", held, page!!.state.value)
+        // And when Back puts the key back.
+        compose.onNodeWithTag("keyboard-chip-page-down").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(700)
+        val again = page!!.state.value
+        assertTrue("the page scrolls again: $again < $held", again in 1 until held)
+        compose.runOnIdle { back!!.onBackPressed() }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals("the page stops where the key was put back", again, page!!.state.value)
+        compose.onNodeWithTag("keyboard-chip-page-down").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(bar, settings.keyBar)
+    }
+
+    @Test fun theBarAndThePageScrollInTheSameFrameUnderOneKey() {
+        // More keys than the preview is wide, on a page too short for the editor.
+        val many = listOf("/", "Ctrl", "Alt", "Shift", "Esc", "Tab", "Left", "Down", "Up", "Right", "Home", "End", "Backspace")
+        settings.saveKeyBar(many)
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null)
+        val reorder = FakeReorderRules()
+        show(keyRules, reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        // One step for each, given the first time each is asked: the bar toward its end, the page toward its end.
+        var across = 1
+        var down = 1
+        reorder.scrollOf = { asked -> if (asked[2] == view) { if (down-- > 0) PageStep else 0f } else if (across-- > 0) 40f else 0f }
+        val before = placeOf(keyTestTag("Ctrl")).left
+        longPress("keyboard-key-bar-editor")
         compose.mainClock.advanceTimeBy(200)
-        // The bar alone asks, along its own width.
-        val bar = with(compose.density) { compose.onNodeWithTag("keyboard-key-bar-editor").fetchSemanticsNode().size.width.toFloat() }
-        assertTrue(reorder.scrollAsked.all { it[2] <= bar })
+        compose.waitForIdle()
+        assertEquals(before - 40f, placeOf(keyTestTag("Ctrl")).left, 1f)
+        assertEquals(PageStep.toInt(), page!!.state.value)
+        // Neither waited for the other: the next time each was asked, both had moved.
+        val ofBar = reorder.scrollAsked.filter { it[2] != view }
+        val ofPage = reorder.scrollAsked.filter { it[2] == view }
+        assertEquals("the bar's row starts one step before the bar's start", -40f, ofBar[1][5])
+        assertEquals("the editor's top is one step up the view", ofPage[0][5] - PageStep, ofPage[1][5], 0.01f)
+        assertEquals("they were asked in turn: ${reorder.scrollAsked.map { it[2] == view }}", listOf(false, true, false, true), reorder.scrollAsked.take(4).map { it[2] == view })
+        letGo()
+        assertEquals(many, settings.keyBar)
+    }
+
+    @Test fun aHeldKeyScrollsNoPageThatDoesNotOfferItsScroll() {
+        // Whatever asks is told to scroll.
+        val reorder = FakeReorderRules(scrolls = -PageStep)
+        show(FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)), row = null), reorder, pageHeight = PageHeight, offered = false)
+        val view = with(compose.density) { PageHeight.toPx() }
+        scrollPageTo(100)
+        longPress("keyboard-key-bar-editor")
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertEquals("the page stayed", 100, page!!.state.value)
+        // The bar asked along its own width; nothing asked along the page's view.
+        assertTrue(reorder.scrollAsked.isNotEmpty())
+        assertTrue(reorder.scrollAsked.none { it[2] == view })
         letGo()
     }
 
