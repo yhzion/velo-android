@@ -119,8 +119,11 @@ The work fails, even if it functions, when:
   two rows are kept on their own."; two rows "Drop a key on another to swap them, or on an empty
   cell to move it. Drag it off the bar to remove it."
 - On the unfolded sheet the same page sits beside the categories (board `SetOpenKeyboard`).
-- **Typing** gains **Key sounds** (default on) with "Only while the phone's sound is on.", and
-  **Haptic feedback** gets "Each key clicks as it goes down and comes back up."
+- **Typing** gains **Key sounds** (default on) with "Only while your phone's sound is on.", and
+  **Haptic feedback** gets "Each key clicks as it goes down and comes back up." Under them: **Volume** (Soft, Medium, Loud),
+  **Key feel** (the six presets, each a name and a line), a **Try it** bar of seven keys, and notes that say when a vibrating or
+  muted phone, or a slow audio output, keeps the keys silent. The rows, words and rules are in
+  [Settings design](../../settings-design.md#typing) (#402).
 
 ### TalkBack
 
@@ -280,7 +283,7 @@ sounds that are not frivolous.
   when a stream comes up or the family changes.
 - **Slow outputs.** A new stream is asked for its output delay (up to five times, 300 ms apart).
   Above **50 ms** (Bluetooth, an output with no fast path) the stream stays open and plays
-  nothing, and the settings say so on the Key sounds row until another output replaces it.
+  nothing, and Settings › Keyboard says so (a note under Key sounds, and the line under the Try it bar) until another output replaces it.
 
 ## One event: sight, touch, sound
 
@@ -322,7 +325,7 @@ sounds that are not frivolous.
 |---|---|---|
 | A touch on a bar that scrolls | The press answers at touch down on every bar. If the finger moves past the touch slop (a scroll) or the touch is cancelled, the face rises with no release feel or sound and no key is sent. The press is drawn from the cap's own pointer input, not `clickable`'s delayed press state inside a scroll container. | "One event at touch down" comes first; an overflowing bar is the rare case. |
 | When a modifier latches | Touch down gives a modifier's plain press; the catch (haptic double and metal sound) plays at finger up, when the latch really happens; unlatch plays at finger up too. | No sound without the state change it stands for. |
-| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; the Key sounds row says "Paused: this audio output is too slow." They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
+| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; a note under Key sounds says "Paused: this audio output is too slow." and the line under Try it says no sound is heard They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
 | Devices never measured | Audio latency from the run-time estimate, display latency one frame, haptic latency a default; measured values for the Fold 8 and the Velvet override them. | The app is public; only two phones can be measured. |
 | Font scale | Legends follow Android's font scale as today, caps widen to fit them, and the one-row fit is measured with that width in Kotlin. The legend-inside-the-face test runs at font scales 1.0 and 1.3. | Large-text users keep what they have. |
 | How the onset is measured | A debug-only measuring mode logs the touch time, the frame's present time, AAudio's output timestamp and the vibration's start in the phone's own accelerometer, and writes the spread per press. Run over adb on the Velvet; on the Fold 8 with the owner's permission. Filming is not required. The owner's final check is by hand. | Repeatable remotely; no owner time beyond the last check. |

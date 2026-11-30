@@ -74,9 +74,30 @@ A held key scrolls neither the bar nor the page until the finger has moved a tou
 
 ### Typing
 
+In order: **Keep keyboard open**, **Haptic feedback**, **Key sounds** (and, when something keeps the keys silent, a note under it), **Volume**, **Key feel** (six rows), the **Try it** bar and the line under it (#402; boards `SetTyping`, `SetFeelSpec`). What is dimmed, what the notes say and when a change is answered with a tap are decided in the core (`TypingFeel.zig`, [native core](native-core.md)); Kotlin draws what it answers.
+
 - **Keep keyboard open** defaults to off.
 - **Haptic feedback** defaults to on, and says "Each key clicks as it goes down and comes back up." The key bar's keys are felt twice, as the finger lands and as it lifts, whether or not the key is sent (a touch that turns into a scroll is felt as it lands and not as it ends). A modifier's catch and release, and each repeat of a held key, have their own feel; the editor feels a key lifted, crossing a cell, dropped and removed. Android's own touch-vibration setting and this switch both have to allow it. The feel on each moment is decided in the core (`KeyFeel.zig`), played with composition primitives where the device plays them and with feedback constants otherwise.
-- **Key sounds** defaults to on, and says "Only while the phone's sound is on."
+- **Key sounds** defaults to on, and says "Only while your phone's sound is on." Keys are heard only with the app in front, the phone's ringer in normal mode and a key bar on screen (the workspace's, or the Try it bar here).
+- **Why the keys are silent.** While Key sounds is on, a note in the warning style (read aloud politely as it appears or changes) sits under it: "Your phone is on vibrate, so keys make no sound.", "Your phone is muted, so keys make no sound.", or, on an output too slow for them, "Paused: this audio output is too slow." A silenced phone is spoken of first; a ringer mode the app has not read, or one Android adds later, says nothing of the phone. With Key sounds off there is no note.
+- **Volume** is a segmented choice, **Soft | Medium | Loud** (default Medium; −18, −12 and −6 dB, [the design](superpowers/specs/2026-11-30-keybar-layouts-and-feel-design.md)), saved as `soft`, `medium`, `loud`. It is dimmed (the whole control at 40 %, its choice still shown, no tap) while Key sounds is off.
+- **Key feel** is a small heading over six rows, one chosen, as the terminal's fonts are listed: a name and one line each. A key feel sets sound and touch together and is saved as `keySound` (`hand`, `water`, `felt`, `red`, `blue`, `domes`; default Pebbles in hand).
+
+| Key feel | Line |
+|---|---|
+| Pebbles in hand | Two smooth stones meeting in your palm |
+| Pebbles by water | Wet stones touching, clear and round |
+| Pebbles on felt | A stone set down on felt, soft and low |
+| Red switches | Linear keys, smooth with a soft landing |
+| Blue switches | Clicky keys, a crisp snap down and back up |
+| Capacitive domes | Domed keys, a deep and rounded thock |
+
+  The rows are radio buttons for a screen reader; the chosen row has the `selected` fill and a tick. While neither Haptic feedback nor Key sounds is on, a line says "Turn on Haptic feedback or Key sounds to choose a feel." and the rows are written in the disabled grey and take no tap (the chosen one keeps its fill and tick).
+- **Try it** is the workspace's own key bar (one row whatever the window) with seven keys: Esc, Tab, Ctrl, Up, Space, Enter, Backspace, one of each group, the two keys with a sound of their own, a modifier that latches and two that repeat when held. Every press, release, latch and repeat is seen, felt and heard as on the workspace, from the same moments (`KeyStroke.zig`); nothing is sent to a terminal. Ctrl latches and lets go where the next key would have used it. The bar's title is a heading, spoken as "Try your key feel"; each key is "Try Escape" and so on. The bar is never dimmed: with both senses off its keys still move.
+- **The answering tap.** A change is answered at once with one tap of the bar's Tab key, shown going down and, `tap_ms` = 110 ms later, coming back up, felt and heard as far as the senses are on: a feel or a volume picked (the chosen one again too), and Haptic feedback or Key sounds **turned on**. Turning a switch off, picking a feel with both senses off, picking a volume with Key sounds off, and any change while a finger holds that Tab key answer nothing. The tap plays its press and its release whole whatever follows (another pick before it ends), with the feel as set at the moment of the pick; the key's way back up is counted from the moment its release is felt, as a finger's is from its leaving. A sound's preview cannot be taken back, so the release of a tap is never dropped and its feel is played with it; this differs from the canvas on purpose.
+- **The line under the bar** says what a press does now: "Press a key to hear and feel it. Nothing is sent to the terminal."; on vibrate "No sound while your phone is on vibrate. Nothing is sent to the terminal."; muted "No sound while your phone is muted. Nothing is sent to the terminal."; on a slow output "No sound while this audio output is too slow. Nothing is sent to the terminal."; with both senses off "Haptic feedback and Key sounds are off, so the keys only move." It is read politely as it changes.
+
+Where the canvas and the app differ on purpose (found in #402's review; the app's shared parts stand, and the canvas is not redrawn for them): a group heading is 43 dp high in the app and 46 on the canvas; Volume's control ends 12 dp from the group's border in the app and 16 on the canvas; the choices not chosen in a segmented control are written in `#8C8F94` in the app and `#A3A6AD` on the canvas; a switch that is off has a `#C2C3C9` knob in the app and `#F3F4F9` on the canvas.
 
 ### Tap gestures
 

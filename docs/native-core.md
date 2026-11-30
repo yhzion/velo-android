@@ -5,11 +5,11 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`) | each other (relative), std |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
@@ -21,7 +21,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
-`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`), `jni_rail.zig`,
+`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
@@ -1243,6 +1243,18 @@ output of a moment is told in the same order: the vibration first, the sound aft
 (`rememberKeyStrokes`). `Settings` keeps `keySounds`, `keySound` and `keySoundVolume` with
 `saveKeySounds`, `saveKeySound` and `saveKeySoundVolume`.
 
+### `input/TypingFeel.zig` (Input)
+
+What the Typing group of Settings › Keyboard shows and answers with (#402): which controls are dimmed, what is said of a phone or an audio output that keeps the key sounds silent, what the line under the Try it bar says, and whether a change of setting is answered with a tap of the bar's Tab key. Pure, std only, no state; it reads `KeyGate.ringer_normal` and `KeyStroke.tap_ms`. The note and the gate judge by the same facts (the ringer mode as the gate reads it, and whether the stream was judged too slow), so the group never says the keys sound while the gate keeps them silent. Its tests are in the file (`zig build test -Dtest-filter=TypingFeel`).
+
+- `group(haptics, key_sounds, ringer_mode, output_slow) Group`: `volume_dimmed` = Key sounds off; `feel_dimmed` = both senses off; `note` and `hint`. The Try it bar is never dimmed.
+- `Note` (`enum(u8)`: `none` 0, `vibrate` 1, `muted` 2, `paused` 3), said under Key sounds only while it is on. A vibrating or silent phone comes first (`AudioManager.RINGER_MODE_VIBRATE` 1, `SILENT` 0); a mode not read yet or unknown says nothing of the phone, and then a slow output is `paused`.
+- `Hint` (`enum(u8)`: `press` 0, `vibrate` 1, `muted` 2, `only_move` 3, `paused` 4): `only_move` when both senses are off, else by the note.
+- `Change` (`enum(u8)`: `feel` 0, `volume` 1, `haptics` 2, `key_sounds` 3) and `tap(change, on, haptics, key_sounds, tab_held)`: a feel pick answers while either sense is on, a volume pick while Key sounds is on, a switch only as it is turned on; nothing while a finger holds the Tab key. `tap_ms` = `KeyStroke.tap_ms` (110 ms), so the answering tap and the sound's preview keep one beat.
+- `pack(Group)` crosses JNI in one int: `volume_dimmed` bit 0, `feel_dimmed` bit 1, the note in bits 2 to 3, the hint in bits 4 to 6.
+
+JNI (`TypingFeelNative`): `group(haptics, keySounds, ringerMode, outputSlow): Int`, `tap(change, on, haptics, keySounds, tabHeld): Boolean`, `tapMillis(): Int`. The app reaches them through `ui.TypingFeelRules` (`NativeTypingFeelRules`, `LocalTypingFeelRules`; `SilenceNote`, `TryHint`, `TypingChange`, `TypingGroup`); a JVM test passes `FakeTypingFeelRules`.
+
 ## `sidebar/RemoteTap.zig` (Sidebar)
 
 The sidebar's remote row rules (#314, #315): what a tap on a remote's row does, and what the line
@@ -1463,9 +1475,10 @@ Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 (`sidebar/Reorder.zig`; Kotlin `object ReorderNative` in `io.github.yhzion.velo`), and
 `Java_io_github_yhzion_velo_KeyLayoutNative_{usesGrid,group,dropTarget,rowMove,rowInsert,rowToggle,rowRemove,rowStep,keepArmed,grid,gridMove,gridPlace,gridToggle,gridRemove,gridStep}`
 (`input/KeyLayout.zig`; Kotlin `object KeyLayoutNative` in `io.github.yhzion.velo`),
-`Java_io_github_yhzion_velo_KeyStrokeNative_step` (`input/KeyStroke.zig`; Kotlin `object KeyStrokeNative`), and
-`Java_io_github_yhzion_velo_KeyFeelNative_feel` (`input/KeyFeel.zig`; Kotlin `object KeyFeelNative`), and
-`Java_io_github_yhzion_velo_KeySoundNative_{audible,previewLingerMillis,family,volume,setFamily,setVolume,preview,voice,open,close,play,tick,judgedWithinMillis,state,frames,voices,report}`
+`Java_io_github_yhzion_velo_KeyStrokeNative_step` (`input/KeyStroke.zig`; Kotlin `object KeyStrokeNative`),
+`Java_io_github_yhzion_velo_KeyFeelNative_feel` (`input/KeyFeel.zig`; Kotlin `object KeyFeelNative`),
+`Java_io_github_yhzion_velo_TypingFeelNative_{group,tap,tapMillis}`
+(`input/TypingFeel.zig`; Kotlin `object TypingFeelNative`), and `Java_io_github_yhzion_velo_KeySoundNative_{audible,previewLingerMillis,family,volume,setFamily,setVolume,preview,voice,open,close,play,tick,judgedWithinMillis,state,frames,voices,report}`
 (`audio/KeyStream.zig`, `audio/KeyGate.zig`, `input/KeySound.zig`; Kotlin `object KeySoundNative`). The build's
 version script exports the prefixes of these objects, the key sounds' (`KeySoundNative`) and `JNI_OnLoad` only.
 
