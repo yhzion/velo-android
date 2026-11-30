@@ -291,11 +291,14 @@ private fun GridEditor(s: Settings) {
                         val next = rules.gridRemove(saved, keys, key)
                         if (next != null) {
                             s.saveKeyBarGrid(next)
-                            // Its cell stays empty, so no key comes into its place: the focus goes to the key before it in the
-                            // grid as it is read now, else to the list.
-                            val left = rules.grid(next, keys).cells.filterNotNull().toSet()
+                            // A column the removal emptied is trimmed, and the columns after it move up: the key that came
+                            // into its cell has the focus, as on the one row. Else its cell stays empty, and the focus goes
+                            // to the key before it in the grid as it is read now, else to the list.
+                            val after = rules.grid(next, keys)
+                            val left = after.cells.filterNotNull().toSet()
+                            val into = from?.let(after::at)
                             val before = grid.cells.filterNotNull().takeWhile { it != key }.lastOrNull { it in left }
-                            scope.launch { speech.focusThenSay(keyRemovedNote(key, from?.row), before) }
+                            scope.launch { speech.focusThenSay(keyRemovedNote(key, from?.row), into ?: before) }
                         }
                         next != null
                     })
@@ -310,7 +313,7 @@ private fun GridEditor(s: Settings) {
                 // now, to go on from there, and a screen reader hears what happened.
                 val first = rules.grid(null, keys).cells.firstOrNull { it != null }
                 scope.launch { speech.focusThenSay(SplitAgainNote, first) }
-            }, Modifier.padding(bottom = VeloTheme.space.s8).offset(x = -VeloTheme.space.s12), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
+            }, Modifier.padding(bottom = VeloTheme.space.s12).offset(x = -VeloTheme.space.s12), kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
         },
         onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
 }

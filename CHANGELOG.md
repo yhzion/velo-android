@@ -4,6 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- In Settings › Keyboard the page scrolls while you hold a key near its top or bottom, so a key from the end of the list reaches a key bar that is out of view.
+- A sidebar row or key bar key you have just lifted no longer scrolls its list on its own: the list scrolls under it only once your finger has moved.
+
+### Fixed
+- With a screen reader, removing a key from the two-row key bar layout keeps the focus on the key that moved into its place when its column closes up.
+
 ## 2.18.0 - 2026-11-30
 
 ### Added
@@ -15,8 +22,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Settings › Keyboard arranges the key bar on its preview: long-press a key and drag it to its place, or off the bar to remove it. The Edit order list is gone.
 - Key bar keys are felt twice, as your finger lands and as it lifts: heavier keys click harder, Ctrl, Alt and Shift catch as they latch, and a held key ticks as it repeats.
 - The two-row key bar layout is arranged in Settings › Keyboard too: drop a key on another to swap them, on an empty cell to move it, or off the bar to remove it.
-- In Settings › Keyboard the page scrolls while you hold a key near its top or bottom, so a key from the end of the list reaches a key bar that is out of view.
-- A sidebar row or key bar key you have just lifted no longer scrolls its list on its own: the list scrolls under it only once your finger has moved.
 
 ## 2.17.3 - 2026-11-30
 

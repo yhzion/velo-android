@@ -41,7 +41,8 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
  * they do. The two rows: a key has the moves the grid has a cell for; a move saves the grid, kept on its own from then
  * on, and says the key's new cell; Remove leaves an empty cell that is read by its place, says the key's row and
  * sends the focus to the key before it; a click on a key of the list puts it in the first empty cell; Split one row
- * again forgets the grid, says so and sends the focus to the first key.
+ * again forgets the grid, says so and sends the focus to the first key; a removal that empties a column sends the
+ * focus to the key that came into the cell.
  *
  * The row is kept in a preferences file of its own, so the app's settings stay as they are. Run on a phone or an
  * emulator with a debug build and its test package installed:
@@ -246,6 +247,19 @@ class KeyBarEditorInstrumentation : Instrumentation() {
         expectSaid("G5", "Two rows follow the one-row order again", mark)
         expectFocus("G5", "Slash")
         expectActions("Tab", listOf("Move down", "Move left", "Move right", "Remove"))
+
+        // G6: a removal that empties a column. Escape leaves its cell empty over Enter; without Enter the column is
+        // trimmed, Shift comes into row 2, column 3, and the focus is on it, not on Right before it.
+        act("Escape", "Remove")
+        note("G6 grid after Escape: ${settings.keyBarGrid}")
+        check(settings.keyBarGrid == "/,Ctrl,,Tab,Left,Down;Up,Right,Enter,Shift,Space,Backspace") { "G6: the grid is ${settings.keyBarGrid}" }
+        expectFocus("G6", "Control")
+        mark = heard()
+        act("Enter", "Remove")
+        note("G6 grid after Enter: ${settings.keyBarGrid}")
+        check(settings.keyBarGrid == "/,Ctrl,Tab,Left,Down;Up,Right,Shift,Space,Backspace") { "G6: the grid is ${settings.keyBarGrid}" }
+        expectSaid("G6", "Enter removed, row 2", mark)
+        expectFocus("G6", "Shift")
     }
 
     /** The key [name] of the preview has the keyboard's focus, which a screen reader's follows. */

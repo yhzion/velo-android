@@ -619,6 +619,33 @@ class KeyGridEditorTest {
         assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Tab removed, row 2")), live.liveEvents(from))
     }
 
+    @Test fun removingAKeyWhoseColumnIsTrimmedSendsTheFocusToTheKeyThatCameIntoItsCell() {
+        // Alt's cell is empty, so Enter is alone in its column: without it the column goes, and Left comes into row 2, column 3.
+        val holed = KeyGrid(6, listOf("Esc", "Ctrl", null, "Backspace", "Up", null, "/", "Tab", "Enter", "Left", "Down", "Right"))
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = holed, saves = "Esc,Ctrl,Backspace,Up,;/,Tab,Left,Down,Right")
+        show(keyRules)
+        keyRules.shown = KeyGrid(5, listOf("Esc", "Ctrl", "Backspace", "Up", null, "/", "Tab", "Left", "Down", "Right"))
+        assertTrue(act(keyTestTag("Enter"), "Remove"))
+        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        compose.waitForIdle()
+        assertEquals("Esc,Ctrl,Backspace,Up,;/,Tab,Left,Down,Right", settings.keyBarGrid)
+        // Not Tab, the key before it: the cell it left is not empty.
+        compose.onNodeWithTag(keyTestTag("Left")).assertIsFocused()
+        compose.onNodeWithTag("keyboard-key-moved-note").assertContentDescriptionEquals("Enter removed, row 2")
+    }
+
+    @Test fun removingTheFirstKeyOfATrimmedColumnKeepsTheFocusInTheGrid() {
+        // Escape is alone in the first column: without it Ctrl comes into row 1, column 1, and no key is before it.
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = KeyGrid(2, listOf("Esc", "Ctrl", null, "Tab")), saves = "Ctrl;Tab")
+        show(keyRules)
+        keyRules.shown = KeyGrid(1, listOf("Ctrl", "Tab"))
+        assertTrue(act(keyTestTag("Esc"), "Remove"))
+        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        compose.waitForIdle()
+        assertEquals("Ctrl;Tab", settings.keyBarGrid)
+        compose.onNodeWithTag(keyTestTag("Ctrl")).assertIsFocused()
+    }
+
     @Test fun removingTheFirstKeySendsTheFocusToTheListSHeading() {
         val keyRules = fake(saves = ",Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right")
         show(keyRules)
