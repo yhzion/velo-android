@@ -28,9 +28,12 @@ object ReorderNative {
     @JvmStatic external fun scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float): Boolean
     /**
      * The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or
-     * [bottom]; never past the group's top ([first]) or bottom ([last]), and 0 before the lift is [armed].
+     * [bottom]; never past the group's top ([first]) or bottom ([last]), 0 before the lift is [armed], and 0 toward an
+     * edge the finger is leaving ([drift] px along the list in the last moment, weighed against [slop]).
      */
-    @JvmStatic external fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
+    @JvmStatic external fun autoScroll(
+        armed: Boolean, drift: Float, slop: Float, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float,
+    ): Float
     /** Whether a long press may lift a row of a group of [count]: not with Activity, a filter, an order it cannot keep, or one row. */
     @JvmStatic external fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean
     /**

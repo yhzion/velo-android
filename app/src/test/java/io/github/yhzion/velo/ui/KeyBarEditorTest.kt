@@ -800,6 +800,54 @@ class KeyBarEditorTest {
         letGo()
     }
 
+    @Test fun theRulesAreToldHowFarTheFingerHasJustComeAlongTheBarAndDownThePage() {
+        val many = listOf("/", "Ctrl", "Alt", "Shift", "Esc", "Tab", "Left", "Down", "Up", "Right", "Home", "End", "Backspace")
+        settings.saveKeyBar(many)
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null), reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        longPress("keyboard-key-bar-editor")
+        compose.waitForIdle()
+        // Lifted and still: the finger has come nowhere, and the touch slop goes with each ask.
+        assertTrue(reorder.driftAsked.isNotEmpty())
+        assertTrue("asked with: ${reorder.driftAsked}", reorder.driftAsked.all { it == 0f to slop })
+        val seen = reorder.scrollAsked.size
+        // One move: 20 px along the bar, 30 down the page.
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { moveBy(Offset(20f, 30f)) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        val asks = reorder.scrollAsked.drop(seen).map { it[2] == view }.zip(reorder.driftAsked.drop(seen).map { it.first })
+        val ofBar = asks.filter { (page, _) -> !page }.map { it.second }
+        val ofPage = asks.filter { (page, _) -> page }.map { it.second }
+        // Each list is told the finger's way along itself: the bar the 20 across, the page the 30 down.
+        assertEquals("the bar was asked with: $ofBar", 20f, ofBar.first(), 0.01f)
+        assertEquals("the page was asked with: $ofPage", 30f, ofPage.first(), 0.01f)
+        // And each is asked again once the finger has rested, when it has come nowhere: what the rules held back for a
+        // finger on its way, they may give one that stopped.
+        assertEquals(0f, ofBar.last())
+        assertEquals(0f, ofPage.last())
+        assertTrue("asked while the finger's way was still within the moment: $ofPage", ofPage.size > 2)
+        letGo()
+    }
+
+    @Test fun aPageThatMovesUnderAStillFingerIsNoMoveOfTheFinger() {
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.Off), reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        compose.onNodeWithTag("keyboard-chip-page-down").performScrollTo()
+        compose.waitForIdle()
+        // The page scrolls four steps under the key, and the finger stays where it is.
+        var steps = 4
+        reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
+        longPress("keyboard-chip-page-down")
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertTrue(steps < 0)
+        // The finger's place in the editor went on with the page; its way on the screen is none.
+        assertTrue("asked with: ${reorder.driftAsked}", reorder.driftAsked.all { it.first == 0f })
+        letGo()
+    }
+
     @Test fun aHeldKeyScrollsNoPageThatDoesNotOfferItsScroll() {
         // Whatever asks is told to scroll.
         val reorder = FakeReorderRules(scrolls = -PageStep)

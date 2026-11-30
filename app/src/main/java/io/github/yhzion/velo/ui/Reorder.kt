@@ -109,9 +109,11 @@ interface ReorderRules {
     /**
      * The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or
      * [bottom]. It never scrolls past the group's places, from its top ([first]) to its bottom ([last]), and not at
-     * all before the lift is [armed] ([scrollArmed]).
+     * all before the lift is [armed] ([scrollArmed]). Nor toward an edge the finger is leaving, which would move the
+     * list against the finger: [drift] is how far the finger has come along the list in the last moment
+     * ([FingerTrail]), below 0 toward the start, weighed against the touch [slop]; at rest it scrolls.
      */
-    fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
+    fun autoScroll(armed: Boolean, drift: Float, slop: Float, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
     /**
      * Whether a long press may lift a row of a group of [count] rows: not while [activity] is on, while [filtering],
      * while the order cannot be kept ([keepable]: a session needs its remote's connection), or with one row.
@@ -145,8 +147,8 @@ object NativeReorderRules : ReorderRules {
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) =
         ReorderNative.within(FloatArray(rows.size) { rows[it].top }, FloatArray(rows.size) { rows[it].height }, lifted, middle)
     override fun scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float) = ReorderNative.scrollArmed(armed, dx, dy, slop)
-    override fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) =
-        ReorderNative.autoScroll(armed, y, top, bottom, edge, max, first, last)
+    override fun autoScroll(armed: Boolean, drift: Float, slop: Float, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) =
+        ReorderNative.autoScroll(armed, drift, slop, y, top, bottom, edge, max, first, last)
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int) =
         ReorderNative.liftable(activity, filtering, keepable, count)
     override fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float) =
@@ -172,6 +174,28 @@ class LiftTarget(val group: String, val id: String, val order: List<String>, val
 
 /** A drop that moves its row: [id] of [group] goes to [place] of [order], which becomes [moved]. */
 data class RowDrop(val group: String, val id: String, val order: List<String>, val place: RowPlace, val moved: List<String>)
+
+/**
+ * Where a finger that holds a lifted row or key was over the last moment: its place in each of the last
+ * [ScrollTrailFrames] frames it was watched. What it has come since the oldest of them is its [drift], which the rules
+ * weigh to tell a finger that is leaving an edge from one at rest there ([ReorderRules.autoScroll]). The places are
+ * those on the screen, so a list that scrolls under a still finger leaves it still.
+ */
+internal class FingerTrail {
+    private val places = ArrayDeque<Offset>()
+
+    /** How far the finger at [here] has come in the last moment; nothing before it was first seen. */
+    fun drift(here: Offset): Offset = places.firstOrNull()?.let { here - it } ?: Offset.Zero
+
+    /** The finger is at [here] this frame. */
+    fun add(here: Offset) {
+        places.addLast(here)
+        if (places.size > ScrollTrailFrames) places.removeFirst()
+    }
+}
+
+/** The frames a [FingerTrail] keeps: about a tenth of a second at 60 frames a second. */
+internal const val ScrollTrailFrames = 6
 
 /**
  * The long-press reorder of sibling rows in a lazy list ([list]), for any group: a remote's sessions (#316) or the
@@ -284,7 +308,8 @@ class RowDrag(private val list: LazyListState) {
     /**
      * While [l] is lifted: once the fold has laid its group out, the row is held from where it lies. While the finger is
      * within [edge] px of the list's top or of [bottom] (the Filter band's top) the list scrolls each frame, by [max] px
-     * a frame at most; elsewhere this waits for the finger to move.
+     * a frame at most, as the rules weigh the finger's place and where it has just come from ([FingerTrail]); elsewhere
+     * this waits for the finger to move.
      */
     suspend fun hold(l: Lift, edge: Float, max: Float, bottom: () -> Float) {
         // Two frames: the fold's composition, then its layout.
@@ -300,17 +325,20 @@ class RowDrag(private val list: LazyListState) {
         if (lift !== l) return
         l.settled = true
         follow(l)
+        val trail = FingerTrail().apply { add(Offset(0f, l.finger)) }
         while (lift === l) {
             val at = l.finger
             val armed = l.armed
-            val dy = rows(l)?.let { rules.autoScroll(armed, at, 0f, bottom(), edge, max, it.first().top, it.last().top + it.last().height) } ?: 0f
-            if (dy != 0f) {
+            val drift = trail.drift(Offset(0f, at)).y
+            val dy = rows(l)?.let { rules.autoScroll(armed, drift, slop, at, 0f, bottom(), edge, max, it.first().top, it.last().top + it.last().height) } ?: 0f
+            // A finger that has moved within the moment may be at rest the next: the rule is asked again then.
+            if (dy != 0f || drift != 0f) {
                 withFrameNanos { }
                 if (lift !== l) return
-                if (list.scrollBy(dy) != 0f) {
-                    follow(l)
-                    continue
-                }
+                trail.add(Offset(0f, l.finger))
+                val moved = dy != 0f && list.scrollBy(dy) != 0f
+                if (moved) follow(l)
+                if (moved || drift != 0f) continue
             }
             // Nothing to scroll, or the list is at its end: the finger has to move first, or enough to arm the lift.
             snapshotFlow { Triple(l.finger, l.armed, lift === l) }.first { (finger, now, held) -> finger != at || now != armed || !held }

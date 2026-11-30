@@ -494,6 +494,8 @@ class KeyGridEditorTest {
         assertEquals(false, reorder.armAsked.last()[0])
         assertEquals(9f, reorder.armAsked.last()[1] as Float, 0.01f)
         assertTrue(reorder.scrollArmedAsked.last())
+        // The grid's view is told how far along it the finger has just come.
+        assertTrue("asked with: ${reorder.driftAsked}", reorder.driftAsked.any { (drift, _) -> kotlin.math.abs(drift - 9f) < 0.01f })
         assertTrue("the grid scrolls under the armed lift", shown() < before)
         letGo()
     }

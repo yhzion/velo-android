@@ -26,6 +26,8 @@ class FakeReorderRules(
     val armAsked = mutableListOf<List<Any>>()
     /** The (y, top, bottom, edge, max, first, last) of each [autoScroll], in order, and the armed each was asked with. */
     val scrollArmedAsked = mutableListOf<Boolean>()
+    /** The (drift, slop) each [autoScroll] was asked with, in the same order. */
+    val driftAsked = mutableListOf<Pair<Float, Float>>()
     val scrollAsked = mutableListOf<List<Float>>()
     /** The answer a test chose for each [autoScroll] by what it asks, where two lists ask (a bar and its page); else [scrolls]. */
     var scrollOf: ((List<Float>) -> Float)? = null
@@ -53,9 +55,10 @@ class FakeReorderRules(
         armAsked += listOf(armed, dx, dy, slop)
         return arms
     }
-    override fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float {
+    override fun autoScroll(armed: Boolean, drift: Float, slop: Float, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float {
         val asked = listOf(y, top, bottom, edge, max, first, last)
         scrollArmedAsked += armed
+        driftAsked += drift to slop
         scrollAsked += asked
         return scrollOf?.invoke(asked) ?: scrolls
     }

@@ -122,6 +122,10 @@ class SessionReorderTest {
         assertEquals(listOf(false, 3f, 20f, slop), rules.armAsked.last())
         assertTrue(slop > 0f)
         assertTrue("the rule said the finger has not moved enough", rules.scrollArmedAsked.none { it })
+        // The list is told how far down it the finger has just come, with the touch slop; and it is asked again once
+        // the finger has rested, when it has come nowhere.
+        assertTrue("asked with: ${rules.driftAsked}", rules.driftAsked.contains(20f to slop))
+        assertEquals(0f to slop, rules.driftAsked.last())
         // It moves on and the rule says it has: the distance is still from the lift, and the list is asked for an armed one.
         rules.arms = true
         compose.onNodeWithTag("drop-slot").performTouchInput { moveBy(Offset(0f, 20f)) }

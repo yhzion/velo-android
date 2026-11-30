@@ -109,6 +109,10 @@ pub fn scrollArmed(armed: bool, dx: f32, dy: f32, slop: f32) bool {
     return dx * dx + dy * dy >= slop * slop;
 }
 
+/// How much of the touch slop the finger may come along the list within a moment and still
+/// be at rest: a held finger wanders a little, and that is not a move away from an edge.
+const rest_part: f32 = 0.25;
+
 /// How far the list scrolls this frame while a lifted row is held with the finger at `y`:
 /// toward its start (negative) within `edge` of the list's `top`, toward its end within
 /// `edge` of its `bottom` (the top of the Filter band), faster the nearer the edge, up to
@@ -117,13 +121,26 @@ pub fn scrollArmed(armed: bool, dx: f32, dy: f32, slop: f32) bool {
 /// the start once the group's top is in view, toward the end once its bottom is, and the
 /// last step goes only as far as the group's end is from the edge. Nothing scrolls before
 /// the lift is `armed` (`scrollArmed`): the finger has to move first.
-pub fn autoScroll(armed: bool, y: f32, top: f32, bottom: f32, edge: f32, max: f32, first: f32, last: f32) f32 {
+///
+/// Nor does the list scroll toward an edge the finger is leaving, which would move it
+/// against the finger: `drift` is how far the finger has come along the list in the last
+/// moment (the caller's: about a tenth of a second), below 0 toward the start, and more
+/// than a part of `slop` away from the edge whose band it is in is leaving it. At rest
+/// there, or moving toward the edge or across the list, it scrolls as said.
+pub fn autoScroll(armed: bool, drift: f32, slop: f32, y: f32, top: f32, bottom: f32, edge: f32, max: f32, first: f32, last: f32) f32 {
     if (!armed) return 0;
     if (!(edge > 0) or !(max > 0) or !(bottom > top)) return 0;
+    const rest = @max(slop, 0) * rest_part;
     const from_top = y - top;
     const from_bottom = bottom - y;
-    if (from_top < edge and from_top <= from_bottom) return if (first >= top) 0 else @max(-max * depth(from_top, edge), first - top);
-    if (from_bottom < edge) return if (last <= bottom) 0 else @min(max * depth(from_bottom, edge), last - bottom);
+    if (from_top < edge and from_top <= from_bottom) {
+        if (drift > rest) return 0;
+        return if (first >= top) 0 else @max(-max * depth(from_top, edge), first - top);
+    }
+    if (from_bottom < edge) {
+        if (drift < -rest) return 0;
+        return if (last <= bottom) 0 else @min(max * depth(from_bottom, edge), last - bottom);
+    }
     return 0;
 }
 
@@ -327,68 +344,96 @@ test "autoScroll: nothing before the lift is armed, the same step after" {
     const a: f32 = -300;
     const z: f32 = 900;
     // At the very edge, inside each band, and past it: still 0 while the finger has not moved.
-    for ([_]f32{ -30, 0, 28, 572, 600, 640 }) |y| try testing.expectEqual(@as(f32, 0), autoScroll(false, y, 0, 600, 56, 20, a, z));
+    for ([_]f32{ -30, 0, 28, 572, 600, 640 }) |y| try testing.expectEqual(@as(f32, 0), autoScroll(false, 0, 8, y, 0, 600, 56, 20, a, z));
     // Armed, the steps are the ones the bands always gave.
-    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, -10), autoScroll(true, 28, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 10), autoScroll(true, 572, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 20), autoScroll(true, 640, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 8, 0, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, 0, 8, 28, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 0, 8, 572, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 20), autoScroll(true, 0, 8, 640, 0, 600, 56, 20, a, z));
     // A lift whose finger moved the slop and came back scrolls where it rests.
     const armed = scrollArmed(scrollArmed(false, 0, 9, 8), 0, 0, 8);
-    try testing.expectEqual(@as(f32, 20), autoScroll(armed, 600, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 20), autoScroll(armed, 0, 8, 600, 0, 600, 56, 20, a, z));
+}
+
+test "autoScroll: not toward an edge the finger is leaving, again once it rests" {
+    const a: f32 = -300;
+    const z: f32 = 900;
+    // In the bottom band and moving up, away from it: the list does not move down against the finger.
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, -30, 8, 572, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, -3, 8, 590, 0, 600, 56, 20, a, z));
+    // It stops there: the steps are the band's again.
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 0, 8, 572, 0, 600, 56, 20, a, z));
+    // A held finger wanders less than a part of the slop: that is rest too.
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, -2, 8, 572, 0, 600, 56, 20, a, z));
+    // Moving down, toward the edge, it scrolls.
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 30, 8, 572, 0, 600, 56, 20, a, z));
+    // The top band, the other way round: leaving it is moving down.
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 30, 8, 28, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, 0, 8, 28, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, 2, 8, 28, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, -30, 8, 28, 0, 600, 56, 20, a, z));
+    // Past the edge and still leaving it: no scroll either.
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, -30, 8, 640, 0, 600, 56, 20, a, z));
+    // With no slop to speak of, any move away is leaving.
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, -0.5, 0, 572, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 0, 0, 572, 0, 600, 56, 20, a, z));
+    // Between the bands a move changes nothing: there is nothing to scroll there.
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, -30, 8, 300, 0, 600, 56, 20, a, z));
+    // A lift that is not armed scrolls nothing, at rest or moving toward the edge.
+    try testing.expectEqual(@as(f32, 0), autoScroll(false, 30, 8, 572, 0, 600, 56, 20, a, z));
 }
 
 test "autoScroll: within 56 of the top or the Filter band, faster at the edge" {
     // A list from 0 to 600, the Filter band's top at 600; a group from -300 to 900, out of view both ways.
     const a: f32 = -300;
     const z: f32 = 900;
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 300, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 56, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, -10), autoScroll(true, 28, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, -20), autoScroll(true, -30, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 10), autoScroll(true, 572, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 20), autoScroll(true, 640, 0, 600, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 544, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 300, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 56, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, 0, 8, 28, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 8, 0, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 8, -30, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 0, 8, 572, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 20), autoScroll(true, 0, 8, 640, 0, 600, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 544, 0, 600, 56, 20, a, z));
     // Too short for both bands: the nearer edge.
-    try testing.expectEqual(@as(f32, -10), autoScroll(true, 28, 0, 80, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 10), autoScroll(true, 52, 0, 80, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, 0, 8, 28, 0, 80, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 0, 8, 52, 0, 80, 56, 20, a, z));
     // Nothing for a list with no height, no band or no speed.
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 0, 0, 56, 20, a, z));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 0, 600, 0, 20, a, z));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 0, 600, 56, 0, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 0, 0, 0, 56, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 0, 0, 600, 0, 20, a, z));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 0, 0, 600, 56, 0, a, z));
 }
 
 test "autoScroll: not past the group's places" {
     // The group's top in view: no scroll toward the start; its bottom still below the band.
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 0, 600, 56, 20, 0, 900));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 10, 0, 600, 56, 20, 120, 900));
-    try testing.expectEqual(@as(f32, 20), autoScroll(true, 600, 0, 600, 56, 20, 120, 900));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 0, 0, 600, 56, 20, 0, 900));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 10, 0, 600, 56, 20, 120, 900));
+    try testing.expectEqual(@as(f32, 20), autoScroll(true, 0, 8, 600, 0, 600, 56, 20, 120, 900));
     // The group's bottom in view: no scroll toward the end; its top still above the list.
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 600, 0, 600, 56, 20, -300, 600));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 590, 0, 600, 56, 20, -300, 420));
-    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 0, 600, 56, 20, -300, 420));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 600, 0, 600, 56, 20, -300, 600));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 590, 0, 600, 56, 20, -300, 420));
+    try testing.expectEqual(@as(f32, -20), autoScroll(true, 0, 8, 0, 0, 600, 56, 20, -300, 420));
     // A group wholly in view never scrolls.
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 0, 600, 56, 20, 100, 300));
-    try testing.expectEqual(@as(f32, 0), autoScroll(true, 600, 0, 600, 56, 20, 100, 300));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 0, 0, 600, 56, 20, 100, 300));
+    try testing.expectEqual(@as(f32, 0), autoScroll(true, 0, 8, 600, 0, 600, 56, 20, 100, 300));
 }
 
 test "autoScroll: the last step stops at the group's end, not past it" {
     // The group's top 5 above the list's: a step toward the start goes those 5, not the band's 20 or 10.
-    try testing.expectEqual(@as(f32, -5), autoScroll(true, 0, 0, 600, 56, 20, -5, 900));
-    try testing.expectEqual(@as(f32, -5), autoScroll(true, 28, 0, 600, 56, 20, -5, 900));
+    try testing.expectEqual(@as(f32, -5), autoScroll(true, 0, 8, 0, 0, 600, 56, 20, -5, 900));
+    try testing.expectEqual(@as(f32, -5), autoScroll(true, 0, 8, 28, 0, 600, 56, 20, -5, 900));
     // Farther than a step: the band's speed.
-    try testing.expectEqual(@as(f32, -10), autoScroll(true, 28, 0, 600, 56, 20, -12, 900));
+    try testing.expectEqual(@as(f32, -10), autoScroll(true, 0, 8, 28, 0, 600, 56, 20, -12, 900));
     // The group's bottom 5 below the Filter band: a step toward the end goes those 5.
-    try testing.expectEqual(@as(f32, 5), autoScroll(true, 600, 0, 600, 56, 20, -300, 605));
-    try testing.expectEqual(@as(f32, 5), autoScroll(true, 572, 0, 600, 56, 20, -300, 605));
-    try testing.expectEqual(@as(f32, 10), autoScroll(true, 572, 0, 600, 56, 20, -300, 612));
+    try testing.expectEqual(@as(f32, 5), autoScroll(true, 0, 8, 600, 0, 600, 56, 20, -300, 605));
+    try testing.expectEqual(@as(f32, 5), autoScroll(true, 0, 8, 572, 0, 600, 56, 20, -300, 605));
+    try testing.expectEqual(@as(f32, 10), autoScroll(true, 0, 8, 572, 0, 600, 56, 20, -300, 612));
     // Step by step, the list never shows past the group's ends: each step's group end, scrolled, stays at the edge.
     var first: f32 = -37;
-    while (autoScroll(true, 0, 0, 600, 56, 20, first, 900) != 0) first -= autoScroll(true, 0, 0, 600, 56, 20, first, 900);
+    while (autoScroll(true, 0, 8, 0, 0, 600, 56, 20, first, 900) != 0) first -= autoScroll(true, 0, 8, 0, 0, 600, 56, 20, first, 900);
     try testing.expectEqual(@as(f32, 0), first);
     var last: f32 = 637;
-    while (autoScroll(true, 600, 0, 600, 56, 20, -300, last) != 0) last -= autoScroll(true, 600, 0, 600, 56, 20, -300, last);
+    while (autoScroll(true, 0, 8, 600, 0, 600, 56, 20, -300, last) != 0) last -= autoScroll(true, 0, 8, 600, 0, 600, 56, 20, -300, last);
     try testing.expectEqual(@as(f32, 600), last);
 }
 
