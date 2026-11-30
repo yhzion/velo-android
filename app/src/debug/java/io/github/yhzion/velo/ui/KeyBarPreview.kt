@@ -124,7 +124,8 @@ internal fun KeyBarBoard(keys: List<String>, armed: Set<String>, size: UiSize = 
                     repeat(2) { Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF26272B))) }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(keyboardHeight(w, h).dp).background(Color(0xFF2B2B2E)), contentAlignment = Alignment.Center) {
+            // A window lower than its board keeps room for the pane and the bar.
+            Box(Modifier.fillMaxWidth().height(keyboardHeight(w, h).coerceAtMost((h - 200).coerceAtLeast(0)).dp).background(Color(0xFF2B2B2E)), contentAlignment = Alignment.Center) {
                 Text("System keyboard", style = textAt(14f), color = Color(0xFF9A9AA1))
             }
         }

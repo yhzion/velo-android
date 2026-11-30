@@ -112,7 +112,7 @@ class KeyCapLookTest {
     // The face is the cap less 2 at its sides, 1 at its top and 4 at its bottom; held or armed, 3 and 1 (Caps board).
 
     @Test fun everyLegendStaysThreeInsideTheFaceOnTheNarrowestCap() {
-        for (size in listOf(UiSize.Medium, UiSize.Large)) for (fontScale in listOf(1f, 1.3f)) {
+        for (size in UiSize.entries) for (fontScale in listOf(1f, 1.3f)) {
             // A bar far too narrow for its keys scrolls with every cap at the least width its legends allow.
             show(Settings.ALL_KEYS, 200.dp, size = size, fontScale = fontScale)
             val least = veloSizes(size).key.value
@@ -134,7 +134,8 @@ class KeyCapLookTest {
             }
             // At the plain text size the caps are the least a cap may be, 36 at Medium; larger text may widen them.
             assertTrue("$size x$fontScale: $narrowest", narrowest >= least - 0.5f)
-            if (fontScale == 1f) assertEquals("$size", least, narrowest, 0.5f)
+            // At Small a word keeps its 11 sp and its room, a little over the least cap.
+            if (fontScale == 1f && size != UiSize.Small) assertEquals("$size", least, narrowest, 0.5f)
         }
     }
 

@@ -109,21 +109,33 @@ internal object KeyCapGrain {
     const val Strength = 0.07f
 
     /**
-     * The grey of each pixel, 0 to 255, row by row. White noise, softened over each pixel's eight
-     * neighbours around the tile's edges, so that the tile joins itself and no pixel stands alone.
+     * The grey of each pixel, 0 to 255, row by row. White noise softened over each pixel's neighbours, less the
+     * same noise softened over a wider patch: no pixel stands alone, and nothing larger than a few pixels is left
+     * to gather into blotches. Both run around the tile's edges, so the tile joins itself.
      */
     fun levels(): IntArray {
         val random = Random(381)
-        val noise = FloatArray(Tile * Tile) { random.nextFloat() }
-        fun at(x: Int, y: Int) = noise[Math.floorMod(y, Tile) * Tile + Math.floorMod(x, Tile)]
-        return IntArray(Tile * Tile) { i ->
+        val noise = FloatArray(Tile * Tile) { random.nextFloat() - 0.5f }
+        val fine = softened(noise, floatArrayOf(1f, 2f, 1f))
+        val coarse = softened(noise, FloatArray(9) { 1f })
+        val grain = FloatArray(noise.size) { fine[it] - coarse[it] }
+        // Spread to 15 % of the range around middle grey: a texture to the eye at arm's length, not a pattern.
+        val spread = 0.15f / Math.sqrt(grain.sumOf { (it * it).toDouble() } / grain.size).toFloat()
+        return IntArray(grain.size) { Math.round((0.5f + grain[it] * spread).coerceIn(0f, 1f) * 255f) }
+    }
+
+    /** [values] averaged along each row and then each column with the weights of [kernel], around the tile's edges. */
+    private fun softened(values: FloatArray, kernel: FloatArray): FloatArray {
+        val half = kernel.size / 2
+        val total = kernel.sum()
+        fun pass(from: FloatArray, stepX: Int, stepY: Int) = FloatArray(from.size) { i ->
             val x = i % Tile
             val y = i / Tile
-            var soft = 0f
-            for (dy in -1..1) for (dx in -1..1) soft += at(x + dx, y + dy) * (2 - Math.abs(dx)) * (2 - Math.abs(dy))
-            // The softened noise keeps a tenth of the range around its middle: spread it again, to a fifth.
-            Math.round((0.5f + (soft / 16f - 0.5f) * 1.85f).coerceIn(0f, 1f) * 255f)
+            var sum = 0f
+            for (k in kernel.indices) sum += kernel[k] * from[Math.floorMod(y + (k - half) * stepY, Tile) * Tile + Math.floorMod(x + (k - half) * stepX, Tile)]
+            sum / total
         }
+        return pass(pass(values, 1, 0), 0, 1)
     }
 
     val brush: ShaderBrush by lazy {
