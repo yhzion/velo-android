@@ -24,11 +24,13 @@ object ReorderNative {
     @JvmStatic external fun slot(tops: FloatArray, heights: FloatArray, lifted: Int, current: Int, middle: Float): Int
     /** [middle] kept within the group's places. */
     @JvmStatic external fun within(tops: FloatArray, heights: FloatArray, lifted: Int, middle: Float): Float
+    /** Whether a lifted row or key may scroll its list yet: [armed] before, or the finger [dx], [dy] from where it was lifted has moved [slop] or more. */
+    @JvmStatic external fun scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float): Boolean
     /**
      * The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or
-     * [bottom]; never past the group's top ([first]) or bottom ([last]).
+     * [bottom]; never past the group's top ([first]) or bottom ([last]), and 0 before the lift is [armed].
      */
-    @JvmStatic external fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
+    @JvmStatic external fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
     /** Whether a long press may lift a row of a group of [count]: not with Activity, a filter, an order it cannot keep, or one row. */
     @JvmStatic external fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean
     /**

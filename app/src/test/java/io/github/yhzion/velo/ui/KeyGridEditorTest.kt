@@ -472,6 +472,32 @@ class KeyGridEditorTest {
         compose.onNodeWithTag(keyTestTag("Esc")).assertExists()
     }
 
+    @Test fun theGridDoesNotScrollUnderAKeyBeforeTheRuleSaysTheFingerHasMoved() {
+        val wide = KeyGrid(10, Settings.ALL_KEYS.take(20))
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(groups = BoardKeyGroups, shown = wide, drop = BarDrop.OnCell(GridCell(0, 0))), reorder, width = 200f)
+        // The answers chosen: a step toward the grid's end for a lift that is armed, none for one that is not.
+        reorder.scrollOf = { if (reorder.scrollArmedAsked.last()) 40f else 0f }
+        reorder.arms = false
+        val shown = { compose.onNodeWithTag(keyTestTag("Ctrl")).getBoundsInRoot().left }
+        val before = shown()
+        longPress(Editor)
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertTrue(reorder.scrollArmedAsked.isNotEmpty())
+        assertTrue(reorder.scrollArmedAsked.none { it })
+        assertEquals("the grid stays under a key that was lifted and not moved", before, shown())
+        reorder.arms = true
+        nudge()
+        compose.mainClock.advanceTimeBy(100)
+        compose.waitForIdle()
+        assertEquals(false, reorder.armAsked.last()[0])
+        assertEquals(9f, reorder.armAsked.last()[1] as Float, 0.01f)
+        assertTrue(reorder.scrollArmedAsked.last())
+        assertTrue("the grid scrolls under the armed lift", shown() < before)
+        letGo()
+    }
+
     // The page under a held key (#392), as under one of the one row.
 
     @Test fun aListKeyHeldNearTheTopOfAShortPageScrollsItUntilTheGridIsInViewAndDropsThere() {

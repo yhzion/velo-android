@@ -304,6 +304,11 @@ internal class KeyDrag {
         internal var grab by mutableStateOf(grab)
         /** Whether the cap follows the finger from its own cell yet ([KeyDrag.hold]); until then it would drop where it was. */
         internal var settled = false
+        /** Where the finger was when the key was lifted, px of the editor. */
+        internal val pressed = finger
+        /** Whether the finger has moved enough since the lift for the bar or the page to scroll under the key ([ReorderRules.scrollArmed]). */
+        var armed by mutableStateOf(false)
+            internal set
         /** Where the lifted cap's middle is, px of the editor. */
         val middle: Offset get() = finger - grab
         /** Where it would drop now. */
@@ -327,9 +332,10 @@ internal class KeyDrag {
     private var board: KeyBoard? = null
     private var feel: (Feel) -> Unit = {}
 
-    /** The page the editor lies on and how a held key scrolls it ([onPage]); no page, and nothing scrolls it. */
+    /** How a held key scrolls what is under it ([scrolls]): the rules, the platform's touch slop, and the page the editor lies on; no page, and nothing scrolls it. */
+    private var rules: ReorderRules? = null
+    private var slop = 0f
     private var page: PageScroll? = null
-    private var pageRules: ReorderRules? = null
     private var pageEdge = 0f
     private var pageStep = 0f
 
@@ -346,13 +352,16 @@ internal class KeyDrag {
     }
 
     /**
-     * The [page] the editor lies on (#392): a key held within [edge] px of the top or the bottom of its view scrolls
-     * it, by [step] px a frame at most, as far as the [rules] give ([ReorderRules.autoScroll], as a key held near an
-     * end of the bar scrolls the bar).
+     * How a held key scrolls what is under it. Nothing scrolls before the finger has moved from where it lifted the
+     * key, by the platform's touch [slop] px as the [rules] weigh it ([ReorderRules.scrollArmed]): the bar, and the
+     * [page] the editor lies on (#392). A key held within [edge] px of the top or the bottom of the page's view scrolls
+     * the page, by [step] px a frame at most, as far as the rules give ([ReorderRules.autoScroll], as a key held near
+     * an end of the bar scrolls the bar).
      */
-    fun onPage(page: PageScroll?, rules: ReorderRules, edge: Float, step: Float) {
+    fun scrolls(rules: ReorderRules, slop: Float, page: PageScroll?, edge: Float, step: Float) {
+        this.rules = rules
+        this.slop = slop
         this.page = page
-        pageRules = rules
         pageEdge = edge
         pageStep = step
     }
@@ -372,11 +381,11 @@ internal class KeyDrag {
      */
     private fun pageScroll(l: Lift): Float {
         val page = page ?: return 0f
-        val rules = pageRules ?: return 0f
+        val rules = rules ?: return 0f
         val view = page.view?.takeIf { it.isAttached } ?: return 0f
         val editor = editor?.takeIf { it.isAttached } ?: return 0f
         val top = topOnPage - page.state.value
-        return rules.autoScroll(top + l.middle.y, 0f, view.size.height.toFloat(), pageEdge, pageStep, top, top + editor.size.height)
+        return rules.autoScroll(l.armed, top + l.middle.y, 0f, view.size.height.toFloat(), pageEdge, pageStep, top, top + editor.size.height)
     }
 
     /** A key of the list a long press may lift, where it is placed. */
@@ -419,6 +428,8 @@ internal class KeyDrag {
     /** The finger that holds the lifted key is at [at] px of the editor. */
     fun moveTo(at: Offset) {
         val l = lift ?: return
+        // The bar and the page scroll under the key only once the finger has moved: the rule says when that is.
+        if (!l.armed) l.armed = rules?.scrollArmed(false, at.x - l.pressed.x, at.y - l.pressed.y, slop) ?: true
         l.finger = at
         follow(l)
     }
@@ -443,7 +454,8 @@ internal class KeyDrag {
      * in place stays in place, as a lifted row of the sidebar does; until then it would drop where it was. From then
      * on the bar scrolls each frame the key is held near an edge it has more keys beyond, and the page each frame the
      * key is held near the top or the bottom of its view with more of the editor beyond (#392: a key of the list
-     * reaches a bar that is out of view); elsewhere this waits for the finger.
+     * reaches a bar that is out of view); elsewhere this waits for the finger. Neither scrolls before the finger has
+     * moved from where it lifted the key ([Lift.armed]): a key lifted inside an edge band stays where it was lifted.
      */
     suspend fun hold(l: Lift) {
         val board = board
@@ -461,6 +473,7 @@ internal class KeyDrag {
         follow(l)
         while (lift === l) {
             val at = l.finger
+            val armed = l.armed
             val across = onBar(l.middle)?.let { board?.scrollStep(l, it) } ?: 0f
             val down = pageScroll(l)
             if (across != 0f || down != 0f) {
@@ -476,8 +489,8 @@ internal class KeyDrag {
                     continue
                 }
             }
-            // Nothing to scroll, or the bar and the page are at their ends: the finger has to move first.
-            snapshotFlow { l.finger to (lift === l) }.first { (finger, held) -> finger != at || !held }
+            // Nothing to scroll, or the bar and the page are at their ends: the finger has to move first, or enough to arm the lift.
+            snapshotFlow { Triple(l.finger, l.armed, lift === l) }.first { (finger, now, held) -> finger != at || now != armed || !held }
         }
     }
 
@@ -615,7 +628,7 @@ internal class OneRowBoard(val scroll: ScrollState) : KeyBoard {
         // Held off the bar, or over a bar that shows all of its keys: nothing scrolls.
         if (lift.target == BarDrop.Off || scroll.maxValue == 0) return 0f
         // The row lies from its start, scrolled out of view, to its end: the bar scrolls no farther than either.
-        return reorder.autoScroll(at.x, 0f, viewport, edge, step, 0f - scroll.value, viewport + (scroll.maxValue - scroll.value))
+        return reorder.autoScroll(lift.armed, at.x, 0f, viewport, edge, step, 0f - scroll.value, viewport + (scroll.maxValue - scroll.value))
     }
 
     override suspend fun scrollBy(px: Float): Float = scroll.scrollBy(px)
@@ -1038,7 +1051,7 @@ internal class GridBoard(val scroll: ScrollState) : KeyBoard {
         // Held off the bar, or over a preview that shows the whole strip: nothing scrolls.
         if (lift.target == BarDrop.Off || scroll.maxValue == 0) return 0f
         // Along the preview's view: the strip lies from its start, scrolled out of view, to its end.
-        return reorder.autoScroll(at.x - scroll.value, 0f, viewport, edge, step, 0f - scroll.value, width - scroll.value)
+        return reorder.autoScroll(lift.armed, at.x - scroll.value, 0f, viewport, edge, step, 0f - scroll.value, width - scroll.value)
     }
 
     override suspend fun scrollBy(px: Float): Float = scroll.scrollBy(px)

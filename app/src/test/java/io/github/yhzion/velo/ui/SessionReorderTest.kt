@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.ui.platform.LocalViewConfiguration
 import android.app.Application
 import android.view.View
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,8 @@ class SessionReorderTest {
     /** The sessions the server lists now: a test changes them while a header is lifted. */
     private var listed by mutableStateOf(sessions)
     private var back: OnBackPressedDispatcher? = null
+    /** The platform's touch slop here, px. */
+    private var slop = 0f
 
     private fun show(rules: FakeReorderRules, status: String = "connected") {
         compose.setContent {
@@ -84,6 +87,7 @@ class SessionReorderTest {
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             ) {
                 view = LocalView.current
+                slop = LocalViewConfiguration.current.touchSlop
                 back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 val host = remember(listed) {
                     SidebarHost(remote, UiState(status = status, server = "studio-mac", sessions = listed, session = "session:agents", window = "a1"),
@@ -98,6 +102,38 @@ class SessionReorderTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun theListDoesNotScrollUnderALiftedHeaderBeforeTheRuleSaysTheFingerHasMoved() {
+        val rules = FakeReorderRules(lifts = true)
+        // The finger has not moved enough, however far it went.
+        rules.arms = false
+        show(rules)
+        compose.onNodeWithTag("session-header-review").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // Lifted and still: the list is asked for a lift that is not armed, and nothing asked whether it is.
+        assertTrue(rules.scrollArmedAsked.isNotEmpty())
+        assertTrue(rules.scrollArmedAsked.none { it })
+        assertTrue(rules.armAsked.isEmpty())
+        // The finger moves: the rule is given how far it is from where it lifted the row, and the touch slop.
+        compose.onNodeWithTag("drop-slot").performTouchInput { moveBy(Offset(3f, 20f)) }
+        compose.waitForIdle()
+        assertEquals(listOf(false, 3f, 20f, slop), rules.armAsked.last())
+        assertTrue(slop > 0f)
+        assertTrue("the rule said the finger has not moved enough", rules.scrollArmedAsked.none { it })
+        // It moves on and the rule says it has: the distance is still from the lift, and the list is asked for an armed one.
+        rules.arms = true
+        compose.onNodeWithTag("drop-slot").performTouchInput { moveBy(Offset(0f, 20f)) }
+        compose.waitForIdle()
+        assertEquals(listOf(false, 3f, 40f, slop), rules.armAsked.last())
+        assertTrue(rules.scrollArmedAsked.last())
+        // Armed, the lift is not weighed again.
+        val asks = rules.armAsked.size
+        compose.onNodeWithTag("drop-slot").performTouchInput { moveBy(Offset(0f, 5f)) }
+        compose.waitForIdle()
+        assertEquals(asks, rules.armAsked.size)
+        compose.onNodeWithTag("drop-slot").performTouchInput { up() }
     }
 
     /** Lifts review with rules that would drop it before ops, and has it crossed down two slots. */

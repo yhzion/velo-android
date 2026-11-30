@@ -20,7 +20,12 @@ class FakeReorderRules(
     /** What [autoScroll] gives: the px a held row or key scrolls its list in a frame. */
     var scrolls: Float = 0f,
 ) : ReorderRules {
-    /** The (y, top, bottom, edge, max, first, last) of each [autoScroll], in order. */
+    /** What [scrollArmed] gives: whether the finger has moved enough for a lift to scroll its list. */
+    var arms: Boolean = true
+    /** The (armed, dx, dy, slop) of each [scrollArmed], in order. */
+    val armAsked = mutableListOf<List<Any>>()
+    /** The (y, top, bottom, edge, max, first, last) of each [autoScroll], in order, and the armed each was asked with. */
+    val scrollArmedAsked = mutableListOf<Boolean>()
     val scrollAsked = mutableListOf<List<Float>>()
     /** The answer a test chose for each [autoScroll] by what it asks, where two lists ask (a bar and its page); else [scrolls]. */
     var scrollOf: ((List<Float>) -> Float)? = null
@@ -44,8 +49,13 @@ class FakeReorderRules(
         return slotAt ?: current
     }
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) = middle
-    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float {
+    override fun scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float): Boolean {
+        armAsked += listOf(armed, dx, dy, slop)
+        return arms
+    }
+    override fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float {
         val asked = listOf(y, top, bottom, edge, max, first, last)
+        scrollArmedAsked += armed
         scrollAsked += asked
         return scrollOf?.invoke(asked) ?: scrolls
     }

@@ -1264,11 +1264,18 @@ export fn Java_io_github_yhzion_velo_ReorderNative_within(env: Env, _: c.jclass,
     return reorder.within(rows, indexOf(lifted), middle);
 }
 
-/// autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
+/// scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float): Boolean
+/// Whether a lifted row or key may scroll its list yet: armed before, or the finger dx, dy
+/// from where it was lifted has moved slop or more.
+export fn Java_io_github_yhzion_velo_ReorderNative_scrollArmed(_: Env, _: c.jclass, armed: c.jboolean, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat) callconv(.c) c.jboolean {
+    return if (reorder.scrollArmed(armed != 0, dx, dy, slop)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
 /// The px the list scrolls this frame with the finger at y: below 0 toward its start; never
-/// past the group's top (first) or bottom (last).
-export fn Java_io_github_yhzion_velo_ReorderNative_autoScroll(_: Env, _: c.jclass, y: c.jfloat, top: c.jfloat, bottom: c.jfloat, edge: c.jfloat, max: c.jfloat, first: c.jfloat, last: c.jfloat) callconv(.c) c.jfloat {
-    return reorder.autoScroll(y, top, bottom, edge, max, first, last);
+/// past the group's top (first) or bottom (last), and 0 before the lift is armed.
+export fn Java_io_github_yhzion_velo_ReorderNative_autoScroll(_: Env, _: c.jclass, armed: c.jboolean, y: c.jfloat, top: c.jfloat, bottom: c.jfloat, edge: c.jfloat, max: c.jfloat, first: c.jfloat, last: c.jfloat) callconv(.c) c.jfloat {
+    return reorder.autoScroll(armed != 0, y, top, bottom, edge, max, first, last);
 }
 
 /// liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean

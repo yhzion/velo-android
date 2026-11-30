@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
@@ -289,7 +290,7 @@ internal fun Sidebar(
         actions.moveRemote(remote, move)
         if (name != null) movedRemotes(rules, order, move).let { next -> said = sessionMovedNote(name, next.indexOf(move.remote) + 1, next.size) }
     }
-    drag.bind(rules, feel) { drop ->
+    drag.bind(rules, feel, LocalViewConfiguration.current.touchSlop) { drop ->
         if (drop.group == REMOTES_GROUP) return@bind sendRemoteMove(drop.order, remoteMove(drop.order, drop.id, drop.place), null)
         hosts.firstOrNull { it.remote.id == drop.group }?.let { sendMove(it, drop.order, sessionMove(drop.order, drop.id, drop.place), null) }
     }

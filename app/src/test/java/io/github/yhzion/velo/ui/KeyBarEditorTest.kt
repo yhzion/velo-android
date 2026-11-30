@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.ui.platform.LocalViewConfiguration
 import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
@@ -84,6 +85,8 @@ class KeyBarEditorTest {
     private lateinit var view: View
     private var back: OnBackPressedDispatcher? = null
     private var page: PageScroll? = null
+    /** The platform's touch slop here, px. */
+    private var slop = 0f
 
     private val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("key-bar-editor", Context.MODE_PRIVATE))
     private val bar = Settings.DEFAULT_KEY_BAR.split(',')
@@ -119,6 +122,7 @@ class KeyBarEditorTest {
     ) {
         compose.setContent {
             view = live.attach(LocalView.current)
+            slop = LocalViewConfiguration.current.touchSlop
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
@@ -727,6 +731,73 @@ class KeyBarEditorTest {
         assertEquals("they were asked in turn: ${reorder.scrollAsked.map { it[2] == view }}", listOf(false, true, false, true), reorder.scrollAsked.take(4).map { it[2] == view })
         letGo()
         assertEquals(many, settings.keyBar)
+    }
+
+    // Nothing scrolls under a key before the finger has moved from where it lifted it: the rule says when it has.
+
+    @Test fun thePageDoesNotScrollUnderAKeyBeforeTheRuleSaysTheFingerHasMoved() {
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.Off), reorder, pageHeight = PageHeight)
+        val view = with(compose.density) { PageHeight.toPx() }
+        compose.onNodeWithTag("keyboard-chip-page-down").performScrollTo()
+        compose.waitForIdle()
+        val from = page!!.state.value
+        // The answers chosen: a step toward the page's top for a lift that is armed, none for one that is not; and the
+        // finger has not moved enough, however far it went.
+        reorder.scrollOf = { asked -> if (asked[2] == view && reorder.scrollArmedAsked.last()) -PageStep else 0f }
+        reorder.arms = false
+        longPress("keyboard-chip-page-down")
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        // Lifted and still: the page is asked for a lift that is not armed, and nothing asked whether it is.
+        assertTrue(reorder.scrollArmedAsked.isNotEmpty())
+        assertTrue(reorder.scrollArmedAsked.none { it })
+        assertTrue(reorder.armAsked.isEmpty())
+        assertEquals(from, page!!.state.value)
+        // The finger moves: the rule is given how far it is from where it lifted the key, and the touch slop.
+        nudge()
+        assertEquals(listOf(false, 12f, 0f, slop), reorder.armAsked.last())
+        assertTrue(slop > 0f)
+        assertTrue(reorder.scrollArmedAsked.none { it })
+        assertEquals("the rule said the finger has not moved enough", from, page!!.state.value)
+        // It moves on and the rule says it has: the distance is still from the lift, and the page scrolls.
+        reorder.arms = true
+        nudge()
+        compose.mainClock.advanceTimeBy(100)
+        compose.waitForIdle()
+        assertEquals(listOf(false, 24f, 0f, slop), reorder.armAsked.last())
+        assertTrue(reorder.scrollArmedAsked.last())
+        assertTrue("the page scrolls under the armed lift: ${page!!.state.value} < $from", page!!.state.value < from)
+        // Armed, the lift is not weighed again.
+        val asks = reorder.armAsked.size
+        nudge()
+        assertEquals(asks, reorder.armAsked.size)
+        letGo()
+    }
+
+    @Test fun theBarDoesNotScrollUnderAKeyBeforeTheRuleSaysTheFingerHasMoved() {
+        val many = listOf("/", "Ctrl", "Alt", "Shift", "Esc", "Tab", "Left", "Down", "Up", "Right", "Home", "End", "Backspace")
+        settings.saveKeyBar(many)
+        val reorder = FakeReorderRules()
+        show(FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null), reorder)
+        // The answers chosen: a step toward the bar's end for a lift that is armed, none for one that is not.
+        reorder.scrollOf = { if (reorder.scrollArmedAsked.last()) 40f else 0f }
+        reorder.arms = false
+        val before = placeOf(keyTestTag("Ctrl")).left
+        longPress("keyboard-key-bar-editor")
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        assertTrue(reorder.scrollArmedAsked.isNotEmpty())
+        assertTrue(reorder.scrollArmedAsked.none { it })
+        assertEquals("the bar stays under a key that was lifted and not moved", before, placeOf(keyTestTag("Ctrl")).left)
+        reorder.arms = true
+        nudge()
+        compose.mainClock.advanceTimeBy(100)
+        compose.waitForIdle()
+        assertEquals(listOf(false, 12f, 0f, slop), reorder.armAsked.last())
+        assertTrue(reorder.scrollArmedAsked.last())
+        assertTrue("the bar scrolls under the armed lift", placeOf(keyTestTag("Ctrl")).left < before)
+        letGo()
     }
 
     @Test fun aHeldKeyScrollsNoPageThatDoesNotOfferItsScroll() {

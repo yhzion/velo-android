@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -342,8 +343,9 @@ private fun KeyEditor(
     val space = VeloTheme.space
     // Lift, cross, drop and remove are the key feel table's moments (#384), for either layout.
     drag.bind(board, rememberKeyEditorFeel())
-    // A key held near the top or the bottom of the page's view scrolls the page, as one near an end of the bar scrolls the bar (#392).
-    drag.onPage(LocalPageScroll.current, LocalReorderRules.current,
+    // A key held near the top or the bottom of the page's view scrolls the page, as one near an end of the bar scrolls
+    // the bar (#392); neither before the finger has moved the touch slop from where it lifted the key.
+    drag.scrolls(LocalReorderRules.current, LocalViewConfiguration.current.touchSlop, LocalPageScroll.current,
         with(LocalDensity.current) { VeloTheme.medium(KeyScrollEdge).toPx() }, with(LocalDensity.current) { VeloTheme.medium(KeyScrollStep).toPx() })
     // A layout changed under a held key is not the one it was lifted from.
     LaunchedEffect(changes) { drag.cancel() }

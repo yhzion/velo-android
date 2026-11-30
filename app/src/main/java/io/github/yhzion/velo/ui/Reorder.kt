@@ -100,10 +100,18 @@ interface ReorderRules {
     /** [middle] kept within the group's places: the lifted row goes no farther than its first and last. */
     fun within(rows: List<RowSpan>, lifted: Int, middle: Float): Float
     /**
-     * The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or
-     * [bottom]. It never scrolls past the group's places, from its top ([first]) to its bottom ([last]).
+     * Whether a lifted row or key may scroll its list yet: not until the finger has moved, so that a long press inside
+     * an edge band does not slide the list from under a finger that has gone nowhere. [armed] is what this gave before;
+     * the finger is [dx], [dy] px from where the row was lifted, and [slop] is the platform's touch slop. Once armed, a
+     * lift stays armed.
      */
-    fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
+    fun scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float): Boolean
+    /**
+     * The px the list scrolls this frame with the finger at [y]: below 0 toward its start, within [edge] of [top] or
+     * [bottom]. It never scrolls past the group's places, from its top ([first]) to its bottom ([last]), and not at
+     * all before the lift is [armed] ([scrollArmed]).
+     */
+    fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float
     /**
      * Whether a long press may lift a row of a group of [count] rows: not while [activity] is on, while [filtering],
      * while the order cannot be kept ([keepable]: a session needs its remote's connection), or with one row.
@@ -136,8 +144,9 @@ object NativeReorderRules : ReorderRules {
         ReorderNative.slot(FloatArray(rows.size) { rows[it].top }, FloatArray(rows.size) { rows[it].height }, lifted, current, middle)
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) =
         ReorderNative.within(FloatArray(rows.size) { rows[it].top }, FloatArray(rows.size) { rows[it].height }, lifted, middle)
-    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) =
-        ReorderNative.autoScroll(y, top, bottom, edge, max, first, last)
+    override fun scrollArmed(armed: Boolean, dx: Float, dy: Float, slop: Float) = ReorderNative.scrollArmed(armed, dx, dy, slop)
+    override fun autoScroll(armed: Boolean, y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) =
+        ReorderNative.autoScroll(armed, y, top, bottom, edge, max, first, last)
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int) =
         ReorderNative.liftable(activity, filtering, keepable, count)
     override fun keepInView(top: Float, height: Float, viewTop: Float, viewBottom: Float) =
@@ -193,6 +202,9 @@ class RowDrag(private val list: LazyListState) {
         internal var hold = grab
         internal var settled = false
         internal val heights = HashMap<String, Float>()
+        /** Where the finger was when the row was lifted, px, and whether it has moved enough since for the list to scroll under it ([ReorderRules.scrollArmed]). */
+        internal var pressed = Offset.Zero
+        internal var armed by mutableStateOf(false)
     }
 
     var lift by mutableStateOf<Lift?>(null)
@@ -212,16 +224,18 @@ class RowDrag(private val list: LazyListState) {
     private var rules: ReorderRules = NativeReorderRules
     private var feel: (Feel) -> Unit = {}
     private var onDrop: (RowDrop) -> Unit = {}
+    private var slop = 0f
 
-    /** What the drag asks and tells: the caller updates these as it composes. */
-    fun bind(rules: ReorderRules, feel: (Feel) -> Unit, onDrop: (RowDrop) -> Unit) {
+    /** What the drag asks and tells, and the platform's touch [slop] in px: the caller updates these as it composes. */
+    fun bind(rules: ReorderRules, feel: (Feel) -> Unit, slop: Float = 0f, onDrop: (RowDrop) -> Unit) {
         this.rules = rules
         this.feel = feel
+        this.slop = slop
         this.onDrop = onDrop
     }
 
-    /** A long press at [y] px from the list's top: lifts the offered row there. False, with nothing lifted, for none. */
-    fun pickUp(y: Float): Boolean {
+    /** A long press at [y] px from the list's top, [x] px along it: lifts the offered row there. False, with nothing lifted, for none. */
+    fun pickUp(y: Float, x: Float = 0f): Boolean {
         if (lift != null) return false
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size } ?: return false
         val target = offers[item.key] ?: return false
@@ -231,6 +245,7 @@ class RowDrag(private val list: LazyListState) {
         lift = Lift(target, from, y - rowMiddle).also {
             it.finger = y
             it.middle = rowMiddle
+            it.pressed = Offset(x, y)
         }
         // The fold takes away the rows above it in the group: the list keeps it where it was, under the finger.
         list.requestScrollToItem(target.foldedAt ?: (item.index - target.rowsAbove), -item.offset)
@@ -238,9 +253,11 @@ class RowDrag(private val list: LazyListState) {
         return true
     }
 
-    /** The finger that holds the lifted row is at [y]. */
-    fun moveTo(y: Float) {
+    /** The finger that holds the lifted row is at [y], [x] px along the list. */
+    fun moveTo(y: Float, x: Float = 0f) {
         val l = lift ?: return
+        // The list scrolls under the row only once the finger has moved: the rule says when that is.
+        if (!l.armed) l.armed = rules.scrollArmed(false, x - l.pressed.x, y - l.pressed.y, slop)
         l.finger = y
         follow(l)
     }
@@ -285,7 +302,8 @@ class RowDrag(private val list: LazyListState) {
         follow(l)
         while (lift === l) {
             val at = l.finger
-            val dy = rows(l)?.let { rules.autoScroll(at, 0f, bottom(), edge, max, it.first().top, it.last().top + it.last().height) } ?: 0f
+            val armed = l.armed
+            val dy = rows(l)?.let { rules.autoScroll(armed, at, 0f, bottom(), edge, max, it.first().top, it.last().top + it.last().height) } ?: 0f
             if (dy != 0f) {
                 withFrameNanos { }
                 if (lift !== l) return
@@ -294,8 +312,8 @@ class RowDrag(private val list: LazyListState) {
                     continue
                 }
             }
-            // Nothing to scroll, or the list is at its end: the finger has to move first.
-            snapshotFlow { l.finger to (lift === l) }.first { (finger, held) -> finger != at || !held }
+            // Nothing to scroll, or the list is at its end: the finger has to move first, or enough to arm the lift.
+            snapshotFlow { Triple(l.finger, l.armed, lift === l) }.first { (finger, now, held) -> finger != at || now != armed || !held }
         }
     }
 
@@ -338,7 +356,7 @@ fun Modifier.rowDrag(drag: RowDrag): Modifier = pointerInput(drag) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val pressed = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-        if (!drag.pickUp(pressed.position.y)) return@awaitEachGesture
+        if (!drag.pickUp(pressed.position.y, pressed.position.x)) return@awaitEachGesture
         pressed.consume()
         try {
             while (true) {
@@ -350,7 +368,7 @@ fun Modifier.rowDrag(drag: RowDrag): Modifier = pointerInput(drag) {
                 event.changes.forEach { it.consume() }
                 if (lost || event.changes.count { it.pressed } > 1) return@awaitEachGesture drag.cancel()
                 if (!change.pressed) return@awaitEachGesture drag.drop()
-                drag.moveTo(change.position.y)
+                drag.moveTo(change.position.y, change.position.x)
             }
         } catch (e: CancellationException) {
             drag.cancel()
