@@ -6,6 +6,7 @@
 //! Three kinds of caller, each on its own thread:
 //! - The producer (the thread of the key press; one thread at a time): `play`, `repeatTick`. They
 //!   only put a command in the queue, so they never wait for the audio thread.
+//! - Any thread: `setVolume`, which only stores a value the audio thread reads.
 //! - The audio thread: `fill`, and nothing else. No lock, no allocation, no system call.
 //! - The stream's owner, only while no `fill` can run (the stream is closed, or not started yet):
 //!   `attach`, `detach`. This is how the bank is replaced, so `fill` never sees a bank change
@@ -18,10 +19,11 @@ const KeyQueue = @import("KeyQueue.zig");
 pub const Voice = KeySynth.Voice;
 pub const Bank = KeySynth.Bank;
 pub const Mixer = KeyMixer.Mixer;
+pub const Volume = KeyMixer.Volume;
 
 /// One request from the producer to the audio thread.
 pub const Command = union(enum) {
-    /// A voice of the #385 table at its level, panned by the key's place on the bar.
+    /// A voice at its level, panned by the key's place on the bar.
     play: struct { voice: Voice, pan: f32 },
     /// A repeat tick `elapsed_ms` into the hold; `second` picks tick B over tick A.
     repeat: struct { elapsed_ms: f32, second: bool, pan: f32 },
@@ -57,6 +59,8 @@ pub const Player = struct {
     live: std.atomic.Value(bool) = .init(false),
     /// Frames written by `fill` since the process began, for the stream's report.
     frames: std.atomic.Value(u64) = .init(0),
+    /// How loud the owner wants the sounds. Written by `setVolume`, read by `fill`.
+    volume: std.atomic.Value(Volume) = .init(.default),
 
     // ---- The producer ----
 
@@ -83,6 +87,14 @@ pub const Player = struct {
         return self.queue.push(command);
     }
 
+    // ---- Any thread ----
+
+    /// The sounds play at `volume` from the next `fill` on: what starts then starts at the new
+    /// level, what is sounding rings out at its own. Kept across streams.
+    pub fn setVolume(self: *Player, volume: Volume) void {
+        self.volume.store(volume, .release);
+    }
+
     // ---- The audio thread ----
 
     /// Fills `out`, interleaved frames of `channels` samples each, with the next stretch of
@@ -90,6 +102,10 @@ pub const Player = struct {
     /// channel gets the two mixed down; with more, the first two carry the sound and the rest
     /// stay silent. Samples past the last whole frame are zeroed.
     pub fn fill(self: *Player, out: []f32, channels: usize) void {
+        // The bank's family at the owner's volume, before what was queued starts at it.
+        if (self.bank) |bank| {
+            self.mixer.setMasterGain(KeyMixer.masterGain(bank.family, self.volume.load(.acquire)));
+        }
         while (self.queue.pop()) |command| switch (command) {
             .play => |p| _ = self.mixer.trigger(p.voice, p.pan),
             .repeat => |r| _ = self.mixer.triggerRepeatAt(r.elapsed_ms, r.second, r.pan),
@@ -128,8 +144,9 @@ pub const Player = struct {
 
     // ---- The stream's owner, while no `fill` can run ----
 
-    /// A stream is about to start with `bank` (rendered at its sample rate): presses queued
-    /// from now on play. Whatever was sounding or queued before is dropped.
+    /// A stream is about to start with `bank` (one family's voices, rendered at the stream's
+    /// sample rate): presses queued from now on play, at that family's gain. Whatever was
+    /// sounding or queued before is dropped.
     pub fn attach(self: *Player, bank: *const Bank) void {
         self.queue.clear();
         self.mixer.reset();
@@ -188,7 +205,7 @@ test "KeyPlayer: with no stream a press is refused and fill writes silence" {
 }
 
 test "KeyPlayer: a queued press starts at the first frame of the next fill, at its place on the bar" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     var player = steadyPlayer();
@@ -224,7 +241,7 @@ test "KeyPlayer: a queued press starts at the first frame of the next fill, at i
 }
 
 test "KeyPlayer: repeat ticks alternate and follow the level curve" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     var out: [900 * 2]f32 = undefined;
@@ -246,7 +263,7 @@ test "KeyPlayer: repeat ticks alternate and follow the level curve" {
         }
         peaks[n] = peak;
     }
-    // -14 dB at the start of the hold, -22 dB from 0.6 s on: 8 dB apart.
+    // -16 dB at the start of the hold, -24 dB from 0.6 s on: 8 dB apart.
     try testing.expectApproxEqAbs(KeyMixer.dbToGain(-8.0), peaks[1] / peaks[0], 1e-3);
 
     // A tick sounds where its key is: at the bar's right edge, the right channel is the louder.
@@ -264,7 +281,7 @@ test "KeyPlayer: repeat ticks alternate and follow the level curve" {
 }
 
 test "KeyPlayer: one channel gets the two mixed down, more than two get the first two" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     // Longer than the scratch buffer, so the chunks are joined too.
@@ -319,9 +336,9 @@ test "KeyPlayer: one channel gets the two mixed down, more than two get the firs
 }
 
 test "KeyPlayer: a stream at another sample rate drops what sounded and plays from the new bank" {
-    var bank_48 = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank_48 = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank_48.deinit(testing.allocator);
-    var bank_44 = try Bank.init(testing.allocator, 44_100, KeySynth.default_seed);
+    var bank_44 = try Bank.init(testing.allocator, 44_100, .hand, KeySynth.default_seed);
     defer bank_44.deinit(testing.allocator);
 
     var player = steadyPlayer();
@@ -352,8 +369,58 @@ test "KeyPlayer: a stream at another sample rate drops what sounded and plays fr
     for (0..300) |i| try testing.expectApproxEqAbs(src[i] * gain, out[i * 2], 1e-6);
 }
 
+test "KeyPlayer: a press plays at its bank's family gain and the owner's volume" {
+    var out: [300 * 2]f32 = undefined;
+    for (KeySynth.Family.all) |family| {
+        var bank = try Bank.init(testing.allocator, 48_000, family, KeySynth.default_seed);
+        defer bank.deinit(testing.allocator);
+        const src = bank.samples(.base, 0);
+
+        for (Volume.all) |volume| {
+            var player = steadyPlayer();
+            player.setVolume(volume);
+            player.attach(&bank);
+            try testing.expect(player.play(@backingInt(Voice.base), 0.5));
+            player.fill(&out, 2);
+            const gain = KeyMixer.masterGain(family, volume) * KeyMixer.panGains(0.0).left;
+            for (0..300) |i| try testing.expectApproxEqAbs(src[i] * gain, out[i * 2], 1e-7);
+        }
+    }
+
+    // A player nobody told a volume plays at the default one.
+    var bank = try Bank.init(testing.allocator, 48_000, .felt, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var player = steadyPlayer();
+    try testing.expectEqual(Volume.default, player.volume.load(.acquire));
+    player.attach(&bank);
+    try testing.expect(player.play(@backingInt(Voice.base), 0.5));
+    player.fill(&out, 2);
+    const medium = KeyMixer.masterGain(.felt, .medium) * KeyMixer.panGains(0.0).left;
+    const src = bank.samples(.base, 0);
+    for (0..300) |i| try testing.expectApproxEqAbs(src[i] * medium, out[i * 2], 1e-7);
+
+    // Turned up while that press rings: it keeps its level, and the next press is louder. Base
+    // was played once, so the next one is its second rendering.
+    player.setVolume(.loud);
+    try testing.expect(player.play(@backingInt(Voice.base), 0.5));
+    player.fill(&out, 2);
+    const loud = KeyMixer.masterGain(.felt, .loud) * KeyMixer.panGains(0.0).left;
+    const next = bank.samples(.base, 1);
+    for (0..300) |i| {
+        try testing.expectApproxEqAbs(src[300 + i] * medium + next[i] * loud, out[i * 2], 1e-6);
+    }
+
+    // The volume outlives the stream: the next one starts at it.
+    player.detach();
+    player.attach(&bank);
+    try testing.expect(player.play(@backingInt(Voice.nav), 0.5));
+    player.fill(&out, 2);
+    const nav = bank.samples(.nav, 0);
+    for (0..300) |i| try testing.expectApproxEqAbs(nav[i] * loud, out[i * 2], 1e-7);
+}
+
 test "KeyPlayer: a full queue drops the new press and keeps the old ones" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     var player = steadyPlayer();
@@ -380,7 +447,7 @@ fn pressFromAnotherThread(player: *Player, done: *std.atomic.Value(bool), stop: 
 }
 
 test "KeyPlayer: presses from one thread while another fills" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     var player: Player = .{};

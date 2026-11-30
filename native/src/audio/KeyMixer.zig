@@ -16,16 +16,18 @@
 //! bank of another rate with voices still sounding is safe on the audio thread, but they are cut
 //! or play at the wrong pitch: call `reset` with the switch.
 //!
-//! Manages overlapping voice slots, per-voice nominal gains from the #385 table, equal-power
-//! stereo panning clamped to ±20% by the key's horizontal position on the bar, ±1.5% playback
-//! rate variation (linear interpolation), ±1.5 dB per-play level variation, strict round-robin
-//! alternation between each voice's two pre-rendered variants, the held-key repeat level curve
-//! (-14 dB easing to -22 dB over ~0.6 s), and a short fade-out for the oldest voice when a new
-//! one arrives with `max_voices` already playing.
+//! Manages overlapping voice slots, per-voice nominal gains, the overall gain of a sound family
+//! at the volume the owner picked (`masterGain`), equal-power stereo panning clamped to ±20% by
+//! the key's horizontal position on the bar, ±1.5% playback rate variation (linear
+//! interpolation), ±1.5 dB per-play level variation, strict round-robin alternation between each
+//! voice's two pre-rendered variants, the held-key repeat level curve (-16 dB easing to -24 dB
+//! over ~0.6 s), and a short fade-out for the oldest voice when a new one arrives with
+//! `max_voices` already playing.
 const std = @import("std");
 const KeySynth = @import("KeySynth.zig");
 
 pub const Voice = KeySynth.Voice;
+pub const Family = KeySynth.Family;
 pub const Bank = KeySynth.Bank;
 
 /// Maximum number of simultaneously playing voices. When full, a new trigger takes over from the
@@ -49,9 +51,10 @@ pub const rate_jitter_max: f32 = 0.015;
 /// Maximum per-play level deviation in dB (±1.5 dB).
 pub const level_jitter_db_max: f32 = 1.5;
 
-/// Repeat tick level curve: starts at -14 dB and eases to -22 dB over 600 ms (~0.6 s).
-pub const repeat_start_db: f32 = -14.0;
-pub const repeat_end_db: f32 = -22.0;
+/// Repeat tick level curve: starts at the ticks' own level, -16 dB, and eases 8 dB down to
+/// -24 dB over 600 ms (~0.6 s).
+pub const repeat_start_db: f32 = -16.0;
+pub const repeat_end_db: f32 = -24.0;
 pub const repeat_ease_ms: f32 = 600.0;
 
 /// Default interval between held-key repeat ticks in milliseconds: the app's
@@ -59,9 +62,68 @@ pub const repeat_ease_ms: f32 = 600.0;
 /// uses `triggerRepeatAt`.
 pub const repeat_interval_ms: u32 = 60;
 
-/// Default overall output gain (-6 dB), keeping key sounds well under system sounds until tuned
-/// by ear on device.
-pub const default_master_gain: f32 = 0.5;
+/// How loud the owner wants the key sounds (Settings, Key sounds). The names are the stored
+/// setting's values and the codes cross JNI: neither may change once shipped.
+pub const Volume = enum(u8) {
+    soft = 0,
+    medium = 1,
+    loud = 2,
+
+    /// All volumes in enum order, quietest first.
+    pub const all: []const Volume = std.enums.values(Volume);
+
+    /// Total number of volumes.
+    pub const count: usize = all.len;
+
+    /// The volume a new installation plays at.
+    pub const default: Volume = .medium;
+
+    /// Decodes a JNI integer volume code, returning null for any unknown value.
+    pub fn fromCode(code: i32) ?Volume {
+        return std.enums.fromInt(Volume, code);
+    }
+
+    /// The volume stored under `name` (the enum's own names), or null for any other text.
+    pub fn fromName(name: []const u8) ?Volume {
+        return std.meta.stringToEnum(Volume, name);
+    }
+
+    /// This volume in dB on the level control of the design's Sound board, where the owner
+    /// found the three by ear (2026-11-30): 0 dB there is the gain `board_gain`. The steps are
+    /// 6 dB apart; the board's old "quiet", -6 dB, was already loud to the owner.
+    pub fn levelDb(self: Volume) f32 {
+        return switch (self) {
+            .soft => -18.0,
+            .medium => -12.0,
+            .loud => -6.0,
+        };
+    }
+};
+
+/// The Sound board's gain at 0 dB on its level control: it plays a voice at
+/// `0.48 × 10^(dB / 20)`. The volumes are levels on that scale.
+pub const board_gain: f32 = 0.48;
+
+/// The overall gain `family` plays with at `volume`, as the Sound board plays it:
+/// `board_gain × 10^((volume + trim) / 20)`. The family's trim makes every family as loud as the
+/// others at one volume (`KeySynth.Family.trimDb`). A table lookup, fit for the audio thread.
+pub fn masterGain(family: Family, volume: Volume) f32 {
+    return master_gains[@backingInt(family)][@backingInt(volume)];
+}
+
+const master_gains: [Family.count][Volume.count]f32 = gains: {
+    var table: [Family.count][Volume.count]f32 = undefined;
+    for (Family.all) |family| {
+        for (Volume.all) |volume| {
+            const db: f64 = @as(f64, volume.levelDb()) + @as(f64, family.trimDb());
+            table[@backingInt(family)][@backingInt(volume)] = @floatCast(@as(f64, board_gain) * std.math.pow(f64, 10.0, db / 20.0));
+        }
+    }
+    break :gains table;
+};
+
+/// The overall gain of a mixer nobody set one for: the default family at the default volume.
+pub const default_master_gain: f32 = master_gains[@backingInt(Family.default)][@backingInt(Volume.default)];
 
 /// Upper bound on `master_gain` (+12 dB) so extreme inputs cannot overflow into inf/NaN.
 pub const max_master_gain: f32 = 4.0;
@@ -134,8 +196,8 @@ pub fn panGains(pan: f32) PanGains {
 }
 
 /// Repeat tick level in dB as a function of elapsed repeat time in milliseconds. Starts at
-/// -14 dB at 0 ms and eases monotonically (linear in dB, exponential in linear amplitude) to
-/// -22 dB at 600 ms (~0.6 s), holding at -22 dB thereafter (also for +inf). NaN and negative
+/// -16 dB at 0 ms and eases monotonically (linear in dB, exponential in linear amplitude) to
+/// -24 dB at 600 ms (~0.6 s), holding at -24 dB thereafter (also for +inf). NaN and negative
 /// times count as 0 ms.
 pub fn repeatLevelDb(elapsed_ms: f32) f32 {
     if (std.math.isNan(elapsed_ms) or elapsed_ms <= 0.0) return repeat_start_db;
@@ -215,7 +277,7 @@ pub const Mixer = struct {
         return count;
     }
 
-    /// Triggers `voice` at its #385 table nominal level and stereo `pan` (clamped to ±20%).
+    /// Triggers `voice` at its nominal level and stereo `pan` (clamped to ±20%).
     pub fn trigger(self: *Mixer, voice: Voice, pan: f32) TriggerInfo {
         return self.triggerAtLevel(voice, voice.nominalLevelDb(), pan);
     }
@@ -456,24 +518,24 @@ test "KeyMixer: equal-power panning math, ±20% clamping, and bar position mappi
     try testing.expectApproxEqAbs(@as(f32, 0.0), panForPosition(std.math.nan(f32)), 1e-6);
 }
 
-test "KeyMixer: per-voice nominal gains match #385 table and render exact stereo levels" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+test "KeyMixer: per-voice nominal gains match the voices' table and render exact stereo levels" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
-    // Verify dbToGain and all 11 #385 table nominal dB levels.
+    // Verify dbToGain and all 11 nominal dB levels.
     const ExpectedLevel = struct { voice: Voice, db: f32, gain: f32 };
     const levels = [_]ExpectedLevel{
         .{ .voice = .base, .db = 0.0, .gain = 1.0 },
         .{ .voice = .nav, .db = 0.0, .gain = 1.0 },
         .{ .voice = .esc, .db = 1.0, .gain = 1.1220185 },
         .{ .voice = .mod_down, .db = 0.0, .gain = 1.0 },
-        .{ .voice = .mod_latch, .db = -6.0, .gain = 0.5011872 },
-        .{ .voice = .mod_unlatch, .db = -9.0, .gain = 0.3548134 },
+        .{ .voice = .mod_latch, .db = -12.0, .gain = 0.2511886 },
+        .{ .voice = .mod_unlatch, .db = -10.0, .gain = 0.3162278 },
         .{ .voice = .space, .db = 0.0, .gain = 1.0 },
         .{ .voice = .enter, .db = 1.0, .gain = 1.1220185 },
-        .{ .voice = .release, .db = -9.0, .gain = 0.3548134 },
-        .{ .voice = .tick_a, .db = -14.0, .gain = 0.1995262 },
-        .{ .voice = .tick_b, .db = -14.0, .gain = 0.1995262 },
+        .{ .voice = .release, .db = -10.0, .gain = 0.3162278 },
+        .{ .voice = .tick_a, .db = -16.0, .gain = 0.1584893 },
+        .{ .voice = .tick_b, .db = -16.0, .gain = 0.1584893 },
     };
     try testing.expectEqual(Voice.count, levels.len);
     for (levels) |row| {
@@ -507,7 +569,7 @@ test "KeyMixer: per-voice nominal gains match #385 table and render exact stereo
 }
 
 test "KeyMixer: variant alternation and per-play rate (±1.5%) and level (±1.5 dB) jitter bounds" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     var mixer = Mixer.init(.{ .master_gain = 0.5, .vary = true, .seed = 12345 });
@@ -662,25 +724,25 @@ test "KeyMixer: variant alternation and per-play rate (±1.5%) and level (±1.5 
     try testing.expectApproxEqAbs(dbToGain(1.0) * panGains(0.0).left, fallback.gain_left, 1e-6);
 }
 
-test "KeyMixer: repeat level curve eases monotonically from -14 dB to -22 dB over ~0.6 s and alternates tick_a / tick_b" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+test "KeyMixer: repeat level curve eases monotonically from -16 dB to -24 dB over ~0.6 s and alternates tick_a / tick_b" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     // Endpoint and monotonicity checks on repeatLevelDb / repeatGain.
-    try testing.expectApproxEqAbs(@as(f32, -14.0), repeatLevelDb(-10.0), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, -14.0), repeatLevelDb(0.0), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, -18.0), repeatLevelDb(300.0), 1e-5);
-    try testing.expectApproxEqAbs(@as(f32, -22.0), repeatLevelDb(600.0), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, -22.0), repeatLevelDb(1500.0), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, -14.0), repeatLevelDb(std.math.nan(f32)), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, -14.0), repeatLevelDb(-std.math.inf(f32)), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, -22.0), repeatLevelDb(std.math.inf(f32)), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -16.0), repeatLevelDb(-10.0), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -16.0), repeatLevelDb(0.0), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -20.0), repeatLevelDb(300.0), 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, -24.0), repeatLevelDb(600.0), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -24.0), repeatLevelDb(1500.0), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -16.0), repeatLevelDb(std.math.nan(f32)), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -16.0), repeatLevelDb(-std.math.inf(f32)), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -24.0), repeatLevelDb(std.math.inf(f32)), 1e-6);
 
     // The default spacing is the app's key repeat interval (KeyRepeatIntervalMillis).
     try testing.expectEqual(@as(u32, 60), repeat_interval_ms);
 
     var prev_gain = repeatGain(0.0);
-    try testing.expectApproxEqAbs(dbToGain(-14.0), prev_gain, 1e-6);
+    try testing.expectApproxEqAbs(dbToGain(-16.0), prev_gain, 1e-6);
     var ms: u32 = repeat_interval_ms;
     while (ms <= 720) : (ms += repeat_interval_ms) {
         const g = repeatGain(@floatFromInt(ms));
@@ -688,7 +750,7 @@ test "KeyMixer: repeat level curve eases monotonically from -14 dB to -22 dB ove
         if (ms <= 600) try testing.expect(g < prev_gain);
         prev_gain = g;
     }
-    try testing.expectApproxEqAbs(dbToGain(-22.0), prev_gain, 1e-6);
+    try testing.expectApproxEqAbs(dbToGain(-24.0), prev_gain, 1e-6);
 
     // triggerRepeat alternates tick_a / tick_b, each voice alternates its own variants 0 / 1,
     // and the rendered stereo peak follows the curve monotonically from step 0 to step 10+.
@@ -706,13 +768,13 @@ test "KeyMixer: repeat level curve eases monotonically from -14 dB to -22 dB ove
         const expected_variant: u1 = @intCast((step / 2) & 1);
         try testing.expectEqual(expected_voice, info.voice);
         try testing.expectEqual(expected_variant, info.variant);
-        // Tick `step` plays 60 ms * step into the hold: -14 dB - 0.8 dB per tick.
-        const expected_db: f32 = @max(-22.0, -14.0 - 0.8 * @as(f32, @floatFromInt(step)));
+        // Tick `step` plays 60 ms * step into the hold: -16 dB - 0.8 dB per tick.
+        const expected_db: f32 = @max(-24.0, -16.0 - 0.8 * @as(f32, @floatFromInt(step)));
         try testing.expectApproxEqAbs(expected_db, info.level_db, 1e-4);
         if (step > 0) try testing.expect(info.level_db <= last_db);
         if (step >= 10) {
-            // 10 * 60 ms = 600 ms -> settled at -22 dB.
-            try testing.expectApproxEqAbs(@as(f32, -22.0), info.level_db, 1e-5);
+            // 10 * 60 ms = 600 ms -> settled at -24 dB.
+            try testing.expectApproxEqAbs(@as(f32, -24.0), info.level_db, 1e-5);
         }
 
         _ = mixer.render(&bank, render_buf);
@@ -727,18 +789,83 @@ test "KeyMixer: repeat level curve eases monotonically from -14 dB to -22 dB ove
         last_peak = peak;
     }
 
-    // Large repeat_index does not overflow and settles at -22 dB.
+    // Large repeat_index does not overflow and settles at -24 dB.
     const huge = mixer.triggerRepeat(std.math.maxInt(u32), 0.0);
-    try testing.expectApproxEqAbs(@as(f32, -22.0), huge.level_db, 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, -24.0), huge.level_db, 1e-5);
 
     // The real repeat clock goes through triggerRepeatAt: any elapsed time, either tick.
     const at = mixer.triggerRepeatAt(150.0, true, 0.0);
     try testing.expectEqual(Voice.tick_b, at.voice);
-    try testing.expectApproxEqAbs(@as(f32, -16.0), at.level_db, 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, -18.0), at.level_db, 1e-5);
+
+    // The curve starts at the ticks' own level and ends 8 dB under it.
+    try testing.expectEqual(Voice.tick_a.nominalLevelDb(), repeat_start_db);
+    try testing.expectEqual(Voice.tick_b.nominalLevelDb(), repeat_start_db);
+    try testing.expectEqual(@as(f32, -8.0), repeat_end_db - repeat_start_db);
+}
+
+test "KeyMixer: three volumes 6 dB apart, and a family's trim on top, as the Sound board plays them" {
+    // The stored names and the JNI codes, quietest first.
+    const VolumeRow = struct { volume: Volume, name: []const u8, code: i32, db: f32 };
+    const volumes = [_]VolumeRow{
+        .{ .volume = .soft, .name = "soft", .code = 0, .db = -18.0 },
+        .{ .volume = .medium, .name = "medium", .code = 1, .db = -12.0 },
+        .{ .volume = .loud, .name = "loud", .code = 2, .db = -6.0 },
+    };
+    try testing.expectEqual(Volume.count, volumes.len);
+    for (volumes, Volume.all) |row, volume| {
+        try testing.expectEqual(volume, row.volume);
+        try testing.expectEqual(row.db, volume.levelDb());
+        try testing.expectEqual(@as(?Volume, volume), Volume.fromName(row.name));
+        try testing.expectEqual(@as(?Volume, volume), Volume.fromCode(row.code));
+        try testing.expectEqualStrings(row.name, @tagName(volume));
+    }
+    try testing.expectEqual(Volume.medium, Volume.default);
+    try testing.expectEqual(@as(?Volume, null), Volume.fromName("Medium"));
+    try testing.expectEqual(@as(?Volume, null), Volume.fromName(""));
+    try testing.expectEqual(@as(?Volume, null), Volume.fromCode(-1));
+    try testing.expectEqual(@as(?Volume, null), Volume.fromCode(@intCast(Volume.count)));
+
+    // The board's expression, 0.48 × 10^((level + trim) / 20), worked out by hand for the trims
+    // of the three pebble families (5.2, 3.6 and 6.5 dB).
+    try testing.expectEqual(@as(f32, 0.48), board_gain);
+    const GainRow = struct { family: Family, soft: f32, medium: f32, loud: f32 };
+    const gains = [_]GainRow{
+        .{ .family = .hand, .soft = 0.109962, .medium = 0.219402, .loud = 0.437765 },
+        .{ .family = .water, .soft = 0.091462, .medium = 0.182491, .loud = 0.364117 },
+        .{ .family = .felt, .soft = 0.127715, .medium = 0.254825, .loud = 0.508442 },
+    };
+    try testing.expectEqual(Family.count, gains.len);
+    for (gains, Family.all) |row, family| {
+        try testing.expectEqual(family, row.family);
+        try testing.expectApproxEqAbs(row.soft, masterGain(family, .soft), 1e-6);
+        try testing.expectApproxEqAbs(row.medium, masterGain(family, .medium), 1e-6);
+        try testing.expectApproxEqAbs(row.loud, masterGain(family, .loud), 1e-6);
+    }
+    for (Family.all) |family| {
+        for (Volume.all) |volume| {
+            // Whatever the family, as the board's expression has it.
+            const gain = masterGain(family, volume);
+            try testing.expectApproxEqRel(board_gain * dbToGain(volume.levelDb() + family.trimDb()), gain, 1e-6);
+            // The mixer takes it as it is, with room to spare.
+            try testing.expect(gain > 0.0 and gain < max_master_gain);
+            var mixer = Mixer.init(.{ .master_gain = gain });
+            try testing.expectEqual(gain, mixer.master_gain);
+            mixer.setMasterGain(gain);
+            try testing.expectEqual(gain, mixer.master_gain);
+        }
+        // A step louder is 6 dB more, whatever the family.
+        try testing.expectApproxEqRel(dbToGain(6.0), masterGain(family, .medium) / masterGain(family, .soft), 1e-6);
+        try testing.expectApproxEqRel(dbToGain(6.0), masterGain(family, .loud) / masterGain(family, .medium), 1e-6);
+    }
+    // A mixer nobody set a gain for plays the default family at the default volume.
+    try testing.expectEqual(masterGain(.default, .default), default_master_gain);
+    try testing.expectEqual(default_master_gain, (Mixer{}).master_gain);
+    try testing.expectEqual(default_master_gain, Mixer.init(.{}).master_gain);
 }
 
 test "KeyMixer: overlapping polyphony mixes linearly, respects chunk invariance, and clamps output" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     // Two overlapping voices mix as the linear sum of their individually rendered stereo buffers.
@@ -805,7 +932,7 @@ test "KeyMixer: overlapping polyphony mixes linearly, respects chunk invariance,
 }
 
 test "KeyMixer: a full mixer fades the oldest voice out over 2.5 ms and starts the new one at once" {
-    var bank = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     defer bank.deinit(testing.allocator);
 
     try testing.expectEqual(@as(u32, 120), stealFadeFrames(48_000));
@@ -903,9 +1030,9 @@ test "KeyMixer: a full mixer fades the oldest voice out over 2.5 ms and starts t
 }
 
 test "KeyMixer: a bank of another sample rate, or a freed one, under sounding voices is safe" {
-    var bank_hi = try Bank.init(testing.allocator, KeySynth.max_sample_rate, KeySynth.default_seed);
+    var bank_hi = try Bank.init(testing.allocator, KeySynth.max_sample_rate, .hand, KeySynth.default_seed);
     defer bank_hi.deinit(testing.allocator);
-    var bank_lo = try Bank.init(testing.allocator, KeySynth.min_sample_rate, KeySynth.default_seed);
+    var bank_lo = try Bank.init(testing.allocator, KeySynth.min_sample_rate, .hand, KeySynth.default_seed);
     defer bank_lo.deinit(testing.allocator);
 
     var buf: [4000 * 2]f32 = undefined;
@@ -933,7 +1060,7 @@ test "KeyMixer: a bank of another sample rate, or a freed one, under sounding vo
     for (buf) |s| try testing.expect(std.math.isFinite(s) and s >= -1.0 and s <= 1.0);
 
     // A bank freed on the same thread: its voices stop and the output is silence.
-    var bank_gone = try Bank.init(testing.allocator, 48_000, KeySynth.default_seed);
+    var bank_gone = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
     mixer.reset();
     _ = mixer.trigger(.space, 0.0);
     _ = mixer.render(&bank_gone, buf[0 .. 100 * 2]);

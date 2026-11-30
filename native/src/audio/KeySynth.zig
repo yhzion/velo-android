@@ -1,85 +1,122 @@
-//! Modal key-sound synthesizer for the key bar (#385). Pure Zig (std only), with no I/O, no
-//! clock and no global state: renders all eleven key voices into f32 mono buffers at the caller's
-//! sample rate, with two deterministically seeded renderings per voice.
+//! Key-sound synthesizer for the key bar (#385). Pure Zig (std only), with no I/O, no clock and
+//! no global state: renders the eleven key voices of one sound family into f32 mono buffers at
+//! the caller's sample rate, with two deterministically seeded renderings per voice.
 //!
-//! Each voice combines a short band-limited noise contact, inharmonic damped modes of the keycap
-//! and plate (plus an implied low body made of harmonics 2, 3 and 4 of f0/2 for phone speakers),
-//! soft tanh saturation, a 300 Hz second-order Butterworth high-pass filter, a 10 ms squared
-//! fade-out, and peak normalisation to -3 dBFS.
+//! The sounds are pebbles. A voice is one stone touching down (two for Space and for the catch),
+//! and a stone is two layers: a short burst of band-limited noise, the surfaces meeting, and two
+//! or three damped sine modes, the stone ringing. Both swell from nothing (`rise_ms`) instead of
+//! starting at full level: no edge, so no click. Then a soft tanh saturation, a 300 Hz
+//! second-order Butterworth high-pass, the family's low-pass, a 10 ms squared fade-out, and peak
+//! normalisation to -3 dBFS.
 //!
-//! The recipe is the one the owner approved by ear on the design's Sound board. Its reference
-//! implementations are the board's script (`Sound.dc.html`, `build()`) and `synth.py`. Every
-//! number of it is data, in `recipe`, and the recipe test compares each one with the reference's:
-//! the sound cannot change without that test changing too.
+//! A `Family` is one sound the owner can pick: pebbles in the hand, by the water, on felt. Each
+//! is one base stone (`Stone`), and a key's stone is the base stone scaled by a size (`sizes`):
+//! frequencies and noise bands divide by it; decays, rises and settle times multiply by it. A
+//! bigger stone is lower, slower and rounder. A family need not be made of stones: `recipe` is
+//! the one place that says how a family's voices are built, and one that is added there is
+//! rendered, banked and tested like these.
 //!
-//! Where the #385 table is shorter than the reference, the reference's reading is the one
-//! implemented (coordinator decision, 2026-11-30):
-//! - "decays ×0.8 / ×1.2 / ×1.3 / ×1.35" (`long`) lengthens only the FIRST decay of each mode
-//!   group, the one that carries the "tok": the cap's 22 ms and the low body's 10 ms. The higher
-//!   modes keep (11, 6, 3) ms and (7, 5) ms.
-//! - Nav's "contact band ×1.2" (`bright`) raises the band's lower edge to 1800 × 1.2 Hz and
-//!   shortens the contact's decay to 0.3 / 1.2 ms. The upper edge stays at 9 kHz.
-//! - The catch (`mod_latch`) and the repeat ticks use drive 1.1, as the reference does; the
-//!   table's "drive 1.6" is for the presses.
+//! The reference implementation is `pebble.js`, whose code the design's Sound board carries too
+//! (`pebbleFamily`, `pebbleVoice`). It follows this file step for step, down to the order the
+//! random numbers are drawn in. Every number of a recipe is data, and the recipe test compares
+//! each one with the reference's: a sound cannot change without that test changing too.
 //!
-//! Deliberate differences from the reference. The first three are what make every seed pass
-//! #385's tests; undoing one of them while tuning by ear fails the test named with it:
-//! 1. A 300 Hz second-order Butterworth high-pass after the tanh. The reference has none;
-//!    without it up to 2.9% of a voice's energy sits below 300 Hz (the skirt of the damped sines
-//!    plus the tanh's intermodulation), with it every voice is under 0.5%. Phone speakers cannot
-//!    play that band anyway. It costs Esc's 470 Hz fundamental about 0.7 dB. (Test: under 1% of
-//!    the energy below 300 Hz.)
-//! 2. Order: tanh, high-pass, then the 10 ms squared fade, so the filter's tail also ends at
-//!    zero. The reference fades first and saturates after. (Test: a silent last sample.)
-//! 3. The cap modes and the implied low body share one ±1.5% jitter of f0. The reference draws
-//!    two, which lets harmonic 2 of f0/2 beat against f0 and carry energy into the tail: with
-//!    some seeds Enter then has under 90% of its energy inside 40 ms. (Test: 90% inside 40 ms.)
-//! 4. The repeat ticks' frequency is jittered ±1.5% per rendering like every other voice (#385:
-//!    "two renderings per sound"); the reference renders each tick once, unjittered.
+//! Three things here are what make every family and every seed pass #385's tests; undoing one
+//! while tuning by ear fails the test named with it:
+//! 1. The 300 Hz high-pass after the tanh. Without it the skirt of the damped sines and the
+//!    tanh's intermodulation leave over 1% of a voice's energy below 300 Hz, which a phone
+//!    speaker cannot play and only rattles at. (Test: under 1% of the energy below 300 Hz.)
+//! 2. Order: tanh, the filters, then the fade, so the filters' tails also end at zero. (Test: a
+//!    silent last sample.)
+//! 3. Short decays: a press has at least 90% of its energy inside its first 40 ms. (Test: 90%
+//!    inside 40 ms.)
 const std = @import("std");
 
 /// Number of distinct renderings pre-computed per voice for round-robin alternation.
 pub const variants_per_voice: usize = 2;
 
-/// Default base seed matching the reference implementations (`Sound.dc.html` and `synth.py`).
+/// Default base seed, the reference implementation's.
 pub const default_seed: u32 = 7;
 
 /// Target peak level of every rendered voice buffer, in dBFS.
 pub const peak_dbfs: f32 = -3.0;
 
-/// Supported sample-rate bounds in Hz. 16 kHz is the lowest common rate whose Nyquist (8 kHz)
-/// clears the highest mode (the catch's 3.9 kHz × 1.9 = 7.41 kHz, plus jitter). Below it the top
-/// modes fold back down: at 8 kHz the catch has 2 to 3% of its energy below 300 Hz, over #385's
-/// 1%.
+/// Supported sample-rate bounds in Hz: the range the voices are tested over. Every mode of every
+/// family is under 2.5 kHz, far below the lowest rate's Nyquist (8 kHz), so nothing folds back.
 pub const min_sample_rate: u32 = 16_000;
 pub const max_sample_rate: u32 = 192_000;
 
 /// Errors returned while rendering a voice or building a `Bank`.
 pub const Error = error{InvalidSampleRate} || std.mem.Allocator.Error;
 
-/// The eleven synthesized key sounds from the #385 table.
+/// The sounds the owner can pick between (Settings, Key sounds). The names are the stored
+/// setting's values and the codes cross JNI: neither may change once shipped. A family added
+/// here needs its recipes in `recipe` and its values in the recipe test, nothing else.
+pub const Family = enum(u8) {
+    /// Pebbles in the hand: a dry, round "tok".
+    hand = 0,
+    /// Pebbles by the water: a clear, round note whose pitch eases down as it rings.
+    water = 1,
+    /// Pebbles on felt: a muffled, low "tuk".
+    felt = 2,
+
+    /// All families in enum order.
+    pub const all: []const Family = std.enums.values(Family);
+
+    /// Total number of families.
+    pub const count: usize = all.len;
+
+    /// The family a new installation plays.
+    pub const default: Family = .hand;
+
+    /// Decodes a JNI integer family code, returning null for any unknown value.
+    pub fn fromCode(code: i32) ?Family {
+        return std.enums.fromInt(Family, code);
+    }
+
+    /// The family stored under `name` (the enum's own names), or null for any other text.
+    pub fn fromName(name: []const u8) ?Family {
+        return std.meta.stringToEnum(Family, name);
+    }
+
+    /// What makes this family as loud as the others, in dB. Every voice is rendered to the same
+    /// peak, but a family whose stones ring shorter carries less energy at that peak and sounds
+    /// quieter. derived: the reference's `trim_db`, the A-weighted energy of the family's base
+    /// key against the sound #385 first shipped with, measured on the Sound board's buffers.
+    pub fn trimDb(self: Family) f32 {
+        return switch (self) {
+            .hand => stones.hand.trim_db,
+            .water => stones.water.trim_db,
+            .felt => stones.felt.trim_db,
+        };
+    }
+};
+
+/// The eleven key sounds every family has. Their lengths and levels are the same in all of them.
 pub const Voice = enum(u8) {
-    /// Base editing key press (f0 620 Hz, 70 ms, 0 dB).
+    /// A base editing key going down (70 ms, 0 dB): the family's base stone.
     base = 0,
-    /// Navigation key press (f0 760 Hz, 55 ms, 0 dB).
+    /// A navigation key going down (55 ms, 0 dB): a smaller, higher stone.
     nav = 1,
-    /// Escape key press (f0 470 Hz, 85 ms, +1 dB).
+    /// Escape going down (85 ms, +1 dB): the biggest, lowest stone.
     esc = 2,
-    /// Modifier touch-down press (f0 560 Hz, 70 ms, 0 dB).
+    /// A modifier going down (70 ms, 0 dB): a stone a little bigger than a base key's.
     mod_down = 3,
-    /// Modifier latch catch on finger up (3.9 kHz metal catch, 20 ms, -6 dB).
+    /// A modifier latching as the finger lifts (55 ms, -12 dB): two small stones seating, the
+    /// second one `latch_second_ms` after the first.
     mod_latch = 4,
-    /// Modifier unlatch on finger up (release at f0 520 Hz, 40 ms, -9 dB).
+    /// A modifier letting go as the finger lifts (40 ms, -10 dB): one short stone, its pitch
+    /// easing down.
     mod_unlatch = 5,
-    /// Space bar press with stabiliser touch at 4.5 ms (f0 520 Hz, 90 ms, 0 dB).
+    /// Space going down (90 ms, 0 dB): a big stone, then a small one beside it 6.5 ms later.
     space = 6,
-    /// Enter key press (f0 540 Hz, 90 ms, +1 dB).
+    /// Enter going down (90 ms, +1 dB): a big stone with the fullest body.
     enter = 7,
-    /// Standard key release on finger up (f0 620 Hz, 40 ms, -9 dB).
+    /// A finger lifting off a key (40 ms, -10 dB): a small, short touch whose pitch eases up.
     release = 8,
-    /// Held-key repeat tick A (2.65 kHz, 18 ms, repeat level curve).
+    /// Held-key repeat grain A (18 ms, along the repeat level curve).
     tick_a = 9,
-    /// Held-key repeat tick B (2.38 kHz, 18 ms, repeat level curve).
+    /// Held-key repeat grain B (18 ms): grain A, 6% lower.
     tick_b = 10,
 
     /// All voices in enum order.
@@ -88,14 +125,14 @@ pub const Voice = enum(u8) {
     /// Total number of voices.
     pub const count: usize = all.len;
 
-    /// Voice duration in milliseconds from the #385 table.
+    /// Voice duration in milliseconds.
     pub fn durationMs(self: Voice) u32 {
         return switch (self) {
             .base => 70,
             .nav => 55,
             .esc => 85,
             .mod_down => 70,
-            .mod_latch => 20,
+            .mod_latch => 55,
             .mod_unlatch => 40,
             .space => 90,
             .enter => 90,
@@ -105,15 +142,15 @@ pub const Voice = enum(u8) {
         };
     }
 
-    /// Nominal playback level in dB from the #385 table. Repeat ticks start at -14 dB and ease
-    /// down to -22 dB in `KeyMixer` over ~0.6 s of holding.
+    /// Nominal playback level in dB. Repeat ticks start at -16 dB and ease down to -24 dB in
+    /// `KeyMixer` over ~0.6 s of holding.
     pub fn nominalLevelDb(self: Voice) f32 {
         return switch (self) {
             .base, .nav, .mod_down, .space => 0.0,
             .esc, .enter => 1.0,
-            .mod_latch => -6.0,
-            .mod_unlatch, .release => -9.0,
-            .tick_a, .tick_b => -14.0,
+            .mod_latch => -12.0,
+            .mod_unlatch, .release => -10.0,
+            .tick_a, .tick_b => -16.0,
         };
     }
 
@@ -150,18 +187,19 @@ pub fn voiceSeed(base_seed: u32, voice: Voice, variant: u1) u32 {
     return x;
 }
 
-/// Pre-rendered bank holding all `Voice.count` voices, `variants_per_voice` variants each, packed
-/// into one contiguous f32 slab. Value-movable: stores offsets rather than internal pointers.
+/// Pre-rendered bank holding all `Voice.count` voices of one family, `variants_per_voice` variants
+/// each, packed into one contiguous f32 slab. Value-movable: stores offsets rather than internal pointers.
 pub const Bank = struct {
     sample_rate: u32,
+    family: Family,
     seed: u32,
     storage: []f32,
     offsets: [Voice.count][variants_per_voice]usize,
     lengths: [Voice.count][variants_per_voice]usize,
 
-    /// Renders every voice and both of its variants at `sample_rate` using deterministic seeds
-    /// derived from `seed`. Caller frees with `deinit`.
-    pub fn init(gpa: std.mem.Allocator, sample_rate: u32, seed: u32) Error!Bank {
+    /// Renders every voice of `family` and both of its variants at `sample_rate` using
+    /// deterministic seeds derived from `seed`. Caller frees with `deinit`.
+    pub fn init(gpa: std.mem.Allocator, sample_rate: u32, family: Family, seed: u32) Error!Bank {
         try validateSampleRate(sample_rate);
 
         var offsets: [Voice.count][variants_per_voice]usize = undefined;
@@ -200,7 +238,7 @@ pub const Bank = struct {
                     work[0..len],
                     contact_scratch,
                     sample_rate,
-                    voice,
+                    recipe(family, voice),
                     v_seed,
                 );
             }
@@ -208,6 +246,7 @@ pub const Bank = struct {
 
         return .{
             .sample_rate = sample_rate,
+            .family = family,
             .seed = seed,
             .storage = storage,
             .offsets = offsets,
@@ -235,10 +274,10 @@ pub const Bank = struct {
     }
 };
 
-/// Renders a single voice into a newly allocated mono f32 buffer at `sample_rate` with `seed`.
-/// Same `(sample_rate, voice, seed)` always produces bit-for-bit identical samples. Caller frees
-/// with `gpa.free`.
-pub fn renderVoice(gpa: std.mem.Allocator, sample_rate: u32, voice: Voice, seed: u32) Error![]f32 {
+/// Renders a single voice of `family` into a newly allocated mono f32 buffer at `sample_rate`
+/// with `seed`. Same `(sample_rate, family, voice, seed)` always produces bit-for-bit identical
+/// samples. Caller frees with `gpa.free`.
+pub fn renderVoice(gpa: std.mem.Allocator, sample_rate: u32, family: Family, voice: Voice, seed: u32) Error![]f32 {
     try validateSampleRate(sample_rate);
 
     const len = sampleCount(sample_rate, voice.durationMs());
@@ -252,7 +291,7 @@ pub fn renderVoice(gpa: std.mem.Allocator, sample_rate: u32, voice: Voice, seed:
     const contact_scratch = try gpa.alloc(f64, max_contact_len);
     defer gpa.free(contact_scratch);
 
-    renderInto(out, work, contact_scratch, sample_rate, voice, seed);
+    renderInto(out, work, contact_scratch, sample_rate, recipe(family, voice), seed);
     return out;
 }
 
@@ -268,7 +307,7 @@ fn msToSamples(sample_rate: u32, ms: f64) usize {
     return @intFromFloat(raw);
 }
 
-/// Deterministic Mulberry32 PRNG matching the `Sound.dc.html` reference implementation.
+/// Deterministic Mulberry32 PRNG matching the reference implementation's.
 const Prng = struct {
     state: u32,
 
@@ -306,6 +345,9 @@ const Prng = struct {
 /// own peak and added at `at_ms` with `gain`.
 pub const Contact = struct {
     ms: f64,
+    /// Time constant of the round start: the noise swells as `1 - e^(-t / rise_ms)` before the
+    /// band filters, so the touch has no edge. 0 starts it at full level.
+    rise_ms: f64 = 0.0,
     tau_ms: f64,
     lo_hz: f64,
     hi_hz: f64,
@@ -323,8 +365,13 @@ pub const Modes = struct {
     amps: []const f64,
     /// How long the modes run, in ms; null runs them for the voice's whole length.
     ms: ?f64 = null,
-    /// How far above its frequency each mode starts (0.05 = 5%), settling over `settle_ms`.
+    /// Time constant of the round start: every mode swells as `1 - e^(-t / rise_ms)`. 0 starts
+    /// the modes at full level.
+    rise_ms: f64 = 0.0,
+    /// How far above its frequency each mode starts (0.05 = 5%; negative starts below and rises),
+    /// settling with the time constant `settle_ms`.
     settle: f64 = 0.0,
+    settle_ms: f64 = default_settle_ms,
     at_ms: f64,
     gain: f64,
     /// Uses the jitter drawn for the group before it instead of drawing its own.
@@ -343,6 +390,9 @@ pub const Layer = union(enum) {
 pub const Recipe = struct {
     layers: []const Layer,
     drive: f64,
+    /// Corner of a second-order Butterworth low-pass after the high-pass, which takes the
+    /// sparkle off the modes and the `tanh`'s overtones; null leaves the voice as it is.
+    lowpass_hz: ?f64 = null,
 };
 
 /// Attack: a raised cosine over the first `attack_ms` of every voice.
@@ -351,157 +401,226 @@ pub const attack_ms: f64 = 0.15;
 pub const fade_ms: f64 = 10.0;
 /// Corner of the second-order Butterworth high-pass every voice goes through.
 pub const highpass_hz: f64 = 300.0;
-/// Time constant of the pitch settling of `Modes.settle`, in ms.
-pub const settle_ms: f64 = 8.0;
+/// Time constant of the pitch settling of `Modes.settle` when a layer names none, in ms.
+pub const default_settle_ms: f64 = 8.0;
 /// Full width of a rendering's frequency jitter: ±1.5%.
 pub const jitter_span: f64 = 0.03;
 /// The longest contact of any recipe, in ms; sizes the scratch buffer contacts are built in.
-pub const max_contact_ms: f64 = 1.4;
+/// The felt family's Esc: its 7 ms touch on the biggest stone (× 1.26).
+pub const max_contact_ms: f64 = 8.82;
+/// When the catch's second stone lands, in ms after the first: the second pulse of the haptic
+/// catch (`KeyFeel.latch_delay_ms`). The two move together.
+pub const latch_second_ms: f64 = 35.0;
 
-/// The recipe of `voice`: the approved sound, as data. Changing a number here changes what the
-/// owner approved by ear; the recipe test holds every one of them.
-pub fn recipe(voice: Voice) Recipe {
-    return switch (voice) {
-        .base => comptime press(.{ .f0 = 620.0 }),
-        .nav => comptime press(.{ .f0 = 760.0, .bright = 1.2, .weight = 0.9, .long = 0.8 }),
-        .esc => comptime press(.{ .f0 = 470.0, .weight = 1.1, .long = 1.2 }),
-        .mod_down => comptime press(.{ .f0 = 560.0 }),
-        .mod_latch => .{ .drive = 1.1, .layers = &.{
-            .{ .contact = .{
-                .ms = 0.8,
-                .tau_ms = 0.2,
-                .lo_hz = 3000.0,
-                .hi_hz = 11000.0,
-                .at_ms = 0.0,
-                .gain = 0.5,
-            } },
-            .{ .modes = .{
-                .f_hz = 3900.0,
-                .ratios = &.{ 1.0, 1.9 },
-                .taus_ms = &.{ 2.2, 1.2 },
-                .amps = &.{ 1.0, 0.5 },
-                .at_ms = 0.2,
-                .gain = 0.5,
-            } },
-        } },
-        .mod_unlatch => comptime release(520.0),
-        .space => comptime press(.{ .f0 = 520.0, .long = 1.3, .rattle = true }),
-        .enter => comptime press(.{ .f0 = 540.0, .weight = 1.15, .long = 1.35 }),
-        .release => comptime release(620.0),
-        .tick_a => comptime tick(2650.0),
-        .tick_b => comptime tick(2380.0),
+/// The recipe of `voice` in `family`: the sound, as data. Changing a number here changes what
+/// the owner picked by ear; the recipe test holds every one of them.
+pub fn recipe(family: Family, voice: Voice) Recipe {
+    return switch (family) {
+        .hand => pebble(stones.hand, voice),
+        .water => pebble(stones.water, voice),
+        .felt => pebble(stones.felt, voice),
     };
 }
 
-/// What sets one press apart from another, in the reference implementation's terms.
-const PressParams = struct {
+/// A pebble family's base stone, the one a base key plays, and what its repeat grains are.
+const Stone = struct {
+    /// The lowest mode of the base stone, in Hz.
     f0: f64,
-    /// Nav's "contact band ×1.2": a higher lower edge and a shorter contact.
-    bright: f64 = 1.0,
-    /// The table's "gain": scales the cap and the low body, not the contact.
-    weight: f64 = 1.0,
-    /// The table's "decays ×k": scales the first decay of the cap and of the low body only.
-    long: f64 = 1.0,
-    /// Space's stabiliser touching down a few milliseconds after the stem.
-    rattle: bool = false,
+    drive: f64,
+    lowpass_hz: f64,
+    /// See `Family.trimDb`.
+    trim_db: f32,
+    /// The modes: each one's frequency over `f0`, decay and amplitude. Short voices use the
+    /// first two.
+    ratios: [3]f64,
+    taus_ms: [3]f64,
+    amps: [3]f64,
+    /// Round start of the modes.
+    rise_ms: f64,
+    /// Pitch settling of the modes: how far above, and the time constant.
+    settle: f64,
+    settle_ms: f64,
+    body_gain: f64,
+    /// The touch: the noise of the surfaces meeting.
+    touch: struct { ms: f64, rise_ms: f64, tau_ms: f64, lo_hz: f64, hi_hz: f64, gain: f64 },
+    /// Repeat grain A's lowest mode, in Hz; grain B's is `tick_b` times it.
+    tick_hz: f64,
+    tick_b: f64,
+    /// A grain's decays, over those of a stone of its size.
+    tick_decay: f64,
 };
 
-fn press(comptime p: PressParams) Recipe {
-    const stem = [_]Layer{
-        .{ .contact = .{
-            .ms = 1.4,
-            .tau_ms = 0.3 / p.bright,
-            .lo_hz = 1800.0 * p.bright,
-            .hi_hz = 9000.0,
-            .at_ms = 0.0,
-            .gain = 0.55,
-        } },
-        // The cap and the plate: inharmonic modes, the lowest one carries the "tok".
-        .{ .modes = .{
-            .f_hz = p.f0,
-            .ratios = &.{ 1.0, 2.32, 4.25, 6.8 },
-            .taus_ms = &.{ 22.0 * p.long, 11.0, 6.0, 3.0 },
-            .amps = &.{ 1.0, 0.5, 0.28, 0.12 },
-            .settle = 0.05,
-            .at_ms = 0.2,
-            .gain = 0.9 * p.weight,
-        } },
-        // The implied low body: harmonics 2, 3 and 4 of f0/2, which a phone speaker can play.
-        // It shares the cap's jitter, so its harmonic 2 stays on f0 and cannot beat against it.
-        .{ .modes = .{
-            .f_hz = p.f0 / 2.0,
-            .ratios = &.{ 2.0, 3.0, 4.0 },
-            .taus_ms = &.{ 10.0 * p.long, 7.0, 5.0 },
-            .amps = &.{ 0.45, 0.3, 0.18 },
-            .settle = 0.03,
-            .at_ms = 0.4,
-            .gain = 0.55 * p.weight,
-            .shares_jitter = true,
-        } },
+const stones = struct {
+    /// Dry and round: inharmonic ratios close to a real stone's, the plainest touch.
+    const hand: Stone = .{
+        .f0 = 660.0,
+        .drive = 0.9,
+        .lowpass_hz = 4500.0,
+        .trim_db = 5.2,
+        .ratios = .{ 1.0, 1.53, 2.37 },
+        .taus_ms = .{ 10.0, 5.0, 3.0 },
+        .amps = .{ 1.0, 0.34, 0.14 },
+        .rise_ms = 0.35,
+        .settle = 0.04,
+        .settle_ms = 4.0,
+        .body_gain = 0.9,
+        .touch = .{ .ms = 3.0, .rise_ms = 0.25, .tau_ms = 0.6, .lo_hz = 800.0, .hi_hz = 2400.0, .gain = 0.3 },
+        .tick_hz = 1180.0,
+        .tick_b = 0.94,
+        .tick_decay = 0.35,
     };
-    const stabiliser = [_]Layer{
-        .{ .contact = .{
-            .ms = 1.0,
-            .tau_ms = 0.25,
-            .lo_hz = 2200.0,
-            .hi_hz = 9000.0,
-            .at_ms = 4.5,
-            .gain = 0.25,
-        } },
-        .{ .modes = .{
-            .f_hz = p.f0 * 1.6,
-            .ratios = &.{ 1.0, 2.4 },
-            .taus_ms = &.{ 5.0, 3.0 },
-            .amps = &.{ 1.0, 0.4 },
-            .ms = 20.0,
-            .at_ms = 4.7,
-            .gain = 0.25,
-        } },
+    /// Clear and round: almost a pure tone, its pitch easing down for as long as it rings.
+    const water: Stone = .{
+        .f0 = 610.0,
+        .drive = 0.7,
+        .lowpass_hz = 3200.0,
+        .trim_db = 3.6,
+        .ratios = .{ 1.0, 2.0, 3.2 },
+        .taus_ms = .{ 13.0, 5.0, 2.5 },
+        .amps = .{ 1.0, 0.16, 0.05 },
+        .rise_ms = 1.1,
+        .settle = 0.05,
+        .settle_ms = 20.0,
+        .body_gain = 0.9,
+        .touch = .{ .ms = 4.0, .rise_ms = 0.5, .tau_ms = 0.9, .lo_hz = 500.0, .hi_hz = 1500.0, .gain = 0.14 },
+        .tick_hz = 1040.0,
+        .tick_b = 0.94,
+        .tick_decay = 0.35,
     };
-    const layers: []const Layer = if (p.rattle) &(stem ++ stabiliser) else &stem;
-    return .{ .layers = layers, .drive = 1.6 };
+    /// Muffled and low: the most noise, the shortest ring, the lowest low-pass.
+    const felt: Stone = .{
+        .f0 = 560.0,
+        .drive = 0.7,
+        .lowpass_hz = 2000.0,
+        .trim_db = 6.5,
+        .ratios = .{ 1.0, 1.5, 2.0 },
+        .taus_ms = .{ 8.0, 4.5, 3.0 },
+        .amps = .{ 1.0, 0.3, 0.12 },
+        .rise_ms = 1.6,
+        .settle = 0.05,
+        .settle_ms = 6.0,
+        .body_gain = 0.9,
+        .touch = .{ .ms = 7.0, .rise_ms = 0.8, .tau_ms = 1.8, .lo_hz = 600.0, .hi_hz = 1000.0, .gain = 0.45 },
+        .tick_hz = 900.0,
+        .tick_b = 0.94,
+        .tick_decay = 0.35,
+    };
+};
+
+/// How big each key's stone is, relative to the base key's.
+const sizes = struct {
+    const nav: f64 = 0.82;
+    const mod_down: f64 = 1.08;
+    const enter: f64 = 1.15;
+    const space: f64 = 1.2;
+    const esc: f64 = 1.26;
+    const release: f64 = 0.89;
+    /// The catch's two small stones.
+    const latch_first: f64 = 0.62;
+    const latch_second: f64 = 0.52;
+    /// The small stone beside Space's big one.
+    const space_second: f64 = 0.93;
+};
+
+/// What one stone of a voice does with the family's base stone.
+const Touch = struct {
+    size: f64 = 1.0,
+    /// How many of the base stone's modes ring.
+    partials: usize = 3,
+    /// Scales the decays, on top of the size.
+    decay: f64 = 1.0,
+    /// Scales the modes' round start, on top of the size.
+    rise: f64 = 1.0,
+    /// Scales the touch's noise.
+    touch: f64 = 1.0,
+    /// Scales the modes: the weight of the body.
+    weight: f64 = 1.0,
+    /// Scales the whole stone, noise and modes.
+    gain: f64 = 1.0,
+    /// Pitch settling other than the base stone's, and its time constant before the size.
+    settle: ?f64 = null,
+    settle_ms: ?f64 = null,
+    at_ms: f64 = 0.0,
+    /// How long the modes run; null runs them for the voice's whole length.
+    ms: ?f64 = null,
+};
+
+/// Rounded to three decimals, as the reference rounds every scaled number: what was heard and
+/// picked is the rounded value.
+fn r3(v: f64) f64 {
+    return @round(v * 1000.0) / 1000.0;
 }
 
-fn release(comptime f0: f64) Recipe {
-    return .{ .drive = 1.2, .layers = &.{
+/// One stone: its touch, then its modes. The order of every product is the reference's, so the
+/// rounding lands on the same side.
+fn stone(comptime s: Stone, comptime t: Touch) [2]Layer {
+    const n = t.partials;
+    const ratios = s.ratios[0..n].*;
+    const amps = s.amps[0..n].*;
+    const taus = comptime scaled: {
+        var out: [n]f64 = undefined;
+        for (&out, s.taus_ms[0..n]) |*tau, base| tau.* = r3(base * t.size * t.decay);
+        break :scaled out;
+    };
+    return .{
         .{ .contact = .{
-            .ms = 0.9,
-            .tau_ms = 0.22,
-            .lo_hz = 2600.0,
-            .hi_hz = 10000.0,
-            .at_ms = 0.0,
-            .gain = 0.5,
+            .ms = r3(s.touch.ms * t.size),
+            .rise_ms = r3(s.touch.rise_ms * t.size),
+            .tau_ms = r3(s.touch.tau_ms * t.size),
+            .lo_hz = r3(s.touch.lo_hz / t.size),
+            .hi_hz = r3(s.touch.hi_hz / t.size),
+            .at_ms = t.at_ms,
+            .gain = r3(s.touch.gain * t.touch * t.gain),
         } },
         .{ .modes = .{
-            .f_hz = f0 * 1.35,
-            .ratios = &.{ 1.0, 2.6, 5.1 },
-            .taus_ms = &.{ 7.0, 4.0, 2.0 },
-            .amps = &.{ 1.0, 0.45, 0.2 },
-            .at_ms = 0.15,
-            .gain = 0.7,
+            .f_hz = r3(s.f0 / t.size),
+            .ratios = &ratios,
+            .taus_ms = &taus,
+            .amps = &amps,
+            .ms = t.ms,
+            .rise_ms = r3(s.rise_ms * t.size * t.rise),
+            .settle = t.settle orelse s.settle,
+            .settle_ms = r3((t.settle_ms orelse s.settle_ms) * t.size),
+            .at_ms = t.at_ms,
+            .gain = r3(s.body_gain * t.weight * t.gain),
         } },
-    } };
+    };
 }
 
-fn tick(comptime f_hz: f64) Recipe {
-    return .{ .drive = 1.1, .layers = &.{
-        .{ .contact = .{
-            .ms = 0.5,
-            .tau_ms = 0.12,
-            .lo_hz = 2400.0,
-            .hi_hz = 9000.0,
-            .at_ms = 0.0,
-            .gain = 0.5,
-        } },
-        .{ .modes = .{
-            .f_hz = f_hz,
-            .ratios = &.{ 1.0, 2.13 },
-            .taus_ms = &.{ 2.4, 1.3 },
-            .amps = &.{ 1.0, 0.45 },
-            .at_ms = 0.1,
-            .gain = 0.8,
-        } },
-    } };
+/// A repeat grain at `f_hz`: the stone small enough to ring there, with shorter decays and a
+/// quicker start than its size alone would give, and the base stone's own settle time.
+fn grain(comptime s: Stone, comptime f_hz: f64) [2]Layer {
+    return stone(s, .{
+        .size = s.f0 / f_hz,
+        .partials = 2,
+        .decay = (f_hz / s.f0) * s.tick_decay,
+        .rise = (f_hz / s.f0) * 0.7,
+        .settle_ms = s.settle_ms * f_hz / s.f0,
+    });
+}
+
+/// The eleven voices of the pebble family whose base stone is `s`.
+fn pebble(comptime s: Stone, voice: Voice) Recipe {
+    const layers: []const Layer = switch (voice) {
+        .base => comptime &stone(s, .{}),
+        .nav => comptime &stone(s, .{ .size = sizes.nav, .weight = 0.9 }),
+        .esc => comptime &stone(s, .{ .size = sizes.esc, .weight = 1.1 }),
+        .mod_down => comptime &stone(s, .{ .size = sizes.mod_down }),
+        // Two small stones seating, the second with the haptic catch's second pulse.
+        .mod_latch => comptime &(stone(s, .{ .size = sizes.latch_first, .partials = 2, .decay = 0.7, .touch = 0.7 }) ++
+            stone(s, .{ .size = sizes.latch_second, .partials = 2, .decay = 0.75, .touch = 0.5, .at_ms = latch_second_ms, .gain = 0.55, .ms = 20.0 })),
+        // Letting go: one stone, its pitch easing down.
+        .mod_unlatch => comptime &stone(s, .{ .partials = 2, .decay = 0.6, .touch = 0.5, .settle = 0.05, .settle_ms = 10.0 }),
+        // The wide key: a big stone, then a small one touching down beside it.
+        .space => comptime &(stone(s, .{ .size = sizes.space }) ++
+            stone(s, .{ .size = sizes.space_second, .partials = 2, .decay = 0.5, .touch = 0.5, .at_ms = 6.5, .gain = 0.26, .ms = 25.0 })),
+        .enter => comptime &stone(s, .{ .size = sizes.enter, .weight = 1.15, .decay = 1.1 }),
+        // Lifting off: a smaller, shorter touch whose pitch eases up instead of down.
+        .release => comptime &stone(s, .{ .size = sizes.release, .partials = 2, .decay = 0.55, .touch = 0.45, .settle = -0.03, .settle_ms = 5.0 }),
+        .tick_a => comptime &grain(s, s.tick_hz),
+        .tick_b => comptime &grain(s, s.tick_hz * s.tick_b),
+    };
+    return .{ .layers = layers, .drive = s.drive, .lowpass_hz = s.lowpass_hz };
 }
 
 fn renderInto(
@@ -509,28 +628,45 @@ fn renderInto(
     work: []f64,
     contact_scratch: []f64,
     sample_rate: u32,
-    voice: Voice,
+    r: Recipe,
     seed: u32,
 ) void {
     std.debug.assert(out.len == work.len);
     @memset(work, 0.0);
     var rng = Prng.init(seed);
-    const voice_ms: f64 = @floatFromInt(voice.durationMs());
-    const r = recipe(voice);
 
     var jitter: f64 = 1.0;
     for (r.layers) |layer| switch (layer) {
         .contact => |c| addContact(work, contact_scratch, sample_rate, &rng, c),
         .modes => |m| {
             if (!m.shares_jitter) jitter = rng.jitterFactor();
-            addModes(work, sample_rate, m.f_hz * jitter, m, m.ms orelse voice_ms);
+            addModes(work, sample_rate, m.f_hz * jitter, m);
         },
     };
-    finish(work, sample_rate, r.drive);
+    finish(work, sample_rate, r);
 
     for (out, work) |*dst, src| {
         dst.* = @floatCast(src);
     }
+}
+
+/// The swell of a round start `t_s` seconds in: `1 - e^(-t / rise_ms)`, or 1 when there is none.
+fn roundStart(rise_ms: f64, t_s: f64) f64 {
+    if (rise_ms <= 0.0) return 1.0;
+    return 1.0 - @exp(-t_s / (rise_ms / 1000.0));
+}
+
+/// The level of the noise of `c`, before its band filters, `t_s` seconds in: the round start
+/// times the decay. It peaks at `rise × ln(1 + tau / rise)`.
+fn contactEnvelope(c: Contact, t_s: f64) f64 {
+    return roundStart(c.rise_ms, t_s) * @exp(-t_s / (c.tau_ms / 1000.0));
+}
+
+/// How far above its settled frequency a mode of `m` runs `t_s` seconds in, as a factor:
+/// `1 + settle × e^(-t / settle_ms)`.
+fn pitchBend(m: Modes, t_s: f64) f64 {
+    if (m.settle == 0.0) return 1.0;
+    return 1.0 + m.settle * @exp(-t_s / (m.settle_ms / 1000.0));
 }
 
 fn addContact(dst: []f64, scratch: []f64, sample_rate: u32, rng: *Prng, c: Contact) void {
@@ -538,7 +674,6 @@ fn addContact(dst: []f64, scratch: []f64, sample_rate: u32, rng: *Prng, c: Conta
     if (n == 0) return;
 
     const sr: f64 = @floatFromInt(sample_rate);
-    const tau_s = c.tau_ms / 1000.0;
     const a = @exp(-2.0 * std.math.pi * c.lo_hz / sr);
     const b = @exp(-2.0 * std.math.pi * c.hi_hz / sr);
 
@@ -549,7 +684,7 @@ fn addContact(dst: []f64, scratch: []f64, sample_rate: u32, rng: *Prng, c: Conta
 
     for (0..n) |i| {
         const t = @as(f64, @floatFromInt(i)) / sr;
-        const v = rng.gauss() * @exp(-t / tau_s);
+        const v = rng.gauss() * contactEnvelope(c, t);
         const y = a * (prev_y + v - prev_x);
         prev_x = v;
         prev_y = y;
@@ -567,16 +702,15 @@ fn addContact(dst: []f64, scratch: []f64, sample_rate: u32, rng: *Prng, c: Conta
 }
 
 /// Adds the modes of `m` at `f_hz` (its base frequency with the rendering's jitter applied),
-/// running for `ms`.
-fn addModes(dst: []f64, sample_rate: u32, f_hz: f64, m: Modes, ms: f64) void {
+/// running for `m.ms`, or to the end of `dst` when it names no length.
+fn addModes(dst: []f64, sample_rate: u32, f_hz: f64, m: Modes) void {
     std.debug.assert(m.ratios.len == m.taus_ms.len and m.ratios.len == m.amps.len);
-    const n = msToSamples(sample_rate, ms);
+    const n = if (m.ms) |ms| msToSamples(sample_rate, ms) else dst.len;
     const start = msToSamples(sample_rate, m.at_ms);
     if (start >= dst.len or n == 0) return;
     const count = @min(n, dst.len - start);
 
     const sr: f64 = @floatFromInt(sample_rate);
-    const settle_s: f64 = settle_ms / 1000.0;
 
     for (m.ratios, m.taus_ms, m.amps) |ratio, tau_ms, amp| {
         const tau_s = tau_ms / 1000.0;
@@ -585,22 +719,23 @@ fn addModes(dst: []f64, sample_rate: u32, f_hz: f64, m: Modes, ms: f64) void {
         var phase: f64 = 0.0;
         for (0..count) |i| {
             const t = @as(f64, @floatFromInt(i)) / sr;
-            const bend = if (m.settle == 0.0) 1.0 else 1.0 + m.settle * @exp(-t / settle_s);
-            phase += base_step * bend;
-            dst[start + i] += mode_gain * @exp(-t / tau_s) * @sin(phase);
+            phase += base_step * pitchBend(m, t);
+            dst[start + i] += mode_gain * roundStart(m.rise_ms, t) * @exp(-t / tau_s) * @sin(phase);
         }
     }
 }
 
 /// The last steps of every voice, in this order: the raised-cosine attack, the soft `tanh`
-/// saturation, the high-pass, the squared fade-out, and the peak normalisation to -3 dBFS.
-fn finish(x: []f64, sample_rate: u32, drive: f64) void {
+/// saturation, the high-pass, the recipe's low-pass, the squared fade-out, and the peak
+/// normalisation to -3 dBFS.
+fn finish(x: []f64, sample_rate: u32, r: Recipe) void {
     if (x.len == 0) return;
     applyAttack(x, sample_rate);
-    saturate(x, drive);
+    saturate(x, r.drive);
     // Removes the skirt of the damped sines and the tanh's intermodulation below 300 Hz, which a
     // phone speaker would only turn into rattle.
-    applyHighPassBiquad(x, sample_rate, highpass_hz);
+    applyBiquad(x, sample_rate, highpass_hz, .high_pass);
+    if (r.lowpass_hz) |hz| applyBiquad(x, sample_rate, hz, .low_pass);
     applyFade(x, sample_rate);
     normalisePeak(x);
 }
@@ -645,8 +780,11 @@ fn normalisePeak(x: []f64) void {
     for (x) |*s| s.* *= scale;
 }
 
-/// Second-order Butterworth high-pass biquad (Q = 1/sqrt(2)) at `cutoff_hz`.
-fn applyHighPassBiquad(x: []f64, sample_rate: u32, cutoff_hz: f64) void {
+const Pass = enum { high_pass, low_pass };
+
+/// Second-order Butterworth biquad (Q = 1/sqrt(2)) at `cutoff_hz`, passing what is above it or
+/// what is below it.
+fn applyBiquad(x: []f64, sample_rate: u32, cutoff_hz: f64, pass: Pass) void {
     const sr: f64 = @floatFromInt(sample_rate);
     const w0 = 2.0 * std.math.pi * cutoff_hz / sr;
     const c = @cos(w0);
@@ -655,8 +793,14 @@ fn applyHighPassBiquad(x: []f64, sample_rate: u32, cutoff_hz: f64) void {
     const alpha = s / (2.0 * q);
     const a0 = 1.0 + alpha;
 
-    const b0 = ((1.0 + c) * 0.5) / a0;
-    const b1 = -(1.0 + c) / a0;
+    const b0 = switch (pass) {
+        .high_pass => ((1.0 + c) * 0.5) / a0,
+        .low_pass => ((1.0 - c) * 0.5) / a0,
+    };
+    const b1 = switch (pass) {
+        .high_pass => -(1.0 + c) / a0,
+        .low_pass => (1.0 - c) / a0,
+    };
     const b2 = b0;
     const a1 = (-2.0 * c) / a0;
     const a2 = (1.0 - alpha) / a0;
@@ -768,26 +912,26 @@ test "KeySynth: lowBandEnergyRatio self-check on pure 150 Hz and 1000 Hz tones" 
     try testing.expect(lowBandEnergyRatio(&high_tone, sr, 300.0) < 0.01);
 }
 
-/// The #385 table in one place: every voice's length and level, whether it is a press, and the
-/// sample counts the length comes to at the two common rates.
-const IssueRow = struct { voice: Voice, ms: u32, db: f32, press: bool, len_48k: usize, len_44k: usize };
-const issue_table = [_]IssueRow{
+/// Every voice's length and level, whether it is a press, and the sample counts the length comes
+/// to at the two common rates. The same in every family.
+const VoiceRow = struct { voice: Voice, ms: u32, db: f32, press: bool, len_48k: usize, len_44k: usize };
+const voice_table = [_]VoiceRow{
     .{ .voice = .base, .ms = 70, .db = 0.0, .press = true, .len_48k = 3360, .len_44k = 3087 },
     .{ .voice = .nav, .ms = 55, .db = 0.0, .press = true, .len_48k = 2640, .len_44k = 2425 },
     .{ .voice = .esc, .ms = 85, .db = 1.0, .press = true, .len_48k = 4080, .len_44k = 3748 },
     .{ .voice = .mod_down, .ms = 70, .db = 0.0, .press = true, .len_48k = 3360, .len_44k = 3087 },
-    .{ .voice = .mod_latch, .ms = 20, .db = -6.0, .press = false, .len_48k = 960, .len_44k = 882 },
-    .{ .voice = .mod_unlatch, .ms = 40, .db = -9.0, .press = false, .len_48k = 1920, .len_44k = 1764 },
+    .{ .voice = .mod_latch, .ms = 55, .db = -12.0, .press = false, .len_48k = 2640, .len_44k = 2425 },
+    .{ .voice = .mod_unlatch, .ms = 40, .db = -10.0, .press = false, .len_48k = 1920, .len_44k = 1764 },
     .{ .voice = .space, .ms = 90, .db = 0.0, .press = true, .len_48k = 4320, .len_44k = 3969 },
     .{ .voice = .enter, .ms = 90, .db = 1.0, .press = true, .len_48k = 4320, .len_44k = 3969 },
-    .{ .voice = .release, .ms = 40, .db = -9.0, .press = false, .len_48k = 1920, .len_44k = 1764 },
-    .{ .voice = .tick_a, .ms = 18, .db = -14.0, .press = false, .len_48k = 864, .len_44k = 793 },
-    .{ .voice = .tick_b, .ms = 18, .db = -14.0, .press = false, .len_48k = 864, .len_44k = 793 },
+    .{ .voice = .release, .ms = 40, .db = -10.0, .press = false, .len_48k = 1920, .len_44k = 1764 },
+    .{ .voice = .tick_a, .ms = 18, .db = -16.0, .press = false, .len_48k = 864, .len_44k = 793 },
+    .{ .voice = .tick_b, .ms = 18, .db = -16.0, .press = false, .len_48k = 864, .len_44k = 793 },
 };
 
-test "KeySynth: the #385 table: every voice's length, level and press flag, in enum order" {
-    try testing.expectEqual(Voice.count, issue_table.len);
-    for (issue_table, Voice.all) |row, voice| {
+test "KeySynth: every voice's length, level and press flag, in enum order" {
+    try testing.expectEqual(Voice.count, voice_table.len);
+    for (voice_table, Voice.all) |row, voice| {
         try testing.expectEqual(voice, row.voice);
         try testing.expectEqual(row.ms, voice.durationMs());
         try testing.expectEqual(row.db, voice.nominalLevelDb());
@@ -797,15 +941,28 @@ test "KeySynth: the #385 table: every voice's length, level and press flag, in e
     }
 }
 
-// The approved sound, value by value. The numbers below are copied by hand from the reference
-// implementations (the Sound board's `build()` in `Sound.dc.html`, and `synth.py`), not from the
-// code above: a recipe constant that changes must be changed here too, on purpose. Values are
-// compared, not rendered samples, which could differ between x86-64 and aarch64.
-const ExpectedRecipe = struct { voice: Voice, drive: f64, layers: []const Layer };
+// The sounds the owner picked between, value by value. The numbers below are the reference
+// implementation's (`pebble.js`: `family('a')`, `family('b')`, `family('c')`, the layers the Sound
+// board plays), not this file's: a recipe constant that changes must be changed here too, on
+// purpose. Values are compared, not rendered samples, which could differ between x86-64 and
+// aarch64. No value is kept different from the reference's.
+const ExpectedVoice = struct { voice: Voice, layers: []const Layer };
+const ExpectedFamily = struct {
+    family: Family,
+    name: []const u8,
+    code: i32,
+    drive: f64,
+    lowpass_hz: f64,
+    trim_db: f32,
+    voices: []const ExpectedVoice,
+};
 
-fn contactAt(at_ms: f64, ms: f64, tau_ms: f64, lo_hz: f64, hi_hz: f64, gain: f64) Layer {
+/// A stone's touch: noise for `ms`, swelling over `rise_ms` and decaying over `tau_ms`, between
+/// `lo_hz` and `hi_hz`.
+fn touch(at_ms: f64, ms: f64, rise_ms: f64, tau_ms: f64, lo_hz: f64, hi_hz: f64, gain: f64) Layer {
     return .{ .contact = .{
         .ms = ms,
+        .rise_ms = rise_ms,
         .tau_ms = tau_ms,
         .lo_hz = lo_hz,
         .hi_hz = hi_hz,
@@ -814,142 +971,195 @@ fn contactAt(at_ms: f64, ms: f64, tau_ms: f64, lo_hz: f64, hi_hz: f64, gain: f64
     } };
 }
 
-/// Modes with no pitch settling and a jitter of their own, running the voice's whole length.
-fn modesAt(
+/// A stone's ring: modes at `f_hz × ratios`, swelling over `rise_ms`, starting `settle` above
+/// their pitch and settling over `settle_ms`; `ms` is null when they run the voice's length.
+fn ring(
     at_ms: f64,
     f_hz: f64,
     ratios: []const f64,
     taus_ms: []const f64,
     amps: []const f64,
+    rise_ms: f64,
+    settle: f64,
+    settle_ms: f64,
     gain: f64,
+    ms: ?f64,
 ) Layer {
     return .{ .modes = .{
         .f_hz = f_hz,
         .ratios = ratios,
         .taus_ms = taus_ms,
         .amps = amps,
+        .ms = ms,
+        .rise_ms = rise_ms,
+        .settle = settle,
+        .settle_ms = settle_ms,
         .at_ms = at_ms,
         .gain = gain,
     } };
 }
 
-const cap_ratios = [_]f64{ 1.0, 2.32, 4.25, 6.8 };
-const cap_amps = [_]f64{ 1.0, 0.5, 0.28, 0.12 };
-const low_ratios = [_]f64{ 2.0, 3.0, 4.0 };
-const low_amps = [_]f64{ 0.45, 0.3, 0.18 };
-
-/// The cap and plate of a press: `f0 × (1, 2.32, 4.25, 6.8)`, settling 5%, 0.2 ms in.
-fn cap(f0: f64, taus_ms: []const f64, gain: f64) Layer {
-    return .{ .modes = .{
-        .f_hz = f0,
-        .ratios = &cap_ratios,
-        .taus_ms = taus_ms,
-        .amps = &cap_amps,
-        .settle = 0.05,
-        .at_ms = 0.2,
-        .gain = gain,
-    } };
-}
-
-/// The implied low body of a press: harmonics 2, 3, 4 of `f0 / 2`, settling 3%, 0.4 ms in.
-/// Unlike the reference, it shares the cap's jitter: drawn apart, harmonic 2 of f0/2 beats
-/// against f0 in the tail.
-fn low(half_f0: f64, taus_ms: []const f64, gain: f64) Layer {
-    return .{ .modes = .{
-        .f_hz = half_f0,
-        .ratios = &low_ratios,
-        .taus_ms = taus_ms,
-        .amps = &low_amps,
-        .settle = 0.03,
-        .at_ms = 0.4,
-        .gain = gain,
-        .shares_jitter = true,
-    } };
-}
-
-const press_contact = contactAt(0.0, 1.4, 0.3, 1800.0, 9000.0, 0.55);
-const release_contact = contactAt(0.0, 0.9, 0.22, 2600.0, 10000.0, 0.5);
-const tick_contact = contactAt(0.0, 0.5, 0.12, 2400.0, 9000.0, 0.5);
-
-const expected_recipes = [_]ExpectedRecipe{
-    // key(620)
-    .{ .voice = .base, .drive = 1.6, .layers = &.{
-        press_contact,
-        cap(620.0, &.{ 22.0, 11.0, 6.0, 3.0 }, 0.9),
-        low(310.0, &.{ 10.0, 7.0, 5.0 }, 0.55),
+const hand_voices = [_]ExpectedVoice{
+    .{ .voice = .base, .layers = &.{
+        touch(0.0, 3.0, 0.25, 0.6, 800.0, 2400.0, 0.3),
+        ring(0.0, 660.0, &.{ 1.0, 1.53, 2.37 }, &.{ 10.0, 5.0, 3.0 }, &.{ 1.0, 0.34, 0.14 }, 0.35, 0.04, 4.0, 0.9, null),
     } },
-    // key(760, { ms: 55, bright: 1.2, weight: 0.9, long: 0.8 }). "Contact band ×1.2" is the
-    // reference's `bright`: the lower edge up to 1800 × 1.2 Hz, the decay down to 0.3 / 1.2 ms,
-    // the upper edge unchanged. "Decays ×0.8" is its `long`: the first decay of each group only.
-    .{ .voice = .nav, .drive = 1.6, .layers = &.{
-        contactAt(0.0, 1.4, 0.25, 2160.0, 9000.0, 0.55),
-        cap(760.0, &.{ 17.6, 11.0, 6.0, 3.0 }, 0.81),
-        low(380.0, &.{ 8.0, 7.0, 5.0 }, 0.495),
+    .{ .voice = .nav, .layers = &.{
+        touch(0.0, 2.46, 0.205, 0.492, 975.61, 2926.829, 0.3),
+        ring(0.0, 804.878, &.{ 1.0, 1.53, 2.37 }, &.{ 8.2, 4.1, 2.46 }, &.{ 1.0, 0.34, 0.14 }, 0.287, 0.04, 3.28, 0.81, null),
     } },
-    // key(470, { ms: 85, weight: 1.1, long: 1.2 })
-    .{ .voice = .esc, .drive = 1.6, .layers = &.{
-        press_contact,
-        cap(470.0, &.{ 26.4, 11.0, 6.0, 3.0 }, 0.99),
-        low(235.0, &.{ 12.0, 7.0, 5.0 }, 0.605),
+    .{ .voice = .esc, .layers = &.{
+        touch(0.0, 3.78, 0.315, 0.756, 634.921, 1904.762, 0.3),
+        ring(0.0, 523.81, &.{ 1.0, 1.53, 2.37 }, &.{ 12.6, 6.3, 3.78 }, &.{ 1.0, 0.34, 0.14 }, 0.441, 0.04, 5.04, 0.99, null),
     } },
-    // key(560): a plain press. The catch is its own voice (#385), not part of this one as in
-    // `synth.py`'s `latch=True`.
-    .{ .voice = .mod_down, .drive = 1.6, .layers = &.{
-        press_contact,
-        cap(560.0, &.{ 22.0, 11.0, 6.0, 3.0 }, 0.9),
-        low(280.0, &.{ 10.0, 7.0, 5.0 }, 0.55),
+    .{ .voice = .mod_down, .layers = &.{
+        touch(0.0, 3.24, 0.27, 0.648, 740.741, 2222.222, 0.3),
+        ring(0.0, 611.111, &.{ 1.0, 1.53, 2.37 }, &.{ 10.8, 5.4, 3.24 }, &.{ 1.0, 0.34, 0.14 }, 0.378, 0.04, 4.32, 0.9, null),
     } },
-    // The board's `catchUp`. Drive 1.1 as the reference has it; #385 names 1.6 for the presses.
-    .{ .voice = .mod_latch, .drive = 1.1, .layers = &.{
-        contactAt(0.0, 0.8, 0.2, 3000.0, 11000.0, 0.5),
-        modesAt(0.2, 3900.0, &.{ 1.0, 1.9 }, &.{ 2.2, 1.2 }, &.{ 1.0, 0.5 }, 0.5),
+    .{ .voice = .mod_latch, .layers = &.{
+        touch(0.0, 1.86, 0.155, 0.372, 1290.323, 3870.968, 0.21),
+        ring(0.0, 1064.516, &.{ 1.0, 1.53 }, &.{ 4.34, 2.17 }, &.{ 1.0, 0.34 }, 0.217, 0.04, 2.48, 0.9, null),
+        touch(35.0, 1.56, 0.13, 0.312, 1538.462, 4615.385, 0.083),
+        ring(35.0, 1269.231, &.{ 1.0, 1.53 }, &.{ 3.9, 1.95 }, &.{ 1.0, 0.34 }, 0.182, 0.04, 2.08, 0.495, 20.0),
     } },
-    // release(520): modes at 1.35 × 520 Hz.
-    .{ .voice = .mod_unlatch, .drive = 1.2, .layers = &.{
-        release_contact,
-        modesAt(0.15, 702.0, &.{ 1.0, 2.6, 5.1 }, &.{ 7.0, 4.0, 2.0 }, &.{ 1.0, 0.45, 0.2 }, 0.7),
+    .{ .voice = .mod_unlatch, .layers = &.{
+        touch(0.0, 3.0, 0.25, 0.6, 800.0, 2400.0, 0.15),
+        ring(0.0, 660.0, &.{ 1.0, 1.53 }, &.{ 6.0, 3.0 }, &.{ 1.0, 0.34 }, 0.35, 0.05, 10.0, 0.9, null),
     } },
-    // key(520, { ms: 90, rattle: true, long: 1.3 }): a press, then the stabiliser at 4.5 ms
-    // (modes at 1.6 × 520 Hz, running 20 ms).
-    .{ .voice = .space, .drive = 1.6, .layers = &.{
-        press_contact,
-        cap(520.0, &.{ 28.6, 11.0, 6.0, 3.0 }, 0.9),
-        low(260.0, &.{ 13.0, 7.0, 5.0 }, 0.55),
-        contactAt(4.5, 1.0, 0.25, 2200.0, 9000.0, 0.25),
-        .{ .modes = .{
-            .f_hz = 832.0,
-            .ratios = &.{ 1.0, 2.4 },
-            .taus_ms = &.{ 5.0, 3.0 },
-            .amps = &.{ 1.0, 0.4 },
-            .ms = 20.0,
-            .at_ms = 4.7,
-            .gain = 0.25,
-        } },
+    .{ .voice = .space, .layers = &.{
+        touch(0.0, 3.6, 0.3, 0.72, 666.667, 2000.0, 0.3),
+        ring(0.0, 550.0, &.{ 1.0, 1.53, 2.37 }, &.{ 12.0, 6.0, 3.6 }, &.{ 1.0, 0.34, 0.14 }, 0.42, 0.04, 4.8, 0.9, null),
+        touch(6.5, 2.79, 0.233, 0.558, 860.215, 2580.645, 0.039),
+        ring(6.5, 709.677, &.{ 1.0, 1.53 }, &.{ 4.65, 2.325 }, &.{ 1.0, 0.34 }, 0.326, 0.04, 3.72, 0.234, 25.0),
     } },
-    // key(540, { ms: 90, weight: 1.15, long: 1.35 })
-    .{ .voice = .enter, .drive = 1.6, .layers = &.{
-        press_contact,
-        cap(540.0, &.{ 29.7, 11.0, 6.0, 3.0 }, 1.035),
-        low(270.0, &.{ 13.5, 7.0, 5.0 }, 0.6325),
+    .{ .voice = .enter, .layers = &.{
+        touch(0.0, 3.45, 0.288, 0.69, 695.652, 2086.957, 0.3),
+        ring(0.0, 573.913, &.{ 1.0, 1.53, 2.37 }, &.{ 12.65, 6.325, 3.795 }, &.{ 1.0, 0.34, 0.14 }, 0.402, 0.04, 4.6, 1.035, null),
     } },
-    // release(620): modes at 1.35 × 620 Hz.
-    .{ .voice = .release, .drive = 1.2, .layers = &.{
-        release_contact,
-        modesAt(0.15, 837.0, &.{ 1.0, 2.6, 5.1 }, &.{ 7.0, 4.0, 2.0 }, &.{ 1.0, 0.45, 0.2 }, 0.7),
+    .{ .voice = .release, .layers = &.{
+        touch(0.0, 2.67, 0.223, 0.534, 898.876, 2696.629, 0.135),
+        ring(0.0, 741.573, &.{ 1.0, 1.53 }, &.{ 4.895, 2.448 }, &.{ 1.0, 0.34 }, 0.312, -0.03, 4.45, 0.9, null),
     } },
-    // tick(2650) and tick(2380). Drive 1.1 as the reference has it. Unlike the reference, the
-    // frequency takes the rendering's jitter, as every voice's does (#385: two renderings each).
-    .{ .voice = .tick_a, .drive = 1.1, .layers = &.{
-        tick_contact,
-        modesAt(0.1, 2650.0, &.{ 1.0, 2.13 }, &.{ 2.4, 1.3 }, &.{ 1.0, 0.45 }, 0.8),
+    .{ .voice = .tick_a, .layers = &.{
+        touch(0.0, 1.678, 0.14, 0.336, 1430.303, 4290.909, 0.3),
+        ring(0.0, 1180.0, &.{ 1.0, 1.53 }, &.{ 3.5, 1.75 }, &.{ 1.0, 0.34 }, 0.245, 0.04, 4.0, 0.9, null),
     } },
-    .{ .voice = .tick_b, .drive = 1.1, .layers = &.{
-        tick_contact,
-        modesAt(0.1, 2380.0, &.{ 1.0, 2.13 }, &.{ 2.4, 1.3 }, &.{ 1.0, 0.45 }, 0.8),
+    .{ .voice = .tick_b, .layers = &.{
+        touch(0.0, 1.785, 0.149, 0.357, 1344.485, 4033.455, 0.3),
+        ring(0.0, 1109.2, &.{ 1.0, 1.53 }, &.{ 3.5, 1.75 }, &.{ 1.0, 0.34 }, 0.245, 0.04, 4.0, 0.9, null),
     } },
 };
 
-/// Equal within rounding: 22 × 1.2 and the literal 26.4 need not be the same f64.
+const water_voices = [_]ExpectedVoice{
+    .{ .voice = .base, .layers = &.{
+        touch(0.0, 4.0, 0.5, 0.9, 500.0, 1500.0, 0.14),
+        ring(0.0, 610.0, &.{ 1.0, 2.0, 3.2 }, &.{ 13.0, 5.0, 2.5 }, &.{ 1.0, 0.16, 0.05 }, 1.1, 0.05, 20.0, 0.9, null),
+    } },
+    .{ .voice = .nav, .layers = &.{
+        touch(0.0, 3.28, 0.41, 0.738, 609.756, 1829.268, 0.14),
+        ring(0.0, 743.902, &.{ 1.0, 2.0, 3.2 }, &.{ 10.66, 4.1, 2.05 }, &.{ 1.0, 0.16, 0.05 }, 0.902, 0.05, 16.4, 0.81, null),
+    } },
+    .{ .voice = .esc, .layers = &.{
+        touch(0.0, 5.04, 0.63, 1.134, 396.825, 1190.476, 0.14),
+        ring(0.0, 484.127, &.{ 1.0, 2.0, 3.2 }, &.{ 16.38, 6.3, 3.15 }, &.{ 1.0, 0.16, 0.05 }, 1.386, 0.05, 25.2, 0.99, null),
+    } },
+    .{ .voice = .mod_down, .layers = &.{
+        touch(0.0, 4.32, 0.54, 0.972, 462.963, 1388.889, 0.14),
+        ring(0.0, 564.815, &.{ 1.0, 2.0, 3.2 }, &.{ 14.04, 5.4, 2.7 }, &.{ 1.0, 0.16, 0.05 }, 1.188, 0.05, 21.6, 0.9, null),
+    } },
+    .{ .voice = .mod_latch, .layers = &.{
+        touch(0.0, 2.48, 0.31, 0.558, 806.452, 2419.355, 0.098),
+        ring(0.0, 983.871, &.{ 1.0, 2.0 }, &.{ 5.642, 2.17 }, &.{ 1.0, 0.16 }, 0.682, 0.05, 12.4, 0.9, null),
+        touch(35.0, 2.08, 0.26, 0.468, 961.538, 2884.615, 0.039),
+        ring(35.0, 1173.077, &.{ 1.0, 2.0 }, &.{ 5.07, 1.95 }, &.{ 1.0, 0.16 }, 0.572, 0.05, 10.4, 0.495, 20.0),
+    } },
+    .{ .voice = .mod_unlatch, .layers = &.{
+        touch(0.0, 4.0, 0.5, 0.9, 500.0, 1500.0, 0.07),
+        ring(0.0, 610.0, &.{ 1.0, 2.0 }, &.{ 7.8, 3.0 }, &.{ 1.0, 0.16 }, 1.1, 0.05, 10.0, 0.9, null),
+    } },
+    .{ .voice = .space, .layers = &.{
+        touch(0.0, 4.8, 0.6, 1.08, 416.667, 1250.0, 0.14),
+        ring(0.0, 508.333, &.{ 1.0, 2.0, 3.2 }, &.{ 15.6, 6.0, 3.0 }, &.{ 1.0, 0.16, 0.05 }, 1.32, 0.05, 24.0, 0.9, null),
+        touch(6.5, 3.72, 0.465, 0.837, 537.634, 1612.903, 0.018),
+        ring(6.5, 655.914, &.{ 1.0, 2.0 }, &.{ 6.045, 2.325 }, &.{ 1.0, 0.16 }, 1.023, 0.05, 18.6, 0.234, 25.0),
+    } },
+    .{ .voice = .enter, .layers = &.{
+        touch(0.0, 4.6, 0.575, 1.035, 434.783, 1304.348, 0.14),
+        ring(0.0, 530.435, &.{ 1.0, 2.0, 3.2 }, &.{ 16.445, 6.325, 3.163 }, &.{ 1.0, 0.16, 0.05 }, 1.265, 0.05, 23.0, 1.035, null),
+    } },
+    .{ .voice = .release, .layers = &.{
+        touch(0.0, 3.56, 0.445, 0.801, 561.798, 1685.393, 0.063),
+        ring(0.0, 685.393, &.{ 1.0, 2.0 }, &.{ 6.364, 2.448 }, &.{ 1.0, 0.16 }, 0.979, -0.03, 4.45, 0.9, null),
+    } },
+    .{ .voice = .tick_a, .layers = &.{
+        touch(0.0, 2.346, 0.293, 0.528, 852.459, 2557.377, 0.14),
+        ring(0.0, 1040.0, &.{ 1.0, 2.0 }, &.{ 4.55, 1.75 }, &.{ 1.0, 0.16 }, 0.77, 0.05, 20.0, 0.9, null),
+    } },
+    .{ .voice = .tick_b, .layers = &.{
+        touch(0.0, 2.496, 0.312, 0.562, 801.311, 2403.934, 0.14),
+        ring(0.0, 977.6, &.{ 1.0, 2.0 }, &.{ 4.55, 1.75 }, &.{ 1.0, 0.16 }, 0.77, 0.05, 20.0, 0.9, null),
+    } },
+};
+
+const felt_voices = [_]ExpectedVoice{
+    .{ .voice = .base, .layers = &.{
+        touch(0.0, 7.0, 0.8, 1.8, 600.0, 1000.0, 0.45),
+        ring(0.0, 560.0, &.{ 1.0, 1.5, 2.0 }, &.{ 8.0, 4.5, 3.0 }, &.{ 1.0, 0.3, 0.12 }, 1.6, 0.05, 6.0, 0.9, null),
+    } },
+    .{ .voice = .nav, .layers = &.{
+        touch(0.0, 5.74, 0.656, 1.476, 731.707, 1219.512, 0.45),
+        ring(0.0, 682.927, &.{ 1.0, 1.5, 2.0 }, &.{ 6.56, 3.69, 2.46 }, &.{ 1.0, 0.3, 0.12 }, 1.312, 0.05, 4.92, 0.81, null),
+    } },
+    .{ .voice = .esc, .layers = &.{
+        touch(0.0, 8.82, 1.008, 2.268, 476.19, 793.651, 0.45),
+        ring(0.0, 444.444, &.{ 1.0, 1.5, 2.0 }, &.{ 10.08, 5.67, 3.78 }, &.{ 1.0, 0.3, 0.12 }, 2.016, 0.05, 7.56, 0.99, null),
+    } },
+    .{ .voice = .mod_down, .layers = &.{
+        touch(0.0, 7.56, 0.864, 1.944, 555.556, 925.926, 0.45),
+        ring(0.0, 518.519, &.{ 1.0, 1.5, 2.0 }, &.{ 8.64, 4.86, 3.24 }, &.{ 1.0, 0.3, 0.12 }, 1.728, 0.05, 6.48, 0.9, null),
+    } },
+    .{ .voice = .mod_latch, .layers = &.{
+        touch(0.0, 4.34, 0.496, 1.116, 967.742, 1612.903, 0.315),
+        ring(0.0, 903.226, &.{ 1.0, 1.5 }, &.{ 3.472, 1.953 }, &.{ 1.0, 0.3 }, 0.992, 0.05, 3.72, 0.9, null),
+        touch(35.0, 3.64, 0.416, 0.936, 1153.846, 1923.077, 0.124),
+        ring(35.0, 1076.923, &.{ 1.0, 1.5 }, &.{ 3.12, 1.755 }, &.{ 1.0, 0.3 }, 0.832, 0.05, 3.12, 0.495, 20.0),
+    } },
+    .{ .voice = .mod_unlatch, .layers = &.{
+        touch(0.0, 7.0, 0.8, 1.8, 600.0, 1000.0, 0.225),
+        ring(0.0, 560.0, &.{ 1.0, 1.5 }, &.{ 4.8, 2.7 }, &.{ 1.0, 0.3 }, 1.6, 0.05, 10.0, 0.9, null),
+    } },
+    .{ .voice = .space, .layers = &.{
+        touch(0.0, 8.4, 0.96, 2.16, 500.0, 833.333, 0.45),
+        ring(0.0, 466.667, &.{ 1.0, 1.5, 2.0 }, &.{ 9.6, 5.4, 3.6 }, &.{ 1.0, 0.3, 0.12 }, 1.92, 0.05, 7.2, 0.9, null),
+        touch(6.5, 6.51, 0.744, 1.674, 645.161, 1075.269, 0.059),
+        ring(6.5, 602.151, &.{ 1.0, 1.5 }, &.{ 3.72, 2.093 }, &.{ 1.0, 0.3 }, 1.488, 0.05, 5.58, 0.234, 25.0),
+    } },
+    .{ .voice = .enter, .layers = &.{
+        touch(0.0, 8.05, 0.92, 2.07, 521.739, 869.565, 0.45),
+        ring(0.0, 486.957, &.{ 1.0, 1.5, 2.0 }, &.{ 10.12, 5.693, 3.795 }, &.{ 1.0, 0.3, 0.12 }, 1.84, 0.05, 6.9, 1.035, null),
+    } },
+    .{ .voice = .release, .layers = &.{
+        touch(0.0, 6.23, 0.712, 1.602, 674.157, 1123.596, 0.203),
+        ring(0.0, 629.213, &.{ 1.0, 1.5 }, &.{ 3.916, 2.203 }, &.{ 1.0, 0.3 }, 1.424, -0.03, 4.45, 0.9, null),
+    } },
+    .{ .voice = .tick_a, .layers = &.{
+        touch(0.0, 4.356, 0.498, 1.12, 964.286, 1607.143, 0.45),
+        ring(0.0, 900.0, &.{ 1.0, 1.5 }, &.{ 2.8, 1.575 }, &.{ 1.0, 0.3 }, 1.12, 0.05, 6.0, 0.9, null),
+    } },
+    .{ .voice = .tick_b, .layers = &.{
+        touch(0.0, 4.634, 0.53, 1.191, 906.429, 1510.714, 0.45),
+        ring(0.0, 846.0, &.{ 1.0, 1.5 }, &.{ 2.8, 1.575 }, &.{ 1.0, 0.3 }, 1.12, 0.05, 6.0, 0.9, null),
+    } },
+};
+
+const expected_families = [_]ExpectedFamily{
+    .{ .family = .hand, .name = "hand", .code = 0, .drive = 0.9, .lowpass_hz = 4500.0, .trim_db = 5.2, .voices = &hand_voices },
+    .{ .family = .water, .name = "water", .code = 1, .drive = 0.7, .lowpass_hz = 3200.0, .trim_db = 3.6, .voices = &water_voices },
+    .{ .family = .felt, .name = "felt", .code = 2, .drive = 0.7, .lowpass_hz = 2000.0, .trim_db = 6.5, .voices = &felt_voices },
+};
+
+/// Equal within rounding: a product rounded to three decimals and the literal need not be the
+/// same f64.
 fn expectValue(expected: f64, actual: f64) !void {
     try testing.expectApproxEqRel(expected, actual, 1e-12);
 }
@@ -959,72 +1169,280 @@ fn expectValues(expected: []const f64, actual: []const f64) !void {
     for (expected, actual) |e, a| try expectValue(e, a);
 }
 
-test "KeySynth: every voice's recipe holds the reference implementation's values" {
-    try testing.expectEqual(Voice.count, expected_recipes.len);
-    for (expected_recipes, Voice.all) |want, voice| {
-        try testing.expectEqual(voice, want.voice);
-        const got = recipe(voice);
-        try expectValue(want.drive, got.drive);
-        try testing.expectEqual(want.layers.len, got.layers.len);
-        for (want.layers, got.layers) |want_layer, got_layer| {
-            switch (want_layer) {
-                .contact => |w| {
-                    try testing.expect(got_layer == .contact);
-                    const g = got_layer.contact;
-                    try expectValue(w.ms, g.ms);
-                    try expectValue(w.tau_ms, g.tau_ms);
-                    try expectValue(w.lo_hz, g.lo_hz);
-                    try expectValue(w.hi_hz, g.hi_hz);
-                    try testing.expectEqual(w.at_ms, g.at_ms);
-                    try expectValue(w.gain, g.gain);
-                    // A longer contact would be cut short by the scratch buffer.
-                    try testing.expect(g.ms <= max_contact_ms);
-                },
-                .modes => |w| {
-                    try testing.expect(got_layer == .modes);
-                    const g = got_layer.modes;
-                    try expectValue(w.f_hz, g.f_hz);
-                    try expectValues(w.ratios, g.ratios);
-                    try expectValues(w.taus_ms, g.taus_ms);
-                    try expectValues(w.amps, g.amps);
-                    try testing.expectEqual(w.ms, g.ms);
-                    try testing.expectEqual(w.settle, g.settle);
-                    try expectValue(w.at_ms, g.at_ms);
-                    try expectValue(w.gain, g.gain);
-                    try testing.expectEqual(w.shares_jitter, g.shares_jitter);
-                },
+test "KeySynth: every family's recipes hold the reference implementation's values" {
+    // A family with no values here fails: every one the owner can pick is held.
+    try testing.expectEqual(Family.count, expected_families.len);
+    var longest_contact_ms: f64 = 0.0;
+    for (expected_families, Family.all) |want_family, family| {
+        try testing.expectEqual(family, want_family.family);
+        try testing.expectEqual(Voice.count, want_family.voices.len);
+        try testing.expectEqual(want_family.trim_db, family.trimDb());
+        for (want_family.voices, Voice.all) |want, voice| {
+            try testing.expectEqual(voice, want.voice);
+            const got = recipe(family, voice);
+            try expectValue(want_family.drive, got.drive);
+            try expectValue(want_family.lowpass_hz, got.lowpass_hz.?);
+            try testing.expectEqual(want.layers.len, got.layers.len);
+            for (want.layers, got.layers) |want_layer, got_layer| {
+                switch (want_layer) {
+                    .contact => |w| {
+                        try testing.expect(got_layer == .contact);
+                        const g = got_layer.contact;
+                        try expectValue(w.ms, g.ms);
+                        try expectValue(w.rise_ms, g.rise_ms);
+                        try expectValue(w.tau_ms, g.tau_ms);
+                        try expectValue(w.lo_hz, g.lo_hz);
+                        try expectValue(w.hi_hz, g.hi_hz);
+                        try testing.expectEqual(w.at_ms, g.at_ms);
+                        try expectValue(w.gain, g.gain);
+                        longest_contact_ms = @max(longest_contact_ms, g.ms);
+                    },
+                    .modes => |w| {
+                        try testing.expect(got_layer == .modes);
+                        const g = got_layer.modes;
+                        try expectValue(w.f_hz, g.f_hz);
+                        try expectValues(w.ratios, g.ratios);
+                        try expectValues(w.taus_ms, g.taus_ms);
+                        try expectValues(w.amps, g.amps);
+                        try testing.expectEqual(w.ms, g.ms);
+                        try expectValue(w.rise_ms, g.rise_ms);
+                        try testing.expectEqual(w.settle, g.settle);
+                        try expectValue(w.settle_ms, g.settle_ms);
+                        try testing.expectEqual(w.at_ms, g.at_ms);
+                        try expectValue(w.gain, g.gain);
+                        // Every stone draws a jitter of its own.
+                        try testing.expect(!g.shares_jitter);
+                    },
+                }
             }
         }
+        // The catch's second stone lands with the haptic catch's second pulse.
+        try testing.expectEqual(latch_second_ms, recipe(family, .mod_latch).layers[2].contact.at_ms);
+        try testing.expectEqual(latch_second_ms, recipe(family, .mod_latch).layers[3].modes.at_ms);
     }
+    try testing.expectEqual(@as(f64, 35.0), latch_second_ms);
+    // A longer contact would be cut short by the scratch buffer; a shorter bound would do.
+    try testing.expectEqual(longest_contact_ms, max_contact_ms);
 
-    // What every voice shares.
+    // What every voice of every family shares.
     try testing.expectEqual(@as(f64, 0.15), attack_ms);
     try testing.expectEqual(@as(f64, 10.0), fade_ms);
-    try testing.expectEqual(@as(f64, 8.0), settle_ms);
+    try testing.expectEqual(@as(f64, 8.0), default_settle_ms);
     try testing.expectEqual(@as(f64, 0.03), jitter_span);
     try testing.expectEqual(@as(f32, -3.0), peak_dbfs);
     try testing.expectEqual(@as(usize, 2), variants_per_voice);
     try testing.expectEqual(@as(u32, 7), default_seed);
-    // Not in the reference: without this high-pass up to 2.9% of a voice's energy sits below
-    // 300 Hz, over #385's 1%, and a phone speaker only rattles down there.
     try testing.expectEqual(@as(f64, 300.0), highpass_hz);
 }
 
-/// Amplitude a steady `hz` tone settles to after the high-pass: sqrt(2) × its RMS over the second
-/// half of 200 ms at 48 kHz (a whole number of cycles for the tones tested).
-fn highPassedAmplitude(hz: f64) f64 {
+test "KeySynth: a family's name and code are the ones stored and sent over JNI" {
+    for (expected_families) |want| {
+        try testing.expectEqual(@as(?Family, want.family), Family.fromName(want.name));
+        try testing.expectEqual(@as(?Family, want.family), Family.fromCode(want.code));
+        try testing.expectEqualStrings(want.name, @tagName(want.family));
+    }
+    try testing.expectEqual(Family.hand, Family.default);
+    try testing.expectEqual(@as(?Family, null), Family.fromName(""));
+    try testing.expectEqual(@as(?Family, null), Family.fromName("Hand"));
+    try testing.expectEqual(@as(?Family, null), Family.fromName("pebble"));
+    try testing.expectEqual(@as(?Family, null), Family.fromCode(-1));
+    try testing.expectEqual(@as(?Family, null), Family.fromCode(@intCast(Family.count)));
+}
+
+test "KeySynth: a contact's round start swells from nothing and peaks at rise × ln(1 + tau / rise)" {
+    const sr: f64 = 192_000.0;
+    const plain: Contact = .{ .ms = 4.0, .tau_ms = 0.6, .lo_hz = 800.0, .hi_hz = 2400.0, .at_ms = 0.0, .gain = 1.0 };
+    var round = plain;
+    round.rise_ms = 0.25;
+
+    // No rise: the decay alone, to the bit, as a contact always was.
+    try testing.expectEqual(@as(f64, 0.0), plain.rise_ms);
+    for (0..768) |i| {
+        const t = @as(f64, @floatFromInt(i)) / sr;
+        try testing.expectEqual(@exp(-t / 0.0006), contactEnvelope(plain, t));
+    }
+    try testing.expectEqual(@as(f64, 1.0), contactEnvelope(plain, 0.0));
+
+    // With a rise: silent at first, a rise's worth in it is 63% of the way up, and the highest
+    // point is where the swell and the decay balance.
+    try testing.expectEqual(@as(f64, 0.0), contactEnvelope(round, 0.0));
+    try testing.expectApproxEqAbs((1.0 - @exp(-1.0)) * @exp(-0.25 / 0.6), contactEnvelope(round, 0.00025), 1e-12);
+    var peak_i: usize = 0;
+    var peak: f64 = 0.0;
+    for (0..768) |i| {
+        const e = contactEnvelope(round, @as(f64, @floatFromInt(i)) / sr);
+        if (e > peak) {
+            peak = e;
+            peak_i = i;
+        }
+    }
+    const peak_ms = 0.25 * @log(1.0 + 0.6 / 0.25);
+    try testing.expectApproxEqAbs(peak_ms, @as(f64, @floatFromInt(peak_i)) * 1000.0 / sr, 1000.0 / sr);
+
+    // The noise itself takes the envelope before its filters: the first sample out is silent with
+    // a rise and is not without one. The same seed, so the same noise.
+    var scratch: [768]f64 = undefined;
+    var with_rise: [768]f64 = @splat(0.0);
+    var without: [768]f64 = @splat(0.0);
+    var rng = Prng.init(1);
+    addContact(&with_rise, &scratch, 192_000, &rng, round);
+    rng = Prng.init(1);
+    addContact(&without, &scratch, 192_000, &rng, plain);
+    try testing.expectEqual(@as(f64, 0.0), with_rise[0]);
+    try testing.expect(without[0] != 0.0);
+    try testing.expect(with_rise[100] != 0.0);
+}
+
+/// One mode that never decays, at `f_hz`: what `addModes` writes is its envelope times the sine of
+/// its phase, so the envelope and the phase can be read back from the samples.
+fn steadyMode(f_hz: f64) Modes {
+    return .{
+        .f_hz = f_hz,
+        .ratios = &.{1.0},
+        .taus_ms = &.{std.math.inf(f64)},
+        .amps = &.{1.0},
+        .at_ms = 0.0,
+        .gain = 1.0,
+    };
+}
+
+test "KeySynth: modes' round start reaches 1 - 1/e a rise in, and no rise starts at full level" {
+    const sr: u32 = 48_000;
+    // A tone whose sine is at its top on sample 48, 1 ms in: phase 49 steps = 2.5 pi.
+    const f_hz: f64 = 1.25 * 48_000.0 / 49.0;
+    const step = 2.0 * std.math.pi * f_hz / 48_000.0;
+
+    // No rise: the sine itself, at full level from its first sample.
+    try testing.expectEqual(@as(f64, 1.0), roundStart(0.0, 0.0));
+    try testing.expectEqual(@as(f64, 1.0), roundStart(0.0, 0.001));
+    var plain: [480]f64 = @splat(0.0);
+    addModes(&plain, sr, f_hz, steadyMode(f_hz));
+    var phase: f64 = 0.0;
+    for (plain) |s| {
+        phase += step;
+        try testing.expectApproxEqAbs(@sin(phase), s, 1e-12);
+    }
+    try testing.expectApproxEqAbs(@as(f64, 1.0), plain[48], 1e-12);
+
+    // A 1 ms rise (48 samples): each sample over the sine is the swell 1 - e^(-t / rise).
+    var m = steadyMode(f_hz);
+    m.rise_ms = 1.0;
+    var round: [480]f64 = @splat(0.0);
+    addModes(&round, sr, f_hz, m);
+    try testing.expectEqual(@as(f64, 0.0), round[0]);
+    var checked: usize = 0;
+    for (round, plain, 0..) |got, sine, i| {
+        if (@abs(sine) < 0.5) continue;
+        const t_ms = @as(f64, @floatFromInt(i)) / 48.0;
+        try testing.expectApproxEqAbs(1.0 - @exp(-t_ms / 1.0), got / sine, 1e-12);
+        checked += 1;
+    }
+    try testing.expect(checked > 200);
+    // At t = rise, sample 48: 1 - 1/e = 0.632 of full level.
+    try testing.expectApproxEqAbs(@as(f64, 0.6321205588285577), round[48], 1e-12);
+}
+
+test "KeySynth: modes start at at_ms and run for their own length, or to the end of the voice" {
+    const sr: u32 = 48_000;
+    // From 1 ms (sample 48) for 2 ms (96 samples): nothing before, nothing after.
+    var m = steadyMode(1000.0);
+    m.at_ms = 1.0;
+    m.ms = 2.0;
+    var x: [480]f64 = @splat(0.0);
+    addModes(&x, sr, 1000.0, m);
+    for (x[0..48]) |s| try testing.expectEqual(@as(f64, 0.0), s);
+    try testing.expect(x[48] != 0.0);
+    try testing.expect(x[48 + 95] != 0.0);
+    for (x[48 + 96 ..]) |s| try testing.expectEqual(@as(f64, 0.0), s);
+
+    // No length named: to the last sample of the voice, at any rate.
+    m.ms = null;
+    for ([_]u32{ 16_000, 44_100, 48_000, 96_000, 192_000 }) |rate| {
+        var whole: [397]f64 = @splat(0.0);
+        // A tone that is nowhere near a zero on the last sample.
+        addModes(&whole, rate, @as(f64, @floatFromInt(rate)) / 7.3, m);
+        try testing.expect(@abs(whole[whole.len - 1]) > 1e-3);
+    }
+
+    // A length past the end of the voice stops at the end.
+    m.ms = 1000.0;
+    @memset(&x, 0.0);
+    addModes(&x, sr, 1000.0, m);
+    try testing.expect(x[x.len - 2] != 0.0);
+    // A start past the end adds nothing.
+    m.at_ms = 10.0;
+    @memset(&x, 0.0);
+    addModes(&x, sr, 1000.0, m);
+    for (x) |s| try testing.expectEqual(@as(f64, 0.0), s);
+}
+
+/// The phase steps of `samples`, a sine whose phase stays under a quarter turn: sample i minus
+/// sample i - 1, by the arcsine.
+fn phaseStep(samples: []const f64, i: usize) f64 {
+    return std.math.asin(samples[i]) - std.math.asin(samples[i - 1]);
+}
+
+test "KeySynth: each layer's pitch settles over its own settle_ms" {
+    const sr: u32 = 48_000;
+    // 20 Hz: slow enough that 10 ms of it stays inside the first quarter turn.
+    const step = 2.0 * std.math.pi * 20.0 / 48_000.0;
+    var x: [480]f64 = undefined;
+
+    // No settling: every step is the frequency's own.
+    @memset(&x, 0.0);
+    addModes(&x, sr, 20.0, steadyMode(20.0));
+    try testing.expectApproxEqRel(step, phaseStep(&x, 96), 1e-9);
+    try testing.expectEqual(@as(f64, 1.0), pitchBend(steadyMode(20.0), 0.002));
+
+    // 5% high, settling over 2 ms: at 2 ms (sample 96) the frequency is f × (1 + 0.05 / e), and
+    // it starts at f × 1.05.
+    var m = steadyMode(20.0);
+    m.settle = 0.05;
+    m.settle_ms = 2.0;
+    @memset(&x, 0.0);
+    addModes(&x, sr, 20.0, m);
+    try testing.expectApproxEqRel(step * (1.0 + 0.05 / std.math.e), phaseStep(&x, 96), 1e-9);
+    try testing.expectApproxEqRel(step * (1.0 + 0.05 * @exp(-1.0 / 96.0)), phaseStep(&x, 1), 1e-9);
+    try testing.expectApproxEqAbs(1.0 + 0.05 / std.math.e, pitchBend(m, 0.002), 1e-15);
+
+    // A layer that names no time settles over the default 8 ms (sample 384).
+    m = steadyMode(20.0);
+    m.settle = 0.05;
+    try testing.expectEqual(default_settle_ms, m.settle_ms);
+    @memset(&x, 0.0);
+    addModes(&x, sr, 20.0, m);
+    try testing.expectApproxEqRel(step * (1.0 + 0.05 / std.math.e), phaseStep(&x, 384), 1e-9);
+
+    // Below its pitch and rising, as a release does: f × (1 - 0.03 / e) a settle time in.
+    m.settle = -0.03;
+    m.settle_ms = 4.45;
+    try testing.expectApproxEqAbs(1.0 - 0.03 / std.math.e, pitchBend(m, 0.00445), 1e-15);
+    try testing.expect(pitchBend(m, 0.0) < pitchBend(m, 0.001));
+}
+
+/// Amplitude a steady `hz` tone settles to after the biquad at `cutoff_hz`: sqrt(2) × its RMS
+/// over the second half of 200 ms at 48 kHz (a whole number of cycles for the tones tested).
+fn filteredAmplitude(hz: f64, cutoff_hz: f64, pass: Pass) f64 {
     const sr: u32 = 48_000;
     var x: [9600]f64 = undefined;
     for (&x, 0..) |*s, i| {
         s.* = @sin(2.0 * std.math.pi * hz * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(sr)));
     }
-    applyHighPassBiquad(&x, sr, highpass_hz);
+    applyBiquad(&x, sr, cutoff_hz, pass);
     var sum_sq: f64 = 0.0;
     for (x[x.len / 2 ..]) |s| sum_sq += s * s;
     return @sqrt(2.0 * sum_sq / @as(f64, @floatFromInt(x.len / 2)));
 }
 
-test "KeySynth: the shared last steps: attack, saturation, high-pass, fade, peak" {
+/// What a second-order Butterworth low-pass at `cutoff_hz` leaves of a `hz` tone at 48 kHz:
+/// 1 / sqrt(1 + (f / fc)^4), with both frequencies warped as the biquad's bilinear transform
+/// warps them (tan(pi f / sr)). Far below the sample rate that is f / fc itself.
+fn lowPassGain(hz: f64, cutoff_hz: f64) f64 {
+    const ratio = @tan(std.math.pi * hz / 48_000.0) / @tan(std.math.pi * cutoff_hz / 48_000.0);
+    return 1.0 / @sqrt(1.0 + ratio * ratio * ratio * ratio);
+}
+
+test "KeySynth: the shared last steps: attack, saturation, high-pass, low-pass, fade, peak" {
     const sr: u32 = 48_000;
 
     // Attack: a raised cosine over 0.15 ms (7 samples at 48 kHz) starting from silence.
@@ -1045,18 +1463,29 @@ test "KeySynth: the shared last steps: attack, saturation, high-pass, fade, peak
 
     // Saturation: tanh(drive × x) / tanh(drive). Odd, fixed at ±1, lifting what is below.
     var sat = [_]f64{ -1.0, -0.5, 0.0, 0.5, 1.0 };
-    saturate(&sat, 1.6);
+    saturate(&sat, 0.9);
     try testing.expectApproxEqAbs(@as(f64, -1.0), sat[0], 1e-12);
     try testing.expectApproxEqAbs(@as(f64, 0.0), sat[2], 1e-12);
-    try testing.expectApproxEqAbs(std.math.tanh(@as(f64, 0.8)) / std.math.tanh(@as(f64, 1.6)), sat[3], 1e-12);
+    try testing.expectApproxEqAbs(std.math.tanh(@as(f64, 0.45)) / std.math.tanh(@as(f64, 0.9)), sat[3], 1e-12);
     try testing.expectApproxEqAbs(-sat[3], sat[1], 1e-12);
     try testing.expectApproxEqAbs(@as(f64, 1.0), sat[4], 1e-12);
-    try testing.expect(sat[3] > 0.7);
+    try testing.expect(sat[3] > 0.55);
 
     // High-pass: second-order Butterworth at 300 Hz, so |H(f)| = 1 / sqrt(1 + (300 / f)^4).
-    try testing.expectApproxEqAbs(@as(f64, 1.0) / @sqrt(17.0), highPassedAmplitude(150.0), 1e-3);
-    try testing.expectApproxEqAbs(@as(f64, std.math.sqrt1_2), highPassedAmplitude(300.0), 1e-3);
-    try testing.expectApproxEqAbs(@as(f64, 1.0) / @sqrt(1.0001), highPassedAmplitude(3000.0), 1e-3);
+    try testing.expectApproxEqAbs(@as(f64, 1.0) / @sqrt(17.0), filteredAmplitude(150.0, highpass_hz, .high_pass), 1e-3);
+    try testing.expectApproxEqAbs(@as(f64, std.math.sqrt1_2), filteredAmplitude(300.0, highpass_hz, .high_pass), 1e-3);
+    try testing.expectApproxEqAbs(@as(f64, 1.0) / @sqrt(1.0001), filteredAmplitude(3000.0, highpass_hz, .high_pass), 1e-3);
+
+    // Low-pass: second-order Butterworth, so |H(f)| = 1 / sqrt(1 + (f / fc)^4): 0.970 an octave
+    // below the corner, 0.707 on it, 0.24 an octave above (0.235 at 48 kHz, by the warp).
+    try testing.expectApproxEqAbs(lowPassGain(1000.0, 2000.0), filteredAmplitude(1000.0, 2000.0, .low_pass), 1e-4);
+    try testing.expectApproxEqAbs(@as(f64, std.math.sqrt1_2), filteredAmplitude(2000.0, 2000.0, .low_pass), 1e-4);
+    try testing.expectApproxEqAbs(lowPassGain(4000.0, 2000.0), filteredAmplitude(4000.0, 2000.0, .low_pass), 1e-4);
+    try testing.expectApproxEqAbs(@as(f64, 0.970), lowPassGain(1000.0, 2000.0), 2e-3);
+    try testing.expectApproxEqAbs(@as(f64, 0.235), lowPassGain(4000.0, 2000.0), 2e-3);
+    // The same shape at another corner, and nothing left far above it.
+    try testing.expectApproxEqAbs(@as(f64, std.math.sqrt1_2), filteredAmplitude(4500.0, 4500.0, .low_pass), 1e-4);
+    try testing.expect(filteredAmplitude(18_000.0, 2000.0, .low_pass) < 0.01);
 
     // Fade: a squared ramp over the last 10 ms (480 samples at 48 kHz), nothing before it.
     ones = @splat(1.0);
@@ -1075,102 +1504,165 @@ test "KeySynth: the shared last steps: attack, saturation, high-pass, fade, peak
     try testing.expectApproxEqAbs(target / 2.0, loud[2], 1e-12);
 }
 
-test "KeySynth: every voice matches table length, peak -3 dBFS ± 0.1, <1% energy below 300 Hz, and >=90% press energy within 40 ms at 48000 and 44100 Hz" {
-    const table = issue_table;
+/// A burst that every last step changes: a decaying 1 kHz tone on a 6 kHz one.
+fn burst() [2400]f64 {
+    var x: [2400]f64 = undefined;
+    for (&x, 0..) |*s, i| {
+        const t = @as(f64, @floatFromInt(i)) / 48_000.0;
+        s.* = @exp(-t / 0.02) * (@sin(2.0 * std.math.pi * 1000.0 * t) + 0.5 * @sin(2.0 * std.math.pi * 6000.0 * t));
+    }
+    return x;
+}
 
-    for ([_]u32{ 48_000, 44_100 }) |sr| {
-        for ([_]u32{ default_seed, 0, 42 }) |seed| {
-            var bank = try Bank.init(testing.allocator, sr, seed);
-            defer bank.deinit(testing.allocator);
+test "KeySynth: the last steps run in order, and the low-pass sits between the high-pass and the fade" {
+    const sr: u32 = 48_000;
 
-            const first_40_ms = sampleCount(sr, 40);
-            for (table) |row| {
-                const expected_len = if (sr == 48_000) row.len_48k else row.len_44k;
+    // No low-pass named: attack, tanh, high-pass, fade, peak, to the bit.
+    var got = burst();
+    finish(&got, sr, .{ .layers = &.{}, .drive = 0.9 });
+    var want = burst();
+    applyAttack(&want, sr);
+    saturate(&want, 0.9);
+    applyBiquad(&want, sr, highpass_hz, .high_pass);
+    applyFade(&want, sr);
+    normalisePeak(&want);
+    try testing.expectEqualSlices(f64, &want, &got);
 
-                for ([_]u1{ 0, 1 }) |variant| {
-                    const buf = bank.samples(row.voice, variant);
+    // With one: the same, with the low-pass after the high-pass and before the fade.
+    var got_lp = burst();
+    finish(&got_lp, sr, .{ .layers = &.{}, .drive = 0.9, .lowpass_hz = 2000.0 });
+    var want_lp = burst();
+    applyAttack(&want_lp, sr);
+    saturate(&want_lp, 0.9);
+    applyBiquad(&want_lp, sr, highpass_hz, .high_pass);
+    applyBiquad(&want_lp, sr, 2000.0, .low_pass);
+    applyFade(&want_lp, sr);
+    normalisePeak(&want_lp);
+    try testing.expectEqualSlices(f64, &want_lp, &got_lp);
+    try testing.expect(!std.mem.eql(f64, &got, &got_lp));
 
-                    // Exact table length.
-                    try testing.expectEqual(expected_len, buf.len);
+    // Faded after the filters: the last sample is the fade's last step of the filters' tail.
+    try testing.expect(@abs(got_lp[got_lp.len - 1]) < 1e-5);
+}
 
-                    // Every sample finite.
-                    for (buf) |s| try testing.expect(std.math.isFinite(s));
+test "KeySynth: every voice of every family matches its length, peak -3 dBFS ± 0.1, <1% energy below 300 Hz, and >=90% press energy within 40 ms at 48000 and 44100 Hz" {
+    for (Family.all) |family| {
+        for ([_]u32{ 48_000, 44_100 }) |sr| {
+            for ([_]u32{ default_seed, 0, 42 }) |seed| {
+                var bank = try Bank.init(testing.allocator, sr, family, seed);
+                defer bank.deinit(testing.allocator);
 
-                    // Peak within -3.0 dBFS ± 0.1 dB.
-                    try testing.expectApproxEqAbs(@as(f64, -3.0), peakDbfs(buf), 0.1);
+                const first_40_ms = sampleCount(sr, 40);
+                for (voice_table) |row| {
+                    const expected_len = if (sr == 48_000) row.len_48k else row.len_44k;
 
-                    // Energy strictly below 300 Hz under 1%.
-                    const low_ratio = lowBandEnergyRatio(buf, sr, 300.0);
-                    try testing.expect(low_ratio < 0.01);
+                    for ([_]u1{ 0, 1 }) |variant| {
+                        const buf = bank.samples(row.voice, variant);
 
-                    // For every press sound, at least 90% of energy sits in the first 40 ms.
-                    if (row.press) {
-                        const ratio_40ms = earlyEnergyRatio(buf, first_40_ms);
-                        try testing.expect(ratio_40ms >= 0.90);
+                        // Exact table length.
+                        try testing.expectEqual(expected_len, buf.len);
+
+                        // Every sample finite.
+                        for (buf) |s| try testing.expect(std.math.isFinite(s));
+
+                        // Peak within -3.0 dBFS ± 0.1 dB.
+                        try testing.expectApproxEqAbs(@as(f64, -3.0), peakDbfs(buf), 0.1);
+
+                        // Energy strictly below 300 Hz under 1%.
+                        const low_ratio = lowBandEnergyRatio(buf, sr, 300.0);
+                        try testing.expect(low_ratio < 0.01);
+
+                        // For every press sound, at least 90% of energy sits in the first 40 ms.
+                        if (row.press) {
+                            const ratio_40ms = earlyEnergyRatio(buf, first_40_ms);
+                            try testing.expect(ratio_40ms >= 0.90);
+                        }
+
+                        // The attack starts every voice from silence, and the fade-out leaves the
+                        // tail near zero: no click at either end.
+                        try testing.expectEqual(@as(f32, 0.0), buf[0]);
+                        try testing.expect(@abs(buf[buf.len - 1]) < 1e-4);
                     }
-
-                    // The attack starts every voice from silence, and the fade-out leaves the
-                    // tail near zero: no click at either end.
-                    try testing.expectEqual(@as(f32, 0.0), buf[0]);
-                    try testing.expect(@abs(buf[buf.len - 1]) < 1e-4);
                 }
             }
         }
     }
 }
 
-test "KeySynth: deterministic output for the same seed and pairwise-distinct seeds across all 22 renderings" {
-    var bank_a = try Bank.init(testing.allocator, 48_000, default_seed);
-    defer bank_a.deinit(testing.allocator);
+test "KeySynth: deterministic output for the same seed, pairwise-distinct seeds across all 22 renderings, and a sound of its own for each family" {
+    for (Family.all) |family| {
+        var bank_a = try Bank.init(testing.allocator, 48_000, family, default_seed);
+        defer bank_a.deinit(testing.allocator);
+        try testing.expectEqual(family, bank_a.family);
 
-    var bank_b = try Bank.init(testing.allocator, 48_000, default_seed);
-    defer bank_b.deinit(testing.allocator);
+        var bank_b = try Bank.init(testing.allocator, 48_000, family, default_seed);
+        defer bank_b.deinit(testing.allocator);
 
-    var all_seeds: [Voice.count * variants_per_voice]u32 = undefined;
-    var seed_idx: usize = 0;
-
-    // Same seed produces bit-for-bit identical output for every voice and variant.
-    for (Voice.all) |voice| {
-        for ([_]u1{ 0, 1 }) |variant| {
-            try testing.expectEqualSlices(f32, bank_a.samples(voice, variant), bank_b.samples(voice, variant));
-            all_seeds[seed_idx] = voiceSeed(default_seed, voice, variant);
-            seed_idx += 1;
+        // Same seed produces bit-for-bit identical output for every voice and variant.
+        for (Voice.all) |voice| {
+            for ([_]u1{ 0, 1 }) |variant| {
+                try testing.expectEqualSlices(f32, bank_a.samples(voice, variant), bank_b.samples(voice, variant));
+            }
+            // Variant 0 and variant 1 of each voice have different waveforms.
+            try testing.expect(!std.mem.eql(f32, bank_a.samples(voice, 0), bank_a.samples(voice, 1)));
         }
-        // Variant 0 and variant 1 of each voice have different waveforms.
-        try testing.expect(!std.mem.eql(f32, bank_a.samples(voice, 0), bank_a.samples(voice, 1)));
+
+        // Standalone renderVoice matches Bank for the derived per-(voice, variant) seed.
+        const single = try renderVoice(testing.allocator, 48_000, family, .enter, voiceSeed(default_seed, .enter, 1));
+        defer testing.allocator.free(single);
+        try testing.expectEqualSlices(f32, bank_a.samples(.enter, 1), single);
+
+        // Different base seed produces different audio.
+        var bank_other = try Bank.init(testing.allocator, 48_000, family, default_seed + 1);
+        defer bank_other.deinit(testing.allocator);
+        try testing.expect(!std.mem.eql(f32, bank_a.samples(.base, 0), bank_other.samples(.base, 0)));
+
+        // The families before this one sound different, voice for voice.
+        for (Family.all[0..@backingInt(family)]) |earlier| {
+            var bank_earlier = try Bank.init(testing.allocator, 48_000, earlier, default_seed);
+            defer bank_earlier.deinit(testing.allocator);
+            for (Voice.all) |voice| {
+                try testing.expect(!std.mem.eql(f32, bank_a.samples(voice, 0), bank_earlier.samples(voice, 0)));
+            }
+        }
     }
 
     // All 22 derived seeds are pairwise distinct.
+    var all_seeds: [Voice.count * variants_per_voice]u32 = undefined;
+    var seed_idx: usize = 0;
+    for (Voice.all) |voice| {
+        for ([_]u1{ 0, 1 }) |variant| {
+            all_seeds[seed_idx] = voiceSeed(default_seed, voice, variant);
+            seed_idx += 1;
+        }
+    }
     for (0..all_seeds.len) |i| {
         for (i + 1..all_seeds.len) |j| {
             try testing.expect(all_seeds[i] != all_seeds[j]);
         }
     }
-
-    // Standalone renderVoice matches Bank for the derived per-(voice, variant) seed.
-    const single = try renderVoice(testing.allocator, 48_000, .enter, voiceSeed(default_seed, .enter, 1));
-    defer testing.allocator.free(single);
-    try testing.expectEqualSlices(f32, bank_a.samples(.enter, 1), single);
-
-    // Different base seed produces different audio.
-    var bank_other = try Bank.init(testing.allocator, 48_000, default_seed + 1);
-    defer bank_other.deinit(testing.allocator);
-    try testing.expect(!std.mem.eql(f32, bank_a.samples(.base, 0), bank_other.samples(.base, 0)));
 }
 
-test "KeySynth: spectral ordering distinguishes Esc < Base < Nav and tick_b < tick_a" {
-    var bank = try Bank.init(testing.allocator, 48_000, default_seed);
-    defer bank.deinit(testing.allocator);
+test "KeySynth: in every family a bigger stone is lower: Esc < Base < Nav, and tick_b < tick_a" {
+    var base_hz: [Family.count]f64 = undefined;
+    for (Family.all, &base_hz) |family, *hz| {
+        var bank = try Bank.init(testing.allocator, 48_000, family, default_seed);
+        defer bank.deinit(testing.allocator);
 
-    const f_esc = dominantFreqHz(bank.samples(.esc, 0), 48_000, 350.0, 950.0);
-    const f_base = dominantFreqHz(bank.samples(.base, 0), 48_000, 350.0, 950.0);
-    const f_nav = dominantFreqHz(bank.samples(.nav, 0), 48_000, 350.0, 950.0);
-    try testing.expect(f_esc < f_base);
-    try testing.expect(f_base < f_nav);
+        const f_esc = dominantFreqHz(bank.samples(.esc, 0), 48_000, 350.0, 950.0);
+        const f_base = dominantFreqHz(bank.samples(.base, 0), 48_000, 350.0, 950.0);
+        const f_nav = dominantFreqHz(bank.samples(.nav, 0), 48_000, 350.0, 950.0);
+        try testing.expect(f_esc < f_base);
+        try testing.expect(f_base < f_nav);
 
-    const f_tick_b = dominantFreqHz(bank.samples(.tick_b, 0), 48_000, 2000.0, 3000.0);
-    const f_tick_a = dominantFreqHz(bank.samples(.tick_a, 0), 48_000, 2000.0, 3000.0);
-    try testing.expect(f_tick_b < f_tick_a);
+        const f_tick_b = dominantFreqHz(bank.samples(.tick_b, 0), 48_000, 700.0, 1500.0);
+        const f_tick_a = dominantFreqHz(bank.samples(.tick_a, 0), 48_000, 700.0, 1500.0);
+        try testing.expect(f_tick_b < f_tick_a);
+        hz.* = f_base;
+    }
+    // The base stones themselves: felt (560 Hz) under water (610 Hz) under hand (660 Hz).
+    try testing.expect(base_hz[@backingInt(Family.felt)] < base_hz[@backingInt(Family.water)]);
+    try testing.expect(base_hz[@backingInt(Family.water)] < base_hz[@backingInt(Family.hand)]);
 }
 
 fn dominantFreqHz(samples: []const f32, sample_rate: u32, lo_hz: f64, hi_hz: f64) f64 {
@@ -1197,21 +1689,68 @@ fn dominantFreqHz(samples: []const f32, sample_rate: u32, lo_hz: f64, hi_hz: f64
     return best_hz;
 }
 
-test "KeySynth: boundary sample rates (16000, 96000, 192000 Hz) satisfy all acoustic invariants" {
-    for ([_]u32{ min_sample_rate, 96_000, max_sample_rate }) |sr| {
-        var bank = try Bank.init(testing.allocator, sr, default_seed);
-        defer bank.deinit(testing.allocator);
+/// The A-weighting curve at `hz`, as a linear gain (1 at 1 kHz).
+fn aWeight(hz: f64) f64 {
+    const f2 = hz * hz;
+    const ra = (12194.0 * 12194.0 * f2 * f2) /
+        ((f2 + 20.6 * 20.6) * @sqrt((f2 + 107.7 * 107.7) * (f2 + 737.9 * 737.9)) * (f2 + 12194.0 * 12194.0));
+    return ra * 1.2589;
+}
 
-        const first_40_ms = sampleCount(sr, 40);
-        for (Voice.all) |voice| {
-            const expected_len = sampleCount(sr, voice.durationMs());
-            for ([_]u1{ 0, 1 }) |variant| {
-                const buf = bank.samples(voice, variant);
-                try testing.expectEqual(expected_len, buf.len);
-                try testing.expectApproxEqAbs(@as(f64, -3.0), peakDbfs(buf), 0.1);
-                try testing.expect(lowBandEnergyRatio(buf, sr, 300.0) < 0.01);
-                if (voice.isPress()) {
-                    try testing.expect(earlyEnergyRatio(buf, first_40_ms) >= 0.90);
+/// A-weighted energy of `samples` in dB, from an 8192-point zero-padded DFT (Goertzel, one bin at
+/// a time): how loud the whole sound is to an ear, more or less. Only differences mean anything.
+fn aWeightedEnergyDb(samples: []const f32, sample_rate: u32) f64 {
+    const nfft: usize = 8192;
+    std.debug.assert(samples.len <= nfft);
+    const sr_f: f64 = @floatFromInt(sample_rate);
+    var sum: f64 = 0.0;
+    for (1..nfft / 2 + 1) |k| {
+        const omega = 2.0 * std.math.pi * @as(f64, @floatFromInt(k)) / @as(f64, @floatFromInt(nfft));
+        const coeff = 2.0 * @cos(omega);
+        var s_prev: f64 = 0.0;
+        var s_prev2: f64 = 0.0;
+        for (samples) |sample| {
+            const s = @as(f64, sample) + coeff * s_prev - s_prev2;
+            s_prev2 = s_prev;
+            s_prev = s;
+        }
+        const power = s_prev * s_prev + s_prev2 * s_prev2 - coeff * s_prev * s_prev2;
+        const sides: f64 = if (k * 2 == nfft) 1.0 else 2.0;
+        const a = aWeight(@as(f64, @floatFromInt(k)) * sr_f / @as(f64, @floatFromInt(nfft)));
+        sum += sides * power * a * a;
+    }
+    return 10.0 * @log10(sum);
+}
+
+test "KeySynth: each family's trim makes its base key as loud as the others'" {
+    // At the same peak a family that rings shorter is quieter. With its trim added, every
+    // family's base key has the same A-weighted energy, to the 0.1 dB the trims are given in.
+    var trimmed: [Family.count]f64 = undefined;
+    for (Family.all, &trimmed) |family, *db| {
+        var bank = try Bank.init(testing.allocator, 48_000, family, default_seed);
+        defer bank.deinit(testing.allocator);
+        db.* = aWeightedEnergyDb(bank.samples(.base, 0), 48_000) + family.trimDb();
+    }
+    for (trimmed[1..]) |db| try testing.expectApproxEqAbs(trimmed[0], db, 0.15);
+}
+
+test "KeySynth: boundary sample rates (16000, 96000, 192000 Hz) satisfy all acoustic invariants in every family" {
+    for (Family.all) |family| {
+        for ([_]u32{ min_sample_rate, 96_000, max_sample_rate }) |sr| {
+            var bank = try Bank.init(testing.allocator, sr, family, default_seed);
+            defer bank.deinit(testing.allocator);
+
+            const first_40_ms = sampleCount(sr, 40);
+            for (Voice.all) |voice| {
+                const expected_len = sampleCount(sr, voice.durationMs());
+                for ([_]u1{ 0, 1 }) |variant| {
+                    const buf = bank.samples(voice, variant);
+                    try testing.expectEqual(expected_len, buf.len);
+                    try testing.expectApproxEqAbs(@as(f64, -3.0), peakDbfs(buf), 0.1);
+                    try testing.expect(lowBandEnergyRatio(buf, sr, 300.0) < 0.01);
+                    if (voice.isPress()) {
+                        try testing.expect(earlyEnergyRatio(buf, first_40_ms) >= 0.90);
+                    }
                 }
             }
         }
@@ -1219,13 +1758,13 @@ test "KeySynth: boundary sample rates (16000, 96000, 192000 Hz) satisfy all acou
 }
 
 test "KeySynth: rejects invalid sample rates, empties samples after deinit, and decodes Voice codes cleanly" {
-    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 0, default_seed));
-    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 8_000, default_seed));
-    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 15_999, default_seed));
-    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 192_001, default_seed));
-    try testing.expectError(error.InvalidSampleRate, renderVoice(testing.allocator, 0, .base, default_seed));
+    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 0, .hand, default_seed));
+    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 8_000, .hand, default_seed));
+    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 15_999, .hand, default_seed));
+    try testing.expectError(error.InvalidSampleRate, Bank.init(testing.allocator, 192_001, .hand, default_seed));
+    try testing.expectError(error.InvalidSampleRate, renderVoice(testing.allocator, 0, .hand, .base, default_seed));
 
-    var bank = try Bank.init(testing.allocator, 48_000, default_seed);
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, default_seed);
     bank.deinit(testing.allocator);
     for (Voice.all) |voice| {
         try testing.expectEqual(@as(usize, 0), bank.samples(voice, 0).len);

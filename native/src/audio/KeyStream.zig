@@ -1,16 +1,20 @@
 //! The key sounds' output (#385): one AAudio stream in the low-latency performance mode, with
 //! the usage "assistance sonification", fed by `KeyPlayer.zig` from its data callback. jni.zig
 //! exposes `open`, `close`, `play`, `repeatTick`, `currentState`, `framesRendered` and `report`
-//! to Kotlin (io.github.yhzion.velo.KeySoundNative).
+//! to Kotlin (io.github.yhzion.velo.KeySoundNative). `setFamily` and `setVolume` pick which sound
+//! plays and how loud.
 //!
 //! Threads:
-//! - Any thread asks: `open` and `close` only note what is wanted and wake the stream's thread,
-//!   so they return at once (they are fit for the main thread). `play` and `repeatTick` queue a
-//!   command; a lock serialises them, since the queue takes one producer.
+//! - Any thread asks: `open`, `close` and `setFamily` only note what is wanted and wake the
+//!   stream's thread, so they return at once (they are fit for the main thread). `play` and
+//!   `repeatTick` queue a command; a lock serialises them, since the queue takes one producer.
+//!   `setVolume` stores a value the audio thread reads.
 //! - The stream's thread ("velo-keysound"), one for the process, started by the first `open`:
-//!   it alone opens, starts, stops and closes the stream, and renders the voices (`Bank`) once
-//!   for each sample rate a stream came up with. Opening and closing a stream wait on the audio
-//!   service, and rendering the voices takes tens of milliseconds.
+//!   it alone opens, starts, stops and closes the stream, and renders the voices (`Bank`) of the
+//!   one family wanted, once for each sample rate a stream came up with. Opening and closing a
+//!   stream wait on the audio service, and rendering the voices takes tens of milliseconds. A
+//!   stream playing another family than the one wanted is closed and opened again with the new
+//!   voices: the bank must not change under the callback.
 //! - AAudio's real-time thread runs `onData`: `KeyPlayer.fill`, with no lock and no allocation.
 //! - AAudio runs `onError` when the stream is cut off (the output device went away), on a
 //!   thread of its own or on the real-time thread once its last callback is done. AAudio
@@ -20,12 +24,14 @@
 //! A stream that cannot open (no output device, as on an emulator started without audio) leaves
 //! the state `failed` and is tried again at the next `open`. Nothing here is fatal.
 //!
-//! Only the pure parts are tested on the host (`nextStep`, `latencyMicros`, the report's
-//! order and the state's codes): the rest needs libaaudio.
+//! Only the parts that need no stream are tested on the host (`nextStep`, `bankFits`,
+//! `voicesFor`, `latencyMicros`, the report's order and the state's codes): the rest needs
+//! libaaudio.
 const std = @import("std");
 const jni = @import("../sys/jni.zig");
 const Trace = @import("pane").Trace;
 const KeySynth = @import("KeySynth.zig");
+const KeyMixer = @import("KeyMixer.zig");
 const KeyPlayer = @import("KeyPlayer.zig");
 
 const gpa = std.heap.c_allocator;
@@ -155,11 +161,14 @@ pub fn latencyMicros(frames_written: i64, at_frame: i64, at_ns: i64, now_ns: i64
 
 // ---- State ----
 
-/// Guards `wanted`, `dirty` and `serving`; the stream's thread sleeps on `wake` under it.
+/// Guards `wanted`, `family_wanted`, `dirty` and `serving`; the stream's thread sleeps on `wake`
+/// under it.
 var lock: std.c.pthread_mutex_t = .{};
 var wake: std.c.pthread_cond_t = .{};
 /// Whether a stream is wanted: the last of `open` and `close`.
 var wanted = false;
+/// Whose voices the stream plays: the last `setFamily`.
+var family_wanted: KeySynth.Family = .default;
 /// Set by whoever changes what the stream's thread acts on, with `wake` signalled.
 var dirty = false;
 /// Whether the stream's thread was started.
@@ -184,8 +193,8 @@ var generation: usize = 0;
 /// report about an older stream cannot hide one about the current stream.
 var lost_generation = std.atomic.Value(usize).init(0);
 
-/// The voices at the rate of the last stream. The stream's thread alone touches it, and only
-/// with no stream open; it is kept across streams of the same rate.
+/// The voices of the last stream: one family's, at its rate. The stream's thread alone touches
+/// it, and changes it only with no stream open; it is kept across streams it fits.
 var bank: ?KeySynth.Bank = null;
 
 // ---- Any thread ----
@@ -218,6 +227,31 @@ fn want(value: bool) void {
         serving = true;
     }
     _ = std.c.pthread_cond_signal(&wake);
+}
+
+/// Asks for the voices of the family with code `family_code` (`KeySynth.Family`'s). A stream that
+/// is playing another family is replaced on the stream's thread, soon after; with none open the
+/// next one starts with them. False for an unknown code, which changes nothing.
+pub fn setFamily(family_code: i32) bool {
+    const family = KeySynth.Family.fromCode(family_code) orelse return false;
+    _ = std.c.pthread_mutex_lock(&lock);
+    defer _ = std.c.pthread_mutex_unlock(&lock);
+    if (family_wanted == family) return true;
+    family_wanted = family;
+    // With no thread there is no stream to replace: the first `open` reads the family.
+    if (serving) {
+        dirty = true;
+        _ = std.c.pthread_cond_signal(&wake);
+    }
+    return true;
+}
+
+/// Plays at the volume with code `volume_code` (`KeyMixer.Volume`'s) from the next press on.
+/// False for an unknown code, which changes nothing.
+pub fn setVolume(volume_code: i32) bool {
+    const volume = KeyMixer.Volume.fromCode(volume_code) orelse return false;
+    player.setVolume(volume);
+    return true;
 }
 
 /// Queues the voice with code `voice_code` for a key at `bar_position` across the bar (0 to 1).
@@ -274,11 +308,32 @@ pub fn report() Report {
 /// (a stream that was lost is replaced), or neither.
 pub const Step = struct { shut: bool, start: bool };
 
-/// The thread's next step from three facts: whether a stream is wanted (`want_open`), whether
-/// one is open (`is_open`), and whether the open one was reported lost (`lost`).
-pub fn nextStep(want_open: bool, is_open: bool, lost: bool) Step {
-    const shut_it = is_open and (!want_open or lost);
+/// The thread's next step from four facts: whether a stream is wanted (`want_open`), whether
+/// one is open (`is_open`), whether the open one was reported lost (`lost`), and whether it plays
+/// another family than the one wanted (`stale`).
+pub fn nextStep(want_open: bool, is_open: bool, lost: bool, stale: bool) Step {
+    const shut_it = is_open and (!want_open or lost or stale);
     return .{ .shut = shut_it, .start = want_open and (!is_open or shut_it) };
+}
+
+/// Whether voices rendered at `have_rate` for `have_family` are the ones a stream at `rate`
+/// wants for `family`: both must match, or they are rendered again.
+pub fn bankFits(have_rate: u32, have_family: KeySynth.Family, rate: i32, family: KeySynth.Family) bool {
+    return rate >= 0 and have_rate == @as(u32, @intCast(rate)) and have_family == family;
+}
+
+/// The voices of `family` at `rate` in `slot`: the ones it holds when they fit, or else new ones
+/// rendered in their place (tens of milliseconds). On an error the slot is left empty. Only
+/// with no stream running: a callback could be reading what is freed here.
+pub fn voicesFor(allocator: std.mem.Allocator, slot: *?KeySynth.Bank, rate: i32, family: KeySynth.Family) KeySynth.Error!*const KeySynth.Bank {
+    if (slot.*) |*old| {
+        if (bankFits(old.sample_rate, old.family, rate, family)) return old;
+        old.deinit(allocator);
+        slot.* = null;
+    }
+    if (rate < 0) return error.InvalidSampleRate;
+    slot.* = try KeySynth.Bank.init(allocator, @intCast(rate), family, KeySynth.default_seed);
+    return &slot.*.?;
 }
 
 fn serve() void {
@@ -288,12 +343,15 @@ fn serve() void {
         while (!dirty) _ = std.c.pthread_cond_wait(&wake, &lock);
         dirty = false;
         const want_open = wanted;
+        const family = family_wanted;
         _ = std.c.pthread_mutex_unlock(&lock);
 
-        const step = nextStep(want_open, stream != null, lost_generation.load(.acquire) == generation);
+        // An open stream plays from `bank`, so its family is the stream's.
+        const stale = if (bank) |b| b.family != family else false;
+        const step = nextStep(want_open, stream != null, lost_generation.load(.acquire) == generation, stale);
         if (step.shut) shut();
         if (step.start) {
-            if (!start()) state.store(.failed, .release);
+            if (!start(family)) state.store(.failed, .release);
         } else if (!want_open) {
             state.store(.closed, .release);
         }
@@ -302,9 +360,9 @@ fn serve() void {
     }
 }
 
-/// Opens a stream on the device that is there now and starts it. False when it would not; the
-/// reason is logged.
-fn start() bool {
+/// Opens a stream on the device that is there now and starts it with the voices of `family`.
+/// False when it would not; the reason is logged.
+fn start(family: KeySynth.Family) bool {
     var made: ?*AAudioStreamBuilder = null;
     const built = AAudio_createStreamBuilder(&made);
     const builder = made orelse return refused("no stream builder", built);
@@ -338,23 +396,16 @@ fn start() bool {
     const burst = AAudioStream_getFramesPerBurst(s);
     if (burst > 0) _ = AAudioStream_setBufferSizeInFrames(s, burst * buffer_bursts);
 
-    // The voices at this stream's rate: rendered here, off every thread that draws or plays.
-    if (bank) |*old| {
-        if (old.sample_rate != rate) {
-            old.deinit(gpa);
-            bank = null;
-        }
-    }
-    if (bank == null) {
-        bank = KeySynth.Bank.init(gpa, @intCast(rate), KeySynth.default_seed) catch {
-            jni.log(.err, "keysound: the voices could not be rendered at {d} Hz; key sounds stay off", .{rate});
-            _ = AAudioStream_close(s);
-            return false;
-        };
-    }
+    // The family's voices at this stream's rate: rendered here, off every thread that draws or
+    // plays, and with no stream running that could be reading the old ones.
+    const voices = voicesFor(gpa, &bank, rate, family) catch {
+        jni.log(.err, "keysound: the {s} voices could not be rendered at {d} Hz; key sounds stay off", .{ @tagName(family), rate });
+        _ = AAudioStream_close(s);
+        return false;
+    };
 
     channel_count.store(@intCast(channels), .release);
-    player.attach(&bank.?);
+    player.attach(voices);
     {
         _ = std.c.pthread_mutex_lock(&stream_lock);
         defer _ = std.c.pthread_mutex_unlock(&stream_lock);
@@ -374,8 +425,8 @@ fn start() bool {
         return refused("the stream would not start", started);
     }
     state.store(.open, .release);
-    jni.log(.info, "keysound: stream open, {d} Hz, {d} channels, burst {d}, buffer {d} of {d} frames, performance mode {d}", .{
-        rate, channels, burst, facts.buffer_frames, facts.buffer_capacity_frames, facts.performance_mode,
+    jni.log(.info, "keysound: stream open, {s} voices, {d} Hz, {d} channels, burst {d}, buffer {d} of {d} frames, performance mode {d}", .{
+        @tagName(family), rate, channels, burst, facts.buffer_frames, facts.buffer_capacity_frames, facts.performance_mode,
     });
     return true;
 }
@@ -441,7 +492,7 @@ fn onError(_: *AAudioStream, user: ?*anyopaque, err: i32) callconv(.c) void {
 const testing = std.testing;
 
 test "KeyStream: the stream's thread opens, closes or replaces the stream as wanted" {
-    const Case = struct { want_open: bool, is_open: bool, lost: bool, shut: bool, start: bool };
+    const Case = struct { want_open: bool, is_open: bool, lost: bool, stale: bool = false, shut: bool, start: bool };
     const cases = [_]Case{
         // Nothing wanted, nothing there: nothing to do. A loss reported with no stream is stale.
         .{ .want_open = false, .is_open = false, .lost = false, .shut = false, .start = false },
@@ -456,12 +507,85 @@ test "KeyStream: the stream's thread opens, closes or replaces the stream as wan
         .{ .want_open = true, .is_open = true, .lost = false, .shut = false, .start = false },
         // Wanted and cut off (the device went away): replaced.
         .{ .want_open = true, .is_open = true, .lost = true, .shut = true, .start = true },
+        // Wanted and playing another family than the one picked: replaced, lost or not.
+        .{ .want_open = true, .is_open = true, .lost = false, .stale = true, .shut = true, .start = true },
+        .{ .want_open = true, .is_open = true, .lost = true, .stale = true, .shut = true, .start = true },
+        // Another family picked with no stream open: nothing to replace. The next stream, when
+        // one is wanted, starts with it.
+        .{ .want_open = false, .is_open = false, .lost = false, .stale = true, .shut = false, .start = false },
+        .{ .want_open = true, .is_open = false, .lost = false, .stale = true, .shut = false, .start = true },
+        // No longer wanted and stale: closed, and not opened again for the new family.
+        .{ .want_open = false, .is_open = true, .lost = false, .stale = true, .shut = true, .start = false },
     };
     for (cases) |c| {
-        const step = nextStep(c.want_open, c.is_open, c.lost);
+        const step = nextStep(c.want_open, c.is_open, c.lost, c.stale);
         try testing.expectEqual(c.shut, step.shut);
         try testing.expectEqual(c.start, step.start);
     }
+}
+
+test "KeyStream: the voices are kept for a stream of the same rate and family, and rendered again for any other" {
+    try testing.expect(bankFits(48_000, .hand, 48_000, .hand));
+    try testing.expect(bankFits(44_100, .felt, 44_100, .felt));
+    // Another rate (the output device changed), another family (the owner picked one), or both.
+    try testing.expect(!bankFits(48_000, .hand, 44_100, .hand));
+    try testing.expect(!bankFits(48_000, .hand, 48_000, .water));
+    try testing.expect(!bankFits(48_000, .hand, 44_100, .felt));
+    // A rate no stream has.
+    try testing.expect(!bankFits(48_000, .hand, -48_000, .hand));
+}
+
+test "KeyStream: a stream gets the voices of the family wanted, rendered once" {
+    var slot: ?KeySynth.Bank = null;
+    defer if (slot) |*b| b.deinit(testing.allocator);
+
+    // Nothing yet: rendered for the family and the rate asked.
+    const felt = try voicesFor(testing.allocator, &slot, 48_000, .felt);
+    try testing.expectEqual(KeySynth.Family.felt, felt.family);
+    try testing.expectEqual(@as(u32, 48_000), felt.sample_rate);
+    var reference = try KeySynth.Bank.init(testing.allocator, 48_000, .felt, KeySynth.default_seed);
+    defer reference.deinit(testing.allocator);
+    try testing.expectEqualSlices(f32, reference.samples(.base, 0), felt.samples(.base, 0));
+
+    // The same again (the stream was lost and reopened): the same samples, not rendered again.
+    const kept = felt.storage.ptr;
+    const again = try voicesFor(testing.allocator, &slot, 48_000, .felt);
+    try testing.expectEqual(kept, again.storage.ptr);
+
+    // Another family: its voices take the place of the old ones.
+    const water = try voicesFor(testing.allocator, &slot, 48_000, .water);
+    try testing.expectEqual(KeySynth.Family.water, water.family);
+    try testing.expect(!std.mem.eql(f32, reference.samples(.base, 0), water.samples(.base, 0)));
+
+    // Another rate: rendered again at it.
+    const slower = try voicesFor(testing.allocator, &slot, 44_100, .water);
+    try testing.expectEqual(@as(u32, 44_100), slower.sample_rate);
+    try testing.expectEqual(KeySynth.sampleCount(44_100, 70), slower.samples(.base, 0).len);
+
+    // A rate the voices cannot be rendered at: an error, and nothing is left to play from.
+    try testing.expectError(error.InvalidSampleRate, voicesFor(testing.allocator, &slot, 8_000, .water));
+    try testing.expectEqual(@as(?KeySynth.Bank, null), slot);
+    try testing.expectError(error.InvalidSampleRate, voicesFor(testing.allocator, &slot, -1, .water));
+}
+
+test "KeyStream: an unknown family or volume is refused" {
+    try testing.expect(!setVolume(-1));
+    try testing.expect(!setVolume(@intCast(KeyMixer.Volume.count)));
+    try testing.expect(!setFamily(-1));
+    try testing.expect(!setFamily(@intCast(KeySynth.Family.count)));
+    // Refused, so nothing changed.
+    try testing.expectEqual(KeyMixer.Volume.default, player.volume.load(.acquire));
+    try testing.expectEqual(KeySynth.Family.default, family_wanted);
+
+    // A known volume is the player's from then on; a known family is the one the next stream
+    // starts with. No thread is started for either.
+    try testing.expect(setVolume(@backingInt(KeyMixer.Volume.loud)));
+    try testing.expectEqual(KeyMixer.Volume.loud, player.volume.load(.acquire));
+    try testing.expect(setFamily(@backingInt(KeySynth.Family.felt)));
+    try testing.expectEqual(KeySynth.Family.felt, family_wanted);
+    try testing.expect(!serving);
+    try testing.expect(setVolume(@backingInt(KeyMixer.Volume.default)));
+    try testing.expect(setFamily(@backingInt(KeySynth.Family.default)));
 }
 
 test "KeyStream: the output delay is what was written and not yet heard" {
