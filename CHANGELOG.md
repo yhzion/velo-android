@@ -18,6 +18,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Velo no longer closes as it draws its first key cap in a release build: the keys' grain is found where the app ships it.
 - With a screen reader, removing a key from the two-row key bar layout keeps the focus on the key that moved into its place when its column closes up.
 - When Ctrl, Alt or Shift latches, its second tick now comes 35 ms after the first, with the latch sound, on phones that report how long their vibrations last.
+- A released key's face now rises in the frame its release is felt and heard in, Ctrl, Alt and Shift too, and a held key repeats on an even 60 ms beat.
 
 ## 2.18.0 - 2026-11-30
 

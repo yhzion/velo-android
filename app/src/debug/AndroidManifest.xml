@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: the key bar preview's measuring mode (-e measure on, #386) reads the accelerometer at its
+         highest rate, past 200 Hz, to find when a vibration starts. -->
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <application>
         <!-- Debug builds only: every component of ui/theme on one screen, over a moving test pattern.
              adb shell am start -n io.github.yhzion.velo/.ui.theme.GalleryActivity \
@@ -22,7 +25,7 @@
         <!-- Debug builds only: the key bar on the key bar canvas's workspace frame, no node and no connection.
              adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity \
                  [-e keys Esc,Ctrl,Alt] [-e armed Ctrl] [-e size small|medium|large] [-e paused true]
-                 [-e feel press=0.8,release=0.4,latch_delay=40] -->
+                 [-e feel press=0.8,release=0.4,latch_delay=40] [-e measure on|report|off] [-e align off] -->
         <activity
             android:name=".ui.KeyBarPreviewActivity"
             android:exported="true"

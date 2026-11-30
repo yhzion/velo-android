@@ -345,3 +345,141 @@ the newer build's version code, and ran it):
 - The copies took 250 ms of RenderThread less as wall time; its CPU did not change much: most
   of a copy is a wait for the GPU.
 
+
+## Key press feel
+
+A key press is seen, felt and heard (#386, board Unity). The three are meant to start together, at
+the moment the display shows the first frame with the key's face moved: a spread of 10 ms or less
+(p90) for a press and for a lift, and no sound before the face. `tools/perf/key-onsets.sh` measures
+them on a device, with no sound.
+
+### What is measured
+
+The debug build's key bar preview measures each press (`-e measure on`,
+`app/src/debug/.../KeyOnsetMeasure.kt`). Every time is on one clock (CLOCK_MONOTONIC, the one
+`System.nanoTime`, Choreographer and AAudio share):
+
+| Time | Where it comes from |
+|---|---|
+| The touch | the `MotionEvent`'s own time |
+| The frame | Choreographer's time of the frame that draws the moved face |
+| Seen | the present fence of a transaction applied with that frame's draw (API 34 and up) |
+| Felt | the accelerometer at its highest rate: the first sample after the vibration was asked for that is further from rest than the noise before it |
+| Heard | where the core placed the sound's first frame, by the audio stream's timestamps (`KeySoundNative.onsets`) |
+
+While it measures, the core writes silence (`KeySoundNative.measure`): every frame of the key
+sounds' stream is zero whatever plays, and only then may the stream open on a silent phone. A
+sound's "heard" is AAudio's own estimate of when its first frame reaches the output, not a
+recording.
+
+Each press goes to logcat (`VeloKeyOnset`) and to `key-onsets.csv` in the app's external files,
+with its spread (the latest of seen, felt and heard less the earliest) and whether it was heard
+before it was seen. `key-onsets-accel.csv` keeps the accelerometer around each vibration, to check
+an onset by eye.
+
+### Running it
+
+1. Build the debug build beside the release one, not debuggable, and compile it: a debuggable
+   build composes several times slower, and its first frames miss their deadline where a release
+   build's do not.
+
+   ```sh
+   cat > /tmp/measure.gradle <<'G'
+   allprojects {
+       pluginManager.withPlugin('com.android.application') {
+           android.buildTypes.debug.applicationIdSuffix = '.dev'
+           android.buildTypes.debug.debuggable = false
+       }
+   }
+   G
+   ANDROID_HOME=$HOME/Android/Sdk gradle --init-script /tmp/measure.gradle :app:assembleDebug
+   tools/perf/adb.sh install -r -d app/build/outputs/apk/debug/app-debug.apk
+   tools/perf/adb.sh shell cmd package compile -m speed -f io.github.yhzion.velo.dev
+   ```
+
+2. Run it with the phone flat and still, once each way:
+
+   ```sh
+   export VELO_PKG=io.github.yhzion.velo.dev
+   tools/perf/key-onsets.sh off    # each sense as it is told: what a phone the core does not align does
+   tools/perf/key-onsets.sh on     # each sense as the core plans it on this phone
+   ```
+
+   It presses Escape, Tab, Control and Up 30 times each (`input swipe` on the spot, held 150 ms)
+   and holds Backspace for its repeats, then prints a table by key group and moment
+   (`tools/perf/key-onsets.py`): the spread, how many were heard first, and the delays the core's
+   table is made of. `VELO_PERF_GUARD` can hold a command that must succeed before each batch of
+   input (a device lock).
+
+3. A phone's delays go into `measured` in `native/src/input/KeyOnset.zig`, from an `off` run:
+   the display's delay for a press and for a lift (`display` in the table: from the frame's time
+   to its being seen), the motor's (`motor`: from asking for a vibration to the phone moving) and
+   the audio's (`audio` in an `off` run: from asking for a sound to its first frame). Then run
+   `on` to check them.
+
+### Which phones are aligned
+
+Only a phone in `measured` is aligned. Its press and its lift are told in the frame that draws
+them; the vibration is asked for the motor's start before the moment the frame is shown, and the
+sound is placed to be heard then. A hold's repeats keep one 60 ms beat, their vibration and sound
+together.
+
+Every other phone, the Fold 8 among them, plays each sense as soon as it is told, as the key bar
+did in 2.18.0-edge.3. The owner pressed the bar on the Fold 8 with that build and felt each press
+as one event (2026-12-01). The Fold 8 has no numbers here, and gets no correction: a delay taken
+from what a phone only says (its expected presentation, its audio stream's estimate) would hold
+every vibration and sound back by a frame or two, and a key that is felt later can feel slow. A
+phone is aligned once it is measured as above.
+
+### 2026-12-01: LG Velvet (LineageOS, Android 16, 60 Hz)
+
+The release-like build of `feat/386-one-event`, 121 presses and 121 lifts each way.
+
+| | Off: each sense at once | On: aligned |
+|---|---|---|
+| Press spread p50 / p90 | 24.9 / 31.3 ms | 3.8 / 9.3 ms |
+| Presses heard before seen | 121 of 121 | 2 of 121 |
+| Lift spread p50 / p90 | 33.5 / 47.1 ms | 18.8 / 23.9 ms |
+| Lifts heard before seen | 121 of 121 | 1 of 121 |
+| Seen, felt, heard after a press's touch (p50) | 41.8, 17.7, 18.2 ms | 43.8, 46.2, 46.5 ms |
+| A hold's sounds apart | 57.7 to 62.8 ms | 60.0 ms, every one |
+
+The delays measured off, which `KeyOnset.zig` holds for the Velvet:
+
+| Delay | Measured | Taken |
+|---|---|---|
+| A press's frame to its being seen | 29.3 to 32.6 ms; 1 in 60 a frame later | 33 ms |
+| A lift's frame to its being seen | 32 ms in most runs, 49 ms in 17 to 36 % | 51 ms |
+| Asking for a vibration to the phone moving | 13.1 to 13.5 ms at p50 (8 to 19 from p10 to p90) | 13 ms |
+| Asking for a sound to its first frame | 14.1 ms at p50, 15.0 at p90 | 15 ms |
+
+- A press passes: the frame is shown 30 ms after its time, every time but the rare frame that
+  misses its deadline. The spread that is left is the motor's own: it starts 8 to 19 ms after it
+  is asked. The two presses heard first are two such frames (shown 46 and 49 ms after).
+- A lift does not pass. Its first frame (the face's first step back up) misses its deadline in
+  17 to 36 % of the runs and is shown a frame later. The taken delay is the later one, so that no
+  sound comes before the face; the lifts shown on time are then felt and heard about 17 ms after
+  they are seen. Taking the earlier (33 ms) gives a spread of 6.0 / 17.1 ms (p50 / p90) and about
+  four lifts in ten heard 16 ms before they are seen.
+- Why a lift's frame is late (a trace of six presses): the press's frame is drawn on a big core,
+  with the touch's boost; the lift's starts on a small one (1.36 GHz) with no boost, and the
+  RenderThread draws the whole window (1080 × 2460) each frame, 11 to 17 ms there against 6 to 7 ms
+  on a big core. A lift's frame on time needs less to draw (only the key's damage) or a boost the
+  app asks for (`APerformanceHint_notifyWorkloadIncrease`, API 36): #419. Then the Velvet's lift
+  delay can come down to its press's.
+- A hold's repeats show nothing (the held face does not move). Their sounds are placed exactly
+  60 ms apart; their vibrations are asked for 58.4 to 62.0 ms apart, on the main thread's timer.
+  The accelerometer cannot tell one repeat's vibration from the next, so the repeats' table uses
+  when each was asked for: 12.5 ms before its sound at p50, the motor's start.
+
+### Pitfalls
+
+- The phone's screen times out in a minute; the preview keeps it on while it measures, and the
+  script wakes it first. A press on a dark screen measures nothing.
+- `cmd media_session volume --set` does not change the alarm or the call volume on the Velvet
+  (their least is 1). The key sounds' stream is the system stream (0 and muted on a silent phone)
+  and the core writes silence while measuring; neither matters to it.
+- `input swipe` with the same start and end makes a press of the given length with moves between.
+  A held key's touch slop is not crossed.
+- A run of aligned lifts can show more late frames than a run of plain ones (36 % against 17 % on
+  2026-12-01). Compare runs of the same build only, and run each twice.

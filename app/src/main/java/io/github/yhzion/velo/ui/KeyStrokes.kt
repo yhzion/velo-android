@@ -94,11 +94,12 @@ interface KeyStrokeRules {
 
     /**
      * When the senses of a moment start on this phone (`KeyOnset.zig`), each time in ns on [System.nanoTime]'s clock.
-     * [framed]: a frame whose time is [atNanos] draws it, and this is asked in that frame's callback at [nowNanos].
-     * Otherwise it is due on a beat whose first is [atNanos], [repeatIndex] repeats in (0 for a click), told at
-     * [nowNanos]. [framePeriodNanos] is the display's. [KeyOnset.AtOnce] on a phone that does not [aligns].
+     * A press or a lift ([shown]) is drawn by a frame whose time is [atNanos], and this is asked in that frame's
+     * callback at [nowNanos]. A moment no frame shows ([KeyShown.None]) is due on a beat whose first is [atNanos],
+     * [repeatIndex] repeats in (0 for a click), told at [nowNanos]. [framePeriodNanos] is the display's.
+     * [KeyOnset.AtOnce] on a phone that does not [aligns].
      */
-    fun onset(framed: Boolean, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset = KeyOnset.AtOnce
+    fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset = KeyOnset.AtOnce
 }
 
 /** The core's stroke rules ([KeyStrokeNative]). */
@@ -111,8 +112,28 @@ object NativeKeyStrokeRules : KeyStrokeRules {
 
     override fun aligns() = aligned
 
-    override fun onset(framed: Boolean, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset =
-        KeyOnset.unpack(KeyStrokeNative.onset(device, framed, nowNanos, atNanos, repeatIndex, framePeriodNanos))
+    override fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset =
+        KeyOnset.unpack(KeyStrokeNative.onset(device, shown.code, nowNanos, atNanos, repeatIndex, framePeriodNanos))
+}
+
+/**
+ * What a frame shows of a key's moment (#386), as the core's `Shown` (`KeyOnset.zig`) names and codes it: a press, a
+ * lift (a finger's leaving or a touch taken away), or nothing (a repeat, a click with no finger). A phone may show a
+ * press and a lift at different delays.
+ */
+enum class KeyShown(val code: Int) {
+    None(0),
+    Press(1),
+    Lift(2);
+
+    companion object {
+        /** What a frame shows of [moment]. */
+        fun of(moment: KeyMoment): KeyShown = when (moment) {
+            KeyMoment.Down -> Press
+            KeyMoment.Up, KeyMoment.Cancel -> Lift
+            else -> None
+        }
+    }
 }
 
 /**
@@ -231,18 +252,19 @@ class KeyStrokes(
         val stroke = KeyStroke(key, group, moment, latched)
         val clock = frames()
         if (!r.aligns() || clock == null) return tell(stroke, null)
-        when (moment) {
-            KeyMoment.Down, KeyMoment.Up, KeyMoment.Cancel -> clock.next { frame ->
-                tell(stroke.at(r.onset(true, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos)), frame)
+        val shown = KeyShown.of(moment)
+        when {
+            shown != KeyShown.None -> clock.next { frame ->
+                tell(stroke.at(r.onset(shown, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos)), frame)
             }
-            KeyMoment.Repeat -> {
+            moment == KeyMoment.Repeat -> {
                 val now = nanoTime()
                 val run = runs.getOrPut(key) { Run(now) }
-                tell(stroke.at(r.onset(false, now, run.firstNanos, run.count++, clock.periodNanos)), null)
+                tell(stroke.at(r.onset(KeyShown.None, now, run.firstNanos, run.count++, clock.periodNanos)), null)
             }
             else -> {
                 val now = nanoTime()
-                tell(stroke.at(r.onset(false, now, now, 0, clock.periodNanos)), null)
+                tell(stroke.at(r.onset(KeyShown.None, now, now, 0, clock.periodNanos)), null)
             }
         }
     }

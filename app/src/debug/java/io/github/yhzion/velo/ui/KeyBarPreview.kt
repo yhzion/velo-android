@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import io.github.yhzion.velo.KeySoundNative
+import io.github.yhzion.velo.KeySounds
+import io.github.yhzion.velo.NativeKeySoundCore
 import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -66,6 +71,12 @@ internal const val KeyBarBoardGrid = "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Lef
  * ([parseFeelTuning]); `-e preset blue` feels as a key feel preset does (#401: hand, water, felt, red, blue, domes;
  * Pebbles in hand by default). Each moment and what it played is logged under the tag `VeloKeyFeel`.
  *
+ * `-e measure on` measures when each press's face, vibration and sound start (#386, [KeyOnsetMeasure], docs/perf.md
+ * "Key press feel"): the key sounds play through the core with every frame silence (`KeySoundNative.measure`), so the
+ * stream opens on a silent phone and nothing is heard. `-e align off` tells each sense at once, as a phone the core
+ * does not align does (edge.3), to measure against. `-e measure report` sums up what was measured so far, in logcat
+ * under `VeloKeyOnset`; the rows are in `key-onsets.csv` in the app's external files.
+ *
  *     adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity -e armed Ctrl
  */
 class KeyBarPreviewActivity : ComponentActivity() {
@@ -76,6 +87,12 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var paused by mutableStateOf(false)
     private var tuning by mutableStateOf(FeelTuning.None)
     private var preset by mutableStateOf(KeyFeelPreset.Default)
+    /** Each sense at once, as a phone the core does not align ([KeyStrokeRules.aligns]). */
+    private var alignOff by mutableStateOf(false)
+    /** While measuring: the probe, and the key sounds it hears through the silent core. */
+    private var measure by mutableStateOf<KeyOnsetMeasure?>(null)
+    private var sounds by mutableStateOf<KeySounds?>(null)
+    private val bar = Any()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -86,9 +103,17 @@ class KeyBarPreviewActivity : ComponentActivity() {
         setContent {
             val rules = LocalKeyLayoutRules.current
             val shown = remember(rules, grid, keys) { rules.grid(grid, keys) }
-            CompositionLocalProvider(LocalFeelTuning provides tuning) {
+            val strokeRules = LocalKeyStrokeRules.current
+            val aligned = remember(strokeRules, alignOff) { if (alignOff) object : KeyStrokeRules by strokeRules { override fun aligns() = false } else strokeRules }
+            CompositionLocalProvider(LocalFeelTuning provides tuning, LocalKeyStrokeRules provides aligned, LocalKeyOnsetProbe provides measure) {
                 val feel = rememberKeyFeel(preset = preset)
-                val strokes = rememberKeyStrokes(feel, { Log.d(FeelTag, "$it") })
+                val heard = sounds
+                DisposableEffect(heard) {
+                    heard?.barShown(bar, true)
+                    onDispose { heard?.barShown(bar, false) }
+                }
+                // The feel first, then the sound, as on the workspace.
+                val strokes = rememberKeyStrokes(feel, { stroke -> heard?.stroke(stroke, 0.5f) }, { Log.d(FeelTag, "$it") })
                 KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
                     onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }) { key, repeated ->
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
@@ -103,6 +128,45 @@ class KeyBarPreviewActivity : ComponentActivity() {
         read(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        sounds?.foreground(true)
+    }
+
+    override fun onPause() {
+        sounds?.foreground(false)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopMeasuring()
+        super.onDestroy()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        measure?.touched(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /** Measures from now on, as [mode] ("on" aligned, "off" each sense at once): the core goes silent first. */
+    private fun startMeasuring(mode: String) {
+        stopMeasuring()
+        KeySoundNative.measure(true)
+        sounds = KeySounds(this, NativeKeySoundCore, enabled = { true }).also { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) it.foreground(true) }
+        measure = KeyOnsetMeasure(this, mode).also { it.start() }
+        // A run of presses outlasts the screen's timeout: the screen stays on while measuring, and only then.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun stopMeasuring() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        measure?.stop()
+        measure = null
+        sounds?.release()
+        sounds = null
+        KeySoundNative.measure(false)
+    }
+
     private fun read(intent: Intent) {
         keys = intent.getStringExtra("keys")?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: KeyBarBoardKeys
         grid = intent.getStringExtra("grid") ?: KeyBarBoardGrid
@@ -113,6 +177,12 @@ class KeyBarPreviewActivity : ComponentActivity() {
         preset = KeyFeelPreset.ofSetting(named)
         if (named != null && named != preset.setting) Log.w(FeelTag, "preset: cannot read \"$named\", ${preset.setting} instead")
         Log.i(FeelTag, "preset: ${preset.setting}")
+        alignOff = intent.getStringExtra("align") == "off"
+        when (intent.getStringExtra("measure")) {
+            "on" -> startMeasuring(if (alignOff) "off" else "on")
+            "report" -> measure?.report()
+            "off" -> stopMeasuring()
+        }
         val feel = intent.getStringExtra("feel")
         tuning = parseFeelTuning(feel) { Log.w(FeelTag, "feel: cannot read \"$it\"") }
         if (feel != null) Log.i(FeelTag, "feel: $feel")

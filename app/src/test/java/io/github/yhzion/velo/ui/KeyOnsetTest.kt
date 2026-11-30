@@ -34,7 +34,7 @@ class KeyOnsetTest {
 
     /** Stroke rules of a phone that aligns: the moments [moments] tells, and the plans each test chooses. */
     private class AlignedRules(val moments: FakeKeyStrokeRules = FakeKeyStrokeRules()) : KeyStrokeRules {
-        data class Asked(val framed: Boolean, val now: Long, val at: Long, val index: Int, val period: Long)
+        data class Asked(val shown: KeyShown, val now: Long, val at: Long, val index: Int, val period: Long)
 
         val asked = mutableListOf<Asked>()
         /**
@@ -48,8 +48,8 @@ class KeyOnsetTest {
 
         override fun step(state: Int, event: StrokeEvent, repeats: Boolean) = moments.step(state, event, repeats)
         override fun aligns() = true
-        override fun onset(framed: Boolean, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset {
-            val q = Asked(framed, nowNanos, atNanos, repeatIndex, framePeriodNanos)
+        override fun onset(shown: KeyShown, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset {
+            val q = Asked(shown, nowNanos, atNanos, repeatIndex, framePeriodNanos)
             asked += q
             return plan(q)
         }
@@ -152,7 +152,7 @@ class KeyOnsetTest {
 
         bar.clock = 1_009 * Ms
         bar.frames.frame(timeNanos = 1_008 * Ms, nowNanos = 1_009 * Ms)
-        assertEquals("planned from the frame's time, in its callback", listOf(AlignedRules.Asked(true, 1_009 * Ms, 1_008 * Ms, 0, 16_666_667L)), rules.asked)
+        assertEquals("planned from the frame's time, in its callback", listOf(AlignedRules.Asked(KeyShown.Press, 1_009 * Ms, 1_008 * Ms, 0, 16_666_667L)), rules.asked)
         val plan = KeyOnset(1_038 * Ms, 1_026 * Ms, 1_038 * Ms)
         val (stroke, frame) = bar.probe.seen.single()
         assertEquals(plan, stroke.onset)
@@ -171,6 +171,7 @@ class KeyOnsetTest {
         bar.frames.frame(timeNanos = 1_108 * Ms, nowNanos = 1_110 * Ms)
         assertEquals(FakeKeySoundCore.Timed(KeyVoice.Release, 1_138 * Ms), bar.core.timed.last())
         assertEquals(1_126 * Ms, bar.timer.asked.last())
+        assertEquals("a lift is asked for as one", KeyShown.Lift, rules.asked.last().shown)
     }
 
     @Test
@@ -263,7 +264,7 @@ class KeyOnsetTest {
             bar.clock = at
             bar.strokes.sent("Backspace", KeyCapGroup.Base, repeated = i > 0, repeats = true, latched = false)
         }
-        assertEquals(told.indices.map { AlignedRules.Asked(false, told[it], 400 * Ms, it, 16_666_667L) }, rules.asked)
+        assertEquals(told.indices.map { AlignedRules.Asked(KeyShown.None, told[it], 400 * Ms, it, 16_666_667L) }, rules.asked)
         // Felt and heard together on each.
         val plans = bar.probe.seen.drop(1).map { it.first.onset }
         assertEquals(plans.map { it.hapticNanos }, bar.timer.asked.drop(1))
@@ -278,7 +279,7 @@ class KeyOnsetTest {
         rules.asked.clear()
         bar.clock = 1_300 * Ms
         bar.strokes.sent("Backspace", KeyCapGroup.Base, repeated = false, repeats = true, latched = false)
-        assertEquals(AlignedRules.Asked(false, 1_300 * Ms, 1_300 * Ms, 0, 16_666_667L), rules.asked.single())
+        assertEquals(AlignedRules.Asked(KeyShown.None, 1_300 * Ms, 1_300 * Ms, 0, 16_666_667L), rules.asked.single())
     }
 
     @Test
@@ -292,7 +293,7 @@ class KeyOnsetTest {
         val clicked = Bar(clicks)
         clicked.clock = 5_000 * Ms
         clicked.strokes.sent("Tab", KeyCapGroup.Base, repeated = false, repeats = false, latched = false)
-        assertEquals(AlignedRules.Asked(false, 5_000 * Ms, 5_000 * Ms, 0, 16_666_667L), clicks.asked.single())
+        assertEquals(AlignedRules.Asked(KeyShown.None, 5_000 * Ms, 5_000 * Ms, 0, 16_666_667L), clicks.asked.single())
         assertTrue(rules.asked.isEmpty())
     }
 

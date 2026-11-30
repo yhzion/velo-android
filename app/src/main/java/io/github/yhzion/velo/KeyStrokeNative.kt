@@ -24,9 +24,10 @@ object KeyStrokeNative {
 
     /**
      * When the senses of a key's moment start on the phone [device], each in ns on `System.nanoTime`'s clock: onset,
-     * when to ask for the vibration, when the sound is heard. [framed]: a frame whose time is [at] draws it, and this is
-     * asked at [now] in that frame's callback; otherwise it is due on a beat whose first is [at], [repeatIndex] repeats
-     * in (0 for a click). [framePeriod] is the display's, in ns. Null for a phone never measured.
+     * when to ask for the vibration, when the sound is heard. [shown] is [io.github.yhzion.velo.ui.KeyShown]'s code: a
+     * press or a lift is drawn by a frame whose time is [at], and this is asked at [now] in that frame's callback;
+     * anything else is due on a beat whose first is [at], [repeatIndex] repeats in (0 for a click). [framePeriod] is the
+     * display's, in ns. Null for a phone never measured.
      */
-    @JvmStatic external fun onset(device: String, framed: Boolean, now: Long, at: Long, repeatIndex: Int, framePeriod: Long): LongArray?
+    @JvmStatic external fun onset(device: String, shown: Int, now: Long, at: Long, repeatIndex: Int, framePeriod: Long): LongArray?
 }
