@@ -222,6 +222,10 @@ var paused = std.atomic.Value(bool).init(false);
 var judging: KeyGate.Judging = .{};
 /// When the stream is next asked for its delay, on the monotonic clock, in ns.
 var judge_at_ns: i64 = 0;
+/// The same time for the other threads (#414): when the open stream is next due to be asked for
+/// its delay, on the monotonic clock, in ns; 0 when no judgement is pending (none, or judged).
+/// Written by the stream's thread, read by whoever shows the verdict.
+var judge_due_ns = std.atomic.Value(i64).init(0);
 
 /// The voices: `banks[active]` holds the ones the stream plays (one family's, at its rate), kept
 /// across streams they fit; the other slot is empty but while `changeVoices` hands new ones
@@ -329,6 +333,16 @@ pub fn tapInto(p: *KeyPlayer.Player) bool {
 
 pub fn currentState() State {
     return state.load(.acquire);
+}
+
+/// In how many ms to read `currentState` again to see how the open stream was judged (#414):
+/// just after the next judgement is due while one is pending, and at a slower pace when the
+/// stream is judged, since a stream that is cut off and opened anew (the output changed) is
+/// judged anew with nothing to tell. The rule is `KeyGate.readAfterMs`.
+pub fn readAfterMillis() u32 {
+    const due = judge_due_ns.load(.acquire);
+    if (due == 0) return KeyGate.readAfterMs(null);
+    return KeyGate.readAfterMs(@divTrunc(due -| monotonicNs(), std.time.ns_per_ms));
 }
 
 /// Frames the data callback has written since the process began: it grows while a stream plays,
@@ -693,6 +707,7 @@ fn start(family: KeySynth.Family) bool {
     // Not judged yet: it plays, and is asked for its delay shortly.
     judging = KeyGate.Judging.begin();
     judge_at_ns = monotonicNs() +| @as(i64, KeyGate.judge_wait_ms) * std.time.ns_per_ms;
+    judge_due_ns.store(judge_at_ns, .release);
     paused.store(judging.paused, .release);
     state.store(.open, .release);
     jni.log(.info, "keysound: stream open, {s} voices, {d} Hz, {d} channels, burst {d}, buffer {d} of {d} frames, performance mode {d}", .{
@@ -713,6 +728,8 @@ fn judgeStream() void {
     const verdict = judging.take(latency_us);
     paused.store(judging.paused, .release);
     judge_at_ns = monotonicNs() +| @as(i64, KeyGate.judge_wait_ms) * std.time.ns_per_ms;
+    // The verdict is in the state before the time says that nothing is pending: whoever reads
+    // after that time sees the verdict.
     switch (verdict) {
         .again => {},
         .fast => jni.log(.info, "keysound: output delay {d} us; key sounds play", .{latency_us}),
@@ -721,6 +738,7 @@ fn judgeStream() void {
             jni.log(.warn, "keysound: output delay {d} us is too slow; key sounds pause on this output", .{latency_us});
         },
     }
+    judge_due_ns.store(if (judging.pending()) judge_at_ns else 0, .release);
 }
 
 /// Stops and closes the stream. After it returns no callback runs, and the player holds no bank.
@@ -748,6 +766,7 @@ fn shut() void {
     _ = AAudioStream_close(s);
     player.detach();
     judging = .{};
+    judge_due_ns.store(0, .release);
     paused.store(judging.paused, .release);
     state.store(.closed, .release);
     // The two counts run on from stream to stream: what they were at the last close, taken from
@@ -1280,4 +1299,18 @@ test "KeyStream: a stream too slow refuses every press, and a preview with no th
     preview();
     try testing.expect(preview_wanted);
     try testing.expect(dirty);
+}
+
+test "KeyStream: the app is told when to read the verdict by the judgement that is due, and a judged stream is looked at again" {
+    defer judge_due_ns.store(0, .release);
+    // No judgement pending (no stream, or judged): the settled pace.
+    judge_due_ns.store(0, .release);
+    try testing.expectEqual(KeyGate.settled_look_ms, readAfterMillis());
+    // A judgement due in a while: read just after it, never later than the next try.
+    judge_due_ns.store(monotonicNs() +| 200 * std.time.ns_per_ms, .release);
+    const soon = readAfterMillis();
+    try testing.expect(soon > KeyGate.read_slack_ms and soon <= 200 + KeyGate.read_slack_ms);
+    // Past due: the slack alone.
+    judge_due_ns.store(monotonicNs() -| 50 * std.time.ns_per_ms, .release);
+    try testing.expectEqual(KeyGate.read_slack_ms, readAfterMillis());
 }

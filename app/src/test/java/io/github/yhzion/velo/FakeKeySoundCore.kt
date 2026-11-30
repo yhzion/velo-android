@@ -36,7 +36,11 @@ class FakeKeySoundCore : KeySoundCore {
     var slow = false
     /** How often [outputSlow] was asked. */
     var slowAsks = 0
-    override var judgedWithinMillis: Long = 1_800
+    /**
+     * What [readAfterMillis] answers: in how many ms the core says to read [outputSlow] again. A test moves it as the core's
+     * judging does: 330 while a judgement is pending (the next try, 300 ms, and the slack), 500 once the stream is judged.
+     */
+    override var readAfterMillis: Long = 330
     /** Every call that reaches the stream, in order: "open", "close", "sound hand", "volume loud", "preview", "play", "tick". */
     val calls = mutableListOf<String>()
     override var previewLingerMillis: Long = 2_000

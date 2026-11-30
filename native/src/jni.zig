@@ -1684,3 +1684,9 @@ export fn Java_io_github_yhzion_velo_TypingFeelNative_tap(_: Env, _: c.jclass, c
 export fn Java_io_github_yhzion_velo_TypingFeelNative_tapMillis(_: Env, _: c.jclass) callconv(.c) c.jint {
     return typing_feel.tap_ms;
 }
+
+/// readAfterMillis(): Int  In how many ms to read state() again to see how the open stream was
+/// judged: just after the next judgement is due, or at a slower pace once it is judged (#414).
+export fn Java_io_github_yhzion_velo_KeySoundNative_readAfterMillis(_: Env, _: c.jclass) callconv(.c) c.jint {
+    return @intCast(key_stream.readAfterMillis());
+}

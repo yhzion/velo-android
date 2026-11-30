@@ -554,7 +554,7 @@ class KeySoundsTest {
         // Just opened: not judged yet, and not asked yet.
         assertFalse(sounds.outputSlow)
         assertEquals(0, core.slowAsks)
-        pass(core.judgedWithinMillis - 1)
+        pass(core.readAfterMillis - 1)
         assertFalse(sounds.outputSlow)
         pass(1)
         assertTrue(sounds.outputSlow)
@@ -562,7 +562,7 @@ class KeySoundsTest {
 
     @Test fun aStrokeFindsAnOutputThatTurnedSlowOrFastAgain() {
         comeToFront()
-        pass(core.judgedWithinMillis)
+        pass(core.readAfterMillis)
         assertFalse(sounds.outputSlow)
         // Bluetooth came: the core replaced the stream and judged the new one slow. The next stroke finds out.
         core.slow = true
@@ -573,10 +573,77 @@ class KeySoundsTest {
         assertFalse(sounds.outputSlow)
     }
 
+    @Test fun theOutputIsReadAgainAtEachTimeTheCoreGivesNotAtAFixedOne() {
+        // The first read is set as the stream opens, at the time the core gives then (330 ms).
+        comeToFront()
+        core.readAfterMillis = 120
+        core.slow = true
+        pass(329)
+        assertEquals(0, core.slowAsks)
+        pass(1)
+        assertEquals(1, core.slowAsks)
+        assertTrue(sounds.outputSlow)
+        // The next read is set at the time the core gave by then (120 ms), and the one after at the time it gives next.
+        core.readAfterMillis = 300
+        pass(119)
+        assertEquals(1, core.slowAsks)
+        pass(1)
+        assertEquals(2, core.slowAsks)
+        pass(299)
+        assertEquals(2, core.slowAsks)
+        pass(1)
+        assertEquals(3, core.slowAsks)
+    }
+
+    @Test fun aStreamTheCoreOpensAnewIsFoundWithNoStroke() {
+        // The page is open: the stream was judged fast, and the core looks at a judged stream every 500 ms.
+        comeToFront()
+        core.readAfterMillis = 500
+        pass(330)
+        assertFalse(sounds.outputSlow)
+        // Bluetooth came: the core cut the stream off and opened another, which it judges 300 ms later. The next look
+        // sees what the core says of the stream by then; no key is pressed.
+        core.slow = true
+        core.readAfterMillis = 330
+        pass(499)
+        assertFalse("the look is not due yet", sounds.outputSlow)
+        pass(1)
+        assertTrue(sounds.outputSlow)
+        // Judged: the pace is slow again. The phone's ringer goes back to normal: the output is fast again.
+        core.readAfterMillis = 500
+        pass(330)
+        core.slow = false
+        pass(499)
+        assertTrue(sounds.outputSlow)
+        pass(1)
+        assertFalse(sounds.outputSlow)
+        assertTrue("no key was pressed", core.played.isEmpty() && core.ticks.isEmpty())
+    }
+
+    @Test fun theLooksStopWithTheStreamAndStartAgainWithTheNextOne() {
+        core.slow = true
+        comeToFront()
+        pass(330)
+        assertTrue(sounds.outputSlow)
+        sounds.barShown(bar, false)
+        val asks = core.slowAsks
+        pass(5_000)
+        assertEquals("nobody looks at a stream that is closed", asks, core.slowAsks)
+        // A stream that opens anew starts the looks again, at the time the core gives it.
+        core.slow = false
+        core.readAfterMillis = 330
+        sounds.barShown(bar, true)
+        pass(329)
+        assertEquals(asks, core.slowAsks)
+        pass(1)
+        assertEquals(asks + 1, core.slowAsks)
+        assertFalse(sounds.outputSlow)
+    }
+
     @Test fun withNoStreamNothingPausesAndNothingIsLeftToAsk() {
         core.slow = true
         comeToFront()
-        pass(core.judgedWithinMillis)
+        pass(core.readAfterMillis)
         assertTrue(sounds.outputSlow)
         // The bar goes: no stream, so nothing pauses.
         sounds.barShown(bar, false)
@@ -586,7 +653,7 @@ class KeySoundsTest {
         sounds.barShown(bar, true)
         sounds.barShown(bar, false)
         val asks = core.slowAsks
-        pass(core.judgedWithinMillis * 2)
+        pass(core.readAfterMillis * 2)
         assertEquals(asks, core.slowAsks)
         assertFalse(sounds.outputSlow)
     }

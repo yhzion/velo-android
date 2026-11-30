@@ -35,7 +35,7 @@ class KeySoundNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(17, kotlin.size)
+        assertEquals(18, kotlin.size)
         assertEquals(5, kotlin.getValue("audible").params.size)
         assertEquals(3, kotlin.getValue("voice").params.size)
         assertEquals(3, kotlin.getValue("tick").params.size)

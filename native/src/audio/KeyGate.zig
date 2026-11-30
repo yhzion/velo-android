@@ -42,6 +42,25 @@ pub const judge_wait_ms: u32 = 300;
 /// one wait to spare. Whoever shows that the sounds pause on a slow output asks then.
 pub const judged_within_ms: u32 = (@as(u32, judge_tries) + 1) * judge_wait_ms;
 
+/// How long after a judgement is due the app reads its outcome, in ms: the stream's thread is
+/// woken by a timer and then asks the stream, so a read at the very time may come first.
+pub const read_slack_ms: u32 = 30;
+
+/// How often the app looks again at a stream that has been judged, in ms. A stream that was cut
+/// off and opened anew (the output changed) is judged anew, and nothing tells the app: this is
+/// the longest the note about a slow output can lag behind the output.
+pub const settled_look_ms: u32 = 500;
+
+/// In how many ms the app reads whether the output is too slow (#414): `due_in_ms` is how long
+/// until the stream's next judgement is due (negative when it is past due), null when no
+/// judgement is pending (the stream is judged, or there is none). A pending judgement is read
+/// just after it is due, a judged stream is looked at again every `settled_look_ms`.
+pub fn readAfterMs(due_in_ms: ?i64) u32 {
+    const due = due_in_ms orelse return settled_look_ms;
+    const wait: u32 = @intCast(std.math.clamp(due, 0, judge_wait_ms));
+    return wait + read_slack_ms;
+}
+
 /// What the stream's thread makes of a new stream's output delay.
 pub const Verdict = enum {
     /// Fast enough: key sounds play.
@@ -144,6 +163,23 @@ test "KeyGate: a stream is asked for its delay until it says, five times at most
     // Judged by then: every try, and one wait to spare.
     try std.testing.expectEqual(@as(u32, 1_800), judged_within_ms);
     try std.testing.expect(judged_within_ms > @as(u32, judge_tries) * judge_wait_ms);
+}
+
+test "KeyGate: the app reads the verdict just after it is due, and looks again at a judged stream" {
+    // Pending: read after the time left, and a little more.
+    try std.testing.expectEqual(@as(u32, 300 + read_slack_ms), readAfterMs(300));
+    try std.testing.expectEqual(@as(u32, 120 + read_slack_ms), readAfterMs(120));
+    // Due or past due: read at once, after the slack alone.
+    try std.testing.expectEqual(read_slack_ms, readAfterMs(0));
+    try std.testing.expectEqual(read_slack_ms, readAfterMs(-250));
+    // Never later than the next try: a stream is asked every `judge_wait_ms`.
+    try std.testing.expectEqual(@as(u32, judge_wait_ms + read_slack_ms), readAfterMs(10_000));
+    // Judged, or no stream: looked at again at the settled pace.
+    try std.testing.expectEqual(settled_look_ms, readAfterMs(null));
+    // Every read comes before the old fixed wait would have, and a judged stream is looked at
+    // in less time than a stream takes to be judged anew.
+    try std.testing.expect(readAfterMs(@as(i64, judge_wait_ms)) < judged_within_ms);
+    try std.testing.expect(settled_look_ms < judged_within_ms);
 }
 
 test "KeyGate: sounds only in front, with the setting on, with the phone ringing, for a bar or a preview" {

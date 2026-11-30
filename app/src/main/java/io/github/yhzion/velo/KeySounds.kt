@@ -98,8 +98,12 @@ interface KeySoundCore {
     fun repeatTick(hold: Long, nowMillis: Long, barPosition: Float): Long
     /** Whether the stream that is open plays on an output too slow for key sounds: they pause on it. */
     val outputSlow: Boolean
-    /** By when a stream that was just opened has been judged fast enough or too slow, in ms after it opened. */
-    val judgedWithinMillis: Long
+    /**
+     * In how many ms to read [outputSlow] again: just after the stream's next judgement is due while one is pending (a
+     * stream is judged soon after it opens, and anew whenever the core opens another because the output changed), and
+     * at a slower pace once it is judged. The rule is the core's (`readAfterMs` in `native/src/audio/KeyGate.zig`).
+     */
+    val readAfterMillis: Long
 }
 
 /** The core's key sounds ([KeySoundNative]). */
@@ -126,7 +130,7 @@ object NativeKeySoundCore : KeySoundCore {
     }
     override fun repeatTick(hold: Long, nowMillis: Long, barPosition: Float): Long = KeySoundNative.tick(hold, nowMillis, barPosition)
     override val outputSlow: Boolean get() = KeySoundNative.state() == KeySoundNative.STATE_SLOW
-    override val judgedWithinMillis: Long get() = KeySoundNative.judgedWithinMillis().toLong()
+    override val readAfterMillis: Long get() = KeySoundNative.readAfterMillis().toLong()
 }
 
 /**
@@ -170,8 +174,9 @@ class KeySounds(
         private set
     /**
      * Whether key sounds pause because the output is too slow for them (Bluetooth, an output with no fast path): the
-     * core judges each stream soon after it opens. False with no stream. Read as the core says by then, and again at
-     * each stroke, so that a screen can say why nothing is heard.
+     * core judges each stream soon after it opens, and a stream it opens anew when the output changes. False with no
+     * stream. Read while a stream is open at the times the core gives ([KeySoundCore.readAfterMillis]) and at each
+     * stroke, so that a screen can say why nothing is heard, and no later than the core judged.
      */
     var outputSlow by mutableStateOf(false)
         private set
@@ -202,8 +207,8 @@ class KeySounds(
         if (sync()) applySetting()
     }
 
-    /** The core has judged the stream by now: whether its output is too slow is read. */
-    private val readSlow = Runnable { outputSlow = open && core.outputSlow }
+    /** A judgement of the stream is due, or it is time to look at a judged one again: [watchOutput]. */
+    private val readSlow = Runnable { watchOutput() }
 
     /** The app came to the front ([shown]) or left it. The stream is closed while it is behind. */
     fun foreground(shown: Boolean) {
@@ -309,6 +314,16 @@ class KeySounds(
         sync()
     }
 
+    /**
+     * Reads whether the output is too slow, and sets the next read at the time the core gives. While a stream is open
+     * this goes on: a stream the core opens anew (the output changed) is judged anew, and nothing else says so.
+     */
+    private fun watchOutput() {
+        if (!open) return
+        outputSlow = core.outputSlow
+        main.postDelayed(readSlow, core.readAfterMillis)
+    }
+
     private fun ringer(mode: Int) {
         ringerMode = mode
         sync()
@@ -332,7 +347,7 @@ class KeySounds(
             if (want) {
                 setUp()
                 core.open()
-                main.postDelayed(readSlow, core.judgedWithinMillis)
+                main.postDelayed(readSlow, core.readAfterMillis)
             } else {
                 core.close()
                 holds.clear()

@@ -179,7 +179,7 @@ class TypingSoundsWireTest {
         assertTrue(core.open)
         // Not yet judged: nothing is said of the output.
         assertFalse(typing.groupAsked.last().outputSlow)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(core.judgedWithinMillis))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(core.readAfterMillis))
         compose.waitForIdle()
         assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_NORMAL, outputSlow = true), typing.groupAsked.last())
         // Key sounds off: no stream, and no output to speak of.

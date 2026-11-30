@@ -68,6 +68,12 @@ object KeySoundNative {
      */
     @JvmStatic external fun judgedWithinMillis(): Int
     /**
+     * In how many ms to read [state] again to see how the open stream was judged: just after the next judgement is due
+     * while one is pending, and at a slower pace once it is judged (a stream the core opens anew, because the output
+     * changed, is judged anew). The rule is `readAfterMs` in `native/src/audio/KeyGate.zig`.
+     */
+    @JvmStatic external fun readAfterMillis(): Int
+    /**
      * [STATE_CLOSED] no stream, [STATE_OPEN] the stream plays, [STATE_FAILED] a stream was wanted and would not open,
      * [STATE_SLOW] the stream is open and its output is too slow to play on.
      */
