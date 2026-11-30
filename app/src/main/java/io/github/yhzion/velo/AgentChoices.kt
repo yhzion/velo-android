@@ -94,11 +94,18 @@ private object PiStrategy : AgentStrategy {
             lines.getOrNull(title + 1) != "") return null
         val options = lines.drop(title + 2).takeWhile(String::isNotEmpty)
         val footer = title + 3 + options.size
-        if (lines.getOrNull(footer) != " ↑↓ navigate  enter select  escape/ctrl+c cancel" ||
-            lines.getOrNull(footer + 1) != "" || !border(lines.getOrNull(footer + 2).orEmpty())) return null
+        val endOfHints = when (lines.getOrNull(footer)) {
+            " ↑↓ navigate  enter select  escape/ctrl+c cancel" -> footer + 1
+            " ↑↓ navigate  enter select" -> {
+                if (lines.getOrNull(footer + 1) != " escape/ctrl+c cancel") return null
+                footer + 2
+            }
+            else -> return null
+        }
+        if (lines.getOrNull(endOfHints) != "" || !border(lines.getOrNull(endOfHints + 1).orEmpty())) return null
         // Pi draws two status rows after its closing border. A more recent editor or another
         // selector below this one means it came from a transcript.
-        val status = lines.drop(footer + 3).filter(String::isNotBlank)
+        val status = lines.drop(endOfHints + 2).filter(String::isNotBlank)
         if (status.size != 2 || !Regex("""^\s*\d+(?:\.\d+)?%/.*""").matches(status.last())) return null
         return cursorOptions(r.message, options, " → ", "   ")
     }

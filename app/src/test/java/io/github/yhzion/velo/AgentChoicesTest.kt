@@ -90,6 +90,12 @@ class AgentChoicesTest {
 ────
 /fixture
 0.0%/0 (auto)  unknown"""
+        // Captured from the 360dp Android SSH workspace running Pi 1.7.0.
+        val record = ActionRecord("", "blocked", "question", "time", "pi", 5, "Select a fixture")
+        val narrow = ActionScreen(1, 1, record, pi.replace("select  escape", "select\n escape"))
+        val strategy = AgentChoices.strategies.getValue(TabAgent.Pi)
+        assertEquals(listOf("One", "Two"), strategy.terminal(narrow)?.map { it.title })
+        assertNull(strategy.terminal(narrow.copy(tail = narrow.tail.replace(" escape/ctrl+c cancel", " escape/ctrl+c"))))
         val omp = """╭─ Select a fixture ────╮
 │                      │
 │                      │
