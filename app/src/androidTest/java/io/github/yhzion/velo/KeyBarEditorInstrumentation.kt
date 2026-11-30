@@ -29,13 +29,19 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 
 /**
- * What a screen reader is given by the key bar's editor in Settings › Keyboard (#382), read on a device with no
- * screen reader on and no sound: the page is drawn with the core's rules in a debug build's window, and
+ * What a screen reader is given by the key bar's editors in Settings › Keyboard (#382, #383, #393), read on a device
+ * with no screen reader on and no sound: the page is drawn with the core's rules in a debug build's window, and
  * [android.app.UiAutomation] reads the nodes and runs their actions, as an accessibility service would; where a
- * service is on (an emulator without sound), it hears the page's events too. It checks that a key of the preview is no button and has Move earlier, Move later and Remove as its actions
- * (none past an end), that a move saves the row and says the key's new place through a polite live region, that
- * Remove takes the key off, that a key of the list is a checkbox a click ticks, that the Layout choices are radio
- * buttons with nothing else to read in their switch, and that Typing's switches say what they do.
+ * service is on (an emulator without sound), it hears the page's events too.
+ *
+ * The one row: a key of the preview is no button and has Move earlier, Move later and Remove as its actions (none
+ * past an end); a move saves the row and says the key's new place through a polite live region; Remove takes the key
+ * off, says so and sends the focus to the key that came into its place; a key of the list is a checkbox a click
+ * ticks; the Layout choices are radio buttons with nothing else to read in their switch; Typing's switches say what
+ * they do. The two rows: a key has the moves the grid has a cell for; a move saves the grid, kept on its own from then
+ * on, and says the key's new cell; Remove leaves an empty cell that is read by its place, says the key's row and
+ * sends the focus to the key before it; a click on a key of the list puts it in the first empty cell; Split one row
+ * again forgets the grid.
  *
  * The row is kept in a preferences file of its own, so the app's settings stay as they are. Run on a phone or an
  * emulator with a debug build and its test package installed:
@@ -63,31 +69,46 @@ class KeyBarEditorInstrumentation : Instrumentation() {
             prefs.edit().clear().commit()
             settings = Settings(prefs)
             runOnMainSync { settings.saveKeyBar(ROW) }
-            val activity = startActivitySync(Intent(targetContext, StartPreviewActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ui.setOnAccessibilityEventListener { event -> synchronized(events) { events += describe(event) } }
             try {
+                page(KeyBarLayout.OneRow) { check() }
                 runOnMainSync {
-                    activity.setContentView(ComposeView(activity).apply {
-                        setContent {
-                            CompositionLocalProvider(LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)) {
-                                VeloTheme(UiSize.Medium) {
-                                    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
-                                }
-                            }
-                        }
-                    })
+                    settings.saveKeyBar(ROW)
+                    settings.saveKeyBarGrid(null)
+                    settings.saveTwoRowWidth(GRID_WIDTH)
                 }
-                ui.setOnAccessibilityEventListener { event -> synchronized(events) { events += describe(event) } }
-                settle()
-                check()
+                page(KeyBarLayout.TwoRows) { checkGrid() }
             } finally {
                 ui.setOnAccessibilityEventListener(null)
-                runOnMainSync { activity.finish() }
                 targetContext.deleteSharedPreferences(PREFS)
             }
         }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
             putString("stream", (result.exceptionOrNull()?.let { "FAILED\n${it.stackTraceToString()}\n" } ?: "Key bar editor: every check passed\n") + report)
         })
+    }
+
+    /** The Keyboard page open on [layout], in a debug build's window, while [checks] run. */
+    private fun page(layout: KeyBarLayout, checks: () -> Unit) {
+        val activity = startActivitySync(Intent(targetContext, StartPreviewActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            runOnMainSync {
+                activity.setContentView(ComposeView(activity).apply {
+                    setContent {
+                        CompositionLocalProvider(LocalSettingsOpen provides SettingsOpen(keyBarLayout = layout)) {
+                            VeloTheme(UiSize.Medium) {
+                                Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+                            }
+                        }
+                    }
+                })
+            }
+            settle()
+            checks()
+        } finally {
+            runOnMainSync { activity.finish() }
+            settle()
+        }
     }
 
     private fun check() {
@@ -125,8 +146,12 @@ class KeyBarEditorInstrumentation : Instrumentation() {
 
         // T6: Remove takes the key off the bar, and the list's key is ticked off.
         check(listKey("Escape").isChecked) { "Escape is on the bar and its key of the list is not ticked" }
+        mark = heard()
         act("Escape", "Remove")
         expectRow("T6", ROW - "Esc")
+        // The removal is said, and the focus is on the key that came into its place (#393).
+        expectSaid("T6", "Escape removed", mark)
+        expectFocus("T6", "Tab")
         check(nodes().none { it.isPreviewKey("Escape") }) { "Escape is still on the preview" }
         val escape = listKey("Escape")
         note("T6 list key Escape after Remove: checked=${escape.isChecked} state=${escape.stateDescription}")
@@ -167,6 +192,63 @@ class KeyBarEditorInstrumentation : Instrumentation() {
             note("T9 $name: class=${row.className} checked=${row.isChecked} state=${row.stateDescription} said=${row.said()}")
             check(row.isChecked && row.said().containsAll(listOf(name, words))) { "$name says ${row.said()}" }
         }
+    }
+
+    private fun checkGrid() {
+        // The one row split in half: row 1 is / Ctrl Esc Tab Left Down, row 2 is Up Right Enter Shift Space Backspace.
+        check(settings.keyBarGrid == null) { "the grid is kept before any edit: ${settings.keyBarGrid}" }
+        note("G1 the grid is derived; hint: ${nodes().mapNotNull { it.text?.toString() }.filter { it.startsWith("Starts as") || it.startsWith("As on your") }}")
+        check(nodes().none { it.said() == listOf("Split one row again") }) { "a derived grid offers to split again" }
+
+        // G1: a key's moves, those the grid has a cell for.
+        expectActions("Tab", listOf("Move down", "Move left", "Move right", "Remove"))
+        expectActions("Slash", listOf("Move down", "Move right", "Remove"))
+        expectActions("Backspace", listOf("Move up", "Move left", "Remove"))
+        val tab = previewKey("Tab")
+        note("G1 Tab: class=${tab.className} clickable=${tab.isClickable} item=${tab.collectionItemInfo?.let { "row ${it.rowIndex}, column ${it.columnIndex}" }}")
+        check(!tab.isClickable && tab.collectionItemInfo?.let { it.rowIndex == 0 && it.columnIndex == 3 } == true) { "Tab is not at row 0, column 3 of the grid" }
+
+        // G2: Move down swaps it with Shift, saves the grid and says the new cell.
+        var mark = heard()
+        act("Tab", "Move down")
+        note("G2 grid: ${settings.keyBarGrid}")
+        check(settings.keyBarGrid == "/,Ctrl,Esc,Shift,Left,Down;Up,Right,Enter,Tab,Space,Backspace") { "G2: the grid is ${settings.keyBarGrid}" }
+        expectSaid("G2", "Tab, row 2, column 4", mark)
+        check(nodes().any { it.said() == listOf("Split one row again") }) { "a grid kept on its own does not offer to split again" }
+
+        // G3: Remove empties its cell, says so with its row, and the focus goes to the key before it.
+        mark = heard()
+        act("Tab", "Remove")
+        note("G3 grid: ${settings.keyBarGrid}")
+        check(settings.keyBarGrid == "/,Ctrl,Esc,Shift,Left,Down;Up,Right,Enter,,Space,Backspace") { "G3: the grid is ${settings.keyBarGrid}" }
+        expectSaid("G3", "Tab removed, row 2", mark)
+        expectFocus("G3", "Enter")
+        val empty = nodes().filter { it.contentDescription?.toString()?.startsWith("Empty, ") == true }
+        note("G3 empty cells: ${empty.map { it.contentDescription }}")
+        check(empty.map { it.contentDescription.toString() } == listOf("Empty, row 2, column 4")) { "the emptied cell is not read by its place" }
+
+        // G4: a click on the list's key puts it into the first empty cell.
+        val key = listKey("Tab")
+        check(!key.isChecked && key.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        settle()
+        note("G4 grid after a click on Tab in the list: ${settings.keyBarGrid}")
+        check(settings.keyBarGrid == "/,Ctrl,Esc,Shift,Left,Down;Up,Right,Enter,Tab,Space,Backspace") { "G4: the grid is ${settings.keyBarGrid}" }
+        check(listKey("Tab").isChecked)
+
+        // G5: Split one row again forgets the grid.
+        val again = nodes().first { it.isClickable && it.said() == listOf("Split one row again") }
+        check(again.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        settle()
+        note("G5 grid after Split one row again: ${settings.keyBarGrid}")
+        check(settings.keyBarGrid == null)
+        expectActions("Tab", listOf("Move down", "Move left", "Move right", "Remove"))
+    }
+
+    /** The key [name] of the preview has the keyboard's focus, which a screen reader's follows. */
+    private fun expectFocus(step: String, name: String) {
+        val focused = nodes().filter { it.isFocused }.map { it.contentDescription ?: it.text ?: it.className }
+        note("$step focused: $focused")
+        check(previewKey(name).isFocused) { "$step: the focus is on $focused, not on $name" }
     }
 
     private fun note(line: String) {
@@ -250,7 +332,7 @@ class KeyBarEditorInstrumentation : Instrumentation() {
     }
 
     private fun expectActions(name: String, want: List<String>) {
-        val have = previewKey(name).labels().filter { it in MOVES }
+        val have = previewKey(name).labels().filter { it in MOVES || it.startsWith("Move ") }
         note("T2/T3 actions of $name: $have")
         check(have == want) { "$name has the actions $have, not $want" }
     }
@@ -299,6 +381,8 @@ class KeyBarEditorInstrumentation : Instrumentation() {
 
     private companion object {
         const val PREFS = "key-bar-editor-check"
+        /** The width the two-row preview is drawn at, dp: wide enough for six columns. */
+        const val GRID_WIDTH = 300f
         val ROW = listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace")
         val MOVES = setOf("Move earlier", "Move later", "Remove")
     }

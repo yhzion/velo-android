@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - On a narrow upright screen the key bar shows its two-row layout with columns lined up and empty cells left blank; when it is too wide, both rows scroll together.
 - Settings › Keyboard arranges the key bar on its preview: long-press a key and drag it to its place, or off the bar to remove it. The Edit order list is gone.
 - Key bar keys are felt twice, as your finger lands and as it lifts: heavier keys click harder, Ctrl, Alt and Shift catch as they latch, and a held key ticks as it repeats.
+- The two-row key bar layout is arranged in Settings › Keyboard too: drop a key on another to swap them, on an empty cell to move it, or off the bar to remove it.
 
 ## 2.17.3 - 2026-11-30
 

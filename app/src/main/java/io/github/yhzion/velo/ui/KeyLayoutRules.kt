@@ -44,6 +44,9 @@ data class KeyGrid(val columns: Int, val cells: List<String?>) {
     /** Row 1 ([row] 0) or row 2. */
     fun row(row: Int): List<String?> = cells.subList(row * columns, (row + 1) * columns)
 
+    /** The cell that holds [key]; null when it is not in the grid. */
+    fun cellOf(key: String): GridCell? = cells.indexOf(key).takeIf { it >= 0 }?.let { GridCell(it / columns, it % columns) }
+
     companion object {
         val Empty = KeyGrid(0, emptyList())
     }

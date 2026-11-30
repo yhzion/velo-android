@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -169,7 +170,7 @@ class KeyBarEditorTest {
         show(FakeKeyLayoutRules(grid = true), opens = null)
         compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses two rows.")
         compose.onNodeWithContentDescription("Two rows").assertIsSelected()
-        compose.onNodeWithTag("keyboard-key-grid-preview").assertExists()
+        compose.onNodeWithTag("keyboard-key-grid-editor").assertExists()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertDoesNotExist()
         mark("Two rows").assertExists()
         compose.onNodeWithContentDescription("One row").performClick()
@@ -203,7 +204,7 @@ class KeyBarEditorTest {
         compose.onNodeWithContentDescription("One row").assertIsSelected()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
         compose.onNodeWithTag("keyboard-key-chips").assertExists()
-        compose.onNodeWithTag("keyboard-key-grid-preview").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-key-grid-editor").assertDoesNotExist()
     }
 
     @Test fun aRowThatFitsTheBarIsAskedAsOneThatFits() {
@@ -579,6 +580,46 @@ class KeyBarEditorTest {
         assertEquals(bar - "Esc", settings.keyBar)
         compose.onNodeWithTag(keyTestTag("Esc")).assertDoesNotExist()
         compose.onNodeWithTag("keyboard-chip-esc").assertIsNotSelected()
+    }
+
+    @Test fun removeSaysSoAndSendsTheFocusToTheKeyThatCameIntoItsPlace() {
+        val keyRules = FakeKeyLayoutRules(row = bar - "Esc")
+        show(keyRules)
+        live.settle()
+        val from = live.mark()
+        assertTrue(act(keyTestTag("Esc"), "Remove"))
+        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        live.settle()
+        // Tab stands where Escape stood: it has the focus, and the removal is said once, politely (#393).
+        compose.onNodeWithTag(keyTestTag("Tab")).assertIsFocused()
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Escape removed")), live.liveEvents(from))
+    }
+
+    @Test fun removingTheLastKeySendsTheFocusToTheKeyBeforeIt() {
+        show(FakeKeyLayoutRules(row = bar - "Backspace"))
+        assertTrue(act(keyTestTag("Backspace"), "Remove"))
+        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        compose.waitForIdle()
+        compose.onNodeWithTag(keyTestTag("Right")).assertIsFocused()
+        compose.onNodeWithTag("keyboard-key-moved-note").assertContentDescriptionEquals("Backspace removed")
+    }
+
+    @Test fun removingTheOnlyKeySendsTheFocusToTheListSHeading() {
+        settings.saveKeyBar(listOf("Esc"))
+        show(FakeKeyLayoutRules(row = emptyList()))
+        assertTrue(act(keyTestTag("Esc"), "Remove"))
+        compose.mainClock.advanceTimeBy(3 * FocusStepMillis)
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), settings.keyBar)
+        compose.onNodeWithTag("keyboard-chip-group-modifiers").assertIsFocused()
+        compose.onNodeWithTag("keyboard-key-moved-note").assertContentDescriptionEquals("Escape removed")
+    }
+
+    @Test fun aKeyTakesNoFocusUntilARemovalSendsItThere() {
+        show(FakeKeyLayoutRules())
+        // No Tab stop: a keyboard passes the preview's keys, which have no action of their own.
+        val tab = compose.onNodeWithTag(keyTestTag("Tab")).fetchSemanticsNode().config
+        assertEquals(false, tab.getOrNull(SemanticsProperties.Focused))
     }
 
     @Test fun theWordsOfThePage() {

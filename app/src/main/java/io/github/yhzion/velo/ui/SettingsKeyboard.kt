@@ -1,5 +1,10 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.ui.theme.textAt
+import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.VeloButton
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -127,8 +132,7 @@ private fun KeyBarSettings(s: Settings) {
             LayoutRow(layout, used) { layout = it }
             when (layout) {
                 KeyBarLayout.OneRow -> OneRowEditor(s)
-                // The two rows as they are: their editor is #383's.
-                KeyBarLayout.TwoRows -> KeyBarPreviewBox(s) { radius -> GridPreview(rememberKeyBarGrid(s), radius) }
+                KeyBarLayout.TwoRows -> GridEditor(s)
             }
         }
     }
@@ -190,18 +194,18 @@ private fun KeyBarPreviewBox(s: Settings, bar: @Composable (radius: Dp) -> Unit)
 
 /**
  * The one row, to edit (boards SetClosedKeyboard, SetClosedKeyboardOneDrag): its preview, a line that says how, and
- * the keys that can be on the bar. A long press lifts a key of the preview or of the list ([KeyDrag]); while a key of
- * the bar is held off the bar the list is the remove zone, and letting go over it takes the key off. Each drop, each tap on a key of the list and each of a
- * screen reader's actions asks the core for the row ([KeyLayoutRules]) and saves it at once.
+ * the keys that can be on the bar ([KeyEditor]). Each drop, each tap on a key of the list and each of a screen
+ * reader's actions asks the core for the row ([KeyLayoutRules]) and saves it at once.
  */
 @Composable
 private fun OneRowEditor(s: Settings) {
     val rules = LocalKeyLayoutRules.current
-    val space = VeloTheme.space
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val board = remember(scroll) { OneRowBoard(scroll) }
     val drag = remember { KeyDrag() }
+    val speech = remember { EditorSpeech() }
     val keys = s.keyBar
     board.rules = rules
     board.reorder = LocalReorderRules.current
@@ -209,45 +213,149 @@ private fun OneRowEditor(s: Settings) {
     board.save = s::saveKeyBar
     board.edge = with(density) { VeloTheme.medium(KeyScrollEdge).toPx() }
     board.step = with(density) { VeloTheme.medium(KeyScrollStep).toPx() }
-    // Lift, cross, drop and remove are the key feel table's moments (#384).
+    KeyEditor(s, drag, board, speech, onBar = keys, changes = keys,
+        preview = { radius ->
+            OneRowPreview(board, drag, keys, radius, speech,
+                onStep = { key, later ->
+                    val row = rules.rowStep(keys, keys.indexOf(key), later)
+                    if (row != null) {
+                        s.saveKeyBar(row)
+                        speech.say(keyMovedNote(key, row.indexOf(key) + 1, row.size), key)
+                    }
+                    row != null
+                },
+                onRemove = { key ->
+                    val at = keys.indexOf(key)
+                    val row = rules.rowRemove(keys, key)
+                    if (row != null) {
+                        s.saveKeyBar(row)
+                        // The focus goes to the key that came into its place, else to the one before it, else to the list.
+                        scope.launch { speech.removed(keyRemovedNote(key), row.getOrNull(at) ?: row.getOrNull(at - 1)) }
+                    }
+                    row != null
+                })
+        },
+        hint = { EditorHint(OneRowHint) },
+        onTap = { key -> rules.rowToggle(keys, key)?.let(s::saveKeyBar) })
+}
+
+/**
+ * The two rows, to edit (boards SetClosedKeyboardTwoStart to SetClosedKeyboardTwoChip, #383): the grid's preview at
+ * the width of the last screen that showed two rows, a line that says how, and the keys that can be on the bar
+ * ([KeyEditor]). The grid is the one row split in half until an edit saves it; from then on it is kept on its own, and
+ * Split one row again forgets it. Each drop, tap and action asks the core for the grid ([KeyLayoutRules]) and saves it
+ * at once; an edit that changes nothing saves nothing, so the grid stays derived.
+ */
+@Composable
+private fun GridEditor(s: Settings) {
+    val rules = LocalKeyLayoutRules.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val scroll = rememberScrollState()
+    val board = remember(scroll) { GridBoard(scroll) }
+    val drag = remember { KeyDrag() }
+    val speech = remember { EditorSpeech() }
+    val keys = s.keyBar
+    val saved = s.keyBarGrid
+    val grid = rememberKeyBarGrid(s)
+    val onBar = remember(grid) { grid.cells.filterNotNull() }
+    board.rules = rules
+    board.reorder = LocalReorderRules.current
+    board.keys = keys
+    board.saved = saved
+    board.grid = grid
+    board.save = s::saveKeyBarGrid
+    board.edge = with(density) { VeloTheme.medium(KeyScrollEdge).toPx() }
+    board.step = with(density) { VeloTheme.medium(KeyScrollStep).toPx() }
+    // The width the bar had the last time it showed two rows; until it has, the width it has in this window.
+    val lastWidth = s.twoRowWidth
+    val barWidth = lastWidth?.let { (it * density.density).roundToInt() } ?: workspaceKeyBarWidthPx(s)
+    KeyEditor(s, drag, board, speech, onBar = onBar, changes = grid,
+        preview = { radius ->
+            Column(verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
+                if (lastWidth != null) Text(lastTwoRowNote(lastWidth), Modifier.testTag("keyboard-grid-width-note"),
+                    style = textAt(12f).paragraph(GridNoteLine), color = VeloTheme.surface.secondary)
+                GridEditorPreview(board, drag, grid, barWidth, radius, speech,
+                    onStep = { key, move ->
+                        // The cells are read again after the edit: a column emptied by it is trimmed, and the others move up.
+                        val next = grid.cellOf(key)?.let { rules.gridStep(saved, keys, it, move) }
+                        if (next != null) {
+                            s.saveKeyBarGrid(next)
+                            rules.grid(next, keys).cellOf(key)?.let { speech.say(gridMovedNote(key, it), key) }
+                        }
+                        next != null
+                    },
+                    onRemove = { key ->
+                        val from = grid.cellOf(key)
+                        val next = rules.gridRemove(saved, keys, key)
+                        if (next != null) {
+                            s.saveKeyBarGrid(next)
+                            // Its cell stays empty, so no key comes into its place: the focus goes to the key before it in the
+                            // grid as it is read now, else to the list.
+                            val left = rules.grid(next, keys).cells.filterNotNull().toSet()
+                            val before = grid.cells.filterNotNull().takeWhile { it != key }.lastOrNull { it in left }
+                            scope.launch { speech.removed(keyRemovedNote(key, from?.row), before) }
+                        }
+                        next != null
+                    })
+            }
+        },
+        hint = {
+            EditorHint(if (saved == null) TwoRowsStartHint else TwoRowsHint, last = saved == null)
+            if (saved != null) VeloButton(SplitAgainLabel, { s.saveKeyBarGrid(null) }, Modifier.padding(bottom = VeloTheme.space.s8), kind = ButtonKind.Text, row = true,
+                tag = "keyboard-split-again-button")
+        },
+        onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
+}
+
+/** The line over the two-row preview: 16 at 12, as the canvas sets it. */
+private val GridNoteLine = (16f / 12f).em
+
+/** The line under a preview that says how to edit it; [last] when nothing follows it before the list. */
+@Composable
+private fun EditorHint(words: String, last: Boolean = true) {
+    val space = VeloTheme.space
+    Text(words, Modifier.groupBleed().testTag("keyboard-key-bar-hint").fillMaxWidth()
+        .padding(start = space.s16, end = space.s16, top = space.s12, bottom = if (last) space.s12 else VeloTheme.medium(4.dp)),
+        style = VeloTheme.type.caption.paragraph(HintLine), color = VeloTheme.surface.secondary)
+}
+
+/**
+ * The editor of one layout of the key bar, around its [preview]: the preview on the panes' black, the [hint] under
+ * it, and the keys that can be on the bar, those [onBar] ticked, a tap on one given to [onTap]. A long press lifts a
+ * key of the preview or of the list ([drag], with [board] for the layout); while a key of the bar is held off the bar
+ * the list is the remove zone, and letting go over it takes the key off. A second finger, Back, a lost touch or a
+ * layout changed under the finger ([changes]) puts a held key back. What a screen reader is told and where its focus
+ * goes after a removal is [speech].
+ */
+@Composable
+private fun KeyEditor(
+    s: Settings, drag: KeyDrag, board: KeyBoard, speech: EditorSpeech, onBar: List<String>, changes: Any,
+    preview: @Composable (radius: Dp) -> Unit, hint: @Composable () -> Unit, onTap: (String) -> Unit,
+) {
+    val space = VeloTheme.space
+    // Lift, cross, drop and remove are the key feel table's moments (#384), for either layout.
     drag.bind(board, rememberKeyEditorFeel())
-    // A row changed under a held key is not the row it was lifted from.
-    LaunchedEffect(keys) { drag.cancel() }
+    // A layout changed under a held key is not the one it was lifted from.
+    LaunchedEffect(changes) { drag.cancel() }
     val lift = drag.lift
     BackHandler(enabled = lift != null) { drag.cancel() }
     LaunchedEffect(lift) { lift?.let { drag.hold(it) } }
-    val offBar = lift != null && board.offBar(lift)
-    val removing = lift != null && board.removes(lift)
-    var moved by remember { mutableStateOf<KeyMoved?>(null) }
-    var moves by remember { mutableLongStateOf(0L) }
+    val offBar = lift?.offBar == true
     var bounds by remember { mutableStateOf(Size.Zero) }
     Box(Modifier.groupBleed().testTag("keyboard-key-bar-editing").onGloballyPositioned { drag.editor = it; bounds = it.size.toSize() }.keyDrag(drag)) {
         Column(Modifier.groupInset()) {
-            KeyBarPreviewBox(s) { radius ->
-                OneRowPreview(board, drag, keys, radius, moved,
-                    onStep = { key, later ->
-                        val row = rules.rowStep(keys, keys.indexOf(key), later)
-                        if (row != null) {
-                            s.saveKeyBar(row)
-                            moved = KeyMoved(++moves, keyMovedNote(key, row.indexOf(key) + 1, row.size), key)
-                        }
-                        row != null
-                    },
-                    onRemove = { key -> rules.rowRemove(keys, key)?.also(s::saveKeyBar) != null })
-            }
-            Text(OneRowHint, Modifier.groupBleed().testTag("keyboard-key-bar-hint").fillMaxWidth().padding(horizontal = space.s16, vertical = space.s12),
-                style = VeloTheme.type.caption.paragraph(HintLine), color = VeloTheme.surface.secondary)
+            KeyBarPreviewBox(s, preview)
+            hint()
             GroupDivider()
             // The list's place is the remove zone while a key of the bar is held off the bar.
             Box(Modifier.onGloballyPositioned { drag.zone = it }) {
-                KeyList(keys, drag, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar) { key ->
-                    rules.rowToggle(keys, key)?.let(s::saveKeyBar)
-                }
+                KeyList(onBar, drag, speech, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar, onTap = onTap)
                 if (offBar) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
             }
         }
-        if (lift != null) LiftedKey(lift, removing, bounds)
-        KeyMoveAnnouncement(moved) { moved = null }
+        if (lift != null) LiftedKey(lift, lift.removes, bounds)
+        KeyMoveAnnouncement(speech)
     }
 }
 
@@ -265,7 +373,7 @@ private val CaptionLine = (18f / 13f).em
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyList(onBar: List<String>, drag: KeyDrag, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
+private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
     val space = VeloTheme.space
     val offered = Settings.ALL_KEYS + onBar.filter { it !in Settings.ALL_KEYS }.distinct()
     val between = VeloTheme.medium(10.dp)
@@ -275,11 +383,15 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, lifted: String?, hidden:
             .padding(top = space.s4, bottom = space.s16, start = space.s16, end = space.s16),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
     ) {
+        var first = true
         for (group in KeyGroup.entries) {
             val keys = offered.filter { keyGroup(it) == group }
             if (keys.isEmpty()) continue
+            // The list's first heading takes the focus of a removed key that had no key before it (#393).
+            val takesFocus = if (first) Modifier.takesFocusAfterRemove(speech, null) else Modifier
+            first = false
             Text(group.caption, Modifier.fillMaxWidth().testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between)
-                .lineBox(caption).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
+                .lineBox(caption).then(takesFocus).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(between), verticalArrangement = Arrangement.spacedBy(between)) {
                 for (choice in keys) key(choice) { ListKey(choice, choice in onBar, choice == lifted, drag) { onTap(choice) } }
             }

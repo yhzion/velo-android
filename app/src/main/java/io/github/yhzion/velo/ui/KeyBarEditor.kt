@@ -8,6 +8,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -45,8 +46,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -123,22 +135,121 @@ internal const val OneRowHint = "Long-press a key to move it. Drag it off the ba
 /** What the list of keys turns into while a key of the bar is held off the bar. */
 internal const val RemoveZoneLabel = "Drop to remove"
 
+/** The lines under the two-row preview: while the grid is the one row split in half, and once it is kept on its own. */
+internal const val TwoRowsStartHint = "Starts as your one row split in half. Move any key and the two rows are kept on their own."
+internal const val TwoRowsHint = "Drop a key on another to swap them, or on an empty cell to move it. Drag it off the bar to remove it."
+
+/** The button that goes back to the one row split in half. */
+internal const val SplitAgainLabel = "Split one row again"
+
+/** The line over the two-row preview: whose width it is drawn at, [width] dp. */
+internal fun lastTwoRowNote(width: Float): String = "As on your last two-row screen · ${width.roundToInt()} dp"
+
 /** A screen reader's actions on a key of the one-row preview. */
 internal const val MoveEarlierAction = "Move earlier"
 internal const val MoveLaterAction = "Move later"
 internal const val RemoveKeyAction = "Remove"
 
+/** A screen reader's action that moves a key of the two-row preview one cell: "Move up", "Move down", "Move left", "Move right". */
+internal fun gridMoveAction(move: GridMove): String = "Move ${move.name.lowercase()}"
+
+/** What a screen reader hears on an empty cell of the two-row preview, [cell] counted from 1: "Empty, row 1, column 6". */
+internal fun emptyCellNote(cell: GridCell): String = "Empty, row ${cell.row + 1}, column ${cell.column + 1}"
+
+/** What a screen reader hears after its action moved [key] to [cell] of the two rows: "Tab, row 2, column 2". */
+internal fun gridMovedNote(key: String, cell: GridCell): String = "${spokenKeyName(key)}, row ${cell.row + 1}, column ${cell.column + 1}"
+
+/**
+ * What a screen reader hears after its Remove took [key] off the bar (#393): "Tab removed", and from the two rows the
+ * [row] it was in, "Tab removed, row 2". No column: the columns after an emptied one move up as it is trimmed.
+ */
+internal fun keyRemovedNote(key: String, row: Int? = null): String = "${spokenKeyName(key)} removed" + if (row != null) ", row ${row + 1}" else ""
+
 /** What a screen reader hears after its action moved [key] to [place] of [count] on the one row: "Tab, position 2 of 12". */
 internal fun keyMovedNote(key: String, place: Int, count: Int): String = "${spokenKeyName(key)}, position $place of $count"
 
-/** One move a screen reader's action made, for its note: each has its own [id], so that a new node says it. */
-internal data class KeyMoved(val id: Long, val words: String, val key: String)
+/**
+ * What a screen reader is told after one of its actions, for the note: each has its own [id], so that a new node says
+ * it. [key] is the key the bar keeps in view with it: the one moved, or the one the focus went to.
+ */
+internal data class KeyMoved(val id: Long, val words: String, val key: String?)
+
+/** Where the focus goes after a screen reader's Remove (#393): a key of the preview, or with no [key] the list's first heading. */
+internal data class FocusTo(val id: Long, val key: String?)
+
+/**
+ * What the editor tells a screen reader and where it sends its focus: the note after a move or a removal ([said]),
+ * and after a removal the node that takes the focus the removed key had ([focus]).
+ */
+@Stable
+internal class EditorSpeech {
+    var said by mutableStateOf<KeyMoved?>(null)
+    var focus by mutableStateOf<FocusTo?>(null)
+    private var count = 0L
+
+    fun say(words: String, key: String?) {
+        said = KeyMoved(++count, words, key)
+    }
+
+    fun focusOn(key: String?) {
+        focus = FocusTo(++count, key)
+    }
+
+    /**
+     * A screen reader's Remove took a key off: the focus goes to [next] (a key of the preview, or the list's first
+     * heading for null), and once it has moved the removal is said with [words]. The steps are apart as far as Compose
+     * batches its accessibility events, so a screen reader hears the focus move and then the note, as SSH details'
+     * Forget does it.
+     */
+    suspend fun removed(words: String, next: String?) {
+        focusOn(next)
+        delay(2 * FocusStepMillis)
+        say(words, next)
+    }
+}
+
+/** Compose reports what changed in the semantics in batches about 100 ms apart: two changes this far apart are two events. */
+internal const val FocusStepMillis = 200L
+
+/**
+ * Lets this node take the focus a removed key had ([EditorSpeech.focus] names [key], or the list's heading for null):
+ * only then can it be focused, so a keyboard's Tab passes it at every other time, and it gives the place up once the
+ * focus leaves it. A screen reader's focus follows the keyboard's.
+ */
+@Composable
+internal fun Modifier.takesFocusAfterRemove(speech: EditorSpeech, key: String?): Modifier {
+    val requester = remember { FocusRequester() }
+    val mine = speech.focus?.takeIf { it.key == key }
+    LaunchedEffect(mine?.id) {
+        mine ?: return@LaunchedEffect
+        // A step after it is composed as one that can take the focus.
+        delay(FocusStepMillis)
+        try {
+            requester.requestFocus()
+        } catch (_: IllegalStateException) {
+            // It is not on screen: there is no focus to move.
+        }
+    }
+    var focused by remember { mutableStateOf(false) }
+    return focusRequester(requester).focusProperties { canFocus = mine != null }
+        .onFocusChanged {
+            if (focused && !it.isFocused && speech.focus?.id == mine?.id) speech.focus = null
+            focused = it.isFocused
+        }
+        .focusable()
+}
 
 /** Where a lifted key was: on the bar's preview, in [Bar.cell] (the one row is row 0), or in the list under it. */
 internal sealed interface KeyOrigin {
     data class Bar(val cell: GridCell) : KeyOrigin
     data object List : KeyOrigin
 }
+
+/** Whether a key of the bar is held off the bar: the list is the remove zone then. */
+internal val KeyDrag.Lift.offBar: Boolean get() = origin is KeyOrigin.Bar && target == BarDrop.Off
+
+/** Whether letting go now takes the key off the bar: a key of the bar held over the remove zone. */
+internal val KeyDrag.Lift.removes: Boolean get() = offBar && overZone
 
 /** A key of the bar under a long press: its [cell], and its cap's [bounds] in px of the bar. */
 internal class BarKey(val key: String, val cell: GridCell, val bounds: Rect)
@@ -399,16 +510,10 @@ internal class OneRowBoard(val scroll: ScrollState) : KeyBoard {
         return RowShown(row, lift.key.takeIf { it in row && (lift.target != BarDrop.Off || lift.origin is KeyOrigin.Bar) })
     }
 
-    /** Whether a key of the bar is held off the bar: the list is the remove zone then. */
-    fun offBar(lift: KeyDrag.Lift): Boolean = lift.origin is KeyOrigin.Bar && lift.target == BarDrop.Off
-
-    /** Whether letting go of [lift] now takes its key off the bar: a key of the bar held over the remove zone. */
-    fun removes(lift: KeyDrag.Lift): Boolean = offBar(lift) && lift.overZone
-
     override fun drop(lift: KeyDrag.Lift): Feel {
         val row = edit(lift) ?: return Feel.ThresholdOff
         save(row)
-        return if (removes(lift)) Feel.Remove else Feel.Confirm
+        return if (lift.removes) Feel.Remove else Feel.Confirm
     }
 
     override fun scrollStep(lift: KeyDrag.Lift, at: Offset): Float {
@@ -494,12 +599,12 @@ private enum class EditorSlot { Legends, Keys }
  * width at one width ([keyCaps]), or at their least width and scrolling sideways when they do not fit, the edge with
  * more keys beyond it fading out. While a key is lifted it shows the row its drop would save, the lifted key's place
  * as a slot, and the keys beside the slot slide aside. A screen reader finds each key by its name, with [onStep]
- * (Move earlier, Move later) and [onRemove] as its actions; [moved] is the key such an action last moved, which the
- * bar scrolls into view.
+ * (Move earlier, Move later) and [onRemove] as its actions; the key such an action last moved, or the one the focus
+ * went to after a removal ([speech]), the bar scrolls into view.
  */
 @Composable
 internal fun OneRowPreview(
-    board: OneRowBoard, drag: KeyDrag, keys: List<String>, radius: Dp, moved: KeyMoved?, modifier: Modifier = Modifier,
+    board: OneRowBoard, drag: KeyDrag, keys: List<String>, radius: Dp, speech: EditorSpeech, modifier: Modifier = Modifier,
     onStep: (key: String, later: Boolean) -> Boolean, onRemove: (String) -> Boolean,
 ) {
     val sizes = VeloTheme.sizes
@@ -534,7 +639,7 @@ internal fun OneRowPreview(
                 val cells = subcompose(EditorSlot.Keys) {
                     shown.keys.forEachIndexed { i, key ->
                         key(key) {
-                            EditKey(key, i, shown.keys.size, lefts[i], slot = key == shown.slot, bringIntoView = moved?.takeIf { it.key == key }?.id,
+                            EditKey(key, i, shown.keys.size, lefts[i], slot = key == shown.slot, speech,
                                 onStep = { later -> onStep(key, later) }, onRemove = { onRemove(key) })
                         }
                     }
@@ -571,13 +676,14 @@ private fun BoxScope.ScrollFades(scroll: ScrollState) {
  */
 @Composable
 private fun EditKey(
-    key: String, index: Int, count: Int, left: Int, slot: Boolean, bringIntoView: Long?,
+    key: String, index: Int, count: Int, left: Int, slot: Boolean, speech: EditorSpeech,
     onStep: (later: Boolean) -> Boolean, onRemove: () -> Boolean,
 ) {
     val x by animateIntAsState(left, if (slot) snap() else tween(KeySlideMillis, easing = LinearOutSlowInEasing), label = "key place")
     val place = Modifier.offset { IntOffset(x, 0) }
     if (slot) return KeySlot(place.fillMaxSize())
     val shows = remember { BringIntoViewRequester() }
+    val bringIntoView = speech.said?.takeIf { it.key == key }?.id
     LaunchedEffect(bringIntoView) {
         if (bringIntoView == null) return@LaunchedEffect
         // Once it has slid to its place.
@@ -590,7 +696,7 @@ private fun EditKey(
         if (index < count - 1) CustomAccessibilityAction(MoveLaterAction) { onStep(true) } else null,
         CustomAccessibilityAction(RemoveKeyAction) { onRemove() },
     )
-    KeyFace(key, place.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).clearAndSetSemantics {
+    KeyFace(key, place.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key).clearAndSetSemantics {
         contentDescription = spokenKeyName(key)
         customActions = actions
     })
@@ -698,8 +804,9 @@ internal fun RemoveZone(modifier: Modifier = Modifier) {
  * it has words, since one that comes is read, words or none. [onClear] takes the words away once they were said.
  */
 @Composable
-internal fun KeyMoveAnnouncement(moved: KeyMoved?, onClear: () -> Unit) {
-    moved ?: return
+internal fun KeyMoveAnnouncement(speech: EditorSpeech) {
+    val moved = speech.said ?: return
+    val onClear = { if (speech.said?.id == moved.id) speech.said = null }
     LaunchedEffect(moved) {
         delay(MOVED_NOTE_MS)
         onClear()
@@ -742,40 +849,280 @@ internal fun WithUsedLayout(keys: List<String>, barWidth: Int, modifier: Modifie
 }
 
 /**
- * The two-row grid as it is ([grid]), for the Layout switch's Two rows until its editor is here (#383): the cells at
- * one width across the preview, or at their least width and scrolling when they do not fit; an empty cell keeps its
- * room and draws nothing. Nothing in it takes a touch; a screen reader hears each key's name.
+ * The two-row grid under a [KeyDrag] (#383): the grid in use ([grid], the saved one or the one row split in half), how
+ * its preview lies ([measured]), and the core's answer for each cell and each drop. The grid shows as it is while a key
+ * is held, the lifted key's cell empty and the cell under it marked; a drop asks the core for the grid to save.
+ */
+@Stable
+internal class GridBoard(val scroll: ScrollState) : KeyBoard {
+    var rules: KeyLayoutRules = NativeKeyLayoutRules
+    var reorder: ReorderRules = NativeReorderRules
+    /** The one row, which the grid is derived from while none is saved. */
+    var keys: List<String> = emptyList()
+    /** The grid as saved; null while it is derived. */
+    var saved: String? = null
+    var grid: KeyGrid = KeyGrid.Empty
+    var save: (String) -> Unit = {}
+
+    // How the preview last laid the cells out: plain memory the gestures read.
+    private var cellWidth = 0f
+    private var cellHeight = 0f
+    private var gap = 0f
+    private var width = 0f
+    private var viewport = 0f
+    /** The band at each end of the preview where a held key scrolls it, and the most it scrolls in a frame, px. */
+    var edge = 0f
+    var step = 0f
+
+    /** The cells: [cellWidth] × [cellHeight] px, [gap] apart and from the strip's edges, on a strip [width] wide seen through [viewport] px. */
+    fun measured(cellWidth: Float, cellHeight: Float, gap: Float, width: Float, viewport: Float) {
+        this.cellWidth = cellWidth
+        this.cellHeight = cellHeight
+        this.gap = gap
+        this.width = width
+        this.viewport = viewport
+    }
+
+    // The strip moves under the preview's scroll as a whole, so its own px need none: the points come in px of the strip.
+    private fun geometry(extra: Boolean) = BarGeometry(cellWidth, cellHeight, gap, gap, grid.columns, 2, 0f, width, extra)
+
+    override fun keyAt(at: Offset): BarKey? {
+        val cell = (rules.dropTarget(geometry(extra = false), at.x, at.y) as? BarDrop.OnCell)?.cell ?: return null
+        val key = grid.at(cell) ?: return null
+        val left = gap + cell.column * (cellWidth + gap)
+        val top = gap + cell.row * (cellHeight + gap)
+        return BarKey(key, cell, Rect(left, top, left + cellWidth, top + cellHeight))
+    }
+
+    // While a key is held the column past the last is offered, in both rows.
+    override fun target(lift: KeyDrag.Lift, at: Offset): BarDrop = rules.dropTarget(geometry(extra = true), at.x, at.y)
+
+    /** The cell a drop on [target] goes to: a cell of the grid, or one of the extra column, past the last. Null off the bar. */
+    fun cellOf(target: BarDrop): GridCell? = when (target) {
+        BarDrop.Off -> null
+        is BarDrop.OnCell -> target.cell
+        is BarDrop.Extra -> GridCell(target.row, grid.columns)
+    }
+
+    /** The grid a drop of [lift] where it is held would save; null when it changes nothing. */
+    fun edit(lift: KeyDrag.Lift): String? {
+        val to = cellOf(lift.target)
+        return when (val origin = lift.origin) {
+            is KeyOrigin.Bar -> when {
+                to != null -> rules.gridMove(saved, keys, origin.cell, to)
+                lift.overZone -> rules.gridRemove(saved, keys, lift.key)
+                else -> null
+            }
+            KeyOrigin.List -> if (to == null) null else rules.gridPlace(saved, keys, lift.key, to)
+        }
+    }
+
+    override fun drop(lift: KeyDrag.Lift): Feel {
+        val next = edit(lift) ?: return Feel.ThresholdOff
+        save(next)
+        return if (lift.removes) Feel.Remove else Feel.Confirm
+    }
+
+    override fun scrollStep(lift: KeyDrag.Lift, at: Offset): Float {
+        // Held off the bar, or over a preview that shows the whole strip: nothing scrolls.
+        if (lift.target == BarDrop.Off || scroll.maxValue == 0) return 0f
+        // Along the preview's view: the strip lies from its start, scrolled out of view, to its end.
+        return reorder.autoScroll(at.x - scroll.value, 0f, viewport, edge, step, 0f - scroll.value, width - scroll.value)
+    }
+
+    override suspend fun scrollBy(px: Float): Float = scroll.scrollBy(px)
+}
+
+private enum class GridSlot { Legends, Strip, Cells, Edge }
+
+/** The grey of an empty cell's dashes and of the extra column's plus (the canvas's `#4A4D55` and `#8C8F94`). */
+private val EmptyCellLine = Color(0xFF4A4D55)
+private val ExtraColumnPlus = Color(0xFF8C8F94)
+
+private val PlusIcon = lineIcon("Plus", "M12 5 V19 M5 12 H19", 2f)
+
+/** How far past the strip, above and below, the line at the bar's edge runs (the canvas's 8). */
+private val EdgeLineReach = 8.dp
+
+/**
+ * The two-row grid as the bar draws it, to edit (boards SetClosedKeyboardTwoStart to SetClosedKeyboardTwoChip): two
+ * rows of cells at one width on a strip [barWidth] px wide, the width of the last screen that showed two rows. Columns
+ * that do not fit that width at the least cap width make the strip wider: what is past [barWidth] is covered with
+ * black at 55% behind a dashed line at that width, and a strip wider than the preview scrolls sideways. An empty cell
+ * shows dashes. While a key is lifted its cell is empty, a column with a plus stands past the last, the key under it
+ * is outlined (a drop swaps the two) and an empty cell or the extra column under it is marked (a drop moves it there).
+ *
+ * A screen reader finds the rows as a grid: each key by its name with [onStep] (Move up, down, left, right, those the
+ * grid has room for) and [onRemove] as its actions, and each empty cell by its place.
  */
 @Composable
-internal fun GridPreview(grid: KeyGrid, radius: Dp, modifier: Modifier = Modifier) {
+internal fun GridEditorPreview(
+    board: GridBoard, drag: KeyDrag, grid: KeyGrid, barWidth: Int, radius: Dp, speech: EditorSpeech, modifier: Modifier = Modifier,
+    onStep: (key: String, move: GridMove) -> Boolean, onRemove: (String) -> Boolean,
+) {
     val density = LocalDensity.current
     val (gap, floor) = keyBarMetrics(VeloTheme.uiSize, density.density)
     val capHeight = with(density) { VeloTheme.sizes.keyCap.roundToPx() }
-    val scroll = rememberScrollState()
-    val cells = (0 until 2 * grid.columns).mapNotNull { i -> grid.cells[i]?.let { i to it } }
-    KeyStrip(modifier.testTag("keyboard-key-grid-preview"), radius) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val viewport = constraints.maxWidth
-            Layout(
-                content = {
-                    for ((_, key) in cells) key(key) {
-                        KeyFace(key, Modifier.testTag(keyTestTag(key)).clearAndSetSemantics { contentDescription = spokenKeyName(key) })
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().horizontalScroll(scroll),
-            ) { measurables, _ ->
-                val columns = grid.columns
-                val widths = keyCaps(emptyList(), floor, gap, viewport - 2 * gap, columns = columns, rows = 2).widths
-                val lefts = widths.runningFold(gap) { left, width -> left + width + gap }
-                val caps = measurables.mapIndexed { i, it -> it.measure(Constraints.fixed(widths[cells[i].first % columns], capHeight)) }
-                layout(maxOf(viewport, lefts.lastOrNull() ?: 0), 2 * capHeight + 3 * gap) {
-                    caps.forEachIndexed { i, cap ->
-                        val cell = cells[i].first
-                        cap.place(lefts[cell % columns], gap + (cell / columns) * (capHeight + gap))
+    val legendRoom = keyLegendPadding()
+    val lift = drag.lift
+    // The lifted key's cell shows empty while it is held; a key of the list held over the bar is measured with the grid's.
+    val lifted = (lift?.origin as? KeyOrigin.Bar)?.cell
+    val target = lift?.let { board.cellOf(it.target) }
+    val legends = remember(grid, lift?.key) { (grid.cells.filterNotNull() + listOfNotNull(lift?.key)).distinct() }
+    // The column past the last, offered while a key is held.
+    val columns = grid.columns + if (lift != null) 1 else 0
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val viewport = constraints.maxWidth
+        SubcomposeLayout(Modifier.testTag("keyboard-key-grid-editor").horizontalScroll(board.scroll)) { _ ->
+            val need = subcompose(GridSlot.Legends) {
+                for (key in legends) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
+            }.map { it.maxIntrinsicWidth(capHeight) }
+            val caps = keyCaps(need, floor, gap, barWidth - 2 * gap, columns = columns, rows = 2)
+            val cells = caps.widths.sum() + gap * (columns - 1).coerceAtLeast(0)
+            // The bar's width while its columns fit it; as wide as they need at their least width when they do not.
+            val stripWidth = if (caps.scrolls) cells + 2 * gap else barWidth
+            val stripHeight = 2 * capHeight + 3 * gap
+            board.measured(if (columns == 0) floor.toFloat() else caps.widths.sum().toFloat() / columns, capHeight.toFloat(), gap.toFloat(), stripWidth.toFloat(), viewport.toFloat())
+            val strip = subcompose(GridSlot.Strip) { KeyStrip(Modifier.testTag("keyboard-key-grid-strip").onGloballyPositioned { drag.bar = it }, radius) { } }
+                .map { it.measure(Constraints.fixed(stripWidth, stripHeight)) }
+            val rows = subcompose(GridSlot.Cells) {
+                GridRows(caps.widths, gap, capHeight, grid.columns) { row ->
+                    for (column in 0 until columns) {
+                        val cell = GridCell(row, column)
+                        val key = if (cell == lifted) null else grid.at(cell)
+                        val under = lift != null && cell == target
+                        key(key ?: column) {
+                            when {
+                                key != null -> GridKey(key, cell, grid.columns, swaps = under, speech, { onStep(key, it) }, { onRemove(key) })
+                                column >= grid.columns -> ExtraCell(marked = under)
+                                else -> EmptyCell(cell, grid.columns, marked = under)
+                            }
+                        }
                     }
                 }
+            }.map { it.measure(Constraints.fixed(cells, 2 * capHeight + gap)) }
+            val edge = subcompose(GridSlot.Edge) { if (stripWidth > barWidth) BarEdge(radius) }
+            val reach = EdgeLineReach.roundToPx()
+            val past = edge.map { it.measure(Constraints.fixed(stripWidth - barWidth, stripHeight + 2 * reach)) }
+            layout(maxOf(stripWidth, viewport), stripHeight) {
+                for (part in strip) part.place(0, 0)
+                for (part in rows) part.place(gap, gap)
+                for (part in past) part.place(barWidth, -reach)
             }
-            ScrollFades(scroll)
         }
     }
+}
+
+/**
+ * The grid's two rows ([cell] draws row 0 and row 1, a node for each column), [widths] wide and [gap] apart, as a grid
+ * a screen reader can count: each row is a node of its own, since Compose sets a direct child's place in a collection
+ * by itself.
+ */
+@Composable
+private fun GridRows(widths: List<Int>, gap: Int, capHeight: Int, columns: Int, cell: @Composable (row: Int) -> Unit) {
+    Layout(
+        content = {
+            for (row in 0..1) {
+                Layout({ cell(row) }, Modifier.testTag("keyboard-grid-row-${row + 1}").semantics { }) { measurables, _ ->
+                    val caps = measurables.mapIndexed { i, it -> it.measure(Constraints.fixed(widths[i], capHeight)) }
+                    val lefts = widths.runningFold(0) { left, width -> left + width + gap }
+                    layout((lefts.last() - gap).coerceAtLeast(0), capHeight) { caps.forEachIndexed { i, cap -> cap.place(lefts[i], 0) } }
+                }
+            }
+        },
+        modifier = Modifier.semantics { collectionInfo = CollectionInfo(rowCount = 2, columnCount = columns) },
+    ) { measurables, constraints ->
+        val rows = measurables.map { it.measure(Constraints.fixed(constraints.maxWidth, capHeight)) }
+        layout(constraints.maxWidth, 2 * capHeight + gap) { rows.forEachIndexed { i, row -> row.place(0, i * (capHeight + gap)) } }
+    }
+}
+
+/**
+ * A key of the two-row preview in [cell]: its cap, with a 2 dp outline of the mark while a held key is over it and a
+ * drop would swap the two ([swaps]). Not a button: a screen reader hears its name and finds its moves among its
+ * actions, those the grid of [columns] has a cell for.
+ */
+@Composable
+private fun GridKey(
+    key: String, cell: GridCell, columns: Int, swaps: Boolean, speech: EditorSpeech, onStep: (GridMove) -> Boolean, onRemove: () -> Boolean,
+) {
+    val line = VeloTheme.medium(2.dp)
+    val around = VeloTheme.medium(1.dp)
+    val corner = VeloTheme.medium(CapCorner)
+    val shows = remember { BringIntoViewRequester() }
+    val bringIntoView = speech.said?.takeIf { it.key == key }?.id
+    LaunchedEffect(bringIntoView) { if (bringIntoView != null) shows.bringIntoView() }
+    val actions = listOfNotNull(
+        GridMove.Up.takeIf { cell.row > 0 }, GridMove.Down.takeIf { cell.row < 1 },
+        GridMove.Left.takeIf { cell.column > 0 }, GridMove.Right.takeIf { cell.column < columns - 1 },
+    ).map { move -> CustomAccessibilityAction(gridMoveAction(move)) { onStep(move) } } + CustomAccessibilityAction(RemoveKeyAction) { onRemove() }
+    // The outline is a node of its own around the cap, so that the cap keeps its own tag.
+    Box(Modifier.fillMaxSize().then(if (swaps) Modifier.testTag("keyboard-grid-swap").drawWithContent {
+        drawContent()
+        val out = around.toPx() + line.toPx() / 2
+        drawRoundRect(KeyCapColors.mark, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(corner.toPx() + out), Stroke(line.toPx()))
+    } else Modifier)) {
+        KeyFace(key, Modifier.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key)
+            .clearAndSetSemantics {
+                contentDescription = spokenKeyName(key)
+                collectionItemInfo = CollectionItemInfo(cell.row, 1, cell.column, 1)
+                customActions = actions
+            })
+    }
+}
+
+/**
+ * An empty cell of the two-row preview, [cell] of [columns] columns: dashes of the grey, or of the mark on 14% of it
+ * while a held key is over it ([marked]). A screen reader reads its place.
+ */
+@Composable
+private fun EmptyCell(cell: GridCell, columns: Int, marked: Boolean) {
+    val line = VeloTheme.medium(DashLine)
+    val corner = VeloTheme.medium(CapCorner)
+    Box(Modifier.fillMaxSize().testTag(if (marked) "keyboard-key-slot" else "keyboard-grid-empty-${cell.row + 1}-${cell.column + 1}")
+        .semantics {
+            contentDescription = emptyCellNote(cell)
+            collectionItemInfo = CollectionItemInfo(cell.row, 1, cell.column, 1)
+        }
+        .drawBehind {
+            if (marked) dashedBox(KeyCapColors.mark, line.toPx(), corner.toPx(), KeyCapColors.mark.copy(alpha = 0.14f))
+            else dashedBox(EmptyCellLine, line.toPx(), corner.toPx())
+        })
+}
+
+/** A cell of the column past the last, offered while a key is held: dashes and a plus, in the mark's colour while the key is over it ([marked]). A screen reader passes it by. */
+@Composable
+private fun ExtraCell(marked: Boolean) {
+    val line = VeloTheme.medium(DashLine)
+    val corner = VeloTheme.medium(CapCorner)
+    Box(Modifier.fillMaxSize().testTag(if (marked) "keyboard-key-slot" else "keyboard-grid-extra").clearAndSetSemantics { }
+        .drawBehind {
+            if (marked) dashedBox(KeyCapColors.mark, line.toPx(), corner.toPx(), KeyCapColors.mark.copy(alpha = 0.14f))
+            else dashedBox(EmptyCellLine, line.toPx(), corner.toPx())
+        }, contentAlignment = Alignment.Center) {
+        Icon(PlusIcon, null, Modifier.size(VeloTheme.medium(16.dp)), tint = if (marked) KeyCapColors.mark else ExtraColumnPlus)
+    }
+}
+
+/**
+ * What lies past the bar's width on a strip made wider: black at 55% over the columns the screen would not show at
+ * once, rounded as the strip's end is, behind a 2 dp dashed line of the mark at the bar's edge that runs past the
+ * strip above and below. A screen reader passes it by.
+ */
+@Composable
+private fun BarEdge(radius: Dp) {
+    val line = VeloTheme.medium(2.dp)
+    val reach = EdgeLineReach
+    Box(Modifier.testTag("keyboard-grid-edge").clearAndSetSemantics { }.drawBehind {
+        val over = reach.toPx()
+        val corner = CornerRadius(radius.toPx())
+        // The strip's part: its end rounded, its start square at the bar's edge.
+        val shade = Path().apply {
+            addRoundRect(RoundRect(Rect(0f, over, size.width, size.height - over), topLeft = CornerRadius.Zero, topRight = corner, bottomRight = corner, bottomLeft = CornerRadius.Zero))
+        }
+        drawPath(shade, Color.Black.copy(alpha = 0.55f))
+        val width = line.toPx()
+        // Astride the bar's edge, as the canvas draws it.
+        drawLine(KeyCapColors.mark, Offset(0f, 0f), Offset(0f, size.height), width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * width, 3 * width)))
+    })
 }
