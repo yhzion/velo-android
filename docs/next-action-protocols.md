@@ -46,6 +46,8 @@ In **Settings → Keyboard → Key bar**, choose the layout to edit. Tap **Show 
 
 Start inside the cap. Extend the thumb, then turn around the center. Crossing a 30-degree boundary updates the selection. A release after turning leaves the candidate visible. Regrip to continue. Confirm a sendable action with a separate short tap. For **Answer in terminal**, that tap only closes the preview. The terminal keys shown in the body are for manual input. The scroll role instead scrolls immediately. Reading or scrolling a description never commits it. Tapping outside dismisses the preview and consumes the touch. A change of focus, pane revision, live question or editor state invalidates the selection. The pane provider consumes the originating request at the host. An uncertain acknowledgment is not retried.
 
+When a settled pane offers no action, the dial keeps its shape and dims its index. A tap rechecks the pane, so a newly available action can still open. An empty result leaves the terminal clear and produces no opening cue. Passive checks reuse the eligibility rules without taking a confirmation handle or updating the local ranking.
+
 The idle light uses the focused pane's report and a read-only check for supported live choices. Its short 3.7-second glint uses the pane's report clock. Reading keeps the light steady. Motion reduction uses the steady light throughout. Watch, mouse and touchscreen events may have different delivery timing. Physical onset, perceived tick volume and sustained-use comfort still require the device protocol in [#386](https://github.com/yhzion/velo-android/issues/386).
 
 ## Slash commands

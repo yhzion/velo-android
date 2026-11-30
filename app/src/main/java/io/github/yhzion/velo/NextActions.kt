@@ -123,7 +123,7 @@ internal class NextActions(private val ranks: ActionRanks, private val durable: 
         }
     }
 
-    private fun preview(remote: String, address: PaneAddress, screen: ActionScreen): ActionPreview? {
+    fun preview(remote: String, address: PaneAddress, screen: ActionScreen): ActionPreview? {
         val record = screen.record
         val agent = TabAgent.from(record.agent) ?: return null
         if (screen.epoch <= 0 || screen.revision <= 0 || record.owner <= 0 || record.updatedAt.isBlank()) return null
@@ -186,18 +186,25 @@ internal class WorkspaceActions(prefs: SharedPreferences, private val connection
     }
     private var owner: HostConnection? = null
 
+    private fun read(conn: HostConnection, pane: PaneAddress, done: (ActionScreen?) -> Unit) {
+        conn.paneScreen(pane.session, pane.block, nextAction = true) { raw ->
+            done(if (connection() === conn && actionAddress(conn.state) == pane && raw != null)
+                runCatching { Json.decodeFromString<ActionScreen>(raw) }.getOrNull() else null)
+        }
+    }
+
+    /** A passive read shares candidate rules but never takes an active confirmation handle. */
+    fun available(conn: HostConnection, pane: PaneAddress, done: (ActionPreview?) -> Unit) {
+        read(conn, pane) { screen -> done(screen?.let { actions.preview(conn.url, pane, it) }) }
+    }
+
     fun open(done: (ActionPreview?) -> Unit) {
         val conn = connection()
         if (owner !== conn) cancel()
         owner = conn
         val address = conn?.let { actionAddress(it.state) }
         if (conn == null || address == null) { cancel(); return done(null) }
-        actions.open(conn.url, address, { accept ->
-            conn.paneScreen(address.session, address.block, nextAction = true) { json ->
-                accept(if (connection() === conn && actionAddress(conn.state) == address && json != null)
-                    runCatching { Json.decodeFromString<ActionScreen>(json) }.getOrNull() else null)
-            }
-        }, done)
+        actions.open(conn.url, address, { accept -> read(conn, address, accept) }, done)
     }
 
     fun confirm(preview: ActionPreview, index: Int, done: (PaneWriteResult) -> Unit) {

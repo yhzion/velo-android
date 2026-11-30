@@ -103,9 +103,8 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     var held by mutableStateOf<String?>(null)
     var index by mutableIntStateOf(0)
     var items by mutableStateOf(emptyList<DialItem>())
-    var answerable by mutableStateOf(false)
+    var availability by mutableStateOf<DialAvailability?>(null)
     var loading by mutableStateOf(false)
-    var message by mutableStateOf("")
     var reportFailure: (PaneWriteResult) -> Unit = {}
     var address: PaneAddress? = null
     private var menu: ActionMenu? = null
@@ -124,7 +123,7 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     }
     fun cancel() {
         generation++; app.nextActions.cancel(); menu = null; bookmark = null; key = null; held = null
-        items = emptyList(); index = 0; bubble = Rect.Zero; loading = false; message = ""
+        items = emptyList(); index = 0; bubble = Rect.Zero; loading = false
     }
     fun dismissFor(other: String?) {
         val position = if (other != null && !loading && DialRole.of(other) == DialRole.Next)
@@ -151,11 +150,11 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
             if (g == generation && m != null && actionAddress(conn.state) == dest && conn.composerTarget(dest.session, dest.block) == guard) {
                 address = dest; epoch = guard
                 dataVersion = conn.state.blocks[dest.block].let { it?.activity to it?.since }
-                key = id; menu = m; items = options(m); index = 0
+                key = id; menu = m; items = options(m); index = 0; availability = m.availability()
             }
         }
     }
-    fun start(id: String): Boolean {
+    fun start(id: String, onOpen: () -> Unit): Boolean {
         refresh()
         val targetRole = DialRole.of(id) ?: return false
         val same = key == id && !loading && items.isNotEmpty()
@@ -177,7 +176,8 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                     if (generation == version && valid()) {
                         loading = false; menu = m; items = m?.let(::options).orEmpty()
                         index = if (m != null && resume != null) resume.indexIn(m) else 0
-                        if (items.isEmpty()) message = "No next action for this pane."
+                        availability = m.availability()
+                        if (items.isEmpty()) cancel() else onOpen()
                     }
                 }
             }
@@ -191,6 +191,7 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                 index = items.indexOfFirst { it.target == dest.session }.coerceAtLeast(0)
             }
         }
+        if (targetRole != DialRole.Next) onOpen()
         return false
     }
     private fun options(m: ActionMenu): List<DialItem> = m.options.mapIndexed { optionIndex, option ->
@@ -321,9 +322,7 @@ internal fun Modifier.dialGestures(state: ActionDialState, root: () -> Offset, o
                 return@awaitEachGesture
             }
             down.consume()
-            val alreadyOpen = state.key != null
-            val wasSame = state.start(hit.key)
-            if (!alreadyOpen && state.key != null) onOpen()
+            val wasSame = state.start(hit.key, onOpen)
             val gestureVersion = state.interactionVersion
             val radius = hit.value.minDimension / 2f
             val rotation = DialRotation()
@@ -406,7 +405,7 @@ internal fun Modifier.dialNavigation(
 internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, enabled: Boolean, onOpen: () -> Unit, onTick: () -> Unit, feedback: (String) -> Unit) {
     val role = DialRole.of(id) ?: return
     val info = actionAddress(state.conn.state)?.let { state.conn.state.blocks[it.block] }
-    val waiting = role == DialRole.Next && state.answerable && info?.activity == "blocked" && info.kind in setOf("question","permission")
+    val waiting = role == DialRole.Next && state.availability == DialAvailability.Choices && info?.activity == "blocked" && info.kind in setOf("question","permission")
     val signal = if (role == DialRole.Next) when {
         waiting || (info?.activity == "done" && info.since != null) -> Color(0xFF58A6FF)
         info?.activity == "error" && info.since != null -> Color(0xFFFF7B72)
@@ -428,7 +427,8 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
         }
     }
     val scrollDistance = with(LocalDensity.current) { 42.dp.toPx() }
-    val pressed = state.held == id
+    val empty = role == DialRole.Next && state.availability == DialAvailability.Empty
+    val pressed = state.held == id && !empty
     val travel by animateFloatAsState(if (pressed) 1f else 0f, tween(if (pressed || !motion) 0 else 90), label = "Dial travel")
     DisposableEffect(id, enabled) { onDispose { state.caps.remove(id); if (state.key == id) state.cancel() } }
     Box(Modifier.fillMaxSize().padding(insets), contentAlignment = androidx.compose.ui.Alignment.Center) {
@@ -437,18 +437,17 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
         }.testTag("dial-$id").dialNavigation(
             label = spokenKeyName(id), enabled = enabled, open = state.key == id, generation = state.interactionVersion,
             action = when {
+                empty -> "Check for next actions"
                 state.key != id -> "Open preview"
                 state.answerInTerminal || role == DialRole.Scroll -> "Close preview"
                 else -> "Confirm choice"
             },
             position = state.items.getOrNull(state.index)?.takeIf { state.key == id }?.let {
                 "${state.index + 1} of ${state.items.size}. ${it.title}"
-            },
+            } ?: if (empty) "No next action" else null,
             activate = {
-                val wasClosed = state.key == null
-                val again = state.start(id)
+                val again = state.start(id, onOpen)
                 if (state.key == id) {
-                    if (wasClosed) onOpen()
                     state.finish(again, feedback)
                 }
             },
@@ -503,7 +502,7 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
             }
             val theta = (-95f + if (state.key == id) state.index * 30f else 0f) * PI.toFloat()/180f
             val marker = Offset(cos(theta),sin(theta))
-            drawLine(KeyCapColors.escape.faceTop, face+marker*r*.50f, face+marker*r*.76f, 2.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(KeyCapColors.escape.faceTop.copy(alpha = if (empty) .28f else 1f), face+marker*r*.50f, face+marker*r*.76f, 2.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
         }
     }
 }
@@ -517,6 +516,8 @@ internal fun ActionDialBubble(state: ActionDialState) {
             state.recheckOpenMenu()
         }
     }
+    // Wait for real content. An unsupported or unsettled pane never opens an empty bubble.
+    if (state.items.isEmpty()) return
     val anchor = state.caps[id] ?: return
     val area = state.column
     val density = LocalDensity.current
@@ -540,7 +541,7 @@ internal fun ActionDialBubble(state: ActionDialState) {
         .padding(horizontal=12.dp,vertical=8.dp)) {
         BasicText(if (state.items.isEmpty()) state.role?.label.orEmpty() else "${state.index+1} / ${state.items.size}",
             style=TextStyle(color=Color(0xffb6b8bd),fontSize=12.sp))
-        BasicText(item?.title ?: if (state.loading) "Reading current pane…" else state.message,
+        BasicText(item?.title.orEmpty(),
             Modifier.padding(top=2.dp), maxLines=1, overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             style=TextStyle(color=Color.White,fontSize=16.sp,fontWeight=FontWeight.SemiBold))
         if (item != null) {
