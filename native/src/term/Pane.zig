@@ -607,6 +607,8 @@ pub const Pane = struct {
     search_gen: u64 = 0,
     encoder: c.GhosttyKeyEncoder = null,
     key_event: c.GhosttyKeyEvent = null,
+    action_revision: u64 = 1,
+    last_change_ns: i128 = 0,
     gen: std.atomic.Value(u64) = .init(1),
     /// The frames the pane's surfaces have taken, each a swap of a frame that drew something
     /// new (`Renderer.present`). The same number twice is the same picture on the surface: the
@@ -714,6 +716,8 @@ pub const Pane = struct {
     }
 
     fn bump(self: *Pane) void {
+        self.action_revision += 1;
+        self.last_change_ns = monoNow();
         self.setSearchHitLocked(null);
         _ = self.gen.fetchAdd(1, .release);
         self.wake = true;
@@ -1113,6 +1117,7 @@ pub const Pane = struct {
         if (!std.math.isFinite(dx) or !std.math.isFinite(dy) or !std.math.isFinite(x) or !std.math.isFinite(y)) return null;
         self.lock.lock();
         defer self.lock.unlock();
+        if (dx != 0 or dy != 0) self.action_revision += 1;
         self.pan_x -= dx;
         const wanted_y = self.pan_y - dy;
         self.pan_y = wanted_y;
@@ -1580,10 +1585,39 @@ pub const Pane = struct {
         return .{ @intFromFloat(first), @intFromFloat(end - 1) };
     }
 
+    // A recommendation can only be read at the live edge, at full width and after output settles.
+    // Scrolling away and back invalidates a press even if the terminal has written no new bytes.
+    pub fn actionRevision(self: *Pane) ?u64 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (monoNow() - self.last_change_ns < 180 * std.time.ns_per_ms or self.scroll_off != 0) return null;
+        var bar: c.GhosttyTerminalScrollbar = .{};
+        if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) != c.GHOSTTY_SUCCESS or
+            bar.offset + bar.len != bar.total) return null;
+        const o = self.originLocked();
+        const cell = self.cellSizeLocked();
+        const cols = self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS);
+        const rows = self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS);
+        if (cols == 0 or rows == 0 or o.x < 0 or
+            o.x + @as(f32, @floatFromInt(@as(u32, cols) * cell.w)) > @as(f32, @floatFromInt(self.surface_w)) or
+            o.y + @as(f32, @floatFromInt(@as(u32, rows) * cell.h)) > @as(f32, @floatFromInt(self.surface_h))) return null;
+        return self.action_revision;
+    }
+
     /// The cells intersecting the surface, independent of the touch selection.
     pub fn viewportText(self: *Pane, gpa: std.mem.Allocator) ![]u8 {
         self.lock.lock();
         defer self.lock.unlock();
+        return self.visibleTextLocked(gpa, false);
+    }
+
+    pub fn actionTail(self: *Pane, gpa: std.mem.Allocator) ![]u8 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.visibleTextLocked(gpa, true);
+    }
+
+    fn visibleTextLocked(self: *Pane, gpa: std.mem.Allocator, bounded: bool) ![]u8 {
         const origin = self.originLocked();
         const cell = self.cellSizeLocked();
         const cols = self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS);
@@ -1593,7 +1627,8 @@ pub const Pane = struct {
         const full_width = x[0] == 0 and end_col == cols;
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(gpa);
-        for (y[0]..@as(usize, y[1]) + 1) |row| {
+        const first_row = if (bounded) @max(y[0], y[1] -| 47) else y[0];
+        for (first_row..@as(usize, y[1]) + 1) |row| {
             var ref: c.GhosttyGridRef = .{};
             // A wide glyph can start one cell to the left and still intersect the surface.
             for (x[0] -| 1..end_col) |col| {
@@ -1617,6 +1652,7 @@ pub const Pane = struct {
                 } else {
                     try appendCellText(gpa, &text, &ref);
                 }
+                if (bounded and text.items.len > 16384) return error.TextTooLarge;
             }
             if (full_width and row < y[1]) {
                 var raw_row: c.GhosttyRow = undefined;

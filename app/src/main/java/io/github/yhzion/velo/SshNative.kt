@@ -39,6 +39,7 @@ object SshNative {
      * none}`; null before [init], for a malformed locator, without the pool (no native library)
      * and when there was no memory for the answer.
      */
+    @JvmStatic external fun nextAction(locator: String, block: String, request: String): String?
     @JvmStatic external fun remembered(locator: String): String?
     /**
      * Forget [locator]'s server socket and refusal; its connection stays, and the next stream
