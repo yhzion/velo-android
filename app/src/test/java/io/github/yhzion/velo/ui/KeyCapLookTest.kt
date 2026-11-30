@@ -14,7 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -229,21 +229,58 @@ class KeyCapLookTest {
         assertEquals(4, keys.map { toneOf(it) }.toSet().size)
     }
 
-    @Test fun anArmedModifierIsTheLatchedBlueAndAPausedBarKeepsItsCapsWithGreyLegends() {
+    @Test fun anArmedModifierIsTheLatchedBlue() {
         show(listOf("Esc", "Ctrl", "Alt"), 400.dp, armed = setOf("Ctrl"))
         assertDrawnIn("Ctrl", KeyCapColors.latched, down = true)
         assertDrawnIn("Alt", KeyCapColors.modifier)
-        show(listOf("Esc", "Ctrl", "Up"), 400.dp, armed = setOf("Ctrl"), enabled = false)
-        val disabled = VeloTheme.colors.chrome.disabled
-        for (name in listOf("Esc", "Ctrl", "Up")) {
-            val map = pixels(name)
+    }
+
+    /** [top] at [alpha] over [under], channel by channel, as the screen blends a layer (Compose's own lerp goes through another colour space). */
+    private fun over(under: Color, top: Color, alpha: Float) =
+        Color(under.red + (top.red - under.red) * alpha, under.green + (top.green - under.green) * alpha, under.blue + (top.blue - under.blue) * alpha)
+
+    private fun luminance(c: Color) = c.luminance()
+    private fun contrast(a: Color, b: Color) = (maxOf(luminance(a), luminance(b)) + 0.05f) / (minOf(luminance(a), luminance(b)) + 0.05f)
+
+    @Test fun aPausedBarShowsEveryCapWholeAtTwoFifthsAndTakesNoTap() {
+        // One key of each group, and an armed modifier, which a paused bar does not light.
+        val keys = listOf("Esc", "Tab", "Ctrl", "Alt", "Up")
+        show(keys, 500.dp)
+        val live = keys.associateWith { pixels(it) }
+        show(keys, 500.dp, armed = setOf("Ctrl"), enabled = false)
+        val strip = KeyCapColors.strip
+        assertEquals(0.4f, KeyCapColors.pausedAlpha, 0f)
+        for (name in keys) {
+            // Against the same cap drawn live and not armed: every pixel is that cap at two fifths over the strip, its skirt,
+            // its face, its grain and its legend alike, so no legend is nearer its face than it was.
+            val whole = live.getValue(name)
+            val paused = pixels(name)
+            assertEquals(whole.width, paused.width)
+            var worst = 0f
+            var where = ""
+            for (y in 0 until paused.height step 3) for (x in 0 until paused.width step 3) {
+                val through = over(strip, whole[x, y], KeyCapColors.pausedAlpha)
+                if (apart(through, paused[x, y]) > worst) {
+                    worst = apart(through, paused[x, y])
+                    where = "at $x,$y of ${paused.width}x${paused.height}: live ${whole[x, y]}, paused ${paused[x, y]}, expected $through"
+                }
+            }
+            assertTrue("$name: $worst of 255 from the cap at two fifths, $where", worst <= 4f)
+            // The legend where the live cap's ink is farthest from its face, and the face beside the cap's left.
             val tone = toneOf(name)
-            // The cap is its own, an armed modifier's too: a paused bar lights nothing.
-            assertNear("$name skirt", tone.skirtBottom, map[map.width / 2, map.height - 2], 4f)
-            assertTrue("$name legend", inked(map, disabled))
-            assertTrue("$name legend", !inked(map, tone.legend))
+            val face = face(paused, paused.height / 2)
+            var ink = face
+            for (y in px(8f) until paused.height - px(8f)) for (x in px(4f) until paused.width - px(4f)) {
+                if (apart(paused[x, y], face) > apart(ink, face)) ink = paused[x, y]
+            }
+            assertTrue("$name legend on its face: ${contrast(ink, face)}", contrast(ink, face) >= 1.7f)
+            // Lighter or darker than its face, as on the live cap.
+            assertEquals(name, luminance(tone.legend) > luminance(tone.faceTop), luminance(ink) > luminance(face))
         }
+        // Without the fade, the modifiers' legends were 1.06 to 1 on their faces in the grey every paused legend had.
+        assertTrue(contrast(VeloTheme.colors.chrome.disabled, KeyCapColors.modifier.faceTop) < 1.1f)
         key("Esc").performClick()
+        key("Tab").performTouchInput { down(center); up() }
         compose.waitForIdle()
         assertTrue("$sent", sent.isEmpty() && touches.isEmpty())
     }
@@ -255,9 +292,13 @@ class KeyCapLookTest {
      */
     private fun faceInsets(name: String, tone: KeyCapTone): Pair<Float, Float> {
         val map = pixels(name)
-        val x = px(8f)
         val last = map.height - 1
-        fun isSkirt(y: Int) = apart(map[x, y], lerp(tone.skirtTop, tone.skirtBottom, y / last.toFloat())) <= 2f
+        // A dozen pixels side by side: the grain moves one of them several steps of 255 either way.
+        fun across(y: Int): Color {
+            val row = (px(8f) until px(8f) + 12).map { map[it, y] }
+            return Color(row.map { it.red }.average().toFloat(), row.map { it.green }.average().toFloat(), row.map { it.blue }.average().toFloat())
+        }
+        fun isSkirt(y: Int) = apart(across(y), over(tone.skirtTop, tone.skirtBottom, y / last.toFloat())) <= 2f
         val density = compose.density.density
         return (0..last).first { !isSkirt(it) } / density to (last - (last downTo 0).first { !isSkirt(it) }) / density
     }
@@ -297,8 +338,7 @@ class KeyCapLookTest {
         key("Home").performTouchInput { up() }
         assertEquals(listOf("Home" to false), sent)
         assertEquals(listOf("Home" to KeyTouch.Down, "Home" to KeyTouch.Up), touches)
-        // On its way up in the frame after the one that saw the finger leave, back within its 90 ms from there, and still there after.
-        compose.mainClock.advanceTimeByFrame()
+        // On its way up in the first frame after the finger left, its 90 ms counted from that moment, and still up after.
         compose.mainClock.advanceTimeByFrame()
         assertTrue("${faceInsets("Home", tone)}", faceInsets("Home", tone).second > 2f)
         compose.mainClock.advanceTimeBy(KeyReleaseMillis.toLong())
@@ -430,10 +470,11 @@ class KeyCapLookTest {
         key("Tab").performTouchInput { down(center) }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1f, faceInsets("Tab", KeyCapColors.base).second, 0.4f)
-        // The panes' input is paused while the finger is down.
+        // The panes' input is paused while the finger is down: the face comes back up, its legend 1.5 over the cap's middle again.
         enabled = false
         compose.mainClock.advanceTimeBy(KeyReleaseMillis + 48L)
-        assertEquals(4f, faceInsets("Tab", KeyCapColors.base).second, 0.4f)
+        fun middle(b: DpRect) = (b.top.value + b.bottom.value) / 2f
+        assertEquals(-1.5f, middle(legend("Tab").getBoundsInRoot()) - middle(cap("Tab").getBoundsInRoot()), 0.2f)
         key("Tab").performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
@@ -456,23 +497,48 @@ class KeyCapLookTest {
         assertNear("fill", KeyCapColors.strip, map[px(3.5f), map.height / 2], 3f)
     }
 
-    @Test fun theGrainIsEvenAndJoinsItself() {
-        val tile = KeyCapGrain.Tile
-        val grey = KeyCapGrain.levels()
-        assertEquals(tile * tile, grey.size)
-        // Middle grey on the whole, so the overlay leaves a face's colour as it is.
-        assertEquals(127.5, grey.average(), 2.0)
-        // No row and no column is lighter or darker than the rest: nothing to see as a stripe.
-        for (i in 0 until tile) {
-            assertEquals("row $i", 127.5, (0 until tile).map { grey[i * tile + it] }.average(), 26.0)
-            assertEquals("column $i", 127.5, (0 until tile).map { grey[it * tile + i] }.average(), 26.0)
-        }
-        // Soft: a pixel is near its neighbour, and as near across the tile's edge as inside it.
-        fun step(a: Int, b: Int) = abs(grey[a] - grey[b]).toDouble()
-        val inside = (0 until tile).flatMap { y -> (0 until tile - 1).map { x -> step(y * tile + x, y * tile + x + 1) } }.average()
-        val acrossEdge = (0 until tile).map { y -> step(y * tile + tile - 1, y * tile) }.average()
-        assertTrue("$inside", inside < 64.0)
-        assertEquals(inside, acrossEdge, inside * 0.35)
+    @Test fun theGrainIsTheCanvasTileWithACellOfHalfADp() {
+        val tile = KeyCapGrain.tile
+        assertEquals(KeyCapGrain.Tile, tile.width)
+        assertEquals(KeyCapGrain.Tile, tile.height)
+        assertEquals(96, KeyCapGrain.Tile)
+        // The boards lay the tile over 48: half a dp a cell, whatever the screen's pixels.
+        assertEquals(0.5f, KeyCapGrain.Cell.value, 0f)
+        assertEquals(48f * 2.625f, KeyCapGrain.span(2.625f), 0.001f)
+        assertEquals(48f * 4f, KeyCapGrain.span(4f), 0.001f)
         assertEquals(0.07f, KeyCapGrain.Strength, 0f)
+        val grey = IntArray(tile.width * tile.height).also { tile.getPixels(it, 0, tile.width, 0, 0, tile.width, tile.height) }
+        // Opaque greys, middle grey on the whole, so the overlay leaves a face's colour as it is.
+        for (pixel in grey) {
+            assertEquals(0xFF, pixel ushr 24)
+            assertEquals(pixel and 0xFF, (pixel shr 8) and 0xFF)
+            assertEquals(pixel and 0xFF, (pixel shr 16) and 0xFF)
+        }
+        assertEquals(127.5, grey.map { it and 0xFF }.average(), 6.0)
+        // It joins itself: a cell is as near its neighbour across the tile's edge as inside it.
+        fun step(a: Int, b: Int) = abs((grey[a] and 0xFF) - (grey[b] and 0xFF)).toDouble()
+        val w = tile.width
+        val inside = (0 until w).flatMap { y -> (0 until w - 1).map { x -> step(y * w + x, y * w + x + 1) } }.average()
+        val acrossEdge = (0 until w).map { y -> step(y * w + w - 1, y * w) }.average()
+        assertEquals(inside, acrossEdge, inside * 0.35)
+    }
+
+    @Test fun aFaceShowsTheGrainAsATextureAndKeepsItsColour() {
+        show(listOf("Esc", "Alt", "Up"), 500.dp)
+        for (name in listOf("Esc", "Alt", "Up")) {
+            val map = pixels(name)
+            val tone = toneOf(name)
+            // A row across the middle of the face, clear of the legend's line: it varies a little, around the face's own colour.
+            val y = px(8f)
+            val row = (px(5f) until map.width - px(5f)).map { map[it, y] }
+            // The channel the grain moves most: the overlay moves a channel near its middle more than one near its end.
+            val spread = listOf<(Color) -> Float>({ it.red }, { it.green }, { it.blue }).maxOf { channel ->
+                val values = row.map { channel(it) * 255.0 }
+                val mean = values.average()
+                Math.sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size)
+            }
+            assertTrue("$name grain $spread", spread > 0.3 && spread < 6.0)
+            assertNear("$name face", over(tone.faceTop, tone.faceBottom, 0.15f), Color(row.map { it.red }.average().toFloat(), row.map { it.green }.average().toFloat(), row.map { it.blue }.average().toFloat()), 4f)
+        }
     }
 }

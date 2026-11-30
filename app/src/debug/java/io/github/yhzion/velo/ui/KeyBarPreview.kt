@@ -51,7 +51,8 @@ internal val KeyBarBoardKeys = listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "
 /**
  * Debug builds only. The key bar ([KeyBar]) on the key bar canvas's workspace frame, with no node and no connection,
  * filling the screen under hidden system bars so that the window is the board's: `-e keys Esc,Ctrl,Alt`,
- * `-e armed Ctrl`, `-e size small|medium|large`. A tap arms or takes back a modifier and sends nothing.
+ * `-e armed Ctrl`, `-e size small|medium|large`, `-e paused true` for the bar while the panes' input is paused.
+ * A tap arms or takes back a modifier and sends nothing.
  *
  *     adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity -e armed Ctrl
  */
@@ -59,6 +60,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var keys by mutableStateOf(KeyBarBoardKeys)
     private var armed by mutableStateOf(emptySet<String>())
     private var size by mutableStateOf(UiSize.Medium)
+    private var paused by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -67,7 +69,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         read(intent)
         setContent {
-            KeyBarBoard(keys, armed, size) { key -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+            KeyBarBoard(keys, armed, size, enabled = !paused) { key -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
         }
     }
 
@@ -80,6 +82,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
         keys = intent.getStringExtra("keys")?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: KeyBarBoardKeys
         armed = intent.getStringExtra("armed")?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
         size = UiSize.parse(intent.getStringExtra("size"))
+        paused = intent.getStringExtra("paused").toBoolean()
     }
 }
 
@@ -92,9 +95,9 @@ private fun keyboardHeight(w: Int, h: Int) = when {
     else -> 290
 }
 
-/** The board's frame around the key bar of [keys], [armed] lit, at [size]; [onKey] gets a tapped key. */
+/** The board's frame around the key bar of [keys], [armed] lit, at [size], paused unless [enabled]; [onKey] gets a tapped key. */
 @Composable
-internal fun KeyBarBoard(keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, onKey: (String) -> Unit = {}) {
+internal fun KeyBarBoard(keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, onKey: (String) -> Unit = {}) {
     val window = LocalConfiguration.current
     val w = window.screenWidthDp
     val h = window.screenHeightDp
@@ -114,7 +117,7 @@ internal fun KeyBarBoard(keys: List<String>, armed: Set<String>, size: UiSize = 
                         Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFE07B53)))
                         Text("datamaker vm · work", style = textAt(13f), color = Color(0xFFB4B4BA), maxLines = 1)
                     }
-                    KeyBar(keys, armed, Modifier, upright = h > w) { key, _ -> onKey(key) }
+                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w) { key, _ -> onKey(key) }
                 }
                 Column(
                     Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0xFF0B0C0E)).padding(top = 10.dp),

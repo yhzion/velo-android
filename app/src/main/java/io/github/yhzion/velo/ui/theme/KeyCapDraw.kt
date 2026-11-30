@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import io.github.yhzion.velo.ui.KeyCapGroup
-import java.util.Random
 
 // How a Velo keycap and its strip are drawn (Caps board, #381): a skirt with a face standing in it,
 // the face lower while a finger holds the key or a modifier is armed. Components.kt has the key itself.
@@ -108,48 +107,31 @@ internal fun keyLegendShift(depth: Float, unit: Float): Float {
 }
 
 /**
- * The grain of a face: soft noise that repeats every [Tile] pixels, laid over the face at
- * [Strength] with the overlay blend. Its middle grey leaves a face's colour as it is on the whole.
+ * The grain of a face: the key bar canvas's own tile of soft noise (its Bar part's `.vgrain`), [Tile] cells across,
+ * each cell [Cell] wide as the boards lay it (the tile over 48 dp), laid over the face at [Strength] with the overlay
+ * blend. Its middle grey leaves a face's colour as it is on the whole.
  */
 internal object KeyCapGrain {
-    const val Tile = 128
+    const val Tile = 96
+    val Cell = 0.5.dp
     const val Strength = 0.07f
 
-    /**
-     * The grey of each pixel, 0 to 255, row by row. White noise softened over each pixel's neighbours, less the
-     * same noise softened over a wider patch: no pixel stands alone, and nothing larger than a few pixels is left
-     * to gather into blotches. Both run around the tile's edges, so the tile joins itself.
-     */
-    fun levels(): IntArray {
-        val random = Random(381)
-        val noise = FloatArray(Tile * Tile) { random.nextFloat() - 0.5f }
-        val fine = softened(noise, floatArrayOf(1f, 2f, 1f))
-        val coarse = softened(noise, FloatArray(9) { 1f })
-        val grain = FloatArray(noise.size) { fine[it] - coarse[it] }
-        // Spread to 15 % of the range around middle grey: a texture to the eye at arm's length, not a pattern.
-        val spread = 0.15f / Math.sqrt(grain.sumOf { (it * it).toDouble() } / grain.size).toFloat()
-        return IntArray(grain.size) { Math.round((0.5f + grain[it] * spread).coerceIn(0f, 1f) * 255f) }
+    /** The tile, shipped beside this class as `key-cap-grain.png`: opaque greys. */
+    val tile: android.graphics.Bitmap by lazy {
+        KeyCapGrain::class.java.getResourceAsStream("key-cap-grain.png")!!.use(android.graphics.BitmapFactory::decodeStream)
     }
 
-    /** [values] averaged along each row and then each column with the weights of [kernel], around the tile's edges. */
-    private fun softened(values: FloatArray, kernel: FloatArray): FloatArray {
-        val half = kernel.size / 2
-        val total = kernel.sum()
-        fun pass(from: FloatArray, stepX: Int, stepY: Int) = FloatArray(from.size) { i ->
-            val x = i % Tile
-            val y = i / Tile
-            var sum = 0f
-            for (k in kernel.indices) sum += kernel[k] * from[Math.floorMod(y + (k - half) * stepY, Tile) * Tile + Math.floorMod(x + (k - half) * stepX, Tile)]
-            sum / total
-        }
-        return pass(pass(values, 1, 0), 0, 1)
+    private val brushes = HashMap<Float, ShaderBrush>()
+
+    /** The tile repeated with each cell [Cell] wide on a screen of [density]. Called where a cap is drawn, on the main thread. */
+    fun brush(density: Float): ShaderBrush = brushes.getOrPut(density) {
+        val shader = ImageShader(tile.asImageBitmap(), TileMode.Repeated, TileMode.Repeated)
+        shader.setLocalMatrix(android.graphics.Matrix().apply { setScale(Cell.value * density, Cell.value * density) })
+        ShaderBrush(shader)
     }
 
-    val brush: ShaderBrush by lazy {
-        val pixels = levels().let { grey -> IntArray(grey.size) { 0xFF000000.toInt() or (grey[it] shl 16) or (grey[it] shl 8) or grey[it] } }
-        val bitmap = android.graphics.Bitmap.createBitmap(pixels, Tile, Tile, android.graphics.Bitmap.Config.ARGB_8888)
-        ShaderBrush(ImageShader(bitmap.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
-    }
+    /** The tile's width and height on a screen of [density], in pixels. */
+    fun span(density: Float): Float = Tile * Cell.value * density
 }
 
 /** A paint that draws a black shadow blurred as CSS blurs one of [blur] pixels. */
@@ -211,8 +193,10 @@ internal fun Modifier.keyCapBody(
     val line = Math.round(dp).coerceAtLeast(1).toFloat()
     val facePath = Path()
     val cut = Path()
-    val grainX = Math.floorMod(seed, KeyCapGrain.Tile).toFloat()
-    val grainY = Math.floorMod(seed / KeyCapGrain.Tile, KeyCapGrain.Tile).toFloat()
+    val grain = KeyCapGrain.brush(dp)
+    val span = Math.round(KeyCapGrain.span(dp))
+    val grainX = Math.floorMod(seed, span).toFloat()
+    val grainY = Math.floorMod(seed / span, span).toFloat()
     // What a cap that stays as it is draws with, at rest, armed and held: only a face on its way builds its own.
     val restFace = keyCapFace(size, 0f, unit).let { Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), it.top, it.bottom) }
     val downRect = keyCapFace(size, 1f, unit)
@@ -257,7 +241,7 @@ internal fun Modifier.keyCapBody(
             if (d == 1f) rimShadow.draw(this) else if (sunk > 0f) InsetTopShadow(face, 0.35f, dp).draw(this, sunk)
             // The canvas moves, and the tile with it: each key shows its own patch.
             translate(-grainX, -grainY) {
-                drawRect(KeyCapGrain.brush, Offset(face.left + grainX, face.top + grainY), face.size, alpha = KeyCapGrain.Strength, blendMode = BlendMode.Overlay)
+                drawRect(grain, Offset(face.left + grainX, face.top + grainY), face.size, alpha = KeyCapGrain.Strength, blendMode = BlendMode.Overlay)
             }
         }
         if (focus != null) {

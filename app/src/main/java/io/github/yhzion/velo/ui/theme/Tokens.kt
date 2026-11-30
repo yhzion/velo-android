@@ -351,6 +351,12 @@ object KeyCapColors {
     /** An armed Ctrl, Alt or Shift, held down until the next key uses it. */
     val latched = KeyCapTone(Color(0xFF86ABF6), Color(0xFF7FA6F5), Color(0xFF3F5E9C), Color(0xFF334E84), legend = Color(0xFF0B0C11))
 
+    /**
+     * How much of a cap shows while the bar takes no key (the panes' input is paused): the whole cap, its skirt, face
+     * and legend, so that every group's legend stays as readable on its face as it is, and the bar reads as paused.
+     */
+    const val pausedAlpha = 0.4f
+
     /** The strip the caps stand on. */
     val strip = Color(0xFF111214)
     /** The hairline around the strip. */

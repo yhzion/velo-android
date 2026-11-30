@@ -1,9 +1,8 @@
 package io.github.yhzion.velo.ui.theme
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -303,14 +302,28 @@ private class KeyCapPress(private val scope: CoroutineScope) {
         depth = 1f
     }
 
-    /** The face comes back up from where it is, unless it is on its way already. */
-    fun rise() {
+    /**
+     * The face comes back up from where it is, unless it is on its way already. [sinceMillis] is when the finger left,
+     * on the clock the frames are told by: the way up is counted from then, so the first frame after it is on its way
+     * already. Without it, or when the two clocks do not agree, the way up starts with the first frame.
+     */
+    fun rise(sinceMillis: Long? = null) {
         if (rising?.isActive == true || depth == 0f) return
         rising = scope.launch {
-            animate(depth, 0f, animationSpec = tween(KeyReleaseMillis, easing = KeyReleaseEasing)) { value, _ -> depth = value }
+            val from = depth
+            var start = Long.MIN_VALUE
+            do {
+                val now = withFrameNanos { it }
+                if (start == Long.MIN_VALUE) start = sinceMillis?.times(1_000_000L)?.takeIf { now - it in 0..MaxRiseLeadNanos } ?: now
+                val fraction = ((now - start) / 1e6f / KeyReleaseMillis).coerceAtMost(1f)
+                depth = from * (1f - KeyReleaseEasing.transform(fraction))
+            } while (fraction < 1f)
         }
     }
 }
+
+/** The longest a finger's leaving may lie before the frame that first draws it: past it, the clocks are taken not to agree. */
+private const val MaxRiseLeadNanos = 100_000_000L
 
 /**
  * A key on the key bar, drawn as a Velo keycap (Caps board, #381): a skirt `sizes.keyCap` high and at least
@@ -329,8 +342,8 @@ private class KeyCapPress(private val scope: CoroutineScope) {
  * The way back up starts in the frame after the finger leaves. A [sticky] key is one a tap arms instead of sending
  * (Ctrl, Alt, Shift): whether its face stays down is known only once [armed] comes back, so its way up waits for that.
  *
- * A key that is not [enabled] keeps its cap, draws its legend in the disabled colour and takes no tap. The cap with
- * the keyboard's focus has a ring of the accent around it.
+ * A key that is not [enabled] takes no tap and is drawn whole at [KeyCapColors.pausedAlpha], its colours and its legend
+ * as they are. The cap with the keyboard's focus has a ring of the accent around it.
  */
 @Composable
 fun KeyCap(
@@ -360,13 +373,15 @@ fun KeyCap(
     val depth = remember(press, latched) { { if (press.held || keyHeldState.value || latched) 1f else press.depth } }
     // A held face is its bottom colour throughout; an armed one keeps the blue's own gradient.
     val darken = remember(press, latched) { { if (press.held || keyHeldState.value) 1f else if (latched) 0f else press.depth } }
-    val color = if (enabled) tone.legend else c.disabled
+    val color = tone.legend
     val seed = label.hashCode()
     val ring = if (focused && enabled) c.accent else null
     // One modifier while nothing it draws with changes: a press, read where the cap is drawn, builds nothing anew.
     val body = remember(tone, unit, seed, ring, depth, darken) { Modifier.keyCapBody(tone, unit, seed, ring, depth, darken) }
     Box(
         modifier.width(IntrinsicSize.Max)
+            // A paused key fades whole, in the room it takes the taps in, so that the skirt's shadow fades with it.
+            .then(if (enabled) Modifier else Modifier.graphicsLayer { alpha = KeyCapColors.pausedAlpha })
             // Clicks of a screen reader and a keyboard; no ripple: the face shows the press.
             .clickable(presses, indication = null, enabled = enabled, role = Role.Button) { if (enabled) onClick() }
             .then(if (enabled) keyPress(label, press, holdRepeat, sticky, onClick, onRepeat, onTouch) else Modifier)
@@ -426,14 +441,18 @@ private fun keyPress(
                     }
                 }
                 var up: PointerInputChange? = null
+                // When the touch was last heard of, for a touch that ends without an up: a scroll, a cancel.
+                var lastTouchMillis: Long? = null
                 try {
                     // Do not consume movement: a parent's scroll takes it past the touch slop, which ends the press here.
                     up = waitForUpOrCancellation()
+                    lastTouchMillis = currentEvent.changes.firstOrNull()?.uptimeMillis
                 } finally {
                     timer?.cancel()
                     press.held = false
-                    // Up in the next frame. A sticky key's latch is known only after its click: the composition lifts it, or keeps it down.
-                    if (!sticky) press.rise()
+                    // On its way up from the moment the finger left. A sticky key's latch is known only after its click:
+                    // the composition lifts it, or keeps it down.
+                    if (!sticky) press.rise(up?.uptimeMillis ?: lastTouchMillis)
                     touch(if (up != null) KeyTouch.Up else KeyTouch.Cancel)
                 }
                 up?.consume()

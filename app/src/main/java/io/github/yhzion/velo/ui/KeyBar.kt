@@ -191,7 +191,7 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
  * strip's ends. When the caps would be narrower than `sizes.key`, a bar on an [upright] window puts its keys
  * in two rows, and any other scrolls sideways, the edge with more keys beyond it fading out. A sticky
  * key in [armed] stays down, in the latched blue, until the next key uses it. While the bar is not [enabled]
- * (the panes' input is paused: [paneInputPaused]) every key is drawn disabled and takes no tap.
+ * (the panes' input is paused: [paneInputPaused]) every key is drawn faded, whole, and takes no tap.
  * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
  * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
  */

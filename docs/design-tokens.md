@@ -273,8 +273,8 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
 - **Face.** Matte: a 1 dp light along its top and a 1 dp shade along its bottom (black 18 %). Held
   or armed, the light gives way to the shadow of the skirt's rim (black 35 %, 2 dp) and the bottom
   shade is 12 %; a held face is its bottom colour throughout. A grain lies over every face:
-  `KeyCapGrain`, soft noise in a tile of 128 pixels, at 7 % with the overlay blend, each key showing
-  its own patch of it.
+  `KeyCapGrain`, the canvas's own tile of soft noise (96 cells across, a cell 0.5 dp, so 48 dp a
+  tile, as the boards lay it), at 7 % with the overlay blend, each key showing its own patch of it.
 - **Skirt.** A shadow on the strip (`0 1 1.5` black 75 %, `0 0.5 0.5` while down) and a 0.5 dp ring
   of black 60 %.
 - **Legends.** `ESC`, `CTL` and `ALT` are words in JetBrains Mono SemiBold 11 (`type.key`, the face
@@ -282,9 +282,11 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
   `keyIcon`, Home and End as arrows into a corner. A word follows Android's font scale, and the caps
   widen to keep it `legendClear` inside the face. A screen reader says the full name (`spokenKeyName`).
 - **Motion.** The face is down in the frame after the touch, with no animation, and back in 90 ms
-  (`KeyReleaseMillis`) from the frame after the finger leaves, passing its rest by under 0.3 dp (`KeyReleaseEasing`). A touch that turns into
+  (`KeyReleaseMillis`) counted from the moment the finger leaves, passing its rest by under 0.3 dp (`KeyReleaseEasing`). A touch that turns into
   a scroll lifts it and sends no key. `KeyTouch` tells the finger's down, up and cancel.
-- A paused bar keeps the caps and draws the legends in chrome's `disabled`.
+- A paused bar draws every cap whole at 40 % (`KeyCapColors.pausedAlpha`): skirt, face and legend in
+  their own colours, so each group's legend stays readable on its face. In chrome's `disabled` grey a
+  modifier's legend was 1.06 to 1 on its face.
 
 What the redesign's boards draw that is not a token, and why:
 
@@ -799,7 +801,7 @@ Each reads the colours of the surface it is on. Every icon-only control takes a
 | Button inside a row | `RowIconButton(icon, contentDescription: String, onClick, modifier = Modifier, enabled = true)` | the 36 dp chevron and `…` boxes of `HostHeader` (`ui/Sidebar.kt:327,333`) |
 | Section header | `SectionHeader(text: String, modifier = Modifier, onClick: (() -> Unit)? = null, onClickLabel: String? = null, trailing: (@Composable RowScope.() -> Unit)? = null)` | the session label and "FOUND ON TAILNET" texts (`ui/Sidebar.kt:190,210`), `Section` (`ui/SettingsScreen.kt:94`) |
 | Status mark | `StatusMark(status: Status, contentDescription: String, modifier = Modifier, icon: ImageVector? = null)`, `enum class Status { Ok, Warning, Danger, Active, Off }` | `ConnectionDot` (`ui/Sidebar.kt:354`), the node's dot in `DeviceHeader` (`:286-288`), the activity dot (`:366-369`), `LinkGlyph` (`ui/Rail.kt:50`, with `icon`). A dot or a glyph; it takes no tap |
-| Key cap | `KeyCap(label: String, onClick, modifier = Modifier, armed = false, contentDescription: String? = null, enabled = true, holdRepeat = false, onRepeat = onClick, capInsets = PaddingValues(), capModifier = Modifier, group: KeyCapGroup = rememberKeyCapGroup(label), sticky = false, onTouch: (KeyTouch) -> Unit = {})`, `enum class KeyTouch { Down, Up, Cancel }` | the key `Box` of `KeyBar`; a Velo keycap in its group's tone (`KeyCapColors`, `KeyCapShape`, #381). The face goes down from the cap's own pointer input, in the frame after the touch, and stays down while `armed` (Ctrl waiting for its letter, in the latched blue); `onTouch` tells the finger's down, up and cancel. A `sticky` key (a modifier) starts its way up once `armed` is known. An arrow's glyph is drawn and `label` is spoken; `enabled` false (the panes' input is paused) keeps the cap, draws the legend in `disabled` and takes no tap; the keyboard's focus is a ring of `accent` |
+| Key cap | `KeyCap(label: String, onClick, modifier = Modifier, armed = false, contentDescription: String? = null, enabled = true, holdRepeat = false, onRepeat = onClick, capInsets = PaddingValues(), capModifier = Modifier, group: KeyCapGroup = rememberKeyCapGroup(label), sticky = false, onTouch: (KeyTouch) -> Unit = {})`, `enum class KeyTouch { Down, Up, Cancel }` | the key `Box` of `KeyBar`; a Velo keycap in its group's tone (`KeyCapColors`, `KeyCapShape`, #381). The face goes down from the cap's own pointer input, in the frame after the touch, and stays down while `armed` (Ctrl waiting for its letter, in the latched blue); `onTouch` tells the finger's down, up and cancel. A `sticky` key (a modifier) starts its way up once `armed` is known. An arrow's glyph is drawn and `label` is spoken; `enabled` false (the panes' input is paused) draws the whole cap at `pausedAlpha` and takes no tap; the keyboard's focus is a ring of `accent` |
 | Key bar strip | `KeyStrip(modifier = Modifier, radius = radii.pane, content: @Composable RowScope.() -> Unit)` | the `BoxWithConstraints` of `KeyBar`; `KeyCapColors.strip` with its hairline and the shadow inside its top, at least `keyBar` high, rounded as the pane card is; the keys bring the padding, and the two rows, the scrolling and the fades stay with `KeyBar` |
 | Button | `VeloButton(text: String, onClick, modifier = Modifier, kind: ButtonKind = ButtonKind.Secondary, enabled = true, small = false, icon: Painter? = null, iconAtEnd = false, row = false, danger = false, tag: String? = null)`, `enum class ButtonKind { Primary, Secondary, Destructive, Text }` | Controls board: Primary is the accent's fill (one per screen), Secondary glass with a rim, Destructive a red rim at 50 % with `dangerText`, Text the accent's words (44 high, 8 at each side; 12 with `row`). Not enabled: the `selected` fill with `disabled` words. `small` is the 40 high button of a list row; `row` the 44 high one at the end of a settings row (Edit order, Copy). `danger` sets a Text button's words in `dangerText` (Remove). Words and `row` buttons lay out at their height; the others at 48. Compose's hit testing gives every button a 48 dp touch target; the caller's modifier (a test tag, semantics) applies inside it, to the button drawn. `tag` names the drawn button |
 | Update dot | `AttentionBadge(tint: Color, modifier = Modifier, ring: Color = VeloTheme.surface.surface)` | a flat dot in a 2 ring of what it sits on (Controls board, sample-update-dot); size it with `sizes.dot` |
