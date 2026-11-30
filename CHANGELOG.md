@@ -4,6 +4,12 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.17.3 - 2026-11-30
+
+### Changed
+- Connections do less background work: the app no longer fetches an unused host list on each connect or keeps unused gesture state for every pane.
+- SSH connections use less background overhead, and the release package drops unused code and resources.
+
 ## 2.17.2 - 2026-11-30
 
 ### Changed
