@@ -18,9 +18,10 @@ import androidx.compose.ui.platform.LocalView
 
 /**
  * What a finger is told: a step done, a threshold crossed one way or back, a stop passed, an end reached, a key
- * sent, a modifier turned on or off, a key of the Keyboard settings lifted by a long press or dropped off the bar.
+ * sent, a key of the Keyboard settings lifted by a long press or dropped off the bar. The key bar's own keys are felt
+ * by the key feel table ([io.github.yhzion.velo.ui.KeyFeelPlayer], #384).
  */
-enum class Feel { Confirm, ThresholdOn, ThresholdOff, Step, End, Key, ToggleOn, ToggleOff, Lift, Remove }
+enum class Feel { Confirm, ThresholdOn, ThresholdOff, Step, End, Key, Lift, Remove }
 
 /**
  * The constant of [feel] on API [sdk]. Below 34 a gesture or segment constant is unknown, and an unknown one is
@@ -34,9 +35,6 @@ fun feelConstant(feel: Feel, sdk: Int): Int? = when (feel) {
     Feel.Step -> if (sdk >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
     Feel.End -> if (sdk >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE else null
     Feel.Key -> HapticFeedbackConstants.KEYBOARD_TAP
-    // Below 34 a modifier's tap is the key bar's own, as before: on and off are not told apart there.
-    Feel.ToggleOn -> if (sdk >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.KEYBOARD_TAP
-    Feel.ToggleOff -> if (sdk >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.KEYBOARD_TAP
     // The key bar's editor (#382): a long press lifts a key, and a key dropped off the bar is gone. Both are as old as the app's least API.
     Feel.Lift -> HapticFeedbackConstants.LONG_PRESS
     Feel.Remove -> HapticFeedbackConstants.REJECT

@@ -85,6 +85,8 @@ class KeyBarEditorTest {
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = opens),
+                // The key feel table's answers (#384). Robolectric's vibrator plays no primitive: each moment is its plain constant, through the view.
+                LocalKeyFeelRules provides FakeKeyFeelRules(),
             ) {
                 VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) } }
             }
@@ -291,7 +293,8 @@ class KeyBarEditorTest {
         compose.mainClock.advanceTimeBy(KeySlideMillis + 50L)
         assertEquals(listOf("rowMove", bar, 3, 1), keyRules.edits.last())
         assertEquals(listOf("key-slash", "slot", "key-ctrl", "key-esc", "key-left"), previewOrder(bar).take(5))
-        assertEquals(HapticFeedbackConstants.SEGMENT_TICK, lastHaptic())
+        // Into another cell: the clock's tick on a device that does not compose (a segment tick where it does, #384).
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, lastHaptic())
         // The list stays while the key is over the bar.
         compose.onNodeWithTag("keyboard-remove-zone").assertDoesNotExist()
         compose.onNodeWithTag("keyboard-chip-alt").assertExists()
@@ -391,7 +394,8 @@ class KeyBarEditorTest {
         forgetHaptic()
         letGo()
         assertEquals(without, settings.keyBar)
-        assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
+        // Dropped off the bar: a long press's feel on a device that does not compose (the rejection where it does, #384).
+        assertEquals(HapticFeedbackConstants.LONG_PRESS, lastHaptic())
         compose.onNodeWithTag("keyboard-remove-zone").assertDoesNotExist()
         compose.onNodeWithTag("keyboard-chip-alt").assertExists()
         compose.onNodeWithTag("keyboard-chip-tab").assertIsNotSelected()

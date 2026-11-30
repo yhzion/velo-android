@@ -484,6 +484,7 @@ internal fun Workspace(
     val overviewVisible = overview.showing
 
     fun haptic(feel: Feel = Feel.Key) { if (s.haptics) view.feel(feel) }
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics))
 
     composer?.let { target ->
         key(target) {
@@ -982,9 +983,10 @@ internal fun Workspace(
                                 armed = kept
                                 input.stickyMeta = stickyMeta(kept)
                             }
-                        }) { k, repeated ->
-                        // A modifier is felt turning on or off, any other key as a key (#309).
-                        if (!repeated) haptic(barKeyFeel(k, armed))
+                        },
+                        // A key is felt as the finger lands and as it leaves; a modifier's catch as it latches (#384).
+                        onTouch = { k, touch -> keyStrokes.touch(k, keyRules.group(k), touch, k in armed) }) { k, repeated ->
+                        keyStrokes.sent(k, keyRules.group(k), repeated, k in armed)
                         if (k in StickyKeys) {
                             val next = toggleSticky(armed, k)
                             // Ctrl or Alt is for the key that follows it. What the keyboard composed

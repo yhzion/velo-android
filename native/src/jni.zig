@@ -1489,3 +1489,20 @@ export fn Java_io_github_yhzion_velo_KeyLayoutNative_gridStep(env: Env, _: c.jcl
     defer args.deinit();
     return keyLayoutResult(env, key_layout.gridStep(gpa, args.grid, args.one_row, keyLayoutCell(row, column), dir));
 }
+
+// ---- io.github.yhzion.velo.KeyFeelNative: which feel each key touch gets (input/KeyFeel.zig, #384) ----
+
+const key_feel = @import("input/KeyFeel.zig");
+
+/// feel(group: Int, moment: Int, latched: Boolean, sdk: Int, supported: Int): IntArray?  What a
+/// device on API `sdk` that plays the primitives `supported` (bit `code` for each) plays for
+/// `moment` on a key of `group`, packed as key_feel.pack: [0] nothing, [1, constant], or
+/// [2, then primitive, scale in thousandths, delay ms, strength for each step]. Null without memory.
+export fn Java_io_github_yhzion_velo_KeyFeelNative_feel(env: Env, _: c.jclass, group: c.jint, moment: c.jint, latched: c.jboolean, sdk: c.jint, supported: c.jint) callconv(.c) c.jintArray {
+    var ints: [key_feel.packed_max]i32 = undefined;
+    const n = key_feel.pack(key_feel.feelCodes(group, moment, latched != 0, sdk, supported), &ints);
+    const out = env.*.*.NewIntArray.?(env, @intCast(n)) orelse return null;
+    env.*.*.SetIntArrayRegion.?(env, out, 0, @intCast(n), &ints);
+    return out;
+}
+

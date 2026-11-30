@@ -71,7 +71,6 @@ import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.hairline
 import io.github.yhzion.velo.ui.theme.lineBox
 import io.github.yhzion.velo.ui.theme.paragraph
-import io.github.yhzion.velo.ui.theme.rememberFeel
 
 /** A key's name in test tags, as the boards name them: `/` is slash, PgUp page-up, Backspace backspace. */
 fun keyTagId(key: String): String = when (key) {
@@ -210,7 +209,8 @@ private fun OneRowEditor(s: Settings) {
     board.save = s::saveKeyBar
     board.edge = with(density) { VeloTheme.medium(KeyScrollEdge).toPx() }
     board.step = with(density) { VeloTheme.medium(KeyScrollStep).toPx() }
-    drag.bind(board, rememberFeel())
+    // Lift, cross, drop and remove are the key feel table's moments (#384).
+    drag.bind(board, rememberKeyEditorFeel())
     // A row changed under a held key is not the row it was lifted from.
     LaunchedEffect(keys) { drag.cancel() }
     val lift = drag.lift

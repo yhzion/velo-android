@@ -21,7 +21,8 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode" />
         <!-- Debug builds only: the key bar on the key bar canvas's workspace frame, no node and no connection.
              adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity \
-                 [-e keys Esc,Ctrl,Alt] [-e armed Ctrl] [-e size small|medium|large] [-e paused true] -->
+                 [-e keys Esc,Ctrl,Alt] [-e armed Ctrl] [-e size small|medium|large] [-e paused true]
+                 [-e feel press=0.8,release=0.4,latch_delay=40] -->
         <activity
             android:name=".ui.KeyBarPreviewActivity"
             android:exported="true"

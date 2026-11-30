@@ -30,12 +30,8 @@ class HapticsTest {
     }
 
     @Test
-    fun aModifierTurnedOnOrOffIsAToggleWhereTheSystemHasOne() {
-        assertEquals(HapticFeedbackConstants.TOGGLE_ON, feelConstant(Feel.ToggleOn, 34))
-        assertEquals(HapticFeedbackConstants.TOGGLE_OFF, feelConstant(Feel.ToggleOff, 37))
-        // Below 34 both are the key bar's own tap, as before: never nothing.
-        assertEquals(HapticFeedbackConstants.KEYBOARD_TAP, feelConstant(Feel.ToggleOn, 33))
-        assertEquals(HapticFeedbackConstants.KEYBOARD_TAP, feelConstant(Feel.ToggleOff, 30))
+    fun aKeyIsTheKeyboardsTap() {
+        // A key a tap gesture sends (#309); the key bar's own keys are the key feel table's (#384).
         assertEquals(HapticFeedbackConstants.KEYBOARD_TAP, feelConstant(Feel.Key, 37))
     }
 

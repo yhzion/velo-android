@@ -38,4 +38,6 @@ test {
     // Key sounds: the synthesizer and the mixer that plays its voices (#385).
     _ = @import("audio/KeySynth.zig");
     _ = @import("audio/KeyMixer.zig");
+    // Which feel each touch of the key bar and each moment of its editor gets (#384).
+    _ = @import("input/KeyFeel.zig");
 }

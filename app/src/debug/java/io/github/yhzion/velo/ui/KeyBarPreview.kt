@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.monoAt
@@ -58,7 +61,9 @@ internal const val KeyBarBoardGrid = "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Lef
  * `-e grid "Esc,Ctrl;Tab,"` (the two-row grid as saved: rows by `;`, cells by `,`, an empty cell empty; the boards' by
  * default), `-e armed Ctrl`, `-e size small|medium|large`, `-e paused true` for the bar while the panes' input is
  * paused. The core decides which layout shows, as on the workspace.
- * A tap arms or takes back a modifier and sends nothing.
+ * A tap arms or takes back a modifier and sends nothing. Each key is felt as on the workspace (#384), and
+ * `-e feel press=0.8,release=0.4,catch_tick=0.6,latch_delay=40` tries other strengths of the key feel table by name
+ * ([parseFeelTuning]); each moment and what it played is logged under the tag `VeloKeyFeel`.
  *
  *     adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity -e armed Ctrl
  */
@@ -68,6 +73,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var armed by mutableStateOf(emptySet<String>())
     private var size by mutableStateOf(UiSize.Medium)
     private var paused by mutableStateOf(false)
+    private var tuning by mutableStateOf<(FeelStep) -> FeelStep>({ it })
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -78,7 +84,15 @@ class KeyBarPreviewActivity : ComponentActivity() {
         setContent {
             val rules = LocalKeyLayoutRules.current
             val shown = remember(rules, grid, keys) { rules.grid(grid, keys) }
-            KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown) { key -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+            CompositionLocalProvider(LocalFeelTuning provides tuning) {
+                val feel = rememberKeyFeel()
+                val strokes = rememberKeyStrokes(feel, { Log.d(FeelTag, "$it") })
+                KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
+                    onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in armed) }) { key, repeated ->
+                    strokes.sent(key, rules.group(key), repeated, key in armed)
+                    if (key in StickyKeys) armed = toggleSticky(armed, key)
+                }
+            }
         }
     }
 
@@ -93,8 +107,14 @@ class KeyBarPreviewActivity : ComponentActivity() {
         armed = intent.getStringExtra("armed")?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
         size = UiSize.parse(intent.getStringExtra("size"))
         paused = intent.getStringExtra("paused").toBoolean()
+        val feel = intent.getStringExtra("feel")
+        tuning = parseFeelTuning(feel) { Log.w(FeelTag, "feel: cannot read \"$it\"") }
+        if (feel != null) Log.i(FeelTag, "feel: $feel")
     }
 }
+
+/** The log tag of the key feel's moments and tuning. */
+private const val FeelTag = "VeloKeyFeel"
 
 /** The height of the block that stands for the system keyboard on the board of a window [w] by [h]. */
 private fun keyboardHeight(w: Int, h: Int) = when {
@@ -112,7 +132,7 @@ private fun keyboardHeight(w: Int, h: Int) = when {
 @Composable
 internal fun KeyBarBoard(
     keys: List<String>, armed: Set<String>, size: UiSize = UiSize.Medium, enabled: Boolean = true, grid: KeyGrid? = null,
-    onKey: (String) -> Unit = {},
+    onTouch: (String, KeyTouch) -> Unit = { _, _ -> }, onKey: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val window = LocalConfiguration.current
     val w = window.screenWidthDp
@@ -133,7 +153,7 @@ internal fun KeyBarBoard(
                         Box(Modifier.size(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFE07B53)))
                         Text("datamaker vm · work", style = textAt(13f), color = Color(0xFFB4B4BA), maxLines = 1)
                     }
-                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid) { key, _ -> onKey(key) }
+                    KeyBar(keys, armed, Modifier, enabled = enabled, upright = h > w, grid = grid, onTouch = onTouch, onKey = onKey)
                 }
                 Column(
                     Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(28.dp)).background(Color(0xFF0B0C0E)).padding(top = 10.dp),

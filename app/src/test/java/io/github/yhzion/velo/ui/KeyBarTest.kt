@@ -2,20 +2,11 @@ package io.github.yhzion.velo.ui
 
 import android.view.KeyEvent
 import io.github.yhzion.velo.Settings
-import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.UiSize
 import org.junit.Assert.*
 import org.junit.Test
 
 class KeyBarTest {
-    @Test fun aModifierFeelsOnAndOffAndAnyOtherKeyFeelsAsAKey() {
-        assertEquals(Feel.ToggleOn, barKeyFeel("Ctrl", armed = emptySet()))
-        assertEquals(Feel.ToggleOff, barKeyFeel("Ctrl", armed = setOf("Ctrl")))
-        // Another modifier that is on does not make this one's tap turn it off.
-        assertEquals(Feel.ToggleOn, barKeyFeel("Alt", armed = setOf("Ctrl")))
-        assertEquals(Feel.Key, barKeyFeel("Esc", armed = setOf("Ctrl")))
-    }
-
     @Test fun aWordOnACapIsAtMostThreeLettersAndEveryOtherOfferedKeyIsAnIcon() {
         // Legends board, option 1: ESC, CTL and ALT are the only words, the same on every screen.
         assertEquals("ESC", keyName("Esc"))

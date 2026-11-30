@@ -19,7 +19,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
-import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.KeyCap
 import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.KeyStrip
@@ -87,13 +86,6 @@ fun spokenKeyName(key: String): String = when (key) {
 
 /** [armed] after a tap on the sticky key [key]: armed when it was not, else not armed. The other one stays as it is. */
 fun toggleSticky(armed: Set<String>, key: String): Set<String> = if (key in armed) armed - key else armed + key
-
-/** What a finger feels for a tap on [key] while [armed] are on: a modifier it turns on or off (#309), or a key. */
-fun barKeyFeel(key: String, armed: Set<String>): Feel = when {
-    key !in StickyKeys -> Feel.Key
-    key in armed -> Feel.ToggleOff
-    else -> Feel.ToggleOn
-}
 
 /** The meta state the next key is sent with while [armed] waits. */
 fun stickyMeta(armed: Set<String>): Int =
