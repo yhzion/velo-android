@@ -176,28 +176,33 @@ class KeyFeelTest {
 
     @Test fun aTuningChangesEachStepBeforeItPlays() {
         rules.byMoment = mapOf(KeyMoment.Up to Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 35, FeelStrength.CatchTick))))
-        val tune = { s: FeelStep -> if (s.strength == FeelStrength.CatchTick) s.copy(scale = 0.9f, delayMillis = 50) else s }
-        KeyFeelPlayer(rules, output, { true }, { true }, sdk = 34, tune = tune).play(KeyCapGroup.Modifier, KeyMoment.Up, latched = false)
-        assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.9f, 50, FeelStrength.CatchTick))), output.played.single())
+        val before = mutableListOf<Int>()
+        val tune = FeelTuning { s, b -> before += b; if (s.strength == FeelStrength.CatchTick) s.copy(scale = 0.9f, delayMillis = 50) else s }
+        val timed = RecordingHapticOutput(lengths = HapticPrimitive.lengths(mapOf(HapticPrimitive.Click to 12)))
+        KeyFeelPlayer(rules, timed, { true }, { true }, sdk = 34, tune = tune).play(KeyCapGroup.Modifier, KeyMoment.Up, latched = false)
+        // Each step hears how long the one before it lasts: nothing before the click, the click's 12 ms before the tick.
+        assertEquals(listOf(0, 12), before)
+        assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.9f, 50, FeelStrength.CatchTick))), timed.played.single())
     }
 
     @Test fun aDebugTuningChangesTheNamedStrengthsAndTheLatchsBeat() {
         val unread = mutableListOf<String>()
-        val tune = parseFeelTuning("press=0.8, catch_tick=0.6,latch_delay=40,thud=1,release=2,press_escape,follow=0.9", unread::add)
-        assertEquals(FeelStep(1, 0.8f, 0, FeelStrength.Press), tune(FeelStep(1, 0.7f, 0, FeelStrength.Press)))
-        assertEquals(FeelStep(1, 0.9f, 0, FeelStrength.Follow), tune(FeelStep(1, 0.7f, 0, FeelStrength.Follow)))
-        // The tick starts 40 ms after the click instead of 35: the pause the core timed grows by 5 ms, whatever it was.
-        assertEquals(FeelStep(7, 0.6f, 40, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 35, FeelStrength.CatchTick)))
-        assertEquals(FeelStep(7, 0.6f, 28, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 23, FeelStrength.CatchTick)))
-        assertEquals(FeelStep(7, 0.6f, 0, FeelStrength.CatchTick), parseFeelTuning("catch_tick=0.6,latch_delay=0")(FeelStep(7, 0.5f, 23, FeelStrength.CatchTick)))
-        // The beat it moves from is the core's.
-        assertTrue(coreSource("KeyFeel.zig").contains("pub const latch_delay_ms: u16 = $LatchBeatMillis;"))
+        val tuning = parseFeelTuning("press=0.8, catch_tick=0.6,latch_delay=40,thud=1,release=2,press_escape,follow=0.9", unread::add)
+        val tune = { s: FeelStep, before: Int -> tuning.tune(s, before) }
+        assertEquals(FeelStep(1, 0.8f, 0, FeelStrength.Press), tune(FeelStep(1, 0.7f, 0, FeelStrength.Press), 0))
+        assertEquals(FeelStep(1, 0.9f, 0, FeelStrength.Follow), tune(FeelStep(1, 0.7f, 0, FeelStrength.Follow), 6))
+        // The tick starts 40 ms after the click starts: what is left once the click has played, as the core times it.
+        assertEquals(FeelStep(7, 0.6f, 40, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 35, FeelStrength.CatchTick), 0))
+        assertEquals(FeelStep(7, 0.6f, 28, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 23, FeelStrength.CatchTick), 12))
+        // A click longer than the beat: right behind it.
+        assertEquals(FeelStep(7, 0.6f, 0, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 0, FeelStrength.CatchTick), 100))
+        assertEquals(FeelStep(7, 0.6f, 20, FeelStrength.CatchTick), parseFeelTuning("catch_tick=0.6,latch_delay=120").tune(FeelStep(7, 0.5f, 0, FeelStrength.CatchTick), 100))
         // A strength not named, or named with a value that does not read, stays the table's.
-        assertEquals(FeelStep(7, 0.3f, 0, FeelStrength.Release), tune(FeelStep(7, 0.3f, 0, FeelStrength.Release)))
+        assertEquals(FeelStep(7, 0.3f, 0, FeelStrength.Release), tune(FeelStep(7, 0.3f, 0, FeelStrength.Release), 0))
         assertEquals(listOf("thud=1", "release=2", "press_escape"), unread)
         val none = parseFeelTuning(null)
         val step = FeelStep(1, 0.7f, 0, FeelStrength.Press)
-        assertEquals(step, none(step))
+        assertEquals(step, none.tune(step, 12))
     }
 
     private val strokeRules = FakeKeyStrokeRules()

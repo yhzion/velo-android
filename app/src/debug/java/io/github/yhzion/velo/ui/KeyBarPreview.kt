@@ -74,7 +74,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var armed by mutableStateOf(emptySet<String>())
     private var size by mutableStateOf(UiSize.Medium)
     private var paused by mutableStateOf(false)
-    private var tuning by mutableStateOf<(FeelStep) -> FeelStep>({ it })
+    private var tuning by mutableStateOf(FeelTuning.None)
     private var preset by mutableStateOf(KeyFeelPreset.Default)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,7 +109,9 @@ class KeyBarPreviewActivity : ComponentActivity() {
         armed = intent.getStringExtra("armed")?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
         size = UiSize.parse(intent.getStringExtra("size"))
         paused = intent.getStringExtra("paused").toBoolean()
-        preset = KeyFeelPreset.ofSetting(intent.getStringExtra("preset"))
+        val named = intent.getStringExtra("preset")
+        preset = KeyFeelPreset.ofSetting(named)
+        if (named != null && named != preset.setting) Log.w(FeelTag, "preset: cannot read \"$named\", ${preset.setting} instead")
         Log.i(FeelTag, "preset: ${preset.setting}")
         val feel = intent.getStringExtra("feel")
         tuning = parseFeelTuning(feel) { Log.w(FeelTag, "feel: cannot read \"$it\"") }

@@ -240,7 +240,8 @@ class KeyBarFeelTest {
         forgetHaptic()
         tap("Ctrl")
         assertEquals("the rules hear what the vibrator plays", RecordingHapticOutput.AllPrimitives, feel.supported)
-        // The last vibration: the catch, its tick 35 ms after its click, as touch feedback.
+        // The last vibration: the catch as the rules gave it, its tick's 35 ms pause after the click passed on as it is,
+        // as touch feedback.
         assertEquals(listOf(
             ShadowVibrator.PrimitiveEffect(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.8f, 0),
             ShadowVibrator.PrimitiveEffect(VibrationEffect.Composition.PRIMITIVE_TICK, 0.5f, 35),
@@ -259,6 +260,16 @@ class KeyBarFeelTest {
         tap("Tab")
         assertEquals(listOf(KeyFeelPreset.Blue, KeyFeelPreset.Blue), feel.presets)
         assertEquals(listOf(landing, mark(KeyMoment.Up)), out.played)
+    }
+
+    @Test fun aKeyFeelPickedWhileTheWorkspaceShowsIsTheNextPresssFeel() {
+        workspace()
+        tap("Tab")
+        // As the settings' Key feel picks it (#402).
+        compose.runOnIdle { app!!.settings.saveKeySound("blue") }
+        compose.waitForIdle()
+        tap("Tab")
+        assertEquals(listOf(KeyFeelPreset.Hand, KeyFeelPreset.Hand, KeyFeelPreset.Blue, KeyFeelPreset.Blue), feel.presets)
     }
 
     @Test fun nothingStoredFeelsAsPebblesInHand() {
@@ -290,11 +301,17 @@ class KeyBarFeelTest {
 
     @Test fun aDeviceThatComposesTellsTheRulesHowLongItsPrimitivesLast() {
         val vibrator = ApplicationProvider.getApplicationContext<Application>().getSystemService(VibratorManager::class.java).defaultVibrator
-        shadowOf(vibrator).setSupportedPrimitives(HapticPrimitive.entries.map { it.code })
+        val shadow = shadowOf(vibrator)
+        shadow.setSupportedPrimitives(HapticPrimitive.entries.map { it.code })
+        // A length of its own for each primitive, so that a mix-up shows.
+        shadow.setPrimitiveDurations(VibrationEffect.Composition.PRIMITIVE_CLICK, 12)
+        shadow.setPrimitiveDurations(VibrationEffect.Composition.PRIMITIVE_THUD, 20)
+        shadow.setPrimitiveDurations(VibrationEffect.Composition.PRIMITIVE_TICK, 6)
+        shadow.setPrimitiveDurations(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 10)
         workspace({ v -> DeviceHapticOutput(v) { it() } })
         tap("Tab")
-        val expected = HapticPrimitive.lengths(HapticPrimitive.entries.zip(vibrator.getPrimitiveDurations(*HapticPrimitive.entries.map { it.code }.toIntArray()).toList()).toMap())
-        assertEquals(expected, feel.lengths)
+        assertEquals(12 or (20 shl 8) or (6 shl 16) or (10 shl 24), feel.lengths)
+        assertEquals(RecordingHapticOutput.AllPrimitives, feel.supported)
     }
 
     @Test fun theEditorsLiftCrossDropAndRemoveAreTheTablesMoments() {

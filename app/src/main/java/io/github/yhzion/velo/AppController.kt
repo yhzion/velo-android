@@ -148,12 +148,15 @@ class Settings(
     /** Whether a key of the key bar is heard (Settings → Keyboard → Typing → Key sounds, #385): on until turned off. */
     var keySounds by mutableStateOf(prefs.getBoolean("keySounds", true))
         private set
-    /**
-     * The key feel preset (Settings → Keyboard → Key feel, #401, #402): how a key of the key bar sounds and feels, the
-     * stored `keySound`; Pebbles in hand until one is picked. The one place the key bar's feel takes it from.
-     */
-    var keyFeelPreset by mutableStateOf(KeyFeelPreset.ofSetting(prefs.getString("keySound", null)))
+    // STAND-IN (#401, as #402 has it): `keySound` is #385's (its PR B); this goes when it is in.
+    /** The key feel, which sets the sound and the haptics of every key: hand, water, felt, red, blue or domes. */
+    var keySound by mutableStateOf(prefs.getString("keySound", "hand") ?: "hand")
         private set
+    /**
+     * The key feel preset (Settings › Keyboard › Typing, #401, #402) of [keySound]: how a key of the key bar sounds and
+     * feels, Pebbles in hand until one is picked. The one place the key bar's feel takes it from; it follows a change.
+     */
+    val keyFeelPreset: KeyFeelPreset get() = KeyFeelPreset.ofSetting(keySound)
     /** Tap gestures on a terminal (Settings → Keyboard → Tap gestures): off until turned on. */
     var tapGestures by mutableStateOf(prefs.getBoolean("tapGestures", false))
         private set
@@ -219,6 +222,7 @@ class Settings(
     fun saveHaptics(v: Boolean) { haptics = v; prefs.edit().putBoolean("haptics", v).apply() }
     fun saveKeepKeyboard(v: Boolean) { keepKeyboard = v; prefs.edit().putBoolean("keepKeyboard", v).apply() }
     fun saveKeySounds(v: Boolean) { keySounds = v; prefs.edit().putBoolean("keySounds", v).apply() }
+    fun saveKeySound(v: String) { keySound = v; prefs.edit().putString("keySound", v).apply() }
     fun saveTapGestures(v: Boolean) { tapGestures = v; prefs.edit().putBoolean("tapGestures", v).apply() }
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }

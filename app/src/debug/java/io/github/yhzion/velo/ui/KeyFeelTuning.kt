@@ -4,18 +4,18 @@ package io.github.yhzion.velo.ui
 // The table's own values are in native/src/input/KeyFeel.zig (`specs`, `latch_delay_ms`); what feels right goes there.
 // A strength's name tunes that step in whichever preset plays.
 
-/** The name that sets when the catch's tick starts, in ms after its first step: `latch_delay_ms`'s own meaning. */
+/**
+ * The name that sets when the catch's tick starts, in ms after its click starts: `latch_delay_ms`'s own meaning. The
+ * tick then pauses for what is left once the click has played, as the core times it.
+ */
 internal const val LatchDelayName = "latch_delay"
-
-/** When the core's catch starts its tick, in ms after its first step (`KeyFeel.zig` `latch_delay_ms`). */
-internal const val LatchBeatMillis = 35
 
 /**
  * A tuning from [text], as `-e feel` gives it to [KeyBarPreviewActivity]: `name=value` pairs joined by `,`, each name
  * one of the core's strengths ([FeelStrength.zigName], a scale of 0 to 1) or [LatchDelayName] (ms). A pair that does
  * not read is left out, and [unread] hears it. Null or blank text changes nothing.
  */
-internal fun parseFeelTuning(text: String?, unread: (String) -> Unit = {}): (FeelStep) -> FeelStep {
+internal fun parseFeelTuning(text: String?, unread: (String) -> Unit = {}): FeelTuning {
     val scales = mutableMapOf<FeelStrength, Float>()
     var latchDelay: Int? = null
     for (pair in text.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
@@ -28,11 +28,11 @@ internal fun parseFeelTuning(text: String?, unread: (String) -> Unit = {}): (Fee
             else -> unread(pair)
         }
     }
-    if (scales.isEmpty() && latchDelay == null) return { it }
-    return { step ->
+    if (scales.isEmpty() && latchDelay == null) return FeelTuning.None
+    return FeelTuning { step, before ->
         val scaled = scales[step.strength]?.let { step.copy(scale = it) } ?: step
-        // The core gave the pause that starts the tick on its beat; a new beat moves the pause as far.
-        if (step.strength == FeelStrength.CatchTick) latchDelay?.let { scaled.copy(delayMillis = (step.delayMillis + it - LatchBeatMillis).coerceAtLeast(0)) } ?: scaled
+        // A pause of what is left of the beat once the click has played, as the core times it (`delayOf`).
+        if (step.strength == FeelStrength.CatchTick) latchDelay?.let { scaled.copy(delayMillis = (it - before).coerceAtLeast(0)) } ?: scaled
         else scaled
     }
 }

@@ -103,6 +103,9 @@ enum class HapticPrimitive(val code: Int, internal val zigName: String) {
     }
 
     companion object {
+        /** How long the primitive of [code] lasts in [lengths], in ms; 0 for one not known or not said. */
+        fun lengthIn(code: Int, lengths: Int): Int = entries.firstOrNull { it.code == code }?.let { (lengths ushr it.lengthShift) and 0xFF } ?: 0
+
         /** [millis] of each primitive ([HapticPrimitive] to ms), packed a byte each as the core reads them; 0 for none. */
         fun lengths(millis: Map<HapticPrimitive, Int>): Int =
             millis.entries.fold(0) { bits, (p, ms) -> bits or (ms.coerceIn(0, 255) shl p.lengthShift) }
@@ -272,7 +275,7 @@ class KeyFeelPlayer(
     private val appOn: () -> Boolean,
     private val systemOn: () -> Boolean,
     private val sdk: Int = Build.VERSION.SDK_INT,
-    private val tune: (FeelStep) -> FeelStep = { it },
+    private val tune: FeelTuning = FeelTuning.None,
     private val preset: () -> KeyFeelPreset = { KeyFeelPreset.Default },
 ) : (KeyStroke) -> Unit {
     /** Plays [moment] on a key of [group], [latched] before it, as [preset] feels it (the player's own unless given). */
@@ -281,7 +284,10 @@ class KeyFeelPlayer(
         when (val h = rules.feel(preset, group, moment, latched, sdk, output.supported, output.lengths)) {
             Haptic.None -> {}
             is Haptic.Constant -> output.constant(h.constant)
-            is Haptic.Compose -> if (systemOn()) output.compose(h.steps.map(tune))
+            is Haptic.Compose -> if (systemOn()) {
+                val lengths = output.lengths
+                output.compose(h.steps.mapIndexed { i, s -> tune.tune(s, if (i == 0) 0 else HapticPrimitive.lengthIn(h.steps[i - 1].primitive, lengths)) })
+            }
         }
     }
 
@@ -291,8 +297,19 @@ class KeyFeelPlayer(
 /** The device's haptics, or a test's own. */
 val LocalHapticOutput = staticCompositionLocalOf<HapticOutput?> { null }
 
-/** Changes each step before it plays: a debug build tries other strengths with it ([KeyFeelPlayer]). */
-val LocalFeelTuning = staticCompositionLocalOf<(FeelStep) -> FeelStep> { { it } }
+/** Changes each step before it plays: a debug build tries other strengths and beats with it ([KeyFeelPlayer]). */
+fun interface FeelTuning {
+    /** [step] as it should play; [before] is how long the step before it lasts, in ms (0 for the first, or not said). */
+    fun tune(step: FeelStep, before: Int): FeelStep
+
+    companion object {
+        /** No change. */
+        val None = FeelTuning { step, _ -> step }
+    }
+}
+
+/** The tuning each step plays through ([FeelTuning]): none, unless a debug build gives one. */
+val LocalFeelTuning = staticCompositionLocalOf { FeelTuning.None }
 
 private fun touchVibrationOn(resolver: ContentResolver): Boolean =
     SystemSettings.System.getInt(resolver, SystemSettings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
