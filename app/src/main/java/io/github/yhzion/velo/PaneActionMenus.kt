@@ -26,6 +26,14 @@ internal sealed interface PaneMenu {
                      val channel: AgentQuestionChannel, override val options: List<ActionOption>) : Provider(address, conn, stamp, token)
 }
 
+internal enum class DialAvailability { Empty, Actions, Choices }
+
+internal fun PaneMenu?.availability(): DialAvailability = when {
+    this == null || options.isEmpty() -> DialAvailability.Empty
+    this is PaneMenu.Permission || this is PaneMenu.Terminal && preview.answerInTerminal -> DialAvailability.Choices
+    else -> DialAvailability.Actions
+}
+
 private fun HostConnection.request(pane: PaneAddress, op: String, vararg args: String): String? {
     val frame = listOf(op, pane.session, pane.window, pane.block) + args
     if (frame.any { field -> field.any { it == '\n' || it == '\r' || it == '\t' || it == '\u0000' } }) return null
@@ -86,27 +94,26 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
         }
     }
 
-    /** A passive status light must have actual, answerable choices. This read does not own
-     * a selection handle and cannot invalidate a user's open dial. */
-    fun checkChoices(pane: PaneAddress, done: (Boolean) -> Unit) {
-        val conn = connection() ?: return done(false)
-        fun terminalChoices() {
-            conn.paneScreen(pane.session, pane.block, nextAction = true) { raw ->
-                val screen = raw?.let { runCatching { Json.decodeFromString<ActionScreen>(it) }.getOrNull() }
-                val agent = screen?.record?.agent?.let(TabAgent::from)
-                val choices = if (screen?.record?.state == "blocked")
-                    AgentChoices.strategies[agent]?.terminal(screen) else null
-                done(connection() === conn && actionAddress(conn.state) == pane && !choices.isNullOrEmpty())
-            }
+    /** Passive availability never replaces the menu currently being read by the user. */
+    fun availability(pane: PaneAddress, done: (DialAvailability) -> Unit) {
+        val conn = connection() ?: return done(DialAvailability.Empty)
+        fun fromTerminal() = terminal.available(conn, pane) { preview ->
+            done(when {
+                preview == null -> DialAvailability.Empty
+                preview.answerInTerminal -> DialAvailability.Choices
+                else -> DialAvailability.Actions
+            })
         }
-        if (!isSshLocator(conn.url)) return terminalChoices()
+        if (!isSshLocator(conn.url)) return fromTerminal()
         stamp(conn, pane) { at ->
-            if (at == null) return@stamp done(false)
+            if (at == null) return@stamp done(DialAvailability.Empty)
             worker.execute {
-                val permission = runCatching { readProvider(conn, pane, at) is PaneMenu.Permission }.getOrDefault(false)
+                val provider = runCatching { readProvider(conn, pane, at) }.getOrNull()
                 main.post {
-                    if (!permission) terminalChoices()
-                    else stamp(conn, pane) { current -> done(current == at) }
+                    if (provider == null) fromTerminal()
+                    else stamp(conn, pane) { current ->
+                        done(if (current == at) provider.availability() else DialAvailability.Empty)
+                    }
                 }
             }
         }

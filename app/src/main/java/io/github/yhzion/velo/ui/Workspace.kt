@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.DialAvailability
 import io.github.yhzion.velo.actionAddress
 import io.github.yhzion.velo.PaneWriteResult
 import io.github.yhzion.velo.PaneNotificationGate
@@ -734,17 +735,23 @@ internal fun Workspace(
             }
         }
     }
-    LaunchedEffect(dialPane, dialReport?.activity, dialReport?.since, dialReport?.kind, hasActionDial) {
-        dialState.answerable = false
-        if (hasActionDial && dialPane != null && dialReport?.activity == "blocked" &&
-            dialReport.kind in setOf("permission", "question")) {
-            // A report can precede the last terminal paint. Retry only this visible question.
-            for (quiet in listOf(150L, 350L, 900L)) {
+    val probeActions = hasActionDial && !settingsOpen && !paused && !sidebar && composer == null &&
+        activeSearch == null && pendingSearch == null && menuFor == null
+    LaunchedEffect(dialPane, dialReport?.program, dialReport?.activity, dialReport?.since, dialReport?.kind, probeActions, slashTicket) {
+        dialState.availability = null
+        if (probeActions && dialPane != null) {
+            // The report can arrive before the terminal has finished drawing. Probe a bounded
+            // number of times after a context change, then stay idle until the next event.
+            val attempts = if (dialReport?.activity == "blocked") listOf(150L, 350L, 900L) else listOf(200L, 500L)
+            for (quiet in attempts) {
                 kotlinx.coroutines.delay(quiet)
-                val present = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { wait ->
-                    app.nextActions.checkChoices(dialPane) { if (wait.isActive) wait.resumeWith(Result.success(it)) }
+                val version = dialState.interactionVersion
+                val result = kotlinx.coroutines.suspendCancellableCoroutine<DialAvailability> { wait ->
+                    app.nextActions.availability(dialPane) { if (wait.isActive) wait.resumeWith(Result.success(it)) }
                 }
-                if (present) { dialState.answerable = true; break }
+                if (dialState.key != null || dialState.interactionVersion != version) break
+                dialState.availability = result
+                if (result != DialAvailability.Empty) break
             }
         }
     }

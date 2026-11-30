@@ -5,6 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
+- The next action dial dims when the current pane has no eligible action. Checking it then leaves the terminal clear.
 - Add a dial in Settings › Keyboard to browse next actions, scroll or switch tabs and sessions. Answer ordinary CLI questions in the terminal and linked ACP permissions on the dial.
 - Key bar keys are heard as your finger lands and as it lifts, in a sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Typing › Key sounds turns it off.
 - Settings › Keyboard › Typing chooses how keys feel and sound: six key feels, three volumes, a Try it bar to press. It says when a muted phone or a slow audio output keeps the keys silent.

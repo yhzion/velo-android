@@ -26,6 +26,22 @@ class NextActionsTest {
         }) {}
     }
 
+    @Test fun checkingAvailabilityCannotReplaceOrConfirmTheUsersOpenMenu() {
+        val selected = requireNotNull(open(failed))
+        val peek = requireNotNull(actions.preview("hostA", addr, fixed))
+        assertEquals(DialAvailability.Actions, PaneMenu.Terminal(peek).availability())
+        assertEquals(DialAvailability.Empty, actions.preview("hostA", addr, fixed.copy(tail = "No matching stage."))
+            ?.let(PaneMenu::Terminal).availability())
+        actions.confirm(peek, 0, addr, { _, _ -> fail("A passive handle wrote to the terminal") }) {
+            assertEquals(PaneWriteResult.Changed, it)
+        }
+        var writes = 0
+        actions.confirm(selected, 0, addr, { _, ack -> writes++; ack(PaneWriteResult.Sent) }) {
+            assertEquals(PaneWriteResult.Sent, it)
+        }
+        assertEquals(1, writes)
+    }
+
     @Test fun chronologicalReplayComparesStaticAndPersonalRanksOnTheSameChoices() {
         val heldOut = listOf(failed to AgentCommand.Fix, fixed to AgentCommand.Rerun)
         repeat(3) { turn ->
