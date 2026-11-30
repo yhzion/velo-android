@@ -1,15 +1,20 @@
 package io.github.yhzion.velo.ui
 
+import android.os.Build
+import android.view.Choreographer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalView
 import io.github.yhzion.velo.KeyStrokeNative
 import io.github.yhzion.velo.ui.theme.KeyTouch
 
 // What happened to a key of the key bar (#384): the one source of each key's moments, which every sense takes. Which
 // moment an event makes is the core's (native/src/input/KeyStroke.zig); this file keeps each key's state and tells.
+// When each sense of a moment starts is the core's too (#386, native/src/input/KeyOnset.zig): on a phone it was
+// measured on, a press is told in the frame that draws its face, planned to be felt and heard as that frame is shown.
 
 /**
  * What happened to a key, or in the key bar's editor: the core's `Moment` (`KeyStroke.zig` for a key, `KeyFeel.zig`
@@ -80,12 +85,93 @@ data class StrokeStep(val state: Int, val moment: KeyMoment?) {
 interface KeyStrokeRules {
     /** What [event] on a key in [state] makes happen; [repeats]: whether a hold repeats the key. */
     fun step(state: Int, event: StrokeEvent, repeats: Boolean): StrokeStep
+
+    /**
+     * Whether this phone aligns the senses of a key's moments (#386): only one measured on does. Any other tells each
+     * moment to every sense at once, and each starts as soon as it can, as the key bar always did.
+     */
+    fun aligns(): Boolean = false
+
+    /**
+     * When the senses of a moment start on this phone (`KeyOnset.zig`), each time in ns on [System.nanoTime]'s clock.
+     * [framed]: a frame whose time is [atNanos] draws it, and this is asked in that frame's callback at [nowNanos].
+     * Otherwise it is due on a beat whose first is [atNanos], [repeatIndex] repeats in (0 for a click), told at
+     * [nowNanos]. [framePeriodNanos] is the display's. [KeyOnset.AtOnce] on a phone that does not [aligns].
+     */
+    fun onset(framed: Boolean, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset = KeyOnset.AtOnce
 }
 
 /** The core's stroke rules ([KeyStrokeNative]). */
 object NativeKeyStrokeRules : KeyStrokeRules {
+    /** The phone, as the core's table of the phones measured on names it. */
+    private val device: String = Build.DEVICE.orEmpty()
+    private val aligned by lazy { KeyStrokeNative.aligns(device) }
+
     override fun step(state: Int, event: StrokeEvent, repeats: Boolean) = StrokeStep.unpack(KeyStrokeNative.step(state, event.code, repeats))
+
+    override fun aligns() = aligned
+
+    override fun onset(framed: Boolean, nowNanos: Long, atNanos: Long, repeatIndex: Int, framePeriodNanos: Long): KeyOnset =
+        KeyOnset.unpack(KeyStrokeNative.onset(device, framed, nowNanos, atNanos, repeatIndex, framePeriodNanos))
 }
+
+/**
+ * When each sense of a key's moment starts (#386), each in ns on [System.nanoTime]'s clock (Choreographer's frames
+ * and the key sounds' AAudio timestamps keep the same): [onsetNanos] the moment the face is seen, [hapticNanos] when its
+ * vibration is asked for (the motor's start before it), [soundNanos] when its sound's first frame is heard.
+ * [AtOnce]: each sense starts as soon as it is told.
+ */
+data class KeyOnset(val onsetNanos: Long, val hapticNanos: Long, val soundNanos: Long) {
+    /** Whether each sense starts as soon as it is told, with no time of its own. */
+    val atOnce: Boolean get() = this == AtOnce
+
+    companion object {
+        val AtOnce = KeyOnset(Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE)
+
+        /** A plan as the core gives it: onset, haptic, sound; [AtOnce] for none. */
+        fun unpack(times: LongArray?): KeyOnset =
+            if (times == null || times.size != 3) AtOnce else KeyOnset(times[0], times[1], times[2])
+    }
+}
+
+/** A frame as its callback runs: its time ([timeNanos], Choreographer's), and when the callback runs ([nowNanos]). */
+data class KeyFrame(val timeNanos: Long, val nowNanos: Long)
+
+/** The frames a key's moment is planned in (#386): the display's, unless a JVM test gives its own. */
+interface KeyFrames {
+    /** The display's frame period, in ns. */
+    val periodNanos: Long
+
+    /** Calls [then] in the callback of the next frame: the one that draws what a touch just changed. */
+    fun next(then: (KeyFrame) -> Unit)
+}
+
+/** The display's frames, through [Choreographer] on the main thread, at [refreshRate] frames a second. */
+class ChoreographerFrames(refreshRate: Float) : KeyFrames {
+    override val periodNanos: Long = (1e9 / refreshRate.takeIf { it > 1f }.let { it ?: 60f }).toLong()
+
+    override fun next(then: (KeyFrame) -> Unit) {
+        Choreographer.getInstance().postFrameCallback { time -> then(KeyFrame(time, System.nanoTime())) }
+    }
+}
+
+/** The frames the key bar plans its keys' moments in: the display's, unless a JVM test provides its own. */
+val LocalKeyFrames = staticCompositionLocalOf<KeyFrames?> { null }
+
+/**
+ * Sees what the key bar tells each sense, and when, for a debug build that measures a press's senses on a phone (#386).
+ * Nothing in a build for use watches.
+ */
+interface KeyOnsetProbe {
+    /** [stroke] is told to every sense now, planned in [frame]: null for a moment no frame shows, or with no plan. */
+    fun told(stroke: KeyStroke, frame: KeyFrame?)
+
+    /** The vibration of [stroke] is asked for now, at [nanos] on [System.nanoTime]'s clock. */
+    fun vibrated(stroke: KeyStroke, nanos: Long) {}
+}
+
+/** The probe a debug build measures with; none otherwise. */
+val LocalKeyOnsetProbe = staticCompositionLocalOf<KeyOnsetProbe?> { null }
 
 /** The stroke rules the key bar asks: the core's, unless a JVM test provides its own. */
 val LocalKeyStrokeRules = staticCompositionLocalOf<KeyStrokeRules> { NativeKeyStrokeRules }
@@ -95,21 +181,74 @@ val LocalKeyStrokeRules = staticCompositionLocalOf<KeyStrokeRules> { NativeKeySt
  * a key's sound (#385) and the alignment of the three (#386) take it too. [latched]: whether the key, a modifier, was
  * latched before the moment.
  */
-data class KeyStroke(val key: String, val group: KeyCapGroup, val moment: KeyMoment, val latched: Boolean)
+data class KeyStroke(val key: String, val group: KeyCapGroup, val moment: KeyMoment, val latched: Boolean) {
+    /**
+     * When each sense starts (#386): not part of what happened, so two strokes of the same moment are equal whenever
+     * they are felt. [KeyOnset.AtOnce] unless the key bar planned it ([at]).
+     */
+    var onset: KeyOnset = KeyOnset.AtOnce
+        private set
+
+    /** This stroke, its senses starting as [onset] says. */
+    fun at(onset: KeyOnset): KeyStroke = copy().also { it.onset = onset }
+}
 
 /**
  * Keeps each key's stroke state, asks [rules] what each thing the key bar tells makes happen ([KeyTouch] as a finger
  * lands and leaves, and each key it sends), and tells each moment to every one of [outputs].
+ *
+ * On a phone whose senses are aligned ([KeyStrokeRules.aligns], #386) a moment carries when its senses start
+ * ([KeyStroke.onset]). A press, a lift and a touch taken away are told in the callback of the next frame of [frames],
+ * the one that draws the face they moved, planned from that frame's time. A held key's repeats are told as they come,
+ * each on the hold's beat: the n-th one is due n repeat intervals after the first, however late it is told. A click
+ * with no finger is due as it is told. On any other phone every moment is told at once, with no time of its own.
+ * [nanoTime] is [System.nanoTime] unless a test gives its own; [probe] sees each moment as it is told.
  */
-class KeyStrokes(private val rules: () -> KeyStrokeRules, private val outputs: () -> List<(KeyStroke) -> Unit>) {
+class KeyStrokes(
+    private val rules: () -> KeyStrokeRules,
+    private val outputs: () -> List<(KeyStroke) -> Unit>,
+    private val frames: () -> KeyFrames? = { null },
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val probe: () -> KeyOnsetProbe? = { null },
+) {
     /** Each key's state; a key not here is idle. */
     private val states = HashMap<String, Int>()
 
+    /** A held key's run of repeats: when the first was told, and how many came. */
+    private class Run(val firstNanos: Long) {
+        var count = 0
+    }
+
+    /** Each held key's run of repeats, from its first. */
+    private val runs = HashMap<String, Run>()
+
     private fun on(key: String, group: KeyCapGroup, event: StrokeEvent, repeats: Boolean, latched: Boolean) {
-        val step = rules().step(states[key] ?: StrokeStep.Idle, event, repeats)
+        val r = rules()
+        val step = r.step(states[key] ?: StrokeStep.Idle, event, repeats)
         if (step.state == StrokeStep.Idle) states -= key else states[key] = step.state
         val moment = step.moment ?: return
+        if (moment != KeyMoment.Repeat) runs -= key
         val stroke = KeyStroke(key, group, moment, latched)
+        val clock = frames()
+        if (!r.aligns() || clock == null) return tell(stroke, null)
+        when (moment) {
+            KeyMoment.Down, KeyMoment.Up, KeyMoment.Cancel -> clock.next { frame ->
+                tell(stroke.at(r.onset(true, frame.nowNanos, frame.timeNanos, 0, clock.periodNanos)), frame)
+            }
+            KeyMoment.Repeat -> {
+                val now = nanoTime()
+                val run = runs.getOrPut(key) { Run(now) }
+                tell(stroke.at(r.onset(false, now, run.firstNanos, run.count++, clock.periodNanos)), null)
+            }
+            else -> {
+                val now = nanoTime()
+                tell(stroke.at(r.onset(false, now, now, 0, clock.periodNanos)), null)
+            }
+        }
+    }
+
+    private fun tell(stroke: KeyStroke, frame: KeyFrame?) {
+        probe()?.told(stroke, frame)
         for (out in outputs()) out(stroke)
     }
 
@@ -125,10 +264,18 @@ class KeyStrokes(private val rules: () -> KeyStrokeRules, private val outputs: (
         on(key, group, if (repeated) StrokeEvent.SentRepeat else StrokeEvent.Sent, repeats, latched)
 }
 
-/** The strokes of the key bar's keys, told to each of [outputs] ([KeyStrokes]), with [LocalKeyStrokeRules]. */
+/**
+ * The strokes of the key bar's keys, told to each of [outputs] ([KeyStrokes]), with [LocalKeyStrokeRules], planned in
+ * the frames of [LocalKeyFrames] (the display's unless a test gives its own) and seen by [LocalKeyOnsetProbe].
+ */
 @Composable
 fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit): KeyStrokes {
     val now by rememberUpdatedState(outputs.toList())
     val rules by rememberUpdatedState(LocalKeyStrokeRules.current)
-    return remember { KeyStrokes({ rules }, { now }) }
+    val given = LocalKeyFrames.current
+    val view = LocalView.current
+    val display = remember(view) { ChoreographerFrames(view.display?.refreshRate ?: 60f) }
+    val frames by rememberUpdatedState(given ?: display)
+    val probe by rememberUpdatedState(LocalKeyOnsetProbe.current)
+    return remember { KeyStrokes({ rules }, { now }, { frames }, probe = { probe }) }
 }

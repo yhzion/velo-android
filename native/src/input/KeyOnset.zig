@@ -4,11 +4,13 @@
 //! two faster senses wait for it: the vibration is asked for that much ahead of the moment as the
 //! motor takes to start, and the sound is placed so that its first frame is heard at the moment.
 //!
-//! Each device is slow in its own way, and the rule takes three delays (`Delays`): from a frame's
-//! time to the display showing it, from asking for a vibration to the motor moving the phone, and
-//! from asking for a sound to the earliest it can be heard. Phones measured on (`measured`) give
-//! theirs; any other takes what it says at run time (the display's expected presentation, the
-//! audio stream's own estimate) and, for what it cannot say, a default.
+//! Each phone is slow in its own way, and the rule takes three delays (`Delays`), measured on it:
+//! from a frame's time to the display showing it, from asking for a vibration to the motor moving
+//! the phone, and from asking for a sound to the earliest it can be heard. Only a phone measured
+//! on (`measured`) is aligned. Any other plays each sense as soon as it is told, as the key bar
+//! always did: its owner felt the Fold 8's press as one event that way (2026-12-01), and a delay
+//! taken from what a phone merely says could make every key feel late (docs/perf.md, "Key press
+//! feel").
 //!
 //! A moment with no frame to show it (a held key's repeat, a click with no finger) keeps its two
 //! senses together on a beat: each repeat is due one repeat interval after the one before, counted
@@ -24,7 +26,7 @@ const std = @import("std");
 
 pub const ns_per_ms: i64 = std.time.ns_per_ms;
 
-/// What a device takes, in ns, for each sense to start.
+/// What a phone takes, in ns, for each sense to start.
 pub const Delays = struct {
     /// From a frame's time (the vsync Choreographer starts it at) to the display showing it.
     display: i64,
@@ -40,75 +42,22 @@ pub const Delays = struct {
     }
 };
 
-/// The delays measured on one phone (`Build.DEVICE`), in ns; null for one not measured there.
+/// The delays measured on one phone, named by its `Build.DEVICE`.
 pub const Measured = struct {
     device: []const u8,
-    display: ?i64 = null,
-    haptic: ?i64 = null,
-    audio: ?i64 = null,
+    delays: Delays,
 };
 
-/// The phones measured on (docs/perf.md, "Key press feel"). measured: 2026-12-01 on the Velvet.
+/// The phones measured on (docs/perf.md, "Key press feel"). measured: 2026-12-01.
 pub const measured = [_]Measured{
     // LG Velvet (caymanlm), LineageOS, Android 16 (API 36), 60 Hz.
-    .{ .device = "caymanlm", .display = 33 * ns_per_ms, .haptic = 12 * ns_per_ms },
+    .{ .device = "caymanlm", .delays = .{ .display = 33 * ns_per_ms, .haptic = 12 * ns_per_ms, .audio = 16 * ns_per_ms } },
 };
 
-/// From asking for a vibration to the motor moving, on a phone never measured. derived: the
-/// vibrator service's own path and an LRA's start, about a dozen milliseconds on Android phones.
-pub const default_haptic: i64 = 12 * ns_per_ms;
-
-/// From asking for a sound to hearing it on a phone that has said nothing of its audio stream yet
-/// (no key sound has played in this run). derived: a low-latency output's delay (10 to 15 ms on
-/// the phones measured) and one callback's wait.
-pub const default_audio: i64 = 20 * ns_per_ms;
-
-/// The most an audio stream's estimate is taken at: past it, the key sounds pause on that output
-/// (`KeyGate.slow_latency_us`), and it holds back nothing.
-pub const max_audio: i64 = 50 * ns_per_ms;
-
-/// The most a display's expected presentation is taken at, in frames: past it, the expectation is
-/// taken not to be the frame's. derived: a frame is shown two or three frames after it starts.
-pub const max_display_frames: i64 = 5;
-
-/// What the app knows at run time, each in ns.
-pub const Seen = struct {
-    /// The display's frame period.
-    frame_period: i64,
-    /// How long after its time the display expects to show the frame being made (Choreographer's
-    /// expected presentation time less its frame time, API 33 and up); null where not said.
-    present_after: ?i64 = null,
-    /// The audio stream's last estimate of the time from asking for a sound to hearing it; null
-    /// where no stream has said yet.
-    audio: ?i64 = null,
-};
-
-/// The delays of `device` (`Build.DEVICE`): what was measured there, else what the device says at
-/// run time (`seen`), else the defaults. A display that says nothing is taken to show a frame one
-/// frame period after its time.
-pub fn delays(device: []const u8, seen: Seen) Delays {
-    const period = @max(seen.frame_period, 0);
-    const said_display: ?i64 = if (seen.present_after) |p|
-        (if (p > 0 and p <= max_display_frames * @max(period, 1)) p else null)
-    else
-        null;
-    const said_audio: ?i64 = if (seen.audio) |a| (if (a >= 0) @min(a, max_audio) else null) else null;
-    var d: Delays = .{
-        .display = said_display orelse period,
-        .haptic = default_haptic,
-        .audio = said_audio orelse default_audio,
-    };
-    if (find(device)) |m| {
-        if (m.display) |v| d.display = v;
-        if (m.haptic) |v| d.haptic = v;
-        if (m.audio) |v| d.audio = v;
-    }
-    return d;
-}
-
-/// The phone measured as `device`, if it was.
-pub fn find(device: []const u8) ?Measured {
-    for (measured) |m| if (std.mem.eql(u8, m.device, device)) return m;
+/// The delays measured on `device` (`Build.DEVICE`); null for a phone never measured, whose
+/// senses each start as soon as they are told.
+pub fn delaysOf(device: []const u8) ?Delays {
+    for (measured) |m| if (std.mem.eql(u8, m.device, device)) return m.delays;
     return null;
 }
 
@@ -157,19 +106,16 @@ pub fn beat(first: i64, index: u32) i64 {
 /// Numbers a plan crosses JNI as: onset, haptic, sound.
 pub const plan_len = 3;
 
-/// "Not said", for `present_after` and `audio` as they cross JNI.
-pub const unknown: i64 = -1;
-
-/// `framed` (`is_framed`) or `unframed` with the delays of `device`, from values as they cross
-/// JNI: `at` is the frame's time or the beat, `present_after` and `audio` are `unknown` where not
-/// said. A moment no frame shows takes one frame period of slack.
-pub fn planCodes(device: []const u8, is_framed: bool, now: i64, at: i64, frame_period: i64, present_after: i64, audio: i64) [plan_len]i64 {
-    const d = delays(device, .{
-        .frame_period = frame_period,
-        .present_after = if (present_after == unknown) null else present_after,
-        .audio = if (audio == unknown) null else audio,
-    });
-    const p = if (is_framed) framed(now, at, d) else unframed(now, at, frame_period, d);
+/// The plan of a moment on `device`, from values as they cross JNI; null for a phone never
+/// measured. `is_framed`: a frame shows it, whose time is `at`; otherwise it is due on a beat
+/// whose first is `at`, `repeat_index` repeats in (0 for a click), and takes one `frame_period` of
+/// slack.
+pub fn planCodes(device: []const u8, is_framed: bool, now: i64, at: i64, repeat_index: i32, frame_period: i64) ?[plan_len]i64 {
+    const d = delaysOf(device) orelse return null;
+    const p = if (is_framed)
+        framed(now, at, d)
+    else
+        unframed(now, beat(at, @intCast(@max(repeat_index, 0))), frame_period, d);
     return .{ p.onset, p.haptic, p.sound };
 }
 
@@ -181,45 +127,23 @@ const ms = ns_per_ms;
 /// A 60 Hz display's frame period, as Choreographer gives it.
 const period_60: i64 = 16_666_667;
 
-test "a phone never measured takes what it says at run time" {
-    const d = delays("generic", .{ .frame_period = 8_333_333, .present_after = 21 * ms, .audio = 17 * ms });
-    try testing.expectEqual(Delays{ .display = 21 * ms, .haptic = default_haptic, .audio = 17 * ms }, d);
+test "only a measured phone is aligned; any other starts each sense as it is told" {
+    try testing.expect(delaysOf("caymanlm") != null);
+    for ([_][]const u8{ "generic", "", "q7q", "CAYMANLM", "caymanlm " }) |device| {
+        try testing.expectEqual(@as(?Delays, null), delaysOf(device));
+        try testing.expectEqual(@as(?[plan_len]i64, null), planCodes(device, true, 1, 1, 0, period_60));
+        try testing.expectEqual(@as(?[plan_len]i64, null), planCodes(device, false, 1, 1, 3, period_60));
+    }
 }
 
-test "a phone never measured that says nothing: one frame, and the defaults" {
-    const d = delays("generic", .{ .frame_period = period_60 });
-    try testing.expectEqual(Delays{ .display = period_60, .haptic = default_haptic, .audio = default_audio }, d);
-}
-
-test "what a measured phone was measured at overrides what it says" {
-    const velvet = find("caymanlm").?;
-    const d = delays("caymanlm", .{ .frame_period = period_60, .present_after = 50 * ms, .audio = 15 * ms });
-    try testing.expectEqual(velvet.display.?, d.display);
-    try testing.expectEqual(velvet.haptic.?, d.haptic);
-    // Its audio delay was not measured apart from the stream's own estimate: the estimate stands.
-    try testing.expectEqual(@as(?i64, null), velvet.audio);
-    try testing.expectEqual(15 * ms, d.audio);
-}
-
-test "every measured phone is named once and gives sane delays" {
+test "every measured phone is named once and was measured at sane delays" {
     for (measured, 0..) |m, i| {
         for (measured[i + 1 ..]) |other| try testing.expect(!std.mem.eql(u8, m.device, other.device));
-        if (m.display) |v| try testing.expect(v > 0 and v <= 100 * ms);
-        if (m.haptic) |v| try testing.expect(v >= 0 and v <= 100 * ms);
-        if (m.audio) |v| try testing.expect(v >= 0 and v <= max_audio);
+        try testing.expect(m.delays.display > 0 and m.delays.display <= 100 * ms);
+        try testing.expect(m.delays.haptic >= 0 and m.delays.haptic <= 100 * ms);
+        // Past 50 ms the key sounds pause on an output (`KeyGate`): no aligned phone is that slow.
+        try testing.expect(m.delays.audio >= 0 and m.delays.audio <= 50 * ms);
     }
-}
-
-test "what a phone says that cannot be so is not taken" {
-    // An expected presentation before the frame, at it, or far past it is no frame's.
-    for ([_]i64{ -3 * ms, 0, max_display_frames * period_60 + 1 }) |bad| {
-        try testing.expectEqual(period_60, delays("generic", .{ .frame_period = period_60, .present_after = bad }).display);
-    }
-    try testing.expectEqual(max_display_frames * period_60, delays("generic", .{ .frame_period = period_60, .present_after = max_display_frames * period_60 }).display);
-    // An audio estimate past the slow output's line holds back no more than that line.
-    try testing.expectEqual(max_audio, delays("generic", .{ .frame_period = period_60, .audio = 300 * ms }).audio);
-    // A negative one is none.
-    try testing.expectEqual(default_audio, delays("generic", .{ .frame_period = period_60, .audio = -5 }).audio);
 }
 
 test "a press: all three start as the display shows its frame" {
@@ -232,37 +156,34 @@ test "a press: all three start as the display shows its frame" {
 }
 
 test "a press on a display faster than a sense: the slower sense sets the moment, never before the frame is shown" {
-    // A 120 Hz display that shows a frame 9 ms after its time, a motor slow to start.
+    // A display that shows a frame 9 ms after its time, a motor slow to start.
     const d: Delays = .{ .display = 9 * ms, .haptic = 25 * ms, .audio = 16 * ms };
     const now: i64 = 500 * ms;
     const p = framed(now, now, d);
     try testing.expectEqual(now + 25 * ms, p.onset);
     try testing.expectEqual(now, p.haptic);
-    try testing.expect(p.sound >= now + d.display);
-    // The sound never starts before the face is seen.
+    // Whatever the delays, the sound never starts before the face is seen, and no sense is asked
+    // for before the plan is made.
     for ([_]i64{ 0, 5, 9, 20, 40 }) |display_ms| {
         for ([_]i64{ 0, 12, 30 }) |haptic_ms| {
-            const dd: Delays = .{ .display = display_ms * ms, .haptic = haptic_ms * ms, .audio = 16 * ms };
-            const pp = framed(now + 2 * ms, now, dd);
-            try testing.expect(pp.sound >= now + dd.display);
-            try testing.expect(pp.haptic >= now + 2 * ms);
-            try testing.expect(pp.sound >= now + 2 * ms + dd.audio);
+            for ([_]i64{ 0, 16, 45 }) |audio_ms| {
+                const dd: Delays = .{ .display = display_ms * ms, .haptic = haptic_ms * ms, .audio = audio_ms * ms };
+                const pp = framed(now + 2 * ms, now, dd);
+                try testing.expect(pp.sound >= now + dd.display);
+                try testing.expect(pp.haptic >= now + 2 * ms);
+                try testing.expect(pp.sound >= now + 2 * ms + dd.audio);
+                try testing.expectEqual(pp.onset - dd.haptic, pp.haptic);
+            }
         }
     }
 }
 
-test "with the sounds off, the face and the vibration keep their moment" {
-    // Sounds on: the stream has said its delay. Off: no stream, so nothing said. The rule takes no
-    // fact of which senses are on; the delay it is given is all that differs.
-    for ([_][]const u8{ "caymanlm", "generic" }) |device| {
-        const on = delays(device, .{ .frame_period = period_60, .present_after = 30 * ms, .audio = 15 * ms });
-        const off = delays(device, .{ .frame_period = period_60, .present_after = 30 * ms });
-        const frame: i64 = 4_000 * ms;
-        const a = framed(frame + 1 * ms, frame, on);
-        const b = framed(frame + 1 * ms, frame, off);
-        try testing.expectEqual(a.onset, b.onset);
-        try testing.expectEqual(a.haptic, b.haptic);
-    }
+test "a frame planned late, past the moment it is shown: the senses start as soon as both can" {
+    const d: Delays = .{ .display = 33 * ms, .haptic = 12 * ms, .audio = 16 * ms };
+    const frame: i64 = 2_000 * ms;
+    const now = frame + 30 * ms;
+    const p = framed(now, frame, d);
+    try testing.expectEqual(now + 16 * ms, p.onset);
 }
 
 test "repeats keep one beat, their two senses together, however late each is told" {
@@ -299,15 +220,17 @@ test "the repeat interval is the app's and the key sounds'" {
 }
 
 test "planCodes: as it crosses JNI" {
-    const framed_codes = planCodes("generic", true, 1_001 * ms, 1_000 * ms, period_60, 30 * ms, 14 * ms);
-    try testing.expectEqual([plan_len]i64{ 1_030 * ms, 1_030 * ms - default_haptic, 1_030 * ms }, framed_codes);
-    // Not said: one frame, the default audio delay.
-    const plain = planCodes("generic", true, 1_000 * ms, 1_000 * ms, period_60, unknown, unknown);
-    try testing.expectEqual(@max(1_000 * ms + period_60, 1_000 * ms + default_audio), plain[0]);
-    // A moment no frame shows takes a frame period of slack.
-    const repeat = planCodes("generic", false, 2_000 * ms, 2_000 * ms, period_60, unknown, 14 * ms);
-    try testing.expectEqual(2_000 * ms + 14 * ms + period_60, repeat[0]);
-    try testing.expectEqual(repeat[0] - default_haptic, repeat[1]);
+    const velvet = delaysOf("caymanlm").?;
+    const press = planCodes("caymanlm", true, 1_001 * ms, 1_000 * ms, 0, period_60).?;
+    try testing.expectEqual([plan_len]i64{ 1_000 * ms + velvet.display, 1_000 * ms + velvet.display - velvet.haptic, 1_000 * ms + velvet.display }, press);
+    // The third repeat of a hold whose first was at 2 s: on its beat, a frame period of slack.
+    const repeat = planCodes("caymanlm", false, 2_121 * ms, 2_000 * ms, 2, period_60).?;
+    const due = 2_000 * ms + 2 * repeat_interval_ms * ms;
+    try testing.expectEqual(due + velvet.lead() + period_60, repeat[0]);
+    try testing.expectEqual(repeat[0] - velvet.haptic, repeat[1]);
+    try testing.expectEqual(repeat[0], repeat[2]);
+    // A negative index is the first.
+    try testing.expectEqual(planCodes("caymanlm", false, 5, 5, 0, period_60), planCodes("caymanlm", false, 5, 5, -4, period_60));
 }
 
 test "far times saturate instead of wrapping" {
@@ -317,4 +240,5 @@ test "far times saturate instead of wrapping" {
     try testing.expectEqual(max, p.onset);
     try testing.expectEqual(max - 12 * ms, p.haptic);
     try testing.expectEqual(max, beat(max - 5, 1000));
+    try testing.expectEqual(max, unframed(max - 1, max - 1, period_60, d).onset);
 }

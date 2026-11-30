@@ -1546,9 +1546,10 @@ const key_sound = @import("input/KeySound.zig");
 /// audible(foreground: Boolean, enabled: Boolean, ringerMode: Int, barShown: Boolean,
 /// previewing: Boolean): Boolean  Whether a key sound may be heard, and so whether the stream is
 /// open: the app in front, the setting on, `AudioManager.getRingerMode()` normal, and a key
-/// bar on screen or a sound being tried.
+/// bar on screen or a sound being tried. While the phone is measured (`measure`), every frame is
+/// silence and the stream is open past the setting and the ringer (key_gate.streamWanted).
 export fn Java_io_github_yhzion_velo_KeySoundNative_audible(_: Env, _: c.jclass, foreground: c.jboolean, enabled: c.jboolean, ringer_mode: c.jint, bar_shown: c.jboolean, previewing: c.jboolean) callconv(.c) c.jboolean {
-    return if (key_gate.audible(foreground != 0, enabled != 0, ringer_mode, bar_shown != 0, previewing != 0)) c.JNI_TRUE else c.JNI_FALSE;
+    return if (key_gate.streamWanted(key_stream.measuring(), foreground != 0, enabled != 0, ringer_mode, bar_shown != 0, previewing != 0)) c.JNI_TRUE else c.JNI_FALSE;
 }
 
 /// previewLingerMillis(): Int  How long after a sound was tried the stream stays open with no
@@ -1689,4 +1690,70 @@ export fn Java_io_github_yhzion_velo_TypingFeelNative_tapMillis(_: Env, _: c.jcl
 /// judged: just after the next judgement is due, or at a slower pace once it is judged (#414).
 export fn Java_io_github_yhzion_velo_KeySoundNative_readAfterMillis(_: Env, _: c.jclass) callconv(.c) c.jint {
     return @intCast(key_stream.readAfterMillis());
+}
+
+// ---- When each sense of a key's moment starts (input/KeyOnset.zig, #386) ----
+//
+// Every time crosses in ns on the clock System.nanoTime, Choreographer and AAudio's
+// CLOCK_MONOTONIC share.
+
+const key_onset = @import("input/KeyOnset.zig");
+const key_player = @import("audio/KeyPlayer.zig");
+
+/// KeyStrokeNative.aligns(device: String): Boolean  Whether the phone `Build.DEVICE` names was
+/// measured, and so its senses are aligned; any other plays each as soon as it is told.
+export fn Java_io_github_yhzion_velo_KeyStrokeNative_aligns(env: Env, _: c.jclass, device: c.jstring) callconv(.c) c.jboolean {
+    const text = (keyLayoutText(env, device) catch null) orelse return c.JNI_FALSE;
+    defer gpa.free(text);
+    return if (key_onset.delaysOf(text) != null) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// KeyStrokeNative.onset(device: String, framed: Boolean, now: Long, at: Long, repeatIndex: Int,
+/// framePeriod: Long): LongArray?  When the senses of a moment start on `device`: onset, when to
+/// ask for the vibration, when the sound is heard. `framed`: a frame whose time is `at` shows it,
+/// planned at `now` in that frame's callback; otherwise it is due on a beat whose first is `at`,
+/// `repeatIndex` repeats in. Null for a phone never measured, or without memory.
+export fn Java_io_github_yhzion_velo_KeyStrokeNative_onset(env: Env, _: c.jclass, device: c.jstring, framed: c.jboolean, now: c.jlong, at: c.jlong, repeat_index: c.jint, frame_period: c.jlong) callconv(.c) c.jlongArray {
+    const text = (keyLayoutText(env, device) catch null) orelse return null;
+    defer gpa.free(text);
+    const plan = key_onset.planCodes(text, framed != 0, now, at, repeat_index, frame_period) orelse return null;
+    const out = env.*.*.NewLongArray.?(env, plan.len) orelse return null;
+    env.*.*.SetLongArrayRegion.?(env, out, 0, plan.len, &plan);
+    return out;
+}
+
+/// KeySoundNative.playAt(voice: Int, barPosition: Float, atNanos: Long): Boolean  `play`, for a
+/// voice whose first frame is to be heard at atNanos.
+export fn Java_io_github_yhzion_velo_KeySoundNative_playAt(_: Env, _: c.jclass, voice: c.jint, bar_position: c.jfloat, at_nanos: c.jlong) callconv(.c) c.jboolean {
+    return if (key_stream.playAt(voice, bar_position, at_nanos)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// KeySoundNative.tickAt(hold: Long, nowMs: Long, barPosition: Float, atNanos: Long): Long
+/// `tick`, for a tick to be heard at atNanos: on its hold's beat.
+export fn Java_io_github_yhzion_velo_KeySoundNative_tickAt(_: Env, _: c.jclass, hold: c.jlong, now_ms: c.jlong, bar_position: c.jfloat, at_nanos: c.jlong) callconv(.c) c.jlong {
+    const t = key_sound.tick(hold, now_ms);
+    _ = key_stream.repeatTickAt(t.elapsed_ms, t.second, bar_position, at_nanos);
+    return t.hold;
+}
+
+/// KeySoundNative.measure(on: Boolean)  Measuring (debug builds): every frame written is
+/// silence, and the stream opens past the setting and the ringer.
+export fn Java_io_github_yhzion_velo_KeySoundNative_measure(_: Env, _: c.jclass, on: c.jboolean) callconv(.c) void {
+    key_stream.measure(on != 0);
+}
+
+/// KeySoundNative.onsets(): LongArray?  The last sounds asked for by time, two numbers each: when
+/// it was asked to be heard, when its first frame was placed to be heard (-1: the stream could
+/// not say). Null without memory.
+export fn Java_io_github_yhzion_velo_KeySoundNative_onsets(env: Env, _: c.jclass) callconv(.c) c.jlongArray {
+    var kept: [key_player.onset_slots]key_player.Onset = undefined;
+    const n = key_stream.onsetsInto(&kept);
+    var flat: [key_player.onset_slots * 2]c.jlong = undefined;
+    for (kept[0..n], 0..) |o, i| {
+        flat[i * 2] = o.asked;
+        flat[i * 2 + 1] = o.heard;
+    }
+    const out = env.*.*.NewLongArray.?(env, @intCast(n * 2)) orelse return null;
+    env.*.*.SetLongArrayRegion.?(env, out, 0, @intCast(n * 2), &flat);
+    return out;
 }

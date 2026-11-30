@@ -63,6 +63,25 @@ object KeySoundNative {
      */
     @JvmStatic external fun tick(hold: Long, nowMs: Long, barPosition: Float): Long
     /**
+     * [play], its first frame heard at [atNanos] on `System.nanoTime`'s clock (#386): the core places it that many frames
+     * into the stream, by the stream's own timestamps, or plays it at once when that is past.
+     */
+    @JvmStatic external fun playAt(voice: Int, barPosition: Float, atNanos: Long): Boolean
+    /** [tick], heard at [atNanos]: on the hold's beat (#386). */
+    @JvmStatic external fun tickAt(hold: Long, nowMs: Long, barPosition: Float, atNanos: Long): Long
+    /**
+     * Debug builds only, to measure a phone that must make no sound (#386): while [on], every frame the stream writes is
+     * silence, whatever plays and however loud (the core forces it), and the stream may open past the Key sounds
+     * setting and the ringer ([audible]). Sounds are still placed, and [onsets] tells where.
+     */
+    @JvmStatic external fun measure(on: Boolean)
+    /**
+     * The last sounds asked for by time ([playAt], [tickAt]), two numbers each: when it was asked to be heard, and when
+     * its first frame was placed to be heard by the stream's timestamps (-1 when the stream could not say yet), each
+     * in ns on `System.nanoTime`'s clock. Null without memory.
+     */
+    @JvmStatic external fun onsets(): LongArray?
+    /**
      * By when a stream that was just opened has been judged fast enough to play on or too slow ([STATE_SLOW]), in ms
      * after it opened.
      */

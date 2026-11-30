@@ -96,6 +96,13 @@ interface KeySoundCore {
      * gives the run to pass with the key's next tick; which tick plays and how quiet is the core's, from the run.
      */
     fun repeatTick(hold: Long, nowMillis: Long, barPosition: Float): Long
+    /**
+     * [play], its first frame heard at [atNanos] on `System.nanoTime`'s clock: the moment the key's face is seen and its
+     * vibration felt too (#386). The core places it there in the stream, or plays it at once when that is past.
+     */
+    fun playAt(voice: KeyVoice, barPosition: Float, atNanos: Long) = play(voice, barPosition)
+    /** [repeatTick], heard at [atNanos]: on the hold's beat (#386). */
+    fun repeatTickAt(hold: Long, nowMillis: Long, barPosition: Float, atNanos: Long): Long = repeatTick(hold, nowMillis, barPosition)
     /** Whether the stream that is open plays on an output too slow for key sounds: they pause on it. */
     val outputSlow: Boolean
     /**
@@ -129,6 +136,11 @@ object NativeKeySoundCore : KeySoundCore {
         KeySoundNative.play(voice.code, barPosition)
     }
     override fun repeatTick(hold: Long, nowMillis: Long, barPosition: Float): Long = KeySoundNative.tick(hold, nowMillis, barPosition)
+    override fun playAt(voice: KeyVoice, barPosition: Float, atNanos: Long) {
+        KeySoundNative.playAt(voice.code, barPosition, atNanos)
+    }
+    override fun repeatTickAt(hold: Long, nowMillis: Long, barPosition: Float, atNanos: Long): Long =
+        KeySoundNative.tickAt(hold, nowMillis, barPosition, atNanos)
     override val outputSlow: Boolean get() = KeySoundNative.state() == KeySoundNative.STATE_SLOW
     override val readAfterMillis: Long get() = KeySoundNative.readAfterMillis().toLong()
 }
@@ -159,6 +171,8 @@ class KeySounds(
     private val volume: () -> String = { DefaultKeySoundVolume },
     /** The clock a held key's repeat ticks are told the time by, in ms: one that only goes forward. */
     private val uptimeMillis: () -> Long = SystemClock::uptimeMillis,
+    /** The clock a sound's moment is told on, in ns: `System.nanoTime`'s, which the core's stream keeps too (#386). */
+    private val nanoTime: () -> Long = System::nanoTime,
     private val systemCalls: (() -> Unit) -> Unit = SystemCalls::submit,
 ) {
     // The application's: a registration that ends after an activity has gone is no leak of it.
@@ -255,16 +269,20 @@ class KeySounds(
     /**
      * A moment of a key's stroke on a key bar, for a key at [barPosition] across the bar (0 its left edge, 1 its right):
      * it is heard, if it may be, as the core's table says ([KeySoundCore.sound]). A held key's repeat ticks alternate
-     * and get quieter by how long ago its first one was.
+     * and get quieter by how long ago its first one was. A stroke the key bar planned is heard from its moment
+     * ([KeyStroke.onset], #386); any other as soon as it can be: asked for now, the core places it at the start of the
+     * next stretch the stream writes, as it places a sound with no time. Either way the core keeps where it placed it,
+     * for a debug build that measures (`KeySoundNative.onsets`).
      */
     fun stroke(stroke: KeyStroke, barPosition: Float) {
         if (!sync()) return
+        val at = if (stroke.onset.atOnce) nanoTime() else stroke.onset.soundNanos
         // The core says which moments are ticks; whatever is not one ends the key's run of them.
         when (val answer = core.sound(stroke.key, stroke.moment, stroke.latched)) {
-            KeySoundAnswer.Tick -> holds[stroke.key] = core.repeatTick(holds[stroke.key] ?: KeySoundNative.NO_HOLD, uptimeMillis(), barPosition)
+            KeySoundAnswer.Tick -> holds[stroke.key] = core.repeatTickAt(holds[stroke.key] ?: KeySoundNative.NO_HOLD, uptimeMillis(), barPosition, at)
             is KeySoundAnswer.Play -> {
                 holds -= stroke.key
-                core.play(answer.voice, barPosition)
+                core.playAt(answer.voice, barPosition, at)
             }
             KeySoundAnswer.None -> holds -= stroke.key
         }

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui.theme
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
@@ -392,8 +393,10 @@ class ShownTap {
  * [onClick] sends the key when the finger leaves, or when a screen reader or a keyboard clicks. With [holdRepeat], a
  * hold sends [onClick] at the long-press timeout, then [onRepeat] until release or cancellation.
  *
- * The way back up starts in the frame after the finger leaves. A [sticky] key is one a tap arms instead of sending
- * (Ctrl, Alt, Shift): whether its face stays down is known only once [armed] comes back, so its way up waits for that.
+ * The way back up starts in the frame after the finger leaves, counted from its leaving. A key a tap arms instead of
+ * sending (Ctrl, Alt, Shift) starts its way up as any key's does, and a tap that arms it keeps it drawn down from that
+ * same frame, as [armed] comes back with the click that follows the finger's leaving. So a modifier let go rises in the
+ * frame its release is felt and heard in (#386).
  *
  * A key that is not [enabled] takes no tap and is drawn whole at [KeyCapColors.pausedAlpha], its colours and its legend
  * as they are. The cap with the keyboard's focus has a ring of the accent around it.
@@ -408,7 +411,7 @@ fun KeyCap(
     armed: Boolean = false, contentDescription: String? = null, enabled: Boolean = true,
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
-    group: KeyCapGroup = rememberKeyCapGroup(label), sticky: Boolean = false, onTouch: (KeyTouch) -> Unit = {},
+    group: KeyCapGroup = rememberKeyCapGroup(label), onTouch: (KeyTouch) -> Unit = {},
     shown: ShownTap? = null,
 ) {
     val c = VeloTheme.surface
@@ -429,7 +432,7 @@ fun KeyCap(
     }
     val down = press.held || keyHeld || latched || shown?.held == true
     // Back up only once neither a finger nor the latch holds the face: a modifier that latches as the finger leaves never rises.
-    // A key that is not sticky is on its way already, from the pointer input.
+    // A key a finger left is on its way already, from the pointer input.
     LaunchedEffect(down, press.count) { if (down) press.stay() else press.rise() }
     val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
     // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes.
@@ -447,7 +450,7 @@ fun KeyCap(
             .then(if (enabled) Modifier else Modifier.graphicsLayer { alpha = KeyCapColors.pausedAlpha })
             // Clicks of a screen reader and a keyboard; no ripple: the face shows the press.
             .clickable(presses, indication = null, enabled = enabled, role = Role.Button) { if (enabled) onClick() }
-            .then(if (enabled) keyPress(label, press, holdRepeat, sticky, onClick, onRepeat, onTouch) else Modifier)
+            .then(if (enabled) keyPress(label, press, holdRepeat, onClick, onRepeat, onTouch) else Modifier)
             .semantics { if (latched) selected = true; this.contentDescription = contentDescription ?: label },
         contentAlignment = Alignment.Center,
     ) {
@@ -476,16 +479,25 @@ internal fun keyLegendPadding(): Dp {
 
 private const val KeyRepeatIntervalMillis = 60L
 
+/**
+ * How long a held key's timer waits for its [n]th repeat (1 the first after the hold's first send at [firstMillis]),
+ * at [nowMillis]: the repeats keep one beat, [KeyRepeatIntervalMillis] apart counted from the first, so a timer that
+ * wakes late waits that much less for the next instead of putting every one after it late too (#386). Never longer
+ * than one interval: a clock that has not moved since the first waits one interval each, as a plain timer does.
+ */
+internal fun repeatWait(firstMillis: Long, n: Long, nowMillis: Long): Long =
+    (firstMillis + n * KeyRepeatIntervalMillis - nowMillis).coerceIn(0L, KeyRepeatIntervalMillis)
+
 // Inside clickable: own the pointer down and up, leaving a screen reader's and a keyboard's clicks to clickable.
 // The one place a touch on a key is told from ([KeyTouch]) and the press is drawn from ([KeyCapPress.held]).
 @Composable
 private fun keyPress(
-    label: String, press: KeyCapPress, holdRepeat: Boolean, sticky: Boolean, onClick: () -> Unit, onRepeat: () -> Unit, onTouch: (KeyTouch) -> Unit,
+    label: String, press: KeyCapPress, holdRepeat: Boolean, onClick: () -> Unit, onRepeat: () -> Unit, onTouch: (KeyTouch) -> Unit,
 ): Modifier {
     val click by rememberUpdatedState(onClick)
     val repeat by rememberUpdatedState(onRepeat)
     val touch by rememberUpdatedState(onTouch)
-    return Modifier.pointerInput(label, holdRepeat, sticky, press) {
+    return Modifier.pointerInput(label, holdRepeat, press) {
         coroutineScope {
             awaitEachGesture {
                 val down = awaitFirstDown()
@@ -498,8 +510,11 @@ private fun keyPress(
                     delay(viewConfiguration.longPressTimeoutMillis)
                     sent = true
                     click()
+                    // One beat for the whole hold: each repeat on its place counted from the first send.
+                    val first = SystemClock.uptimeMillis()
+                    var n = 0L
                     while (true) {
-                        delay(KeyRepeatIntervalMillis)
+                        delay(repeatWait(first, ++n, SystemClock.uptimeMillis()))
                         repeat()
                     }
                 }
@@ -513,9 +528,9 @@ private fun keyPress(
                 } finally {
                     timer?.cancel()
                     press.held = false
-                    // On its way up from the moment the finger left. A sticky key's latch is known only after its click:
-                    // the composition lifts it, or keeps it down.
-                    if (!sticky) press.rise(up?.uptimeMillis ?: lastTouchMillis)
+                    // On its way up from the moment the finger left, a sticky key's too: one that latches with the click
+                    // below is drawn held from the same frame, by the composition that sees it armed.
+                    press.rise(up?.uptimeMillis ?: lastTouchMillis)
                     touch(if (up != null) KeyTouch.Up else KeyTouch.Cancel)
                 }
                 up?.consume()

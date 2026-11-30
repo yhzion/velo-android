@@ -22,6 +22,16 @@ pub fn audible(foreground: bool, enabled: bool, ringer_mode: i32, bar_shown: boo
     return foreground and enabled and ringer_mode == ringer_normal and (bar_shown or previewing);
 }
 
+/// `audible`, for a phone being measured (#386): while `silent` (the player writes nothing but
+/// silence, `KeyPlayer.setSilent`), the stream is also wanted in front with a key bar on screen or
+/// a sound being tried, whatever the setting and the ringer say, so that a phone that must make
+/// no sound can be measured for when its sounds would be heard. The caller passes the player's
+/// own flag: nothing opens the stream past the setting or the ringer unless every frame it writes
+/// is silence.
+pub fn streamWanted(silent: bool, foreground: bool, enabled: bool, ringer_mode: i32, bar_shown: bool, previewing: bool) bool {
+    return audible(foreground, enabled, ringer_mode, bar_shown, previewing) or (silent and foreground and (bar_shown or previewing));
+}
+
 /// How long after a sound was tried in the settings the stream stays open with no key bar on
 /// screen, in ms. derived: the longest voice is 90 ms and a tried lift follows its press by a
 /// tenth of a second; two seconds let the next try, a moment later, find the stream open
@@ -232,4 +242,28 @@ test "KeyGate: an output slower than 50 ms pauses the sounds, and one that never
     try std.testing.expectEqual(Verdict.again, judge(std.math.minInt(i32), 3));
     try std.testing.expectEqual(@as(u8, 5), judge_tries);
     try std.testing.expectEqual(@as(u32, 300), judge_wait_ms);
+}
+
+test "KeyGate: a silent player opens the stream past the setting and the ringer, and nothing else does" {
+    for ([_]bool{ false, true }) |silent| {
+        for ([_]bool{ false, true }) |foreground| {
+            for ([_]bool{ false, true }) |enabled| {
+                for ([_]i32{ 0, 1, ringer_normal, ringer_unknown }) |mode| {
+                    for ([_]bool{ false, true }) |bar_shown| {
+                        for ([_]bool{ false, true }) |previewing| {
+                            const heard = audible(foreground, enabled, mode, bar_shown, previewing);
+                            const want = heard or (silent and foreground and (bar_shown or previewing));
+                            try std.testing.expectEqual(want, streamWanted(silent, foreground, enabled, mode, bar_shown, previewing));
+                            // Not silent: exactly the rule for sounds heard.
+                            if (!silent) try std.testing.expectEqual(heard, streamWanted(silent, foreground, enabled, mode, bar_shown, previewing));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A silent phone, the setting off: measured, with a bar on screen, in front only.
+    try std.testing.expect(streamWanted(true, true, false, 0, true, false));
+    try std.testing.expect(!streamWanted(true, false, false, 0, true, false));
+    try std.testing.expect(!streamWanted(true, true, false, 0, false, false));
 }

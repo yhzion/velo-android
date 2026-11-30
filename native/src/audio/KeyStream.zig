@@ -322,6 +322,42 @@ pub fn repeatTick(elapsed_ms: f32, second: bool, bar_position: f32) bool {
     return player.repeatTick(elapsed_ms, second, bar_position);
 }
 
+/// `play`, for a voice whose first frame is to be heard at `at_ns` (CLOCK_MONOTONIC): a key's
+/// moment its face and vibration start at too (#386, `KeyOnset.zig`).
+pub fn playAt(voice_code: i32, bar_position: f32, at_ns: i64) bool {
+    if (paused.load(.acquire)) return false;
+    _ = std.c.pthread_mutex_lock(&produce_lock);
+    defer _ = std.c.pthread_mutex_unlock(&produce_lock);
+    return player.playAt(voice_code, bar_position, at_ns);
+}
+
+/// `repeatTick`, for a tick to be heard at `at_ns`: on its hold's beat (#386).
+pub fn repeatTickAt(elapsed_ms: f32, second: bool, bar_position: f32, at_ns: i64) bool {
+    if (paused.load(.acquire)) return false;
+    _ = std.c.pthread_mutex_lock(&produce_lock);
+    defer _ = std.c.pthread_mutex_unlock(&produce_lock);
+    return player.repeatTickAt(elapsed_ms, second, bar_position, at_ns);
+}
+
+/// Measuring (#386): while `on`, every frame written is silence, whatever plays and however
+/// loud, and the stream may open past the setting and the ringer (`KeyGate.streamWanted`), so
+/// that a phone that must make no sound is measured for when its sounds would be heard. The one
+/// flag is the player's: the stream is never wanted past them unless it writes silence.
+pub fn measure(on: bool) void {
+    player.setSilent(on);
+}
+
+/// Whether the phone is being measured (`measure`): every frame written is silence.
+pub fn measuring() bool {
+    return player.silent.load(.acquire);
+}
+
+/// The last sounds asked for by time and when each was placed to be heard (`KeyPlayer.Onset`),
+/// into `out`; how many.
+pub fn onsetsInto(out: []KeyPlayer.Onset) usize {
+    return player.onsetsInto(out);
+}
+
 /// A tap with no finger into `p`: a base key's press in the middle of the bar now, and its lift
 /// `KeyStroke.tap_ms` later. False when the press was refused (no stream, or a full queue).
 pub fn tapInto(p: *KeyPlayer.Player) bool {
@@ -777,13 +813,26 @@ fn shut() void {
 // ---- AAudio's threads ----
 
 /// The real-time thread: no lock, no allocation, nothing that waits.
-fn onData(_: *AAudioStream, _: ?*anyopaque, audio: ?*anyopaque, frames: i32) callconv(.c) i32 {
+fn onData(s: *AAudioStream, _: ?*anyopaque, audio: ?*anyopaque, frames: i32) callconv(.c) i32 {
     const channels: usize = channel_count.load(.acquire);
     const data = audio orelse return callback_result_continue;
     if (frames <= 0 or channels == 0) return callback_result_continue;
     const out: [*]f32 = @ptrCast(@alignCast(data));
-    player.fill(out[0 .. @as(usize, @intCast(frames)) * channels], channels);
+    player.fillAt(out[0 .. @as(usize, @intCast(frames)) * channels], channels, firstHeardNs(s));
     return callback_result_continue;
+}
+
+/// When the first frame of the buffer a data callback fills is heard (CLOCK_MONOTONIC ns), from
+/// the stream's last timestamp; null until the stream has one. The frames written so far are this
+/// buffer's first frame's position: AAudio counts a callback's frames once it returns. Only
+/// `AAudioStream_get*` calls, which AAudio allows in a data callback.
+fn firstHeardNs(s: *AAudioStream) ?i64 {
+    var at_frame: i64 = 0;
+    var at_ns: i64 = 0;
+    if (AAudioStream_getTimestamp(s, .MONOTONIC, &at_frame, &at_ns) != aaudio_ok) return null;
+    const rate = AAudioStream_getSampleRate(s);
+    if (rate <= 0) return null;
+    return KeyPlayer.heardAt(AAudioStream_getFramesWritten(s), at_frame, at_ns, @intCast(rate));
 }
 
 /// AAudio's error thread: the stream was cut off (the device went away), or failed some other
@@ -1313,4 +1362,15 @@ test "KeyStream: the app is told when to read the verdict by the judgement that 
     // Past due: the slack alone.
     judge_due_ns.store(monotonicNs() -| 50 * std.time.ns_per_ms, .release);
     try testing.expectEqual(KeyGate.read_slack_ms, readAfterMillis());
+}
+
+test "KeyStream: measuring is the player's silence, one flag" {
+    defer measure(false);
+    try testing.expect(!measuring());
+    measure(true);
+    try testing.expect(measuring());
+    try testing.expect(player.silent.load(.acquire));
+    measure(false);
+    try testing.expect(!measuring());
+    try testing.expect(!player.silent.load(.acquire));
 }

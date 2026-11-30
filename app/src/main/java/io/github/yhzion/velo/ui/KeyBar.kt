@@ -304,7 +304,7 @@ internal fun KeyBar(
                             else KeyCap(key, { onKey(key, false) }, armed = key in armed,
                                 contentDescription = spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
-                                capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)), sticky = key in StickyKeys,
+                                capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)),
                                 onTouch = { onTouch(key, it) }, shown = taps[key])
                         }
                     }

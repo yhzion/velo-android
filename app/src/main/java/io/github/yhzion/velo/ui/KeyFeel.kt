@@ -266,6 +266,11 @@ class DeviceHapticOutput(
  * touch-vibration setting itself; a composition goes through the vibrator, so it follows that setting here
  * ([systemOn]). [tune] changes a step: a debug build tries other strengths with it.
  *
+ * A stroke the key bar planned (#386, [KeyStroke.onset]) is felt from the moment it says: a composition is asked for at
+ * once with that much more pause before its first step, which the vibrator keeps to the millisecond; a constant, which
+ * has no pause of its own, is asked for then on [later]. [nanoTime] is [System.nanoTime] unless a test gives its own;
+ * [probe] sees each vibration asked for.
+ *
  * It plays before a key's sound does: give it to [rememberKeyStrokes] ahead of the sound, so the sound never starts
  * before the feel.
  */
@@ -277,22 +282,68 @@ class KeyFeelPlayer(
     private val sdk: Int = Build.VERSION.SDK_INT,
     private val tune: FeelTuning = FeelTuning.None,
     private val preset: () -> KeyFeelPreset = { KeyFeelPreset.Default },
+    private val later: KeyTimer = MainKeyTimer,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val probe: () -> KeyOnsetProbe? = { null },
 ) : (KeyStroke) -> Unit {
     /** Plays [moment] on a key of [group], [latched] before it, as [preset] feels it (the player's own unless given). */
-    fun play(group: KeyCapGroup, moment: KeyMoment, latched: Boolean = false, preset: KeyFeelPreset = this.preset()) {
+    fun play(group: KeyCapGroup, moment: KeyMoment, latched: Boolean = false, preset: KeyFeelPreset = this.preset()) =
+        play(group, moment, latched, preset, null)
+
+    private fun play(group: KeyCapGroup, moment: KeyMoment, latched: Boolean, preset: KeyFeelPreset, stroke: KeyStroke?) {
         if (!appOn()) return
+        // How long until the vibration is to be asked for: none for a stroke with no time of its own, or one past due.
+        val at = stroke?.onset?.takeUnless { it.atOnce }?.hapticNanos
+        val now = nanoTime()
+        val wait = if (at == null) 0L else (at - now).coerceAtLeast(0L)
         when (val h = rules.feel(preset, group, moment, latched, sdk, output.supported, output.lengths)) {
             Haptic.None -> {}
-            is Haptic.Constant -> output.constant(h.constant)
+            is Haptic.Constant -> if (wait < HalfMillisNanos) {
+                if (stroke != null) probe()?.vibrated(stroke, now)
+                output.constant(h.constant)
+            } else later.at(at!!) {
+                if (stroke != null) probe()?.vibrated(stroke, nanoTime())
+                output.constant(h.constant)
+            }
             is Haptic.Compose -> if (systemOn()) {
                 val lengths = output.lengths
-                output.compose(h.steps.mapIndexed { i, s -> tune.tune(s, if (i == 0) 0 else HapticPrimitive.lengthIn(h.steps[i - 1].primitive, lengths)) })
+                val waitMillis = ((wait + HalfMillisNanos) / 1_000_000L).toInt()
+                val steps = h.steps.mapIndexed { i, s -> tune.tune(s, if (i == 0) 0 else HapticPrimitive.lengthIn(h.steps[i - 1].primitive, lengths)) }
+                // The vibrator keeps the pause before the first step: the whole feel starts at the stroke's moment.
+                val timed = if (waitMillis == 0) steps else listOf(steps[0].copy(delayMillis = steps[0].delayMillis + waitMillis)) + steps.drop(1)
+                if (stroke != null) probe()?.vibrated(stroke, now + waitMillis * 1_000_000L)
+                output.compose(timed)
             }
         }
     }
 
-    override fun invoke(stroke: KeyStroke) = play(stroke.group, stroke.moment, stroke.latched)
+    override fun invoke(stroke: KeyStroke) = play(stroke.group, stroke.moment, stroke.latched, preset(), stroke)
+
+    private companion object {
+        const val HalfMillisNanos = 500_000L
+    }
 }
+
+/** Runs a block on the main thread at a time on [System.nanoTime]'s clock (#386): a vibration asked for a moment ahead. */
+fun interface KeyTimer {
+    fun at(nanos: Long, block: () -> Unit)
+}
+
+/**
+ * The main thread's timer, to the millisecond. Its messages are asynchronous: a frame waiting to be drawn holds back
+ * the main thread's ordinary messages, and a vibration due before that frame must not wait for it.
+ */
+object MainKeyTimer : KeyTimer {
+    private val handler by lazy { Handler.createAsync(Looper.getMainLooper()) }
+
+    override fun at(nanos: Long, block: () -> Unit) {
+        // SystemClock.uptimeMillis counts CLOCK_MONOTONIC in ms, the clock System.nanoTime counts in ns.
+        handler.postAtTime(block, (nanos + 500_000L) / 1_000_000L)
+    }
+}
+
+/** The timer a planned vibration waits on: the main thread's, unless a JVM test gives its own. */
+val LocalKeyTimer = staticCompositionLocalOf<KeyTimer> { MainKeyTimer }
 
 /** The device's haptics, or a test's own. */
 val LocalHapticOutput = staticCompositionLocalOf<HapticOutput?> { null }
@@ -355,7 +406,11 @@ fun rememberKeyFeel(on: () -> Boolean, preset: () -> KeyFeelPreset = { KeyFeelPr
     val now by rememberUpdatedState(preset)
     val system = rememberTouchVibration()
     val output = remember(view, given) { given ?: DeviceHapticOutput(view) }
-    return remember(rules, output, tune, system) { KeyFeelPlayer(rules, output, { app() }, system, tune = tune, preset = { now() }) }
+    val timer = LocalKeyTimer.current
+    val probe by rememberUpdatedState(LocalKeyOnsetProbe.current)
+    return remember(rules, output, tune, system, timer) {
+        KeyFeelPlayer(rules, output, { app() }, system, tune = tune, preset = { now() }, later = timer, probe = { probe })
+    }
 }
 
 /**

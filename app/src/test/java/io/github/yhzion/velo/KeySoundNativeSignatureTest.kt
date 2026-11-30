@@ -35,10 +35,14 @@ class KeySoundNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(18, kotlin.size)
+        assertEquals(22, kotlin.size)
         assertEquals(5, kotlin.getValue("audible").params.size)
         assertEquals(3, kotlin.getValue("voice").params.size)
         assertEquals(3, kotlin.getValue("tick").params.size)
+        // A sound by when it is heard (#386): the time last, in ns.
+        assertEquals(listOf("voice", "barPosition", "atNanos"), kotlin.getValue("playAt").names)
+        assertEquals(listOf("hold", "nowMs", "barPosition", "atNanos"), kotlin.getValue("tickAt").names)
+        assertEquals("jlongArray", kotlin.getValue("onsets").returns)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
     }
@@ -119,6 +123,17 @@ class KeySoundNativeSignatureTest {
         assertEquals(listOf("soft", "medium", "loud"), volumes)
     }
 
+    @Test fun nothingOpensTheStreamPastTheSettingAndTheRingerButTheCoresOwnSilence() {
+        // The gate a JVM test cannot call: the measuring that opens it past the setting and the ringer is the player's
+        // silence itself, read in the core, never a value the app passes (#386).
+        val zig = zigSource()
+        assertTrue(zig.contains("key_gate.streamWanted(key_stream.measuring(), foreground != 0, enabled != 0, ringer_mode, bar_shown != 0, previewing != 0)"))
+        assertTrue(zig.contains("key_stream.measure(on != 0);"))
+        val stream = source("../native/src/audio/KeyStream.zig", "native/src/audio/KeyStream.zig")
+        assertTrue(stream.contains("pub fn measure(on: bool) void {\n    player.setSilent(on);\n}"))
+        assertTrue(stream.contains("pub fn measuring() bool {\n    return player.silent.load(.acquire);\n}"))
+    }
+
     private fun kotlinExternals(): Map<String, Signature> {
         val text = source("src/main/java/io/github/yhzion/velo/KeySoundNative.kt", "app/src/main/java/io/github/yhzion/velo/KeySoundNative.kt")
         val names = Regex("""external fun (\w+)\(([^)]*)\)""").findAll(text).associate { m ->
@@ -150,6 +165,7 @@ class KeySoundNativeSignatureTest {
         Boolean::class.javaPrimitiveType -> "jboolean"
         Void.TYPE -> "void"
         IntArray::class.java -> "jintArray"
+        LongArray::class.java -> "jlongArray"
         String::class.java -> "jstring"
         else -> "unexpected ${type.name}"
     }

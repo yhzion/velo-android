@@ -107,6 +107,21 @@ class FakeKeySoundCore : KeySoundCore {
             return slow
         }
 
+    /** One sound asked for by when it is heard (#386): its voice (null for a repeat tick), and that time. */
+    data class Timed(val voice: KeyVoice?, val atNanos: Long)
+    /** The sounds asked for by time, in order; each is in [played] or [ticks] too. */
+    val timed = mutableListOf<Timed>()
+
+    override fun playAt(voice: KeyVoice, barPosition: Float, atNanos: Long) {
+        timed += Timed(voice, atNanos)
+        play(voice, barPosition)
+    }
+
+    override fun repeatTickAt(hold: Long, nowMillis: Long, barPosition: Float, atNanos: Long): Long {
+        timed += Timed(null, atNanos)
+        return repeatTick(hold, nowMillis, barPosition)
+    }
+
     private companion object {
         /** `AudioManager.RINGER_MODE_NORMAL`. */
         const val RINGER_MODE_NORMAL = 2

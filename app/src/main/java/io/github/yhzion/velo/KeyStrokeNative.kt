@@ -15,4 +15,18 @@ object KeyStrokeNative {
      * bits 0-7, the moment's code + 1 in bits 8-15 (0 when nothing is told).
      */
     @JvmStatic external fun step(state: Int, event: Int, repeats: Boolean): Int
+
+    /**
+     * Whether the phone [device] (`Build.DEVICE`) was measured on, and so the senses of its keys' moments are aligned
+     * (`native/src/input/KeyOnset.zig`, #386).
+     */
+    @JvmStatic external fun aligns(device: String): Boolean
+
+    /**
+     * When the senses of a key's moment start on the phone [device], each in ns on `System.nanoTime`'s clock: onset,
+     * when to ask for the vibration, when the sound is heard. [framed]: a frame whose time is [at] draws it, and this is
+     * asked at [now] in that frame's callback; otherwise it is due on a beat whose first is [at], [repeatIndex] repeats
+     * in (0 for a click). [framePeriod] is the display's, in ns. Null for a phone never measured.
+     */
+    @JvmStatic external fun onset(device: String, framed: Boolean, now: Long, at: Long, repeatIndex: Int, framePeriod: Long): LongArray?
 }
