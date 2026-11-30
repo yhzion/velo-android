@@ -1258,3 +1258,44 @@ test "KeyPlayer: a sound placed against a first frame as far off as a timestamp 
     try std.testing.expectEqual(place(max_ahead_ns, 0, 48_000), place(max, 0, 48_000));
     try std.testing.expectEqual(@as(u32, 0), place(min, max, 48_000).wait);
 }
+
+test "KeyPlayer: silence set while a voice rings, and over voices placed buffers ahead, writes only zeros until it is let go" {
+    var bank = try Bank.init(testing.allocator, 48_000, .blue, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    const first: i64 = 3_000 * std.time.ns_per_ms;
+    const frames = 256;
+    for ([_]usize{ 1, 2, 6 }) |channels| {
+        var player = steadyPlayer();
+        player.attach(&bank);
+        player.setVolume(.loud);
+        var out: [frames * 6]f32 = undefined;
+        const buffer = out[0 .. frames * channels];
+        // A voice rings, and is heard.
+        try testing.expect(player.play(@backingInt(Voice.enter), 0.5));
+        player.fillAt(buffer, channels, first);
+        var heard = false;
+        for (buffer) |s| heard = heard or s != 0.0;
+        try testing.expect(heard);
+        // Then a press placed three buffers on and a repeat tick two on, both to start under the silence.
+        try testing.expect(player.playAt(@backingInt(Voice.esc), 0.0, first + ns48(frames * 3 + 10)));
+        try testing.expect(player.repeatTickAt(0.0, false, 1.0, first + ns48(frames * 2 + 5)));
+        player.setSilent(true);
+        var i: i64 = 1;
+        while (i <= 8) : (i += 1) {
+            @memset(buffer, 0.5);
+            player.fillAt(buffer, channels, first + ns48(frames * i));
+            for (buffer) |s| try testing.expectEqual(@as(f32, 0.0), s);
+        }
+        // All three started and still ring under the silence; the two by time were placed.
+        try testing.expectEqual(@as(u64, 3), player.voices.load(.monotonic));
+        try testing.expect(player.mixer.activeVoices() > 0);
+        var kept: [onset_slots]Onset = undefined;
+        try testing.expectEqual(@as(usize, 2), player.onsetsInto(&kept));
+        // Let go: what still rings is heard again.
+        player.setSilent(false);
+        player.fillAt(buffer, channels, first + ns48(frames * 9));
+        heard = false;
+        for (buffer) |s| heard = heard or s != 0.0;
+        try testing.expect(heard);
+    }
+}
