@@ -20,6 +20,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
@@ -80,7 +81,7 @@ class LandscapeKeyboardCaptionTest {
     /** The workspace at the app's default size, Medium, in the pane [style], the bar's keys the default ones. */
     private fun workspace(style: String, state: UiState = this.state) {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
         app.settings.savePaneStyle(style)
         compose.setContent {
             view = LocalView.current

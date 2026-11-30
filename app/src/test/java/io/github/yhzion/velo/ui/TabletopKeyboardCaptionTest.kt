@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
@@ -77,7 +78,7 @@ class TabletopKeyboardCaptionTest {
     private fun tabletop(w: Int, h: Int, style: String) {
         RuntimeEnvironment.setQualifiers("w${w}dp-h${h}dp-land-420dpi")
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
         app.settings.savePaneStyle(style)
         compose.setContent {
             view = LocalView.current

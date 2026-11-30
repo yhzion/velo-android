@@ -90,6 +90,12 @@ pub const Volume = enum(u8) {
         return std.meta.stringToEnum(Volume, name);
     }
 
+    /// The volume the setting `name` picks: the one of that name, and the default for a text
+    /// that names none.
+    pub fn ofSetting(name: []const u8) Volume {
+        return fromName(name) orelse default;
+    }
+
     /// This volume in dB on the level control of the design's Sound board, where the owner
     /// found the three by ear (2026-11-30): 0 dB there is the gain `board_gain`. The steps are
     /// 6 dB apart; the board's old "quiet", -6 dB, was already loud to the owner.
@@ -215,6 +221,14 @@ pub fn repeatGain(elapsed_ms: f32) f32 {
     return dbToGain(repeatLevelDb(elapsed_ms));
 }
 
+/// The frames `ms` milliseconds come to at `sample_rate`, for `Mixer.triggerAfter`: none for a
+/// time that is negative or not a number, and no more than a minute's worth.
+pub fn delayFrames(sample_rate: u32, ms: f32) u32 {
+    if (!(ms > 0.0)) return 0;
+    const frames = @round(@as(f64, @floatFromInt(sample_rate)) * @min(@as(f64, ms), 60_000.0) / 1000.0);
+    return @intFromFloat(frames);
+}
+
 /// Number of frames of the take-over fade (`steal_fade_ms`) at `sample_rate`, at least 1.
 pub fn stealFadeFrames(sample_rate: u32) u32 {
     const frames = @round(@as(f64, @floatFromInt(sample_rate)) * @as(f64, steal_fade_ms) / 1000.0);
@@ -247,6 +261,8 @@ pub const Mixer = struct {
         /// Set by `retire`: the voice began on the bank before the one played now, and reads its
         /// samples from there while it fades.
         old: bool = false,
+        /// Frames of silence still to come before the voice starts (`triggerAfter`).
+        wait: u32 = 0,
         /// Frames of the fade already rendered.
         fade_pos: u32 = 0,
     };
@@ -281,6 +297,8 @@ pub const Mixer = struct {
     pub fn retire(self: *Mixer) void {
         for (&self.slots) |*slot| {
             if (!slot.active) continue;
+            // One that has not started yet has nothing to fade: it starts on the new bank.
+            if (slot.wait > 0) continue;
             // One already fading keeps its place in its fade.
             slot.fading = true;
             slot.old = true;
@@ -310,6 +328,12 @@ pub const Mixer = struct {
         return self.triggerAtLevel(voice, voice.nominalLevelDb(), pan);
     }
 
+    /// Triggers `voice` as `trigger` does, to start `delay_frames` frames into the next `render`
+    /// instead of at its first frame: a lift scheduled with its press.
+    pub fn triggerAfter(self: *Mixer, voice: Voice, pan: f32, delay_frames: u32) TriggerInfo {
+        return self.start(voice, voice.nominalLevelDb(), pan, delay_frames);
+    }
+
     /// Triggers a held-key repeat tick by 0-based `repeat_index` at `repeat_interval_ms` spacing,
     /// alternating `tick_a` (even) and `tick_b` (odd) along the repeat level curve.
     pub fn triggerRepeat(self: *Mixer, repeat_index: u32, pan: f32) TriggerInfo {
@@ -332,6 +356,11 @@ pub const Mixer = struct {
     /// between the voice's two pre-rendered variants and applies per-play pitch/level variation
     /// when `self.vary` is true. The voice starts at the first frame of the next `render`.
     pub fn triggerAtLevel(self: *Mixer, voice: Voice, level_db: f32, pan: f32) TriggerInfo {
+        return self.start(voice, level_db, pan, 0);
+    }
+
+    /// `triggerAtLevel`, with `wait` frames of silence before the voice starts.
+    fn start(self: *Mixer, voice: Voice, level_db: f32, pan: f32, wait: u32) TriggerInfo {
         const vi = @backingInt(voice);
         const variant = self.next_variant[vi];
         self.next_variant[vi] ^= 1;
@@ -365,6 +394,7 @@ pub const Mixer = struct {
             .rate = rate,
             .gain_left = gain_left,
             .gain_right = gain_right,
+            .wait = wait,
         };
         self.next_order +%= 1;
 
@@ -413,8 +443,11 @@ pub const Mixer = struct {
                 continue;
             }
             any_active = true;
+            // A voice that waits lets its frames of silence go by first.
+            const first: usize = @min(slot.wait, frames);
+            slot.wait -= @intCast(first);
             const len_f: f64 = @floatFromInt(buf.len);
-            for (0..frames) |frame| {
+            for (first..frames) |frame| {
                 const idx: usize = @intFromFloat(slot.pos);
                 if (idx >= buf.len) {
                     slot.active = false;
@@ -953,6 +986,80 @@ test "KeyMixer: a retired bank's voices fade out on it over 2.5 ms while new one
     try testing.expect(!mixer.retiring());
 }
 
+test "KeyMixer: a voice triggered to start later is silent until then and whole after" {
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    const release = bank.samples(.release, 0);
+    const base = bank.samples(.base, 0);
+
+    // A press now and its lift 100 frames later, rendered in bursts of 48: the lift starts in
+    // the third burst, at its fifth frame, from its own first sample.
+    var mixer = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    const down = mixer.trigger(.base, 0.0);
+    const up = mixer.triggerAfter(.release, 0.0, 100);
+    try testing.expectEqual(Voice.release, up.voice);
+    try testing.expectEqual(@as(usize, 2), mixer.activeVoices());
+    var out: [48 * 2]f32 = undefined;
+    var frame: usize = 0;
+    for (0..6) |_| {
+        _ = mixer.render(&bank, &out);
+        for (0..48) |i| {
+            const lift = if (frame >= 100) release[frame - 100] * up.gain_left else 0.0;
+            try testing.expectApproxEqAbs(base[frame] * down.gain_left + lift, out[i * 2], 1e-7);
+            frame += 1;
+        }
+    }
+
+    // The delay in frames from one in milliseconds, at the bank's rate.
+    try testing.expectEqual(@as(u32, 5280), delayFrames(48_000, 110.0));
+    try testing.expectEqual(@as(u32, 4851), delayFrames(44_100, 110.0));
+    try testing.expectEqual(@as(u32, 0), delayFrames(48_000, 0.0));
+    try testing.expectEqual(@as(u32, 0), delayFrames(48_000, -5.0));
+    try testing.expectEqual(@as(u32, 0), delayFrames(48_000, std.math.nan(f32)));
+    try testing.expectEqual(@as(u32, 192_000 * 60), delayFrames(192_000, std.math.inf(f32)));
+
+    // No delay is `trigger`: the first frame of the next render.
+    var now = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    const at_once = now.triggerAfter(.release, 0.0, 0);
+    _ = now.render(&bank, &out);
+    for (0..48) |i| try testing.expectApproxEqAbs(release[i] * at_once.gain_left, out[i * 2], 1e-7);
+
+    // A wait as long as the burst exactly: silence, then the whole voice from the next burst.
+    var edge = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    const later = edge.triggerAfter(.release, 0.0, 48);
+    _ = edge.render(&bank, &out);
+    for (out) |s| try testing.expectEqual(@as(f32, 0.0), s);
+    try testing.expectEqual(@as(usize, 1), edge.activeVoices());
+    _ = edge.render(&bank, &out);
+    for (0..48) |i| try testing.expectApproxEqAbs(release[i] * later.gain_left, out[i * 2], 1e-7);
+
+    // Another voice triggered after it does not take its wait: each keeps its own.
+    var two = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    const waiting = two.triggerAfter(.release, 0.0, 30);
+    const prompt = two.trigger(.nav, 0.0);
+    _ = two.render(&bank, &out);
+    const nav = bank.samples(.nav, 0);
+    for (0..48) |i| {
+        const lift = if (i >= 30) release[i - 30] * waiting.gain_left else 0.0;
+        try testing.expectApproxEqAbs(nav[i] * prompt.gain_left + lift, out[i * 2], 1e-7);
+    }
+
+    // A bank retired while a voice still waits: that voice has nothing to fade, and starts on
+    // the new bank when its time comes.
+    var felt = try Bank.init(testing.allocator, 48_000, .felt, KeySynth.default_seed);
+    defer felt.deinit(testing.allocator);
+    var change = Mixer.init(.{ .master_gain = 1.0, .vary = false });
+    const lift = change.triggerAfter(.release, 0.0, 20);
+    change.retire();
+    try testing.expect(!change.retiring());
+    _ = change.renderWith(&felt, &bank, &out);
+    const felt_release = felt.samples(.release, 0);
+    for (0..48) |i| {
+        const want = if (i >= 20) felt_release[i - 20] * lift.gain_left else 0.0;
+        try testing.expectApproxEqAbs(want, out[i * 2], 1e-7);
+    }
+}
+
 test "KeyMixer: three volumes 6 dB apart, and a family's trim on top, as the Sound board plays them" {
     // The stored names and the JNI codes, quietest first.
     const VolumeRow = struct { volume: Volume, name: []const u8, code: i32, db: f32 };
@@ -970,6 +1077,8 @@ test "KeyMixer: three volumes 6 dB apart, and a family's trim on top, as the Sou
         try testing.expectEqualStrings(row.name, @tagName(volume));
     }
     try testing.expectEqual(Volume.medium, Volume.default);
+    for (Volume.all) |volume| try testing.expectEqual(volume, Volume.ofSetting(@tagName(volume)));
+    for ([_][]const u8{ "", "Medium", "quiet" }) |unknown| try testing.expectEqual(Volume.default, Volume.ofSetting(unknown));
     try testing.expectEqual(@as(?Volume, null), Volume.fromName("Medium"));
     try testing.expectEqual(@as(?Volume, null), Volume.fromName(""));
     try testing.expectEqual(@as(?Volume, null), Volume.fromCode(-1));

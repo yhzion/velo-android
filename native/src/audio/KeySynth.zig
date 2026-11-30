@@ -97,6 +97,12 @@ pub const Family = enum(u8) {
         return std.meta.stringToEnum(Family, name);
     }
 
+    /// The family the setting `name` picks: the one of that name, and the default for a text
+    /// that names none (nothing saved yet, or a name a newer version saved).
+    pub fn ofSetting(name: []const u8) Family {
+        return fromName(name) orelse default;
+    }
+
     /// What makes this family as loud as the others, in dB. Every voice is rendered to the same
     /// peak, but a family whose stones ring shorter carries less energy at that peak and sounds
     /// quieter. derived: the reference's `trim_db`, the A-weighted energy of the family's base
@@ -1758,6 +1764,10 @@ test "KeySynth: a family's name and code are the ones stored and sent over JNI" 
         try testing.expectEqualStrings(want.name, @tagName(want.family));
     }
     try testing.expectEqual(Family.hand, Family.default);
+    for (Family.all) |family| try testing.expectEqual(family, Family.ofSetting(@tagName(family)));
+    for ([_][]const u8{ "", "Hand", "pebble", "capacitive" }) |unknown| {
+        try testing.expectEqual(Family.default, Family.ofSetting(unknown));
+    }
     try testing.expectEqual(@as(?Family, null), Family.fromName(""));
     try testing.expectEqual(@as(?Family, null), Family.fromName("Hand"));
     try testing.expectEqual(@as(?Family, null), Family.fromName("pebble"));

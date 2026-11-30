@@ -1,6 +1,8 @@
-//! When the key sounds may be heard (#385). A pure decision with no state: the app keeps the
-//! setting, watches the ringer mode and knows whether it is in front. The output stream is open
-//! exactly while this says yes, and a key press asks it again before it plays.
+//! When the key sounds may be heard (#385). Pure decisions with no state: the app keeps the
+//! setting, watches the ringer mode, and knows whether it is in front and whether a key bar is
+//! on screen. The output stream is open exactly while `audible` says yes, and a key press asks
+//! it again before it plays. The stream's thread asks `judge` whether the output it got is fast
+//! enough to play on.
 const std = @import("std");
 
 /// Android's `AudioManager.RINGER_MODE_NORMAL`. The other modes are 0 (silent) and 1 (vibrate).
@@ -10,30 +12,188 @@ pub const ringer_normal: i32 = 2;
 /// no mode at all, so nothing sounds until the phone is known not to be silent.
 pub const ringer_unknown: i32 = -1;
 
-/// Whether a key sound may be heard: the app is in front (`foreground`), the Key sounds setting
-/// is on (`enabled`), and the phone rings (`ringer_mode` is `AudioManager.RINGER_MODE_NORMAL`).
-/// Never in silent or vibrate mode, nor with a mode not known yet.
-pub fn audible(foreground: bool, enabled: bool, ringer_mode: i32) bool {
-    return foreground and enabled and ringer_mode == ringer_normal;
+/// Whether a key sound may be heard, and so whether the stream is open: the app is in front
+/// (`foreground`), the Key sounds setting is on (`enabled`), the phone rings (`ringer_mode` is
+/// `AudioManager.RINGER_MODE_NORMAL`), and there is something to play it for: a key bar on
+/// screen (`bar_shown`) or a sound being tried in the settings (`previewing`). Never in silent or
+/// vibrate mode, nor with a mode not known yet. With no bar and no preview the stream is
+/// closed: it would write silence, and keep the audio hardware awake, for nothing.
+pub fn audible(foreground: bool, enabled: bool, ringer_mode: i32, bar_shown: bool, previewing: bool) bool {
+    return foreground and enabled and ringer_mode == ringer_normal and (bar_shown or previewing);
 }
 
-test "KeyGate: sounds only in front, with the setting on, with the phone ringing" {
+/// How long after a sound was tried in the settings the stream stays open with no key bar on
+/// screen, in ms. derived: the longest voice is 90 ms and a tried lift follows its press by a
+/// tenth of a second; two seconds let the next try, a moment later, find the stream open
+/// instead of waiting for one to open.
+pub const preview_linger_ms: u32 = 2_000;
+
+/// The output delay above which key sounds pause, in µs (#385: 50 ms). A sound that late no
+/// longer belongs to the press that made it: Bluetooth, or an output with no fast path.
+pub const slow_above_us: i32 = 50_000;
+
+/// How often the stream's thread asks a new stream for its delay before it stops asking, and
+/// how long it waits before each time, in ms. derived: a stream has a timestamp to give a few
+/// bursts after it starts; five tries over a second and a half cover the slow ones.
+pub const judge_tries: u8 = 5;
+pub const judge_wait_ms: u32 = 300;
+
+/// By when a stream that was just opened has been judged, in ms after it opened: every try and
+/// one wait to spare. Whoever shows that the sounds pause on a slow output asks then.
+pub const judged_within_ms: u32 = (@as(u32, judge_tries) + 1) * judge_wait_ms;
+
+/// What the stream's thread makes of a new stream's output delay.
+pub const Verdict = enum {
+    /// Fast enough: key sounds play.
+    fast,
+    /// Too slow: key sounds pause until another stream replaces this one.
+    slow,
+    /// Not known yet: ask again in `judge_wait_ms`.
+    again,
+};
+
+/// The verdict on a stream whose output delay is `latency_us` (µs; negative when the stream has
+/// none to give yet) with `tries_left` more times to ask. A stream that never says is taken as
+/// fast: a sound that may be late is better than none on a phone that cannot tell.
+pub fn judge(latency_us: i32, tries_left: u8) Verdict {
+    if (latency_us < 0) return if (tries_left > 0) .again else .fast;
+    return if (latency_us > slow_above_us) .slow else .fast;
+}
+
+/// The judging of one stream, as the stream's thread keeps it: how often it may still ask, and
+/// whether the stream turned out too slow. A stream starts with `begin()`; with no stream it is
+/// the default, which asks nothing and pauses nothing.
+pub const Judging = struct {
+    tries_left: u8 = 0,
+    /// Whether the stream was judged too slow: every press on it is refused.
+    paused: bool = false,
+
+    /// A stream just opened: it plays, and is asked for its delay `judge_tries` times at most.
+    pub fn begin() Judging {
+        return .{ .tries_left = judge_tries };
+    }
+
+    /// Whether the stream is still to be asked for its delay.
+    pub fn pending(self: Judging) bool {
+        return self.tries_left > 0;
+    }
+
+    /// The stream said its delay (`latency_us`, negative for none yet): one try is used, and the
+    /// verdict is told. Fast or slow ends the judging; slow pauses the sounds. With no try left
+    /// nothing changes and the verdict is the one already reached.
+    pub fn take(self: *Judging, latency_us: i32) Verdict {
+        if (self.tries_left == 0) return if (self.paused) .slow else .fast;
+        self.tries_left -= 1;
+        const verdict = judge(latency_us, self.tries_left);
+        switch (verdict) {
+            .again => {},
+            .fast => self.tries_left = 0,
+            .slow => {
+                self.tries_left = 0;
+                self.paused = true;
+            },
+        }
+        return verdict;
+    }
+};
+
+test "KeyGate: a stream is asked for its delay until it says, five times at most, and a slow one pauses" {
+    // No stream: nothing to ask, nothing paused.
+    var none: Judging = .{};
+    try std.testing.expect(!none.pending());
+    try std.testing.expect(!none.paused);
+    try std.testing.expectEqual(Verdict.fast, none.take(200_000));
+    try std.testing.expect(!none.paused);
+
+    // A fast stream that says so at once: judged, and asked no more.
+    var fast = Judging.begin();
+    try std.testing.expect(fast.pending());
+    try std.testing.expect(!fast.paused);
+    try std.testing.expectEqual(Verdict.fast, fast.take(13_000));
+    try std.testing.expect(!fast.pending());
+    try std.testing.expect(!fast.paused);
+    // A later, slower reading does not change a verdict that was reached.
+    try std.testing.expectEqual(Verdict.fast, fast.take(200_000));
+    try std.testing.expect(!fast.paused);
+
+    // A slow stream that has no timestamp at first: asked again, then paused.
+    var slow = Judging.begin();
+    try std.testing.expectEqual(Verdict.again, slow.take(-1));
+    try std.testing.expect(slow.pending());
+    try std.testing.expect(!slow.paused);
+    try std.testing.expectEqual(Verdict.again, slow.take(-1));
+    try std.testing.expectEqual(Verdict.slow, slow.take(110_000));
+    try std.testing.expect(!slow.pending());
+    try std.testing.expect(slow.paused);
+    // It stays paused whatever it says later: only another stream is judged anew.
+    try std.testing.expectEqual(Verdict.slow, slow.take(5_000));
+    try std.testing.expect(slow.paused);
+    const next = Judging.begin();
+    try std.testing.expect(!next.paused and next.pending());
+
+    // A stream that never says: asked `judge_tries` times, then taken as fast.
+    var mute = Judging.begin();
+    for (0..judge_tries - 1) |_| {
+        try std.testing.expectEqual(Verdict.again, mute.take(-1));
+        try std.testing.expect(mute.pending());
+    }
+    try std.testing.expectEqual(Verdict.fast, mute.take(-1));
+    try std.testing.expect(!mute.pending());
+    try std.testing.expect(!mute.paused);
+
+    // Judged by then: every try, and one wait to spare.
+    try std.testing.expectEqual(@as(u32, 1_800), judged_within_ms);
+    try std.testing.expect(judged_within_ms > @as(u32, judge_tries) * judge_wait_ms);
+}
+
+test "KeyGate: sounds only in front, with the setting on, with the phone ringing, for a bar or a preview" {
     const ringer_silent: i32 = 0;
     const ringer_vibrate: i32 = 1;
 
-    try std.testing.expect(audible(true, true, ringer_normal));
+    try std.testing.expect(audible(true, true, ringer_normal, true, false));
     for ([_]bool{ false, true }) |foreground| {
         for ([_]bool{ false, true }) |enabled| {
             for ([_]i32{ ringer_silent, ringer_vibrate, ringer_normal, ringer_unknown, 3, std.math.minInt(i32) }) |mode| {
-                const want = foreground and enabled and mode == 2;
-                try std.testing.expectEqual(want, audible(foreground, enabled, mode));
+                for ([_]bool{ false, true }) |bar_shown| {
+                    for ([_]bool{ false, true }) |previewing| {
+                        const want = foreground and enabled and mode == 2 and (bar_shown or previewing);
+                        try std.testing.expectEqual(want, audible(foreground, enabled, mode, bar_shown, previewing));
+                    }
+                }
             }
         }
     }
     // Each condition alone keeps it quiet.
-    try std.testing.expect(!audible(false, true, ringer_normal));
-    try std.testing.expect(!audible(true, false, ringer_normal));
-    try std.testing.expect(!audible(true, true, ringer_silent));
-    try std.testing.expect(!audible(true, true, ringer_vibrate));
-    try std.testing.expect(!audible(true, true, ringer_unknown));
+    try std.testing.expect(!audible(false, true, ringer_normal, true, true));
+    try std.testing.expect(!audible(true, false, ringer_normal, true, true));
+    try std.testing.expect(!audible(true, true, ringer_silent, true, true));
+    try std.testing.expect(!audible(true, true, ringer_vibrate, true, true));
+    try std.testing.expect(!audible(true, true, ringer_unknown, true, true));
+    // No key bar on screen and nothing being tried: no stream, though all else is right.
+    try std.testing.expect(!audible(true, true, ringer_normal, false, false));
+    // Either one is reason enough.
+    try std.testing.expect(audible(true, true, ringer_normal, true, false));
+    try std.testing.expect(audible(true, true, ringer_normal, false, true));
+    try std.testing.expectEqual(@as(u32, 2_000), preview_linger_ms);
+}
+
+test "KeyGate: an output slower than 50 ms pauses the sounds, and one that never says plays" {
+    try std.testing.expectEqual(@as(i32, 50_000), slow_above_us);
+    // Known: fast up to 50 ms, slow above, however many tries are left.
+    for ([_]u8{ 0, 1, judge_tries }) |tries_left| {
+        try std.testing.expectEqual(Verdict.fast, judge(0, tries_left));
+        try std.testing.expectEqual(Verdict.fast, judge(13_000, tries_left));
+        try std.testing.expectEqual(Verdict.fast, judge(50_000, tries_left));
+        try std.testing.expectEqual(Verdict.slow, judge(50_001, tries_left));
+        try std.testing.expectEqual(Verdict.slow, judge(110_000, tries_left));
+        try std.testing.expectEqual(Verdict.slow, judge(std.math.maxInt(i32), tries_left));
+    }
+    // Not known yet (`KeyStream.no_latency` is -1): asked again while tries are left, then
+    // taken as fast.
+    try std.testing.expectEqual(Verdict.again, judge(-1, judge_tries));
+    try std.testing.expectEqual(Verdict.again, judge(-1, 1));
+    try std.testing.expectEqual(Verdict.fast, judge(-1, 0));
+    try std.testing.expectEqual(Verdict.again, judge(std.math.minInt(i32), 3));
+    try std.testing.expectEqual(@as(u8, 5), judge_tries);
+    try std.testing.expectEqual(@as(u32, 300), judge_wait_ms);
 }

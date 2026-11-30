@@ -44,6 +44,11 @@ pub const Moment = enum(u8) {
     click = 4,
 };
 
+/// How long a quick tap holds a key, in ms: the time from the finger landing to its leaving.
+/// A press and its lift played with no finger (the settings' preview of a key sound) are this
+/// far apart, as the design's Try it bar has them. derived: a brisk tap on glass.
+pub const tap_ms: u16 = 110;
+
 /// A key's next state, and what happened, if anything is told.
 pub const Step = struct {
     state: State,

@@ -35,8 +35,10 @@ class KeySoundNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(8, kotlin.size)
-        assertEquals(3, kotlin.getValue("repeatTick").params.size)
+        assertEquals(17, kotlin.size)
+        assertEquals(5, kotlin.getValue("audible").params.size)
+        assertEquals(3, kotlin.getValue("voice").params.size)
+        assertEquals(3, kotlin.getValue("tick").params.size)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
     }
@@ -62,7 +64,10 @@ class KeySoundNativeSignatureTest {
         val stream = source("../native/src/audio/KeyStream.zig", "native/src/audio/KeyStream.zig")
         val states = stream.substringAfter("pub const State = enum(u8) {").substringBefore("};")
         val codes = Regex("""^\s*(\w+) = (\d+),""", RegexOption.MULTILINE).findAll(states).associate { it.groupValues[1] to it.groupValues[2].toInt() }
-        assertEquals(mapOf("closed" to KeySoundNative.STATE_CLOSED, "open" to KeySoundNative.STATE_OPEN, "failed" to KeySoundNative.STATE_FAILED), codes)
+        assertEquals(
+            mapOf("closed" to KeySoundNative.STATE_CLOSED, "open" to KeySoundNative.STATE_OPEN, "failed" to KeySoundNative.STATE_FAILED, "slow" to KeySoundNative.STATE_SLOW),
+            codes,
+        )
 
         // The report crosses as its fields in order.
         val fields = Regex("""^\s{4}(\w+): (?:State|i32) = """, RegexOption.MULTILINE)
@@ -80,6 +85,38 @@ class KeySoundNativeSignatureTest {
         val gate = source("../native/src/audio/KeyGate.zig", "native/src/audio/KeyGate.zig")
         assertTrue(Regex("""pub const ringer_unknown: i32 = ${KeySoundNative.RINGER_UNKNOWN};""").containsMatchIn(gate))
         assertTrue(Regex("""pub const ringer_normal: i32 = ${android.media.AudioManager.RINGER_MODE_NORMAL};""").containsMatchIn(gate))
+    }
+
+    @Test fun aMomentsSoundCrossesAsTheCoresCodes() {
+        val table = source("../native/src/input/KeySound.zig", "native/src/input/KeySound.zig")
+        assertTrue(Regex("""pub const code_none: i32 = ${KeySoundNative.VOICE_NONE};""").containsMatchIn(table))
+        assertTrue(Regex("""pub const code_tick: i32 = ${KeySoundNative.VOICE_TICK};""").containsMatchIn(table))
+        assertTrue(Regex("""pub const no_hold: i64 = ${KeySoundNative.NO_HOLD};""").containsMatchIn(table))
+        assertEquals(KeySoundAnswer.None, KeySoundAnswer.unpack(KeySoundNative.VOICE_NONE))
+        assertEquals(KeySoundAnswer.Tick, KeySoundAnswer.unpack(KeySoundNative.VOICE_TICK))
+        for (voice in KeyVoice.entries) assertEquals(KeySoundAnswer.Play(voice), KeySoundAnswer.unpack(voice.code))
+        // The two repeat ticks' own codes, and anything else, are no voice a key asks for.
+        for (code in listOf(9, 10, 11, -3, Int.MAX_VALUE, Int.MIN_VALUE)) assertEquals(KeySoundAnswer.None, KeySoundAnswer.unpack(code))
+        // The table is asked with a key's moments as the core's `KeyStroke.Moment` has them.
+        val moments = source("../native/src/input/KeyStroke.zig", "native/src/input/KeyStroke.zig")
+            .substringAfter("pub const Moment = enum(u8) {").substringBefore("};")
+        val codes = Regex("""^\s*(\w+) = (\d+),""", RegexOption.MULTILINE).findAll(moments).associate { it.groupValues[1] to it.groupValues[2].toInt() }
+        assertEquals(5, codes.size)
+        for ((name, code) in codes) assertEquals(name, io.github.yhzion.velo.ui.KeyMoment.ofCode(code)?.zigName)
+    }
+
+    @Test fun theDefaultSoundAndVolumeAreTheCoresAndEverySavedNameIsOneOfItsOwn() {
+        val synth = source("../native/src/audio/KeySynth.zig", "native/src/audio/KeySynth.zig")
+        assertTrue(Regex("""pub const default: Family = \.$DefaultKeySound;""").containsMatchIn(synth))
+        val families = Regex("""^\s*(\w+) = (\d+),""", RegexOption.MULTILINE)
+            .findAll(synth.substringAfter("pub const Family = enum(u8) {").substringBefore("pub const all")).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("hand", "water", "felt", "red", "blue", "domes"), families)
+
+        val mixer = source("../native/src/audio/KeyMixer.zig", "native/src/audio/KeyMixer.zig")
+        assertTrue(Regex("""pub const default: Volume = \.$DefaultKeySoundVolume;""").containsMatchIn(mixer))
+        val volumes = Regex("""^\s*(\w+) = (\d+),""", RegexOption.MULTILINE)
+            .findAll(mixer.substringAfter("pub const Volume = enum(u8) {").substringBefore("pub const all")).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("soft", "medium", "loud"), volumes)
     }
 
     private fun kotlinExternals(): Map<String, Signature> {
@@ -113,6 +150,7 @@ class KeySoundNativeSignatureTest {
         Boolean::class.javaPrimitiveType -> "jboolean"
         Void.TYPE -> "void"
         IntArray::class.java -> "jintArray"
+        String::class.java -> "jstring"
         else -> "unexpected ${type.name}"
     }
 

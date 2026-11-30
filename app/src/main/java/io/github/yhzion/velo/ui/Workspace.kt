@@ -486,7 +486,12 @@ internal fun Workspace(
     fun haptic(feel: Feel = Feel.Key) { if (s.haptics) view.feel(feel) }
     // A key's group, asked of the core once per key: each tap tells it three times.
     val keyGroup = remember(keyRules) { HashMap<String, KeyCapGroup>().let { known -> { k: String -> known.getOrPut(k) { keyRules.group(k) } } } }
-    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset))
+    // A key is felt and heard at the same moments: each sense takes the strokes (#384, #385), the feel first, so that
+    // a key's sound never comes before its vibration starts. The sound comes from where the key stands on the bar.
+    val keyPlaces = remember { KeyPlaces() }
+    val keySounds = app.keySounds
+    val keySound = remember(keySounds, keyPlaces) { { stroke: KeyStroke -> keySounds.stroke(stroke, keyPlaces.of(stroke.key)) } }
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset), keySound)
 
     composer?.let { target ->
         key(target) {
@@ -973,6 +978,11 @@ internal fun Workspace(
                         compact = compactStyle, notification = notification)
                 }
                 if (keyBarShown) {
+                    // The key sounds' stream is open only while a key bar is on screen (#385).
+                    DisposableEffect(keySounds, keyPlaces) {
+                        keySounds.barShown(keyPlaces, true)
+                        onDispose { keySounds.barShown(keyPlaces, false) }
+                    }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
                     // Keyboard settings' two-row preview (#380).
                     KeyBar(s.keyBar, armed, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
@@ -986,8 +996,9 @@ internal fun Workspace(
                                 input.stickyMeta = stickyMeta(kept)
                             }
                         },
-                        // A key is felt as the finger lands and as it leaves; a modifier's catch as it latches (#384).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) }) { k, repeated ->
+                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches (#384, #385).
+                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) },
+                        places = keyPlaces) { k, repeated ->
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
                         if (k in StickyKeys) {
                             val next = toggleSticky(armed, k)

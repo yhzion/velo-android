@@ -33,6 +33,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
@@ -114,7 +115,7 @@ class RailMoveSpeechTest {
         setUp: AppController.() -> Unit = {},
     ): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val controller = AppController(ApplicationProvider.getApplicationContext(), railRules, judges::make, shake).also { app = it }
+        val controller = AppController(ApplicationProvider.getApplicationContext(), railRules, judges::make, shake, FakeKeySoundCore()).also { app = it }
         controller.setUp()
         compose.setContent {
             view = live.attach(LocalView.current)

@@ -48,4 +48,6 @@ test {
     _ = @import("audio/KeyPlayer.zig");
     _ = @import("audio/KeyGate.zig");
     _ = @import("audio/KeyStream.zig");
+    // Which sound each moment of a key's stroke makes (#385).
+    _ = @import("input/KeySound.zig");
 }

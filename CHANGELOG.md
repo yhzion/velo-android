@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Key bar keys are heard as your finger lands and as it lifts, in a soft pebble sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Key sounds turns it off.
+
 ### Changed
 - In Settings › Keyboard the page scrolls while you hold a key near its top or bottom, so a key from the end of the list reaches a key bar that is out of view.
 - A sidebar row or key bar key you have just lifted no longer scrolls its list on its own: the list scrolls under it only once your finger has moved.

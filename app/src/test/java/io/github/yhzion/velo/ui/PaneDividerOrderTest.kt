@@ -25,6 +25,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
@@ -110,7 +111,7 @@ class PaneDividerOrderTest {
             windows = listOf(WindowInfo("w1", label = "one", layout = layout)),
         )
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val a = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(onLeft = railOnLeft), FakeRailTapJudges()::make, FakeRailShake()).also { app = it }
+        val a = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(onLeft = railOnLeft), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { app = it }
         compose.setContent {
             view = LocalView.current
             CompositionLocalProvider(

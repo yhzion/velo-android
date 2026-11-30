@@ -211,6 +211,7 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
  * (the panes' input is paused: [paneInputPaused]) every key is drawn faded, whole, and takes no tap.
  * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
  * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
+ * Each time the bar places its keys it tells [places] where they stand across it ([KeyPlaces]).
  */
 @Composable
 internal fun KeyBar(
@@ -218,6 +219,7 @@ internal fun KeyBar(
     radius: Dp = VeloTheme.radii.pane, upright: Boolean = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
     grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {}, onShown: (List<String>) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
+    places: KeyPlaces? = null,
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -302,11 +304,14 @@ internal fun KeyBar(
                 layout(maxOf(viewport, children.take(columns).sumOf { it.width }), height) {
                     var x = 0
                     var y = 0
+                    val centres = if (places != null) HashMap<String, Float>() else null
                     for ((i, child) in children.withIndex()) {
                         if (i > 0 && i % columns == 0) { x = 0; y += rowHeight(i / columns - 1) }
                         child.placeRelative(x, y)
+                        cells[i]?.let { key -> centres?.put(key, x + child.width / 2f) }
                         x += child.width
                     }
+                    if (centres != null) places?.laid(centres, viewport, layoutDirection == LayoutDirection.Rtl) { scroll.value }
                 }
             }
             if (scroll.canScrollBackward || scroll.canScrollForward) {
@@ -325,3 +330,39 @@ internal fun KeyBar(
 }
 
 private enum class KeyBarSlot { Labels, Keys }
+
+/**
+ * Where each key of a key bar stands across it, so that a key's sound comes from the key's side (#385). The bar
+ * writes it each time it places its keys ([laid]); whoever plays a key's sound asks [of] as the key is touched.
+ */
+internal class KeyPlaces {
+    private var centres: Map<String, Float> = emptyMap()
+    private var width = 0
+    private var rtl = false
+    private var scrolled: () -> Int = { 0 }
+
+    /**
+     * The bar placed its keys: each key's centre in px from the start of the row ([centres], before any scroll and
+     * before a right-to-left layout mirrors it), the [width] of the bar that shows, and how far it is [scrolled] now.
+     */
+    fun laid(centres: Map<String, Float>, width: Int, rtl: Boolean, scrolled: () -> Int) {
+        this.centres = centres
+        this.width = width
+        this.rtl = rtl
+        this.scrolled = scrolled
+    }
+
+    /** [key]'s centre across the bar as it shows now: 0 its left edge, 1 its right; the middle for a key not on it. */
+    fun of(key: String): Float = keyPlace(centres[key], scrolled(), width, rtl)
+}
+
+/**
+ * A key's place across the bar that shows, 0 at its left edge and 1 at its right: its [centre] in px from the start
+ * of the row, less what the row is [scrolled] by, over the bar's [width]; mirrored where the row runs right to left.
+ * A key scrolled out of sight is at the edge it left by; with nothing known, the middle.
+ */
+internal fun keyPlace(centre: Float?, scrolled: Int, width: Int, rtl: Boolean): Float {
+    if (centre == null || width <= 0) return 0.5f
+    val across = ((centre - scrolled) / width).coerceIn(0f, 1f)
+    return if (rtl) 1f - across else across
+}

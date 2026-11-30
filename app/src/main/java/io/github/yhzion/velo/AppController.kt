@@ -148,15 +148,21 @@ class Settings(
     /** Whether a key of the key bar is heard (Settings → Keyboard → Typing → Key sounds, #385): on until turned off. */
     var keySounds by mutableStateOf(prefs.getBoolean("keySounds", true))
         private set
-    // STAND-IN (#401, as #402 has it): `keySound` is #385's (its PR B); this goes when it is in.
     /** The key feel, which sets the sound and the haptics of every key: hand, water, felt, red, blue or domes. */
-    var keySound by mutableStateOf(prefs.getString("keySound", "hand") ?: "hand")
+    var keySound by mutableStateOf(prefs.getString("keySound", null) ?: DefaultKeySound)
         private set
     /**
      * The key feel preset (Settings › Keyboard › Typing, #401, #402) of [keySound]: how a key of the key bar sounds and
      * feels, Pebbles in hand until one is picked. The one place the key bar's feel takes it from; it follows a change.
+     * The sound is the core's `Family` of the same name (`native/src/audio/KeySynth.zig`), which reads a name it does
+     * not know as the default's.
      */
     val keyFeelPreset: KeyFeelPreset get() = KeyFeelPreset.ofSetting(keySound)
+    /** How loud a key is heard: the stored name of a volume (soft, medium, loud; the core's `Volume`, `KeyMixer.zig`). */
+    var keySoundVolume by mutableStateOf(prefs.getString("keySoundVolume", null) ?: DefaultKeySoundVolume)
+        private set
+    /** Told when a Key sounds setting changed ([saveKeySounds], [saveKeySound], [saveKeySoundVolume]): the app's gate ([KeySounds.settingChanged]). */
+    internal var onKeySoundSetting: () -> Unit = {}
     /** Tap gestures on a terminal (Settings → Keyboard → Tap gestures): off until turned on. */
     var tapGestures by mutableStateOf(prefs.getBoolean("tapGestures", false))
         private set
@@ -221,8 +227,9 @@ class Settings(
     }
     fun saveHaptics(v: Boolean) { haptics = v; prefs.edit().putBoolean("haptics", v).apply() }
     fun saveKeepKeyboard(v: Boolean) { keepKeyboard = v; prefs.edit().putBoolean("keepKeyboard", v).apply() }
-    fun saveKeySounds(v: Boolean) { keySounds = v; prefs.edit().putBoolean("keySounds", v).apply() }
-    fun saveKeySound(v: String) { keySound = v; prefs.edit().putString("keySound", v).apply() }
+    fun saveKeySounds(v: Boolean) { keySounds = v; prefs.edit().putBoolean("keySounds", v).apply(); onKeySoundSetting() }
+    fun saveKeySound(v: String) { keySound = v; prefs.edit().putString("keySound", v).apply(); onKeySoundSetting() }
+    fun saveKeySoundVolume(v: String) { keySoundVolume = v; prefs.edit().putString("keySoundVolume", v).apply(); onKeySoundSetting() }
     fun saveTapGestures(v: Boolean) { tapGestures = v; prefs.edit().putBoolean("tapGestures", v).apply() }
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }
@@ -296,11 +303,14 @@ class AppController(
     internal val notifications = PaneNotifications(context.applicationContext)
     internal val background = BackgroundConnection(context.applicationContext)
     /**
-     * The key sounds (#385): the stream is open only while an activity is on screen, the setting is on and the phone
-     * rings. The setting is not wired yet: it is the Key sounds switch of #382, and until that is in, the sounds are
-     * off and no stream ever opens. Nothing plays through it yet either: the key bar's presses come in a later change.
+     * The key sounds (#385): the stream is open only while an activity is on screen, the Key sounds setting is on, the
+     * phone rings, and a key bar is on screen or a sound was tried in the settings a moment ago ([KeySounds.preview]).
+     * The key bar tells it each key's strokes ([KeySounds.stroke]).
      */
-    internal val keySounds = KeySounds(context.applicationContext, keySoundCore, enabled = { false })
+    internal val keySounds = KeySounds(
+        context.applicationContext, keySoundCore,
+        enabled = { settings.keySounds }, sound = { settings.keySound }, volume = { settings.keySoundVolume },
+    ).also { sounds -> settings.onKeySoundSetting = sounds::settingChanged }
     /** Activities on screen; when it falls to 0 the background service takes over ([updateBackground]). */
     internal var resumedActivities = 0
         set(value) {

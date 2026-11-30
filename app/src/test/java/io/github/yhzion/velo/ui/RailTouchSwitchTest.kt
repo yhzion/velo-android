@@ -24,6 +24,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
@@ -91,7 +92,7 @@ class RailTouchSwitchTest {
         val rules = FakeRailRules(sides = mapOf(RailFlip(RailPosition.Dynamic, false) to false, RailFlip(RailPosition.Dynamic, true) to true),
             flipped = RailFlip(RailPosition.Dynamic, onLeft = !onLeft), active = active)
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules, judges::make, FakeRailShake()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, judges::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
         app.settings.saveRailPosition(RailPosition.Dynamic)
         app.settings.saveRailOnLeft(onLeft)
         app.settings.saveHaptics(haptics)

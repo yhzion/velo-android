@@ -31,8 +31,9 @@ pub const Volume = KeyMixer.Volume;
 
 /// One request from the producer to the audio thread.
 pub const Command = union(enum) {
-    /// A voice at its level, panned by the key's place on the bar.
-    play: struct { voice: Voice, pan: f32 },
+    /// A voice at its level, panned by the key's place on the bar, starting `after_ms` after
+    /// the fill that takes the command begins (0: with it).
+    play: struct { voice: Voice, pan: f32, after_ms: f32 = 0.0 },
     /// A repeat tick `elapsed_ms` into the hold; `second` picks tick B over tick A.
     repeat: struct { elapsed_ms: f32, second: bool, pan: f32 },
 };
@@ -76,6 +77,9 @@ pub const Player = struct {
     live: std.atomic.Value(bool) = .init(false),
     /// Frames written by `fill` since the process began, for the stream's report.
     frames: std.atomic.Value(u64) = .init(0),
+    /// Voices `fill` has started since the process began (a press, a lift, a repeat tick: one
+    /// each), for whoever measures that presses reach the callback.
+    voices: std.atomic.Value(u64) = .init(0),
     /// How loud the owner wants the sounds. Written by `setVolume`, read by `fill`.
     volume: std.atomic.Value(Volume) = .init(.default),
 
@@ -85,8 +89,14 @@ pub const Player = struct {
     /// `bar_position` across the bar (0 its left edge, 1 its right). False when nothing will
     /// sound: no stream, an unknown code, or a full queue.
     pub fn play(self: *Player, voice_code: i32, bar_position: f32) bool {
+        return self.playAfter(voice_code, bar_position, 0.0);
+    }
+
+    /// `play`, for a voice that starts `after_ms` later: a lift queued with its press, when no
+    /// finger is there to say when it leaves.
+    pub fn playAfter(self: *Player, voice_code: i32, bar_position: f32, after_ms: f32) bool {
         const voice = voiceOf(voice_code) orelse return false;
-        return self.offer(.{ .play = .{ .voice = voice, .pan = KeyMixer.panForPosition(bar_position) } });
+        return self.offer(.{ .play = .{ .voice = voice, .pan = KeyMixer.panForPosition(bar_position), .after_ms = after_ms } });
     }
 
     /// Queues a repeat tick `elapsed_ms` after the hold's first repeat, for a key at
@@ -132,9 +142,11 @@ pub const Player = struct {
             self.playing.store(null, .release);
             self.mixer.retire();
         }
+        const rate: u32 = if (self.bank) |bank| bank.sample_rate else 0;
         // No more than the queue holds: a producer that queues as fast as this thread starts
         // voices must not keep it from the render that follows. What it queues meanwhile waits
         // for the next fill.
+        var started: u64 = 0;
         for (0..queue_capacity) |_| {
             const command = self.queue.pop() orelse break;
             // The bank's family at the owner's volume, read after the command was taken: a
@@ -143,10 +155,12 @@ pub const Player = struct {
                 self.mixer.setMasterGain(KeyMixer.masterGain(bank.family, self.volume.load(.acquire)));
             }
             switch (command) {
-                .play => |p| _ = self.mixer.trigger(p.voice, p.pan),
+                .play => |p| _ = self.mixer.triggerAfter(p.voice, p.pan, KeyMixer.delayFrames(rate, p.after_ms)),
                 .repeat => |r| _ = self.mixer.triggerRepeatAt(r.elapsed_ms, r.second, r.pan),
             }
+            started += 1;
         }
+        if (started > 0) _ = self.voices.fetchAdd(started, .monotonic);
 
         const bank = self.bank orelse return @memset(out, 0.0);
         if (channels == 0) {
@@ -321,6 +335,19 @@ test "KeyPlayer: a queued press starts at the first frame of the next fill, at i
     try testing.expect(!player.play(99, 0.5));
     try testing.expect(!player.play(@backingInt(Voice.tick_a), 0.5));
     try testing.expectEqual(@as(usize, 1), player.mixer.activeVoices());
+
+    // The voices started are counted as the callback starts them, not as they are queued: one
+    // so far, and a press, a lift queued with it and a repeat tick make three more at the next
+    // fill. What was refused is not counted.
+    try testing.expectEqual(@as(u64, 1), player.voices.load(.monotonic));
+    try testing.expect(player.play(@backingInt(Voice.base), 0.5));
+    try testing.expect(player.playAfter(@backingInt(Voice.release), 0.5, 5.0));
+    try testing.expect(player.repeatTick(0.0, false, 0.5));
+    try testing.expectEqual(@as(u64, 1), player.voices.load(.monotonic));
+    player.fill(&out, 2);
+    try testing.expectEqual(@as(u64, 4), player.voices.load(.monotonic));
+    player.fill(&out, 2);
+    try testing.expectEqual(@as(u64, 4), player.voices.load(.monotonic));
 }
 
 test "KeyPlayer: repeat ticks alternate and follow the level curve" {
@@ -823,6 +850,47 @@ test "KeyPlayer: a change fades out through one channel and through six as it do
     none.fill(mono[0..7], 0);
     try testing.expect(none.plays(&felt));
     try testing.expectEqual(@as(usize, 0), none.mixer.activeVoices());
+}
+
+test "KeyPlayer: a lift queued with its press starts its time later, at the stream's rate" {
+    for ([_]u32{ 48_000, 44_100 }) |rate| {
+        var bank = try Bank.init(testing.allocator, rate, .hand, KeySynth.default_seed);
+        defer bank.deinit(testing.allocator);
+        const gain = KeyMixer.masterGain(.hand, .medium) * KeyMixer.panGains(0.0).left;
+        const base = bank.samples(.base, 0);
+        const release = bank.samples(.release, 0);
+        // -10 dB under a press.
+        const lift_gain = gain * KeyMixer.dbToGain(Voice.release.nominalLevelDb());
+
+        var player = steadyPlayer();
+        player.attach(&bank);
+        try testing.expect(player.play(@backingInt(Voice.base), 0.5));
+        try testing.expect(player.playAfter(@backingInt(Voice.release), 0.5, 10.0));
+        const lift_at = rate / 100;
+
+        var out: [96 * 2]f32 = undefined;
+        var frame: usize = 0;
+        for (0..8) |_| {
+            player.fill(&out, 2);
+            for (0..96) |i| {
+                const lift = if (frame >= lift_at) release[frame - lift_at] * lift_gain else 0.0;
+                try testing.expectApproxEqAbs(base[frame] * gain + lift, out[i * 2], 1e-6);
+                frame += 1;
+            }
+        }
+    }
+
+    // An unknown voice and a repeat tick's code are refused later as they are at once.
+    var bank = try Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var player = steadyPlayer();
+    player.attach(&bank);
+    try testing.expect(!player.playAfter(99, 0.5, 10.0));
+    try testing.expect(!player.playAfter(@backingInt(Voice.tick_b), 0.5, 10.0));
+    try testing.expectEqual(@as(usize, 0), player.mixer.activeVoices());
+    // With no stream, so is everything.
+    player.detach();
+    try testing.expect(!player.playAfter(@backingInt(Voice.release), 0.5, 10.0));
 }
 
 test "KeyPlayer: a full queue drops the new press and keeps the old ones" {

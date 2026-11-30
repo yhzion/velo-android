@@ -1,14 +1,14 @@
 //! The key sounds' output (#385): one AAudio stream in the low-latency performance mode, with
 //! the usage "assistance sonification", fed by `KeyPlayer.zig` from its data callback. jni.zig
-//! exposes `open`, `close`, `play`, `repeatTick`, `currentState`, `framesRendered` and `report`
-//! to Kotlin (io.github.yhzion.velo.KeySoundNative). `setFamily` and `setVolume` pick which sound
-//! plays and how loud; jni.zig does not export those two yet.
+//! exposes `open`, `close`, `play`, `repeatTick`, `setFamily`, `setVolume`, `preview`,
+//! `currentState`, `framesRendered` and `report` to Kotlin
+//! (io.github.yhzion.velo.KeySoundNative).
 //!
 //! Threads:
-//! - Any thread asks: `open`, `close` and `setFamily` only note what is wanted and wake the
-//!   stream's thread, so they return at once (they are fit for the main thread). `play` and
-//!   `repeatTick` queue a command; a lock serialises them, since the queue takes one producer.
-//!   `setVolume` stores a value the audio thread reads.
+//! - Any thread asks: `open`, `close`, `setFamily` and `preview` only note what is wanted and
+//!   wake the stream's thread, so they return at once (they are fit for the main thread).
+//!   `play` and `repeatTick` queue a command; a lock serialises them, since the queue takes one
+//!   producer. `setVolume` stores a value the audio thread reads.
 //! - The stream's thread ("velo-keysound"), one for the process, started by the first `open`:
 //!   it alone opens, starts, stops and closes the stream, and renders the voices (`Bank`) of the
 //!   one family wanted, once for each sample rate a stream came up with. Opening and closing a
@@ -26,16 +26,26 @@
 //! A stream that cannot open (no output device, as on an emulator started without audio) leaves
 //! the state `failed` and is tried again at the next `open`. Nothing here is fatal.
 //!
+//! A stream whose output is too slow to belong to a press (#385: above 50 ms; Bluetooth, or an
+//! output with no fast path) stays open and plays nothing: the stream's thread asks a new
+//! stream for its delay a few times (`KeyGate.judge`), and on a slow one the state is `slow`
+//! and every press is refused. A stream is new again when the output device changes: AAudio
+//! cuts the old one off, and the one opened in its place is asked afresh.
+//!
 //! Only the parts that need no stream are tested on the host (`nextStep`, `afterChange`,
-//! `playsAnother`, `bankFits`, `voicesFor`, `changeVoices`, `settleVoices`, `latencyMicros`, the
-//! report's order and the state's codes): the rest needs libaaudio.
+//! `playsAnother`, `bankFits`, `voicesFor`, `changeVoices`, `settleVoices`, `tapInto`, a paused
+//! stream refusing a press, `preview` waking the thread, `latencyMicros`, the report's order and
+//! the state's codes): the rest needs libaaudio. The judging itself is `KeyGate.Judging`,
+//! tested there.
 const std = @import("std");
 const jni = @import("../sys/jni.zig");
 const Trace = @import("pane").Trace;
 const KeySynth = @import("KeySynth.zig");
 const KeyMixer = @import("KeyMixer.zig");
 const KeyPlayer = @import("KeyPlayer.zig");
+const KeyGate = @import("KeyGate.zig");
 const key_feel = @import("../input/KeyFeel.zig");
+const key_stroke = @import("../input/KeyStroke.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -108,6 +118,8 @@ pub const State = enum(u8) {
     open = 1,
     /// A stream was wanted and would not open or start.
     failed = 2,
+    /// The stream is open and its output is too slow: it plays nothing.
+    slow = 3,
 };
 
 /// What the running stream says of itself, for measuring delay. Every number is 0 with no
@@ -169,14 +181,16 @@ pub fn latencyMicros(frames_written: i64, at_frame: i64, at_ns: i64, now_ns: i64
 
 // ---- State ----
 
-/// Guards `wanted`, `family_wanted`, `dirty` and `serving`; the stream's thread sleeps on `wake`
-/// under it.
+/// Guards `wanted`, `family_wanted`, `preview_wanted`, `dirty` and `serving`; the stream's thread
+/// sleeps on `wake` under it.
 var lock: std.c.pthread_mutex_t = .{};
 var wake: std.c.pthread_cond_t = .{};
 /// Whether a stream is wanted: the last of `open` and `close`.
 var wanted = false;
 /// Whose voices the stream plays: the last `setFamily`.
 var family_wanted: KeySynth.Family = .default;
+/// A `preview` the stream's thread has not played yet.
+var preview_wanted = false;
 /// Set by whoever changes what the stream's thread acts on, with `wake` signalled.
 var dirty = false;
 /// Whether the stream's thread was started.
@@ -200,6 +214,14 @@ var generation: usize = 0;
 /// The newest `generation` `onError` reported lost; 0 for none. Only ever raised, so a late
 /// report about an older stream cannot hide one about the current stream.
 var lost_generation = std.atomic.Value(usize).init(0);
+
+/// Whether the open stream's output is too slow to play on (`judging.paused`, for the other
+/// threads). Written by the stream's thread, read by whoever presses.
+var paused = std.atomic.Value(bool).init(false);
+/// The judging of the open stream; the default with none. The stream's thread alone touches it.
+var judging: KeyGate.Judging = .{};
+/// When the stream is next asked for its delay, on the monotonic clock, in ns.
+var judge_at_ns: i64 = 0;
 
 /// The voices: `banks[active]` holds the ones the stream plays (one family's, at its rate), kept
 /// across streams they fit; the other slot is empty but while `changeVoices` hands new ones
@@ -265,9 +287,24 @@ pub fn setVolume(volume_code: i32) bool {
     return true;
 }
 
+/// Plays the sound that is picked once, as a quick tap of a base key in the middle of the bar:
+/// its press, and its lift `KeyStroke.tap_ms` later. The stream's thread plays it, soon after:
+/// once the stream wanted is open and has the voices wanted, so a sound picked a moment ago is
+/// the one heard. Nothing sounds with no stream, or on one too slow.
+pub fn preview() void {
+    _ = std.c.pthread_mutex_lock(&lock);
+    defer _ = std.c.pthread_mutex_unlock(&lock);
+    // With no thread there is no stream, and none is on its way.
+    if (!serving) return;
+    preview_wanted = true;
+    dirty = true;
+    _ = std.c.pthread_cond_signal(&wake);
+}
+
 /// Queues the voice with code `voice_code` for a key at `bar_position` across the bar (0 to 1).
-/// False when nothing will sound: no stream, an unknown code, or a full queue.
+/// False when nothing will sound: no stream, one too slow, an unknown code, or a full queue.
 pub fn play(voice_code: i32, bar_position: f32) bool {
+    if (paused.load(.acquire)) return false;
     _ = std.c.pthread_mutex_lock(&produce_lock);
     defer _ = std.c.pthread_mutex_unlock(&produce_lock);
     return player.play(voice_code, bar_position);
@@ -275,9 +312,19 @@ pub fn play(voice_code: i32, bar_position: f32) bool {
 
 /// Queues a repeat tick `elapsed_ms` into the hold; `second` is true for every other tick.
 pub fn repeatTick(elapsed_ms: f32, second: bool, bar_position: f32) bool {
+    if (paused.load(.acquire)) return false;
     _ = std.c.pthread_mutex_lock(&produce_lock);
     defer _ = std.c.pthread_mutex_unlock(&produce_lock);
     return player.repeatTick(elapsed_ms, second, bar_position);
+}
+
+/// A tap with no finger into `p`: a base key's press in the middle of the bar now, and its lift
+/// `KeyStroke.tap_ms` later. False when the press was refused (no stream, or a full queue).
+pub fn tapInto(p: *KeyPlayer.Player) bool {
+    const middle: f32 = 0.5;
+    if (!p.play(@backingInt(KeySynth.Voice.base), middle)) return false;
+    _ = p.playAfter(@backingInt(KeySynth.Voice.release), middle, @floatFromInt(key_stroke.tap_ms));
+    return true;
 }
 
 pub fn currentState() State {
@@ -288,6 +335,12 @@ pub fn currentState() State {
 /// silence included.
 pub fn framesRendered() u64 {
     return player.frames.load(.monotonic);
+}
+
+/// Voices the data callback has started since the process began: one for each press, lift and
+/// repeat tick that reached it.
+pub fn voicesStarted() u64 {
+    return player.voices.load(.monotonic);
 }
 
 /// What the stream says of itself now: a few reads of the stream's own counters and its last
@@ -488,14 +541,44 @@ pub fn settleVoices(allocator: std.mem.Allocator, slots: *[2]?KeySynth.Bank, liv
     live.* = spare;
 }
 
+/// Waits on `wake`, with `lock` held, for a signal or at most `ms` milliseconds.
+fn waitFor(ms: u32) void {
+    var until: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.REALTIME, &until) != 0) return;
+    const ns: u64 = @as(u64, @intCast(until.nsec)) + @as(u64, ms % 1000) * std.time.ns_per_ms;
+    until.sec += @intCast(ms / 1000 + ns / std.time.ns_per_s);
+    until.nsec = @intCast(ns % std.time.ns_per_s);
+    _ = std.c.pthread_cond_timedwait(&wake, &lock, &until);
+}
+
+/// How long the stream's thread may sleep before the stream is due to be asked for its delay,
+/// in ms: at least 1, so that a time already past is waited out by the shortest sleep.
+fn untilJudged() u32 {
+    const left_ms = @divTrunc(judge_at_ns -| monotonicNs(), std.time.ns_per_ms);
+    return @intCast(std.math.clamp(left_ms, 1, KeyGate.judge_wait_ms));
+}
+
 fn serve() void {
     Trace.nameThread("velo-", "keysound");
     _ = std.c.pthread_mutex_lock(&lock);
     while (true) {
-        while (!dirty) _ = std.c.pthread_cond_wait(&wake, &lock);
+        // Asleep until something is wanted; with a stream not judged yet, at most until it is
+        // time to ask it for its delay. That time is a point on the clock: being woken for
+        // something else does not put it off.
+        while (!dirty) {
+            if (!judging.pending()) {
+                _ = std.c.pthread_cond_wait(&wake, &lock);
+            } else if (monotonicNs() >= judge_at_ns) {
+                break;
+            } else {
+                waitFor(untilJudged());
+            }
+        }
         dirty = false;
         const want_open = wanted;
         const family = family_wanted;
+        const previewing = preview_wanted;
+        preview_wanted = false;
         _ = std.c.pthread_mutex_unlock(&lock);
 
         // An open stream plays from `banks[active]`, so its family is the stream's.
@@ -517,6 +600,9 @@ fn serve() void {
                 // and a stream is opened only if one is still wanted.
                 _ = std.c.pthread_mutex_lock(&lock);
                 dirty = true;
+                // A preview that waited for these voices waits for the stream that replaces
+                // this one.
+                preview_wanted = preview_wanted or previewing;
                 continue;
             }
         }
@@ -526,8 +612,17 @@ fn serve() void {
         } else if (!want_open) {
             state.store(.closed, .release);
         }
+        if (stream != null and judging.pending() and monotonicNs() >= judge_at_ns) judgeStream();
 
         _ = std.c.pthread_mutex_lock(&lock);
+        // After the stream and its voices are what is wanted: the sound picked is the one heard.
+        // Not on a stream that is no longer wanted (the phone was silenced while the voices
+        // were made): it closes at the next turn, and must not sound first.
+        if (previewing and wanted and state.load(.acquire) == .open) {
+            _ = std.c.pthread_mutex_lock(&produce_lock);
+            defer _ = std.c.pthread_mutex_unlock(&produce_lock);
+            _ = tapInto(&player);
+        }
     }
 }
 
@@ -595,6 +690,10 @@ fn start(family: KeySynth.Family) bool {
         shut();
         return refused("the stream would not start", started);
     }
+    // Not judged yet: it plays, and is asked for its delay shortly.
+    judging = KeyGate.Judging.begin();
+    judge_at_ns = monotonicNs() +| @as(i64, KeyGate.judge_wait_ms) * std.time.ns_per_ms;
+    paused.store(judging.paused, .release);
     state.store(.open, .release);
     jni.log(.info, "keysound: stream open, {s} voices, {d} Hz, {d} channels, burst {d}, buffer {d} of {d} frames, performance mode {d}", .{
         @tagName(family), rate, channels, burst, facts.buffer_frames, facts.buffer_capacity_frames, facts.performance_mode,
@@ -605,6 +704,23 @@ fn start(family: KeySynth.Family) bool {
 fn refused(what: []const u8, result: i32) bool {
     jni.log(.warn, "keysound: {s}: {s}; key sounds stay off until the next open", .{ what, std.mem.span(AAudio_convertResultToText(result)) });
     return false;
+}
+
+/// Asks the open stream for its output delay and acts on the verdict (`KeyGate.judge`): a slow
+/// one pauses the sounds for as long as this stream lasts.
+fn judgeStream() void {
+    const latency_us = report().latency_us;
+    const verdict = judging.take(latency_us);
+    paused.store(judging.paused, .release);
+    judge_at_ns = monotonicNs() +| @as(i64, KeyGate.judge_wait_ms) * std.time.ns_per_ms;
+    switch (verdict) {
+        .again => {},
+        .fast => jni.log(.info, "keysound: output delay {d} us; key sounds play", .{latency_us}),
+        .slow => {
+            state.store(.slow, .release);
+            jni.log(.warn, "keysound: output delay {d} us is too slow; key sounds pause on this output", .{latency_us});
+        },
+    }
 }
 
 /// Stops and closes the stream. After it returns no callback runs, and the player holds no bank.
@@ -631,8 +747,12 @@ fn shut() void {
     }
     _ = AAudioStream_close(s);
     player.detach();
+    judging = .{};
+    paused.store(judging.paused, .release);
     state.store(.closed, .release);
-    jni.log(.info, "keysound: stream closed", .{});
+    // The two counts run on from stream to stream: what they were at the last close, taken from
+    // these, is what this stream did.
+    jni.log(.info, "keysound: stream closed; {d} voices started and {d} frames written since the process began", .{ voicesStarted(), framesRendered() });
 }
 
 // ---- AAudio's threads ----
@@ -1079,4 +1199,85 @@ test "KeyStream: the report crosses to Kotlin as Ints in the order of its fields
     try testing.expectEqual(@as(u8, 0), @backingInt(State.closed));
     try testing.expectEqual(@as(u8, 1), @backingInt(State.open));
     try testing.expectEqual(@as(u8, 2), @backingInt(State.failed));
+    try testing.expectEqual(@as(u8, 3), @backingInt(State.slow));
+}
+
+test "KeyStream: a tap with no finger is a base key's press and its lift a tap's time later" {
+    var bank = try KeySynth.Bank.init(testing.allocator, 48_000, .water, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    var p: KeyPlayer.Player = .{ .mixer = KeyMixer.Mixer.init(.{ .vary = false }) };
+
+    // No stream: refused, and nothing is queued for a stream that opens later.
+    try testing.expect(!tapInto(&p));
+    p.attach(&bank);
+    try testing.expectEqual(@as(?KeyPlayer.Command, null), p.queue.pop());
+
+    try testing.expect(tapInto(&p));
+    try testing.expectEqual(@as(u16, 110), key_stroke.tap_ms);
+    const lift_at: usize = 48 * 110;
+    var out: [(48 * 110 + 480) * 2]f32 = undefined;
+    p.fill(&out, 2);
+    const centre = KeyMixer.panGains(0.0);
+    const press_gain = KeyMixer.masterGain(.water, .medium) * centre.left;
+    const lift_gain = press_gain * KeyMixer.dbToGain(KeySynth.Voice.release.nominalLevelDb());
+    const base = bank.samples(.base, 0);
+    const release = bank.samples(.release, 0);
+    for (0..out.len / 2) |i| {
+        const press = if (i < base.len) base[i] * press_gain else 0.0;
+        const lift = if (i >= lift_at) release[i - lift_at] * lift_gain else 0.0;
+        // In the middle of the bar: the same in both channels.
+        try testing.expectApproxEqAbs(press + lift, out[i * 2], 1e-6);
+        try testing.expectApproxEqAbs(press + lift, out[i * 2 + 1], 1e-6);
+    }
+    // The press is over before the lift starts: the two are heard apart.
+    try testing.expect(base.len < lift_at);
+}
+
+test "KeyStream: a stream too slow refuses every press, and a preview with no thread wakes nobody" {
+    // A stream that plays: the player takes presses.
+    var bank = try KeySynth.Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
+    player.attach(&bank);
+    defer {
+        player.detach();
+        paused.store(false, .release);
+    }
+    var out: [32 * 2]f32 = undefined;
+    const before = voicesStarted();
+    try testing.expect(play(@backingInt(KeySynth.Voice.base), 0.5));
+    try testing.expect(repeatTick(0.0, false, 0.5));
+    player.fill(&out, 2);
+    try testing.expectEqual(before + 2, voicesStarted());
+
+    // Judged too slow: the same presses are refused, and none is queued for later.
+    paused.store(true, .release);
+    try testing.expect(!play(@backingInt(KeySynth.Voice.base), 0.5));
+    try testing.expect(!repeatTick(0.0, false, 0.5));
+    player.fill(&out, 2);
+    try testing.expectEqual(before + 2, voicesStarted());
+
+    // Another stream, not judged slow: taken again.
+    paused.store(false, .release);
+    try testing.expect(play(@backingInt(KeySynth.Voice.base), 0.5));
+    player.fill(&out, 2);
+    try testing.expectEqual(before + 3, voicesStarted());
+    // With no stream at all, refused by the player.
+    player.detach();
+    try testing.expect(!play(@backingInt(KeySynth.Voice.base), 0.5));
+
+    // No thread, so no stream to play a preview on: nothing is left waiting for one.
+    try testing.expect(!serving);
+    preview();
+    try testing.expect(!preview_wanted);
+    try testing.expect(!dirty);
+    // With the thread there, it is told.
+    serving = true;
+    defer {
+        serving = false;
+        dirty = false;
+        preview_wanted = false;
+    }
+    preview();
+    try testing.expect(preview_wanted);
+    try testing.expect(dirty);
 }

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onParent
 import androidx.compose.ui.unit.DpRect
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
@@ -73,7 +74,7 @@ class KeyBarBoardsTest {
     private fun workspace(takesGrid: Boolean, row: List<String> = this.row): AppController {
         rules.grid = takesGrid
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
         app.settings.saveKeyBar(row)
         app.settings.saveKeyBarGrid("Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right")
         compose.setContent {

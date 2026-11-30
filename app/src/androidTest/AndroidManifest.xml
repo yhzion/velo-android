@@ -25,4 +25,9 @@
     <instrumentation
         android:name="io.github.yhzion.velo.KeySoundStreamInstrumentation"
         android:targetPackage="io.github.yhzion.velo" />
+    <!-- adb shell am instrument -w io.github.yhzion.velo.test/io.github.yhzion.velo.KeySoundWireInstrumentation
+         It asks for voices only on a silent phone, or with -e triggers always. -->
+    <instrumentation
+        android:name="io.github.yhzion.velo.KeySoundWireInstrumentation"
+        android:targetPackage="io.github.yhzion.velo" />
 </manifest>

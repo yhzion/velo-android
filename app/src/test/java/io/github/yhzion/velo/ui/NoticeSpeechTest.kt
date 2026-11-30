@@ -40,6 +40,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.core.LayoutNode
@@ -428,7 +429,7 @@ class NoticeSpeechTest {
      * screen reader sees, so TalkBack put the focus on Toggle Sidebar; and composed anew, so it read them again.
      */
     private fun workspaceWithSidebarNotice(c: HostConnection): Int {
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
         compose.setContent {
             CompositionLocalProvider(
                 LocalRemoteIconRules provides FakeRemoteIconRules.Plain,

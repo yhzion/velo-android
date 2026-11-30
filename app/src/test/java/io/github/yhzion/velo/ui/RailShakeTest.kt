@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.RailNative
@@ -100,7 +101,7 @@ class RailShakeTest {
     /** The workspace with [rules] and [shake], in Dynamic with the shake saved unless [setUp] says otherwise. */
     private fun workspace(rules: FakeRailRules, shake: FakeRailShake, setUp: AppController.() -> Unit = {}): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, shake).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, shake, FakeKeySoundCore()).also { this.app = it }
         app.settings.saveRailPosition(RailPosition.Dynamic)
         app.settings.saveRailSwitchAction(RailSwitchAction.Shake)
         app.setUp()
@@ -121,13 +122,13 @@ class RailShakeTest {
 
     @Test fun theAppAsksTheCoreForTheSensorAndKnowsNoneUntilItAnswers() {
         val none = FakeRailShake(sensorCode = 0, answersAtOnce = false)
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, none).also { app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, none, FakeKeySoundCore()).also { app = it }
         assertEquals(RailNative.SENSOR_UNKNOWN, app.shakeSensor)
         none.answerSensor()
         assertEquals(0, app.shakeSensor)
         app.destroy()
         val accelerometer = FakeRailShake(sensorCode = 2)
-        assertEquals(2, AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, accelerometer)
+        assertEquals(2, AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, accelerometer, FakeKeySoundCore())
             .also { this.app = it }.shakeSensor)
     }
 
