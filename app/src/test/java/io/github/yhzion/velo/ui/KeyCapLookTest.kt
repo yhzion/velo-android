@@ -397,6 +397,31 @@ class KeyCapLookTest {
         assertEquals(4f, faceInsets("Ctrl", KeyCapColors.modifier).second, 0.4f)
     }
 
+    @Test fun aModifierLetGoIsOnItsWayUpInTheFirstFrameAfterTheFingerLeaves() {
+        // #386: a modifier's release is seen in the frame it is felt and heard in, as any key's: its way up starts from
+        // the finger's leaving, not from the composition that sees it let go a frame later.
+        var armed by mutableStateOf(setOf("Ctrl"))
+        compose.setContent {
+            WithBoardKeyRules {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(listOf("Ctrl", "Tab"), armed, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        key("Ctrl").performTouchInput { down(center) }
+        // Held for two frames: the press is composed and what it set going has run before the finger leaves, as on a
+        // phone (the test clock composes a press only at the frame after the one that drew it).
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, faceInsets("Ctrl", KeyCapColors.latched).second, 0.4f)
+        compose.mainClock.advanceTimeByFrame()
+        key("Ctrl").performTouchInput { up() }
+        assertTrue(armed.isEmpty())
+        compose.mainClock.advanceTimeByFrame()
+        assertTrue("${faceInsets("Ctrl", KeyCapColors.modifier)}", faceInsets("Ctrl", KeyCapColors.modifier).second > 2f)
+    }
+
     /** A bar of Esc, Tab and Home whose Tab shows [tap] (#402). */
     private fun showTapOnTab(tap: ShownTap) {
         compose.setContent {
