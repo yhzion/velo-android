@@ -35,6 +35,7 @@ internal class PaneText(val fontPx: Float, val paneSize: IntSize?)
  * pages with a fake, since the app's native core does not load on the JVM.
  */
 internal interface SettingsHost {
+    fun resetNextActions()
     val settings: Settings
     /**
      * Where a page reads files, fonts, the Keystore and the network: off the main thread in the
@@ -131,6 +132,7 @@ private class AppTypingSounds(private val sounds: KeySounds) : TypingSounds {
 /** The settings of the app's own [AppController]. It keeps [context]'s application context, never an activity. */
 internal class AppSettingsHost(private val app: AppController, context: Context) : SettingsHost {
     private val appContext: Context = context.applicationContext
+    override fun resetNextActions() = app.nextActions.resetLearning()
     override val settings get() = app.settings
     override val io: CoroutineContext = Dispatchers.IO
     override val rasterizer get() = app.rasterizer

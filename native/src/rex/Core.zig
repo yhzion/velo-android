@@ -358,6 +358,7 @@ const Entry = struct {
     title: ?[]u8 = null,
     /// Foreground program's file name and working directory ("" when unknown).
     program: []u8 = &.{},
+    foreground_pid: ?i64 = null,
     agent: ?[]const u8 = null, // static process identity
     tab_report: tab_meta.Details = .{},
     title_revision: u64 = 0,
@@ -540,6 +541,8 @@ const Pending = union(enum) {
 };
 
 /// A `paneWrite` intent between its status check and its write. Owned by its pending entry.
+const NextAction = @import("NextAction.zig");
+
 const PaneWriteOp = struct {
     arena: std.heap.ArenaAllocator,
     write: protocol.PaneWrite,
@@ -561,6 +564,7 @@ const PaneWriteOp = struct {
             .session = try a.dupe(u8, w.session),
             .block = try a.dupe(u8, w.block),
             .text = try a.dupe(u8, w.text),
+            .guard = if (w.guard) |g| .{ .epoch = g.epoch, .revision = g.revision, .owner = g.owner, .state = try a.dupe(u8, g.state), .agent = try a.dupe(u8, g.agent) } else null,
             .expect = .{
                 .id = try a.dupe(u8, w.expect.id),
                 .kind = if (w.expect.kind) |k| try a.dupe(u8, k) else null,
@@ -626,6 +630,8 @@ const PaneScreenOp = struct {
     block: []u8,
     /// The read starts after the start of the text, so its first line may be part of one.
     cut: bool = false,
+    epoch: u64 = 0,
+    revision: u64 = 0,
 
     fn create(gpa: Allocator, tag: []const u8, session: []const u8, block: []const u8) Allocator.Error!PaneScreenOp {
         const t = try gpa.dupe(u8, tag);
@@ -781,7 +787,7 @@ const FetchTarget = struct {
         while (rest.len != 0) {
             const n = std.c.write(self.fd, rest.ptr, rest.len);
             if (n < 0) {
-                if (std.c._errno().* == @intFromEnum(std.c.E.INTR)) continue;
+                if (std.c._errno().* == @backingInt(std.c.E.INTR)) continue;
                 return error.WriteFailed;
             }
             rest = rest[@intCast(n)..];
@@ -1466,7 +1472,15 @@ pub const Core = struct {
     fn paneWriteChecked(self: *Core, op: *PaneWriteOp, payload: ?json.Value, err: ?protocol.ResponseError) void {
         const w = op.write;
         if (err) |e| return self.notePaneWrite(w.tag, .not_sent, e.message);
-        if (!statusHolds(w.expect, payload orelse .null)) return self.notePaneWrite(w.tag, .changed, "the prompt was answered or changed");
+        if (w.guard) |guard| {
+            const record = NextAction.record(payload orelse .null) orelse return self.notePaneWrite(w.tag, .changed, "no current record");
+            if (!NextAction.same(record, guard, w.expect.id, w.expect.kind, w.expect.updated_at))
+                return self.notePaneWrite(w.tag, .changed, "the request changed");
+            // Only ready-editor commands use a guarded PTY write. A terminal prompt has
+            // no atomic compare-and-consume operation; its choices are display-only.
+            if (record.kind != null or !(std.mem.eql(u8, record.state, "idle") or std.mem.eql(u8, record.state, "done") or std.mem.eql(u8, record.state, "error")))
+                return self.notePaneWrite(w.tag, .not_sent, "answer in the terminal");
+        } else if (!statusHolds(w.expect, payload orelse .null)) return self.notePaneWrite(w.tag, .changed, "the prompt was answered or changed");
         // Any program that writes to the pane can report a status, so a record that still
         // holds says nothing of which program would read the answer. The server names the
         // process that was in front when the record was reported: the answer goes out only
@@ -1491,12 +1505,19 @@ pub const Core = struct {
     fn paneWriteOwned(self: *Core, op: *PaneWriteOp, payload: ?json.Value, err: ?protocol.ResponseError) void {
         const w = op.write;
         if (err) |e| return self.notePaneWrite(w.tag, .not_sent, e.message);
+        if (w.guard) |guard| {
+            if (!NextAction.foreground(payload orelse .null, guard)) return self.notePaneWrite(w.tag, .changed, "the recipient changed");
+        }
         if (!ownerInFront(op.owner, payload orelse .null)) return self.notePaneWrite(w.tag, .changed, "another program is in front of the one that asked");
         self.paneWriteSend(w);
     }
 
     /// The write of a `paneWrite` that passed its checks.
     fn paneWriteSend(self: *Core, w: protocol.PaneWrite) void {
+        if (w.guard) |guard| {
+            const active = self.actionView(w.session, w.block) orelse return self.notePaneWrite(w.tag, .changed, "the pane changed");
+            if (active.epoch != guard.epoch or active.revision != guard.revision) return self.notePaneWrite(w.tag, .changed, "the screen changed");
+        }
         const gpa = self.gpa;
         const tag = gpa.dupe(u8, w.tag) catch return self.notePaneWrite(w.tag, .not_sent, "out of memory");
         const write = protocol.terminalWrite(gpa, w.session, w.block, w.text) catch {
@@ -1521,7 +1542,46 @@ pub const Core = struct {
     /// a session that is not selected, and for a parked core; the core's own copy of a pane
     /// exists only for the selected session's. Nothing is queued while the link is down. One
     /// answer for `tag` follows through onPaneScreen, with no lines when they could not be read.
+    const ActionView = struct { epoch: u64, revision: u64, entry: *Entry };
+
+    fn actionView(self: *Core, session: []const u8, block: []const u8) ?ActionView {
+        const epoch = self.composerGeneration(session, block);
+        if (epoch == 0 or self.composer != null) return null;
+        const view = self.view orelse return null;
+        const window = for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, view.active_window orelse return null)) break w;
+        } else return null;
+        if (window.focused) |f| {
+            if (!std.mem.eql(u8, f, block)) return null;
+        } else if (window.blocks.len != 1 or !std.mem.eql(u8, window.blocks[0].id, block)) return null;
+        if (window.zoomed) |z| if (!std.mem.eql(u8, z, block)) return null;
+        const entry = self.entries.get(block) orelse return null;
+        const stream = entry.stream orelse return null;
+        if (!stream.live_snapshot.load(.acquire) or entry.write_inflight or entry.input.items.len != 0) return null;
+        return .{ .epoch = epoch, .revision = entry.pane.actionRevision() orelse return null, .entry = entry };
+    }
+
     fn paneScreen(self: *Core, s: protocol.PaneScreen) void {
+        if (s.stamp_only) {
+            const view = self.actionView(s.session, s.block) orelse return self.notePaneScreen(s.tag, "");
+            var buf: [45]u8 = undefined;
+            return self.notePaneScreen(s.tag, std.fmt.bufPrint(&buf, "{d}/{d}", .{ view.epoch, view.revision }) catch "");
+        }
+        if (s.next_action) {
+            const view = self.actionView(s.session, s.block) orelse return self.notePaneScreen(s.tag, "");
+            var op = PaneScreenOp.create(self.gpa, s.tag, s.session, s.block) catch return self.notePaneScreen(s.tag, "");
+            op.epoch = view.epoch;
+            op.revision = view.revision;
+            const call = protocol.blockCall(self.gpa, s.session, s.block) catch {
+                op.free(self.gpa);
+                return self.notePaneScreen(s.tag, "");
+            };
+            if (!self.sendRequest(protocol.methods.terminalProgramStatus, call, .{ .pane_screen = op })) {
+                op.free(self.gpa);
+                self.notePaneScreen(s.tag, "");
+            }
+            return;
+        }
         if (!self.ready or !self.exists(s.session)) return self.notePaneScreen(s.tag, "");
         const gpa = self.gpa;
         const op = PaneScreenOp.create(gpa, s.tag, s.session, s.block) catch return self.notePaneScreen(s.tag, "");
@@ -1539,6 +1599,19 @@ pub const Core = struct {
     /// scrollback and then the screen, so only its end is wanted: when more remains, the
     /// last `screen_tail_bytes` of it are read.
     fn paneScreenFormatted(self: *Core, op: PaneScreenOp, payload: ?json.Value, err: ?protocol.ResponseError) void {
+        if (op.epoch != 0) {
+            const view = self.actionView(op.session, op.block) orelse return self.notePaneScreen(op.tag, "");
+            if (err != null or view.epoch != op.epoch or view.revision != op.revision) return self.notePaneScreen(op.tag, "");
+            const r = NextAction.record(payload orelse .null) orelse return self.notePaneScreen(op.tag, "");
+            if (view.entry.foreground_pid != r.owner or !std.mem.eql(u8, view.entry.agent orelse "", r.agent) or !std.mem.eql(u8, @tagName(view.entry.activity), r.state))
+                return self.notePaneScreen(op.tag, "");
+            const text = view.entry.pane.actionTail(self.gpa) catch return self.notePaneScreen(op.tag, "");
+            defer self.gpa.free(text);
+            if (text.len == 0 or (view.entry.pane.actionRevision() orelse 0) != view.revision) return self.notePaneScreen(op.tag, "");
+            const result = json.Stringify.valueAlloc(self.gpa, .{ .epoch = view.epoch, .revision = view.revision, .record = r, .tail = text }, .{}) catch return self.notePaneScreen(op.tag, "");
+            defer self.gpa.free(result);
+            return self.notePaneScreen(op.tag, result);
+        }
         const result = payload orelse .null;
         const content = model.str(model.get(result, "content"));
         if (err != null or content == null) return self.notePaneScreen(op.tag, "");
@@ -3557,6 +3630,7 @@ pub const Core = struct {
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
                 const info = processInfo(&buf, payload orelse .null);
                 entry.agent = info.agent;
+                entry.foreground_pid = model.int(model.get(model.get(payload orelse .null, "foreground") orelse .null, "pid"));
                 if (info.home.len > 0) self.setText(&self.home, info.home);
                 self.setText(&entry.program, info.program);
                 self.setText(&entry.cwd, info.cwd);

@@ -33,8 +33,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/crypto/ssh"
-	"velo/tailscale/rexssh"
 	"tailscale.com/ipn/ipnstate"
+	"velo/tailscale/rexssh"
 )
 
 // connectTimeout bounds a TCP connect over the system network, as rexssh bounds the login's.
@@ -537,4 +537,15 @@ func DecryptKeyC(pem, passphrase []byte, pemOut *unsafe.Pointer, alloc Alloc) in
 	}
 	*pemOut = alloc(out)
 	return 0
+}
+
+// NextAction uses the pool's existing authenticated connection. Confirmations are never replayed.
+func (e *Exports) NextAction(locator, block, request string) ([]byte, error) {
+	p, _ := e.state()
+	if p == nil {
+		return nil, errors.New("SSH is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return p.NextAction(ctx, locator, block, request)
 }

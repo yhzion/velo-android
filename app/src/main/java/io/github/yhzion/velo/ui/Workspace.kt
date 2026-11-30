@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.actionAddress
+import io.github.yhzion.velo.PaneWriteResult
 import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.PaneNotificationNotice
@@ -23,6 +25,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
@@ -700,9 +705,79 @@ internal fun Workspace(
         if (keyboard) input.hideTerminalKeyboard() else if (canType) input.showTerminalKeyboard()
     }
 
+    val dialState = remember(app, conn) { ActionDialState(app, conn) }
+    val dialPane = actionAddress(state)
+    val dialReport = dialPane?.let { state.blocks[it.block] }
+    val hasActionDial = dialState.caps.keys.any { DialRole.of(it) == DialRole.Next }
+    var slashTicket by remember(dialState, dialPane) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var slashTyping by remember(dialState, dialPane) { mutableStateOf(false) }
+    DisposableEffect(input, dialState, dialPane, hasActionDial, canAcceptInput) {
+        input.onSlashEdit = { begins, continues ->
+            if (hasActionDial && canAcceptInput && (slashTyping || begins)) {
+                slashTyping = begins || continues
+                slashTicket++
+                dialState.cancel()
+            }
+        }
+        onDispose { input.onSlashEdit = null }
+    }
+    LaunchedEffect(slashTicket) {
+        if (slashTyping) {
+            // A keyboard resize or a TUI repaint can outlast the first quiet period.
+            // Stop on any intervening user interaction, even if the dial has since closed.
+            val interaction = dialState.interactionVersion
+            for (quiet in listOf(220L, 350L, 750L)) {
+                kotlinx.coroutines.delay(quiet)
+                if (dialState.interactionVersion != interaction || dialState.key != null) break
+                val id = dialState.caps.entries.filter { DialRole.of(it.key) == DialRole.Next }.maxByOrNull { it.value.right }?.key
+                if (id != null) dialState.showSlash(id)
+            }
+        }
+    }
+    LaunchedEffect(dialPane, dialReport?.activity, dialReport?.since, dialReport?.kind, hasActionDial) {
+        dialState.answerable = false
+        if (hasActionDial && dialPane != null && dialReport?.activity == "blocked" &&
+            dialReport.kind in setOf("permission", "question")) {
+            // A report can precede the last terminal paint. Retry only this visible question.
+            for (quiet in listOf(150L, 350L, 900L)) {
+                kotlinx.coroutines.delay(quiet)
+                val present = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { wait ->
+                    app.nextActions.checkChoices(dialPane) { if (wait.isActive) wait.resumeWith(Result.success(it)) }
+                }
+                if (present) { dialState.answerable = true; break }
+            }
+        }
+    }
+    var dialRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    dialState.reportFailure = { result ->
+        val message = if (result == PaneWriteResult.Unconfirmed) "Delivery unconfirmed. Check the pane."
+            else "The pane or question changed. Choose again."
+        android.widget.Toast.makeText(view.context, message, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    fun dialOpen() {
+        val id = dialState.key ?: return
+        keySounds.stroke(KeyStroke(id, KeyCapGroup.Base, KeyMoment.Up, false), keyPlaces.of(id))
+        if (s.haptics) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+    fun dialTick() {
+        if (s.haptics) view.performHapticFeedback(wheelTickFeedback(android.os.Build.VERSION.SDK_INT))
+        dialState.key?.let { keySounds.dialTick(keyPlaces.of(it)) }
+    }
+    fun dialCommit(id: String) {
+        if (s.haptics) view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        keySounds.stroke(KeyStroke("Enter", KeyCapGroup.Base, KeyMoment.Down, false), keyPlaces.of(id))
+    }
+    DisposableEffect(dialState) { onDispose { dialState.cancel() } }
+    LaunchedEffect(state.focused, state.window, state.session, state.status, dialState.key?.let { conn.state.blocks[conn.state.focused]?.since },
+        settingsOpen, paused, activeSearch, pendingSearch, sidebar, menuFor, composer) {
+        if (settingsOpen || paused || activeSearch != null || pendingSearch != null || sidebar || menuFor != null || composer != null) dialState.cancel()
+        else dialState.refresh()
+    }
+
     // Edge to edge: keep panes, key bar and rail clear of the soft keyboard and system bars.
     WorkspaceRow(railOnLeft, gap,
-        Modifier.testTag("screen-workspace").fillMaxSize()
+        Modifier.testTag("screen-workspace").fillMaxSize().onGloballyPositioned { dialRoot = it.positionInRoot() }
+            .dialGestures(dialState, { dialRoot }, ::dialOpen, ::dialTick, ::dialCommit)
             // The Initial pass sees every event before a child consumes it. Outside the insets and the outer margin,
             // pressedNow says whether any finger is down now on the whole window, the system bars and the margin too.
             .pointerInput(Unit) {
@@ -793,7 +868,7 @@ internal fun Workspace(
                 } else null)
             if (!covers) Spacer(Modifier.width(gap))
         }
-        if (!panesHidden) Box(paneColumnSlot()) {
+        if (!panesHidden) Box(paneColumnSlot().onGloballyPositioned { dialState.column = it.boundsInRoot() }) {
             // The pane area's box in the column, which places the notices ([PaneNotices]). Read only to place them.
             val paneBox = remember { mutableStateOf<Rect?>(null) }
             // And the key bar's, which two or more notices over a short pane area stay above (#169).
@@ -838,7 +913,7 @@ internal fun Workspace(
                 val paneMod = if (fold.tabletop && fold.hingeTopPx > 0)
                     Modifier.fillMaxWidth().height(with(density) { fold.hingeTopPx.toDp() } - outerY * 2)
                 else Modifier.weight(1f).fillMaxWidth()
-                Box(paneMod.onPlaced {
+                Box(paneMod.onGloballyPositioned { dialState.terminal = it.boundsInRoot() }.onPlaced {
                     paneBox.value = it.boundsInParent()
                     captionGaveWay = captionGivesWay(squeezedNow && imeInsets.getBottom(density) > 0, captionGaveWay, it.size.height / density.density,
                         captionRoom.intValue / density.density)
@@ -914,7 +989,7 @@ internal fun Workspace(
                                     open(tapped)
                                 }
                             }
-                            CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow) {
+                            CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow, LocalDialPanes provides dialState) {
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
                                     grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
@@ -998,6 +1073,7 @@ internal fun Workspace(
                         },
                         // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches (#384, #385).
                         onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) },
+                        dial = { id, insets, on -> DialCap(id, dialState, insets, on, ::dialOpen, ::dialTick, ::dialCommit) },
                         places = keyPlaces) { k, repeated ->
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
                         if (k in StickyKeys) {
@@ -1026,6 +1102,7 @@ internal fun Workspace(
             // cut them: they go over its caption then ([noticeTop]). The column is inside the safe-drawing insets, so
             // they stay clear of the soft keyboard. Two or more go side by side there, above the key bar. Last, so
             // they cover the pause layer.
+            ActionDialBubble(dialState)
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(minimized.isNotEmpty(), corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })

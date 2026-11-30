@@ -299,6 +299,8 @@ class AppController(
         railShake.askSensor { shakeSensor = it }
     }
     val store = HostStore(prefs).also { it.migrate() }
+    private val terminalActions = WorkspaceActions(context.getSharedPreferences("next-actions", Context.MODE_PRIVATE)) { active }
+    internal val nextActions = PaneActionMenus(terminalActions) { active }
     internal val paneAlerts = PaneAlertStore(prefs)
     internal val notifications = PaneNotifications(context.applicationContext)
     internal val background = BackgroundConnection(context.applicationContext)
@@ -477,7 +479,7 @@ class AppController(
             val enabled = paneAlerts.find(sub.remote, sub.target)?.enabled(alert.kind) ?: settings.posts(alert.kind)
             if (!foreground && settings.activityNotices && enabled) {
                 // A notification that can be answered shows what the pane's screen ends with (#32).
-                notifications.post(alert, screen = { lines -> conn.paneScreen(sub.target.session, sub.target.block, lines) }) {
+                notifications.post(alert, screen = { lines -> conn.paneScreen(sub.target.session, sub.target.block, done = lines) }) {
                     paneAlerts.rememberRoute(alert.subscription, notifications.activeTokens())
                 }
             }

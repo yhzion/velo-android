@@ -98,13 +98,22 @@ internal const val EnterWarning = "Enter sends whatever is typed in the terminal
  * with the key feel to choose and to try ([TypingSettings], #402), whose sounds are [sounds]; the tap gestures.
  */
 @Composable
-internal fun KeyboardSettings(s: Settings, sounds: TypingSounds) {
+internal fun KeyboardSettings(s: Settings, sounds: TypingSounds, resetNextActions: () -> Unit = {}) {
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+    if (confirmReset) ConfirmDialog("Clear learned next action rankings on this device?", "Clear rankings", {
+        resetNextActions(); confirmReset = false
+    }, { confirmReset = false })
     val space = VeloTheme.space
     Column(Modifier.fillMaxWidth().testTag("keyboard-content").padding(bottom = space.s24)) {
         GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)
         KeyBarSettings(s)
         TypingSettings(s, sounds)
         TapGestureSettings(s)
+        GroupHeader("Next actions", Modifier.testTag("keyboard-next-actions"))
+        GroupCard {
+            VeloButton("Clear learned rankings", { confirmReset = true }, kind = ButtonKind.Text, row = true,
+                tag = "keyboard-next-actions-reset")
+        }
     }
 }
 
@@ -212,7 +221,7 @@ private fun OneRowEditor(s: Settings) {
     board.save = s::saveKeyBar
     board.edge = with(density) { VeloTheme.medium(KeyScrollEdge).toPx() }
     board.step = with(density) { VeloTheme.medium(KeyScrollStep).toPx() }
-    KeyEditor(s, drag, board, speech, onBar = keys, changes = keys,
+    KeyEditor(s, drag, board, speech, onBar = keys, changes = keys, changeRole = { old, new -> s.saveKeyBar(keys.map { if (it == old) new else it }) },
         preview = { radius ->
             OneRowPreview(board, drag, keys, radius, speech,
                 onStep = { key, later ->
@@ -269,7 +278,10 @@ private fun GridEditor(s: Settings) {
     // The width the bar had the last time it showed two rows; until it has, the width it has in this window.
     val lastWidth = s.twoRowWidth
     val barWidth = lastWidth?.let { (it * density.density).roundToInt() } ?: workspaceKeyBarWidthPx(s)
-    KeyEditor(s, drag, board, speech, onBar = onBar, changes = grid,
+    KeyEditor(s, drag, board, speech, onBar = onBar, changes = grid, changeRole = { old, new ->
+            s.saveKeyBarGrid(grid.cells.map { if (it == old) new else it.orEmpty() }
+                .chunked(grid.columns).joinToString(";") { it.joinToString(",") })
+        },
         preview = { radius ->
             Column(verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(10.dp))) {
                 if (lastWidth != null) Text(lastTwoRowNote(lastWidth), Modifier.testTag("keyboard-grid-width-note"),
@@ -338,7 +350,7 @@ private fun EditorHint(words: String, last: Boolean = true) {
  */
 @Composable
 private fun KeyEditor(
-    s: Settings, drag: KeyDrag, board: KeyBoard, speech: EditorSpeech, onBar: List<String>, changes: Any,
+    s: Settings, drag: KeyDrag, board: KeyBoard, speech: EditorSpeech, onBar: List<String>, changes: Any, changeRole: (String, String) -> Unit,
     preview: @Composable (radius: Dp) -> Unit, hint: @Composable () -> Unit, onTap: (String) -> Unit,
 ) {
     val space = VeloTheme.space
@@ -362,7 +374,7 @@ private fun KeyEditor(
             GroupDivider()
             // The list's place is the remove zone while a key of the bar is held off the bar.
             Box(Modifier.onGloballyPositioned { drag.zone = it }) {
-                KeyList(onBar, drag, speech, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar, onTap = onTap)
+                KeyList(onBar, drag, speech, changeRole, lifted = lift?.takeIf { it.origin is KeyOrigin.List }?.key, hidden = offBar, onTap = onTap)
                 if (offBar) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
             }
         }
@@ -385,9 +397,10 @@ internal val CaptionLine = (18f / 13f).em
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
+private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, changeRole: (String, String) -> Unit, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
     val space = VeloTheme.space
-    val offered = Settings.ALL_KEYS + onBar.filter { it !in Settings.ALL_KEYS }.distinct()
+    var dials by rememberSaveable { mutableStateOf(false) }
+    val offered = if (dials) onBar.filter { DialRole.of(it) != null } + DialRole.additions(onBar) else Settings.ALL_KEYS
     val between = VeloTheme.medium(10.dp)
     val caption = VeloTheme.type.caption.paragraph(CaptionLine)
     Column(
@@ -401,13 +414,18 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, li
             if (keys.isEmpty()) continue
             // The list's first heading takes the focus of a removed key that had no key before it (#393).
             val takesFocus = if (first) Modifier.takesFocusAfterRemove(speech, null) else Modifier
+            val isFirst = first
             first = false
-            Text(group.caption, Modifier.fillMaxWidth().testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between)
-                .lineBox(caption).then(takesFocus).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                Text(group.caption, Modifier.testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between).lineBox(caption)
+                    .then(takesFocus).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
+                if (isFirst) DialPickerSwitch(dials) { dials = !dials }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(between), verticalArrangement = Arrangement.spacedBy(between)) {
                 for (choice in keys) key(choice) { ListKey(choice, choice in onBar, choice == lifted, drag) { onTap(choice) } }
             }
         }
+        if (dials) DialRoleAssignments(onBar, changeRole)
     }
 }
 

@@ -2281,7 +2281,9 @@ test "composer confirms only an exact matching write; a dropped link abandons th
     const Worker = struct {
         err: ?anyerror = null,
         fn send(w: *@This(), core: *Core, generation: u64) void {
-            core.sendComposer(generation, "session:a", term_block, "ok", null, null) catch |err| { w.err = err; };
+            core.sendComposer(generation, "session:a", term_block, "ok", null, null) catch |err| {
+                w.err = err;
+            };
         }
     };
     var recorder: Recorder = .{};
@@ -5395,10 +5397,8 @@ test "fence: reattach restarts the retained stream once and queues ownership bef
     const take_id = try requestId(core, own_block, "\"session_id\":\"session:m1\"");
     const write_id = try requestId(core, terminal_write, "\"session_id\":\"session:m1\"");
     try testing.expect(attach_id < take_id and take_id < write_id);
-    try expectRequest(core, own_block,
-        "{\"session_id\":\"session:m1\",\"block_ids\":[\"" ++ term_block ++ "\"],\"mode\":\"take\"}");
-    try expectRequest(core, terminal_write,
-        "{\"session_id\":\"session:m1\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"first\\r\"}}");
+    try expectRequest(core, own_block, "{\"session_id\":\"session:m1\",\"block_ids\":[\"" ++ term_block ++ "\"],\"mode\":\"take\"}");
+    try expectRequest(core, terminal_write, "{\"session_id\":\"session:m1\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"first\\r\"}}");
 
     try answerTake(core, me);
     try answer(core, write_id, "{\"bytes_written\":6}");
@@ -5448,8 +5448,7 @@ test "fence: a superseded reattach drops the old pane's buffered input" {
 
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"new session\"}");
     try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
-    try expectRequest(core, terminal_write,
-        "{\"session_id\":\"session:m2\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"new session\"}}");
+    try expectRequest(core, terminal_write, "{\"session_id\":\"session:m2\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"new session\"}}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
@@ -5489,7 +5488,6 @@ test "fence: no prefix changes nothing" {
     try testing.expectEqualStrings(plain.states.items[plain.states.items.len - 1], fenced.states.items[fenced.states.items.len - 1]);
     try testing.expectEqual(@as(usize, 0), fenced.errors.items.len);
 }
-
 
 // ------------------------------------------------- terminal size: live server
 
@@ -8783,4 +8781,67 @@ test "Core: balanceSplits leaves floating panes out" {
     try testing.expectEqualStrings("block:b", sent_now[0].after);
     try testing.expectEqualStrings("horizontal", sent_now[0].direction);
     try testing.expectApproxEqAbs(@as(f64, 0.5), sent_now[0].ratio, 1e-9);
+}
+
+test "next action rechecks exact report version, owner, focus and live screen before one write" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    entry.stream.?.live_snapshot.store(true, .release);
+    const p = entry.pane;
+    p.setFontSizePx(10);
+    p.resize(20, 3, 6, 12);
+    p.surface_w = 120;
+    p.surface_h = 36;
+    p.last_change_ns = 0;
+    const status =
+        \\{"records":[{"id":"q","app":"codex","state":"idle","owner":{"pid":42},"updated_at":"2026-11-30T00:00:00.000001Z"}]}
+    ;
+    const changed = try std.mem.replaceOwned(u8, testing.allocator, status, ".000001Z", ".000002Z");
+    defer testing.allocator.free(changed);
+    const same_process =
+        \\{"foreground":{"pid":42,"name":"codex"}}
+    ;
+    const req = try std.fmt.allocPrint(testing.allocator,
+        \\{{"op":"paneWrite","tag":"fixture","session":"session:a","block":"{s}","text":"go","expect":{{"id":"q","updatedAt":"2026-11-30T00:00:00.000001Z"}},"guard":{{"epoch":{d},"revision":{d},"owner":42,"agent":"codex","state":"idle"}}}}
+    , .{ term_block, core.composerTarget("session:a", term_block, false), p.actionRevision().? });
+    defer testing.allocator.free(req);
+    const blocked_status =
+        \\{"records":[{"id":"q","app":"codex","state":"blocked","kind":"permission","owner":{"pid":42},"updated_at":"2026-11-30T00:00:00.000001Z"}]}
+    ;
+    const blocked_req = try std.fmt.allocPrint(testing.allocator,
+        \\{{"op":"paneWrite","tag":"preview","session":"session:a","block":"{s}","text":"y","expect":{{"id":"q","kind":"permission","updatedAt":"2026-11-30T00:00:00.000001Z"}},"guard":{{"epoch":{d},"revision":{d},"owner":42,"agent":"codex","state":"blocked"}}}}
+    , .{ term_block, core.composerTarget("session:a", term_block, false), p.actionRevision().? });
+    defer testing.allocator.free(blocked_req);
+    for (0..2) |_| {
+        core.command(blocked_req);
+        try answer(core, (try pendingId(core, .pane_write_check)).?, blocked_status);
+        try recorder.expectPaneWrite("preview", .not_sent);
+    }
+    core.command(blocked_req);
+    try answer(core, (try pendingId(core, .pane_write_check)).?, changed);
+    try recorder.expectPaneWrite("preview", .changed);
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    core.command(req);
+    try answer(core, (try pendingId(core, .pane_write_check)).?, changed);
+    try recorder.expectPaneWrite("fixture", .changed);
+    core.command(req);
+    try answer(core, (try pendingId(core, .pane_write_check)).?, status);
+    try answer(core, (try pendingId(core, .pane_write_owner)).?, "{}");
+    try recorder.expectPaneWrite("fixture", .changed);
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    core.command(req);
+    try answer(core, (try pendingId(core, .pane_write_check)).?, status);
+    try answer(core, (try pendingId(core, .pane_write_owner)).?, same_process);
+    try expectRequest(core, protocol.methods.terminalWrite, "{\"session_id\":\"session:a\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"go\"}}");
+    try answer(core, (try pendingId(core, .pane_write)).?, "{\"bytes_written\":2}");
+    try recorder.expectPaneWrite("fixture", .sent);
+    core.command(req);
+    try answer(core, (try pendingId(core, .pane_write_check)).?, status);
+    core.invalidateComposer(); // the pane changed while the foreground-process query was in flight
+    try answer(core, (try pendingId(core, .pane_write_owner)).?, same_process);
+    try recorder.expectPaneWrite("fixture", .changed);
+    try testing.expectEqual(1, queued(core, protocol.methods.terminalWrite));
 }

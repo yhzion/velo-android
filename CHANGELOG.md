@@ -5,6 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
+- Add a dial in Settings › Keyboard to browse next actions, scroll or switch tabs and sessions. Answer ordinary CLI questions in the terminal and linked ACP permissions on the dial.
 - Key bar keys are heard as your finger lands and as it lifts, in a sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Typing › Key sounds turns it off.
 - Settings › Keyboard › Typing chooses how keys feel and sound: six key feels, three volumes, a Try it bar to press. It says when a muted phone or a slow audio output keeps the keys silent.
 
@@ -20,6 +21,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## 2.18.0 - 2026-11-30
 
 ### Added
+- Add configurable KeyBar dials for next actions, scrolling, tabs and sessions. Read ordinary CLI choices in the terminal preview and answer linked ACP permissions from the dial.
 - Velo keeps a second key bar layout for two rows, with empty cells, apart from the one-row order.
 
 ### Changed

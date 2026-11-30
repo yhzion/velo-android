@@ -621,6 +621,20 @@ class TerminalInputView(context: Context) : View(context) {
     /** Sticky modifier meta state from the key bar (e.g. Ctrl); consumed by the next key. */
     var stickyMeta: Int = 0
     var onStickyConsumed: () -> Unit = {}
+    // Only eligibility and timing leave this view. Never retain typed text for learning.
+    internal var onSlashEdit: ((begins: Boolean, continues: Boolean) -> Unit)? = null
+    private fun slashKey(event: KeyEvent, sticky: Int) {
+        if (event.action != KeyEvent.ACTION_DOWN) return
+        val modifiers = event.metaState or sticky
+        val ch = event.getUnicodeChar(modifiers)
+        val commandMask = KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK
+        if (modifiers and commandMask == 0 && ch in 32..126) slashEdit(ch.toChar().toString())
+        else onSlashEdit?.invoke(false, event.keyCode == KeyEvent.KEYCODE_DEL)
+    }
+    private fun slashEdit(text: String) {
+        onSlashEdit?.invoke(text.startsWith('/') && text.drop(1).all { it in 'a'..'z' || it in '0'..'9' || it == '-' },
+            text.isNotEmpty() && text.all { it in 'a'..'z' || it in '0'..'9' || it == '-' })
+    }
     /** Opens the pane picker while the workspace has panes available for keyboard actions. */
     internal var onPaneMenuShortcut: (() -> Unit)? = null
     /** Opens the command palette while the workspace is shown and no other overlay is open. */
@@ -833,6 +847,7 @@ class TerminalInputView(context: Context) : View(context) {
         onMovePaneShortcut = null
         onPasteQuestion = null
         onTapKey = {}
+        onSlashEdit = null
         refreshEditorTarget()
     }
 
@@ -941,7 +956,7 @@ class TerminalInputView(context: Context) : View(context) {
             interrupted = { state === interruptedEditors && bound() && activityResumed },
             state = state,
             commit = ::emitText,
-            finish = { text -> boundPane { host, block -> host.op("sendText", "block" to block, "text" to text) } },
+            finish = { text -> boundPane { host, block -> host.op("sendText", "block" to block, "text" to text); slashEdit(text) } },
             key = { code -> sendKey(code, 0, if (code == KeyEvent.KEYCODE_ENTER) 13 else 0) },
             forward = { event -> boundPane { host, block -> forward(event, host, block) } },
             armedKey = ::sendArmedKey,
@@ -1042,6 +1057,7 @@ class TerminalInputView(context: Context) : View(context) {
             return
         }
         a.op("sendText", "block" to block, "text" to text)
+        slashEdit(text)
     }
 
     fun sendKey(keyCode: Int, meta: Int, unicode: Int) {
@@ -1051,6 +1067,8 @@ class TerminalInputView(context: Context) : View(context) {
         val m = meta or stickyMeta
         a.key(block, keyCode, m, unicode, KeyEvent.ACTION_DOWN)
         a.key(block, keyCode, m, unicode, KeyEvent.ACTION_UP)
+        if (m == 0 && unicode in 32..126) slashEdit(unicode.toChar().toString())
+        else onSlashEdit?.invoke(false, keyCode == KeyEvent.KEYCODE_DEL)
         consumeStickyMeta()
     }
 
@@ -1083,6 +1101,7 @@ class TerminalInputView(context: Context) : View(context) {
                 val press = HardwarePress(destination, block, meta)
                 hardwarePresses[key] = press
                 press.send(event)
+                slashKey(event, meta)
             }
             return true
         }
@@ -1107,6 +1126,7 @@ class TerminalInputView(context: Context) : View(context) {
     private fun forward(event: KeyEvent, destination: HostConnection, block: String) {
         val meta = event.metaState or stickyMeta
         destination.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.action)
+        slashKey(event, stickyMeta)
         if (event.action == KeyEvent.ACTION_UP) consumeStickyMeta()
     }
 
