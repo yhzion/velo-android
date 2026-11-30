@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A sidebar row or key bar key you have just lifted no longer scrolls its list on its own: the list scrolls under it only once your finger has moved.
 
 ### Fixed
+- Velo no longer closes as it draws its first key cap in a release build: the keys' grain is found where the app ships it.
 - With a screen reader, removing a key from the two-row key bar layout keeps the focus on the key that moved into its place when its column closes up.
 - When Ctrl, Alt or Shift latches, its second tick now comes 35 ms after the first, with the latch sound, on phones that report how long their vibrations last.
 

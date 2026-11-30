@@ -116,9 +116,17 @@ internal object KeyCapGrain {
     val Cell = 0.5.dp
     const val Strength = 0.07f
 
-    /** The tile, shipped beside this class as `key-cap-grain.png`: opaque greys. */
+    /**
+     * Where the tile ships: `app/src/main/resources`, at this package's path. The path is absolute on purpose: R8 moves
+     * and renames this class in a release build but leaves the file where it is, so a path relative to the class finds
+     * nothing there (v2.18.0-edge.2 crashed on its first key cap).
+     */
+    const val TilePath = "/io/github/yhzion/velo/ui/theme/key-cap-grain.png"
+
+    /** The tile: opaque greys. */
     val tile: android.graphics.Bitmap by lazy {
-        KeyCapGrain::class.java.getResourceAsStream("key-cap-grain.png")!!.use(android.graphics.BitmapFactory::decodeStream)
+        val stream = checkNotNull(KeyCapGrain::class.java.getResourceAsStream(TilePath)) { "missing $TilePath" }
+        stream.use(android.graphics.BitmapFactory::decodeStream)
     }
 
     private val brushes = HashMap<Float, ShaderBrush>()
