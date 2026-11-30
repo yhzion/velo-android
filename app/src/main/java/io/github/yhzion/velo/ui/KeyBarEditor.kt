@@ -3,6 +3,11 @@ package io.github.yhzion.velo.ui
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.layout.layout
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -224,11 +229,14 @@ internal fun Modifier.takesFocusAfterRemove(speech: EditorSpeech, key: String?):
         mine ?: return@LaunchedEffect
         // A step after it is composed as one that can take the focus.
         delay(FocusStepMillis)
-        try {
+        val moved = try {
             requester.requestFocus()
         } catch (_: IllegalStateException) {
             // It is not on screen: there is no focus to move.
+            false
         }
+        // A focus that did not come leaves no Tab stop behind.
+        if (!moved && speech.focus?.id == mine.id) speech.focus = null
     }
     var focused by remember { mutableStateOf(false) }
     return focusRequester(requester).focusProperties { canFocus = mine != null }
@@ -263,6 +271,13 @@ internal interface KeyBoard {
     fun keyAt(at: Offset): BarKey?
     /** Where [lift] would drop with its cap's middle at [at]. */
     fun target(lift: KeyDrag.Lift, at: Offset): BarDrop
+    /**
+     * The middle of [lift]'s own cell as the bar lies now, for a key of the bar whose lift changed the layout under it;
+     * null where a lift leaves the cells where they were.
+     */
+    fun home(lift: KeyDrag.Lift): Offset? = null
+    /** The size the lifted cap is drawn at, where it is not the one it had when it was lifted; null for that one. */
+    fun liftedSize(lift: KeyDrag.Lift): Size? = null
     /** How far the bar scrolls this frame with [lift]'s middle at [at]: below 0 toward its start, 0 for no scroll. */
     fun scrollStep(lift: KeyDrag.Lift, at: Offset): Float
     /** Scrolls the bar by [px]; gives how far it went. */
@@ -280,10 +295,14 @@ internal interface KeyBoard {
 @Stable
 internal class KeyDrag {
     /** The key lifted now, from the long press until the drop: its cap was [size] px, held [grab] px from its middle. */
-    class Lift internal constructor(val key: String, val origin: KeyOrigin, val size: Size, internal val grab: Offset, finger: Offset) {
+    class Lift internal constructor(val key: String, val origin: KeyOrigin, val size: Size, grab: Offset, finger: Offset) {
         /** Where the finger is, px of the editor. */
         var finger by mutableStateOf(finger)
             internal set
+        /** The finger's distance from the cap's middle: from where it was lifted, then from its own cell once the layout a lift changes has laid it out. */
+        internal var grab by mutableStateOf(grab)
+        /** Whether the cap follows the finger from its own cell yet ([KeyDrag.hold]); until then it would drop where it was. */
+        internal var settled = false
         /** Where the lifted cap's middle is, px of the editor. */
         val middle: Offset get() = finger - grab
         /** Where it would drop now. */
@@ -370,8 +389,27 @@ internal class KeyDrag {
         feel(Feel.ThresholdOff)
     }
 
-    /** While [l] is lifted: the bar scrolls each frame the key is held near an edge it has more keys beyond; elsewhere this waits for the finger. */
+    /**
+     * While [l] is lifted. A lift can change the layout under the key (the two rows gain a column, and every cell is
+     * narrower): once that is laid out the cap glides from the finger to its own cell as it lies now, so that a drop
+     * in place stays in place, as a lifted row of the sidebar does; until then it would drop where it was. From then
+     * on the bar scrolls each frame the key is held near an edge it has more keys beyond; elsewhere this waits for the
+     * finger.
+     */
     suspend fun hold(l: Lift) {
+        val board = board
+        // Two frames: the lift's composition, then its layout.
+        repeat(2) { withFrameNanos { } }
+        if (lift !== l) return
+        val home = board?.home(l)?.let { at -> editor?.takeIf { it.isAttached }?.let { editor -> bar?.takeIf { it.isAttached }?.let { editor.localPositionOf(it, at) } } }
+        if (home != null) {
+            val from = l.grab
+            val to = l.finger - home
+            if (from != to) animate(0f, 1f, animationSpec = tween(KeySlideMillis, easing = LinearOutSlowInEasing)) { part, _ -> l.grab = lerp(from, to, part) }
+            if (lift !== l) return
+        }
+        l.settled = true
+        follow(l)
         while (lift === l) {
             val at = l.finger
             val step = onBar(l.middle)?.let { board?.scrollStep(l, it) } ?: 0f
@@ -398,6 +436,7 @@ internal class KeyDrag {
     }
 
     private fun follow(l: Lift) {
+        if (!l.settled) return
         val target = targetOf(l)
         val overZone = overZone(l)
         if (target == l.target && overZone == l.overZone) return
@@ -657,9 +696,8 @@ internal fun OneRowPreview(
 
 /** The fade at each edge of the bar that has more keys beyond it, as the workspace's bar has. */
 @Composable
-private fun BoxScope.ScrollFades(scroll: ScrollState) {
+private fun BoxScope.ScrollFades(scroll: ScrollState, surface: Color = KeyCapColors.strip) {
     if (!scroll.canScrollBackward && !scroll.canScrollForward) return
-    val surface = KeyCapColors.strip
     val clear = surface.copy(alpha = 0f)
     val toStart = remember(surface) { Brush.horizontalGradient(listOf(surface, clear)) }
     val toEnd = remember(surface) { Brush.horizontalGradient(listOf(clear, surface)) }
@@ -708,10 +746,10 @@ private const val LiftScale = 1.08f
 /**
  * The lifted key ([lift]), drawn over the editor where the finger holds it (board SetClosedKeyboardOneDrag): its cap
  * 1.08 times its size, a 2 dp outline 1 dp around it, of the accent, or of the red while [removing], and the canvas's
- * shadow (0 12 18, black at 65%). It is drawn inside the editor ([bounds], px), wherever the finger goes. A screen reader passes it by.
+ * shadow (0 12 18, black at 65%), [capSize] px large. It is drawn inside the editor ([bounds], px), wherever the finger goes. A screen reader passes it by.
  */
 @Composable
-internal fun LiftedKey(lift: KeyDrag.Lift, removing: Boolean, bounds: Size) {
+internal fun LiftedKey(lift: KeyDrag.Lift, removing: Boolean, bounds: Size, capSize: Size = lift.size) {
     val density = LocalDensity.current
     val c = VeloTheme.surface
     val outline = if (removing) c.dangerText else keyMark
@@ -719,17 +757,17 @@ internal fun LiftedKey(lift: KeyDrag.Lift, removing: Boolean, bounds: Size) {
     val around = VeloTheme.medium(1.dp)
     val corner = VeloTheme.medium(CapCorner)
     val shape = rounded(corner)
-    val cap = with(density) { DpSize(lift.size.width.toDp(), lift.size.height.toDp()) }
+    val cap = with(density) { DpSize(capSize.width.toDp(), capSize.height.toDp()) }
     Box(
         Modifier.offset {
             // The whole of it stays inside the editor, its outline too: the group clips what is drawn past its border.
             val middle = lift.middle
             val reach = around.toPx() + line.toPx()
-            val halfWide = lift.size.width * LiftScale / 2 + reach
-            val halfHigh = lift.size.height * LiftScale / 2 + reach
+            val halfWide = capSize.width * LiftScale / 2 + reach
+            val halfHigh = capSize.height * LiftScale / 2 + reach
             val x = if (bounds.width > 2 * halfWide) middle.x.coerceIn(halfWide, bounds.width - halfWide) else middle.x
             val y = if (bounds.height > 2 * halfHigh) middle.y.coerceIn(halfHigh, bounds.height - halfHigh) else middle.y
-            IntOffset((x - lift.size.width / 2).roundToInt(), (y - lift.size.height / 2).roundToInt())
+            IntOffset((x - capSize.width / 2).roundToInt(), (y - capSize.height / 2).roundToInt())
         }.size(cap).testTag("keyboard-key-lifted").graphicsLayer { scaleX = LiftScale; scaleY = LiftScale }
             // The canvas's CSS blur of 18 is a Gaussian of sigma 9; Android turns a blur radius r into a sigma of 0.57735 r + 0.5.
             .dropShadow(shape, Shadow(radius = VeloTheme.medium(15.dp), color = Color.Black, offset = DpOffset(0.dp, VeloTheme.medium(12.dp)), alpha = 0.65f))
@@ -870,6 +908,8 @@ internal class GridBoard(val scroll: ScrollState) : KeyBoard {
     private var gap = 0f
     private var width = 0f
     private var viewport = 0f
+    /** A cell's size as last laid out, for the lifted cap, which is drawn as large as the cells are while it is held. */
+    private var cell by mutableStateOf(Size.Zero)
     /** The band at each end of the preview where a held key scrolls it, and the most it scrolls in a frame, px. */
     var edge = 0f
     var step = 0f
@@ -881,7 +921,16 @@ internal class GridBoard(val scroll: ScrollState) : KeyBoard {
         this.gap = gap
         this.width = width
         this.viewport = viewport
+        val size = Size(cellWidth, cellHeight)
+        if (cell != size) cell = size
     }
+
+    private fun middleOf(cell: GridCell) = Offset(gap + cell.column * (cellWidth + gap) + cellWidth / 2, gap + cell.row * (cellHeight + gap) + cellHeight / 2)
+
+    // A lift adds the extra column, and the cells share the bar anew: the key's own cell is elsewhere than under the finger.
+    override fun home(lift: KeyDrag.Lift): Offset? = (lift.origin as? KeyOrigin.Bar)?.let { middleOf(it.cell) }
+
+    override fun liftedSize(lift: KeyDrag.Lift): Size? = cell.takeIf { it.width > 0f }
 
     // The strip moves under the preview's scroll as a whole, so its own px need none: the points come in px of the strip.
     private fun geometry(extra: Boolean) = BarGeometry(cellWidth, cellHeight, gap, gap, grid.columns, 2, 0f, width, extra)
@@ -894,8 +943,10 @@ internal class GridBoard(val scroll: ScrollState) : KeyBoard {
         return BarKey(key, cell, Rect(left, top, left + cellWidth, top + cellHeight))
     }
 
-    // While a key is held the column past the last is offered, in both rows.
-    override fun target(lift: KeyDrag.Lift, at: Offset): BarDrop = rules.dropTarget(geometry(extra = true), at.x, at.y)
+    // While a key is held the column past the last is offered, in both rows. A part of the strip scrolled out of the
+    // preview's view is off the bar, as it is on the one row.
+    override fun target(lift: KeyDrag.Lift, at: Offset): BarDrop =
+        if (at.x - scroll.value !in 0f..viewport) BarDrop.Off else rules.dropTarget(geometry(extra = true), at.x, at.y)
 
     /** The cell a drop on [target] goes to: a cell of the grid, or one of the extra column, past the last. Null off the bar. */
     fun cellOf(target: BarDrop): GridCell? = when (target) {
@@ -965,6 +1016,15 @@ internal fun GridEditorPreview(
     val capHeight = with(density) { VeloTheme.sizes.keyCap.roundToPx() }
     val legendRoom = keyLegendPadding()
     val lift = drag.lift
+    // A key's cap keeps its node when the key changes rows, so that a screen reader's focus stays on a key its Move up
+    // or Move down moved: a key is one movable content, whichever row draws it.
+    val step by rememberUpdatedState(onStep)
+    val remove by rememberUpdatedState(onRemove)
+    val caps = remember { HashMap<String, @Composable (GridCell, Int, Boolean) -> Unit>() }
+    fun cap(key: String) = caps.getOrPut(key) {
+        movableContentOf { cell, columns, swaps -> GridKey(key, cell, columns, swaps, speech, { step(key, it) }, { remove(key) }) }
+    }
+    SideEffect { caps.keys.retainAll(grid.cells.filterNotNull().toSet()) }
     // The lifted key's cell shows empty while it is held; a key of the list held over the bar is measured with the grid's.
     val lifted = (lift?.origin as? KeyOrigin.Bar)?.cell
     val target = lift?.let { board.cellOf(it.target) }
@@ -991,12 +1051,11 @@ internal fun GridEditorPreview(
                         val cell = GridCell(row, column)
                         val key = if (cell == lifted) null else grid.at(cell)
                         val under = lift != null && cell == target
-                        key(key ?: column) {
-                            when {
-                                key != null -> GridKey(key, cell, grid.columns, swaps = under, speech, { onStep(key, it) }, { onRemove(key) })
-                                column >= grid.columns -> ExtraCell(marked = under)
-                                else -> EmptyCell(cell, grid.columns, marked = under)
-                            }
+                        when {
+                            // A key held from the list over its own cell would change nothing there: no outline.
+                            key != null -> cap(key)(cell, grid.columns, under && key != lift?.key)
+                            column >= grid.columns -> key(column) { ExtraCell(marked = under) }
+                            else -> key(column) { EmptyCell(cell, grid.columns, marked = under) }
                         }
                     }
                 }
@@ -1010,6 +1069,8 @@ internal fun GridEditorPreview(
                 for (part in past) part.place(barWidth, -reach)
             }
         }
+        // The strip scrolls on the panes' black: its ends fade into that.
+        ScrollFades(board.scroll, VeloTheme.colors.backdrop.surface)
     }
 }
 

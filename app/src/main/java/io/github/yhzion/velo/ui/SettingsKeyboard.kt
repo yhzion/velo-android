@@ -302,8 +302,9 @@ private fun GridEditor(s: Settings) {
         },
         hint = {
             EditorHint(if (saved == null) TwoRowsStartHint else TwoRowsHint, last = saved == null)
-            if (saved != null) VeloButton(SplitAgainLabel, { s.saveKeyBarGrid(null) }, Modifier.padding(bottom = VeloTheme.space.s8), kind = ButtonKind.Text, row = true,
-                tag = "keyboard-split-again-button")
+            // Its words start where the hint's do: the button's own room at its sides lies outside that line.
+            if (saved != null) VeloButton(SplitAgainLabel, { s.saveKeyBarGrid(null) }, Modifier.padding(bottom = VeloTheme.space.s8).offset(x = -VeloTheme.space.s12),
+                kind = ButtonKind.Text, row = true, tag = "keyboard-split-again-button")
         },
         onTap = { key -> rules.gridToggle(saved, keys, key)?.let(s::saveKeyBarGrid) })
 }
@@ -354,7 +355,7 @@ private fun KeyEditor(
                 if (offBar) RemoveZone(Modifier.matchParentSize().groupBleed().padding(space.s16))
             }
         }
-        if (lift != null) LiftedKey(lift, lift.removes, bounds)
+        if (lift != null) LiftedKey(lift, lift.removes, bounds, board.liftedSize(lift) ?: lift.size)
         KeyMoveAnnouncement(speech)
     }
 }

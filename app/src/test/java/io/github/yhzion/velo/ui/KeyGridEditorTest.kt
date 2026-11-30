@@ -215,11 +215,60 @@ class KeyGridEditorTest {
         // The lifted cap's middle is asked: the middle of the third cell of row 2, on the cells as they lay at the lift.
         assertEquals(pressed.padding + 2 * (pressed.cellWidth + pressed.gap) + pressed.cellWidth / 2, x, 0.5f)
         assertEquals(pressed.padding + pressed.cellHeight + pressed.gap + pressed.cellHeight / 2, y, 0.5f)
-        // Seven columns share the bar from the next layout on.
+        // Seven columns share the bar from the next layout on, and the cap has settled over its own cell as it lies now:
+        // a finger that moves a little still holds it over that cell.
         nudge()
-        val held = keyRules.dropsAsked.last().first
+        val (held, nowX, nowY) = keyRules.dropsAsked.last()
         assertTrue("${held.cellWidth} < ${pressed.cellWidth}", held.cellWidth < pressed.cellWidth)
         assertEquals(pressed.width, held.width)
+        assertEquals(held.padding + 2 * (held.cellWidth + held.gap) + held.cellWidth / 2 + 9f, nowX, 1f)
+        assertEquals(y, nowY, 0.5f)
+        letGo()
+    }
+
+    @Test fun aKeyOfTheRightHalfStaysOverItsOwnCellWhenTheCellsNarrowUnderIt() {
+        // Up, row 1, column 5: its old middle lies over column 6 once seven columns share the bar.
+        val up = GridCell(0, 4)
+        val keyRules = fake(drop = BarDrop.OnCell(up), saves = null)
+        show(keyRules)
+        longPress(Editor)
+        nudge()
+        val (held, x, _) = keyRules.dropsAsked.last()
+        val left = held.padding + 4 * (held.cellWidth + held.gap)
+        assertTrue("$x lies in column 5, from $left", x >= left && x < left + held.cellWidth)
+        // The cap is drawn as large as the cells are now.
+        val cap = compose.onNodeWithTag("keyboard-key-lifted").getBoundsInRoot()
+        assertEquals(held.cellWidth, with(compose.density) { (cap.right - cap.left).toPx() }, 1.5f)
+        letGo()
+        assertNull(settings.keyBarGrid)
+    }
+
+    @Test fun aKeyHeldNearTheEndOfAGridWiderThanThePreviewScrollsIt() {
+        // Ten columns need more than the preview is wide, whatever the bar's width was.
+        val wide = KeyGrid(10, Settings.ALL_KEYS.take(20))
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups, shown = wide, drop = BarDrop.OnCell(GridCell(0, 0)))
+        val reorder = FakeReorderRules(scrolls = 40f)
+        show(keyRules, reorder, width = 200f)
+        // A key in view, by which the scroll shows: the strip's own bounds are cut to the view.
+        val shown = { compose.onNodeWithTag(keyTestTag("Ctrl")).getBoundsInRoot().left }
+        val before = shown()
+        longPress(Editor)
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue("the preview scrolled toward its end", shown() < before)
+        // Asked along the preview's view: from its start to its width, the strip's own ends as they lie.
+        val first = reorder.scrollAsked.first()
+        assertEquals(0f, first[1])
+        assertTrue(first[2] > 0f && first[3] > 0f && first[4] > 0f)
+        assertEquals("the strip starts at the view's start before it scrolls", 0f, first[5])
+        assertTrue("and ends past the view's end", first[6] > first[2])
+        val last = reorder.scrollAsked.last()
+        assertTrue("once scrolled, its start lies before the view", last[5] < 0f)
+        assertEquals("its length stays", first[6] - first[5], last[6] - last[5], 0.5f)
+        // The cells are asked in the strip's own px, which the scroll does not change: its geometry has no scroll, and the
+        // finger, still in the view, is further along the strip.
+        val (geometry, x, _) = keyRules.dropsAsked.last()
+        assertEquals(0f, geometry.scroll)
+        assertTrue("$x > ${keyRules.dropsAsked[1].second}", x > keyRules.dropsAsked[1].second)
         letGo()
     }
 
@@ -318,6 +367,19 @@ class KeyGridEditorTest {
         assertTrue(keyRules.edits.none { it.first() == "gridToggle" })
     }
 
+    @Test fun aKeyOfTheListThatIsInTheGridShowsNoSwapOverItsOwnCell() {
+        val keyRules = fake(saves = null)
+        show(keyRules)
+        longPress("keyboard-chip-esc")
+        // Held over Escape's own cell: a drop there changes nothing, and nothing is outlined.
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
+        nudge()
+        compose.onNodeWithTag("keyboard-grid-swap").assertDoesNotExist()
+        letGo()
+        assertEquals(listOf("gridPlace", null, bar, "Esc", GridCell(0, 0)), keyRules.edits.last())
+        assertNull(settings.keyBarGrid)
+    }
+
     @Test fun aKeyOfTheListLetGoOffTheBarChangesNothing() {
         val keyRules = fake(saves = "placed")
         show(keyRules)
@@ -379,6 +441,41 @@ class KeyGridEditorTest {
         assertEquals(listOf("gridStep", null, bar, GridCell(1, 1), GridMove.Up), keyRules.edits.last())
         assertEquals("Esc,Tab,Alt,Backspace,Up,;/,Ctrl,Enter,Left,Down,Right", settings.keyBarGrid)
         assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Tab, row 1, column 2")), live.liveEvents(from))
+    }
+
+    @Test fun aKeyMovedToTheOtherRowKeepsItsNodeSoThatAScreenReaderSFocusStaysOnIt() {
+        val keyRules = fake(saves = "moved")
+        show(keyRules)
+        val before = compose.onNodeWithTag(keyTestTag("Tab")).fetchSemanticsNode().id
+        val other = compose.onNodeWithTag(keyTestTag("Ctrl")).fetchSemanticsNode().id
+        // Tab goes up to row 1 and Control comes down to row 2.
+        keyRules.shown = KeyGrid(6, listOf("Esc", "Tab", "Alt", "Backspace", "Up", null, "/", "Ctrl", "Enter", "Left", "Down", "Right"))
+        assertTrue(act(keyTestTag("Tab"), "Move up"))
+        compose.waitForIdle()
+        assertEquals(before, compose.onNodeWithTag(keyTestTag("Tab")).fetchSemanticsNode().id)
+        assertEquals(other, compose.onNodeWithTag(keyTestTag("Ctrl")).fetchSemanticsNode().id)
+        // It is in row 1 now, with the moves of its new cell.
+        assertEquals(listOf("Move down", "Move left", "Move right", "Remove"), customActions(keyTestTag("Tab")).map { it.label })
+    }
+
+    @Test fun theNewCellIsReadFromTheGridAsSavedNotReckonedFromTheMove() {
+        // Slash alone in column 1 moves right into an empty cell: its old column is trimmed, and it is in column 1 still.
+        val keyRules = fake(saves = "trimmed")
+        show(keyRules)
+        keyRules.shown = KeyGrid(5, listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "/", "Tab", "Enter", "Left", "Down"))
+        assertTrue(act(keyTestTag("/"), "Move right"))
+        compose.waitForIdle()
+        compose.onNodeWithTag("keyboard-key-moved-note").assertContentDescriptionEquals("Slash, row 2, column 1")
+    }
+
+    @Test fun theExtraColumnAndTheBarSEdgeSayNothing() {
+        val keyRules = liftEnter()
+        for (node in compose.onAllNodesWithTag("keyboard-grid-extra").fetchSemanticsNodes()) {
+            assertNull(node.config.getOrNull(SemanticsProperties.ContentDescription))
+        }
+        compose.onNodeWithTag("keyboard-key-lifted").fetchSemanticsNode().let { assertNull(it.config.getOrNull(SemanticsProperties.ContentDescription)) }
+        letGo()
+        assertTrue(keyRules.edits.isNotEmpty())
     }
 
     @Test fun aMoveOffTheGridSavesAndSaysNothing() {
