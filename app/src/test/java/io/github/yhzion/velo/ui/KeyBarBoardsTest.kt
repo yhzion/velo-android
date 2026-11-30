@@ -8,6 +8,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.unit.DpRect
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
@@ -47,6 +52,7 @@ class KeyBarBoardsTest {
     private val compose = createComposeRule()
     @get:Rule val chain: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private lateinit var view: View
+    private lateinit var input: TerminalInputView
     private var conn: HostConnection? = null
     private var app: AppController? = null
 
@@ -64,7 +70,7 @@ class KeyBarBoardsTest {
     }
 
     /** The workspace at Medium, the core answering [takesGrid] whether to show the grid. */
-    private fun workspace(takesGrid: Boolean): AppController {
+    private fun workspace(takesGrid: Boolean, row: List<String> = this.row): AppController {
         rules.grid = takesGrid
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
@@ -74,7 +80,7 @@ class KeyBarBoardsTest {
             view = LocalView.current
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides rules) {
                 VeloTheme(UiSize.Medium) {
-                    Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                    Workspace(app, c, remember { TerminalInputView(view.context) }.also { input = it }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})
                 }
             }
@@ -150,4 +156,33 @@ class KeyBarBoardsTest {
 
     @Config(qualifiers = "w1088dp-h821dp-420dpi")
     @Test fun theUnfoldedScreenOnItsSideKeepsOneRow() = assertOneRow(workspace(takesGrid = false), upright = false, fits = true)
+
+    // A modifier armed on the one row lets go when the layout shown next lacks it (#380): Shift is on the one row only.
+    @Config(qualifiers = "w393dp-h894dp-420dpi")
+    @Test fun aModifierArmedOnOneLayoutLetsGoWhenTheNextLacksIt() {
+        val app = workspace(takesGrid = false, row = listOf("Shift", "Ctrl") + row.filter { it != "Ctrl" })
+        fun key(name: String) = compose.onNodeWithTag(keyTestTag(name), useUnmergedTree = true).onParent()
+        key("Shift").performClick()
+        key("Ctrl").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(stickyMeta(setOf("Ctrl", "Shift")), input.stickyMeta) }
+        // The window now takes the grid, which has Ctrl and no Shift; the core keeps Ctrl.
+        rules.grid = true
+        rules.keeps = setOf("Ctrl")
+        rules.shown = KeyGrid(grid.columns, grid.cells.toList())
+        compose.runOnIdle { app.settings.saveKeyBarGrid("Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right,") }
+        compose.waitForIdle()
+        assertEquals(setOf("Ctrl", "Shift") to grid.cells.filterNotNull(), rules.keepAsked.last())
+        compose.runOnIdle { assertEquals(stickyMeta(setOf("Ctrl")), input.stickyMeta) }
+        key("Ctrl").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        compose.onNodeWithTag(keyTestTag("Shift"), useUnmergedTree = true).assertDoesNotExist()
+        // Nothing armed: the core is not asked again when the layout changes back.
+        key("Ctrl").performClick()
+        compose.waitForIdle()
+        val asked = rules.keepAsked.size
+        rules.grid = false
+        compose.runOnIdle { app.settings.saveKeyBarGrid("Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right") }
+        compose.waitForIdle()
+        assertEquals(asked, rules.keepAsked.size)
+    }
 }

@@ -32,7 +32,7 @@ class KeyLayoutNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(14, kotlin.size)
+        assertEquals(15, kotlin.size)
         assertEquals(11, kotlin.getValue("dropTarget").params.size)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)

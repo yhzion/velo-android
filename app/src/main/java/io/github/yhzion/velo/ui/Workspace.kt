@@ -137,6 +137,7 @@ internal fun Workspace(
     // The key bar's sticky keys (Ctrl, Alt) that wait for the next key. They wait for a key of
     // this remote: they are let go when another remote is drawn, and when this screen goes.
     var armed by remember(conn) { mutableStateOf(emptySet<String>()) }
+    val keyRules = LocalKeyLayoutRules.current
     DisposableEffect(input, conn) {
         onDispose {
             if (input.connection != null && input.connection !== conn) return@onDispose
@@ -973,7 +974,15 @@ internal fun Workspace(
                     // Keyboard settings' two-row preview (#380).
                     KeyBar(s.keyBar, armed, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
                         enabled = !paused && activeSearch == null && pendingSearch == null, radius = radius,
-                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth) { k, repeated ->
+                        grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
+                        // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
+                        // reach the next key unseen (#380).
+                        onShown = { shown ->
+                            if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
+                                armed = kept
+                                input.stickyMeta = stickyMeta(kept)
+                            }
+                        }) { k, repeated ->
                         // A modifier is felt turning on or off, any other key as a key (#309).
                         if (!repeated) haptic(barKeyFeel(k, armed))
                         if (k in StickyKeys) {
@@ -1452,7 +1461,6 @@ internal fun keyBarSlot(gap: Dp, below: Dp = 0.dp): Modifier = Modifier.padding(
 internal fun keyBarClearance(compact: Boolean, outer: Dp, gapCompact: Dp): Dp =
     if (compact) (gapCompact - outer).coerceAtLeast(0.dp) else 0.dp
 
-/** True on the folded (cover) screen and on split-screen halves: the short side of the window is under 600dp. */
 /** The gap between the workspace's parts and its outer margins, top and bottom ([outerY]) and at the sides ([outerX]), in dp. */
 internal data class WorkspaceMargins(val gap: Dp, val outerY: Dp, val outerX: Dp)
 
@@ -1469,6 +1477,7 @@ internal fun workspaceMargins(uiSize: UiSize, compactStyle: Boolean, compactWind
     return WorkspaceMargins(gap, outerY, outerX)
 }
 
+/** True on the folded (cover) screen and on split-screen halves: the short side of the window is under 600dp. */
 fun isCompact(widthDp: Float, heightDp: Float): Boolean = minOf(widthDp, heightDp) < 600f
 
 /**

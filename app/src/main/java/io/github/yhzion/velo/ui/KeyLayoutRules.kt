@@ -93,6 +93,11 @@ interface KeyLayoutRules {
     fun group(key: String): KeyCapGroup
     /** Where a drop at ([x], [y]) px of the bar laid out as [geometry] lands. */
     fun dropTarget(geometry: BarGeometry, x: Float, y: Float): BarDrop
+    /**
+     * The [armed] modifiers that stay armed when the bar shows [shown]: those still on it (#380). A latch on a key the
+     * layout no longer shows would reach the next key with nothing lit, so it lets go. Null when every one stays.
+     */
+    fun keepArmed(armed: Set<String>, shown: List<String>): Set<String>?
 
     /** The key at [from] goes to index [to] of the row after the move; the others shift. */
     fun rowMove(keys: List<String>, from: Int, to: Int): List<String>?
@@ -129,6 +134,9 @@ object NativeKeyLayoutRules : KeyLayoutRules {
     override fun dropTarget(geometry: BarGeometry, x: Float, y: Float) = with(geometry) {
         BarDrop.unpack(KeyLayoutNative.dropTarget(x, y, cellWidth, cellHeight, gap, padding, columns, rows, scroll, width, extra))
     }
+
+    override fun keepArmed(armed: Set<String>, shown: List<String>) =
+        KeyLayoutNative.keepArmed(armed.joinToString(","), oneRow(shown))?.split(',')?.filter { it.isNotEmpty() }?.toSet()
 
     override fun rowMove(keys: List<String>, from: Int, to: Int) = row(KeyLayoutNative.rowMove(oneRow(keys), from, to))
     override fun rowInsert(keys: List<String>, key: String, at: Int) = row(KeyLayoutNative.rowInsert(oneRow(keys), key, at))

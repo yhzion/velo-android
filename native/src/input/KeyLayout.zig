@@ -157,6 +157,22 @@ pub fn rowRemove(gpa: Allocator, saved: []const u8, key: []const u8) Allocator.E
     return try writeRow(gpa, keys.items);
 }
 
+/// The armed modifiers (`armed`, `,`-joined) that stay armed when the bar shows the keys of
+/// `shown` (`,`-joined): those still on it. A latch on a key the bar no longer shows (the layout
+/// changed under it) would reach the next key with nothing lit, so it lets go (#380). Null when
+/// every armed key is still shown.
+pub fn keepArmed(gpa: Allocator, armed: []const u8, shown: []const u8) Allocator.Error!?[]u8 {
+    const on = try readRow(gpa, armed);
+    defer gpa.free(on);
+    const keys = try readRow(gpa, shown);
+    defer gpa.free(keys);
+    var kept: std.ArrayList([]const u8) = .empty;
+    defer kept.deinit(gpa);
+    for (on) |key| if (indexOfName(keys, key) != null) try kept.append(gpa, key);
+    if (kept.items.len == on.len) return null;
+    return try writeRow(gpa, kept.items);
+}
+
 /// The screen reader's Move earlier (`later` false) and Move later on the key at `index`: one
 /// place. Null at the end it faces, and for no key.
 pub fn rowStep(gpa: Allocator, saved: []const u8, index: usize, later: bool) Allocator.Error!?[]u8 {
@@ -587,6 +603,21 @@ test "usesGrid: only upright with a one row that does not fit" {
     try testing.expect(!usesGrid(true, true));
     try testing.expect(!usesGrid(false, false));
     try testing.expect(!usesGrid(false, true));
+}
+
+test "keepArmed: a latch the shown layout lacks lets go, the others stay" {
+    const gpa = std.testing.allocator;
+    // Shift armed on the one row, then the grid shows without it: only Ctrl, on both, stays.
+    const kept = (try keepArmed(gpa, "Ctrl,Shift", "Esc,Ctrl,Alt,Up,/,Tab,Left,Down")).?;
+    defer gpa.free(kept);
+    try std.testing.expectEqualStrings("Ctrl", kept);
+    // The last latch gone: nothing stays armed.
+    const none = (try keepArmed(gpa, "Shift", "Esc,Ctrl")).?;
+    defer gpa.free(none);
+    try std.testing.expectEqualStrings("", none);
+    // Every latch still shown, or none armed: no change.
+    try std.testing.expectEqual(null, try keepArmed(gpa, "Ctrl,Alt", "Alt,Esc,Ctrl"));
+    try std.testing.expectEqual(null, try keepArmed(gpa, "", "Esc,Ctrl"));
 }
 
 test "readRow drops blank fields and repeats, keeps unknown names" {

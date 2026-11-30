@@ -17,9 +17,13 @@ open class FakeKeyLayoutRules(
     var shown: KeyGrid = KeyGrid.Empty,
     /** What every grid edit gives; null is no change. */
     var saves: String? = null,
+    /** What [keepArmed] gives; null is no change. */
+    var keeps: Set<String>? = null,
 ) : KeyLayoutRules {
     /** The (upright, oneRowFits) of each [usesGrid], in order. */
     val usesGridAsked = mutableListOf<Pair<Boolean, Boolean>>()
+    /** The (armed, shown) of each [keepArmed], in order. */
+    val keepAsked = mutableListOf<Pair<Set<String>, List<String>>>()
     /** The (saved, keys) of each [grid], in order. */
     val gridAsked = mutableListOf<Pair<String?, List<String>>>()
     /** Each edit asked, by its name and arguments, in order. */
@@ -31,6 +35,10 @@ open class FakeKeyLayoutRules(
     }
     override fun group(key: String) = groups[key] ?: KeyCapGroup.Base
     override fun dropTarget(geometry: BarGeometry, x: Float, y: Float) = drop
+    override fun keepArmed(armed: Set<String>, shown: List<String>): Set<String>? {
+        keepAsked += armed to shown
+        return keeps
+    }
 
     private fun rowEdit(vararg args: Any?): List<String>? {
         edits += args.toList()
@@ -60,8 +68,9 @@ open class FakeKeyLayoutRules(
 /**
  * For a workspace test about something else, which still draws the key bar: the core's answers for a bar nobody edited,
  * as `zig build test` holds them (`usesGrid`, `derive`). The grid where an upright window's one row does not fit, and
- * the grid is the one row split in half, row 1 the larger half; the keys in the board's groups ([BoardKeyGroups]). A
- * test of the key bar itself asks [FakeKeyLayoutRules].
+ * the grid is the one row split in half, row 1 the larger half; an armed key the shown layout lacks lets go
+ * (`keepArmed`); the keys in the board's groups ([BoardKeyGroups]). A test of the key bar itself asks
+ * [FakeKeyLayoutRules].
  */
 class UneditedKeyLayoutRules : FakeKeyLayoutRules(groups = BoardKeyGroups) {
     override fun usesGrid(upright: Boolean, oneRowFits: Boolean): Boolean {
@@ -72,6 +81,11 @@ class UneditedKeyLayoutRules : FakeKeyLayoutRules(groups = BoardKeyGroups) {
     override fun grid(saved: String?, keys: List<String>): KeyGrid {
         super.grid(saved, keys)
         return halves(keys)
+    }
+
+    override fun keepArmed(armed: Set<String>, shown: List<String>): Set<String>? {
+        super.keepArmed(armed, shown)
+        return armed.filter { it in shown }.toSet().takeIf { it.size < armed.size }
     }
 
     companion object {

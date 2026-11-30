@@ -35,6 +35,8 @@ object KeyLayoutNative {
     @JvmStatic external fun rowToggle(oneRow: String, key: String): String?
     /** [key] leaves the bar. */
     @JvmStatic external fun rowRemove(oneRow: String, key: String): String?
+    /** The [armed] modifiers (`,`-joined) still among the keys the bar [shown]; null when every one is. */
+    @JvmStatic external fun keepArmed(armed: String, shown: String): String?
     /** Move earlier or [later] by one place the key at [index]. */
     @JvmStatic external fun rowStep(oneRow: String, index: Int, later: Boolean): String?
 

@@ -222,7 +222,8 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
  * strip's ends. When the one row would leave the caps narrower than `sizes.key` on an [upright] window,
  * a bar given a [grid] shows that two-row grid instead (#380, [KeyLayoutRules.usesGrid]): its columns of
  * one width, an empty cell taking its room with nothing drawn, no tap and no screen reader focus. Each
- * time it shows the grid it tells [onTwoRows] its width in dp. A bar too narrow for its layout scrolls
+ * time it shows the grid it tells [onTwoRows] its width in dp, and whenever the keys it shows change, [onShown] gets
+ * them (an armed modifier the new layout lacks then lets go, #380). A bar too narrow for its layout scrolls
  * sideways, two rows as one block, the edge with more keys beyond it fading out. A sticky key in
  * [armed] stays down, in the latched blue, until the next key uses it. While the bar is not [enabled]
  * (the panes' input is paused: [paneInputPaused]) every key is drawn faded, whole, and takes no tap.
@@ -233,7 +234,7 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
 internal fun KeyBar(
     keys: List<String>, armed: Set<String>, modifier: Modifier, enabled: Boolean = true,
     radius: Dp = VeloTheme.radii.pane, upright: Boolean = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
-    grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {},
+    grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {}, onShown: (List<String>) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     onKey: (String, Boolean) -> Unit,
 ) {
@@ -250,12 +251,20 @@ internal fun KeyBar(
     val legendPadding = keyLegendPadding()
     // Every key a layout can draw, so that either one's caps fit their labels: the grid keeps its own keys (#379).
     val legends = remember(keys, grid) { (keys + grid?.cells.orEmpty().filterNotNull()).distinct() }
-    // Whether the last layout showed the grid, set while it is measured; read once the strip is placed, for [onTwoRows].
+    // Whether the last layout showed the grid and the keys it showed, set while it is measured; read once the strip is
+    // placed, for [onTwoRows] and [onShown].
     val showsGrid = remember { booleanArrayOf(false) }
+    val measuredKeys = remember { arrayOf(keys) }
     var twoRowWidth by remember { mutableStateOf<Float?>(null) }
+    var shownKeys by remember { mutableStateOf<List<String>?>(null) }
     val onTwoRowsNow by rememberUpdatedState(onTwoRows)
+    val onShownNow by rememberUpdatedState(onShown)
     LaunchedEffect(twoRowWidth) { twoRowWidth?.let { onTwoRowsNow(it) } }
-    KeyStrip(modifier.testTag("key-bar").onPlaced { twoRowWidth = if (showsGrid[0]) it.size.width / density.density else null }, radius) {
+    LaunchedEffect(shownKeys) { shownKeys?.let { onShownNow(it) } }
+    KeyStrip(modifier.testTag("key-bar").onPlaced {
+        twoRowWidth = if (showsGrid[0]) it.size.width / density.density else null
+        shownKeys = measuredKeys[0]
+    }, radius) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val viewport = constraints.maxWidth
             SubcomposeLayout(Modifier.fillMaxWidth().horizontalScroll(scroll)) { _ ->
@@ -271,6 +280,7 @@ internal fun KeyBar(
                 showsGrid[0] = twoRows
                 // The cells row 1 first, null for an empty one: the one row's keys, or the grid's two rows.
                 val cells: List<String?> = if (twoRows) grid!!.cells else keys
+                measuredKeys[0] = if (twoRows) cells.filterNotNull() else keys
                 val caps = if (twoRows) keyCaps(cells.filterNotNull().map(needOf::getValue), floor, gap, room, columns = grid!!.columns, rows = 2)
                     else keyCaps(rowNeed, floor, gap, room)
                 val columns = caps.columns

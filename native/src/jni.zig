@@ -1421,6 +1421,14 @@ export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowRemove(env: Env, _: c.jc
     return keyLayoutResult(env, key_layout.rowRemove(gpa, args.one_row, args.key));
 }
 
+/// keepArmed(armed: String, shown: String): String?  The armed modifiers still on the keys the bar
+/// shows; null when every one is.
+export fn Java_io_github_yhzion_velo_KeyLayoutNative_keepArmed(env: Env, _: c.jclass, armed: c.jstring, shown: c.jstring) callconv(.c) c.jstring {
+    const args = KeyLayoutArgs.read(env, null, armed, shown) catch return null;
+    defer args.deinit();
+    return keyLayoutResult(env, key_layout.keepArmed(gpa, args.one_row, args.key));
+}
+
 /// rowStep(oneRow: String, index: Int, later: Boolean): String?  Move earlier or later by one.
 export fn Java_io_github_yhzion_velo_KeyLayoutNative_rowStep(env: Env, _: c.jclass, one_row: c.jstring, index: c.jint, later: c.jboolean) callconv(.c) c.jstring {
     const args = KeyLayoutArgs.read(env, null, one_row, null) catch return null;
