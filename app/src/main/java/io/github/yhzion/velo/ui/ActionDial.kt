@@ -112,12 +112,13 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
         }
     }
     fun refresh() { if (key != null && !valid()) cancel() }
+    val interactionVersion get() = generation
     fun showSlash(id: String) {
         if (key != null || id !in caps) return
         val dest = actionAddress(conn.state) ?: return
         val guard = conn.composerTarget(dest.session, dest.block)
         if (guard == 0L) return
-        val g = ++generation
+        val g = generation
         app.nextActions.open(slashOnly = true) { m ->
             if (g == generation && m != null && actionAddress(conn.state) == dest && conn.composerTarget(dest.session, dest.block) == guard) {
                 address = dest; epoch = guard

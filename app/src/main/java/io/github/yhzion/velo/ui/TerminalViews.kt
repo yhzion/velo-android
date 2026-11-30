@@ -623,6 +623,14 @@ class TerminalInputView(context: Context) : View(context) {
     var onStickyConsumed: () -> Unit = {}
     // Only eligibility and timing leave this view. Never retain typed text for learning.
     internal var onSlashEdit: ((begins: Boolean, continues: Boolean) -> Unit)? = null
+    private fun slashKey(event: KeyEvent, sticky: Int) {
+        if (event.action != KeyEvent.ACTION_DOWN) return
+        val modifiers = event.metaState or sticky
+        val ch = event.getUnicodeChar(modifiers)
+        val commandMask = KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_META_MASK
+        if (modifiers and commandMask == 0 && ch in 32..126) slashEdit(ch.toChar().toString())
+        else onSlashEdit?.invoke(false, event.keyCode == KeyEvent.KEYCODE_DEL)
+    }
     private fun slashEdit(text: String) {
         onSlashEdit?.invoke(text.startsWith('/') && text.drop(1).all { it in 'a'..'z' || it in '0'..'9' || it == '-' },
             text.isNotEmpty() && text.all { it in 'a'..'z' || it in '0'..'9' || it == '-' })
@@ -1093,8 +1101,7 @@ class TerminalInputView(context: Context) : View(context) {
                 val press = HardwarePress(destination, block, meta)
                 hardwarePresses[key] = press
                 press.send(event)
-                if ((event.metaState or meta) == 0 && event.unicodeChar in 32..126) slashEdit(event.unicodeChar.toChar().toString())
-                else onSlashEdit?.invoke(false, event.keyCode == KeyEvent.KEYCODE_DEL)
+                slashKey(event, meta)
             }
             return true
         }
@@ -1119,6 +1126,7 @@ class TerminalInputView(context: Context) : View(context) {
     private fun forward(event: KeyEvent, destination: HostConnection, block: String) {
         val meta = event.metaState or stickyMeta
         destination.key(block, event.keyCode, meta, event.getUnicodeChar(meta), event.action)
+        slashKey(event, stickyMeta)
         if (event.action == KeyEvent.ACTION_UP) consumeStickyMeta()
     }
 

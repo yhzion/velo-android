@@ -22,7 +22,15 @@ class SlashActionsTest {
         assertTrue(SlashActions.options(TabAgent.Claude, claude.copy(tail = "> " + claude.tail.replace("\n", "\n> "))).isEmpty())
         assertTrue(SlashActions.options(TabAgent.Claude, claude.copy(tail = claude.tail.replace("❯ /", "❯ /tmp/"))).isEmpty())
         assertTrue(SlashActions.options(TabAgent.Codex, codex.copy(record = record.copy(state = "working"))).isEmpty())
-        assertTrue(SlashActions.options(TabAgent.Claude, claude.copy(tail = claude.tail.replace("available commands", "…"))).none { it.slash == SlashCommand.Help })
+        assertTrue(SlashActions.options(TabAgent.Claude, claude.copy(tail = claude.tail.replace("Show help and available commands", "Show hints…"))).none { it.slash == SlashCommand.Help })
+    }
+
+    @Test fun aNarrowClaudeMenuResolvesOnlyACapturedDescriptionMatchingTheVisibleWords() {
+        val input = "────\n❯ /he\n────\n  ❯ /help       Show help and\n                available com…\n    /doctor     Health-check …\n    ↓ 8 more"
+        val choice = SlashActions.options(TabAgent.Claude, claude.copy(tail = input)).single()
+        assertEquals("/help\nShow help and available commands", choice.detail)
+        assertEquals("\r", choice.input)
+        assertTrue(SlashActions.options(TabAgent.Claude, claude.copy(tail = input.replace("available com", "upload sample"))).isEmpty())
     }
 
     @Test fun ranksAfterConfirmedExecutionAndNeverLearnsFromAnArgumentDraft() {

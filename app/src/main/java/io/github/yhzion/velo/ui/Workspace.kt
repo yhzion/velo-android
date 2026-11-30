@@ -723,10 +723,15 @@ internal fun Workspace(
     }
     LaunchedEffect(slashTicket) {
         if (slashTyping) {
-            // Coalesce input bursts, then wait for the core's 180 ms live-screen quiet period.
-            kotlinx.coroutines.delay(220L)
-            val id = dialState.caps.entries.filter { DialRole.of(it.key) == DialRole.Next }.maxByOrNull { it.value.right }?.key
-            if (id != null) dialState.showSlash(id)
+            // A keyboard resize or a TUI repaint can outlast the first quiet period.
+            // Stop on any intervening user interaction, even if the dial has since closed.
+            val interaction = dialState.interactionVersion
+            for (quiet in listOf(220L, 350L, 750L)) {
+                kotlinx.coroutines.delay(quiet)
+                if (dialState.interactionVersion != interaction || dialState.key != null) break
+                val id = dialState.caps.entries.filter { DialRole.of(it.key) == DialRole.Next }.maxByOrNull { it.value.right }?.key
+                if (id != null) dialState.showSlash(id)
+            }
         }
     }
     LaunchedEffect(dialPane, dialReport?.activity, dialReport?.since, dialReport?.kind, hasActionDial) {

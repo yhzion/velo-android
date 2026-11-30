@@ -46,12 +46,14 @@ internal object SlashActions {
             allowed = codex
         }
         val rows = mutableListOf<Row>()
+        var descriptionIndent = 0
         for (line in menu) {
             val m = menuRow.matchEntire(line)
             if (m == null) {
-                if (agent != TabAgent.Claude || rows.isEmpty() || !line.startsWith("                        ")) return emptyList()
+                if (agent != TabAgent.Claude || rows.isEmpty() || line.takeWhile { it == ' ' }.length < descriptionIndent) return emptyList()
                 rows[rows.lastIndex] = rows.last().copy(detail = rows.last().detail + " " + line.trim())
             } else {
+                descriptionIndent = m.groups[4]!!.range.first
                 val mark = m.groupValues[2]
                 if (mark.isNotEmpty() && mark != "$marker ") return emptyList()
                 rows += Row(m.groupValues[3], m.groupValues[4], mark.isNotEmpty())
@@ -61,10 +63,24 @@ internal object SlashActions {
         val cursor = rows.indexOfFirst { it.selected }
         return rows.mapIndexedNotNull { index, row ->
             val command = allowed.find { it.spelling == row.command && it.spelling.startsWith(input) } ?: return@mapIndexedNotNull null
-            if (row.detail.endsWith("…") || row.detail.endsWith("...")) return@mapIndexedNotNull null
+            val detail = if (row.detail.endsWith("…")) {
+                // Both the command token and the visible description must agree with the
+                // full string captured from the same CLI. Never expand an unknown option.
+                val canonical = when (command) {
+                    SlashCommand.Help -> "Show help and available commands"
+                    SlashCommand.AddDir -> "Add a working directory"
+                    SlashCommand.Status -> "show current session configuration and token usage"
+                    SlashCommand.Theme -> "Change the theme"
+                    SlashCommand.Model -> "choose what model and reasoning effort to use"
+                    else -> return@mapIndexedNotNull null
+                }
+                val visible = row.detail.dropLast(1)
+                if (visible.length < 4 || !canonical.startsWith(visible)) return@mapIndexedNotNull null
+                canonical
+            } else row.detail.takeUnless { it.endsWith("...") } ?: return@mapIndexedNotNull null
             val arrow = if (index < cursor) "\u001b[A" else "\u001b[B"
             val hint = if (command.argument) "\nType the required argument in the terminal." else ""
-            ActionOption(command.label, command.spelling + "\n" + row.detail + hint,
+            ActionOption(command.label, command.spelling + "\n" + detail + hint,
                 arrow.repeat(abs(index-cursor)) + if (command.argument) "\t" else "\r", slash = command)
         }
     }
