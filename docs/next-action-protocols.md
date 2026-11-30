@@ -4,6 +4,14 @@ The Android workspace exposes `AppController.nextActions`. Open a menu on the ma
 
 The native core checks the selected session, active window, focused block, live terminal snapshot, viewport, quiet period, pending input, foreground owner and report version. It copies at most 48 visible trailing rows and 16 KiB. The stricter `paneScreen` and `paneWrite` modes coexist with the existing notification path. The ordinary Rex PTY protocol checks the owner's current status and process before sending one write. Another client can still act between the last server check and the write. An endpoint that owns the request can compare and consume its handle in the same event loop.
 
+## Concurrent answers on an ordinary terminal
+
+Rex `0.1.0-snapshot.2755` (API revision 28) describes `com.superlogical.terminal.write` as a queue operation. Its only argument is `data`, and success reports the number of queued bytes. Inspect the installed contract with `rex api describe com.superlogical.terminal.write --json`. The separate `program_status` method reads the current report. `session.own_block` governs preferences such as terminal size. `client.reply` answers a Rex client request identified by its call ID. Neither operation consumes a question displayed by a CLI in its own terminal. [Rex server API](https://www.superlogical.com/rex/docs/reference/api)
+
+For the ordinary terminal path to clear its merge gate, the receiver must bind the displayed question to an authoritative, one-use identity. At response time it must reject a changed target or question and serialize consumption with every input path that can answer it. A queued manual answer must invalidate the old selection before another write can be accepted, even if the next screen has not yet been drawn. A reused prompt label or identical visible text cannot revive a consumed identity. Where the CLI can change its own question independently, the binding must cover that transition as well. A local lock around just the Android client's requests cannot provide this guarantee.
+
+The Antigravity pane provider already owns its original ACP request. Run `python3 tools/next-actions/test_competing_answers.py -v` to exercise that path with a private Rex server, a fixture ACP peer and two independent socket clients. The test checks the winning response ID, rejection of a second confirmation, and rejection of old selections after both a socket response and a direct terminal choice. The peer records choices and executes no tools. This covers the provider; the ordinary terminal merge gate remains open.
+
 ## Supported dialects and verification
 
 The verification host ran Rex API revision 27. The Android checks used a dedicated, muted Android 37 emulator, an actual SSH server, a private Rex fixture session and the debug application. None required enabling an accessibility service.
