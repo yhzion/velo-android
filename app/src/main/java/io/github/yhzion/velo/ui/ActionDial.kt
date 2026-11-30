@@ -324,12 +324,16 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
     val info = actionAddress(state.conn.state)?.let { state.conn.state.blocks[it.block] }
     val waiting = role == DialRole.Next && state.answerable && info?.activity == "blocked" && info.kind in setOf("question","permission")
     val signal = if (role == DialRole.Next) when {
-        waiting || info?.activity == "done" -> Color(0xFF58A6FF)
-        info?.activity == "error" -> Color(0xFFFF7B72)
+        waiting || (info?.activity == "done" && info.since != null) -> Color(0xFF58A6FF)
+        info?.activity == "error" && info.since != null -> Color(0xFFFF7B72)
         else -> null
     } else null
     val ctx = LocalView.current.context
     val motion = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    var lastPigment by remember(id) { mutableStateOf(Color.Transparent) }
+    SideEffect { if (signal != null) lastPigment = signal }
+    val pigment = signal ?: lastPigment
+    val light by animateFloatAsState(if (signal == null) 0f else 1f, tween(if (motion) 100 else 0), label = "Pane light")
     var blink by remember { mutableFloatStateOf(.55f) }
     LaunchedEffect(waiting, info?.since, state.role == DialRole.Next, motion) {
         blink = .55f
@@ -351,11 +355,12 @@ internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, 
         }) {
             val r = size.minDimension * .45f
             val c = center + Offset(0f, (-1f + travel * 2f).dp.toPx())
-            if (signal != null) {
+            if (light > 0f) {
+                val intensity = light * blink
                 val center = center + Offset(r*.08f,r*.87f)
-                drawOval(Brush.radialGradient(listOf(signal.copy(alpha=blink*.78f), signal.copy(alpha=blink*.13f),Color.Transparent), center, r*1.24f),
+                drawOval(Brush.radialGradient(listOf(pigment.copy(alpha=intensity*.78f), pigment.copy(alpha=intensity*.13f),Color.Transparent), center, r*1.24f),
                     Offset(center.x-r*1.18f, center.y-r*.41f), Size(r*2.36f,r*.92f))
-                drawArc(signal.copy(alpha=blink*.65f), 51f, 78f, false,
+                drawArc(pigment.copy(alpha=intensity*.65f), 51f, 78f, false,
                     topLeft=c-Offset(r,r*.90f), size=Size(2*r,2.02f*r), style=Stroke(.85.dp.toPx()))
             }
             val shadow = c + Offset(.6.dp.toPx(), 2.3.dp.toPx())
