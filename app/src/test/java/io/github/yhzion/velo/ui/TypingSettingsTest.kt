@@ -250,6 +250,29 @@ class TypingSettingsTest {
         assertEquals(listOf("blue" to "medium"), sounds.previews)
     }
 
+    @Test fun aSecondPickBeforeTheFirstTapEndsIsFeltWholeAsItIsHeard() {
+        show()
+        bringTryBar()
+        val tab = keyTestTag("Tab", "keyboard-try")
+        val up = pixelsOf(tab)
+        compose.mainClock.autoAdvance = false
+        node("keyboard-feel-water").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(60)
+        node("keyboard-feel-felt").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeByFrame()
+        // Each preview plays its press and its release, and nothing takes a release back: the feel keeps the same beat.
+        assertEquals(listOf("water" to "medium", "felt" to "medium"), sounds.previews)
+        assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down)), out.played)
+        // The first tap's release, with the key still down for the second.
+        compose.mainClock.advanceTimeBy(60)
+        assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down), mark(KeyMoment.Up)), out.played)
+        assertTrue("Tab stays down for the second tap", pixelsOf(tab) != up)
+        compose.mainClock.autoAdvance = true
+        letTheTapEnd()
+        assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down), mark(KeyMoment.Up), mark(KeyMoment.Up)), out.played)
+        assertEquals("Tab is back up", up, pixelsOf(tab))
+    }
+
     @Test fun theChosenFeelPickedAgainIsPlayedAgain() {
         show()
         node("keyboard-feel-hand").performScrollTo().performClick()
@@ -448,6 +471,23 @@ class TypingSettingsTest {
         node("keyboard-feel-felt").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertFalse(typing.tapAsked.last().tabHeld)
+    }
+
+    @Test fun aFingerLandingOnTabDuringATapLeavesTheTapsReleaseToBeFelt() {
+        show()
+        bringTryBar()
+        compose.mainClock.autoAdvance = false
+        node("keyboard-feel-water").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(40)
+        tryKey("Tab").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(200)
+        // The tap's press, the finger's press, then the tap's release on its beat: the sound's preview plays its own too.
+        assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down), mark(KeyMoment.Up)), out.played)
+        tryKey("Tab").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(mark(KeyMoment.Up), out.played.last())
+        assertEquals(4, out.played.size)
     }
 
     // ---- The Try it bar ----

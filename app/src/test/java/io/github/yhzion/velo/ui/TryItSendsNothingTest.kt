@@ -64,6 +64,7 @@ class TryItSendsNothingTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private var app: AppController? = null
     private var settingsOpen by mutableStateOf(false)
+    private lateinit var host: FakeSettingsHost
 
     private val state = UiState(status = "connected", server = "velo", session = "s", focused = "a",
         windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))), window = "w1")
@@ -84,7 +85,7 @@ class TryItSendsNothingTest {
         compose.setContent {
             val view: View = LocalView.current
             val context = LocalContext.current
-            val host = remember { FakeSettingsHost(context) }
+            val host = remember { FakeSettingsHost(context).also { host = it } }
             val layer = remember { OverlayLayer() }
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
@@ -131,6 +132,17 @@ class TryItSendsNothingTest {
         // Ctrl latched, then a key that would have taken it.
         for (key in listOf("Ctrl", "Enter")) compose.onNodeWithContentDescription(tryKeyName(key)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
+        // The taps that answer a change press the bar's Tab on their own: a feel, a loudness, a sense switched off and on.
+        for (pick in listOf("keyboard-feel-water", "keyboard-haptics-row", "keyboard-haptics-row")) {
+            compose.onNodeWithTag(pick, useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeBy(400)
+            compose.waitForIdle()
+        }
+        compose.onNodeWithContentDescription("Loud").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals("water", host.settings.keySound)
+        assertEquals("loud", host.settings.keySoundVolume)
         assertEquals(emptyList<Triple<String, Int, Int>>(), ShadowVeloCore.keys.toList())
     }
 }

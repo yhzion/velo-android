@@ -196,17 +196,23 @@ test "the hint follows the note, unless neither sense is on" {
     // With the haptics alone on, the phone's mode is not spoken of.
     try testing.expectEqual(Hint.press, group(true, false, ringer_silent).hint);
     try testing.expectEqual(Hint.only_move, group(false, false, ringer_silent).hint);
-    // Wherever a note is shown, the hint names the same state.
-    for ([_]bool{ false, true }) |haptics| {
-        for ([_]bool{ false, true }) |sounds| {
-            for ([_]i32{ ringer_silent, ringer_vibrate, ringer_normal, ringer_unknown }) |mode| {
-                const g = group(haptics, sounds, mode);
-                switch (g.note) {
-                    .vibrate => try testing.expectEqual(Hint.vibrate, g.hint),
-                    .muted => try testing.expectEqual(Hint.muted, g.hint),
-                    .none => try testing.expect(g.hint == .press or g.hint == .only_move),
-                }
-            }
+}
+
+test "the note and the hint of every state" {
+    const modes = [_]i32{ ringer_silent, ringer_vibrate, ringer_normal, ringer_unknown, 3, -7 };
+    // By (haptics, key sounds), then by the ringer mode in the order of `modes`.
+    const Want = struct { haptics: bool, sounds: bool, notes: [modes.len]Note, hints: [modes.len]Hint };
+    const table = [_]Want{
+        .{ .haptics = true, .sounds = true, .notes = .{ .muted, .vibrate, .none, .none, .none, .none }, .hints = .{ .muted, .vibrate, .press, .press, .press, .press } },
+        .{ .haptics = false, .sounds = true, .notes = .{ .muted, .vibrate, .none, .none, .none, .none }, .hints = .{ .muted, .vibrate, .press, .press, .press, .press } },
+        .{ .haptics = true, .sounds = false, .notes = @splat(.none), .hints = @splat(.press) },
+        .{ .haptics = false, .sounds = false, .notes = @splat(.none), .hints = @splat(.only_move) },
+    };
+    for (table) |want| {
+        for (modes, 0..) |mode, i| {
+            const g = group(want.haptics, want.sounds, mode);
+            try testing.expectEqual(want.notes[i], g.note);
+            try testing.expectEqual(want.hints[i], g.hint);
         }
     }
 }

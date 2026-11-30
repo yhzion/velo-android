@@ -49,7 +49,6 @@ import io.github.yhzion.velo.ui.theme.paragraph
 import io.github.yhzion.velo.ui.theme.rounded
 import io.github.yhzion.velo.ui.theme.textAt
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -91,13 +90,18 @@ internal fun tryKeyPosition(key: String): Float = (TryKeys.indexOf(key).coerceAt
  * The tap that answers a change of setting (board SetTyping `tap`): the bar's Tab key is shown going down and, after
  * the rules' time, coming back up, and it is felt and heard as far as the senses are on, as the group is set at that
  * moment. Whether a change is answered is the core's ([TypingFeelRules.tap]).
+ *
+ * The sound of a tap is one call that plays its press and its release, and nothing takes the release back. So every
+ * tap is felt whole too: its release is felt the rules' time after its press, whatever follows it (another pick before
+ * it ends, a finger on the key), and the feel stays on the sound's beat.
  */
 private class AnsweringTap(private val scope: CoroutineScope) {
     /** Whether the bar draws the key down now, with no finger on it. */
     var shown by mutableStateOf(false)
         private set
     private var held = false
-    private var rise: Job? = null
+    /** The taps whose release is still to come. */
+    private var down = 0
     lateinit var rules: TypingFeelRules
     lateinit var feel: KeyFeelPlayer
     lateinit var sounds: TypingSounds
@@ -108,25 +112,22 @@ private class AnsweringTap(private val scope: CoroutineScope) {
     fun answer(change: TypingChange, on: Boolean = true) {
         val s = settings
         if (!rules.tap(change, on, s.haptics, s.keySounds, held)) return
-        // A tap that follows one still down takes its place: the key stays down and comes up once.
-        rise?.cancel()
+        // A tap that follows one still down keeps the key down: it comes up with the last one's release.
+        down++
         shown = true
         feel.play(group, KeyMoment.Down)
         sounds.preview(s.keySound, s.keySoundVolume)
-        rise = scope.launch {
+        scope.launch {
             delay(rules.tapMillis.toLong())
-            shown = false
+            if (--down == 0) shown = false
             feel.play(group, KeyMoment.Up)
         }
     }
 
-    /** A finger did [touch] on the key: from its landing the key answers for itself, and the tap shown is over. */
+    /** A finger did [touch] on the key: from its landing the finger holds the face, and the tap is no longer shown. */
     fun finger(touch: KeyTouch) {
         held = touch == KeyTouch.Down
-        if (held) {
-            rise?.cancel()
-            shown = false
-        }
+        if (held) shown = false
     }
 }
 

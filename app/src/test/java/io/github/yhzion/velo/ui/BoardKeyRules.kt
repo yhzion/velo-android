@@ -21,10 +21,16 @@ val BoardKeyGroups: Map<String, KeyCapGroup> =
 val BoardKeyRules: KeyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
 
 /**
- * Typing group rules that dim nothing and say nothing of the phone: what a test that only draws the Keyboard settings
- * provides as [LocalTypingFeelRules] (#402).
+ * Typing group rules that dim nothing, say nothing of the phone and answer every change with a tap: what a test that
+ * only draws the Keyboard settings provides as [LocalTypingFeelRules] (#402). One for all, so it keeps nothing and no
+ * test can change its answers for the next.
  */
-val BoardTypingRules: TypingFeelRules = FakeTypingFeelRules()
+val BoardTypingRules: TypingFeelRules = object : TypingFeelRules {
+    private val plain = TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)
+    override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int) = plain
+    override fun tap(change: TypingChange, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean) = true
+    override val tapMillis = 110
+}
 
 /** [content] with [BoardKeyRules], and [BoardTypingRules] for a test that draws the Keyboard settings. */
 @Composable
