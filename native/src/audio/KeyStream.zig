@@ -12,14 +12,16 @@
 //!   for each sample rate a stream came up with. Opening and closing a stream wait on the audio
 //!   service, and rendering the voices takes tens of milliseconds.
 //! - AAudio's real-time thread runs `onData`: `KeyPlayer.fill`, with no lock and no allocation.
-//! - AAudio's error thread runs `onError` when the stream is cut off (the output device went
-//!   away). AAudio forbids closing a stream there, so it only marks the stream lost and wakes
-//!   the stream's thread, which closes it and opens another on the device that is there now.
+//! - AAudio runs `onError` when the stream is cut off (the output device went away), on a
+//!   thread of its own or on the real-time thread once its last callback is done. AAudio
+//!   forbids closing a stream there, so it only marks the stream lost and wakes the stream's
+//!   thread, which closes it and opens another on the device that is there now.
 //!
 //! A stream that cannot open (no output device, as on an emulator started without audio) leaves
 //! the state `failed` and is tried again at the next `open`. Nothing here is fatal.
 //!
-//! Only the pure part (`latencyMicros`) is tested on the host: the rest needs libaaudio.
+//! Only the pure parts are tested on the host (`nextStep`, `latencyMicros`, the report's
+//! order and the state's codes): the rest needs libaaudio.
 const std = @import("std");
 const jni = @import("../sys/jni.zig");
 const Trace = @import("pane").Trace;
@@ -178,7 +180,8 @@ var channel_count = std.atomic.Value(u32).init(0);
 var state = std.atomic.Value(State).init(.closed);
 /// Counts the streams opened; `onError` gets the count of its stream as its user data.
 var generation: usize = 0;
-/// The `generation` of the stream `onError` last reported lost; 0 for none.
+/// The newest `generation` `onError` reported lost; 0 for none. Only ever raised, so a late
+/// report about an older stream cannot hide one about the current stream.
 var lost_generation = std.atomic.Value(usize).init(0);
 
 /// The voices at the rate of the last stream. The stream's thread alone touches it, and only
@@ -203,8 +206,9 @@ fn want(value: bool) void {
     wanted = value;
     dirty = true;
     if (!serving) {
-        // No thread yet and none needed to close nothing.
-        if (!value) return;
+        // No thread yet and none needed to close nothing. A thread that could not be made left
+        // the state failed: with no stream wanted, it is closed.
+        if (!value) return state.store(.closed, .release);
         const thread = std.Thread.spawn(.{}, serve, .{}) catch {
             jni.log(.err, "keysound: no thread for the stream; key sounds stay off", .{});
             state.store(.failed, .release);
@@ -241,8 +245,9 @@ pub fn framesRendered() u64 {
     return player.frames.load(.monotonic);
 }
 
-/// What the stream says of itself now. It asks the audio service for the timestamp: a few
-/// binder-free calls, but it waits for a close in progress, so not for the main thread.
+/// What the stream says of itself now: a few reads of the stream's own counters and its last
+/// timestamp, under the lock that keeps the stream from being closed meanwhile. That lock is
+/// held only briefly, never across an open or a close.
 pub fn report() Report {
     _ = std.c.pthread_mutex_lock(&stream_lock);
     defer _ = std.c.pthread_mutex_unlock(&stream_lock);
@@ -265,6 +270,17 @@ pub fn report() Report {
 
 // ---- The stream's thread ----
 
+/// What the stream's thread does when it wakes: close the stream it has, open a new one, both
+/// (a stream that was lost is replaced), or neither.
+pub const Step = struct { shut: bool, start: bool };
+
+/// The thread's next step from three facts: whether a stream is wanted (`want_open`), whether
+/// one is open (`is_open`), and whether the open one was reported lost (`lost`).
+pub fn nextStep(want_open: bool, is_open: bool, lost: bool) Step {
+    const shut_it = is_open and (!want_open or lost);
+    return .{ .shut = shut_it, .start = want_open and (!is_open or shut_it) };
+}
+
 fn serve() void {
     Trace.nameThread("velo-", "keysound");
     _ = std.c.pthread_mutex_lock(&lock);
@@ -274,15 +290,12 @@ fn serve() void {
         const want_open = wanted;
         _ = std.c.pthread_mutex_unlock(&lock);
 
-        const is_open = stream != null;
-        const lost = is_open and lost_generation.load(.acquire) == generation;
-        if (is_open and (!want_open or lost)) shut();
-        if (stream == null) {
-            if (want_open) {
-                if (!start()) state.store(.failed, .release);
-            } else {
-                state.store(.closed, .release);
-            }
+        const step = nextStep(want_open, stream != null, lost_generation.load(.acquire) == generation);
+        if (step.shut) shut();
+        if (step.start) {
+            if (!start()) state.store(.failed, .release);
+        } else if (!want_open) {
+            state.store(.closed, .release);
         }
 
         _ = std.c.pthread_mutex_lock(&lock);
@@ -410,7 +423,7 @@ fn onData(_: *AAudioStream, _: ?*anyopaque, audio: ?*anyopaque, frames: i32) cal
 /// way. The stream may not be stopped or closed here; the stream's thread does it.
 fn onError(_: *AAudioStream, user: ?*anyopaque, err: i32) callconv(.c) void {
     jni.log(.warn, "keysound: the stream failed: {s}; it is opened again", .{std.mem.span(AAudio_convertResultToText(err))});
-    lost_generation.store(@intFromPtr(user), .release);
+    _ = lost_generation.fetchMax(@intFromPtr(user), .acq_rel);
     _ = std.c.pthread_mutex_lock(&lock);
     defer _ = std.c.pthread_mutex_unlock(&lock);
     dirty = true;
@@ -420,6 +433,30 @@ fn onError(_: *AAudioStream, user: ?*anyopaque, err: i32) callconv(.c) void {
 // ---- Unit tests ----
 
 const testing = std.testing;
+
+test "KeyStream: the stream's thread opens, closes or replaces the stream as wanted" {
+    const Case = struct { want_open: bool, is_open: bool, lost: bool, shut: bool, start: bool };
+    const cases = [_]Case{
+        // Nothing wanted, nothing there: nothing to do. A loss reported with no stream is stale.
+        .{ .want_open = false, .is_open = false, .lost = false, .shut = false, .start = false },
+        .{ .want_open = false, .is_open = false, .lost = true, .shut = false, .start = false },
+        // No longer wanted: closed, lost or not, and not opened again.
+        .{ .want_open = false, .is_open = true, .lost = false, .shut = true, .start = false },
+        .{ .want_open = false, .is_open = true, .lost = true, .shut = true, .start = false },
+        // Wanted and not there (never opened, or the last try failed): opened.
+        .{ .want_open = true, .is_open = false, .lost = false, .shut = false, .start = true },
+        .{ .want_open = true, .is_open = false, .lost = true, .shut = false, .start = true },
+        // Wanted and playing: left alone. A wake for nothing must not restart it.
+        .{ .want_open = true, .is_open = true, .lost = false, .shut = false, .start = false },
+        // Wanted and cut off (the device went away): replaced.
+        .{ .want_open = true, .is_open = true, .lost = true, .shut = true, .start = true },
+    };
+    for (cases) |c| {
+        const step = nextStep(c.want_open, c.is_open, c.lost);
+        try testing.expectEqual(c.shut, step.shut);
+        try testing.expectEqual(c.start, step.start);
+    }
+}
 
 test "KeyStream: the output delay is what was written and not yet heard" {
     // At 48 kHz: frame 48000 was heard at t = 1 s. Now is that same instant, and 48960 frames

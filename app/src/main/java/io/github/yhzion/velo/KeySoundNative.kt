@@ -40,7 +40,7 @@ object KeySoundNative {
     /**
      * What the stream says of itself, for measuring delay (`Report` in `native/src/audio/KeyStream.zig`), at the
      * `REPORT_*` indexes; every number is 0 with no stream, and the delay [NO_LATENCY] until the stream has one to give.
-     * Null without memory. It waits for a close in progress: not for the main thread.
+     * Null without memory. A few reads of the stream's own counters: it waits for no open and no close.
      */
     @JvmStatic external fun report(): IntArray?
 

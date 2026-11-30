@@ -236,6 +236,28 @@ class KeySoundsTest {
         assertEquals(KeySoundNative.RINGER_UNKNOWN, core.asked.last().ringerMode)
     }
 
+    @Test fun aReadThatLandsBehindIsNotTrustedOnTheWayBack() {
+        // In front on a ringing phone, and gone again before the mode was read: that read's answer lands while the
+        // app is behind. The phone is then silenced, unheard. Back in front, with the new read still waiting, the old
+        // answer must not be the mode a press goes by.
+        holdSystemCalls = true
+        audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        sounds.foreground(true)
+        val firstRead = heldCalls.removeFirst()
+        sounds.foreground(false)
+        heldCalls.clear()
+        firstRead()
+        settle()
+        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+        sounds.foreground(true)
+        settle()
+
+        press()
+        assertTrue(core.streamAsks.isEmpty())
+        assertTrue(core.played.isEmpty())
+        assertEquals(KeySoundNative.RINGER_UNKNOWN, core.asked.last().ringerMode)
+    }
+
     @Test fun aRingerModeReadForAnEarlierTimeInFrontIsDropped() {
         // In front on a ringing phone, the read still waiting; then behind; then in front again on a silent one.
         holdSystemCalls = true

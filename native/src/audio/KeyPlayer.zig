@@ -248,6 +248,19 @@ test "KeyPlayer: repeat ticks alternate and follow the level curve" {
     }
     // -14 dB at the start of the hold, -22 dB from 0.6 s on: 8 dB apart.
     try testing.expectApproxEqAbs(KeyMixer.dbToGain(-8.0), peaks[1] / peaks[0], 1e-3);
+
+    // A tick sounds where its key is: at the bar's right edge, the right channel is the louder.
+    var player = steadyPlayer();
+    player.attach(&bank);
+    try testing.expect(player.repeatTick(0.0, false, 1.0));
+    player.fill(&out, 2);
+    const right_edge = KeyMixer.panGains(KeyMixer.panForPosition(1.0));
+    try testing.expect(right_edge.right > right_edge.left);
+    const level = KeyMixer.default_master_gain * KeyMixer.repeatGain(0.0);
+    for (bank.samples(.tick_a, 0), 0..) |s, i| {
+        try testing.expectApproxEqAbs(s * level * right_edge.left, out[i * 2], 1e-6);
+        try testing.expectApproxEqAbs(s * level * right_edge.right, out[i * 2 + 1], 1e-6);
+    }
 }
 
 test "KeyPlayer: one channel gets the two mixed down, more than two get the first two" {
