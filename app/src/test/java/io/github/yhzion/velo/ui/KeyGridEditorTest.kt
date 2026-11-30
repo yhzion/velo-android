@@ -81,6 +81,8 @@ class KeyGridEditorTest {
             view = live.attach(LocalView.current)
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
+                // The answers chosen for the key feel table (#384): constants, which the view records.
+                LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.TwoRows),
             ) {
                 VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) } }
@@ -554,5 +556,13 @@ class KeyGridEditorTest {
         const val Editor = "keyboard-key-grid-editor"
         /** No haptic played: Robolectric's shadow starts at -1. */
         const val NoHaptic = -1
+
+        /** The answers chosen for the editor's moments (#384), as the one row's tests choose them. */
+        val EditorFeels = mapOf(
+            KeyMoment.Lift to Haptic.Constant(HapticFeedbackConstants.LONG_PRESS),
+            KeyMoment.Cross to Haptic.Constant(HapticFeedbackConstants.SEGMENT_TICK),
+            KeyMoment.Drop to Haptic.Constant(HapticFeedbackConstants.CONFIRM),
+            KeyMoment.Remove to Haptic.Constant(HapticFeedbackConstants.REJECT),
+        )
     }
 }
