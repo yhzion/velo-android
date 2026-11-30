@@ -145,8 +145,8 @@ private class AnsweringTap(private val scope: CoroutineScope, private val uptime
 }
 
 /**
- * Typing: Keep keyboard open, Haptic feedback and Key sounds; under Key sounds, what a phone on vibrate or muted does
- * to them; Volume; the key feels; the Try it bar and the line under it. Each save is answered at once: a feel or a
+ * Typing: Keep keyboard open, Haptic feedback and Key sounds; under Key sounds, what keeps them silent now (a phone on
+ * vibrate or muted, an audio output too slow for them); Volume; the key feels; the Try it bar and the line under it. Each save is answered at once: a feel or a
  * loudness picked, or a sense switched on, taps the bar's Tab key ([AnsweringTap]).
  */
 @Composable
@@ -181,7 +181,7 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
         group.note.words?.let { words ->
             // Said once as it comes and as it changes: the phone was silenced or let ring, or the output was judged too
             // slow, while the page is open.
-            WarningNote(words, Modifier.groupBleed().padding(start = space.s12, end = space.s12, bottom = space.s12).testTag("keyboard-ringer-note")
+            WarningNote(words, Modifier.groupBleed().padding(start = space.s12, end = space.s12, bottom = space.s12).testTag("keyboard-silence-note")
                 .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })
         }
         GroupDivider()

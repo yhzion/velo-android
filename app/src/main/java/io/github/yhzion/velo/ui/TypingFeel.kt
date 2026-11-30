@@ -9,7 +9,7 @@ import io.github.yhzion.velo.TypingFeelNative
 // loudnesses.
 
 /** What the group says under Key sounds of what keeps them silent, the phone or the audio output: the core's `Note`. */
-enum class PhoneNote(val code: Int, internal val zigName: String, val words: String?) {
+enum class SilenceNote(val code: Int, internal val zigName: String, val words: String?) {
     None(0, "none", null),
     Vibrate(1, "vibrate", "Your phone is on vibrate, so keys make no sound."),
     Muted(2, "muted", "Your phone is muted, so keys make no sound."),
@@ -17,7 +17,7 @@ enum class PhoneNote(val code: Int, internal val zigName: String, val words: Str
     Paused(3, "paused", "Paused: this audio output is too slow.");
 
     companion object {
-        fun ofCode(code: Int): PhoneNote = entries.firstOrNull { it.code == code } ?: None
+        fun ofCode(code: Int): SilenceNote = entries.firstOrNull { it.code == code } ?: None
     }
 }
 
@@ -50,11 +50,11 @@ enum class TypingChange(val code: Int, internal val zigName: String) {
  * The group as it is shown: Volume cannot be chosen while [volumeDimmed], nor a key feel while [feelDimmed], when a
  * line says why; [note] is said under Key sounds, [hint] under the Try it bar.
  */
-data class TypingGroup(val volumeDimmed: Boolean, val feelDimmed: Boolean, val note: PhoneNote, val hint: TryHint) {
+data class TypingGroup(val volumeDimmed: Boolean, val feelDimmed: Boolean, val note: SilenceNote, val hint: TryHint) {
     companion object {
         /** A group packed as the core packs it (`TypingFeel.zig` `pack`). */
         fun unpack(packed: Int): TypingGroup =
-            TypingGroup(packed and 1 != 0, packed and 2 != 0, PhoneNote.ofCode((packed shr 2) and 3), TryHint.ofCode((packed shr 4) and 7))
+            TypingGroup(packed and 1 != 0, packed and 2 != 0, SilenceNote.ofCode((packed shr 2) and 3), TryHint.ofCode((packed shr 4) and 7))
     }
 }
 

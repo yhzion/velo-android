@@ -25,7 +25,9 @@ import io.github.yhzion.velo.ui.KeyStroke
 import io.github.yhzion.velo.ui.KeyboardSettings
 import io.github.yhzion.velo.ui.LocalSettingsOpen
 import io.github.yhzion.velo.ui.SettingsOpen
+import io.github.yhzion.velo.ui.SilenceNote
 import io.github.yhzion.velo.ui.StartPreviewActivity
+import io.github.yhzion.velo.ui.TryHint
 import io.github.yhzion.velo.ui.TypingSounds
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -144,7 +146,7 @@ class KeyBarEditorInstrumentation : Instrumentation() {
         expectSaid("T5", "Tab, position 4 of 12", mark)
         // The words leave once they were said: the next same move is said again by a new node.
         Thread.sleep(2_500)
-        check(liveNodes().isEmpty()) { "the note stays after it was said: ${liveNodes()}" }
+        check(announcements().isEmpty()) { "the note stays after it was said: ${announcements()}" }
         note("T5 the note is gone 2.5 s after the move")
 
         // T6: Remove takes the key off the bar, and the list's key is ticked off.
@@ -190,7 +192,7 @@ class KeyBarEditorInstrumentation : Instrumentation() {
 
         // T9: Typing's switches say their names, what they do, and whether they are on.
         for ((name, words) in listOf("Haptic feedback" to "Each key clicks as it goes down and comes back up.",
-            "Key sounds" to "Only while the phone's sound is on.")) {
+            "Key sounds" to "Only while your phone's sound is on.")) {
             val row = nodes().first { it.isCheckable && it.said().contains(name) }
             note("T9 $name: class=${row.className} checked=${row.isChecked} state=${row.stateDescription} said=${row.said()}")
             check(row.isChecked && row.said().containsAll(listOf(name, words))) { "$name says ${row.said()}" }
@@ -381,6 +383,12 @@ class KeyBarEditorInstrumentation : Instrumentation() {
 
     private fun liveNodes() = nodes().filter { it.liveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE }.map { "${it.liveRegion}:${it.contentDescription ?: it.text}" }
 
+    /**
+     * The live regions that are an announcement: Typing's standing lines, the note under Key sounds and the line under
+     * the Try it bar (#402), are polite live regions too, and they stay on the page.
+     */
+    private fun announcements() = liveNodes().filterNot { live -> TypingLines.any { live.endsWith(":$it") } }
+
     /** [words] were said after [mark]: a polite live region holds them now, and an event told of it. */
     private fun expectSaid(step: String, words: String, mark: Int) {
         val live = liveNodes()
@@ -408,6 +416,9 @@ class KeyBarEditorInstrumentation : Instrumentation() {
         val MOVES = setOf("Move earlier", "Move later", "Remove")
     }
 }
+
+/** What Typing's two standing lines can say, whatever the phone's state. */
+private val TypingLines = TryHint.entries.map { it.words } + SilenceNote.entries.mapNotNull { it.words }
 
 /** No key sounds: this instrumentation is about the key bar's editor, and the phone it runs on stays silent. */
 private object NoTypingSounds : TypingSounds {

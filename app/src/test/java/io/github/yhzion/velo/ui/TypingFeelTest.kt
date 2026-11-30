@@ -13,31 +13,31 @@ import java.io.File
  */
 class TypingFeelTest {
     @Test fun aGroupUnpacksAsTheCorePacksIt() {
-        // The values of `test "a group crosses JNI in six bits"` in TypingFeel.zig.
-        val plain = TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)
+        // The values of `test "a group crosses JNI in seven bits"` in TypingFeel.zig.
+        val plain = TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.None, hint = TryHint.Press)
         assertEquals(plain, TypingGroup.unpack(0))
         assertEquals(plain.copy(volumeDimmed = true), TypingGroup.unpack(0b01))
         assertEquals(plain.copy(feelDimmed = true), TypingGroup.unpack(0b10))
-        assertEquals(plain.copy(note = PhoneNote.Vibrate), TypingGroup.unpack(0b0100))
-        assertEquals(plain.copy(note = PhoneNote.Muted), TypingGroup.unpack(0b1000))
+        assertEquals(plain.copy(note = SilenceNote.Vibrate), TypingGroup.unpack(0b0100))
+        assertEquals(plain.copy(note = SilenceNote.Muted), TypingGroup.unpack(0b1000))
         assertEquals(plain.copy(hint = TryHint.Vibrate), TypingGroup.unpack(0b01_0000))
         assertEquals(plain.copy(hint = TryHint.Muted), TypingGroup.unpack(0b10_0000))
-        assertEquals(TypingGroup(volumeDimmed = true, feelDimmed = true, note = PhoneNote.None, hint = TryHint.OnlyMove), TypingGroup.unpack(0b11_0011))
-        assertEquals(plain.copy(note = PhoneNote.Muted, hint = TryHint.Muted), TypingGroup.unpack(0b10_1000))
-        assertEquals(plain.copy(note = PhoneNote.Vibrate, hint = TryHint.Vibrate), TypingGroup.unpack(0b01_0100))
+        assertEquals(TypingGroup(volumeDimmed = true, feelDimmed = true, note = SilenceNote.None, hint = TryHint.OnlyMove), TypingGroup.unpack(0b11_0011))
+        assertEquals(plain.copy(note = SilenceNote.Muted, hint = TryHint.Muted), TypingGroup.unpack(0b10_1000))
+        assertEquals(plain.copy(note = SilenceNote.Vibrate, hint = TryHint.Vibrate), TypingGroup.unpack(0b01_0100))
         // The note of an output too slow, and the hint that takes a third bit.
-        assertEquals(plain.copy(note = PhoneNote.Paused), TypingGroup.unpack(0b1100))
+        assertEquals(plain.copy(note = SilenceNote.Paused), TypingGroup.unpack(0b1100))
         assertEquals(plain.copy(hint = TryHint.Paused), TypingGroup.unpack(0b100_0000))
-        assertEquals(plain.copy(note = PhoneNote.Paused, hint = TryHint.Paused), TypingGroup.unpack(0b100_1100))
+        assertEquals(plain.copy(note = SilenceNote.Paused, hint = TryHint.Paused), TypingGroup.unpack(0b100_1100))
     }
 
     @Test fun eachCodeIsTheCores() {
         val core = coreSource()
-        for (n in PhoneNote.entries) assertTrue("Note.${n.zigName} = ${n.code}", core.section("Note").has(n.zigName, n.code))
+        for (n in SilenceNote.entries) assertTrue("Note.${n.zigName} = ${n.code}", core.section("Note").has(n.zigName, n.code))
         for (h in TryHint.entries) assertTrue("Hint.${h.zigName} = ${h.code}", core.section("Hint").has(h.zigName, h.code))
         for (c in TypingChange.entries) assertTrue("Change.${c.zigName} = ${c.code}", core.section("Change").has(c.zigName, c.code))
         // And none is left out on either side.
-        assertEquals(PhoneNote.entries.size, core.section("Note").valueCount())
+        assertEquals(SilenceNote.entries.size, core.section("Note").valueCount())
         assertEquals(TryHint.entries.size, core.section("Hint").valueCount())
         assertEquals(TypingChange.entries.size, core.section("Change").valueCount())
     }
@@ -45,7 +45,7 @@ class TypingFeelTest {
     @Test fun eachSentenceIsTheOneTheCoreNamesForItsCode() {
         val core = coreSource()
         // The core writes each sentence over the value that stands for it.
-        for (n in PhoneNote.entries) n.words?.let { assertTrue(it, core.section("Note").saysOver(it, n.zigName)) }
+        for (n in SilenceNote.entries) n.words?.let { assertTrue(it, core.section("Note").saysOver(it, n.zigName)) }
         for (h in TryHint.entries) assertTrue(h.words, core.section("Hint").saysOver(h.words, h.zigName))
     }
 

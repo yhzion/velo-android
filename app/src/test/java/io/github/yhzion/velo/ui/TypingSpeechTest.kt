@@ -77,7 +77,7 @@ class TypingSpeechTest {
         val from = live.mark()
         // The gate hears of the ringer, the group asks the rules again, and their answer names the phone's state.
         sounds.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-        typing.group = typing.group.copy(note = PhoneNote.Vibrate, hint = TryHint.Vibrate)
+        typing.group = typing.group.copy(note = SilenceNote.Vibrate, hint = TryHint.Vibrate)
         live.settle()
         assertEquals(FakeTypingFeelRules.GroupAsked(true, true, AudioManager.RINGER_MODE_VIBRATE), typing.groupAsked.last())
         assertEquals(
@@ -95,16 +95,16 @@ class TypingSpeechTest {
         // state in two places, each where it can be seen.
         show(inView = "keyboard-key-sounds-row")
         val from = live.mark()
-        typing.group = typing.group.copy(note = PhoneNote.Vibrate, hint = TryHint.Vibrate)
+        typing.group = typing.group.copy(note = SilenceNote.Vibrate, hint = TryHint.Vibrate)
         live.settle()
         assertEquals(listOf(polite to listOf("Your phone is on vibrate, so keys make no sound.")), live.liveEvents(from))
     }
 
     @Test fun theNoteChangingFromVibrateToMutedIsSaidAgain() {
-        typing.group = typing.group.copy(note = PhoneNote.Vibrate, hint = TryHint.Vibrate)
+        typing.group = typing.group.copy(note = SilenceNote.Vibrate, hint = TryHint.Vibrate)
         show()
         val from = live.mark()
-        typing.group = typing.group.copy(note = PhoneNote.Muted, hint = TryHint.Muted)
+        typing.group = typing.group.copy(note = SilenceNote.Muted, hint = TryHint.Muted)
         live.settle()
         assertEquals(
             setOf(

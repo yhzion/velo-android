@@ -187,26 +187,26 @@ class TypingSettingsTest {
     }
 
     @Test fun theNoteUnderKeySoundsIsWhatTheRulesChoseAndIsSaidPolitely() {
-        typing.group = typing.group.copy(note = PhoneNote.Vibrate)
+        typing.group = typing.group.copy(note = SilenceNote.Vibrate)
         show()
-        compose.onNodeWithTag("keyboard-ringer-note").assertTextEquals("Your phone is on vibrate, so keys make no sound.").assert(polite)
-        typing.group = typing.group.copy(note = PhoneNote.Muted)
+        compose.onNodeWithTag("keyboard-silence-note").assertTextEquals("Your phone is on vibrate, so keys make no sound.").assert(polite)
+        typing.group = typing.group.copy(note = SilenceNote.Muted)
         compose.waitForIdle()
-        compose.onNodeWithTag("keyboard-ringer-note").assertTextEquals("Your phone is muted, so keys make no sound.").assert(polite)
+        compose.onNodeWithTag("keyboard-silence-note").assertTextEquals("Your phone is muted, so keys make no sound.").assert(polite)
         // An output too slow for key sounds (#385): the same place says that they pause.
-        typing.group = typing.group.copy(note = PhoneNote.Paused)
+        typing.group = typing.group.copy(note = SilenceNote.Paused)
         compose.waitForIdle()
-        compose.onNodeWithTag("keyboard-ringer-note").assertTextEquals("Paused: this audio output is too slow.").assert(polite)
-        typing.group = typing.group.copy(note = PhoneNote.None)
+        compose.onNodeWithTag("keyboard-silence-note").assertTextEquals("Paused: this audio output is too slow.").assert(polite)
+        typing.group = typing.group.copy(note = SilenceNote.None)
         compose.waitForIdle()
-        compose.onNodeWithTag("keyboard-ringer-note").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-silence-note").assertDoesNotExist()
     }
 
     @Test fun theNoteStandsBetweenKeySoundsAndVolume() {
-        typing.group = typing.group.copy(note = PhoneNote.Vibrate)
+        typing.group = typing.group.copy(note = SilenceNote.Vibrate)
         show()
-        assertTrue(topOf("keyboard-ringer-note") >= bottomOf("keyboard-key-sounds-row"))
-        assertTrue(topOf("keyboard-volume-row") >= bottomOf("keyboard-ringer-note"))
+        assertTrue(topOf("keyboard-silence-note") >= bottomOf("keyboard-key-sounds-row"))
+        assertTrue(topOf("keyboard-volume-row") >= bottomOf("keyboard-silence-note"))
     }
 
     @Test fun theLineUnderTheBarIsWhatTheRulesChoseAndIsSaidPolitely() {
@@ -283,16 +283,19 @@ class TypingSettingsTest {
         val up = pixelsOf(tab)
         compose.mainClock.autoAdvance = false
         node("keyboard-feel-water").performSemanticsAction(SemanticsActions.OnClick)
-        compose.mainClock.advanceTimeBy(60)
+        compose.mainClock.advanceTimeByFrame()
+        val down = pixelsOf(tab)
+        assertTrue("Tab is drawn down", down != up)
+        compose.mainClock.advanceTimeBy(44)
         node("keyboard-feel-felt").performSemanticsAction(SemanticsActions.OnClick)
         compose.mainClock.advanceTimeByFrame()
         // Each preview plays its press and its release, and nothing takes a release back: the feel keeps the same beat.
         assertEquals(listOf("water" to "medium", "felt" to "medium"), sounds.previews)
         assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down)), out.played)
-        // The first tap's release, with the key still down for the second.
+        // The first tap's release, two frames past, with the key still down for the second: down, not on its way up.
         compose.mainClock.advanceTimeBy(60)
         assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down), mark(KeyMoment.Up)), out.played)
-        assertTrue("Tab stays down for the second tap", pixelsOf(tab) != up)
+        assertEquals("Tab stays down for the second tap", down, pixelsOf(tab))
         compose.mainClock.autoAdvance = true
         letTheTapEnd()
         assertEquals(listOf(mark(KeyMoment.Down), mark(KeyMoment.Down), mark(KeyMoment.Up), mark(KeyMoment.Up)), out.played)
@@ -423,7 +426,7 @@ class TypingSettingsTest {
     }
 
     @Test fun theTryBarIsNeverDimmed() {
-        typing.group = TypingGroup(volumeDimmed = true, feelDimmed = true, note = PhoneNote.None, hint = TryHint.OnlyMove)
+        typing.group = TypingGroup(volumeDimmed = true, feelDimmed = true, note = SilenceNote.None, hint = TryHint.OnlyMove)
         settings.saveHaptics(false)
         settings.saveKeySounds(false)
         show()
@@ -581,6 +584,29 @@ class TypingSettingsTest {
         compose.waitForIdle()
         assertEquals(mark(KeyMoment.Up), out.played.last())
         assertEquals(4, out.played.size)
+    }
+
+    @Test fun aFingerThatLeavesTabBeforeTheTapEndsLiftsItFromItsLeaving() {
+        show()
+        bringTryBar()
+        val tab = keyTestTag("Tab", "keyboard-try")
+        val up = pixelsOf(tab)
+        compose.mainClock.autoAdvance = false
+        node("keyboard-feel-water").performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeByFrame()
+        val down = pixelsOf(tab)
+        tryKey("Tab").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals("the finger holds the face down", down, pixelsOf(tab))
+        // The finger took the key from the tap: when it leaves, well before the tap's 110 ms, the face comes up with it,
+        // and does not stay down for the rest of a tap that is no longer shown.
+        tryKey("Tab").performTouchInput { up() }
+        compose.mainClock.advanceTimeByFrame()
+        val rising = pixelsOf(tab)
+        assertTrue("Tab is on its way up from the finger's leaving", rising != down && rising != up)
+        compose.mainClock.autoAdvance = true
+        letTheTapEnd()
+        assertEquals("Tab is back up", up, pixelsOf(tab))
     }
 
     // ---- The Try it bar ----

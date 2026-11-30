@@ -7,7 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.ui.FakeTypingFeelRules
-import io.github.yhzion.velo.ui.PhoneNote
+import io.github.yhzion.velo.ui.SilenceNote
 import io.github.yhzion.velo.ui.RecordingTypingSounds
 import io.github.yhzion.velo.ui.TryHint
 import io.github.yhzion.velo.ui.TypingGroup
@@ -287,16 +287,16 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     // The Typing group in each of its states (#402, key bar canvas: SetTypingSound, SetTypingVibrate, SetTypingMute,
     // SetTypingSoundsOff, SetTypingOff), alone on the sheet as those boards draw it. What a state dims and says is the
     // core's rule (TypingFeel.zig); its answer for the board's state is written out here.
-    "settings-typing-sound" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)) },
-    "settings-typing-vibrate" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Vibrate, hint = TryHint.Vibrate)) },
-    "settings-typing-mute" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Muted, hint = TryHint.Muted)) },
+    "settings-typing-sound" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.None, hint = TryHint.Press)) },
+    "settings-typing-vibrate" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.Vibrate, hint = TryHint.Vibrate)) },
+    "settings-typing-mute" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.Muted, hint = TryHint.Muted)) },
     // No board draws it: the note and the line of an output too slow for key sounds (#385), for the scans.
-    "settings-typing-paused" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.Paused, hint = TryHint.Paused)) },
+    "settings-typing-paused" to { TypingScene(TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.Paused, hint = TryHint.Paused)) },
     "settings-typing-sounds-off" to {
-        TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)) { saveKeySounds(false) }
+        TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = false, note = SilenceNote.None, hint = TryHint.Press)) { saveKeySounds(false) }
     },
     "settings-typing-off" to {
-        TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = true, note = PhoneNote.None, hint = TryHint.OnlyMove)) {
+        TypingScene(TypingGroup(volumeDimmed = true, feelDimmed = true, note = SilenceNote.None, hint = TryHint.OnlyMove)) {
             saveHaptics(false)
             saveKeySounds(false)
         }

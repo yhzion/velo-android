@@ -12,7 +12,7 @@ import io.github.yhzion.velo.KeySoundNative
  * [taps] whether a change is answered with a tap. It keeps the questions it was asked.
  */
 class FakeTypingFeelRules(
-    group: TypingGroup = TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press),
+    group: TypingGroup = TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.None, hint = TryHint.Press),
     var taps: Boolean = true,
     override var tapMillis: Int = 110,
 ) : TypingFeelRules {

@@ -27,7 +27,7 @@ val BoardKeyRules: KeyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
  * test can change its answers for the next.
  */
 val BoardTypingRules: TypingFeelRules = object : TypingFeelRules {
-    private val plain = TypingGroup(volumeDimmed = false, feelDimmed = false, note = PhoneNote.None, hint = TryHint.Press)
+    private val plain = TypingGroup(volumeDimmed = false, feelDimmed = false, note = SilenceNote.None, hint = TryHint.Press)
     override fun group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean) = plain
     override fun tap(change: TypingChange, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean) = true
     override val tapMillis = 110

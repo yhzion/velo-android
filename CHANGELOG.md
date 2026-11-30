@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 - Key bar keys are heard as your finger lands and as it lifts, in a soft pebble sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Key sounds turns it off.
-- Settings › Keyboard › Typing chooses how keys feel and sound: six key feels, three volumes, and a Try it bar to press. It says when your phone is muted or on vibrate.
+- Settings › Keyboard › Typing chooses how keys feel and sound: six key feels, three volumes, a Try it bar to press. It says when a muted phone or a slow audio output keeps the keys silent.
 
 ### Changed
 - In Settings › Keyboard the page scrolls while you hold a key near its top or bottom, so a key from the end of the list reaches a key bar that is out of view.
