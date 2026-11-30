@@ -754,21 +754,18 @@ internal fun Workspace(
             else "The pane or question changed. Choose again."
         android.widget.Toast.makeText(view.context, message, android.widget.Toast.LENGTH_SHORT).show()
     }
-    val dialPosition = remember(keyPlaces) { floatArrayOf(.5f) }
     fun dialOpen() {
         val id = dialState.key ?: return
-        dialPosition[0] = keyPlaces.of(id)
-        keySounds.stroke(KeyStroke(id, KeyCapGroup.Base, KeyMoment.Up, false), dialPosition[0])
+        keySounds.stroke(KeyStroke(id, KeyCapGroup.Base, KeyMoment.Up, false), keyPlaces.of(id))
         if (s.haptics) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
     }
     fun dialTick() {
         if (s.haptics) view.performHapticFeedback(wheelTickFeedback(android.os.Build.VERSION.SDK_INT))
-        dialState.key?.let { dialPosition[0] = keyPlaces.of(it) }
-        keySounds.dialTick(dialPosition[0])
+        dialState.key?.let { keySounds.dialTick(keyPlaces.of(it)) }
     }
-    fun dialCommit() {
+    fun dialCommit(id: String) {
         if (s.haptics) view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-        keySounds.stroke(KeyStroke("Enter", KeyCapGroup.Base, KeyMoment.Down, false), dialPosition[0])
+        keySounds.stroke(KeyStroke("Enter", KeyCapGroup.Base, KeyMoment.Down, false), keyPlaces.of(id))
     }
     DisposableEffect(dialState) { onDispose { dialState.cancel() } }
     LaunchedEffect(state.focused, state.window, state.session, state.status, dialState.key?.let { conn.state.blocks[conn.state.focused]?.since },

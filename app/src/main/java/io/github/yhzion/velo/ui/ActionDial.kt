@@ -222,11 +222,12 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
     fun tick(now: Long, feedback: () -> Unit) {
         if (now - lastTick >= WheelTickGapMs) { lastTick = now; feedback() }
     }
-    fun finish(tap: Boolean, feedback: () -> Unit) {
+    fun finish(tap: Boolean, feedback: (String) -> Unit) {
         held = null
         if (!tap || bubble.isEmpty) return
         if (!valid()) { cancel(); return }
         val item = items.getOrNull(index) ?: return
+        val confirmingDial = key ?: return
         val m = menu
         when (role) {
             DialRole.Next -> {
@@ -235,7 +236,7 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
                 val g = ++generation
                 key = null; menu = null; items = emptyList(); bubble = Rect.Zero
                 app.nextActions.confirm(m, index) { result -> if (g == generation) {
-                    if (result == PaneWriteResult.Sent) feedback() else reportFailure(result)
+                    if (result == PaneWriteResult.Sent) feedback(confirmingDial) else reportFailure(result)
                 } }
                 return
             }
@@ -243,7 +244,7 @@ internal class ActionDialState(val app: AppController, val conn: HostConnection)
             DialRole.Sessions -> if (conn.state.sessions.any { it.id == item.target }) conn.selectSession(item.target)
             else -> Unit
         }
-        feedback(); cancel()
+        feedback(confirmingDial); cancel()
     }
 }
 
@@ -271,7 +272,7 @@ internal class DialRotation {
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-internal fun Modifier.dialGestures(state: ActionDialState, root: () -> Offset, onOpen: () -> Unit, onTick: () -> Unit, onConfirm: () -> Unit) =
+internal fun Modifier.dialGestures(state: ActionDialState, root: () -> Offset, onOpen: () -> Unit, onTick: () -> Unit, onConfirm: (String) -> Unit) =
     pointerInput(state) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -319,7 +320,7 @@ internal fun Modifier.dialGestures(state: ActionDialState, root: () -> Offset, o
     }
 
 @Composable
-internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, enabled: Boolean, feedback: () -> Unit) {
+internal fun DialCap(id: String, state: ActionDialState, insets: PaddingValues, enabled: Boolean, feedback: (String) -> Unit) {
     val role = DialRole.of(id) ?: return
     val info = actionAddress(state.conn.state)?.let { state.conn.state.blocks[it.block] }
     val waiting = role == DialRole.Next && state.answerable && info?.activity == "blocked" && info.kind in setOf("question","permission")
