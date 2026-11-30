@@ -1,7 +1,10 @@
 package io.github.yhzion.velo.fidelity
 
+import io.github.yhzion.velo.ui.BoardKeyGroups
+import io.github.yhzion.velo.ui.KeyBarLayout
+import io.github.yhzion.velo.ui.LocalReorderRules
+import io.github.yhzion.velo.ui.FakeKeyLayoutRules
 import io.github.yhzion.velo.SshKeyTool
-import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRailRules
 import io.github.yhzion.velo.ui.RailPosition
@@ -85,6 +88,8 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun pushSetting(key: String, value: Any) {}
     override fun focusedPaneText(): PaneText? = null
     override var railRules: RailRules = FakeRailRules()
+    /** The key layout rules a scene gives the Keyboard page in place of the core's ([io.github.yhzion.velo.ui.LocalKeyLayoutRules]). */
+    var keyLayoutRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
     override var shakeSensor = 1
     override val notifications = PaneNotifications(context)
     override val background = BackgroundConnection(context)
@@ -199,7 +204,9 @@ private fun SettingsScene(route: SettingsRoute, prepare: FakeSettingsHost.() -> 
     val layer = remember { OverlayLayer() }
     VeloTheme(UiSize.Medium) {
         CompositionLocalProvider(
-            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalKeyLayoutRules provides host.keyLayoutRules,
+            LocalReorderRules provides FakeReorderRules(),
         ) {
             OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
                 SettingsPanel(host, onClose = {}, start = route)
@@ -234,7 +241,15 @@ internal val SettingsScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     },
     "settings-font" to { SettingsScene(SettingsRoute(SettingsCategory.Appearance, SettingsLevel.Font)) { fonts = SampleFonts } },
     "settings-keyboard" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard)) },
-    "settings-key-order" to { SettingsScene(SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(editingOrder = true))) },
+    // The key bar's editor (#382, key bar canvas): the one row to edit, on a screen whose bar has two rows (board
+    // SetClosedKeyboard). The lifted key and the remove zone are drawn by a touch (KeyBarEditorTest, the device).
+    "settings-keyboard-one-row" to {
+        SettingsScene(SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow))) {
+            keyLayoutRules = FakeKeyLayoutRules(grid = true, groups = BoardKeyGroups)
+            // The board's twelve keys.
+            settings.saveKeyBar(listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Enter", "Shift", "Space", "Backspace"))
+        }
+    },
     "settings-notif" to { SettingsScene(SettingsRoute(SettingsCategory.Notifications)) { boardNotifications() } },
     "settings-remotes" to {
         // Only the unfolded board draws studio-mac's menu open; MenuSpeechTest opens it itself.

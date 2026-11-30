@@ -116,24 +116,14 @@ fun keyGroup(key: String): KeyGroup = when (key) {
     else -> KeyGroup.Editing
 }
 
-/** Older releases always drew modifiers, editing keys and navigation keys in that order. */
+/**
+ * The saved one row as the settings read it from the phone. Older releases always drew modifiers, editing keys and
+ * navigation keys in that order, and one saved then (not [ordered]) is read so. Every edit of the row is the core's
+ * ([KeyLayoutRules]).
+ */
 internal fun readKeyOrder(saved: String, ordered: Boolean): List<String> {
     val keys = saved.split(',').filter { it.isNotBlank() }.distinct()
     return if (ordered) keys else keys.sortedBy { keyGroup(it).ordinal }
-}
-
-internal fun toggleKey(saved: List<String>, key: String): List<String> = when {
-    key in saved -> saved - key
-    key == "/" -> listOf(key) + saved
-    saved.lastOrNull() == "Backspace" -> saved.toMutableList().apply { add(lastIndex, key) }
-    else -> saved + key
-}
-
-internal fun moveKey(saved: List<String>, key: String, delta: Int): List<String> {
-    val from = saved.indexOf(key)
-    val to = from + delta
-    if (from < 0 || to !in saved.indices) return saved
-    return saved.toMutableList().apply { add(to, removeAt(from)) }
 }
 
 /**

@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.fidelity
 
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
+import io.github.yhzion.velo.ui.FakeKeyLayoutRules
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
@@ -79,7 +81,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Controls whose description sits over visible words say the description alone to a screen
- * reader: the menu buttons (#148), and the alert rows, the key-order keys, Compose's attachment
+ * reader: the menu buttons (#148), and the alert rows, the key bar's keys, Compose's attachment
  * and the SSH key actions (#149), SSH details' Forget, the sidebar's tab rows (#150), and Compose's
  * draft (#174), the slider rows (#200) and the remote rows' connection (#201). The radio buttons of a segmented
  * control and the highlight swatches carry their names themselves (#203), and the swatches say their places in order
@@ -99,6 +101,7 @@ class ReadOnceTest {
         CompositionLocalProvider(
             LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
+            LocalKeyLayoutRules provides FakeKeyLayoutRules(),
         ) {
             content()
         }
@@ -415,12 +418,19 @@ class ReadOnceTest {
         assertTrue("the row is still a switch", info.isCheckable && info.isChecked)
     }
 
-    @Test fun aKeyInTheKeyOrderIsNamedOnce() {
-        scene("settings-key-order")
-        assertEquals(listOf("Escape"), said("keyboard-order-key-esc"))
-        assertEquals(listOf("Control"), said("keyboard-order-key-ctrl"))
-        assertEquals(listOf("Slash"), said("keyboard-order-key-slash"))
-        assertEquals(listOf("Tab"), said("keyboard-order-key-tab"))
+    @Test fun aKeyOfTheKeyBarSPreviewIsNamedOnce() {
+        scene("settings-keyboard-one-row")
+        assertEquals(listOf("Escape"), said("key-esc"))
+        assertEquals(listOf("Control"), said("key-ctrl"))
+        assertEquals(listOf("Slash"), said("key-slash"))
+        assertEquals(listOf("Tab"), said("key-tab"))
+    }
+
+    @Test fun aKeyOfTheListIsNamedOnceWithItsState() {
+        scene("settings-keyboard-one-row")
+        // A key that is on the bar says so first, as a chosen one of any list does.
+        assertEquals(listOf("Selected", "Escape"), said("keyboard-chip-esc"))
+        assertEquals(listOf("Not selected", "Alt"), said("keyboard-chip-alt"))
     }
 
     @Test fun theAttachmentSaysItsFileOnce() {

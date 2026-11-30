@@ -55,26 +55,14 @@ class KeyBarTest {
         assertEquals(emptyList<String>(), readKeyOrder("", false))
     }
 
-    @Test fun movingAcrossGroupsTogglingAndReloadingPreserveTheChosenOrder() {
-        val moved = moveKey(listOf("Up", "Esc", "Ctrl", "xY"), "Esc", -1)
-        assertEquals(listOf("Esc", "Up", "Ctrl", "xY"), moved)
-        assertEquals(moved, readKeyOrder(moved.joinToString(","), true))
-        assertEquals(listOf("Up", "Esc", "Ctrl", "xY"), moveKey(moved, "Esc", 1))
-        assertEquals(moved, moveKey(moved, "Esc", -1))
-        assertEquals(moved, moveKey(moved, "xY", 1))
-        assertEquals(moved, moveKey(moved, "Missing", 1))
-        assertEquals(listOf("Up", "Ctrl", "xY", "Esc"), toggleKey(toggleKey(moved, "Esc"), "Esc"))
-        assertEquals(listOf("Esc", "Up", "Ctrl"), toggleKey(moved, "xY"))
+    // The row's edits (move, add, remove) are the core's, tested there (native/src/input/KeyLayout.zig); this reads what they saved.
+    @Test fun aChosenOrderIsReadAsItWasSavedAcrossGroupsAndWithUnknownKeys() {
+        val chosen = listOf("Esc", "Up", "Ctrl", "xY")
+        assertEquals(chosen, readKeyOrder(chosen.joinToString(","), true))
         assertTrue(readKeyOrder("", true).isEmpty())
     }
 
-    @Test fun addingKeysPlacesSlashFirstAndBackspaceLastWithoutReorderingOtherKeys() {
-        val bar = listOf("Up", "Esc")
-        val ends = toggleKey(toggleKey(bar, "Backspace"), "/")
-        assertEquals(listOf("/", "Up", "Esc", "Backspace"), ends)
-        assertEquals(listOf("/", "Up", "Esc", "Tab", "Backspace"), toggleKey(ends, "Tab"))
-        val custom = moveKey(ends, "Backspace", -1)
-        assertEquals(custom + "Tab", toggleKey(custom, "Tab"))
+    @Test fun aNewBarStartsWithSlashAndEndsWithBackspace() {
         assertEquals("/", Settings.DEFAULT_KEY_BAR.substringBefore(','))
         assertEquals("Backspace", Settings.DEFAULT_KEY_BAR.substringAfterLast(','))
     }
@@ -205,18 +193,6 @@ class KeyBarTest {
         assertEquals(listOf("Ctrl", "Esc"), readKeyOrder("Ctrl,Esc", ordered = true))
     }
 
-    @Test fun aPickedNewKeyGoesBeforeABackspaceAtTheEnd() {
-        val bar = Settings.DEFAULT_KEY_BAR.split(',')
-        for (key in listOf("BackTab", "Delete", "Paste")) {
-            val picked = toggleKey(bar, key)
-            assertEquals(key, bar.dropLast(1) + key + "Backspace", picked)
-            assertEquals(key, bar, toggleKey(picked, key))
-        }
-        // Without Backspace at the end, the key goes last.
-        assertEquals(listOf("Up", "Delete"), toggleKey(listOf("Up"), "Delete"))
-        assertEquals(listOf("Up", "Backspace", "Esc", "Paste"), toggleKey(listOf("Up", "Backspace", "Esc"), "Paste"))
-    }
-
     /** #213: Space is typed, an Editing key sent by its keycode, so an armed Ctrl, Alt or Shift goes with it. */
     @Test fun spaceIsAnEditingKeySentByItsKeycodeThatDoesNotRepeat() {
         assertTrue("Space" in Settings.ALL_KEYS)
@@ -230,8 +206,6 @@ class KeyBarTest {
         assertEquals("Space", spokenKeyName("Space"))
         assertEquals("key-space", keyTestTag("Space"))
         assertEquals("space", keyTagId("Space"))
-        assertEquals(listOf("/", "Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right", "Space", "Backspace"),
-            toggleKey(Settings.DEFAULT_KEY_BAR.split(','), "Space"))
         // A saved bar has no Space until it is picked.
         assertFalse("Space" in Settings.DEFAULT_KEY_BAR.split(','))
     }

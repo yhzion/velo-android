@@ -144,6 +144,9 @@ class Settings(
         private set
     var keepKeyboard by mutableStateOf(prefs.getBoolean("keepKeyboard", false))
         private set
+    /** Whether a key of the key bar is heard (Settings → Keyboard → Typing → Key sounds, #385): on until turned off. */
+    var keySounds by mutableStateOf(prefs.getBoolean("keySounds", true))
+        private set
     /** Tap gestures on a terminal (Settings → Keyboard → Tap gestures): off until turned on. */
     var tapGestures by mutableStateOf(prefs.getBoolean("tapGestures", false))
         private set
@@ -208,6 +211,7 @@ class Settings(
     }
     fun saveHaptics(v: Boolean) { haptics = v; prefs.edit().putBoolean("haptics", v).apply() }
     fun saveKeepKeyboard(v: Boolean) { keepKeyboard = v; prefs.edit().putBoolean("keepKeyboard", v).apply() }
+    fun saveKeySounds(v: Boolean) { keySounds = v; prefs.edit().putBoolean("keySounds", v).apply() }
     fun saveTapGestures(v: Boolean) { tapGestures = v; prefs.edit().putBoolean("tapGestures", v).apply() }
     fun saveDoubleTapKey(v: TapKey) { doubleTapKey = v; prefs.edit().putString("doubleTapKey", v.saved).apply() }
     fun saveTripleTapKey(v: TapKey) { tripleTapKey = v; prefs.edit().putString("tripleTapKey", v.saved).apply() }

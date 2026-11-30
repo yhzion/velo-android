@@ -298,8 +298,6 @@ private fun FlatSample() {
                     GroupHeader("Key bar")
                     GroupCard {
                         Row(Modifier.padding(vertical = s.menuPadding), horizontalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                            KeyChoice("esc", on, { on = !on })
-                            KeyChoice("tab", !on, { on = !on })
                             CloseButton({})
                         }
                     }

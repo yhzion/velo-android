@@ -120,9 +120,7 @@ private fun TabRows() {
 
 @Composable
 private fun Keys() {
-    var tab by remember { mutableStateOf(true) }
-    var home by remember { mutableStateOf(false) }
-    Label("Key bar keys and key chips")
+    Label("Key bar keys")
     VeloSurface(VeloTheme.colors.chrome) {
         KeyStrip(Modifier.testTag("sample-key-strip")) {
             Spacer(Modifier.width(VeloTheme.sizes.keyGap))
@@ -130,10 +128,6 @@ private fun Keys() {
             Spacer(Modifier.width(VeloTheme.sizes.keyGap))
             KeyCap("Ctrl", {}, Modifier.testTag("sample-key-latched"), armed = true, contentDescription = spokenKeyName("Ctrl"))
         }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(VeloTheme.space.s8)) {
-        KeyChoice("Tab", tab, { tab = !tab }, Modifier.testTag("sample-key-chip-on"))
-        KeyChoice("Home", home, { home = !home }, Modifier.testTag("sample-key-chip-off"))
     }
 }
 

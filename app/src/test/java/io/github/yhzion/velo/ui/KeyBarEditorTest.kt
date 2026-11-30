@@ -1,0 +1,508 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import android.content.Context
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.LiveSpeech
+import io.github.yhzion.velo.ui.theme.SegmentMarkTag
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+
+/**
+ * Settings › Keyboard edits the key bar where it shows it (#382): the Layout switch and what it says of this screen, a
+ * long press that lifts a key of the preview or of the list and a drop that saves the row, the remove zone, a screen
+ * reader's actions and what it hears, and the list's ticks. Every place and every row comes from the rules
+ * ([FakeKeyLayoutRules] gives the answers the test chose); these check what the page asks them and does with them.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi")
+class KeyBarEditorTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+    private val live = LiveSpeech(compose)
+    private lateinit var view: View
+    private var back: OnBackPressedDispatcher? = null
+
+    private val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("key-bar-editor", Context.MODE_PRIVATE))
+    private val bar = Settings.DEFAULT_KEY_BAR.split(',')
+
+    /** A screen reader is on before anything is composed: Compose sends its events only then. */
+    @Before fun screenReaderOn() = live.enableScreenReader()
+
+    private fun show(keyRules: FakeKeyLayoutRules, reorder: FakeReorderRules = FakeReorderRules(), opens: KeyBarLayout? = KeyBarLayout.OneRow) {
+        compose.setContent {
+            view = live.attach(LocalView.current)
+            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            CompositionLocalProvider(
+                LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
+                LocalSettingsOpen provides SettingsOpen(keyBarLayout = opens),
+            ) {
+                VeloTheme(UiSize.Medium) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) } }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", NoHaptic)
+    private fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+
+    /** A finger comes down on the node tagged [tag] and stays past the long-press timeout. */
+    private fun longPress(tag: String) {
+        compose.onNodeWithTag(tag).performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+    }
+
+    /** The held finger moves a little, so that the page asks the rules where the key would drop. */
+    private fun nudge() {
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { moveBy(Offset(12f, 0f)) }
+        compose.waitForIdle()
+    }
+
+    private fun letGo() {
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { up() }
+        compose.waitForIdle()
+    }
+
+    /** The preview's keys from the start of the row, by their caps' tags; the slot is "slot". */
+    private fun previewOrder(keys: List<String>): List<String> {
+        val caps = keys.mapNotNull { key ->
+            runCatching { compose.onNodeWithTag(keyTestTag(key)).getBoundsInRoot().left.value }.getOrNull()?.let { it to keyTestTag(key) }
+        }
+        val slot = runCatching { compose.onNodeWithTag("keyboard-key-slot").getBoundsInRoot().left.value }.getOrNull()?.let { it to "slot" }
+        return (caps + listOfNotNull(slot)).sortedBy { it.first }.map { it.second }
+    }
+
+    private fun customActions(tag: String) =
+        compose.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+
+    private fun act(tag: String, label: String): Boolean = compose.runOnIdle { customActions(tag).single { it.label == label }.action() }
+
+    // The page.
+
+    @Test fun theLayoutRowOpensOnTheLayoutThisScreenUsesAndSaysWhichItIs() {
+        val keyRules = FakeKeyLayoutRules(grid = false)
+        show(keyRules, opens = null)
+        compose.onNodeWithTag("keyboard-layout-label", useUnmergedTree = true).assertTextEquals("Layout")
+        compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses one row.")
+        // The one row is chosen and marked; its editor shows.
+        compose.onNode(hasTestTag(SegmentMarkTag) and hasAnyAncestor(hasTestTag("keyboard-layout-switch")), useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("One row").assertIsSelected()
+        compose.onNodeWithContentDescription("Two rows").assertIsNotSelected()
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
+        compose.onNodeWithTag("keyboard-key-bar-hint").assertTextEquals("Long-press a key to move it. Drag it off the bar to remove it.")
+        // An upright window, and the nine keys do not fit its bar in one row: the rule was asked so.
+        assertEquals(true to false, keyRules.usesAsked.last())
+    }
+
+    @Test fun aScreenThatUsesTwoRowsOpensOnThemAndKeepsItsMarkWhenTheOneRowIsChosen() {
+        show(FakeKeyLayoutRules(grid = true), opens = null)
+        compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses two rows.")
+        compose.onNodeWithContentDescription("Two rows").assertIsSelected()
+        compose.onNodeWithTag("keyboard-key-grid-preview").assertExists()
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertDoesNotExist()
+        compose.onNodeWithContentDescription("One row").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("One row").assertIsSelected()
+        compose.onNodeWithTag("keyboard-key-bar-editor").assertExists()
+        // What this screen uses did not change with the choice.
+        compose.onNodeWithTag("keyboard-layout-caption").assertTextEquals("This screen uses two rows.")
+    }
+
+    @Test fun aRowThatFitsTheBarIsAskedAsOneThatFits() {
+        settings.saveKeyBar(listOf("Esc", "Tab", "Up"))
+        val keyRules = FakeKeyLayoutRules()
+        show(keyRules, opens = null)
+        assertEquals(true to true, keyRules.usesAsked.last())
+    }
+
+    @Test fun thereIsNoOrderRowAndNoArrowList() {
+        show(FakeKeyLayoutRules())
+        compose.onNodeWithText("Order").assertDoesNotExist()
+        compose.onNodeWithText("Edit order").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-edit-order-button").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-order-list").assertDoesNotExist()
+    }
+
+    @Test fun typingHasKeySoundsOnUntilTurnedOffAndSaysWhatEachSwitchDoes() {
+        show(FakeKeyLayoutRules())
+        compose.onNodeWithTag("keyboard-haptics-caption", useUnmergedTree = true).assertTextEquals("Each key clicks as it goes down and comes back up.")
+        compose.onNodeWithTag("keyboard-key-sounds-caption", useUnmergedTree = true).assertTextEquals("Only while the phone's sound is on.")
+        assertTrue(settings.keySounds)
+        compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOn().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOff()
+        assertFalse(settings.keySounds)
+    }
+
+    // The list.
+
+    @Test fun aKeyOfTheListIsACheckboxTickedWhileItIsOnTheBar() {
+        show(FakeKeyLayoutRules())
+        for (key in listOf("Esc", "Ctrl", "Backspace")) {
+            val tag = "keyboard-chip-${keyTagId(key)}"
+            compose.onNodeWithTag(tag).assertIsSelected().assertContentDescriptionEquals(spokenKeyName(key))
+            compose.onNode(hasTestTag("keyboard-chip-badge") and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).assertExists()
+        }
+        for (key in listOf("Alt", "Home", "Space")) {
+            val tag = "keyboard-chip-${keyTagId(key)}"
+            compose.onNodeWithTag(tag).assertIsNotSelected()
+            compose.onNode(hasTestTag("keyboard-chip-badge") and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).assertDoesNotExist()
+        }
+        assertEquals(androidx.compose.ui.semantics.Role.Checkbox,
+            compose.onNodeWithTag("keyboard-chip-alt").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role))
+    }
+
+    @Test fun aTapOnAKeyOfTheListSavesTheRowTheRuleGives() {
+        val row = bar.dropLast(1) + "Alt" + "Backspace"
+        val keyRules = FakeKeyLayoutRules(row = row)
+        show(keyRules)
+        compose.onNodeWithTag("keyboard-chip-alt").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("rowToggle", bar, "Alt"), keyRules.edits.last())
+        assertEquals(row, settings.keyBar)
+        compose.onNodeWithTag("keyboard-chip-alt").assertIsSelected()
+        compose.onNodeWithTag(keyTestTag("Alt")).assertExists()
+    }
+
+    @Test fun aTapTheRuleRefusesSavesNothing() {
+        val keyRules = FakeKeyLayoutRules(row = null)
+        show(keyRules)
+        compose.onNodeWithTag("keyboard-chip-alt").performClick()
+        compose.waitForIdle()
+        assertEquals(bar, settings.keyBar)
+    }
+
+    // The drag.
+
+    @Test fun aLongPressLiftsAKeyOfThePreviewAndADropSavesTheMoveTheRuleGives() {
+        // The rule says the press is on the fourth cell: Tab.
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
+        show(keyRules)
+        forgetHaptic()
+        longPress("keyboard-key-bar-editor")
+        compose.onNodeWithTag("keyboard-key-lifted").assertExists()
+        compose.onNodeWithTag("keyboard-key-slot").assertExists()
+        compose.onNodeWithTag(keyTestTag("Tab")).assertDoesNotExist()
+        assertEquals(HapticFeedbackConstants.LONG_PRESS, lastHaptic())
+        // Its own place: nothing moved yet.
+        assertEquals(listOf("key-slash", "key-ctrl", "key-esc", "slot", "key-left"), previewOrder(bar).take(5))
+        // Held over the second cell: the preview shows the row the rule gives for that drop.
+        val moved = listOf("/", "Tab", "Ctrl", "Esc", "Left", "Down", "Up", "Right", "Backspace")
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 1))
+        keyRules.row = moved
+        forgetHaptic()
+        nudge()
+        compose.mainClock.advanceTimeBy(KeySlideMillis + 50L)
+        assertEquals(listOf("rowMove", bar, 3, 1), keyRules.edits.last())
+        assertEquals(listOf("key-slash", "slot", "key-ctrl", "key-esc", "key-left"), previewOrder(bar).take(5))
+        assertEquals(HapticFeedbackConstants.SEGMENT_TICK, lastHaptic())
+        // The list stays while the key is over the bar.
+        compose.onNodeWithTag("keyboard-remove-zone").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-chip-alt").assertExists()
+        assertEquals("nothing is saved before the drop", bar, settings.keyBar)
+        forgetHaptic()
+        letGo()
+        assertEquals(listOf("rowMove", bar, 3, 1), keyRules.edits.last())
+        assertEquals(moved, settings.keyBar)
+        assertEquals(HapticFeedbackConstants.CONFIRM, lastHaptic())
+        compose.onNodeWithTag("keyboard-key-lifted").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-key-slot").assertDoesNotExist()
+        assertEquals(listOf("key-slash", "key-tab", "key-ctrl"), previewOrder(moved).take(3))
+    }
+
+    @Test fun thePlacesOfABarKeyAreAskedOnTheRowAsItIsWithNoPlacePastItsEnd() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
+        show(keyRules)
+        longPress("keyboard-key-bar-editor")
+        nudge()
+        val geometry = keyRules.dropsAsked.last().first
+        assertEquals(bar.size, geometry.columns)
+        assertEquals(1, geometry.rows)
+        assertFalse(geometry.extra)
+        assertEquals(geometry.gap, geometry.padding)
+        assertTrue("the cells are as wide as a key at least", geometry.cellWidth >= 36 * 2.625f - 1)
+        letGo()
+    }
+
+    @Test fun aDropAtItsOwnPlaceSavesNothing() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)), row = null)
+        show(keyRules)
+        longPress("keyboard-key-bar-editor")
+        forgetHaptic()
+        letGo()
+        assertEquals(bar, settings.keyBar)
+        // Put back, as a threshold crossed back.
+        assertEquals(HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE, lastHaptic())
+        compose.onNodeWithTag(keyTestTag("Tab")).assertExists()
+    }
+
+    @Test fun aBarKeyHeldOffTheBarTurnsTheListIntoTheRemoveZoneAndADropThereRemovesIt() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
+        show(keyRules)
+        longPress("keyboard-key-bar-editor")
+        val without = bar - "Tab"
+        keyRules.drop = BarDrop.Off
+        keyRules.row = without
+        nudge()
+        compose.mainClock.advanceTimeBy(KeySlideMillis + 50L)
+        compose.onNodeWithTag("keyboard-remove-zone").assertExists()
+        compose.onNodeWithText("Drop to remove").assertExists()
+        // The list is neither seen nor said under the zone, and the row closes over the key's place.
+        compose.onNodeWithTag("keyboard-chip-alt").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-key-slot").assertDoesNotExist()
+        assertEquals(listOf("rowRemove", bar, "Tab"), keyRules.edits.last())
+        assertEquals(listOf("key-slash", "key-ctrl", "key-esc", "key-left"), previewOrder(bar).take(4))
+        // The zone is as large as the list was, so the page does not move under the finger.
+        val zone = compose.onNodeWithTag("keyboard-remove-zone").getBoundsInRoot()
+        val list = compose.onNodeWithTag("keyboard-key-chips").getBoundsInRoot()
+        assertTrue("the zone lies inside the list's place", zone.top >= list.top && zone.bottom <= list.bottom && zone.left >= list.left && zone.right <= list.right)
+        forgetHaptic()
+        letGo()
+        assertEquals(without, settings.keyBar)
+        assertEquals(HapticFeedbackConstants.REJECT, lastHaptic())
+        compose.onNodeWithTag("keyboard-remove-zone").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-chip-alt").assertExists()
+        compose.onNodeWithTag("keyboard-chip-tab").assertIsNotSelected()
+    }
+
+    @Test fun aKeyOfTheListIsLiftedAndDroppedOnTheBarWhereTheRuleSays() {
+        // The press is on no key of the bar.
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
+        show(keyRules)
+        longPress("keyboard-chip-alt")
+        compose.onNodeWithTag("keyboard-key-lifted").assertExists()
+        // Dashes show where it was; the list stays, and no remove zone comes for a key that is not on the bar.
+        compose.onNode(hasTestTag("keyboard-chip-origin") and hasAnyAncestor(hasTestTag("keyboard-chip-alt")), useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("keyboard-remove-zone").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-key-slot").assertDoesNotExist()
+        // Held past the last key.
+        val added = bar + "Alt"
+        keyRules.drop = BarDrop.Extra(0)
+        keyRules.row = added
+        nudge()
+        compose.mainClock.advanceTimeBy(KeySlideMillis + 50L)
+        assertEquals(listOf("rowInsert", bar, "Alt", bar.size), keyRules.edits.last())
+        compose.onNodeWithTag("keyboard-key-slot").assertExists()
+        // A key that is not on the bar may also go past its end.
+        val geometry = keyRules.dropsAsked.last().first
+        assertEquals(bar.size, geometry.columns)
+        assertTrue(geometry.extra)
+        // Held over the first cell.
+        val first = listOf("Alt") + bar
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
+        keyRules.row = first
+        nudge()
+        assertEquals(listOf("rowInsert", bar, "Alt", 0), keyRules.edits.last())
+        forgetHaptic()
+        letGo()
+        assertEquals(first, settings.keyBar)
+        assertEquals(HapticFeedbackConstants.CONFIRM, lastHaptic())
+        compose.onNodeWithTag("keyboard-chip-alt").assertIsSelected()
+        compose.onNodeWithTag("keyboard-chip-origin", useUnmergedTree = true).assertDoesNotExist()
+        // The long press was no tap: the key was not ticked on by the list's own rule.
+        assertTrue(keyRules.edits.none { it.first() == "rowToggle" })
+    }
+
+    @Test fun aKeyOfTheListLetGoOffTheBarChangesNothing() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off, row = bar + "Alt")
+        show(keyRules)
+        longPress("keyboard-chip-alt")
+        nudge()
+        letGo()
+        assertEquals(bar, settings.keyBar)
+        assertTrue(keyRules.edits.isEmpty())
+        compose.onNodeWithTag("keyboard-key-lifted").assertDoesNotExist()
+    }
+
+    @Test fun aKeyOfTheListThatIsOnTheBarMovesWithNoPlacePastTheEnd() {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
+        show(keyRules)
+        longPress("keyboard-chip-esc")
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
+        keyRules.row = listOf("Esc") + (bar - "Esc")
+        nudge()
+        assertEquals(listOf("rowInsert", bar, "Esc", 0), keyRules.edits.last())
+        assertFalse(keyRules.dropsAsked.last().first.extra)
+        letGo()
+        assertEquals(listOf("Esc") + (bar - "Esc"), settings.keyBar)
+    }
+
+    private fun liftTab(): FakeKeyLayoutRules {
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 3)))
+        show(keyRules)
+        longPress("keyboard-key-bar-editor")
+        keyRules.drop = BarDrop.OnCell(GridCell(0, 1))
+        keyRules.row = listOf("/", "Tab", "Ctrl", "Esc", "Left", "Down", "Up", "Right", "Backspace")
+        nudge()
+        compose.onNodeWithTag("keyboard-key-lifted").assertExists()
+        return keyRules
+    }
+
+    private fun assertPutBack() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(KeySlideMillis + 50L)
+        assertEquals(bar, settings.keyBar)
+        compose.onNodeWithTag("keyboard-key-lifted").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-key-slot").assertDoesNotExist()
+        assertEquals(listOf("key-slash", "key-ctrl", "key-esc", "key-tab"), previewOrder(bar).take(4))
+    }
+
+    @Test fun aTouchTheWindowLosesPutsTheKeyBack() {
+        liftTab()
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { cancel() }
+        assertPutBack()
+    }
+
+    @Test fun aSecondFingerPutsTheKeyBack() {
+        liftTab()
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { down(1, center) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("keyboard-key-lifted").assertDoesNotExist()
+        compose.onRoot().performTouchInput {
+            up(1)
+            up(0)
+        }
+        assertPutBack()
+    }
+
+    @Test fun backPutsTheKeyBack() {
+        liftTab()
+        compose.runOnIdle { back!!.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("keyboard-key-lifted").assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-key-bar-editor").performTouchInput { up() }
+        assertPutBack()
+    }
+
+    @Test fun aKeyHeldNearTheEndOfABarWithMoreKeysBeyondScrollsIt() {
+        // More keys than the preview is wide.
+        val many = listOf("/", "Ctrl", "Alt", "Shift", "Esc", "Tab", "Left", "Down", "Up", "Right", "Home", "End", "Backspace")
+        settings.saveKeyBar(many)
+        val keyRules = FakeKeyLayoutRules(drop = BarDrop.OnCell(GridCell(0, 0)), row = null)
+        val reorder = FakeReorderRules(scrolls = 40f)
+        show(keyRules, reorder)
+        val before = compose.onNodeWithTag("key-ctrl").getBoundsInRoot().left
+        longPress("keyboard-key-bar-editor")
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue("the bar scrolled toward its end", compose.onNodeWithTag("key-ctrl").getBoundsInRoot().left < before)
+        // Asked along the bar: from its start to its width, the row's own ends as they lie.
+        val (_, top, bottom, edge, max) = reorder.scrollAsked.first()
+        assertEquals(0f, top)
+        assertTrue(bottom > 0f && edge > 0f && max > 0f)
+        assertEquals("the row starts at the bar's start before it scrolls", 0f, reorder.scrollAsked.first()[5])
+        assertTrue("and ends past the bar's end", reorder.scrollAsked.first()[6] > bottom)
+        letGo()
+        assertEquals(many, settings.keyBar)
+    }
+
+    // A screen reader.
+
+    @Test fun aPreviewKeyIsNoButtonAndHasTheMovesItCanMakeAsActions() {
+        show(FakeKeyLayoutRules())
+        val tab = compose.onNodeWithTag(keyTestTag("Tab")).assertContentDescriptionEquals("Tab").fetchSemanticsNode().config
+        assertNull(tab.getOrNull(SemanticsProperties.Role))
+        assertNull(tab.getOrNull(SemanticsActions.OnClick))
+        assertEquals(listOf("Move earlier", "Move later", "Remove"), customActions(keyTestTag("Tab")).map { it.label })
+        // A move past an end is left out.
+        assertEquals(listOf("Move later", "Remove"), customActions(keyTestTag("/")).map { it.label })
+        assertEquals(listOf("Move earlier", "Remove"), customActions(keyTestTag("Backspace")).map { it.label })
+    }
+
+    @Test fun moveLaterSavesTheRuleSRowAndSaysTheNewPlaceOncePolitely() {
+        val moved = listOf("/", "Ctrl", "Esc", "Left", "Tab", "Down", "Up", "Right", "Backspace")
+        val keyRules = FakeKeyLayoutRules(row = moved)
+        show(keyRules)
+        live.settle()
+        val from = live.mark()
+        assertTrue(act(keyTestTag("Tab"), "Move later"))
+        live.settle()
+        assertEquals(listOf("rowStep", bar, 3, true), keyRules.edits.last())
+        assertEquals(moved, settings.keyBar)
+        assertEquals(listOf(View.ACCESSIBILITY_LIVE_REGION_POLITE to listOf("Tab, position 5 of 9")), live.liveEvents(from))
+        // The words go once they were said.
+        compose.mainClock.advanceTimeBy(MOVED_NOTE_MS + 100)
+        compose.onNodeWithTag("keyboard-key-moved-note").assertDoesNotExist()
+    }
+
+    @Test fun moveEarlierAsksTheRuleForTheKeySPlaceAndAMoveItRefusesSaysNothing() {
+        val keyRules = FakeKeyLayoutRules(row = null)
+        show(keyRules)
+        assertFalse(act(keyTestTag("Esc"), "Move earlier"))
+        compose.waitForIdle()
+        assertEquals(listOf("rowStep", bar, 2, false), keyRules.edits.last())
+        assertEquals(bar, settings.keyBar)
+        compose.onNodeWithTag("keyboard-key-moved-note").assertDoesNotExist()
+    }
+
+    @Test fun removeTakesTheKeyOffTheBar() {
+        val keyRules = FakeKeyLayoutRules(row = bar - "Esc")
+        show(keyRules)
+        assertTrue(act(keyTestTag("Esc"), "Remove"))
+        compose.waitForIdle()
+        assertEquals(listOf("rowRemove", bar, "Esc"), keyRules.edits.last())
+        assertEquals(bar - "Esc", settings.keyBar)
+        compose.onNodeWithTag(keyTestTag("Esc")).assertDoesNotExist()
+        compose.onNodeWithTag("keyboard-chip-esc").assertIsNotSelected()
+    }
+
+    @Test fun theWordsOfThePage() {
+        assertEquals("Tab, position 2 of 12", keyMovedNote("Tab", 2, 12))
+        assertEquals("Control, position 1 of 3", keyMovedNote("Ctrl", 1, 3))
+        assertEquals("This screen uses one row.", usedLayoutNote(KeyBarLayout.OneRow))
+        assertEquals("This screen uses two rows.", usedLayoutNote(KeyBarLayout.TwoRows))
+        assertEquals(listOf("One row", "Two rows"), KeyBarLayout.entries.map { it.label })
+    }
+
+    private companion object {
+        /** No haptic played: Robolectric's shadow starts at -1. */
+        const val NoHaptic = -1
+    }
+}

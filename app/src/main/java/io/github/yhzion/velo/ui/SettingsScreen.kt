@@ -132,12 +132,12 @@ internal data class SettingsRoute(
 )
 
 /**
- * What a page opens with besides its place: the key bar's order being edited, the Add Remote
- * dialog, a saved remote's menu (its id), the Switch action menu. The app opens every page closed;
- * a test draws them open.
+ * What a page opens with besides its place: the key bar's layout the Keyboard page edits (null: the one this window
+ * uses), the Add Remote dialog, a saved remote's menu (its id), the Switch action menu. The app opens every page
+ * closed; a test draws them open.
  */
 internal data class SettingsOpen(
-    val editingOrder: Boolean = false, val addingRemote: RemoteDraft? = null, val remoteMenu: String? = null,
+    val keyBarLayout: KeyBarLayout? = null, val addingRemote: RemoteDraft? = null, val remoteMenu: String? = null,
     val railSwitchActionMenu: Boolean = false,
 )
 

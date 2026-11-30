@@ -298,7 +298,7 @@ What the redesign's boards draw that is not a token, and why:
   bright terminal, under the 1.25 the test holds.
 - The state chip's green words, `#7EE29A`, belong to `StateChip`; other states lighten their colour as much.
 - Tints made from a token with an alpha (the state chip at 12 %, the warning note at 10 %, the
-  chosen key chip at 16 % with a rim at 55 %, the destructive rim at 50 %) are drawn by their component.
+  destructive rim at 50 %) are drawn by their component.
 - Brand colours of the tab tiles are in `TileBrand` (Tile board).
 
 ### Corner radii (`VeloTheme.radii`), the same in both appearances
@@ -823,9 +823,8 @@ As the redesign's Controls board draws them, at Medium. A switch's knob is white
 | Action row | `ActionRow(text, icon: ImageVector, onClick, modifier, enabled = true)` | words and an icon in the accent: Add Remote… |
 | Switch | `VeloSwitch(checked, modifier, enabled = true)` | drawn only, the row takes the tap; on, the accent; off, `glassSelected`; not enabled, plain glass and a `disabled` knob |
 | Slider | `VeloSlider(value, onValueChange, modifier, valueRange, steps, onValueChangeFinished)` | a tap, a drag along it, the left and right keys and a screen reader's own actions move it |
-| Segmented control | `VeloSegmented(options, selected, label, modifier, optionTag = null, cellPadding = 12, stretch = false, onPick)` | a glass track with a rim; the chosen cell is `glassSelected` and Medium; `optionTag` tags each drawn cell, inside the track's rim. `cellPadding` is the room at each side of a cell's words (14 for Row and Grid). In the settings sheet the cells wrap instead of being cut, and share the control's width with `stretch` (Monospaced, All fonts) |
+| Segmented control | `VeloSegmented(options, selected, label, modifier, optionTag = null, cellPadding = 12, stretch = false, marked = { false }, onPick)` | a glass track with a rim; the chosen cell is `glassSelected` and Medium; `optionTag` tags each drawn cell, inside the track's rim. `cellPadding` is the room at each side of a cell's words (14 for Row and Grid). A `marked` choice has a 6 dp dot of the accent 6 before its words (the key bar's layout this screen uses), which a screen reader does not read. In the settings sheet the cells wrap instead of being cut, and share the control's width with `stretch` (Monospaced, All fonts) |
 | Menu button | `MenuButton(text, onClick, modifier, enabled = true, contentDescription = null, tag = null, small = false)` | a 44 high glass pill with the current choice and a chevron; it opens a `SelectMenu`. `small` is the 40 high pill with 14 words of a row that holds a switch too (an alert's sound) |
-| Key choice | `KeyChoice(key, selected, onClick, modifier)` | a key chip, 44 high: tinted with the accent and its rim when chosen, a `glassEdge` rim alone when not. A key named in words is set in JetBrains Mono at 14 (`monoAt`), an arrow keeps its icon (`IconKeys`); the rim adds to its width, as the board's border does |
 | Close button | `CloseButton(onClick, modifier, contentDescription = "Close")` | the 48 glass disc of a sheet's header, with a light line along its top |
 
 ### Cards (`ui/theme/Cards.kt`)

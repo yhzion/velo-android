@@ -18,9 +18,9 @@ import androidx.compose.ui.platform.LocalView
 
 /**
  * What a finger is told: a step done, a threshold crossed one way or back, a stop passed, an end reached, a key
- * sent, a modifier turned on or off.
+ * sent, a modifier turned on or off, a key of the Keyboard settings lifted by a long press or dropped off the bar.
  */
-enum class Feel { Confirm, ThresholdOn, ThresholdOff, Step, End, Key, ToggleOn, ToggleOff }
+enum class Feel { Confirm, ThresholdOn, ThresholdOff, Step, End, Key, ToggleOn, ToggleOff, Lift, Remove }
 
 /**
  * The constant of [feel] on API [sdk]. Below 34 a gesture or segment constant is unknown, and an unknown one is
@@ -37,6 +37,9 @@ fun feelConstant(feel: Feel, sdk: Int): Int? = when (feel) {
     // Below 34 a modifier's tap is the key bar's own, as before: on and off are not told apart there.
     Feel.ToggleOn -> if (sdk >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.KEYBOARD_TAP
     Feel.ToggleOff -> if (sdk >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.KEYBOARD_TAP
+    // The key bar's editor (#382): a long press lifts a key, and a key dropped off the bar is gone. Both are as old as the app's least API.
+    Feel.Lift -> HapticFeedbackConstants.LONG_PRESS
+    Feel.Remove -> HapticFeedbackConstants.REJECT
 }
 
 /** Plays [feel] on this view, if this API has a constant for it. The caller checks the setting. */

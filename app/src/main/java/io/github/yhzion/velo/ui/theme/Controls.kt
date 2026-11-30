@@ -491,7 +491,8 @@ fun VeloSlider(
  * selected cell is the lighter glass. Whole choices wrap instead of abbreviating their names.
  * The whole height of the track takes a cell's tap; the lighter cell is drawn inside it.
  * [optionTag] gives each cell its test tag, such as `appearance-size-medium`; the control's
- * own is set on [modifier].
+ * own is set on [modifier]. A choice that is [marked] has a dot of the accent before its words (the key bar's layout
+ * this screen uses); the dot says nothing, so the caller says in words what it marks.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -501,12 +502,15 @@ fun <T> VeloSegmented(
     cellPadding: Dp = VeloTheme.space.s12,
     /** When true, the cells share the width the control is given (a filter as wide as its page). */
     stretch: Boolean = false,
+    marked: (T) -> Boolean = { false },
     onPick: (T) -> Unit,
 ) {
     fun tag(option: T) = if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier
     // The pill radius is half the track's height: one line reads as a capsule, two as a rounded box.
     FlowRow(modifier.glassControl(rounded(VeloTheme.radii.pill)).selectableGroup().padding(horizontal = VeloTheme.sizes.cellInset)) {
-        for (option in options) SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f) else Modifier, tag(option), cellPadding) { onPick(option) }
+        for (option in options) {
+            SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f) else Modifier, tag(option), cellPadding, marked(option)) { onPick(option) }
+        }
     }
 }
 
@@ -517,7 +521,10 @@ fun <T> VeloSegmented(
  * does not see, so a cell half under the page's header was said with no name (#203).
  */
 @Composable
-private fun SegmentCell(text: String, current: Boolean, modifier: Modifier, tag: Modifier = Modifier, padding: Dp = VeloTheme.space.s12, onClick: () -> Unit) {
+private fun SegmentCell(
+    text: String, current: Boolean, modifier: Modifier, tag: Modifier = Modifier, padding: Dp = VeloTheme.space.s12, marked: Boolean = false,
+    onClick: () -> Unit,
+) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     Box(
@@ -529,12 +536,21 @@ private fun SegmentCell(text: String, current: Boolean, modifier: Modifier, tag:
         Box(
             Modifier.matchParentSize().then(tag).clip(Capsule).background(if (current) c.glassSelected else Color.Transparent),
         )
-        Text(
-            text, Modifier.padding(horizontal = padding).saidBy(text), style = VeloTheme.type.control, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
-            color = if (current) c.onGlass else c.secondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-        )
+        Row(Modifier.padding(horizontal = padding), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SegmentMark)) {
+            if (marked) Box(Modifier.testTag(SegmentMarkTag).size(SegmentMark).clip(Capsule).background(c.accent))
+            Text(
+                text, Modifier.saidBy(text), style = VeloTheme.type.control, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
+                color = if (current) c.onGlass else c.secondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
+
+/** The dot of a marked choice of a [VeloSegmented], and its room before the words (the key bar canvas's Layout switch: 6 and 6). */
+internal val SegmentMark = 6.dp
+
+/** The test tag of a marked choice's dot ([VeloSegmented]). */
+internal const val SegmentMarkTag = "segment-mark"
 
 /**
  * Hides visible words from a screen reader when [description], set on the control around them, says
@@ -594,36 +610,6 @@ fun MenuButton(
         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(VeloTheme.medium(if (small) 14.dp else 16.dp)), tint = c.secondary)
     }
 }
-
-/**
- * A key that is on the key bar or not, in the settings (Controls board, key chips): the key's
- * label in a pill, tinted with the accent when [selected], a rim alone when not.
- */
-@Composable
-fun KeyChoice(key: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val c = VeloTheme.surface
-    val s = VeloTheme.sizes
-    val frame = if (selected) Modifier.clip(Capsule).background(c.accent.copy(alpha = 0.16f)).border(s.edge, c.accent.copy(alpha = 0.55f), Capsule)
-    else Modifier.clip(Capsule).border(s.edge, c.glassEdge, Capsule)
-    Box(
-        // A key's least touch target, 44 (MinKey), as on the key bar: chips wrap in rows the boards space 8 apart.
-        modifier.heightIn(min = VeloTheme.medium(44.dp).coerceAtLeast(MinKey)).widthIn(min = VeloTheme.medium(48.dp)).then(frame)
-            .selectable(selected, role = Role.Checkbox, onClick = onClick)
-            .semantics { contentDescription = spokenKeyName(key) }
-            // The rim takes room beside the words, as the boards' border does.
-            .padding(horizontal = VeloTheme.medium(14.dp) + s.edge),
-        contentAlignment = Alignment.Center,
-    ) {
-        val ink = if (selected) c.onGlass else c.secondary
-        // A key named in words is set as the boards set it, 14 in JetBrains Mono; an arrow keeps its icon.
-        if (key in IconKeys) KeyLegend(key, ink)
-        else Text(keyName(key), Modifier.clearAndSetSemantics {}, style = monoAt(14f, FontWeight.Medium),
-            color = ink, maxLines = 1, softWrap = false)
-    }
-}
-
-/** The keys the settings show as an icon ([KeyLegend]), as the boards draw their arrows; the others by name. */
-internal val IconKeys = setOf("Tab", "BackTab", "Enter", "Shift", "Left", "Down", "Up", "Right", "PgUp", "PgDn", "Space", "Backspace", "Delete", "Paste")
 
 /**
  * The round button that closes a sheet: glass with a light line along its top (the redesign's

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -22,7 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** The Keyboard settings offer Shift+Tab, Delete and Paste (#219), and Page Up and Down, as chips drawn with their icons. */
+/** The Keyboard settings offer Shift+Tab, Delete and Paste (#219), and Page Up and Down, as keys of the list drawn with their icons. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h891dp-420dpi")
 class KeyboardChipsTest {
@@ -31,8 +32,15 @@ class KeyboardChipsTest {
 
     private val settings = Settings(RuntimeEnvironment.getApplication().getSharedPreferences("keyboard-chips", Context.MODE_PRIVATE))
 
+    private val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
+
     private fun show() {
-        compose.setContent { BoardTheme { KeyboardSettings(settings) } }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalKeyLayoutRules provides keyRules, LocalReorderRules provides FakeReorderRules(),
+                LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.OneRow),
+            ) { VeloTheme(UiSize.Medium) { KeyboardSettings(settings) } }
+        }
         compose.waitForIdle()
     }
 
@@ -50,10 +58,14 @@ class KeyboardChipsTest {
         icon("esc").assertDoesNotExist()
     }
 
-    @Test fun aPickedChipGoesOnTheBarBeforeBackspace() {
+    @Test fun aPickedKeyGoesOnTheBarWhereTheRuleSays() {
+        val bar = Settings.DEFAULT_KEY_BAR.split(',')
+        // The core puts a new key before a Backspace at the end (native/src/input/KeyLayout.zig): the page saves its row.
+        keyRules.row = bar.dropLast(1) + "Delete" + "Backspace"
         show()
         compose.onNodeWithTag("keyboard-chip-delete").performClick()
         compose.waitForIdle()
-        assertEquals(Settings.DEFAULT_KEY_BAR.split(',').dropLast(1) + "Delete" + "Backspace", settings.keyBar)
+        assertEquals(listOf("rowToggle", bar, "Delete"), keyRules.edits.last())
+        assertEquals(bar.dropLast(1) + "Delete" + "Backspace", settings.keyBar)
     }
 }

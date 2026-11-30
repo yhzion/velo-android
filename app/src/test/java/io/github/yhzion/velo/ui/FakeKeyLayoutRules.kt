@@ -24,6 +24,8 @@ open class FakeKeyLayoutRules(
     val usesGridAsked = mutableListOf<Pair<Boolean, Boolean>>()
     /** The (armed, shown) of each [keepArmed], in order. */
     val keepAsked = mutableListOf<Pair<Set<String>, List<String>>>()
+    /** The (geometry, x, y) of each [dropTarget], in order. */
+    val dropsAsked = mutableListOf<Triple<BarGeometry, Float, Float>>()
     /** The (saved, keys) of each [grid], in order. */
     val gridAsked = mutableListOf<Pair<String?, List<String>>>()
     /** Each edit asked, by its name and arguments, in order. */
@@ -34,7 +36,10 @@ open class FakeKeyLayoutRules(
         return grid
     }
     override fun group(key: String) = groups[key] ?: KeyCapGroup.Base
-    override fun dropTarget(geometry: BarGeometry, x: Float, y: Float) = drop
+    override fun dropTarget(geometry: BarGeometry, x: Float, y: Float): BarDrop {
+        dropsAsked += Triple(geometry, x, y)
+        return drop
+    }
     override fun keepArmed(armed: Set<String>, shown: List<String>): Set<String>? {
         keepAsked += armed to shown
         return keeps

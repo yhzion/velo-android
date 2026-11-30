@@ -1,5 +1,13 @@
 package io.github.yhzion.velo.fidelity
 
+import io.github.yhzion.velo.ui.BoardKeyGroups
+import io.github.yhzion.velo.ui.SettingsOpen
+import io.github.yhzion.velo.ui.LocalReorderRules
+import io.github.yhzion.velo.ui.LocalKeyLayoutRules
+import io.github.yhzion.velo.ui.KeyBarLayout
+import io.github.yhzion.velo.ui.FakeReorderRules
+import io.github.yhzion.velo.ui.FakeKeyLayoutRules
+import androidx.compose.runtime.CompositionLocalProvider
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,7 +41,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The Keyboard page offers Space among the Editing keys (#213); it is off until picked, and a tap puts it before Backspace. */
+/**
+ * The Keyboard page offers Space among the Editing keys (#213); it is off until picked, and a tap saves the row the
+ * core gives for it (before a Backspace at the end: `native/src/input/KeyLayout.zig`).
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi")
@@ -41,20 +52,24 @@ class SpaceKeyChipTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
-    @Test fun theSpaceChipIsAnEditingKeyThatATapAddsBeforeBackspace() {
+    @Test fun theSpaceChipIsAnEditingKeyThatATapAddsWhereTheRuleSays() {
         lateinit var settings: Settings
+        val keyRules = FakeKeyLayoutRules(groups = BoardKeyGroups)
         compose.setContent {
             val context = LocalContext.current
             val host = remember { FakeSettingsHost(context).also { settings = it.settings } }
             val layer = remember { OverlayLayer() }
-            BoardTheme {
-                OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
-                    SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard))
+            CompositionLocalProvider(LocalKeyLayoutRules provides keyRules, LocalReorderRules provides FakeReorderRules()) {
+                VeloTheme(UiSize.Medium) {
+                    OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)))
+                    }
                 }
             }
         }
         compose.waitForIdle()
         val before = settings.keyBar
+        keyRules.row = before.dropLast(1) + "Space" + "Backspace"
         assertTrue("a saved bar has no Space until it is picked", "Space" !in before)
         val chip = compose.onNodeWithTag("keyboard-chip-space").performScrollTo()
         chip.assertContentDescriptionEquals("Space").assertIsNotSelected()
@@ -68,6 +83,7 @@ class SpaceKeyChipTest {
         compose.onNodeWithTag("keyboard-chip-space").assertIsSelected()
         // The bar's preview draws its cap, SPACE, said as Space.
         compose.onNodeWithTag("key-space", useUnmergedTree = true).assertExists()
+        assertEquals(listOf("rowToggle", before, "Space"), keyRules.edits.last())
         assertEquals(before.dropLast(1) + "Space" + "Backspace", settings.keyBar)
     }
 }

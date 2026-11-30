@@ -17,7 +17,11 @@ class FakeReorderRules(
     var lifts: Boolean = false,
     /** What [keepInView] gives. */
     var keep: KeepInView = KeepInView.Stay,
+    /** What [autoScroll] gives: the px a held row or key scrolls its list in a frame. */
+    var scrolls: Float = 0f,
 ) : ReorderRules {
+    /** The (y, top, bottom, edge, max, first, last) of each [autoScroll], in order. */
+    val scrollAsked = mutableListOf<List<Float>>()
     /** The (moving, target) of each [before], in order. */
     val drops = mutableListOf<Pair<Int, Int>>()
     /** The (activity, filtering, keepable, count) of each [liftable], in order. */
@@ -38,7 +42,10 @@ class FakeReorderRules(
         return slotAt ?: current
     }
     override fun within(rows: List<RowSpan>, lifted: Int, middle: Float) = middle
-    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float) = 0f
+    override fun autoScroll(y: Float, top: Float, bottom: Float, edge: Float, max: Float, first: Float, last: Float): Float {
+        scrollAsked += listOf(y, top, bottom, edge, max, first, last)
+        return scrolls
+    }
     override fun liftable(activity: Boolean, filtering: Boolean, keepable: Boolean, count: Int): Boolean {
         liftAsked += listOf(activity, filtering, keepable, count)
         return lifts

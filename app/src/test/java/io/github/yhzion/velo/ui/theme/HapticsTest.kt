@@ -40,6 +40,15 @@ class HapticsTest {
     }
 
     @Test
+    fun aKeyLiftedInTheKeyboardSettingsAndOneDroppedOffTheBarFeelTheSameOnEveryApi() {
+        // LONG_PRESS is as old as the platform and REJECT came with API 30, the app's least: no stand-in is needed (#382).
+        for (sdk in listOf(30, 33, 34, 37)) {
+            assertEquals(HapticFeedbackConstants.LONG_PRESS, feelConstant(Feel.Lift, sdk))
+            assertEquals(HapticFeedbackConstants.REJECT, feelConstant(Feel.Remove, sdk))
+        }
+    }
+
+    @Test
     fun belowApi34NoFeelUsesAConstantAddedIn34() {
         // 21 to 27 (TOGGLE_ON to SEGMENT_FREQUENT_TICK) came with API 34; REJECT, 17, is the last one before.
         for (sdk in 30..33) for (feel in Feel.entries) {
