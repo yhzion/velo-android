@@ -5,11 +5,11 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
-| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively) | each other (relative), std |
+| Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`) | each other (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
@@ -21,7 +21,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
-`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`), `jni_rail.zig`,
+`sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
@@ -1043,6 +1043,206 @@ constant). The workspace gives `KeyBar`'s `onTouch` and `onKey` to `KeyStrokes` 
 `rememberKeyEditorFeel()` (Lift, Step, Confirm and Remove as `lift`, `cross`, `drop` and
 `remove`).
 
+## Audio: the key sounds (Audio, `input/KeySound.zig`)
+
+The key bar's sounds (#385, #400): what each key is heard as, and the output that plays it. The
+sound is one of the six key feel presets (`Family`: `hand`, `water`, `felt`, `red`, `blue`,
+`domes`, the stored `keySound` values, with the same names and codes as `KeyFeel.Preset`; a test
+holds the two together), so that a preset's sound and its touch are one key's. Everything is
+synthesized at run time (modal synthesis, no recordings). The reference is the design canvas's
+`Sound` board: the pebbles' code is its `pebble.js`, all six families are in `presets.js`, and
+every number of a recipe is checked against it by a test. Its tests are in each file
+(`zig build test -Dtest-filter=KeySynth`, `KeyMixer`, `KeyPlayer`, `KeyStream`, `KeyGate`,
+`KeySound`), and `pr-check-native.yml` runs `zig test -fsanitize-thread -lc
+src/audio/KeyPlayer.zig`, the thread sanitizer over the queue and the callback.
+
+| File | Does |
+|---|---|
+| `audio/KeySynth.zig` | Renders the eleven voices of one family into f32 buffers (`Bank`), two renderings of each. Pure, no clock |
+| `audio/KeyMixer.zig` | Overlapping voices (`Mixer`), the volume (`Volume`, `masterGain`), the repeat level curve |
+| `audio/KeyQueue.zig` | A lock-free queue from one thread to one other (`Spsc`) |
+| `audio/KeyPlayer.zig` | What the audio callback runs (`Player.fill`): takes the queued presses, mixes, writes the device's channel layout |
+| `audio/KeyStream.zig` | The AAudio stream and its thread; the exported functions behind `KeySoundNative` |
+| `audio/KeyGate.zig` | When a sound may be heard, and whether the output is fast enough |
+| `input/KeySound.zig` | Which voice each moment of a key's stroke makes, and the repeat ticks' run |
+
+### `audio/KeySynth.zig`
+
+- `Family` (`enum(u8)`, codes 0 to 5 as above; `fromCode`, `fromName`, `ofSetting` falls back to
+  `hand`; `trimDb`) and `Voice` (`enum(u8)`: `base` 0, `nav` 1, `esc` 2, `mod_down` 3,
+  `mod_latch` 4, `mod_unlatch` 5, `space` 6, `enter` 7, `release` 8, `tick_a` 9, `tick_b` 10).
+  Names and codes cross JNI and the settings and never change once shipped. All families share
+  the length and level of a voice (`durationMs`, `nominalLevelDb`).
+- A voice is made of struck things. A `Stone` is two layers: a short burst of band-limited noise
+  (the surfaces meeting) and a few damped sine modes (the thing ringing), both swelling from
+  nothing (`rise_ms`, `1 − e^(−t/rise)`) so that nothing clicks except where a recipe means a
+  click. After the layers: tanh saturation (`drive`), a 300 Hz second-order high-pass, the
+  family's low-pass (`lowpass_hz`), a 10 ms squared fade, and normalisation to −3 dBFS
+  (`peak_dbfs`).
+- `recipe(family, voice)` is the one place that says how a voice is built, and the one place
+  to add a family: also `Family`, `trimDb`, the reference tables (`expected_families`,
+  `*_voices`, `reference_renderings`) and the volume test's gain rows in `KeyMixer.zig`. The
+  three pebbles are `pebble(stones.x, voice)`: one base stone, a key's stone being the base
+  scaled by a size (`Sizes`: frequencies and noise bands divide by it; decays, rises and settle
+  times multiply by it, so a bigger key is lower, slower and rounder). The three switches are
+  `keySwitch(switches.x, voice)`: what bottoms out is struck like a stone; a clicky switch has its
+  click first, and a wide key has its stabiliser's wire ticking after it.
+
+| Family | Name | Character | Base f0 | Output low-pass | `trim_db` |
+|---|---|---|---|---|---|
+| `hand` (default) | Pebbles in hand | dry, round "tok" | 660 Hz | 4.5 kHz | 5.2 |
+| `water` | Pebbles by water | clear note whose pitch eases down | 610 Hz | 3.2 kHz | 3.6 |
+| `felt` | Pebbles on felt | muffled, low "tuk" | 560 Hz | 2 kHz | 6.5 |
+| `red` | Red switches | linear: one hard, clean landing | 1150 Hz | 6 kHz | 7.6 |
+| `blue` | Blue switches | clicky: click at 0 ms, landing 6 ms later | 1300 Hz | 7 kHz | 7.9 |
+| `domes` | Capacitive domes | one deep, rounded knock plus the slider's plastic | 520 Hz | 3.8 kHz | 8.2 |
+
+`trim_db` makes every family as loud as the others at one volume: every voice is rendered to the
+same peak, but a family whose stones ring shorter carries less energy at that peak. It is the
+A-weighted energy of the family's base key against the sound #385 first shipped with, measured
+on the canvas's buffers. The modifier's catch is two small sounds, the second `latch_second_ms` = 35 ms after the first;
+that is the same 35 ms as the haptic catch's second beat (`KeyFeel.latch_delay_ms`), and a test
+holds the two together. Space is two sounds as well (a second stone, or a switch's stabiliser
+wire a few ms after).
+
+- Voices: `base` 70 ms 0 dB, `nav` 55 ms 0 dB, `esc` 85 ms +1 dB, `mod_down` 70 ms 0 dB,
+  `mod_latch` 55 ms −12 dB, `mod_unlatch` 40 ms −10 dB, `space` 90 ms 0 dB, `enter` 90 ms +1 dB,
+  `release` 40 ms −10 dB, `tick_a`/`tick_b` 18 ms −16 dB (grain B 6% lower; the mixer eases them
+  to −24 dB).
+- Rules that tests hold, so that tuning by ear cannot undo them: under 1% of a voice's energy
+  below 300 Hz (the high-pass, after the tanh: a phone's speaker plays nothing there and the
+  energy only rattles it); a silent last sample (order: tanh, filters, then the fade); 90% of the
+  energy in the first 40 ms; the clicky switch's click 6 ms before its landing and no other
+  family clicking; the catch's second sound at 35 ms; the Zig renderer equal to the reference's
+  to within rounding (on x86-64 645 of 660 renderings are bit for bit equal and the rest differ by
+  at most 7.5e-9).
+- Differences from the reference: the 300 Hz high-pass, the order of tanh and fade, one jitter for
+  cap and body together, and drive 1.1 on the tick and the catch. The decay scales (×0.8, ×1.2,
+  ×1.3, ×1.35) and a navigation key's contact band (×1.2) follow the reference's reading, the
+  first decay only, because the owner approved the sound heard there.
+- Supported sample rates are 16 to 192 kHz (every mode of every family stays under 6.3 kHz, below
+  the lowest rate's Nyquist). `variants_per_voice` = 2, `default_seed` = 7.
+
+### `audio/KeyMixer.zig`
+
+- `Mixer`: at most `max_voices` = 16 overlapping voices; a new one takes over from the oldest, and
+  that one fades out over `steal_fade_ms` = 2.5 ms instead of stopping dead (`max_steal_tails` = 4
+  can fade at once). Each press varies pitch by ±1.5% (`rate_jitter_max`) and level by ±1.5 dB
+  (`level_jitter_db_max`), alternates strictly between a voice's two renderings, and pans by the
+  key's place across the bar, at most ±20% (`max_pan`, equal power). The variation is always on:
+  it is not a setting. One thread only, the audio thread; there is no lock.
+- `Volume` (`enum(u8)`: `soft` 0, `medium` 1 default, `loud` 2; the stored `keySoundVolume`
+  values) and `levelDb`: −18, −12, −6 dB, on the canvas's level control where the owner found
+  them by ear; its 0 dB is `board_gain` = 0.48. `masterGain(family, volume) = 0.48 ×
+  10^((level + trim)/20)`, a table lookup. Change a step by editing the three lines of
+  `levelDb`. `max_master_gain` = 4 stops an extreme value from overflowing.
+- Repeat ticks (`triggerRepeatAt(elapsed_ms, second, pan)`): −16 dB, easing to −24 dB over 600 ms
+  of holding (`repeat_start_db`, `repeat_end_db`, `repeat_ease_ms`); `triggerRepeat` assumes the
+  app's 60 ms beat (`repeat_interval_ms`).
+- `retire` and `renderWith(old, new)` change the family while the stream runs: the voices that
+  began on the old bank fade out on it, the new ones play from the new, until `retiring` is false.
+
+### `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`
+
+- `KeyQueue.Spsc(T, capacity)`: one producer (`push`, false when full), one consumer (`pop`,
+  `clear`), power-of-two capacity, atomics only.
+- `Player` is what the audio callback runs. Callers by thread: the producer (one at a time) calls
+  `play`, `playAfter` (a voice some ms later, as the preview's lift) and `repeatTick`, which only
+  queue a `Command`; any thread calls `setVolume`; the audio thread calls `fill` and nothing else
+  (no lock, no allocation, no system call); the stream's owner calls `attach` and `detach` while no
+  `fill` can run, and `change`, `plays` and `withdraw` while fills run.
+- `queue_capacity` = 64. A full queue drops the new command: a sound a burst late is worse than
+  one missed. One `fill` takes at most that many commands, so a producer that keeps pushing
+  cannot keep the callback from rendering (found under the thread sanitizer).
+- Changing family without stopping the stream: the stream's thread renders a new `Bank` and
+  offers it (`change`); the callback takes it by an atomic swap at the start of its next run; what
+  was sounding fades on the old bank (2.5 ms); when the last old voice is done the callback says so
+  (`plays`), and only then does the thread free the old bank. `voiceOf(code)` takes the nine press
+  codes; the repeat ticks have no code of their own.
+- `fill` writes the channel layout the device gave (mono, stereo, or more by a scratch buffer of
+  `scratch_frames` = 256).
+
+### `audio/KeyStream.zig`
+
+- One AAudio stream (`AAUDIO_PERFORMANCE_MODE_LOW_LATENCY`, float, two channels asked, usage
+  `ASSISTANCE_SONIFICATION`, so that it follows the system's sonification volume and not the media
+  volume), two bursts of buffer (`buffer_bursts`), fed by `KeyPlayer.fill` from its data
+  callback. Threads: any thread asks (`open`, `close`, `setFamily`, `preview`: they note what is
+  wanted and return at once); `play` and `repeatTick` queue a command (a lock makes the one
+  producer); the stream's thread `velo-keysound`, one for the process, alone opens, starts, stops
+  and closes the stream and renders voices (opening waits on the audio service and rendering takes
+  tens of milliseconds); AAudio's thread runs the callback. `onError` (the output device went away)
+  only marks the stream lost: AAudio forbids closing it there, so the stream's thread closes it and
+  opens another on the device that is there now.
+- `State` (`closed` 0, `open` 1, `failed` 2: a stream was wanted and would not open, tried again at
+  the next `open`; `slow` 3). Nothing here is fatal: with no output device (an emulator started
+  without audio) the state is `failed`.
+- A change of family waits at most `change_wait_ms` = 250 ms for the callback to take the new
+  voices and then to finish with the old ones. A callback that does not come in that time is not
+  coming: the stream is closed, the old voices are freed, and a new stream is opened
+  (`afterChange`); what is wanted after that is read afresh.
+- `preview()` (the settings' preview of a sound, the Try it bar's sibling): once the stream's
+  thread has the family's voices, a base key's press in the middle of the bar and, `KeyStroke.tap_ms`
+  = 110 ms later, its lift (`tapInto`; the core queues both at once, so that a late thread cannot
+  stretch the tap).
+- `slow`: a new stream is asked for its output delay (from AAudio timestamps, `latencyMicros`)
+  up to five times, 300 ms apart (`KeyGate.judge`); above 50 ms (Bluetooth, an output with no fast
+  path) the state is `slow`: the stream stays open, plays nothing, and every press, tick and
+  preview is refused until another stream is judged. A stream that never says is taken as fast.
+- `report()` gives state, sample rate, channels, frames per burst, buffer frames, capacity,
+  performance mode, xruns and the output delay in µs (−1 unknown). `voicesStarted()` counts the
+  voices the callback started; when a stream closes logcat says `keysound: stream closed; N voices
+  started and M frames written since the process began`.
+
+### `audio/KeyGate.zig`
+
+- `audible(foreground, enabled, ringer_mode, bar_shown, previewing)`: the stream is open exactly
+  while all of these hold: the app is in front, **Key sounds** is on, the ringer is normal
+  (`ringer_normal` = 2; silent, vibrate and not known yet, `ringer_unknown` = −1, are all quiet),
+  and there is something to play for: a key bar on screen or a sound being tried. With neither the
+  stream is closed, since it would only write silence and keep the audio hardware awake.
+- `preview_linger_ms` = 2000: after a sound is tried the stream stays open that long with no
+  bar, so that the next try finds it open.
+- `slow_above_us` = 50 000, `judge_tries` = 5, `judge_wait_ms` = 300, `judged_within_ms` = 1800 (every
+  try and one wait to spare). `Judging` is one stream's judging as the stream's thread keeps it
+  (`begin`, `pending`, `take`); a verdict, once reached, stays until a new stream.
+- The gate lives in the core so that the app and a test ask the same thing; the app passes the facts
+  (`KeySounds.kt`, below).
+
+### `input/KeySound.zig`
+
+- `Stone.of(name)`: Space and Enter have a stone of their own; every other key's is its group's
+  (`KeyLayout.group`).
+- `sound(stone, moment, latched) Sound` (`none`, `voice`, `tick`): down is the stone's press; up is
+  a modifier's catch (`mod_latch`) when it was not latched and its unlatch (`mod_unlatch`) when it
+  was, and every other key's `release`; repeat is a tick; cancel is nothing; click (no finger) is
+  a modifier's catch or unlatch and any other key's press. The moments are `KeyStroke`'s, the same
+  that the feel plays, so that a key is felt and heard as one event.
+- `tick(hold, now_ms) Tick`: the run of a held key's repeat grains as one number the caller keeps
+  for the key (`no_hold` = −1 to start): the time of the first grain in the upper bits, and in the
+  lowest bit whether the next is the second of a pair (A and B alternate from the first). It tells
+  how long ago the first grain was, which is what makes them quieter. The caller forgets a key's
+  run when anything but another repeat happens to it.
+- `pack(sound)` crosses JNI as a voice's own code (0 and up), `code_none` −1 or `code_tick` −2;
+  `soundCode(name, moment, latched)` is `sound` for the key named, a moment's code as it crosses
+  JNI, and nothing for an unknown moment or one of the editor's.
+
+JNI (`KeySoundNative`, `io.github.yhzion.velo`, in `jni.zig`; its prefix is exported by the
+version script): `audible` (the five facts), `previewLingerMillis`, `family(name)`,
+`volume(name)` (a setting's stored name to its code; an unknown text is the default's),
+`setFamily(code)`, `setVolume(code)`, `preview()`, `voice(key, moment, latched)`, `open()`,
+`close()`, `play(voice, barPosition)`, `tick(hold, nowMs, barPosition)`, `judgedWithinMillis`,
+`state()`, `frames()`, `voices()`, `report()`. A key's `barPosition` is its horizontal place across
+the bar, 0 at the left edge and 1 at the right. `open` and `close` only ask: the stream comes up on
+the core's thread. The app reaches them through `KeySounds` (`KeySounds.kt`: `stroke(stroke,
+barPosition)`, `barShown(owner, shown)`, `preview(preset, volume)`, `settingChanged()`, and the
+read-only Compose states `ringerMode` and `outputSlow`), which asks `KeySoundCore` (`NativeKeySoundCore`
+in production, `FakeKeySoundCore` in a JVM test: a Robolectric test that builds an `AppController`
+passes it as the fifth argument, since a key bar on screen makes the gate ask the core). Every
+output of a moment is told in the same order: the vibration first, the sound after
+(`rememberKeyStrokes`). `Settings` keeps `keySounds`, `keySound` and `keySoundVolume` with
+`saveKeySounds`, `saveKeySound` and `saveKeySoundVolume`.
+
 ## `sidebar/RemoteTap.zig` (Sidebar)
 
 The sidebar's remote row rules (#314, #315): what a tap on a remote's row does, and what the line
@@ -1264,7 +1464,9 @@ Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_KeyLayoutNative_{usesGrid,group,dropTarget,rowMove,rowInsert,rowToggle,rowRemove,rowStep,keepArmed,grid,gridMove,gridPlace,gridToggle,gridRemove,gridStep}`
 (`input/KeyLayout.zig`; Kotlin `object KeyLayoutNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_KeyStrokeNative_step` (`input/KeyStroke.zig`; Kotlin `object KeyStrokeNative`), and
-`Java_io_github_yhzion_velo_KeyFeelNative_feel` (`input/KeyFeel.zig`; Kotlin `object KeyFeelNative`). The build's
+`Java_io_github_yhzion_velo_KeyFeelNative_feel` (`input/KeyFeel.zig`; Kotlin `object KeyFeelNative`), and
+`Java_io_github_yhzion_velo_KeySoundNative_{audible,previewLingerMillis,family,volume,setFamily,setVolume,preview,voice,open,close,play,tick,judgedWithinMillis,state,frames,voices,report}`
+(`audio/KeyStream.zig`, `audio/KeyGate.zig`, `input/KeySound.zig`; Kotlin `object KeySoundNative`). The build's
 version script exports the prefixes of these objects, the key sounds' (`KeySoundNative`) and `JNI_OnLoad` only.
 
 The RailNative functions that take no JNIEnv (all but the four `shake*`) are in `jni_rail.zig`,
