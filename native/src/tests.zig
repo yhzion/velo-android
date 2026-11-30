@@ -40,4 +40,6 @@ test {
     _ = @import("audio/KeyMixer.zig");
     // Which feel each touch of the key bar and each moment of its editor gets (#384).
     _ = @import("input/KeyFeel.zig");
+    // What happened to a key: the one source of its moments for every sense (#384).
+    _ = @import("input/KeyStroke.zig");
 }

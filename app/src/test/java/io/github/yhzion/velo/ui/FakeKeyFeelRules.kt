@@ -1,47 +1,48 @@
 package io.github.yhzion.velo.ui
 
-import android.view.HapticFeedbackConstants
-
 /**
- * Key feel rules for a JVM test, which cannot load the core: the board's table (`Haptics`) written out, for a device
- * that composes ([supported] has [HapticPrimitive.Click]) on API 31 and up, and for one that does not. The core's own
- * table is tested in `KeyFeel.zig`; this one is for the wiring. [asked] records each question.
+ * Key feel rules for a JVM test, which cannot load the core: the answers the test chose, never the table again (the
+ * table is tested in `KeyFeel.zig`). An answer for a group's moment with its latch ([exact]) comes first, then one for
+ * the moment on any key ([byMoment]); else each moment has its own mark ([mark]), a constant no other moment gives.
+ * [asked] records each question, [supported] the primitives the last one gave.
  */
-class FakeKeyFeelRules : KeyFeelRules {
-    val asked = mutableListOf<Pair<KeyCapGroup, KeyMoment>>()
+class FakeKeyFeelRules(
+    var byMoment: Map<KeyMoment, Haptic> = emptyMap(),
+    var exact: Map<Triple<KeyCapGroup, KeyMoment, Boolean>, Haptic> = emptyMap(),
+) : KeyFeelRules {
+    val asked = mutableListOf<Triple<KeyCapGroup, KeyMoment, Boolean>>()
+    var supported: Int? = null
 
     override fun feel(group: KeyCapGroup, moment: KeyMoment, latched: Boolean, sdk: Int, supported: Int): Haptic {
-        asked += group to moment
-        val rich = sdk >= 31 && supported and HapticPrimitive.Click.bit != 0
-        fun compose(vararg steps: FeelStep) = Haptic.Compose(steps.toList())
-        fun step(p: HapticPrimitive, s: FeelStrength, scale: Float, delay: Int = 0) = FeelStep(p.code, scale, delay, s)
-        fun press() = if (!rich) Haptic.Constant(HapticFeedbackConstants.KEYBOARD_PRESS) else when (group) {
-            KeyCapGroup.Escape -> compose(step(HapticPrimitive.Click, FeelStrength.PressEscape, 1f))
-            KeyCapGroup.Navigation -> compose(step(HapticPrimitive.Click, FeelStrength.PressNavigation, 0.55f))
-            KeyCapGroup.Modifier -> compose(step(HapticPrimitive.Click, FeelStrength.PressModifier, 0.7f))
-            KeyCapGroup.Base -> compose(step(HapticPrimitive.Click, FeelStrength.Press, 0.7f))
-        }
-        fun toggle() = when {
-            latched && rich -> compose(step(HapticPrimitive.Tick, FeelStrength.Unlatch, 0.6f))
-            latched -> Haptic.Constant(if (sdk >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.KEYBOARD_RELEASE)
-            rich -> compose(step(HapticPrimitive.Click, FeelStrength.CatchClick, 0.8f), step(HapticPrimitive.Tick, FeelStrength.CatchTick, 0.5f, 35))
-            else -> Haptic.Constant(if (sdk >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.KEYBOARD_RELEASE)
-        }
-        return when (moment) {
-            KeyMoment.Down -> press()
-            KeyMoment.Up -> when {
-                group == KeyCapGroup.Modifier -> toggle()
-                rich -> compose(step(HapticPrimitive.Tick, FeelStrength.Release, 0.3f))
-                else -> Haptic.Constant(HapticFeedbackConstants.KEYBOARD_RELEASE)
-            }
-            KeyMoment.Cancel -> Haptic.None
-            KeyMoment.Repeat -> if (rich) compose(step(HapticPrimitive.LowTick, FeelStrength.Repeat, 0.4f)) else Haptic.Constant(HapticFeedbackConstants.CLOCK_TICK)
-            KeyMoment.Click -> if (group == KeyCapGroup.Modifier) toggle() else press()
-            KeyMoment.Lift -> if (rich) compose(step(HapticPrimitive.Thud, FeelStrength.Lift, 0.6f)) else Haptic.Constant(HapticFeedbackConstants.LONG_PRESS)
-            KeyMoment.Cross -> Haptic.Constant(if (rich && sdk >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
-            KeyMoment.Drop -> Haptic.Constant(HapticFeedbackConstants.CONFIRM)
-            KeyMoment.Remove -> Haptic.Constant(if (rich) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
-        }
+        val question = Triple(group, moment, latched)
+        asked += question
+        this.supported = supported
+        return exact[question] ?: byMoment[moment] ?: mark(moment)
+    }
+
+    companion object {
+        /** The mark of [moment]: a constant no other moment gives, and no Android constant. */
+        fun mark(moment: KeyMoment) = Haptic.Constant(900 + moment.code)
+    }
+}
+
+/**
+ * Stroke rules for a JVM test: the answers the test chose ([answers], by event), never the core's table again (it is
+ * tested in `KeyStroke.zig`). Without one, an event tells its own moment (a send tells nothing, a repeated send a
+ * repeat) and leaves the key idle. [asked] records each question: the state given, the event and whether the key repeats.
+ */
+class FakeKeyStrokeRules(var answers: Map<StrokeEvent, StrokeStep> = emptyMap()) : KeyStrokeRules {
+    val asked = mutableListOf<Triple<Int, StrokeEvent, Boolean>>()
+
+    override fun step(state: Int, event: StrokeEvent, repeats: Boolean): StrokeStep {
+        asked += Triple(state, event, repeats)
+        return answers[event] ?: StrokeStep(StrokeStep.Idle, when (event) {
+            StrokeEvent.Down -> KeyMoment.Down
+            StrokeEvent.Up -> KeyMoment.Up
+            StrokeEvent.Cancel -> KeyMoment.Cancel
+            StrokeEvent.Sent -> null
+            StrokeEvent.SentRepeat -> KeyMoment.Repeat
+        })
     }
 }
 

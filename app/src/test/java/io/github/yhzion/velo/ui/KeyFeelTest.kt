@@ -7,7 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** The key feel's plumbing (#384): the core's answers unpacked, the player's gates, and the moments of a key's stroke. */
+/**
+ * The key feel's and the key strokes' plumbing (#384): the core's answers unpacked, the codes the core's, the player's
+ * gates, and each key's stroke state kept and passed back. The tables themselves are tested in `KeyFeel.zig` and
+ * `KeyStroke.zig`; the fakes here give the answers each test chose.
+ */
 class KeyFeelTest {
     private val rules = FakeKeyFeelRules()
     private val output = RecordingHapticOutput()
@@ -28,19 +32,35 @@ class KeyFeelTest {
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf(2, 1, 800)))
     }
 
+    @Test fun aStepUnpacksAsTheCorePacksIt() {
+        // The values of `test "pack and stepCodes"` in KeyStroke.zig.
+        assertEquals(StrokeStep(1, KeyMoment.Down), StrokeStep.unpack(1 or (1 shl 8)))
+        assertEquals(StrokeStep(0, null), StrokeStep.unpack(0))
+        assertEquals(StrokeStep(3, KeyMoment.Up), StrokeStep.unpack(3 or (2 shl 8)))
+        assertEquals(StrokeStep(2, KeyMoment.Repeat), StrokeStep.unpack(2 or (4 shl 8)))
+        assertEquals(StrokeStep(0, KeyMoment.Click), StrokeStep.unpack(5 shl 8))
+    }
+
     @Test fun eachCodeIsTheCores() {
-        val zig = coreSource()
-        for (m in KeyMoment.entries) assertTrue("Moment.${m.zigName} = ${m.code}", Regex("""\b${m.zigName} = ${m.code},""").containsMatchIn(zig.section("Moment")))
+        val feel = coreSource("KeyFeel.zig")
+        val stroke = coreSource("KeyStroke.zig")
+        for (m in KeyMoment.entries) assertTrue("Moment.${m.zigName} = ${m.code}", feel.section("Moment").has(m.zigName, m.code))
+        // A key's moments are the stroke's, code for code; the editor's are the feel's alone.
+        val strokeMoments = KeyMoment.entries.filter { it.code <= KeyMoment.Click.code }
+        for (m in strokeMoments) assertTrue("KeyStroke Moment.${m.zigName} = ${m.code}", stroke.section("Moment").has(m.zigName, m.code))
+        for (e in StrokeEvent.entries) assertTrue("Event.${e.zigName} = ${e.code}", stroke.section("Event").has(e.zigName, e.code))
         for (s in FeelStrength.entries) {
-            assertTrue("Strength.${s.zigName} = ${s.code}", Regex("""\b${s.zigName} = ${s.code},""").containsMatchIn(zig.section("Strength")))
+            assertTrue("Strength.${s.zigName} = ${s.code}", feel.section("Strength").has(s.zigName, s.code))
             assertEquals(s, FeelStrength.ofCode(s.code))
             assertEquals(s, FeelStrength.ofName(s.zigName))
         }
-        for (p in HapticPrimitive.entries) assertTrue("Primitive.${p.zigName} = ${p.code}", Regex("""\b${p.zigName} = ${p.code},""").containsMatchIn(zig.section("Primitive")))
+        for (p in HapticPrimitive.entries) assertTrue("Primitive.${p.zigName} = ${p.code}", feel.section("Primitive").has(p.zigName, p.code))
         // No value is the core's alone.
-        assertEquals("Moment values", KeyMoment.entries.size, zig.section("Moment").valueCount())
-        assertEquals("Strength values", FeelStrength.entries.size, zig.section("Strength").valueCount())
-        assertEquals("Primitive values", HapticPrimitive.entries.size, zig.section("Primitive").valueCount())
+        assertEquals("Moment values", KeyMoment.entries.size, feel.section("Moment").valueCount())
+        assertEquals("stroke Moment values", strokeMoments.size, stroke.section("Moment").valueCount())
+        assertEquals("Event values", StrokeEvent.entries.size, stroke.section("Event").valueCount())
+        assertEquals("Strength values", FeelStrength.entries.size, feel.section("Strength").valueCount())
+        assertEquals("Primitive values", HapticPrimitive.entries.size, feel.section("Primitive").valueCount())
         // Android's own codes.
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_CLICK, HapticPrimitive.Click.code)
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_THUD, HapticPrimitive.Thud.code)
@@ -48,40 +68,63 @@ class KeyFeelTest {
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK, HapticPrimitive.LowTick.code)
     }
 
-    @Test fun thePlayerPlaysAConstantOnADeviceWithoutPrimitivesAndACompositionOnOneWith() {
-        val plain = RecordingHapticOutput(supported = 0)
-        KeyFeelPlayer(rules, plain, { true }, { true }, sdk = 34).play(KeyCapGroup.Modifier, KeyMoment.Up, latched = false)
-        assertEquals(listOf(Haptic.Constant(HapticFeedbackConstants.TOGGLE_ON)), plain.played)
-        KeyFeelPlayer(rules, output, { true }, { true }, sdk = 34).play(KeyCapGroup.Escape, KeyMoment.Down)
-        assertEquals(listOf(Haptic.Compose(listOf(FeelStep(1, 1f, 0, FeelStrength.PressEscape)))), output.played)
+    @Test fun eachConstantOfTheCoreIsAndroids() {
+        // Kotlin passes the core's constants to performHapticFeedback as they come: each must be Android's.
+        val constants = coreSource("KeyFeel.zig").section("Constant")
+        val android = mapOf(
+            "long_press" to HapticFeedbackConstants.LONG_PRESS, "keyboard_press" to HapticFeedbackConstants.KEYBOARD_PRESS,
+            "clock_tick" to HapticFeedbackConstants.CLOCK_TICK, "keyboard_release" to HapticFeedbackConstants.KEYBOARD_RELEASE,
+            "confirm" to HapticFeedbackConstants.CONFIRM, "reject" to HapticFeedbackConstants.REJECT,
+            "toggle_on" to HapticFeedbackConstants.TOGGLE_ON, "toggle_off" to HapticFeedbackConstants.TOGGLE_OFF,
+            "segment_tick" to HapticFeedbackConstants.SEGMENT_TICK,
+        )
+        for ((name, code) in android) assertTrue("Constant.$name = $code", constants.has(name, code))
+        assertEquals("Constant values", android.size, constants.valueCount())
+    }
+
+    @Test fun thePlayerPlaysAConstantThroughTheViewAndACompositionThroughTheVibrator() {
+        val composed = Haptic.Compose(listOf(FeelStep(1, 1f, 0, FeelStrength.PressEscape)))
+        rules.exact = mapOf(Triple(KeyCapGroup.Escape, KeyMoment.Down, false) to composed)
+        val player = KeyFeelPlayer(rules, output, { true }, { true }, sdk = 34)
+        player.play(KeyCapGroup.Escape, KeyMoment.Down)
+        player.play(KeyCapGroup.Modifier, KeyMoment.Up, latched = true)
+        assertEquals(listOf(composed, FakeKeyFeelRules.mark(KeyMoment.Up)), output.played)
+        // The rules hear the key, the moment, the latch and what the device plays.
+        assertEquals(listOf(Triple(KeyCapGroup.Escape, KeyMoment.Down, false), Triple(KeyCapGroup.Modifier, KeyMoment.Up, true)), rules.asked)
+        assertEquals(RecordingHapticOutput.AllPrimitives, rules.supported)
+        // Nothing is nothing.
+        rules.byMoment = mapOf(KeyMoment.Cancel to Haptic.None)
+        player.play(KeyCapGroup.Base, KeyMoment.Cancel)
+        assertEquals(2, output.played.size)
     }
 
     @Test fun theHapticFeedbackSettingGatesEverything() {
         var on = false
         val player = KeyFeelPlayer(rules, output, { on }, { true }, sdk = 34)
         player.play(KeyCapGroup.Base, KeyMoment.Down)
-        output.supported = 0
-        player.play(KeyCapGroup.Base, KeyMoment.Down)
         assertEquals(emptyList<Haptic>(), output.played)
         assertEquals("nothing is asked while the setting is off", emptyList<Any>(), rules.asked)
         // Turned on while the bar shows: the next press is felt.
         on = true
         player.play(KeyCapGroup.Base, KeyMoment.Down)
-        assertEquals(listOf(Haptic.Constant(HapticFeedbackConstants.KEYBOARD_PRESS)), output.played)
+        assertEquals(listOf(FakeKeyFeelRules.mark(KeyMoment.Down)), output.played)
     }
 
     @Test fun androidsTouchVibrationGatesAComposition() {
         // A constant goes through the view, which follows the system's setting itself; a composition is checked here.
+        rules.byMoment = mapOf(KeyMoment.Down to Haptic.Compose(listOf(FeelStep(1, 0.7f, 0, FeelStrength.Press))))
         var system = false
         val player = KeyFeelPlayer(rules, output, { true }, { system }, sdk = 34)
         player.play(KeyCapGroup.Base, KeyMoment.Down)
-        assertEquals(emptyList<Haptic>(), output.played)
+        player.play(KeyCapGroup.Base, KeyMoment.Up)
+        assertEquals(listOf(FakeKeyFeelRules.mark(KeyMoment.Up)), output.played)
         system = true
         player.play(KeyCapGroup.Base, KeyMoment.Down)
-        assertEquals(1, output.played.size)
+        assertEquals(2, output.played.size)
     }
 
     @Test fun aTuningChangesEachStepBeforeItPlays() {
+        rules.byMoment = mapOf(KeyMoment.Up to Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 35, FeelStrength.CatchTick))))
         val tune = { s: FeelStep -> if (s.strength == FeelStrength.CatchTick) s.copy(scale = 0.9f, delayMillis = 50) else s }
         KeyFeelPlayer(rules, output, { true }, { true }, sdk = 34, tune = tune).play(KeyCapGroup.Modifier, KeyMoment.Up, latched = false)
         assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.9f, 50, FeelStrength.CatchTick))), output.played.single())
@@ -100,71 +143,60 @@ class KeyFeelTest {
         assertEquals(step, none(step))
     }
 
+    private val strokeRules = FakeKeyStrokeRules()
     private val told = mutableListOf<KeyStroke>()
-    private val strokes = KeyStrokes(listOf { told += it })
+    private val strokes = KeyStrokes({ strokeRules }, { listOf({ s: KeyStroke -> told += s }) })
 
-    private fun moments() = told.map { it.key to it.moment }.also { told.clear() }
-
-    @Test fun aTapIsFeltAsTheFingerLandsAndLeavesAndNotAgainAsItIsSent() {
-        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Down, false)
-        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Up, false)
-        strokes.sent("Tab", KeyCapGroup.Base, repeated = false, latched = false)
-        assertEquals(listOf("Tab" to KeyMoment.Down, "Tab" to KeyMoment.Up), moments())
+    @Test fun eachKeysStateIsPassedBackAndAnIdleKeyForgetsIt() {
+        strokeRules.answers = mapOf(
+            StrokeEvent.Down to StrokeStep(1, KeyMoment.Down),
+            StrokeEvent.Up to StrokeStep(3, KeyMoment.Up),
+            StrokeEvent.Sent to StrokeStep(StrokeStep.Idle, null),
+        )
+        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Down, repeats = false, latched = false)
+        strokes.touch("Left", KeyCapGroup.Navigation, KeyTouch.Down, repeats = true, latched = false)
+        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Up, repeats = false, latched = false)
+        strokes.sent("Tab", KeyCapGroup.Base, repeated = false, repeats = false, latched = false)
+        // Idle again: its next touch starts from idle.
+        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Down, repeats = false, latched = false)
+        strokes.sent("Left", KeyCapGroup.Navigation, repeated = true, repeats = true, latched = false)
+        assertEquals(listOf(
+            Triple(0, StrokeEvent.Down, false), Triple(0, StrokeEvent.Down, true), Triple(1, StrokeEvent.Up, false),
+            Triple(3, StrokeEvent.Sent, false), Triple(0, StrokeEvent.Down, false), Triple(1, StrokeEvent.SentRepeat, true),
+        ), strokeRules.asked)
     }
 
-    @Test fun aTouchThatTurnsIntoAScrollIsFeltOnlyAsItLands() {
-        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Down, false)
-        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Cancel, false)
-        assertEquals(listOf("Tab" to KeyMoment.Down, "Tab" to KeyMoment.Cancel), moments())
-    }
-
-    @Test fun eachKeyAHoldSendsIsARepeatAndItsFingerUpStillLifts() {
-        strokes.touch("Backspace", KeyCapGroup.Base, KeyTouch.Down, false)
-        strokes.sent("Backspace", KeyCapGroup.Base, repeated = false, latched = false)
-        strokes.sent("Backspace", KeyCapGroup.Base, repeated = true, latched = false)
-        strokes.sent("Backspace", KeyCapGroup.Base, repeated = true, latched = false)
-        strokes.touch("Backspace", KeyCapGroup.Base, KeyTouch.Up, false)
-        assertEquals(listOf(KeyMoment.Down, KeyMoment.Repeat, KeyMoment.Repeat, KeyMoment.Repeat, KeyMoment.Up), moments().map { it.second })
-        // No click follows a hold's finger up: a screen reader's click after it is felt as its own.
-        strokes.sent("Backspace", KeyCapGroup.Base, repeated = false, latched = false)
-        assertEquals(listOf("Backspace" to KeyMoment.Click), moments())
-    }
-
-    @Test fun aClickWithNoFingerIsFeltOnce() {
-        strokes.sent("Esc", KeyCapGroup.Escape, repeated = false, latched = false)
-        strokes.sent("Ctrl", KeyCapGroup.Modifier, repeated = false, latched = true)
-        assertEquals(listOf(KeyStroke("Esc", KeyCapGroup.Escape, KeyMoment.Click, false), KeyStroke("Ctrl", KeyCapGroup.Modifier, KeyMoment.Click, true)), told)
-    }
-
-    @Test fun twoFingersOnTwoKeysAreTwoStrokes() {
-        strokes.touch("Ctrl", KeyCapGroup.Modifier, KeyTouch.Down, false)
-        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Down, false)
-        strokes.touch("Tab", KeyCapGroup.Base, KeyTouch.Up, false)
-        strokes.sent("Tab", KeyCapGroup.Base, repeated = false, latched = false)
-        strokes.touch("Ctrl", KeyCapGroup.Modifier, KeyTouch.Up, false)
-        strokes.sent("Ctrl", KeyCapGroup.Modifier, repeated = false, latched = false)
-        assertEquals(listOf("Ctrl" to KeyMoment.Down, "Tab" to KeyMoment.Down, "Tab" to KeyMoment.Up, "Ctrl" to KeyMoment.Up), moments())
+    @Test fun eachMomentIsToldWithItsKeyAndNothingIsToldForNoMoment() {
+        strokes.touch("Ctrl", KeyCapGroup.Modifier, KeyTouch.Down, repeats = false, latched = true)
+        strokes.sent("Ctrl", KeyCapGroup.Modifier, repeated = false, repeats = false, latched = true)
+        strokes.touch("Ctrl", KeyCapGroup.Modifier, KeyTouch.Cancel, repeats = false, latched = true)
+        assertEquals(listOf(
+            KeyStroke("Ctrl", KeyCapGroup.Modifier, KeyMoment.Down, true),
+            KeyStroke("Ctrl", KeyCapGroup.Modifier, KeyMoment.Cancel, true),
+        ), told)
     }
 
     @Test fun everyOutputHearsEachMoment() {
         val heard = mutableListOf<KeyMoment>()
-        val both = KeyStrokes(listOf({ told += it }, { heard += it.moment }))
-        both.touch("Esc", KeyCapGroup.Escape, KeyTouch.Down, false)
+        val both = KeyStrokes({ strokeRules }, { listOf({ s: KeyStroke -> told += s }, { s: KeyStroke -> heard += s.moment }) })
+        both.touch("Esc", KeyCapGroup.Escape, KeyTouch.Down, repeats = false, latched = false)
         assertEquals(listOf(KeyMoment.Down), heard)
-        assertEquals(listOf("Esc" to KeyMoment.Down), moments())
+        assertEquals(listOf(KeyMoment.Down), told.map { it.moment })
     }
+
+    private fun String.has(name: String, code: Int) = Regex("""\b$name = $code,""").containsMatchIn(this)
 
     private fun String.valueCount() = Regex("""(?m)^\s+\w+ = \d+,""").findAll(this).count()
 
-    /** The values of `pub const <name> = enum(u8) { ... }` in the core's source, up to its first function. */
+    /** The values of `pub const <name> = enum(u8) { ... }` in a core source, up to its first function. */
     private fun String.section(name: String): String {
         val start = indexOf("pub const $name = enum(u8) {")
-        assertTrue("enum $name in KeyFeel.zig", start >= 0)
+        assertTrue("enum $name", start >= 0)
         val end = indexOf("\n};", start)
         return substring(start, end).substringBefore("pub fn ")
     }
 
-    /** KeyFeel.zig, from the app module's directory (Gradle's) or the repository's. */
-    private fun coreSource(): String =
-        listOf("../native/src/input/KeyFeel.zig", "native/src/input/KeyFeel.zig").map(::File).first { it.isFile }.readText()
+    /** native/src/input/[file], from the app module's directory (Gradle's) or the repository's. */
+    private fun coreSource(file: String): String =
+        listOf("../native/src/input/$file", "native/src/input/$file").map(::File).first { it.isFile }.readText()
 }

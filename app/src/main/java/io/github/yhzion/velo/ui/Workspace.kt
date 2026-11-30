@@ -484,6 +484,8 @@ internal fun Workspace(
     val overviewVisible = overview.showing
 
     fun haptic(feel: Feel = Feel.Key) { if (s.haptics) view.feel(feel) }
+    // A key's group, asked of the core once per key: each tap tells it three times.
+    val keyGroup = remember(keyRules) { HashMap<String, KeyCapGroup>().let { known -> { k: String -> known.getOrPut(k) { keyRules.group(k) } } } }
     val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics))
 
     composer?.let { target ->
@@ -985,8 +987,8 @@ internal fun Workspace(
                             }
                         },
                         // A key is felt as the finger lands and as it leaves; a modifier's catch as it latches (#384).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyRules.group(k), touch, k in armed) }) { k, repeated ->
-                        keyStrokes.sent(k, keyRules.group(k), repeated, k in armed)
+                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) }) { k, repeated ->
+                        keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
                         if (k in StickyKeys) {
                             val next = toggleSticky(armed, k)
                             // Ctrl or Alt is for the key that follows it. What the keyboard composed

@@ -1506,3 +1506,13 @@ export fn Java_io_github_yhzion_velo_KeyFeelNative_feel(env: Env, _: c.jclass, g
     return out;
 }
 
+// ---- io.github.yhzion.velo.KeyStrokeNative: what happened to a key (input/KeyStroke.zig, #384) ----
+
+const key_stroke = @import("input/KeyStroke.zig");
+
+/// step(state: Int, event: Int, repeats: Boolean): Int  What `event` on a key in `state` makes
+/// happen, packed as key_stroke.pack: the next state in bits 0-7, the moment's code + 1 in bits
+/// 8-15 (0 when nothing is told).
+export fn Java_io_github_yhzion_velo_KeyStrokeNative_step(_: Env, _: c.jclass, state: c.jint, event: c.jint, repeats: c.jboolean) callconv(.c) c.jint {
+    return key_stroke.stepCodes(state, event, repeats != 0);
+}

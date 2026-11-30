@@ -78,7 +78,9 @@ class KeyBarBoardsTest {
         app.settings.saveKeyBarGrid("Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right")
         compose.setContent {
             view = LocalView.current
-            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides rules) {
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides rules,
+                // A key pressed here is told and felt (#384): the core cannot load in a JVM test.
+                LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalKeyFeelRules provides FakeKeyFeelRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }.also { input = it }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})

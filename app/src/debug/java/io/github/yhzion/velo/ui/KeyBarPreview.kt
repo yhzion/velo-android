@@ -88,8 +88,8 @@ class KeyBarPreviewActivity : ComponentActivity() {
                 val feel = rememberKeyFeel()
                 val strokes = rememberKeyStrokes(feel, { Log.d(FeelTag, "$it") })
                 KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
-                    onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in armed) }) { key, repeated ->
-                    strokes.sent(key, rules.group(key), repeated, key in armed)
+                    onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }) { key, repeated ->
+                    strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
                     if (key in StickyKeys) armed = toggleSticky(armed, key)
                 }
             }

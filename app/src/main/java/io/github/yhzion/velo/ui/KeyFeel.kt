@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import android.content.ContentResolver
+import android.content.Context
 import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.os.Build
@@ -21,36 +22,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalView
 import io.github.yhzion.velo.KeyFeelNative
 import io.github.yhzion.velo.ui.theme.Feel
-import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.LocalHapticsOn
 import io.github.yhzion.velo.ui.theme.feel
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 // A key is felt twice, like a real key: as the finger lands and as it lifts (#384, boards Haptics and Unity). Which
-// feel each moment gets is the core's table (native/src/input/KeyFeel.zig); this file plays what it is told.
-
-/** What happened to a key, or in the key bar's editor: the core's `Moment` (`KeyFeel.zig`), whose names and codes these are. */
-enum class KeyMoment(val code: Int, internal val zigName: String) {
-    /** A finger came down on the key. */
-    Down(0, "down"),
-    /** The finger left the screen on the key. */
-    Up(1, "up"),
-    /** The touch became a scroll or was taken away: nothing is felt. */
-    Cancel(2, "cancel"),
-    /** A held key sent itself: at the long-press timeout, then at each repeat. */
-    Repeat(3, "repeat"),
-    /** A screen reader or a keyboard clicked the key: no finger came down or left. */
-    Click(4, "click"),
-    /** Keyboard settings: a long press lifted a key. */
-    Lift(5, "lift"),
-    /** Keyboard settings: the lifted key crossed into another cell. */
-    Cross(6, "cross"),
-    /** Keyboard settings: the key was dropped in place. */
-    Drop(7, "drop"),
-    /** Keyboard settings: the key was dropped off the bar. */
-    Remove(8, "remove"),
-}
+// feel each moment ([KeyStroke], KeyStrokes.kt) gets is the core's table (native/src/input/KeyFeel.zig); this file
+// plays what it is told.
 
 /** The named strengths of the core's table (`Strength`), so that a debug build can try others ([FeelStep.strength]). */
 enum class FeelStrength(val code: Int, internal val zigName: String) {
@@ -145,21 +126,18 @@ interface HapticOutput {
 }
 
 /**
- * The haptics of the device [view] is on. Which primitives the vibrator plays is asked once, as it is made, through
- * [ask]: off the main thread unless a test asks at once. A press before the answer plays the constant that stands in.
+ * The haptics of the device [view] is on. Which primitives the vibrator plays is asked once for the app, as the first
+ * one is made, through [ask]: off the main thread unless a test asks at once. A press before the answer plays the
+ * constant that stands in.
  */
 class DeviceHapticOutput(
     private val view: View,
     ask: (() -> Unit) -> Unit = { question -> thread(name = "velo-haptics", isDaemon = true) { question() } },
 ) : HapticOutput {
     private val vibrator: Vibrator? = vibratorOf(view).takeIf { it?.hasVibrator() == true }
+    private val answer: AtomicInteger? = vibrator?.let { answerFor(view.context.applicationContext, it, ask) }
 
-    @Volatile override var supported: Int = 0
-        private set
-
-    init {
-        vibrator?.let { v -> ask { supported = supportedBy(v) } }
-    }
+    override val supported: Int get() = answer?.get() ?: 0
 
     override fun constant(constant: Int) {
         view.performHapticFeedback(constant)
@@ -186,6 +164,16 @@ class DeviceHapticOutput(
 
         fun supportedBy(v: Vibrator): Int =
             HapticPrimitive.entries.filter { v.areAllPrimitivesSupported(it.code) }.fold(0) { bits, p -> bits or p.bit }
+
+        /** What the app's vibrator plays, asked the first time only: it does not change while the app runs. */
+        private val answers = WeakHashMap<Context, AtomicInteger>()
+
+        fun answerFor(app: Context, v: Vibrator, ask: (() -> Unit) -> Unit): AtomicInteger = synchronized(answers) {
+            answers[app] ?: AtomicInteger(0).also { a ->
+                answers[app] = a
+                ask { a.set(supportedBy(v)) }
+            }
+        }
     }
 }
 
@@ -214,68 +202,6 @@ class KeyFeelPlayer(
     }
 
     override fun invoke(stroke: KeyStroke) = play(stroke.group, stroke.moment, stroke.latched)
-}
-
-/**
- * One moment of a key's stroke on the key bar: what each sense takes from the same event. The feel plays it (#384);
- * a key's sound (#385) and the alignment of the three (#386) take it too.
- */
-data class KeyStroke(val key: String, val group: KeyCapGroup, val moment: KeyMoment, val latched: Boolean)
-
-/**
- * Turns what the key bar tells ([KeyTouch] as a finger lands and leaves, and each key it sends) into the moments of
- * each key's stroke, and tells them to every one of [outputs]. A finger's key is felt as it lands and as it leaves, and
- * not again as it is sent after that; a key a hold sends is a repeat; a key sent with no finger (a screen reader's or a
- * keyboard's click) is felt once, as a click. A touch that turns into a scroll tells nothing more.
- */
-class KeyStrokes(private val outputs: List<(KeyStroke) -> Unit>) {
-    /** Keys a finger holds now. */
-    private val held = mutableSetOf<String>()
-    /** Keys a hold sent while the finger held them: no click follows their finger up. */
-    private val heldSent = mutableSetOf<String>()
-    /** Keys a finger just left, whose click is on its way and is not felt again. */
-    private val released = mutableSetOf<String>()
-
-    private fun tell(key: String, group: KeyCapGroup, moment: KeyMoment, latched: Boolean) {
-        val stroke = KeyStroke(key, group, moment, latched)
-        for (out in outputs) out(stroke)
-    }
-
-    /** A finger did [touch] on [key], of [group]; [latched]: whether the key, a modifier, is latched now. */
-    fun touch(key: String, group: KeyCapGroup, touch: KeyTouch, latched: Boolean) {
-        when (touch) {
-            KeyTouch.Down -> {
-                held += key
-                heldSent -= key
-                released -= key
-                tell(key, group, KeyMoment.Down, latched)
-            }
-            KeyTouch.Up -> {
-                held -= key
-                if (!heldSent.remove(key)) released += key
-                tell(key, group, KeyMoment.Up, latched)
-            }
-            KeyTouch.Cancel -> {
-                held -= key
-                heldSent -= key
-                released -= key
-                tell(key, group, KeyMoment.Cancel, latched)
-            }
-        }
-    }
-
-    /** The bar sent [key], of [group], [repeated] by a hold or not; [latched]: whether the key is latched before it toggles. */
-    fun sent(key: String, group: KeyCapGroup, repeated: Boolean, latched: Boolean) {
-        when {
-            repeated -> tell(key, group, KeyMoment.Repeat, latched)
-            key in held -> {
-                heldSent += key
-                tell(key, group, KeyMoment.Repeat, latched)
-            }
-            released.remove(key) -> {}
-            else -> tell(key, group, KeyMoment.Click, latched)
-        }
-    }
 }
 
 /** The device's haptics, or a test's own. */
@@ -313,13 +239,6 @@ fun rememberKeyFeel(on: Boolean = LocalHapticsOn.current): KeyFeelPlayer {
     val system = rememberTouchVibration()
     val output = remember(view, given) { given ?: DeviceHapticOutput(view) }
     return remember(rules, output, tune, system) { KeyFeelPlayer(rules, output, { app }, system, tune = tune) }
-}
-
-/** The strokes of the key bar's keys, told to each of [outputs] ([KeyStrokes]). */
-@Composable
-fun rememberKeyStrokes(vararg outputs: (KeyStroke) -> Unit): KeyStrokes {
-    val now by rememberUpdatedState(outputs.toList())
-    return remember { KeyStrokes(listOf { stroke -> for (out in now) out(stroke) }) }
 }
 
 /**

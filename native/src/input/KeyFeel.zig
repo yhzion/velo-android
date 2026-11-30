@@ -15,11 +15,13 @@
 //! harder (board `Unity`).
 const std = @import("std");
 const key_layout = @import("KeyLayout.zig");
+const key_stroke = @import("KeyStroke.zig");
 
 /// What a key does (`KeyLayout.zig`): its weight decides how hard its press clicks.
 pub const Group = key_layout.Group;
 
-/// What happened. Codes cross JNI as these numbers.
+/// What happened: a key's moments (`KeyStroke.Moment`, the same codes) and the editor's. Codes
+/// cross JNI as these numbers.
 pub const Moment = enum(u8) {
     /// A finger came down on a key.
     down = 0,
@@ -40,7 +42,20 @@ pub const Moment = enum(u8) {
     drop = 7,
     /// Keyboard settings: the key was dropped off the bar.
     remove = 8,
+
+    /// The moment of a key's stroke (`KeyStroke.zig`).
+    pub fn ofStroke(m: key_stroke.Moment) Moment {
+        return @enumFromInt(@intFromEnum(m));
+    }
 };
+
+comptime {
+    // A key's moments keep their names and codes here.
+    for (std.enums.values(key_stroke.Moment)) |m| {
+        const here = Moment.ofStroke(m);
+        if (!std.mem.eql(u8, @tagName(here), @tagName(m))) @compileError("KeyStroke.Moment." ++ @tagName(m) ++ " is not KeyFeel.Moment." ++ @tagName(here));
+    }
+}
 
 /// Android's composition primitives (`VibrationEffect.Composition.PRIMITIVE_*`): their codes.
 pub const Primitive = enum(u8) {
@@ -70,7 +85,8 @@ pub const Constant = enum(u8) {
     /// The API that added it.
     pub fn since(k: Constant) u16 {
         return switch (k) {
-            .long_press, .clock_tick => 3,
+            .long_press => 3,
+            .clock_tick => 21,
             .keyboard_press, .keyboard_release => 27,
             .confirm, .reject => 30,
             .toggle_on, .toggle_off, .segment_tick => 34,
@@ -162,6 +178,12 @@ const unlatch_steps = [_]Step{.{ .primitive = .tick, .strength = .unlatch }};
 const repeat_steps = [_]Step{.{ .primitive = .low_tick, .strength = .repeat }};
 const lift_steps = [_]Step{.{ .primitive = .thud, .strength = .lift }};
 
+comptime {
+    // `pack` carries two steps at most.
+    for (.{ press_steps, press_escape_steps, press_navigation_steps, press_modifier_steps, release_steps, catch_steps, unlatch_steps, repeat_steps, lift_steps }) |steps|
+        if (steps.len > 2) @compileError("a composition of more than two steps does not cross JNI");
+}
+
 fn press(g: Group) Row {
     const steps: []const Step = switch (g) {
         .escape => &press_escape_steps,
@@ -239,7 +261,7 @@ pub fn pack(answer: Answer, out: *[packed_max]i32) usize {
         .compose => |steps| {
             out[0] = 2;
             var n: usize = 1;
-            for (steps[0..@min(steps.len, 2)]) |s| {
+            for (steps) |s| {
                 out[n..][0..4].* = .{ @intFromEnum(s.primitive), @intFromFloat(@round(s.scale() * 1000)), s.delay_ms, @intFromEnum(s.strength) };
                 n += 4;
             }
@@ -393,4 +415,26 @@ test "feelCodes: an unknown group is a base key, an unknown moment or API is not
     try testing.expectEqual(Answer.none, feelCodes(1, 99, false, 34, @bitCast(all_primitives)));
     try testing.expectEqual(Answer.none, feelCodes(1, 0, false, -1, @bitCast(all_primitives)));
     try expectConstant(.keyboard_press, feelCodes(0, 0, false, 34, 0));
+}
+
+test "API 31 to 33: the catch and the let-go compose, the plain toggles stand down" {
+    for ([_]u16{ 31, 32, 33 }) |sdk| {
+        try expectSteps(&.{ .{ .click, 0.8, 0 }, .{ .tick, 0.5, 35 } }, feel(.modifier, .up, false, sdk, all_primitives));
+        try expectSteps(&.{.{ .tick, 0.6, 0 }}, feel(.modifier, .up, true, sdk, all_primitives));
+        try expectConstant(.keyboard_release, feel(.modifier, .up, true, sdk, Primitive.click.bit()));
+    }
+    // A device with the click and no tick lets go with the toggle constant.
+    try expectConstant(.toggle_off, feel(.modifier, .up, true, 34, Primitive.click.bit()));
+}
+
+test "click with no finger on a navigation key or a modifier, and up on API 30" {
+    try expectSteps(&.{.{ .click, 0.55, 0 }}, feel(.navigation, .click, false, 34, all_primitives));
+    try expectConstant(.toggle_on, feel(.modifier, .click, false, 34, 0));
+    try expectConstant(.keyboard_release, feel(.modifier, .click, true, 33, 0));
+    try expectConstant(.keyboard_release, feel(.base, .up, false, 30, all_primitives));
+}
+
+test "a key's moments are the stroke's, code for code" {
+    for (std.enums.values(key_stroke.Moment)) |m|
+        try testing.expectEqual(@as(u8, @intFromEnum(m)), @intFromEnum(Moment.ofStroke(m)));
 }

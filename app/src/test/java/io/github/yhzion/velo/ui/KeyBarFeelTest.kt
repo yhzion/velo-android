@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.provider.Settings as SystemSettings
@@ -11,6 +12,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
@@ -41,11 +45,11 @@ import org.robolectric.shadows.ShadowVibrator
 import org.robolectric.util.ReflectionHelpers
 
 /**
- * The key bar's keys are felt on the workspace (#384): as the finger lands and as it leaves, a modifier's catch as it
- * latches and one tick as it lets go, a tick for each key a hold sends, and nothing more for a touch that turns into a
- * scroll or is taken away. The table's answers are the fake's ([FakeKeyFeelRules]); what is played is recorded by a
- * fake device ([RecordingHapticOutput]) or seen on the view (a device that does not compose) and the vibrator (one
- * that does).
+ * The key bar's keys on the workspace tell what happens to them, and each moment is felt (#384): a finger landing and
+ * leaving, a touch taken away, a hold, a screen reader's click, a modifier before and after it latches. What happens
+ * and what is felt are the core's tables (`KeyStroke.zig`, `KeyFeel.zig`); here the fakes give the answers the test
+ * chose, and the test checks what the workspace asks them and plays: through a fake device ([RecordingHapticOutput]),
+ * the view (a device that does not compose) or the vibrator (one that does).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -57,6 +61,9 @@ class KeyBarFeelTest {
     private lateinit var view: View
     private var conn: HostConnection? = null
     private var app: AppController? = null
+    private val feel = FakeKeyFeelRules()
+    private val strokes = FakeKeyStrokeRules()
+    private val out = RecordingHapticOutput()
 
     private val state = UiState(status = "connected", server = "velo", session = "s",
         windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))))
@@ -66,17 +73,20 @@ class KeyBarFeelTest {
         app?.destroy()
     }
 
-    /** The workspace with the default keys (`/`, Ctrl, Esc, Tab, the arrows, Backspace), its haptics [output], or the device's. */
-    private fun workspace(output: ((View) -> HapticOutput)? = null, haptics: Boolean = true) {
+    /**
+     * The workspace with the default keys (`/`, Ctrl, Esc, Tab, the arrows, Backspace), its haptics [output] ([out]
+     * unless given) and the Haptic feedback setting [haptics].
+     */
+    private fun workspace(output: (View) -> HapticOutput = { out }, haptics: Boolean = true) {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake()).also { this.app = it }
         app.settings.saveHaptics(haptics)
         compose.setContent {
             view = LocalView.current
-            val given = remember(view) { output?.invoke(view) }
+            val given = remember(view) { output(view) }
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalKeyFeelRules provides FakeKeyFeelRules(), LocalHapticOutput provides given,
+                LocalKeyFeelRules provides feel, LocalKeyStrokeRules provides strokes, LocalHapticOutput provides given,
             ) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = false, onSettings = {}, onTailscale = {})
@@ -94,65 +104,61 @@ class KeyBarFeelTest {
         compose.waitForIdle()
     }
 
-    private fun press(p: HapticPrimitive, s: FeelStrength, scale: Float, delay: Int = 0) = FeelStep(p.code, scale, delay, s)
-    private fun composed(vararg steps: FeelStep) = Haptic.Compose(steps.toList())
+    private fun mark(m: KeyMoment) = FakeKeyFeelRules.mark(m)
+    private fun asked(g: KeyCapGroup, m: KeyMoment, latched: Boolean = false) = Triple(g, m, latched)
 
     private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", -1)
     private fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
 
-    @Test fun eachKeyIsFeltAsTheFingerLandsAsHardAsItLooksHeavyAndLightlyAsItLeaves() {
-        val out = RecordingHapticOutput()
-        workspace({ out })
+    @Test fun aTapTellsDownUpAndTheSendAndEachKeyIsFeltWithItsGroup() {
+        workspace()
         tap("Esc")
         tap("Tab")
         tap("Left")
-        val release = composed(press(HapticPrimitive.Tick, FeelStrength.Release, 0.3f))
+        // Each key's state is passed back; whether a hold repeats the key goes with each question.
+        assertEquals(listOf(StrokeEvent.Down, StrokeEvent.Up, StrokeEvent.Sent).let { it + it + it }, strokes.asked.map { it.second })
+        assertEquals(listOf(false, false, false, false, false, false, true, true, true), strokes.asked.map { it.third })
         assertEquals(listOf(
-            composed(press(HapticPrimitive.Click, FeelStrength.PressEscape, 1f)), release,
-            composed(press(HapticPrimitive.Click, FeelStrength.Press, 0.7f)), release,
-            composed(press(HapticPrimitive.Click, FeelStrength.PressNavigation, 0.55f)), release,
-        ), out.played)
+            asked(KeyCapGroup.Escape, KeyMoment.Down), asked(KeyCapGroup.Escape, KeyMoment.Up),
+            asked(KeyCapGroup.Base, KeyMoment.Down), asked(KeyCapGroup.Base, KeyMoment.Up),
+            asked(KeyCapGroup.Navigation, KeyMoment.Down), asked(KeyCapGroup.Navigation, KeyMoment.Up),
+        ), feel.asked)
+        assertEquals(listOf(KeyMoment.Down, KeyMoment.Up).let { it + it + it }.map(::mark), out.played)
     }
 
-    @Test fun aModifierCatchesAsTheFingerLeavesAndLetsGoWithOneTick() {
-        val out = RecordingHapticOutput()
-        workspace({ out })
-        val down = composed(press(HapticPrimitive.Click, FeelStrength.PressModifier, 0.7f))
+    @Test fun aModifierIsAskedWithItsLatchAsTheFingerLeaves() {
+        workspace()
         tap("Ctrl")
-        assertEquals(listOf(down, composed(press(HapticPrimitive.Click, FeelStrength.CatchClick, 0.8f), press(HapticPrimitive.Tick, FeelStrength.CatchTick, 0.5f, 35))), out.played)
-        out.played.clear()
         tap("Ctrl")
-        assertEquals(listOf(down, composed(press(HapticPrimitive.Tick, FeelStrength.Unlatch, 0.6f))), out.played)
-        out.played.clear()
-        // Latched again, then used by the next key: that key is felt as its own, and Ctrl is free with no feel of its own.
+        // Latched as the first tap's finger left: the second tap's moments carry the latch, its finger up lets it go.
+        assertEquals(listOf(
+            asked(KeyCapGroup.Modifier, KeyMoment.Down), asked(KeyCapGroup.Modifier, KeyMoment.Up),
+            asked(KeyCapGroup.Modifier, KeyMoment.Down, true), asked(KeyCapGroup.Modifier, KeyMoment.Up, true),
+        ), feel.asked)
+        // And it is free again: the next tap is asked unlatched.
         tap("Ctrl")
-        out.played.clear()
-        tap("Tab")
-        assertEquals(listOf(composed(press(HapticPrimitive.Click, FeelStrength.Press, 0.7f)), composed(press(HapticPrimitive.Tick, FeelStrength.Release, 0.3f))), out.played)
+        assertEquals(asked(KeyCapGroup.Modifier, KeyMoment.Up), feel.asked.last())
     }
 
-    @Test fun aTouchTakenAwayIsFeltOnlyAsItLanded() {
-        val out = RecordingHapticOutput()
-        workspace({ out })
+    @Test fun aTouchTakenAwayTellsTheCancelAndSendsNothing() {
+        workspace()
         key("Tab").performTouchInput { down(center) }
         compose.waitForIdle()
         key("Tab").performTouchInput { cancel() }
         compose.waitForIdle()
-        assertEquals(listOf(composed(press(HapticPrimitive.Click, FeelStrength.Press, 0.7f))), out.played)
-        // And a modifier taken away neither catches nor latches.
-        out.played.clear()
+        assertEquals(listOf(StrokeEvent.Down, StrokeEvent.Cancel), strokes.asked.map { it.second })
+        assertEquals(listOf(asked(KeyCapGroup.Base, KeyMoment.Down), asked(KeyCapGroup.Base, KeyMoment.Cancel)), feel.asked)
+        // A modifier taken away does not latch: its next tap is asked unlatched.
         key("Ctrl").performTouchInput { down(center) }
         compose.waitForIdle()
         key("Ctrl").performTouchInput { cancel() }
         compose.waitForIdle()
-        tap("Tab")
-        assertEquals(3, out.played.size)
-        assertEquals(composed(press(HapticPrimitive.Tick, FeelStrength.Release, 0.3f)), out.played.last())
+        tap("Ctrl")
+        assertEquals(asked(KeyCapGroup.Modifier, KeyMoment.Down), feel.asked[feel.asked.size - 2])
     }
 
-    @Test fun eachKeyAHeldKeySendsTicks() {
-        val out = RecordingHapticOutput()
-        workspace({ out })
+    @Test fun aHoldTellsEachSendAsTheHoldsAndTheFingerUpAfterThem() {
+        workspace()
         compose.mainClock.autoAdvance = false
         key("Left").performTouchInput { down(center) }
         // Past the long press and many repeats of 60 ms.
@@ -160,93 +166,101 @@ class KeyBarFeelTest {
         key("Left").performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
-        val tick = composed(press(HapticPrimitive.LowTick, FeelStrength.Repeat, 0.4f))
-        assertEquals(composed(press(HapticPrimitive.Click, FeelStrength.PressNavigation, 0.55f)), out.played.first())
-        assertEquals(composed(press(HapticPrimitive.Tick, FeelStrength.Release, 0.3f)), out.played.last())
-        val ticks = out.played.drop(1).dropLast(1)
-        assertTrue("$ticks", ticks.size >= 5 && ticks.all { it == tick })
+        val events = strokes.asked.map { it.second }
+        assertEquals(StrokeEvent.Down, events.first())
+        assertEquals("the long press's send", StrokeEvent.Sent, events[1])
+        assertEquals(StrokeEvent.Up, events.last())
+        val repeats = events.drop(2).dropLast(1)
+        assertTrue("$events", repeats.size >= 5 && repeats.all { it == StrokeEvent.SentRepeat })
+        assertTrue("Left repeats", strokes.asked.all { it.third })
+        assertEquals(mark(KeyMoment.Repeat), out.played[1])
+    }
+
+    @Test fun aScreenReadersClickIsAskedAsASendWithNoTouch() {
+        strokes.answers = mapOf(StrokeEvent.Sent to StrokeStep(StrokeStep.Idle, KeyMoment.Click))
+        workspace()
+        // The click a screen reader makes: the key's own action, no pointer.
+        for (name in listOf("Escape", "Control", "Control")) compose.onNodeWithContentDescription(name).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(List(3) { Triple(0, StrokeEvent.Sent, false) }, strokes.asked)
+        assertEquals(listOf(
+            asked(KeyCapGroup.Escape, KeyMoment.Click), asked(KeyCapGroup.Modifier, KeyMoment.Click),
+            asked(KeyCapGroup.Modifier, KeyMoment.Click, true),
+        ), feel.asked)
     }
 
     @Test fun theHapticFeedbackSettingOffFeelsNothing() {
-        val out = RecordingHapticOutput()
-        workspace({ out }, haptics = false)
+        workspace(haptics = false)
         tap("Esc")
         tap("Ctrl")
         assertEquals(emptyList<Haptic>(), out.played)
+        assertEquals(emptyList<Any>(), feel.asked)
+        // What happened is still told: another sense may take it.
+        assertEquals(6, strokes.asked.size)
     }
 
-    @Test fun androidsTouchVibrationOffSilencesTheComposition() {
+    @Test fun androidsTouchVibrationOffSilencesAComposition() {
         SystemSettings.System.putInt(ApplicationProvider.getApplicationContext<Application>().contentResolver, SystemSettings.System.HAPTIC_FEEDBACK_ENABLED, 0)
-        val out = RecordingHapticOutput()
-        workspace({ out })
+        feel.byMoment = mapOf(KeyMoment.Down to Haptic.Compose(listOf(FeelStep(1, 0.7f, 0, FeelStrength.Press))))
+        workspace()
         tap("Esc")
-        assertEquals(emptyList<Haptic>(), out.played)
+        // The composition is not played; the constant goes to the view, which follows the setting itself.
+        assertEquals(listOf(mark(KeyMoment.Up)), out.played)
     }
 
-    @Test fun aDeviceThatDoesNotComposeFeelsTheKeyboardsConstants() {
-        // Robolectric's vibrator plays no primitive: the plain column, through the view.
-        workspace()
+    @Test fun aDeviceThatDoesNotComposePlaysTheConstantsThroughTheView() {
+        // Robolectric's vibrator plays no primitive; asked at once.
+        workspace({ v -> DeviceHapticOutput(v) { it() } })
         forgetHaptic()
         key("Tab").performTouchInput { down(center) }
         compose.waitForIdle()
-        assertEquals(HapticFeedbackConstants.KEYBOARD_PRESS, lastHaptic())
+        assertEquals(mark(KeyMoment.Down).constant, lastHaptic())
         key("Tab").performTouchInput { up() }
         compose.waitForIdle()
-        assertEquals(HapticFeedbackConstants.KEYBOARD_RELEASE, lastHaptic())
-        tap("Ctrl")
-        assertEquals(HapticFeedbackConstants.TOGGLE_ON, lastHaptic())
-        tap("Ctrl")
-        assertEquals(HapticFeedbackConstants.TOGGLE_OFF, lastHaptic())
-        // A touch taken away: the press was felt, and nothing after it.
-        forgetHaptic()
-        key("Esc").performTouchInput { down(center) }
-        compose.waitForIdle()
-        forgetHaptic()
-        key("Esc").performTouchInput { cancel() }
-        compose.waitForIdle()
-        assertEquals(-1, lastHaptic())
-        // Each key a hold sends: the clock's tick.
-        compose.mainClock.autoAdvance = false
-        key("Left").performTouchInput { down(center) }
-        compose.mainClock.advanceTimeBy(1_000)
-        assertEquals(HapticFeedbackConstants.CLOCK_TICK, lastHaptic())
-        key("Left").performTouchInput { up() }
-        compose.mainClock.autoAdvance = true
-        compose.waitForIdle()
+        assertEquals(mark(KeyMoment.Up).constant, lastHaptic())
+        assertEquals("the rules hear a device that composes nothing", 0, feel.supported)
     }
 
-    @Test fun aDeviceThatComposesPlaysTheCatchThroughTheVibratorAsTouchFeedback() {
+    @Test fun aDeviceThatComposesPlaysTheCompositionThroughTheVibratorAsTouchFeedback() {
         val vibrator = ApplicationProvider.getApplicationContext<Application>().getSystemService(VibratorManager::class.java).defaultVibrator
         val shadow = shadowOf(vibrator)
         shadow.setSupportedPrimitives(HapticPrimitive.entries.map { it.code })
+        feel.exact = mapOf(asked(KeyCapGroup.Modifier, KeyMoment.Up) to Haptic.Compose(listOf(
+            FeelStep(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.8f, 0, FeelStrength.CatchClick),
+            FeelStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.5f, 35, FeelStrength.CatchTick),
+        )))
         // Asked at once, so that the first press already knows.
         workspace({ v -> DeviceHapticOutput(v) { it() } })
+        forgetHaptic()
         tap("Ctrl")
-        // The last vibration: the catch, its tick 35 ms after its click.
+        assertEquals("the rules hear what the vibrator plays", RecordingHapticOutput.AllPrimitives, feel.supported)
+        // The last vibration: the catch, its tick 35 ms after its click, as touch feedback.
         assertEquals(listOf(
             ShadowVibrator.PrimitiveEffect(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.8f, 0),
             ShadowVibrator.PrimitiveEffect(VibrationEffect.Composition.PRIMITIVE_TICK, 0.5f, 35),
         ), shadow.primitiveSegmentsInPrimitiveEffects)
-        val usage = shadow.vibrationAttributesFromLastVibration as android.os.VibrationAttributes
-        assertEquals(android.os.VibrationAttributes.USAGE_TOUCH, usage.usage)
+        assertEquals(VibrationAttributes.USAGE_TOUCH, (shadow.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
+        // The press before it was a constant: through the view.
+        assertEquals(mark(KeyMoment.Down).constant, lastHaptic())
     }
 
     @Test fun theEditorsLiftCrossDropAndRemoveAreTheTablesMoments() {
-        val out = RecordingHapticOutput()
-        lateinit var feel: (Feel) -> Unit
+        lateinit var editorFeel: (Feel) -> Unit
         compose.setContent {
-            CompositionLocalProvider(LocalKeyFeelRules provides FakeKeyFeelRules(), LocalHapticOutput provides out) {
-                feel = rememberKeyEditorFeel()
+            view = LocalView.current
+            CompositionLocalProvider(LocalKeyFeelRules provides feel, LocalHapticOutput provides out) {
+                editorFeel = rememberKeyEditorFeel()
             }
         }
         compose.runOnIdle {
-            for (f in listOf(Feel.Lift, Feel.Step, Feel.Confirm, Feel.Remove)) feel(f)
+            for (f in listOf(Feel.Lift, Feel.Step, Feel.Confirm, Feel.Remove)) editorFeel(f)
         }
-        assertEquals(listOf(
-            composed(press(HapticPrimitive.Thud, FeelStrength.Lift, 0.6f)),
-            Haptic.Constant(HapticFeedbackConstants.SEGMENT_TICK),
-            Haptic.Constant(HapticFeedbackConstants.CONFIRM),
-            Haptic.Constant(HapticFeedbackConstants.REJECT),
-        ), out.played)
+        assertEquals(listOf(KeyMoment.Lift, KeyMoment.Cross, KeyMoment.Drop, KeyMoment.Remove).map { asked(KeyCapGroup.Base, it) }, feel.asked)
+        assertEquals(listOf(KeyMoment.Lift, KeyMoment.Cross, KeyMoment.Drop, KeyMoment.Remove).map(::mark), out.played)
+        // Any other feel is the view's, as before.
+        forgetHaptic()
+        compose.runOnIdle { editorFeel(Feel.ThresholdOff) }
+        assertEquals(HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE, lastHaptic())
+        assertEquals(4, out.played.size)
     }
 }
