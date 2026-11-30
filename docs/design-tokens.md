@@ -301,6 +301,12 @@ What the redesign's boards draw that is not a token, and why:
 - Tints made from a token with an alpha (the state chip at 12 %, the warning note at 10 %, the
   destructive rim at 50 %) are drawn by their component.
 - Brand colours of the tab tiles are in `TileBrand` (Tile board).
+- The Keyboard board's Typing group (`SetTyping`, `SetFeelSpec`) is drawn with four values of its own that the shared
+  components do not take: a group heading 46 dp high (the app's `GroupHeader` is 43), Volume's control 16 dp from the
+  group's border (the row's 12), the unchosen cells of a segmented control in `#A3A6AD` (`secondary`, `#8C8F94`) and
+  the knob of a switch that is off `#F3F4F9` (`#C2C3C9`). The components stay as they are for every screen; the
+  Typing group is not redrawn for these four, and the canvas is not changed to match (#402's review, recorded in
+  [settings design](settings-design.md#typing)).
 
 ### Corner radii (`VeloTheme.radii`), the same in both appearances
 

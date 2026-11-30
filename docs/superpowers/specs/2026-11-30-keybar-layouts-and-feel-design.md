@@ -119,8 +119,11 @@ The work fails, even if it functions, when:
   two rows are kept on their own."; two rows "Drop a key on another to swap them, or on an empty
   cell to move it. Drag it off the bar to remove it."
 - On the unfolded sheet the same page sits beside the categories (board `SetOpenKeyboard`).
-- **Typing** gains **Key sounds** (default on) with "Only while the phone's sound is on.", and
-  **Haptic feedback** gets "Each key clicks as it goes down and comes back up."
+- **Typing** gains **Key sounds** (default on) with "Only while your phone's sound is on.", and
+  **Haptic feedback** gets "Each key clicks as it goes down and comes back up." Under them: **Volume** (Soft, Medium, Loud),
+  **Key feel** (the six presets, each a name and a line), a **Try it** bar of seven keys, and notes that say when a vibrating or
+  muted phone, or a slow audio output, keeps the keys silent. The rows, words and rules are in
+  [Settings design](../../settings-design.md#typing) (#402).
 
 ### TalkBack
 
@@ -197,40 +200,87 @@ Recorded after the build (#384, #401):
 ## Key sounds
 
 A short synthesized sound per press, built at run time by modal synthesis (no recordings). The
-`Sound` board plays the same recipe in the browser.
+`Sound` board plays the same recipes in the browser, and its code (`presets.js`, and `pebble.js`
+for the pebbles) is the reference the core's tests compare every number with. The first design
+was a bright plate-like "tok"; the owner found it too frivolous ("a pebble, not a plastic click"), so
+every sound is now a struck thing, and the choice is one of six presets that set sound and touch
+together. `native/src/audio/KeySynth.zig` is the record of the recipes; this section keeps the
+numbers that were decided.
 
-> Changed after this was written (decided 2026-11-30): the sounds became pebbles at the owner's request ("the old ones were too frivolous"), six key feel presets choose sound and touch together, and the volume is three steps. The recipe below is the first design; where it differs, `native/src/audio/KeySynth.zig` is the record.
+- **Presets.** Six, the values of the `keySound` setting: `hand` Pebbles in hand (default), `water`
+  Pebbles by water, `felt` Pebbles on felt, `red` Red switches, `blue` Blue switches, `domes`
+  Capacitive domes. A preset sets the sound and the haptic profile (`KeyFeel.Preset`, same ids).
+- **A voice.** A struck thing is two layers: a short burst of band-limited noise (the surfaces
+  meeting) and a few damped sine modes (the thing ringing), both swelling from nothing
+  (`rise_ms`) so that nothing clicks except a switch's click. Then tanh saturation, a **300 Hz**
+  second-order high-pass (a phone's speaker plays nothing below it and the energy there only
+  makes it rattle; under 1% of a voice's energy may sit below it), the family's low-pass, a 10 ms
+  squared fade, and normalisation to −3 dBFS. No reverb.
+- **Size.** A key's stone is the base stone scaled by a size: frequencies and noise bands divide
+  by it, decays and rises multiply by it. Bigger keys are lower and rounder.
+- **Natural, not a speaker.** Every press varies pitch ±1.5% and level ±1.5 dB, and alternates
+  between two renderings. This is always on and is not a setting. On stereo devices the sound pans
+  up to ±20% by the key's place across the bar.
+- **Decay scales.** The first design's decay scales (×0.8, ×1.2, ×1.3, ×1.35, which the reference of the time, `canvas/synth.py`, read as scaling the first decay only, and a navigation key's contact band ×1.2) went with it. The pebble and switch recipes have none; the core follows `presets.js` value for value.
 
-- **Presets.** Pebbles in hand (default), Pebbles by water, Pebbles on felt, Red switches, Blue switches, Capacitive domes: ids `hand`, `water`, `felt`, `red`, `blue`, `domes`, the values of the `keySound` setting. A preset sets sound and haptics together.
-- **Volume.** Soft, Medium (default) or Loud: −18, −12 and −6 dB from the reference's 0.48, applied after each preset's own trim (hand 5.2, water 3.6, felt 6.5, red 7.6, blue 7.9, domes 8.2 dB).
-- **Decay scales.** The reference implementation (`canvas/synth.py`, the `Sound` board) reads the table's decay scales, ×0.8, ×1.2, ×1.3 and ×1.35, as scaling the first decay only, and a navigation key's contact band ×1.2; the core follows that reading, since the owner approved the sound heard there.
-- **High-pass filter.** The core keeps a 2nd-order high-pass at 300 Hz: a phone's speaker plays nothing below it and the energy there would only make it rattle.
-- **Fades.** A voice taken over is faded in 2.5 ms; a repeat tick is every 60 ms, as the key repeats.
-- **Recipe.** A filtered noise contact (1.4 ms, decay 0.3 ms, band ~1.8–9 kHz) + four
-  inharmonic plate modes at f0 × (1, 2.32, 4.25, 6.8) with decays (22, 11, 6, 3) ms and
-  amplitudes (1, 0.5, 0.28, 0.12), the lowest settling 5% in pitch over 8 ms + an implied low
-  body: harmonics 2, 3, 4 of f0/2 (decays 10, 7, 5 ms). 0.15 ms raised-cosine attack, 10 ms
-  fade, `tanh` soft saturation (drive 1.6), no reverb, nothing below 300 Hz.
+| Family | Name | Base f0 | Output low-pass | `trim_db` | Character |
+|---|---|---|---|---|---|
+| `hand` | Pebbles in hand (default) | 660 Hz | 4.5 kHz | 5.2 | dry, round "tok" |
+| `water` | Pebbles by water | 610 Hz | 3.2 kHz | 3.6 | clear note whose pitch eases down |
+| `felt` | Pebbles on felt | 560 Hz | 2 kHz | 6.5 | muffled, low "tuk" |
+| `red` | Red switches | 1150 Hz | 6 kHz | 7.6 | linear: one hard, clean landing |
+| `blue` | Blue switches | 1300 Hz | 7 kHz | 7.9 | clicky: the click at 0 ms, the landing at 6 ms |
+| `domes` | Capacitive domes | 520 Hz | 3.8 kHz | 8.2 | one deep, rounded knock; the slider's plastic beside it |
 
-| Key | f0 | Character | Length | Level |
-|---|---|---|---|---|
-| Base | 620 Hz | clear "tok" | 70 ms | 0 dB |
-| Navigation | 760 Hz, shorter modes | lighter, brighter | 55 ms | 0 dB |
-| Esc | 470 Hz, modes ×1.2 | low, solid | 85 ms | +1 dB |
-| Modifier down | 560 Hz | a plain "tok" | 70 ms | 0 dB |
-| Modifier latches (finger up) | a 3.9 kHz metal catch | a small latch | 20 ms | −6 dB |
-| Space | 520 Hz + stabiliser touch 4.5 ms later | two-point landing | 90 ms | 0 dB |
-| Enter | 540 Hz, body ×1.15, modes ×1.35 | the fullest, most satisfying | 90 ms | +1 dB |
-| Release | modes at 1.35 × f0, decays (7, 4, 2) ms | short "tick" | 40 ms | −9 dB |
-| Repeat (held Backspace, arrows, Delete) | alternating 2.65 kHz / 2.38 kHz ticks, every repeat | a fine ratchet | 18 ms each | −14 dB, easing to −22 dB over ~0.6 s |
+The switches are built from a recording-based survey (`reports/feel-presets-research.md` in the
+status folder): the red's body at 1150 Hz (peaks 1.1 to 1.25 kHz and 2 to 3.3 kHz, decay 2 to 6 ms),
+the blue's click first (its landing 6 ms later, between the 4.5 and 7 ms the survey measured) and
+the click's peak 12 dB under the landing's (the survey's design; the recordings showed 16 to 20), the dome's 520, 832 and 1274 Hz knock with its pitch easing
+down 8% over 9 ms. All three keep most of their energy below 2 kHz (15 to 25% above it, where a
+real switch has 30 to 55%), because a phone speaker stresses that band and the owner asked for
+sounds that are not frivolous.
 
-- **Natural, not a speaker.** Every press varies pitch ±1.5% and level ±1.5 dB and alternates
-  between two renderings. On stereo devices the sound pans ±20% by the key's horizontal place.
-  Level stays well under system sounds.
-- **When.** Only with **Key sounds** on and the ringer in normal mode (never in silent or
-  vibrate). Played as `USAGE_ASSISTANCE_SONIFICATION`.
-- **Latency.** A low-latency native output stream (AAudio) is kept open while the key bar is
-  shown and closed when it is not; sounds are rendered ahead into memory.
+- **Trim.** `trim_db` makes the six as loud as each other at one volume (the A-weighted energy of
+  the base key, equal to within the 0.1 dB the trims are given in).
+- **Volume.** Soft, Medium (default) or Loud, in **−18, −12 and −6 dB** from the reference
+  board's gain of **0.48** (its 0 dB), applied after each family's trim: gain = 0.48 × 10^((level
+  + trim)/20). The owner found the three by ear: the old board's "quiet", −6 dB, was loud to them.
+  Not a slider.
+
+| Voice | Length | Level | Key |
+|---|---|---|---|
+| base | 70 ms | 0 dB | every other key |
+| nav | 55 ms | 0 dB | arrows, Home, End, PgUp, PgDn |
+| esc | 85 ms | +1 dB | Esc |
+| mod_down | 70 ms | 0 dB | Ctrl, Alt, Shift going down |
+| mod_latch | 55 ms | −12 dB | a modifier latching as the finger lifts: two small sounds, the second **35 ms** after the first |
+| mod_unlatch | 40 ms | −10 dB | a latched modifier letting go |
+| space | 90 ms | 0 dB | Space, with a second stone or the stabiliser's wire after it |
+| enter | 90 ms | +1 dB | Enter |
+| release | 40 ms | −10 dB | any other key's finger up |
+| repeat tick A / B | 18 ms | −16 dB, easing to −24 dB over 600 ms | a held key's repeat; B is A's pitch 6% lower; one every 60 ms |
+
+- **Switches.** Blue's click comes first, at 0 ms, the same on every key, because every key has the
+  same switch under it; the landing follows at 6 ms and its size follows the key. The click is
+  weaker on a repeat tick (0.45×). A wide key's stabiliser wire ticks 7 ms (domes: 8 ms) after
+  the landing. No other family has a click.
+- **Latch.** The catch's second sound is at 35 ms, the same as the haptic catch's second beat
+  (`KeyFeel.latch_delay_ms`), so that the two senses keep one rhythm.
+- **Fades and takeovers.** A voice taken over by a new one, or by a change of family, fades out
+  in **2.5 ms** instead of cutting, and the stream does not stop when the family changes.
+- **Preview.** Trying a sound in Settings plays a base key's press and, **110 ms** later
+  (`KeyStroke.tap_ms`, a brisk tap on glass), its lift; the press and the lift are queued together
+  so that nothing can stretch the tap.
+- **When.** Only with **Key sounds** on, the app in front, the ringer in normal mode (never in
+  silent or vibrate, nor before the mode is known), and a key bar on screen or a sound being tried.
+  Played as `USAGE_ASSISTANCE_SONIFICATION`, so it follows the system's sonification volume, not
+  the media volume.
+- **Latency.** A low-latency native output stream (AAudio) is kept open while a key bar is shown
+  (or for 2 s after a sound was tried) and closed when not. Sounds are rendered ahead into memory
+  when a stream comes up or the family changes.
+- **Slow outputs.** A new stream is asked for its output delay (up to five times, 300 ms apart).
+  Above **50 ms** (Bluetooth, an output with no fast path) the stream stays open and plays
+  nothing, and Settings › Keyboard says so (a note under Key sounds, and the line under the Try it bar) until another output replaces it.
 
 ## One event: sight, touch, sound
 
@@ -271,8 +321,8 @@ A short synthesized sound per press, built at run time by modal synthesis (no re
 | Question | Decision | Why |
 |---|---|---|
 | A touch on a bar that scrolls | The press answers at touch down on every bar. If the finger moves past the touch slop (a scroll) or the touch is cancelled, the face rises with no release feel or sound and no key is sent. The press is drawn from the cap's own pointer input, not `clickable`'s delayed press state inside a scroll container. | "One event at touch down" comes first; an overflowing bar is the rare case. |
-| When a modifier latches | Touch down gives a modifier's plain press; the catch (haptic double and metal sound) plays at finger up, when the latch really happens; unlatch plays at finger up too. | No sound without the state change it stands for. |
-| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; the Key sounds row says "Paused: this audio output is too slow." They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
+| When a modifier latches | Touch down gives a modifier's plain press; the catch (haptic double and the two small sounds, or the switch's click) plays at finger up, when the latch really happens; unlatch plays at finger up too. | No sound without the state change it stands for. |
+| Slow audio outputs | The core estimates output latency at run time from AAudio timestamps. Above 50 ms (Bluetooth, outputs without a low-latency path) key sounds pause; a note under Key sounds says "Paused: this audio output is too slow." and the line under Try it says no sound is heard. They resume on a fast output. | A late click is the mismatch the anti-goals forbid. |
 | Devices never measured | Audio latency from the run-time estimate, display latency one frame, haptic latency a default; measured values for the Fold 8 and the Velvet override them. | The app is public; only two phones can be measured. |
 | Font scale | Legends follow Android's font scale as today, caps widen to fit them, and the one-row fit is measured with that width in Kotlin. The legend-inside-the-face test runs at font scales 1.0 and 1.3. | Large-text users keep what they have. |
 | How the onset is measured | A debug-only measuring mode logs the touch time, the frame's present time, AAudio's output timestamp and the vibration's start in the phone's own accelerometer, and writes the spread per press. Run over adb on the Velvet; on the Fold 8 with the owner's permission. Filming is not required. The owner's final check is by hand. | Repeatable remotely; no owner time beyond the last check. |

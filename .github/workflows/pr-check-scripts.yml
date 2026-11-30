@@ -40,6 +40,9 @@ jobs:
       - name: Test gradle-retry.sh
         run: bash .github/scripts/test-gradle-retry.sh
 
+      - name: Test zig-retry.sh
+        run: bash .github/scripts/test-zig-retry.sh
+
       - name: Test update-manifest.sh
         run: bash .github/scripts/test-update-manifest.sh
 
