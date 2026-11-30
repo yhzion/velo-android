@@ -486,7 +486,7 @@ internal fun Workspace(
     fun haptic(feel: Feel = Feel.Key) { if (s.haptics) view.feel(feel) }
     // A key's group, asked of the core once per key: each tap tells it three times.
     val keyGroup = remember(keyRules) { HashMap<String, KeyCapGroup>().let { known -> { k: String -> known.getOrPut(k) { keyRules.group(k) } } } }
-    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics))
+    val keyStrokes = rememberKeyStrokes(rememberKeyFeel(s.haptics, s.keyFeelPreset))
 
     composer?.let { target ->
         key(target) {

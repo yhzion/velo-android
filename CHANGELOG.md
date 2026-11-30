@@ -10,6 +10,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 - With a screen reader, removing a key from the two-row key bar layout keeps the focus on the key that moved into its place when its column closes up.
+- When Ctrl, Alt or Shift latches, its second tick comes 35 ms after the first, in time with the latch sound, not late on phones whose vibrations last longer.
 
 ## 2.18.0 - 2026-11-30
 

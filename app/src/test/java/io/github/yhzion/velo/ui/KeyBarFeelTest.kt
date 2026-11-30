@@ -7,8 +7,12 @@ import android.os.VibratorManager
 import android.provider.Settings as SystemSettings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -28,6 +32,7 @@ import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.ui.theme.Feel
+import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.After
@@ -49,7 +54,8 @@ import org.robolectric.util.ReflectionHelpers
  * leaving, a touch taken away, a hold, a screen reader's click, a modifier before and after it latches. What happens
  * and what is felt are the core's tables (`KeyStroke.zig`, `KeyFeel.zig`); here the fakes give the answers the test
  * chose, and the test checks what the workspace asks them and plays: through a fake device ([RecordingHapticOutput]),
- * the view (a device that does not compose) or the vibrator (one that does).
+ * the view (a device that does not compose) or the vibrator (one that does). Each key feel preset (#401) reaches the
+ * rules, and its answer the device.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -242,6 +248,53 @@ class KeyBarFeelTest {
         assertEquals(VibrationAttributes.USAGE_TOUCH, (shadow.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
         // The press before it was a constant: through the view.
         assertEquals(mark(KeyMoment.Down).constant, lastHaptic())
+    }
+
+    @Test fun theStoredKeyFeelPresetIsTheOneTheWorkspaceFeels() {
+        ApplicationProvider.getApplicationContext<Application>().getSharedPreferences("velo", Context.MODE_PRIVATE)
+            .edit().putString("keySound", "blue").commit()
+        val landing = Haptic.Compose(listOf(FeelStep(7, 0.6f, 0, FeelStrength.Press), FeelStep(1, 0.7f, 0, FeelStrength.Follow)))
+        feel.byPreset = mapOf((KeyFeelPreset.Blue to KeyMoment.Down) to landing)
+        workspace()
+        tap("Tab")
+        assertEquals(listOf(KeyFeelPreset.Blue, KeyFeelPreset.Blue), feel.presets)
+        assertEquals(listOf(landing, mark(KeyMoment.Up)), out.played)
+    }
+
+    @Test fun nothingStoredFeelsAsPebblesInHand() {
+        workspace()
+        tap("Esc")
+        assertEquals(listOf(KeyFeelPreset.Hand, KeyFeelPreset.Hand), feel.presets)
+    }
+
+    @Test fun aPressInEachPresetReachesTheDeviceWithThatPresetsAnswer() {
+        // The answer the test chose for each preset's press: its own scale, so no two are alike.
+        val answers = KeyFeelPreset.entries.associateWith { p -> Haptic.Compose(listOf(FeelStep(1, (p.code + 1) / 10f, 0, FeelStrength.PressEscape))) }
+        feel.byPreset = answers.mapKeys { (p, _) -> p to KeyMoment.Down }
+        var preset by mutableStateOf(KeyFeelPreset.Default)
+        lateinit var keys: KeyStrokes
+        compose.setContent {
+            CompositionLocalProvider(LocalKeyFeelRules provides feel, LocalKeyStrokeRules provides strokes, LocalHapticOutput provides out) {
+                // As the workspace has it: the strokes told to the player, the player feeling the setting's preset.
+                keys = rememberKeyStrokes(rememberKeyFeel(on = true, preset = preset))
+            }
+        }
+        for (p in KeyFeelPreset.entries) {
+            preset = p
+            compose.waitForIdle()
+            compose.runOnIdle { keys.touch("Esc", KeyCapGroup.Escape, KeyTouch.Down, repeats = false, latched = false) }
+        }
+        assertEquals(KeyFeelPreset.entries, feel.presets)
+        assertEquals(KeyFeelPreset.entries.map { answers.getValue(it) }, out.played)
+    }
+
+    @Test fun aDeviceThatComposesTellsTheRulesHowLongItsPrimitivesLast() {
+        val vibrator = ApplicationProvider.getApplicationContext<Application>().getSystemService(VibratorManager::class.java).defaultVibrator
+        shadowOf(vibrator).setSupportedPrimitives(HapticPrimitive.entries.map { it.code })
+        workspace({ v -> DeviceHapticOutput(v) { it() } })
+        tap("Tab")
+        val expected = HapticPrimitive.lengths(HapticPrimitive.entries.zip(vibrator.getPrimitiveDurations(*HapticPrimitive.entries.map { it.code }.toIntArray()).toList()).toMap())
+        assertEquals(expected, feel.lengths)
     }
 
     @Test fun theEditorsLiftCrossDropAndRemoveAreTheTablesMoments() {

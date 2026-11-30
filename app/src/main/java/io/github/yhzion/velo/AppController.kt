@@ -18,6 +18,7 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.CapsuleCorner
+import io.github.yhzion.velo.ui.KeyFeelPreset
 import io.github.yhzion.velo.ui.PaneHighlight
 import io.github.yhzion.velo.ui.SshKept
 import io.github.yhzion.velo.ui.TailnetLogin
@@ -146,6 +147,12 @@ class Settings(
         private set
     /** Whether a key of the key bar is heard (Settings → Keyboard → Typing → Key sounds, #385): on until turned off. */
     var keySounds by mutableStateOf(prefs.getBoolean("keySounds", true))
+        private set
+    /**
+     * The key feel preset (Settings → Keyboard → Key feel, #401, #402): how a key of the key bar sounds and feels, the
+     * stored `keySound`; Pebbles in hand until one is picked. The one place the key bar's feel takes it from.
+     */
+    var keyFeelPreset by mutableStateOf(KeyFeelPreset.ofSetting(prefs.getString("keySound", null)))
         private set
     /** Tap gestures on a terminal (Settings → Keyboard → Tap gestures): off until turned on. */
     var tapGestures by mutableStateOf(prefs.getBoolean("tapGestures", false))

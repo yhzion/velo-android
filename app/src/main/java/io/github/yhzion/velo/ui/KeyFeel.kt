@@ -30,8 +30,35 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 // A key is felt twice, like a real key: as the finger lands and as it lifts (#384, boards Haptics and Unity). Which
-// feel each moment ([KeyStroke], KeyStrokes.kt) gets is the core's table (native/src/input/KeyFeel.zig); this file
-// plays what it is told.
+// feel each moment ([KeyStroke], KeyStrokes.kt) gets in each key feel preset (#401) is the core's table
+// (native/src/input/KeyFeel.zig); this file plays what it is told.
+
+/**
+ * A key feel preset (#401): what a key sounds and feels like. [setting] is the stored `keySound` value and the core's
+ * `Preset` name, [code] its code.
+ */
+enum class KeyFeelPreset(val code: Int, val setting: String) {
+    /** Pebbles in hand. */
+    Hand(0, "hand"),
+    /** Pebbles by water. */
+    Water(1, "water"),
+    /** Pebbles on felt. */
+    Felt(2, "felt"),
+    /** Red switches. */
+    Red(3, "red"),
+    /** Blue switches. */
+    Blue(4, "blue"),
+    /** Capacitive domes. */
+    Domes(5, "domes");
+
+    companion object {
+        /** The preset of a setting nobody changed: the core's `Preset.default`. */
+        val Default = Hand
+
+        /** The preset stored as [value] (`keySound`); [Default] for nothing stored or a value not known. */
+        fun ofSetting(value: String?): KeyFeelPreset = entries.firstOrNull { it.setting == value } ?: Default
+    }
+}
 
 /** The named strengths of the core's table (`Strength`), so that a debug build can try others ([FeelStep.strength]). */
 enum class FeelStrength(val code: Int, internal val zigName: String) {
@@ -44,7 +71,12 @@ enum class FeelStrength(val code: Int, internal val zigName: String) {
     CatchTick(6, "catch_tick"),
     Unlatch(7, "unlatch"),
     Repeat(8, "repeat"),
-    Lift(9, "lift");
+    Lift(9, "lift"),
+    /** A press's second step (Blue switches' landing, Capacitive domes' tail), by key group as [Press] is. */
+    Follow(10, "follow"),
+    FollowEscape(11, "follow_escape"),
+    FollowNavigation(12, "follow_navigation"),
+    FollowModifier(13, "follow_modifier");
 
     companion object {
         fun ofCode(code: Int): FeelStrength? = entries.firstOrNull { it.code == code }
@@ -61,10 +93,28 @@ enum class HapticPrimitive(val code: Int, internal val zigName: String) {
 
     /** Its bit in what a device plays ([HapticOutput.supported]). */
     val bit: Int get() = 1 shl code
+
+    /** Where its length sits in [HapticOutput.lengths]: the core's `Primitive.lengthShift`. */
+    val lengthShift: Int get() = when (this) {
+        Click -> 0
+        Thud -> 8
+        Tick -> 16
+        LowTick -> 24
+    }
+
+    companion object {
+        /** [millis] of each primitive ([HapticPrimitive] to ms), packed a byte each as the core reads them; 0 for none. */
+        fun lengths(millis: Map<HapticPrimitive, Int>): Int =
+            millis.entries.fold(0) { bits, (p, ms) -> bits or (ms.coerceIn(0, 255) shl p.lengthShift) }
+    }
 }
 
-/** One primitive of a composed feel: [primitive]'s code at [scale] (0 to 1), [delayMillis] after the one before, as [strength]. */
-data class FeelStep(val primitive: Int, val scale: Float, val delayMillis: Int, val strength: FeelStrength?)
+/**
+ * One primitive of a composed feel: [primitive]'s code at [scale] (0 to 1), as [strength]. [delayMillis] is Android's
+ * delay before it, which the core timed so that a second step starts on the sound's beat: a pause after the one before
+ * ends, or with [fromStart] (Android 16 and up) a time after the one before starts.
+ */
+data class FeelStep(val primitive: Int, val scale: Float, val delayMillis: Int, val strength: FeelStrength?, val fromStart: Boolean = false)
 
 /** What the table says to play. */
 sealed interface Haptic {
@@ -76,12 +126,18 @@ sealed interface Haptic {
     data class Compose(val steps: List<FeelStep>) : Haptic
 
     companion object {
+        /** How many a step takes in a packed answer (`KeyFeel.zig` `packed_step`). */
+        const val PackedStep = 5
+
+        /** The core's `DelayType.from_start`: `VibrationEffect.Composition.DELAY_TYPE_RELATIVE_START_OFFSET`. */
+        const val DelayFromStart = 1
+
         /** An answer packed as the core packs it (`KeyFeel.zig` `pack`); anything else is nothing. */
         fun unpack(ints: IntArray?): Haptic = when {
             ints == null || ints.isEmpty() -> None
             ints[0] == 1 && ints.size == 2 -> Constant(ints[1])
-            ints[0] == 2 && ints.size > 1 && (ints.size - 1) % 4 == 0 -> Compose((1 until ints.size step 4).map { i ->
-                FeelStep(ints[i], ints[i + 1] / 1000f, ints[i + 2], FeelStrength.ofCode(ints[i + 3]))
+            ints[0] == 2 && ints.size > 1 && (ints.size - 1) % PackedStep == 0 -> Compose((1 until ints.size step PackedStep).map { i ->
+                FeelStep(ints[i], ints[i + 1] / 1000f, ints[i + 2], FeelStrength.ofCode(ints[i + 4]), fromStart = ints[i + 3] == DelayFromStart)
             })
             else -> None
         }
@@ -95,21 +151,25 @@ sealed interface Haptic {
  */
 interface KeyFeelRules {
     /**
-     * What a device on API [sdk] that plays the primitives [supported] ([HapticPrimitive.bit]s) plays for [moment] on a
-     * key of [group]; [latched] is whether the key, a modifier, was latched before this moment.
+     * What a device on API [sdk] that plays the primitives [supported] ([HapticPrimitive.bit]s), each for its
+     * [lengths] ([HapticPrimitive.lengths]), plays for [moment] on a key of [group] in [preset]; [latched] is whether
+     * the key, a modifier, was latched before this moment.
      */
-    fun feel(group: KeyCapGroup, moment: KeyMoment, latched: Boolean, sdk: Int, supported: Int): Haptic
+    fun feel(preset: KeyFeelPreset, group: KeyCapGroup, moment: KeyMoment, latched: Boolean, sdk: Int, supported: Int, lengths: Int): Haptic
 }
 
 /** The core's key feel rules ([KeyFeelNative]). Each answer is asked once: the table does not change. */
 object NativeKeyFeelRules : KeyFeelRules {
-    private val answers = ConcurrentHashMap<Long, Haptic>()
+    private data class Question(
+        val preset: KeyFeelPreset, val group: KeyCapGroup, val moment: KeyMoment, val latched: Boolean, val sdk: Int, val supported: Int, val lengths: Int,
+    )
 
-    override fun feel(group: KeyCapGroup, moment: KeyMoment, latched: Boolean, sdk: Int, supported: Int): Haptic {
-        val key = (supported.toLong() shl 32) or ((sdk.toLong() and 0xFFFF) shl 16) or
-            ((group.code.toLong() and 0xF) shl 8) or ((moment.code.toLong() and 0x7F) shl 1) or (if (latched) 1L else 0L)
-        return answers.getOrPut(key) { Haptic.unpack(KeyFeelNative.feel(group.code, moment.code, latched, sdk, supported)) }
-    }
+    private val answers = ConcurrentHashMap<Question, Haptic>()
+
+    override fun feel(preset: KeyFeelPreset, group: KeyCapGroup, moment: KeyMoment, latched: Boolean, sdk: Int, supported: Int, lengths: Int): Haptic =
+        answers.getOrPut(Question(preset, group, moment, latched, sdk, supported, lengths)) {
+            Haptic.unpack(KeyFeelNative.feel(preset.code, group.code, moment.code, latched, sdk, supported, lengths))
+        }
 }
 
 /** The key feel rules the key bar and its editor ask: the core's, unless a JVM test provides its own. */
@@ -119,6 +179,8 @@ val LocalKeyFeelRules = staticCompositionLocalOf<KeyFeelRules> { NativeKeyFeelRu
 interface HapticOutput {
     /** The composition primitives the device plays ([HapticPrimitive.bit]s); none while not yet known. */
     val supported: Int
+    /** How long the device plays each primitive ([HapticPrimitive.lengths]); 0 while not yet known. */
+    val lengths: Int
     /** Plays the `HapticFeedbackConstants` [constant]. */
     fun constant(constant: Int)
     /** Plays [steps] as one composition. */
@@ -126,18 +188,19 @@ interface HapticOutput {
 }
 
 /**
- * The haptics of the device [view] is on. Which primitives the vibrator plays is asked once for the app, as the first
- * one is made, through [ask]: off the main thread unless a test asks at once. A press before the answer plays the
- * constant that stands in.
+ * The haptics of the device [view] is on. Which primitives the vibrator plays, and for how long, is asked once for the
+ * app, as the first one is made, through [ask]: off the main thread unless a test asks at once. A press before the
+ * answer plays the constant that stands in.
  */
 class DeviceHapticOutput(
     private val view: View,
     ask: (() -> Unit) -> Unit = { question -> thread(name = "velo-haptics", isDaemon = true) { question() } },
 ) : HapticOutput {
     private val vibrator: Vibrator? = vibratorOf(view).takeIf { it?.hasVibrator() == true }
-    private val answer: AtomicInteger? = vibrator?.let { answerFor(view.context.applicationContext, it, ask) }
+    private val answer: Answer? = vibrator?.let { answerFor(view.context.applicationContext, it, ask) }
 
-    override val supported: Int get() = answer?.get() ?: 0
+    override val supported: Int get() = answer?.supported?.get() ?: 0
+    override val lengths: Int get() = answer?.lengths?.get() ?: 0
 
     override fun constant(constant: Int) {
         view.performHapticFeedback(constant)
@@ -147,7 +210,14 @@ class DeviceHapticOutput(
         val v = vibrator ?: return
         if (steps.isEmpty()) return
         val composition = VibrationEffect.startComposition()
-        for (s in steps) composition.addPrimitive(s.primitive, s.scale.coerceIn(0f, 1f), s.delayMillis.coerceAtLeast(0))
+        for (s in steps) {
+            val scale = s.scale.coerceIn(0f, 1f)
+            val delay = s.delayMillis.coerceAtLeast(0)
+            // The core asks for a start-to-start delay only on Android 16 and up.
+            if (s.fromStart && Build.VERSION.SDK_INT >= 36) {
+                composition.addPrimitive(s.primitive, scale, delay, VibrationEffect.Composition.DELAY_TYPE_RELATIVE_START_OFFSET)
+            } else composition.addPrimitive(s.primitive, scale, delay)
+        }
         val effect = composition.compose()
         // A touch's usage: the system's touch intensity scales it, and Off silences it.
         if (Build.VERSION.SDK_INT >= 33) v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
@@ -165,23 +235,45 @@ class DeviceHapticOutput(
         fun supportedBy(v: Vibrator): Int =
             HapticPrimitive.entries.filter { v.areAllPrimitivesSupported(it.code) }.fold(0) { bits, p -> bits or p.bit }
 
-        /** What the app's vibrator plays, asked the first time only: it does not change while the app runs. */
-        private val answers = WeakHashMap<Context, AtomicInteger>()
+        /** How long [v] plays each primitive (API 31 and up), packed as the core reads it. */
+        fun lengthsOf(v: Vibrator): Int {
+            if (Build.VERSION.SDK_INT < 31) return 0
+            val primitives = HapticPrimitive.entries
+            val millis = v.getPrimitiveDurations(*primitives.map { it.code }.toIntArray())
+            return HapticPrimitive.lengths(primitives.zip(millis.toList()).toMap())
+        }
 
-        fun answerFor(app: Context, v: Vibrator, ask: (() -> Unit) -> Unit): AtomicInteger = synchronized(answers) {
-            answers[app] ?: AtomicInteger(0).also { a ->
+        /** What a vibrator plays ([supported]) and for how long ([lengths]); both 0 until asked. */
+        class Answer {
+            val supported = AtomicInteger(0)
+            val lengths = AtomicInteger(0)
+        }
+
+        /** What the app's vibrator plays, asked the first time only: it does not change while the app runs. */
+        private val answers = WeakHashMap<Context, Answer>()
+
+        fun answerFor(app: Context, v: Vibrator, ask: (() -> Unit) -> Unit): Answer = synchronized(answers) {
+            answers[app] ?: Answer().also { a ->
                 answers[app] = a
-                ask { a.set(supportedBy(v)) }
+                ask {
+                    // The lengths first: a press that sees the primitives then finds them timed.
+                    a.lengths.set(lengthsOf(v))
+                    a.supported.set(supportedBy(v))
+                }
             }
         }
     }
 }
 
 /**
- * Plays the feel of each key moment (#384): what [rules] say for [output] on API [sdk], while the Haptic feedback
- * setting ([appOn]) is on. A constant goes through the view, which follows Android's touch-vibration setting itself;
- * a composition goes through the vibrator, so it follows that setting here ([systemOn]). [tune] changes a step: a
- * debug build tries other strengths with it.
+ * Plays the feel of each key moment (#384, #401): what [rules] say for [output] on API [sdk] in the key feel preset
+ * [preset] gives, while the Haptic feedback setting ([appOn]) is on. The one way a key is felt: the key bar, its editor
+ * and the settings' Try it bar all play through it. A constant goes through the view, which follows Android's
+ * touch-vibration setting itself; a composition goes through the vibrator, so it follows that setting here
+ * ([systemOn]). [tune] changes a step: a debug build tries other strengths with it.
+ *
+ * It plays before a key's sound does: give it to [rememberKeyStrokes] ahead of the sound, so the sound never starts
+ * before the feel.
  */
 class KeyFeelPlayer(
     private val rules: KeyFeelRules,
@@ -190,11 +282,12 @@ class KeyFeelPlayer(
     private val systemOn: () -> Boolean,
     private val sdk: Int = Build.VERSION.SDK_INT,
     private val tune: (FeelStep) -> FeelStep = { it },
+    private val preset: () -> KeyFeelPreset = { KeyFeelPreset.Default },
 ) : (KeyStroke) -> Unit {
-    /** Plays [moment] on a key of [group], [latched] before it. */
-    fun play(group: KeyCapGroup, moment: KeyMoment, latched: Boolean = false) {
+    /** Plays [moment] on a key of [group], [latched] before it, as [preset] feels it (the player's own unless given). */
+    fun play(group: KeyCapGroup, moment: KeyMoment, latched: Boolean = false, preset: KeyFeelPreset = this.preset()) {
         if (!appOn()) return
-        when (val h = rules.feel(group, moment, latched, sdk, output.supported)) {
+        when (val h = rules.feel(preset, group, moment, latched, sdk, output.supported, output.lengths)) {
             Haptic.None -> {}
             is Haptic.Constant -> output.constant(h.constant)
             is Haptic.Compose -> if (systemOn()) output.compose(h.steps.map(tune))
@@ -228,17 +321,21 @@ internal fun rememberTouchVibration(): () -> Boolean {
     return remember(on) { { on.get() } }
 }
 
-/** The key feel player of the view this is drawn in, gated by the Haptic feedback setting ([on]) and Android's. */
+/**
+ * The key feel player of the view this is drawn in, gated by the Haptic feedback setting ([on]) and Android's, feeling
+ * as [preset] does (the key feel setting, #401) while it changes.
+ */
 @Composable
-fun rememberKeyFeel(on: Boolean = LocalHapticsOn.current): KeyFeelPlayer {
+fun rememberKeyFeel(on: Boolean = LocalHapticsOn.current, preset: KeyFeelPreset = KeyFeelPreset.Default): KeyFeelPlayer {
     val view = LocalView.current
     val rules = LocalKeyFeelRules.current
     val given = LocalHapticOutput.current
     val tune = LocalFeelTuning.current
     val app by rememberUpdatedState(on)
+    val now by rememberUpdatedState(preset)
     val system = rememberTouchVibration()
     val output = remember(view, given) { given ?: DeviceHapticOutput(view) }
-    return remember(rules, output, tune, system) { KeyFeelPlayer(rules, output, { app }, system, tune = tune) }
+    return remember(rules, output, tune, system) { KeyFeelPlayer(rules, output, { app }, system, tune = tune, preset = { now }) }
 }
 
 /**

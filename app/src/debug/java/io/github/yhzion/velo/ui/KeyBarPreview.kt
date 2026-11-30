@@ -63,7 +63,8 @@ internal const val KeyBarBoardGrid = "Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Lef
  * paused. The core decides which layout shows, as on the workspace.
  * A tap arms or takes back a modifier and sends nothing. Each key is felt as on the workspace (#384), and
  * `-e feel press=0.8,release=0.4,catch_tick=0.6,latch_delay=40` tries other strengths of the key feel table by name
- * ([parseFeelTuning]); each moment and what it played is logged under the tag `VeloKeyFeel`.
+ * ([parseFeelTuning]); `-e preset blue` feels as a key feel preset does (#401: hand, water, felt, red, blue, domes;
+ * Pebbles in hand by default). Each moment and what it played is logged under the tag `VeloKeyFeel`.
  *
  *     adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity -e armed Ctrl
  */
@@ -74,6 +75,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
     private var size by mutableStateOf(UiSize.Medium)
     private var paused by mutableStateOf(false)
     private var tuning by mutableStateOf<(FeelStep) -> FeelStep>({ it })
+    private var preset by mutableStateOf(KeyFeelPreset.Default)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -85,7 +87,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
             val rules = LocalKeyLayoutRules.current
             val shown = remember(rules, grid, keys) { rules.grid(grid, keys) }
             CompositionLocalProvider(LocalFeelTuning provides tuning) {
-                val feel = rememberKeyFeel()
+                val feel = rememberKeyFeel(preset = preset)
                 val strokes = rememberKeyStrokes(feel, { Log.d(FeelTag, "$it") })
                 KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
                     onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }) { key, repeated ->
@@ -107,6 +109,8 @@ class KeyBarPreviewActivity : ComponentActivity() {
         armed = intent.getStringExtra("armed")?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
         size = UiSize.parse(intent.getStringExtra("size"))
         paused = intent.getStringExtra("paused").toBoolean()
+        preset = KeyFeelPreset.ofSetting(intent.getStringExtra("preset"))
+        Log.i(FeelTag, "preset: ${preset.setting}")
         val feel = intent.getStringExtra("feel")
         tuning = parseFeelTuning(feel) { Log.w(FeelTag, "feel: cannot read \"$it\"") }
         if (feel != null) Log.i(FeelTag, "feel: $feel")

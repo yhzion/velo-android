@@ -21,15 +21,26 @@ class KeyFeelTest {
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf(0)))
         assertEquals(Haptic.Constant(7), Haptic.unpack(intArrayOf(1, 7)))
         assertEquals(
-            Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 35, FeelStrength.CatchTick))),
-            Haptic.unpack(intArrayOf(2, 1, 800, 0, 5, 7, 500, 35, 6)),
+            Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 23, FeelStrength.CatchTick))),
+            Haptic.unpack(intArrayOf(2, 1, 800, 0, 0, 5, 7, 500, 23, 0, 6)),
         )
-        assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.55f, 0, FeelStrength.PressNavigation))), Haptic.unpack(intArrayOf(2, 1, 550, 0, 2)))
+        // Android 16: the tick 35 ms after the click starts.
+        assertEquals(
+            Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.5f, 35, FeelStrength.CatchTick, fromStart = true))),
+            Haptic.unpack(intArrayOf(2, 1, 800, 0, 0, 5, 7, 500, 35, 1, 6)),
+        )
+        assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.55f, 0, FeelStrength.PressNavigation))), Haptic.unpack(intArrayOf(2, 1, 550, 0, 0, 2)))
+        // Blue switches' press: the tick, then the click right behind it.
+        assertEquals(
+            Haptic.Compose(listOf(FeelStep(7, 0.6f, 0, FeelStrength.Press), FeelStep(1, 0.7f, 0, FeelStrength.Follow))),
+            Haptic.unpack(intArrayOf(2, 7, 600, 0, 0, 0, 1, 700, 0, 0, 10)),
+        )
         // Nothing for what the core never gives: no memory, an unknown kind, a step cut short.
         assertEquals(Haptic.None, Haptic.unpack(null))
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf()))
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf(3, 1)))
         assertEquals(Haptic.None, Haptic.unpack(intArrayOf(2, 1, 800)))
+        assertEquals("a step of the old four", Haptic.None, Haptic.unpack(intArrayOf(2, 1, 800, 0, 5)))
     }
 
     @Test fun aStepUnpacksAsTheCorePacksIt() {
@@ -55,12 +66,25 @@ class KeyFeelTest {
             assertEquals(s, FeelStrength.ofName(s.zigName))
         }
         for (p in HapticPrimitive.entries) assertTrue("Primitive.${p.zigName} = ${p.code}", feel.section("Primitive").has(p.zigName, p.code))
+        for (p in KeyFeelPreset.entries) {
+            assertTrue("Preset.${p.setting} = ${p.code}", feel.section("Preset").has(p.setting, p.code))
+            assertEquals(p, KeyFeelPreset.ofSetting(p.setting))
+        }
+        assertTrue("Preset.default", feel.contains("pub const default: Preset = .${KeyFeelPreset.Default.setting};"))
+        // Where each primitive's length sits, as the core reads it.
+        for (p in HapticPrimitive.entries) assertTrue("lengthShift ${p.zigName}", Regex("""\.${p.zigName} => ${p.lengthShift},""").containsMatchIn(feel))
         // No value is the core's alone.
         assertEquals("Moment values", KeyMoment.entries.size, feel.section("Moment").valueCount())
         assertEquals("stroke Moment values", strokeMoments.size, stroke.section("Moment").valueCount())
         assertEquals("Event values", StrokeEvent.entries.size, stroke.section("Event").valueCount())
         assertEquals("Strength values", FeelStrength.entries.size, feel.section("Strength").valueCount())
         assertEquals("Primitive values", HapticPrimitive.entries.size, feel.section("Primitive").valueCount())
+        assertEquals("Preset values", KeyFeelPreset.entries.size, feel.section("Preset").valueCount())
+        // A packed step's size and the start-to-start delay type are the core's and Android's.
+        assertTrue(feel.contains("pub const packed_step = ${Haptic.PackedStep};"))
+        assertTrue(feel.section("DelayType").has("from_start", Haptic.DelayFromStart))
+        assertEquals(android.os.VibrationEffect.Composition.DELAY_TYPE_RELATIVE_START_OFFSET, Haptic.DelayFromStart)
+        assertEquals(android.os.VibrationEffect.Composition.DELAY_TYPE_PAUSE, 0)
         // Android's own codes.
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_CLICK, HapticPrimitive.Click.code)
         assertEquals(android.os.VibrationEffect.Composition.PRIMITIVE_THUD, HapticPrimitive.Thud.code)
@@ -98,6 +122,41 @@ class KeyFeelTest {
         assertEquals(2, output.played.size)
     }
 
+    @Test fun aStoredPresetReadsAsItsPresetAndAnythingElseAsPebblesInHand() {
+        assertEquals(KeyFeelPreset.Blue, KeyFeelPreset.ofSetting("blue"))
+        assertEquals(KeyFeelPreset.Domes, KeyFeelPreset.ofSetting("domes"))
+        assertEquals(KeyFeelPreset.Hand, KeyFeelPreset.ofSetting(null))
+        assertEquals(KeyFeelPreset.Hand, KeyFeelPreset.ofSetting("Blue"))
+        assertEquals(KeyFeelPreset.Hand, KeyFeelPreset.ofSetting("pebbles"))
+        assertEquals(listOf("hand", "water", "felt", "red", "blue", "domes"), KeyFeelPreset.entries.map { it.setting })
+    }
+
+    @Test fun thePlayerAsksInItsPresetOrTheOneAPressNames() {
+        var preset = KeyFeelPreset.Hand
+        rules.byPreset = KeyFeelPreset.entries.associate { (it to KeyMoment.Down) to Haptic.Constant(800 + it.code) }
+        val player = KeyFeelPlayer(rules, output, { true }, { true }, sdk = 34, preset = { preset })
+        player.play(KeyCapGroup.Base, KeyMoment.Down)
+        // The setting changes while the bar shows: the next press feels as the new preset.
+        preset = KeyFeelPreset.Blue
+        player.play(KeyCapGroup.Base, KeyMoment.Down)
+        // The settings' Try it bar names the preset it shows.
+        player.play(KeyCapGroup.Base, KeyMoment.Down, preset = KeyFeelPreset.Felt)
+        assertEquals(listOf(KeyFeelPreset.Hand, KeyFeelPreset.Blue, KeyFeelPreset.Felt), rules.presets)
+        assertEquals(listOf(800, 804, 802).map { Haptic.Constant(it) }, output.played)
+        // Without one, Pebbles in hand.
+        KeyFeelPlayer(rules, output, { true }, { true }, sdk = 34).play(KeyCapGroup.Base, KeyMoment.Up)
+        assertEquals(KeyFeelPreset.Hand, rules.presets.last())
+    }
+
+    @Test fun theRulesHearHowLongTheDevicePlaysEachPrimitive() {
+        val lengths = HapticPrimitive.lengths(mapOf(HapticPrimitive.Click to 12, HapticPrimitive.Tick to 6, HapticPrimitive.LowTick to 300))
+        // A byte each, from the click up; a length past a byte is cut to 255.
+        assertEquals(12 or (6 shl 16) or (255 shl 24), lengths)
+        assertEquals(0, HapticPrimitive.lengths(emptyMap()))
+        KeyFeelPlayer(rules, RecordingHapticOutput(lengths = lengths), { true }, { true }, sdk = 34).play(KeyCapGroup.Base, KeyMoment.Down)
+        assertEquals(lengths, rules.lengths)
+    }
+
     @Test fun theHapticFeedbackSettingGatesEverything() {
         var on = false
         val player = KeyFeelPlayer(rules, output, { on }, { true }, sdk = 34)
@@ -130,11 +189,17 @@ class KeyFeelTest {
         assertEquals(Haptic.Compose(listOf(FeelStep(1, 0.8f, 0, FeelStrength.CatchClick), FeelStep(7, 0.9f, 50, FeelStrength.CatchTick))), output.played.single())
     }
 
-    @Test fun aDebugTuningChangesTheNamedStrengthsAndTheLatchsDelay() {
+    @Test fun aDebugTuningChangesTheNamedStrengthsAndTheLatchsBeat() {
         val unread = mutableListOf<String>()
-        val tune = parseFeelTuning("press=0.8, catch_tick=0.6,latch_delay=40,thud=1,release=2,press_escape", unread::add)
+        val tune = parseFeelTuning("press=0.8, catch_tick=0.6,latch_delay=40,thud=1,release=2,press_escape,follow=0.9", unread::add)
         assertEquals(FeelStep(1, 0.8f, 0, FeelStrength.Press), tune(FeelStep(1, 0.7f, 0, FeelStrength.Press)))
+        assertEquals(FeelStep(1, 0.9f, 0, FeelStrength.Follow), tune(FeelStep(1, 0.7f, 0, FeelStrength.Follow)))
+        // The tick starts 40 ms after the click instead of 35: the pause the core timed grows by 5 ms, whatever it was.
         assertEquals(FeelStep(7, 0.6f, 40, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 35, FeelStrength.CatchTick)))
+        assertEquals(FeelStep(7, 0.6f, 28, FeelStrength.CatchTick), tune(FeelStep(7, 0.5f, 23, FeelStrength.CatchTick)))
+        assertEquals(FeelStep(7, 0.6f, 0, FeelStrength.CatchTick), parseFeelTuning("catch_tick=0.6,latch_delay=0")(FeelStep(7, 0.5f, 23, FeelStrength.CatchTick)))
+        // The beat it moves from is the core's.
+        assertTrue(coreSource("KeyFeel.zig").contains("pub const latch_delay_ms: u16 = $LatchBeatMillis;"))
         // A strength not named, or named with a value that does not read, stays the table's.
         assertEquals(FeelStep(7, 0.3f, 0, FeelStrength.Release), tune(FeelStep(7, 0.3f, 0, FeelStrength.Release)))
         assertEquals(listOf("thud=1", "release=2", "press_escape"), unread)
