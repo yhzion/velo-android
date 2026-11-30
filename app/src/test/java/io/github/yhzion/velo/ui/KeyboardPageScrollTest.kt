@@ -61,7 +61,7 @@ class KeyboardPageScrollTest {
             VeloTheme(UiSize.Medium) {
                 CompositionLocalProvider(
                     LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                    LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
+                    LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
                     LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = mapOf(KeyMoment.Lift to Haptic.Constant(HapticFeedbackConstants.LONG_PRESS))),
                 ) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
@@ -143,8 +143,8 @@ class KeyboardPageScrollTest {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
         show(KeyBarLayout.OneRow, keyRules)
         compose.onNodeWithTag("settings-sheet").assertExists()
-        // A view this high shows the bar with the end of the list: the page is scrolled on to its last group.
-        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", low = "keyboard-tap-gestures-group", steps = 14)
+        // A view this high shows the bar with the end of the list: the page is scrolled on into the group under the list.
+        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", low = "keyboard-volume-row", steps = 14)
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
         keyRules.row = listOf("PgDn") + bar
         dropAfterAMove("keyboard-key-bar-editor")

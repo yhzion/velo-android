@@ -91,10 +91,10 @@ class KeyGridEditorTest {
      */
     @Composable
     private fun Page(pageHeight: Dp?) {
-        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings) }
+        if (pageHeight == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
         else {
             val scroll = rememberPageScroll().also { page = it }
-            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings) } }
+            Column(Modifier.fillMaxWidth().height(pageHeight).pageScroll(scroll)) { CompositionLocalProvider(LocalPageScroll provides scroll) { KeyboardSettings(settings, BoardTypingSounds) } }
         }
     }
 
@@ -103,7 +103,7 @@ class KeyGridEditorTest {
         compose.setContent {
             view = live.attach(LocalView.current)
             CompositionLocalProvider(
-                LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
+                LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides reorder,
                 // The answers chosen for the key feel table (#384): constants, which the view records.
                 LocalKeyFeelRules provides FakeKeyFeelRules(byMoment = EditorFeels),
                 LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.TwoRows),

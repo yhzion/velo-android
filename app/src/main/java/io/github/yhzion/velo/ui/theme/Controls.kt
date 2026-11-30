@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.ui.KeyLegend
 import kotlin.math.max
@@ -210,17 +212,20 @@ internal fun tagged(tag: String?, part: String): Modifier = if (tag != null) Mod
  * beside the label (a long segmented control on the folded screen, or at large text) goes
  * under it, at the start. With [saidByControl] the control says the label itself, as a [MenuButton]'s
  * "<label>: <value>" does (#151), so a screen reader skips the label's text and hears the label once (#197).
+ * A row that is not [enabled] writes its label in the disabled grey; its control dims itself.
  */
 @Composable
 fun SettingRow(
     label: String, modifier: Modifier = Modifier, tag: String? = null, labelFills: Boolean = true, saidByControl: Boolean = false,
+    enabled: Boolean = true,
     control: @Composable () -> Unit,
 ) {
     val s = VeloTheme.sizes
     val gapDp = VeloTheme.medium(14.dp)
     Layout(
         content = {
-            Text(label, tagged(tag, "label").saidElsewhere(label, saidByControl), style = VeloTheme.type.body, color = VeloTheme.surface.text)
+            Text(label, tagged(tag, "label").saidElsewhere(label, saidByControl), style = VeloTheme.type.body,
+                color = if (enabled) VeloTheme.surface.text else VeloTheme.surface.disabled)
             Box { control() }
         },
         modifier = modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = s.row).groupInset().padding(vertical = VeloTheme.medium(6.dp)),
@@ -260,6 +265,8 @@ fun SwitchRow(
     tag: String? = null,
     /** A subtitle of more than a line: set at 1.4 of its size, 12 above and below the row's words (Notifications' Stay connected). */
     paragraph: Boolean = false,
+    /** The line of a subtitle that may wrap on a narrow phone, where a board sets one (the key bar canvas's SetTyping: 18 at 13); the row keeps its paddings. */
+    subtitleLine: TextUnit = TextUnit.Unspecified,
 ) {
     val c = VeloTheme.surface
     val type = VeloTheme.type
@@ -281,7 +288,8 @@ fun SwitchRow(
             Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(3.dp))) {
                 Text(label, Modifier.fillMaxWidth().then(tagged(tag, "label")), style = type.body, color = if (enabled) c.text else c.disabled)
                 if (subtitle != null) Text(subtitle, Modifier.fillMaxWidth().then(tagged(tag, "caption")),
-                    style = if (paragraph) type.caption.paragraph(1.4.em) else type.caption, color = if (enabled) c.secondary else c.disabled)
+                    style = if (paragraph) type.caption.paragraph(1.4.em) else if (subtitleLine != TextUnit.Unspecified) type.caption.paragraph(subtitleLine) else type.caption,
+                    color = if (enabled) c.secondary else c.disabled)
             }
         }
         VeloSwitch(checked, tagged(tag, "switch"), enabled = enabled)
@@ -492,7 +500,8 @@ fun VeloSlider(
  * The whole height of the track takes a cell's tap; the lighter cell is drawn inside it.
  * [optionTag] gives each cell its test tag, such as `appearance-size-medium`; the control's
  * own is set on [modifier]. A choice that is [marked] has a dot of the accent before its words (the key bar's layout
- * this screen uses); the dot says nothing, so the caller says in words what it marks.
+ * this screen uses); the dot says nothing, so the caller says in words what it marks. A control that is not [enabled]
+ * takes no tap and is drawn whole at [DimmedControlAlpha], its choice still shown.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -503,16 +512,21 @@ fun <T> VeloSegmented(
     /** When true, the cells share the width the control is given (a filter as wide as its page). */
     stretch: Boolean = false,
     marked: (T) -> Boolean = { false },
+    enabled: Boolean = true,
     onPick: (T) -> Unit,
 ) {
     fun tag(option: T) = if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier
     // The pill radius is half the track's height: one line reads as a capsule, two as a rounded box.
-    FlowRow(modifier.glassControl(rounded(VeloTheme.radii.pill)).selectableGroup().padding(horizontal = VeloTheme.sizes.cellInset)) {
+    FlowRow(modifier.then(if (enabled) Modifier else Modifier.alpha(DimmedControlAlpha)).glassControl(rounded(VeloTheme.radii.pill)).selectableGroup()
+        .padding(horizontal = VeloTheme.sizes.cellInset)) {
         for (option in options) {
-            SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f) else Modifier, tag(option), cellPadding, marked(option)) { onPick(option) }
+            SegmentCell(label(option), option == selected, if (stretch) Modifier.weight(1f) else Modifier, tag(option), cellPadding, marked(option), enabled) { onPick(option) }
         }
     }
 }
+
+/** How much of a control with a fill of its own is drawn while it cannot be used (the key bar canvas's SetTyping: 40%, as a paused key bar). */
+const val DimmedControlAlpha = 0.4f
 
 /**
  * One cell of a segmented control: the tap takes its whole height, the lighter glass is drawn
@@ -523,12 +537,12 @@ fun <T> VeloSegmented(
 @Composable
 private fun SegmentCell(
     text: String, current: Boolean, modifier: Modifier, tag: Modifier = Modifier, padding: Dp = VeloTheme.space.s12, marked: Boolean = false,
-    onClick: () -> Unit,
+    enabled: Boolean = true, onClick: () -> Unit,
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     Box(
-        modifier.heightIn(min = s.control).selectable(current, role = Role.RadioButton, onClick = onClick)
+        modifier.heightIn(min = s.control).selectable(current, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = text }.padding(vertical = s.cellInset),
         contentAlignment = Alignment.Center,
     ) {

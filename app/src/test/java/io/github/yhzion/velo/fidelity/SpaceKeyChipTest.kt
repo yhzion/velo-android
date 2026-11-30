@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.fidelity
 
+import io.github.yhzion.velo.ui.FakeTypingFeelRules
+import io.github.yhzion.velo.ui.LocalTypingFeelRules
 import io.github.yhzion.velo.ui.BoardKeyGroups
 import io.github.yhzion.velo.ui.SettingsOpen
 import io.github.yhzion.velo.ui.LocalReorderRules
@@ -59,7 +61,7 @@ class SpaceKeyChipTest {
             val context = LocalContext.current
             val host = remember { FakeSettingsHost(context).also { settings = it.settings } }
             val layer = remember { OverlayLayer() }
-            CompositionLocalProvider(LocalKeyLayoutRules provides keyRules, LocalReorderRules provides FakeReorderRules()) {
+            CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides keyRules, LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
                         SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Keyboard, open = SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)))

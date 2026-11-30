@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.fidelity
 
+import io.github.yhzion.velo.ui.FakeTypingFeelRules
+import io.github.yhzion.velo.ui.LocalTypingFeelRules
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.view.View
@@ -86,7 +88,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
         var current by mutableStateOf(names.first())
         lateinit var view: View
         compose.setContent {
-            CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+            CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 view = LocalView.current
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                     key(current) { FidelityScenes.getValue(current)() }
@@ -125,7 +127,7 @@ class SettingsScrollFocusTest(private val width: ScanWidth) {
             }
             val layer = remember { OverlayLayer() }
             VeloTheme(UiSize.Medium) {
-                CompositionLocalProvider(LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                     OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black).semantics { testTagsAsResourceId = true }) {
                         SettingsPanel(host, onClose = {}, start = SettingsRoute())
                     }

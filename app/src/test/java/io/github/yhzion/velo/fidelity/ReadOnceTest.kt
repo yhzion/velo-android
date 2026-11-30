@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.fidelity
 
+import io.github.yhzion.velo.ui.FakeTypingFeelRules
+import io.github.yhzion.velo.ui.LocalTypingFeelRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeKeyLayoutRules
 import androidx.compose.runtime.CompositionLocalProvider
@@ -99,7 +101,7 @@ class ReadOnceTest {
     private fun show(content: @Composable () -> Unit) = compose.setContent {
         view = LocalView.current
         CompositionLocalProvider(
-            LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
+            LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
             LocalKeyLayoutRules provides FakeKeyLayoutRules(),
         ) {

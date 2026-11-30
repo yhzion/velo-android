@@ -35,8 +35,8 @@ class DialPickerTest {
         val settings = Settings(prefs)
         settings.saveKeyBar(listOf("Dial.Next.1", "Esc", "Dial.Next.2"))
         compose.setContent {
-            CompositionLocalProvider(LocalKeyLayoutRules provides FakeKeyLayoutRules(), LocalReorderRules provides FakeReorderRules()) {
-                VeloTheme(UiSize.Medium) { Column(Modifier.verticalScroll(rememberScrollState())) { KeyboardSettings(settings) } }
+            CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides FakeKeyLayoutRules(), LocalReorderRules provides FakeReorderRules()) {
+                VeloTheme(UiSize.Medium) { Column(Modifier.verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) } }
             }
         }
         compose.onNodeWithTag("keyboard-picker-switch").performScrollTo().performClick()

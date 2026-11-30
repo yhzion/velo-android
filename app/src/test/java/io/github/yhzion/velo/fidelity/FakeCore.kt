@@ -19,7 +19,7 @@ import org.robolectric.annotation.Implements
 
 /**
  * The native core, absent from a unit test: no library is loaded, and each call does nothing (the
- * core starts as handle 1, a pane takes no bracketed paste). A test that draws a [HostConnection]
+ * core starts as handle 1, a pane takes no bracketed paste, and a key sent to a pane is only kept in [keys]). A test that draws a [HostConnection]
  * names this shadow and instruments the core's package (Robolectric's `instrumentedPackages`), so
  * the real connection runs over it and its state is the one [fakeConnection] hands it.
  */
@@ -31,6 +31,13 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long = 1L
 
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
+
+        /** Each key a pane was sent, as (block, keyCode, action), since a test last cleared it. */
+        val keys = mutableListOf<Triple<String, Int, Int>>()
+
+        @JvmStatic @Implementation fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int) {
+            keys += Triple(block, keyCode, action)
+        }
     }
 }
 
@@ -47,10 +54,11 @@ private val stateJson = Json { encodeDefaults = true }
 fun fakeConnection(context: Context, state: UiState, url: String = "https://${state.server}.example.ts.net"): HostConnection {
     val prefs = context.getSharedPreferences("fake-core", Context.MODE_PRIVATE)
     val env = CoreEnv(emptyArray(), 1f, context.resources.displayMetrics.density, GlyphRasterizer(context.assets), Settings(prefs), HostStore(prefs))
-    return HostConnection(url, env, initiallyParked = false, onConnectivityChanged = {}).also {
-        it.onState(1, true, stateJson.encodeToString(UiState.serializer(), state))
-    }
+    return HostConnection(url, env, initiallyParked = false, onConnectivityChanged = {}).also { it.publish(state) }
 }
+
+/** This connection shows [state] as if the core had published it: applied on the main thread's next turn. */
+fun HostConnection.publish(state: UiState) = onState(1, true, stateJson.encodeToString(UiState.serializer(), state))
 
 /** A [fakeConnection] for this composition, destroyed when it leaves. */
 @Composable

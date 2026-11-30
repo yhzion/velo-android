@@ -50,4 +50,6 @@ test {
     _ = @import("audio/KeyStream.zig");
     // Which sound each moment of a key's stroke makes (#385).
     _ = @import("input/KeySound.zig");
+    // What the Typing group of the Keyboard settings shows and answers with (#402).
+    _ = @import("input/TypingFeel.zig");
 }

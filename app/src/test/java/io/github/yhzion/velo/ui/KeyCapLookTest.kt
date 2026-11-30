@@ -43,12 +43,14 @@ import io.github.yhzion.velo.ui.theme.KeyCapTone
 import io.github.yhzion.velo.ui.theme.KeyReleaseEasing
 import io.github.yhzion.velo.ui.theme.KeyReleaseMillis
 import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.mediumAt
 import io.github.yhzion.velo.ui.theme.of
 import io.github.yhzion.velo.ui.theme.veloSizes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -393,6 +395,115 @@ class KeyCapLookTest {
         assertTrue(armed.isEmpty())
         assertEquals(1f, faceInsets("Ctrl", KeyCapColors.modifier).first, 0.4f)
         assertEquals(4f, faceInsets("Ctrl", KeyCapColors.modifier).second, 0.4f)
+    }
+
+    /** A bar of Esc, Tab and Home whose Tab shows [tap] (#402). */
+    private fun showTapOnTab(tap: ShownTap) {
+        compose.setContent {
+            WithBoardKeyRules {
+                VeloTheme(UiSize.Medium) {
+                    KeyBar(listOf("Esc", "Tab", "Home"), emptySet(), Modifier.width(400.dp), upright = false,
+                        onTouch = { key, touch -> touches += key to touch }, taps = mapOf("Tab" to tap)) { key, repeat -> sent += key to repeat }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** Where the bottom of a face stands that has been on its way up for [millis]: 1 held, 4 at rest. */
+    private fun bottomAfter(millis: Float) = 1f + 3f * KeyReleaseEasing.transform(millis / KeyReleaseMillis)
+
+    @Test fun aTapShownWithNoFingerIsOnItsWayUpInTheFirstFrameAfterItEndsCountedFromThatMoment() {
+        val tap = ShownTap()
+        showTapOnTab(tap)
+        val tone = KeyCapColors.base
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { tap.down() }
+        compose.mainClock.advanceTimeByFrame()
+        // Down in the next frame, as under a finger: the face in its bottom colour, 3 from the top and 1 from the bottom.
+        assertEquals(3f, faceInsets("Tab", tone).first, 0.4f)
+        assertEquals(1f, faceInsets("Tab", tone).second, 0.4f)
+        assertNear("held face", tone.faceBottom, face(pixels("Tab"), px(9f)), 4f)
+        assertEquals(1f, faceInsets("Esc", KeyCapColors.escape).first, 0.4f)
+        // It stays down, frame after frame, until it is let go.
+        repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals(1f, faceInsets("Tab", tone).second, 0.4f)
+
+        // Let go: the first frame that follows draws the face on its way already, its 90 ms counted from that moment,
+        // as it draws a finger's leaving (not a frame or two later, after a composition has seen the tap end).
+        compose.runOnUiThread { tap.up(compose.mainClock.currentTime) }
+        assertFalse(tap.held)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(bottomAfter(16f), faceInsets("Tab", tone).second, 0.4f)
+        assertTrue("${faceInsets("Tab", tone)}", faceInsets("Tab", tone).second > 2f)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(bottomAfter(32f), faceInsets("Tab", tone).second, 0.4f)
+        // Up when its time has passed since that moment, and still up after.
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis - 32L + 16L)
+        assertEquals(1f, faceInsets("Tab", tone).first, 0.4f)
+        assertEquals(4f, faceInsets("Tab", tone).second, 0.4f)
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(4f, faceInsets("Tab", tone).second, 0.4f)
+        // A tap the screen shows is no touch and sends nothing.
+        assertTrue("$sent $touches", sent.isEmpty() && touches.isEmpty())
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun aTapsWayUpIsCountedFromTheMomentItSaysItEndedAndFromTheFirstFrameWhenItSaysNone() {
+        val tap = ShownTap()
+        showTapOnTab(tap)
+        val tone = KeyCapColors.base
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { tap.down() }
+        compose.mainClock.advanceTimeByFrame()
+        // Told 10 ms after it ended: the first frame draws the face 26 ms on its way, not 16.
+        compose.runOnUiThread { tap.up(compose.mainClock.currentTime - 10) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(bottomAfter(26f), faceInsets("Tab", tone).second, 0.3f)
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 16L)
+        assertEquals(4f, faceInsets("Tab", tone).second, 0.4f)
+
+        compose.runOnUiThread { tap.down() }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, faceInsets("Tab", tone).second, 0.4f)
+        compose.runOnUiThread { tap.up() }
+        // Without the moment, the way up is counted from the first frame: one frame later than a tap that says when.
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, faceInsets("Tab", tone).second, 0.4f)
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(bottomAfter(16f), faceInsets("Tab", tone).second, 0.4f)
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 16L)
+        assertEquals(4f, faceInsets("Tab", tone).second, 0.4f)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun aFingerThatTakesAKeyShowingATapHoldsItsFaceUntilTheFingerLeaves() {
+        val tap = ShownTap()
+        showTapOnTab(tap)
+        val tone = KeyCapColors.base
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { tap.down() }
+        compose.mainClock.advanceTimeByFrame()
+        key("Tab").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        // The tap ends under the finger: the face stays down, and does not start a way up the finger's leaving would miss.
+        compose.runOnUiThread { tap.up(compose.mainClock.currentTime) }
+        assertFalse(tap.held)
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 64L)
+        assertEquals(3f, faceInsets("Tab", tone).first, 0.4f)
+        assertEquals(1f, faceInsets("Tab", tone).second, 0.4f)
+        key("Tab").performTouchInput { up() }
+        // The finger's leaving lifts it, on its way in the first frame and not up at once.
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(bottomAfter(16f), faceInsets("Tab", tone).second, 0.4f)
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 16L)
+        assertEquals(4f, faceInsets("Tab", tone).second, 0.4f)
+        assertEquals(listOf("Tab" to false), sent)
+        // A tap that ends twice, or with nothing shown, does nothing.
+        compose.runOnUiThread { tap.up(compose.mainClock.currentTime) }
+        compose.mainClock.advanceTimeBy(64)
+        assertEquals(4f, faceInsets("Tab", tone).second, 0.4f)
+        compose.mainClock.autoAdvance = true
     }
 
     @Test fun aPressThatTurnsIntoAScrollLiftsTheFaceAndSendsNoKey() {

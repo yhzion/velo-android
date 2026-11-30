@@ -1662,3 +1662,25 @@ export fn Java_io_github_yhzion_velo_KeySoundNative_report(env: Env, _: c.jclass
     env.*.*.SetIntArrayRegion.?(env, out, 0, ints.len, &ints);
     return out;
 }
+
+// ---- io.github.yhzion.velo.TypingFeelNative: the Typing group of Settings › Keyboard (input/TypingFeel.zig) ----
+
+const typing_feel = @import("input/TypingFeel.zig");
+
+/// group(haptics: Boolean, keySounds: Boolean, ringerMode: Int, outputSlow: Boolean): Int  The
+/// group as it is shown, packed as typing_feel.pack: Volume dimmed in bit 0, the key feels dimmed
+/// in bit 1, the note under Key sounds in bits 2-3 and the Try it bar's hint in bits 4-6.
+export fn Java_io_github_yhzion_velo_TypingFeelNative_group(_: Env, _: c.jclass, haptics: c.jboolean, key_sounds: c.jboolean, ringer_mode: c.jint, output_slow: c.jboolean) callconv(.c) c.jint {
+    return typing_feel.groupCodes(haptics != 0, key_sounds != 0, ringer_mode, output_slow != 0);
+}
+
+/// tap(change: Int, on: Boolean, haptics: Boolean, keySounds: Boolean, tabHeld: Boolean): Boolean
+/// Whether a change of setting is answered with one tap of the Try it bar's Tab key.
+export fn Java_io_github_yhzion_velo_TypingFeelNative_tap(_: Env, _: c.jclass, change: c.jint, on: c.jboolean, haptics: c.jboolean, key_sounds: c.jboolean, tab_held: c.jboolean) callconv(.c) c.jboolean {
+    return if (typing_feel.tapCodes(change, on != 0, haptics != 0, key_sounds != 0, tab_held != 0)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// tapMillis(): Int  How long after it went down the key of an answering tap comes back up.
+export fn Java_io_github_yhzion_velo_TypingFeelNative_tapMillis(_: Env, _: c.jclass) callconv(.c) c.jint {
+    return typing_feel.tap_ms;
+}

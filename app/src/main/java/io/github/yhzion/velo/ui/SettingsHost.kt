@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.IntSize
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.BackgroundConnection
 import io.github.yhzion.velo.GlyphRasterizer
+import io.github.yhzion.velo.KeySounds
 import io.github.yhzion.velo.LicenseComponent
 import io.github.yhzion.velo.OpenSourceLicenses
 import io.github.yhzion.velo.PaneNotifications
@@ -76,6 +77,10 @@ internal interface SettingsHost {
     fun removeRemote(id: String)
     /** Moves the saved remote [id] just before the remote [before], or to the end for null (#317). */
     fun moveRemote(id: String, before: String?)
+    // Keyboard
+    /** The key sounds as the Typing group uses them (#402): the app's gate ([KeySounds], #385). */
+    val typingSounds: TypingSounds
+
     /** The rules Move Up and Move Down ask (#317): the core's; a JVM test, which cannot load it, gives its own. */
     val reorderRules: ReorderRules get() = NativeReorderRules
     /** The panel of what the phone keeps for the ssh remote [remote]. */
@@ -112,6 +117,18 @@ internal interface SettingsHost {
     fun setDeviceIcon(icon: String)
 }
 
+/**
+ * The app's key sounds as the Typing group uses them: every call is the gate's own ([KeySounds]), which decides what
+ * is heard. The one place the settings' Try it bar and its previews meet the sounds of the workspace's key bar.
+ */
+private class AppTypingSounds(private val sounds: KeySounds) : TypingSounds {
+    override val ringerMode: Int get() = sounds.ringerMode
+    override val outputSlow: Boolean get() = sounds.outputSlow
+    override fun preview(preset: String, volume: String) = sounds.preview(preset, volume)
+    override fun stroke(stroke: KeyStroke, barPosition: Float) = sounds.stroke(stroke, barPosition)
+    override fun barShown(owner: Any, shown: Boolean) = sounds.barShown(owner, shown)
+}
+
 /** The settings of the app's own [AppController]. It keeps [context]'s application context, never an activity. */
 internal class AppSettingsHost(private val app: AppController, context: Context) : SettingsHost {
     private val appContext: Context = context.applicationContext
@@ -140,6 +157,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun renameRemote(id: String, label: String) = app.renameRemote(id, label)
     override fun removeRemote(id: String) = app.removeRemote(id)
     override fun moveRemote(id: String, before: String?) = app.moveRemote(id, before)
+    override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
     @Composable override fun SshDetails(remote: Remote, onDismiss: () -> Unit) = SshDetailsPanel(app, remote, onDismiss)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
