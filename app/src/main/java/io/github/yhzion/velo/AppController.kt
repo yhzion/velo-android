@@ -241,6 +241,8 @@ class AppController(
     val railTaps: () -> RailTapJudge = ::NativeRailTapJudge,
     /** The shake that moves the rail: the core's (`native/src/sys/shake.zig`); a JVM test passes its own. */
     val railShake: RailShakeSource = NativeRailShake,
+    /** The key sounds' rule and output stream: the core's (`native/src/audio/`); a JVM test passes its own. */
+    keySoundCore: KeySoundCore = NativeKeySoundCore,
 ) {
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
@@ -282,12 +284,19 @@ class AppController(
     internal val paneAlerts = PaneAlertStore(prefs)
     internal val notifications = PaneNotifications(context.applicationContext)
     internal val background = BackgroundConnection(context.applicationContext)
+    /**
+     * The key sounds (#385): the stream is open only while an activity is on screen, the setting is on and the phone
+     * rings. The setting is not wired yet: it is the Key sounds switch of #382, and until that is in, the sounds are
+     * off and no stream ever opens. Nothing plays through it yet either: the key bar's presses come in a later change.
+     */
+    internal val keySounds = KeySounds(context.applicationContext, keySoundCore, enabled = { false })
     /** Activities on screen; when it falls to 0 the background service takes over ([updateBackground]). */
     internal var resumedActivities = 0
         set(value) {
             val left = field > 0 && value == 0
             field = value
             updateBackground()
+            keySounds.foreground(value > 0)
             // A question asked on screen still waits: off screen the notification says so.
             if (left) for (q in sshQuestions.waiting()) postSshNotice(q.target)
         }
@@ -795,6 +804,7 @@ class AppController(
         sshPollDelay = null
         remotes.destroy()
         notifications.release()
+        keySounds.release()
     }
 
     /** Another network: every remote dials again, except one stopped until the user's Reconnect ([HostConnection.redial]). */

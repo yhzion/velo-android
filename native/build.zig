@@ -79,7 +79,7 @@ pub fn build(b: *std.Build) !void {
 
         const api_lib_dir = n.apiLibDir(b, target.result) orelse return error.AndroidNdkUnsupportedTarget;
         mod.addLibraryPath(.{ .cwd_relative = api_lib_dir });
-        for ([_][]const u8{ "EGL", "GLESv3", "android", "jnigraphics", "log", "m" }) |name| {
+        for ([_][]const u8{ "EGL", "GLESv3", "aaudio", "android", "jnigraphics", "log", "m" }) |name| {
             mod.linkSystemLibrary(name, .{ .use_pkg_config = .no });
         }
 
@@ -109,6 +109,7 @@ pub fn build(b: *std.Build) !void {
             \\    Java_io_github_yhzion_velo_KeyLayoutNative_*;
             \\    Java_io_github_yhzion_velo_KeyFeelNative_*;
             \\    Java_io_github_yhzion_velo_KeyStrokeNative_*;
+            \\    Java_io_github_yhzion_velo_KeySoundNative_*;
             \\  local:
             \\    *;
             \\};

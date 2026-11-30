@@ -42,4 +42,10 @@ test {
     _ = @import("input/KeyFeel.zig");
     // What happened to a key: the one source of its moments for every sense (#384).
     _ = @import("input/KeyStroke.zig");
+    // Key sounds: the way to the audio callback and what it runs, the rule for when they sound,
+    // and the pure part of the output stream (the stream itself needs libaaudio) (#385).
+    _ = @import("audio/KeyQueue.zig");
+    _ = @import("audio/KeyPlayer.zig");
+    _ = @import("audio/KeyGate.zig");
+    _ = @import("audio/KeyStream.zig");
 }

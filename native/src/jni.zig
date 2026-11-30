@@ -1516,3 +1516,62 @@ const key_stroke = @import("input/KeyStroke.zig");
 export fn Java_io_github_yhzion_velo_KeyStrokeNative_step(_: Env, _: c.jclass, state: c.jint, event: c.jint, repeats: c.jboolean) callconv(.c) c.jint {
     return key_stroke.stepCodes(state, event, repeats != 0);
 }
+
+// ---- io.github.yhzion.velo.KeySoundNative: the key sounds (audio/KeyStream.zig, audio/KeyGate.zig) ----
+//
+// The stream is opened and closed on a thread of the core's own: `open` and `close` only ask.
+// A voice crosses as its code in audio/KeySynth.zig's `Voice` (base 0, navigation 1, Esc 2,
+// modifier down 3, modifier latch 4, modifier unlatch 5, Space 6, Enter 7, release 8); the two
+// repeat ticks have no code here, `repeatTick` picks between them. A key's place crosses as
+// its horizontal position across the bar, 0 at the left edge and 1 at the right.
+
+const key_stream = @import("audio/KeyStream.zig");
+const key_gate = @import("audio/KeyGate.zig");
+
+/// audible(foreground: Boolean, enabled: Boolean, ringerMode: Int): Boolean  Whether a key sound
+/// may be heard: the app in front, the setting on, and `AudioManager.getRingerMode()` normal.
+export fn Java_io_github_yhzion_velo_KeySoundNative_audible(_: Env, _: c.jclass, foreground: c.jboolean, enabled: c.jboolean, ringer_mode: c.jint) callconv(.c) c.jboolean {
+    return if (key_gate.audible(foreground != 0, enabled != 0, ringer_mode)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// open()  Asks for the output stream; it opens soon after, on the core's thread.
+export fn Java_io_github_yhzion_velo_KeySoundNative_open(_: Env, _: c.jclass) callconv(.c) void {
+    key_stream.open();
+}
+
+/// close()  Asks for no output stream; it closes soon after, on the core's thread.
+export fn Java_io_github_yhzion_velo_KeySoundNative_close(_: Env, _: c.jclass) callconv(.c) void {
+    key_stream.close();
+}
+
+/// play(voice: Int, barPosition: Float): Boolean  Plays a voice for a key at barPosition. False
+/// when nothing will sound: no stream, an unknown voice, or too many presses waiting.
+export fn Java_io_github_yhzion_velo_KeySoundNative_play(_: Env, _: c.jclass, voice: c.jint, bar_position: c.jfloat) callconv(.c) c.jboolean {
+    return if (key_stream.play(voice, bar_position)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// repeatTick(elapsedMs: Float, second: Boolean, barPosition: Float): Boolean  Plays the tick of
+/// a key repeat elapsedMs after the hold's first repeat; second is true for every other tick.
+export fn Java_io_github_yhzion_velo_KeySoundNative_repeatTick(_: Env, _: c.jclass, elapsed_ms: c.jfloat, second: c.jboolean, bar_position: c.jfloat) callconv(.c) c.jboolean {
+    return if (key_stream.repeatTick(elapsed_ms, second != 0, bar_position)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// state(): Int  0 no stream, 1 the stream plays, 2 a stream was wanted and would not open.
+export fn Java_io_github_yhzion_velo_KeySoundNative_state(_: Env, _: c.jclass) callconv(.c) c.jint {
+    return @backingInt(key_stream.currentState());
+}
+
+/// frames(): Long  Frames the audio callback has written since the process began.
+export fn Java_io_github_yhzion_velo_KeySoundNative_frames(_: Env, _: c.jclass) callconv(.c) c.jlong {
+    return @intCast(@min(key_stream.framesRendered(), std.math.maxInt(c.jlong)));
+}
+
+/// report(): IntArray?  What the stream says of itself (audio/KeyStream.zig's `Report`, in the
+/// order of its fields): state, sample rate, channels, frames per burst, buffer frames, buffer
+/// capacity, performance mode, xruns, output delay in µs (-1 unknown). Null without memory.
+export fn Java_io_github_yhzion_velo_KeySoundNative_report(env: Env, _: c.jclass) callconv(.c) c.jintArray {
+    const ints = key_stream.report().ints();
+    const out = env.*.*.NewIntArray.?(env, ints.len) orelse return null;
+    env.*.*.SetIntArrayRegion.?(env, out, 0, ints.len, &ints);
+    return out;
+}
