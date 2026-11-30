@@ -18,8 +18,10 @@
 //!
 //! The reference implementation is `pebble.js`, whose code the design's Sound board carries too
 //! (`pebbleFamily`, `pebbleVoice`). It follows this file step for step, down to the order the
-//! random numbers are drawn in. Every number of a recipe is data, and the recipe test compares
-//! each one with the reference's: a sound cannot change without that test changing too.
+//! random numbers are drawn in. Two tests hold a sound to it. Every number of a recipe is data,
+//! and the recipe test compares each one with the reference's. What the renderer makes of those
+//! numbers is compared with what the reference's renderer makes of them, a millisecond at a time
+//! (the reference test). A sound cannot change without one of them changing too.
 //!
 //! Three things here are what make every family and every seed pass #385's tests; undoing one
 //! while tuning by ear fails the test named with it:
@@ -42,7 +44,8 @@ pub const default_seed: u32 = 7;
 pub const peak_dbfs: f32 = -3.0;
 
 /// Supported sample-rate bounds in Hz: the range the voices are tested over. Every mode of every
-/// family is under 2.5 kHz, far below the lowest rate's Nyquist (8 kHz), so nothing folds back.
+/// family stays under 2.6 kHz, the start of a note and its jitter included, far below the
+/// lowest rate's Nyquist (8 kHz), so nothing folds back.
 pub const min_sample_rate: u32 = 16_000;
 pub const max_sample_rate: u32 = 192_000;
 
@@ -51,7 +54,9 @@ pub const Error = error{InvalidSampleRate} || std.mem.Allocator.Error;
 
 /// The sounds the owner can pick between (Settings, Key sounds). The names are the stored
 /// setting's values and the codes cross JNI: neither may change once shipped. A family added
-/// here needs its recipes in `recipe` and its values in the recipe test, nothing else.
+/// here needs its trim (`trimDb`) and its recipes (`recipe`), its row in the recipe test's
+/// `expected_families` and in the reference test's renderings, and its gains in `KeyMixer`'s
+/// volume test; the other tests take every family there is.
 pub const Family = enum(u8) {
     /// Pebbles in the hand: a dry, round "tok".
     hand = 0,
@@ -369,7 +374,8 @@ pub const Modes = struct {
     /// the modes at full level.
     rise_ms: f64 = 0.0,
     /// How far above its frequency each mode starts (0.05 = 5%; negative starts below and rises),
-    /// settling with the time constant `settle_ms`.
+    /// settling with the time constant `settle_ms`. A time of 0 counts as the default, as the
+    /// reference has it.
     settle: f64 = 0.0,
     settle_ms: f64 = default_settle_ms,
     at_ms: f64,
@@ -554,6 +560,9 @@ fn r3(v: f64) f64 {
 /// One stone: its touch, then its modes. The order of every product is the reference's, so the
 /// rounding lands on the same side.
 fn stone(comptime s: Stone, comptime t: Touch) [2]Layer {
+    // The reference leaves a silent touch out, and with it the noise it would have drawn from
+    // the voice's generator: every layer after it would differ. None is silent today.
+    if (s.touch.gain * t.touch <= 0.0) @compileError("a stone with no touch: leave the contact layer out, as the reference does");
     const n = t.partials;
     const ratios = s.ratios[0..n].*;
     const amps = s.amps[0..n].*;
@@ -666,7 +675,8 @@ fn contactEnvelope(c: Contact, t_s: f64) f64 {
 /// `1 + settle × e^(-t / settle_ms)`.
 fn pitchBend(m: Modes, t_s: f64) f64 {
     if (m.settle == 0.0) return 1.0;
-    return 1.0 + m.settle * @exp(-t_s / (m.settle_ms / 1000.0));
+    const settle_ms = if (m.settle_ms > 0.0) m.settle_ms else default_settle_ms;
+    return 1.0 + m.settle * @exp(-t_s / (settle_ms / 1000.0));
 }
 
 fn addContact(dst: []f64, scratch: []f64, sample_rate: u32, rng: *Prng, c: Contact) void {
@@ -952,7 +962,8 @@ const ExpectedFamily = struct {
     name: []const u8,
     code: i32,
     drive: f64,
-    lowpass_hz: f64,
+    /// Null for a family with no low-pass.
+    lowpass_hz: ?f64,
     trim_db: f32,
     voices: []const ExpectedVoice,
 };
@@ -1181,7 +1192,8 @@ test "KeySynth: every family's recipes hold the reference implementation's value
             try testing.expectEqual(voice, want.voice);
             const got = recipe(family, voice);
             try expectValue(want_family.drive, got.drive);
-            try expectValue(want_family.lowpass_hz, got.lowpass_hz.?);
+            try testing.expectEqual(want_family.lowpass_hz == null, got.lowpass_hz == null);
+            if (want_family.lowpass_hz) |hz| try expectValue(hz, got.lowpass_hz.?);
             try testing.expectEqual(want.layers.len, got.layers.len);
             for (want.layers, got.layers) |want_layer, got_layer| {
                 switch (want_layer) {
@@ -1340,6 +1352,16 @@ test "KeySynth: modes' round start reaches 1 - 1/e a rise in, and no rise starts
     try testing.expect(checked > 200);
     // At t = rise, sample 48: 1 - 1/e = 0.632 of full level.
     try testing.expectApproxEqAbs(@as(f64, 0.6321205588285577), round[48], 1e-12);
+
+    // A second stone, 2 ms into the voice (sample 96): its swell starts when it does, not when
+    // the voice did. Silent as it lands, 0.632 of the way up a rise later (sample 144), and its
+    // phase starts with it too.
+    m.at_ms = 2.0;
+    var later: [480]f64 = @splat(0.0);
+    addModes(&later, sr, f_hz, m);
+    for (later[0..97]) |s| try testing.expectEqual(@as(f64, 0.0), s);
+    try testing.expectApproxEqAbs(@as(f64, 0.6321205588285577), later[96 + 48], 1e-12);
+    for (0..384) |i| try testing.expectEqual(round[i], later[96 + i]);
 }
 
 test "KeySynth: modes start at at_ms and run for their own length, or to the end of the voice" {
@@ -1418,6 +1440,15 @@ test "KeySynth: each layer's pitch settles over its own settle_ms" {
     m.settle_ms = 4.45;
     try testing.expectApproxEqAbs(1.0 - 0.03 / std.math.e, pitchBend(m, 0.00445), 1e-15);
     try testing.expect(pitchBend(m, 0.0) < pitchBend(m, 0.001));
+
+    // A time of 0 is the default 8 ms, as the reference reads it, not a division by zero.
+    m.settle = 0.05;
+    m.settle_ms = 0.0;
+    try testing.expectApproxEqAbs(1.0 + 0.05 / std.math.e, pitchBend(m, 0.008), 1e-15);
+    @memset(&x, 0.0);
+    addModes(&x, sr, 20.0, m);
+    for (x) |s| try testing.expect(std.math.isFinite(s));
+    try testing.expectApproxEqRel(step * (1.0 + 0.05 / std.math.e), phaseStep(&x, 384), 1e-9);
 }
 
 /// Amplitude a steady `hz` tone settles to after the biquad at `cutoff_hz`: sqrt(2) × its RMS
@@ -1689,6 +1720,62 @@ fn dominantFreqHz(samples: []const f32, sample_rate: u32, lo_hz: f64, hi_hz: f64
     return best_hz;
 }
 
+/// How loud one millisecond of a rendering is: the RMS of its 48 samples at 48 kHz.
+fn millisecondRms(samples: []const f32, ms: usize) f64 {
+    var sum: f64 = 0.0;
+    for (samples[ms * 48 ..][0..48]) |s| sum += @as(f64, s) * @as(f64, s);
+    return @sqrt(sum / 48.0);
+}
+
+// What the reference implementation's own renderer makes of four voices of each family
+// (`pebble.js`: `bank(48000, id, 7)[voice][0]`, the first rendering at 48 kHz from the default
+// seed): the RMS of each of the milliseconds in `reference_ms`. The first twelve hold the
+// touch, the swell of the modes and Space's second stone (6.5 ms); 35 to 39 hold the catch's
+// second stone. A renderer that reads a recipe another way than the reference does (a swell
+// counted from the start of the voice instead of the layer's, an envelope applied twice, a
+// filter moved) is caught here though every recipe value is right.
+// Levels a millisecond long, not samples: the two renderers agree to the last bit at 48 kHz on
+// x86-64, and another processor's `exp` and `sin` may differ in it, far inside the tolerance.
+const ReferenceRendering = struct { family: Family, voice: Voice, rms: [reference_ms.len]f64 };
+
+const reference_ms = [_]usize{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 35, 36, 37, 38, 39 };
+
+const reference_renderings = [_]ReferenceRendering{
+    .{ .family = .hand, .voice = .base, .rms = .{ 0.303936753, 0.378076749, 0.430479624, 0.454069489, 0.302494197, 0.342046694, 0.323184790, 0.244301800, 0.255976493, 0.235218917, 0.192607491, 0.187373741, 0.0151051671, 0.0164433797, 0.0145645596, 0.0111982208, 0.0120997379 } },
+    .{ .family = .hand, .voice = .space, .rms = .{ 0.251240589, 0.364878051, 0.434407974, 0.503015235, 0.360941911, 0.305054292, 0.336884737, 0.251423473, 0.221178564, 0.321341557, 0.346094632, 0.249981832, 0.0322627694, 0.0286537639, 0.0263630591, 0.0237916926, 0.0213891172 } },
+    .{ .family = .hand, .voice = .mod_latch, .rms = .{ 0.373942839, 0.494079267, 0.354691351, 0.322458579, 0.219726375, 0.196399803, 0.153170576, 0.128041655, 0.101768267, 0.0753647072, 0.0604310490, 0.0470773986, 0.229582299, 0.270948056, 0.200750666, 0.146363262, 0.125929886 } },
+    .{ .family = .hand, .voice = .release, .rms = .{ 0.416840499, 0.387741191, 0.467124120, 0.317541491, 0.272315571, 0.248247680, 0.175937093, 0.163979138, 0.124440453, 0.103677494, 0.0848769876, 0.0686840948, 0.000107966592, 0.0000528744231, 0.0000231748121, 0.00000707528677, 0.00000120338686 } },
+    .{ .family = .water, .voice = .base, .rms = .{ 0.124791786, 0.449417218, 0.425679970, 0.447719108, 0.476663427, 0.419512129, 0.366229087, 0.351832738, 0.367685092, 0.321656431, 0.258958099, 0.277757757, 0.0409924176, 0.0426394643, 0.0398477519, 0.0330417576, 0.0293747459 } },
+    .{ .family = .water, .voice = .space, .rms = .{ 0.0891282783, 0.285498848, 0.422969830, 0.456713959, 0.457440825, 0.456285805, 0.391762793, 0.392891561, 0.424937594, 0.447709880, 0.349566287, 0.281925323, 0.0672613679, 0.0632309719, 0.0588956691, 0.0553520467, 0.0516205764 } },
+    .{ .family = .water, .voice = .mod_latch, .rms = .{ 0.252803966, 0.464681413, 0.448476121, 0.392658410, 0.334810060, 0.282504104, 0.237201788, 0.198663219, 0.166162710, 0.138887788, 0.116064175, 0.0969958321, 0.164800139, 0.281637837, 0.226311422, 0.213580213, 0.160276011 } },
+    .{ .family = .water, .voice = .release, .rms = .{ 0.182554974, 0.464165526, 0.392120029, 0.428466628, 0.396060212, 0.276654161, 0.285128927, 0.249549056, 0.176784268, 0.183241659, 0.152417419, 0.112294120, 0.000666982797, 0.000278715585, 0.000147037334, 0.0000516716657, 0.00000496456198 } },
+    .{ .family = .felt, .voice = .base, .rms = .{ 0.0794023457, 0.357118565, 0.426001823, 0.492050812, 0.352335611, 0.284022381, 0.299241626, 0.315743490, 0.231387063, 0.208785275, 0.205084331, 0.156658334, 0.00791880457, 0.00715296213, 0.00655798384, 0.00603926639, 0.00534994983 } },
+    .{ .family = .felt, .voice = .space, .rms = .{ 0.0795667728, 0.173186093, 0.258033382, 0.390623773, 0.477777598, 0.407583523, 0.313898350, 0.371797056, 0.384923453, 0.315115694, 0.191585866, 0.175218646, 0.0174842519, 0.0158294026, 0.0147023128, 0.0134291041, 0.0120207509 } },
+    .{ .family = .felt, .voice = .mod_latch, .rms = .{ 0.244926160, 0.459972387, 0.412562069, 0.275806950, 0.259995589, 0.179486506, 0.147690565, 0.102051279, 0.0756173177, 0.0549773596, 0.0432749958, 0.0344628193, 0.0987141906, 0.229894060, 0.207030499, 0.160522006, 0.105435771 } },
+    .{ .family = .felt, .voice = .release, .rms = .{ 0.228519390, 0.419943177, 0.456524930, 0.382679611, 0.311547225, 0.259964742, 0.212721788, 0.140906988, 0.119940444, 0.105184121, 0.0683363196, 0.0512692352, 0.0000256288007, 0.0000106569673, 0.00000529766265, 0.00000172434419, 1.81463289e-7 } },
+};
+
+test "KeySynth: the renderer makes of each family's recipes what the reference's renderer makes of them" {
+    // Every family is held: four voices of each.
+    for (Family.all) |family| {
+        var held: usize = 0;
+        for (reference_renderings) |r| {
+            if (r.family == family) held += 1;
+        }
+        try testing.expectEqual(@as(usize, 4), held);
+    }
+    for (reference_renderings) |want| {
+        var bank = try Bank.init(testing.allocator, 48_000, want.family, default_seed);
+        defer bank.deinit(testing.allocator);
+        const got = bank.samples(want.voice, 0);
+        for (reference_ms, want.rms) |ms, rms| {
+            // A voice shorter than the millisecond named has nothing there to compare.
+            if ((ms + 1) * 48 > got.len) continue;
+            try testing.expectApproxEqAbs(rms, millisecondRms(got, ms), 1e-6);
+        }
+    }
+}
+
 /// The A-weighting curve at `hz`, as a linear gain (1 at 1 kHz).
 fn aWeight(hz: f64) f64 {
     const f2 = hz * hz;
@@ -1722,9 +1809,12 @@ fn aWeightedEnergyDb(samples: []const f32, sample_rate: u32) f64 {
     return 10.0 * @log10(sum);
 }
 
-test "KeySynth: each family's trim makes its base key as loud as the others'" {
+test "KeySynth: each family's trim makes its base key as loud as the others', in the rendering the trims were measured on" {
     // At the same peak a family that rings shorter is quieter. With its trim added, every
     // family's base key has the same A-weighted energy, to the 0.1 dB the trims are given in.
+    // That is so for the rendering the reference measured, which is also the one the app plays
+    // first: 48 kHz, the default seed, the first variant. Another seed's noise moves a family
+    // by up to a decibel either way; the trims are not measured over those.
     var trimmed: [Family.count]f64 = undefined;
     for (Family.all, &trimmed) |family, *db| {
         var bank = try Bank.init(testing.allocator, 48_000, family, default_seed);

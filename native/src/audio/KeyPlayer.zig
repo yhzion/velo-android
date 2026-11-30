@@ -3,7 +3,7 @@
 //! channel layout the device gave. Pure Zig (std only): `KeyStream.zig` owns the AAudio stream
 //! and calls `fill` from its data callback; the host tests call it as the callback would.
 //!
-//! Three kinds of caller, each on its own thread:
+//! Its callers, each kind on its own thread:
 //! - The producer (the thread of the key press; one thread at a time): `play`, `repeatTick`. They
 //!   only put a command in the queue, so they never wait for the audio thread.
 //! - Any thread: `setVolume`, which only stores a value the audio thread reads.

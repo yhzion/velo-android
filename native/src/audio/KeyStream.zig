@@ -2,7 +2,7 @@
 //! the usage "assistance sonification", fed by `KeyPlayer.zig` from its data callback. jni.zig
 //! exposes `open`, `close`, `play`, `repeatTick`, `currentState`, `framesRendered` and `report`
 //! to Kotlin (io.github.yhzion.velo.KeySoundNative). `setFamily` and `setVolume` pick which sound
-//! plays and how loud.
+//! plays and how loud; jni.zig does not export those two yet.
 //!
 //! Threads:
 //! - Any thread asks: `open`, `close` and `setFamily` only note what is wanted and wake the
@@ -35,6 +35,7 @@ const Trace = @import("pane").Trace;
 const KeySynth = @import("KeySynth.zig");
 const KeyMixer = @import("KeyMixer.zig");
 const KeyPlayer = @import("KeyPlayer.zig");
+const key_feel = @import("../input/KeyFeel.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -336,6 +337,12 @@ pub fn nextStep(want_open: bool, is_open: bool, lost: bool, stale: bool) Step {
     };
 }
 
+/// Whether a stream plays another family than the one `picked`: `playing` is the family of the
+/// voices it has, null with none rendered yet (the next stream starts with the one picked).
+pub fn playsAnother(playing: ?KeySynth.Family, picked: KeySynth.Family) bool {
+    return if (playing) |family| family != picked else false;
+}
+
 /// Whether voices rendered at `have_rate` for `have_family` are the ones a stream at `rate`
 /// wants for `family`: both must match, or they are rendered again.
 pub fn bankFits(have_rate: u32, have_family: KeySynth.Family, rate: i32, family: KeySynth.Family) bool {
@@ -463,7 +470,7 @@ fn serve() void {
         _ = std.c.pthread_mutex_unlock(&lock);
 
         // An open stream plays from `banks[active]`, so its family is the stream's.
-        const stale = if (banks[active]) |b| b.family != family else false;
+        const stale = playsAnother(if (banks[active]) |b| b.family else null, family);
         var step = nextStep(want_open, stream != null, lost_generation.load(.acquire) == generation, stale);
         var unsettled = false;
         if (step.change) switch (changeVoices(gpa, &banks, &active, &player, family, change_wait_ms)) {
@@ -895,14 +902,56 @@ test "KeyStream: an unknown family or volume is refused" {
     try testing.expectEqual(KeySynth.Family.default, family_wanted);
 
     // A known volume is the player's from then on; a known family is the one the next stream
-    // starts with. No thread is started for either.
+    // starts with. No thread is started for either, and with none there is nobody to wake.
     try testing.expect(setVolume(@backingInt(KeyMixer.Volume.loud)));
     try testing.expectEqual(KeyMixer.Volume.loud, player.volume.load(.acquire));
     try testing.expect(setFamily(@backingInt(KeySynth.Family.felt)));
     try testing.expectEqual(KeySynth.Family.felt, family_wanted);
     try testing.expect(!serving);
+    try testing.expect(!dirty);
     try testing.expect(setVolume(@backingInt(KeyMixer.Volume.default)));
     try testing.expect(setFamily(@backingInt(KeySynth.Family.default)));
+    try testing.expect(!dirty);
+}
+
+test "KeyStream: picking another family wakes the stream's thread, and picking the same one does not" {
+    // As if the stream's thread were there, asleep: nothing waits on the condition here, and a
+    // signal nobody waits for is lost.
+    serving = true;
+    defer {
+        serving = false;
+        dirty = false;
+        family_wanted = .default;
+    }
+    try testing.expectEqual(KeySynth.Family.hand, family_wanted);
+
+    // The family already wanted: nothing for the thread to do.
+    try testing.expect(setFamily(@backingInt(KeySynth.Family.hand)));
+    try testing.expect(!dirty);
+    // Another: the thread is told there is something to act on.
+    try testing.expect(setFamily(@backingInt(KeySynth.Family.water)));
+    try testing.expectEqual(KeySynth.Family.water, family_wanted);
+    try testing.expect(dirty);
+    // An unknown one changes nothing and wakes nobody.
+    dirty = false;
+    try testing.expect(!setFamily(99));
+    try testing.expect(!dirty);
+    try testing.expectEqual(KeySynth.Family.water, family_wanted);
+}
+
+test "KeyStream: a stream plays another family when its voices are not the ones wanted" {
+    for (KeySynth.Family.all) |playing| {
+        for (KeySynth.Family.all) |picked| {
+            try testing.expectEqual(playing != picked, playsAnother(playing, picked));
+        }
+        // No voices rendered yet: nothing to change. The stream that opens starts with them.
+        try testing.expect(!playsAnother(null, playing));
+    }
+}
+
+test "KeyStream: the catch's second sound lands with the haptic catch's second pulse" {
+    // Two constants in two places, heard and felt as one event (#386 tunes them together).
+    try testing.expectEqual(@as(f64, @floatFromInt(key_feel.latch_delay_ms)), KeySynth.latch_second_ms);
 }
 
 test "KeyStream: the output delay is what was written and not yet heard" {
