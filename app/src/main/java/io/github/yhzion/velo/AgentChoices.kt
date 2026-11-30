@@ -171,7 +171,7 @@ private object ClaudeStrategy : AgentStrategy {
         fun divider(i: Int) = lines.getOrNull(i)?.let { it.length >= 4 && it.all { c -> c == '─' } } == true
         if (prompt < 2 || !divider(prompt - 1) || !divider(prompt + 1)) return null
         val footer = lines.drop(prompt + 2)
-        if (footer.size > 1 || footer.any { !it.endsWith("? for shortcuts") }) return null
+        if (footer.size > 1 || footer.any { !it.matches(Regex("""[^\n]*\? for shortcuts(?:\s+[◐◑◒◓] (?:low|medium|high|max) · /effort)?""")) }) return null
         val reply = lines.take(prompt - 1).dropLastWhile {
             it.matches(Regex("""[✻✽✶✳✢·] [^·]+ for [^·]+ · done .+"""))
         }.lastOrNull() ?: return null
@@ -261,6 +261,7 @@ private object CodexStrategy : AgentStrategy {
         val menu = lines.subList(start + 1, lines.lastIndex)
         val first = menu.indexOfFirst { it.removePrefix("› ").startsWith("1. ") }
         if (first < 1 || menu.take(first).none { it.startsWith("$ ") && it.length > 2 }) return null
+        if (menu.take(first).any { "[…" in it || "[..." in it }) return null
         val options = mutableListOf<String>()
         val startOfOption = Regex("""(?:› )?\d+\. .+""")
         for (line in menu.drop(first)) {
@@ -290,6 +291,25 @@ private object CodexStrategy : AgentStrategy {
     }
 }
 
+/** Retain every literal parameter, including unrecognized structured fields. The dial
+ * already displays the tool title. Commands must be readable without JSON escaping. */
+private fun permissionScope(tool: JsonObject): String {
+    fun value(v: JsonElement) = if (v is JsonPrimitive && v.isString) v.content else v.toString()
+    fun label(key: String) = when (key) {
+        "workingDirectory" -> "Working directory"
+        "toolCallId" -> "Tool call ID"
+        else -> key.replaceFirstChar { it.uppercase() }
+    }
+    return buildList {
+        for ((key, field) in tool.entries.sortedBy { if (it.key == "rawInput") 0 else 1 }) {
+            if (key == "title") continue
+            if (key == "rawInput" && field is JsonObject && field.isNotEmpty()) {
+                for ((name, param) in field) add(label(name) + " · " + value(param))
+            } else add(label(key) + " · " + value(field))
+        }
+    }.joinToString("\n")
+}
+
 private object AntigravityStrategy : AgentStrategy {
     override fun structured(frame: JsonObject): AgentForm? {
         if (frame.string("jsonrpc") != "2.0" || frame.string("method") != "session/request_permission") return null
@@ -302,7 +322,7 @@ private object AntigravityStrategy : AgentStrategy {
             FormOption(o.text("name"), o.text("optionId"), kind)
         }
         val id = frame.requestId()
-        return AgentForm(id, listOf(FormQuestion(tool.text("toolCallId"), tool.text("title"), opts)), tool.toString()) { a ->
+        return AgentForm(id, listOf(FormQuestion(tool.text("toolCallId"), tool.text("title"), opts)), permissionScope(tool)) { a ->
             obj("jsonrpc" to str("2.0"), "id" to id, "result" to obj("outcome" to
                 obj("outcome" to str("selected"), "optionId" to str(a.single().single()))))
         }

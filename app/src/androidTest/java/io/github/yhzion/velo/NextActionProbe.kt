@@ -47,6 +47,23 @@ class NextActionProbe : Instrumentation() {
             waitFor("fenced session") { conn.state.sessions.any { it.id == session && it.label == "Velo-377-Codex-check" } }
             main { conn.selectSession(session) }
             waitFor("selected session") { conn.state.session == session && block in conn.state.blocks }
+            if (args.getString("case") in setOf("dial-ui", "dial-reference")) {
+                main {
+                    // Dedicated emulator fixture. The app normally adds each role in Keyboard settings.
+                    val reference = args.getString("case") == "dial-reference"
+                    val keys = if (reference) listOf("Esc", "Ctrl", "Alt", "Backspace", "Up", "Dial.Next.1", "/", "Tab", "Enter", "Left", "Down", "Right")
+                        else listOf("Dial.Next.1", "Esc", "Dial.Scroll.1", "Dial.Tabs.1", "Dial.Sessions.1", "Dial.Next.2")
+                    app.settings.saveKeyBar(keys)
+                    app.settings.saveKeyBarGrid(if (reference) keys.chunked(6).joinToString(";") { it.joinToString(",") } else null)
+                    conn.op("focus", "block" to block)
+                }
+                startActivitySync(android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                File(ctx.filesDir, "dial-ui-ready").writeText("ready")
+                val until = SystemClock.elapsedRealtime() + 420000
+                while (!File(ctx.filesDir, "dial-ui-done").exists() && SystemClock.elapsedRealtime() < until) SystemClock.sleep(200)
+                report.append("Rendered the workspace with the live SSH fixture.")
+                return@runCatching
+            }
             val texture = SurfaceTexture(false).apply { setDefaultBufferSize(1800, 1250) }
             val surface = Surface(texture)
             fun focus(id: String) {
@@ -166,6 +183,23 @@ class NextActionProbe : Instrumentation() {
                     error("No candidate: " + main { conn.state.blocks[block]?.let { "${it.program}/${it.activity}/${it.kind}" } })
                 }
                 if (providerCase == "train-fixture") main { app.nextActions.resetLearning() }
+                if (providerCase == "slash-claude" || providerCase == "slash-codex") {
+                    val draft = providerCase == "slash-claude"
+                    val prefix = if (draft) "/add-di" else "/sta"
+                    val command = if (draft) SlashCommand.AddDir else SlashCommand.Status
+                    main { conn.op("sendText", "block" to block, "text" to prefix) }
+                    val live = current()
+                    val index = live.options.indexOfFirst { it.slash == command }
+                    check(index >= 0 && live.options[index].input == if (draft) "\t" else "\r")
+                    check(choose(live, index) == PaneWriteResult.Sent)
+                    check(choose(live, index) == PaneWriteResult.Changed)
+                    waitFor("slash result") {
+                        val output = conn.viewportText(block).orEmpty()
+                        if (draft) output.contains("/add-dir  <path>") else output.contains("/status") && output.contains("Permissions:")
+                    }
+                    report.append(if (draft) "Claude completed one editable path draft with Tab." else "Codex opened session status with one Enter.")
+                    return@runCatching
+                }
                 var first = current()
                 val mode = args.getString("case", "codex")
                 if (mode == "rank-fixture" || mode == "train-fixture") {

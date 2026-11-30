@@ -62,6 +62,7 @@ val StickyKeys = setOf("Ctrl", "Alt", "Shift")
  * narrowest one at one size (Legends board); a screen reader says [spokenKeyName] instead.
  */
 internal fun keyName(key: String): String = when {
+    DialRole.of(key) != null -> DialRole.of(key)!!.name.uppercase()
     key == "Ctrl" -> "CTL"
     key in KEY_CODES || key in StickyKeys -> key.uppercase()
     else -> key
@@ -81,7 +82,7 @@ fun spokenKeyName(key: String): String = when (key) {
     "|" -> "Pipe"
     "/" -> "Slash"
     "~" -> "Tilde"
-    else -> key
+    else -> DialRole.of(key)?.let { it.label + " dial " + key.substringAfterLast('.') } ?: key
 }
 
 /** [armed] after a tap on the sticky key [key]: armed when it was not, else not armed. The other one stays as it is. */
@@ -94,7 +95,7 @@ fun stickyMeta(armed: Set<String>): Int =
         (if ("Shift" in armed) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0)
 
 /** Categories in the settings picker and in the original fixed-order bar. */
-enum class KeyGroup(val caption: String) { Modifiers("Modifiers"), Editing("Editing"), Navigation("Navigation") }
+enum class KeyGroup(val caption: String) { Modifiers("Modifiers"), Editing("Editing"), Navigation("Navigation"), Dials("Dials") }
 
 private val NAVIGATION_KEYS = setOf("Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn")
 
@@ -105,7 +106,7 @@ internal val REPEAT_KEYS = setOf("Backspace", "Delete", "Left", "Down", "Up", "R
 fun keyGroup(key: String): KeyGroup = when (key) {
     in StickyKeys -> KeyGroup.Modifiers
     in NAVIGATION_KEYS -> KeyGroup.Navigation
-    else -> KeyGroup.Editing
+    else -> if (DialRole.of(key) != null) KeyGroup.Dials else KeyGroup.Editing
 }
 
 /**
@@ -220,6 +221,7 @@ internal fun KeyBar(
     grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {}, onShown: (List<String>) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     places: KeyPlaces? = null,
+    dial: (@Composable (String, PaddingValues, Boolean) -> Unit)? = null,
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -251,10 +253,16 @@ internal fun KeyBar(
     }, radius) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val viewport = constraints.maxWidth
-            SubcomposeLayout(Modifier.fillMaxWidth().horizontalScroll(scroll)) { _ ->
+            // Reveal a partly clipped Next action at initial fit without moving a bar the user has scrolled.
+            val measuredReveal = remember(keys, grid, viewport) { intArrayOf(0) }
+            var initialReveal by remember(keys, grid, viewport) { mutableStateOf(0) }
+            LaunchedEffect(initialReveal) {
+                if (initialReveal > 0 && scroll.value == 0 && !scroll.isScrollInProgress) scroll.scrollTo(initialReveal)
+            }
+            SubcomposeLayout(Modifier.fillMaxWidth().onPlaced { initialReveal = measuredReveal[0] }.horizontalScroll(scroll)) { _ ->
                 // The labels alone first: how wide they are decides whether the one row fits, and so which layout the bar takes.
                 val labels = subcompose(KeyBarSlot.Labels) {
-                    for (key in legends) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendPadding))
+                    for (key in legends) KeyLegend(if (DialRole.of(key) != null) "Esc" else key, Color.Unspecified, Modifier.padding(horizontal = legendPadding))
                 }
                 val needOf = legends.zip(labels) { key, label -> key to label.maxIntrinsicWidth(capHeight) }.toMap()
                 val room = viewport - 2 * gap
@@ -286,7 +294,8 @@ internal fun KeyBar(
                             val insets = with(density) {
                                 PaddingValues(start = start(i).toDp(), end = end(i).toDp(), top = top(i).toDp(), bottom = bottom(i).toDp())
                             }
-                            KeyCap(key, { onKey(key, false) }, armed = key in armed,
+                            if (dial != null && DialRole.of(key) != null) dial(key, insets, enabled)
+                            else KeyCap(key, { onKey(key, false) }, armed = key in armed,
                                 contentDescription = spokenKeyName(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
                                 capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key)), sticky = key in StickyKeys,
@@ -300,6 +309,8 @@ internal fun KeyBar(
                     button.measure(Constraints.fixed(width, height))
                 }
                 val rowHeight = { row: Int -> capHeight + top(row * columns) + bottom(row * columns) }
+                val widths = children.take(columns).map { it.width }
+                measuredReveal[0] = if (dial == null) 0 else dialInitialReveal(cells, widths, viewport)
                 val height = if (children.isEmpty()) capHeight + 2 * gap else (0 until caps.rows).sumOf(rowHeight)
                 layout(maxOf(viewport, children.take(columns).sumOf { it.width }), height) {
                     var x = 0

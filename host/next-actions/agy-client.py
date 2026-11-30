@@ -9,6 +9,13 @@ import sys
 
 from pane import focused, private_endpoint
 
+def report(state, permission=False):
+    # Static fields only. The dial's actual choices and tool scope stay in ACP memory.
+    # https://www.superlogical.com/rex/docs/build/program-status
+    if sys.stdout.isatty():
+        kind = ":kind=permission" if permission else ""
+        print(f"\x1b]7501;id=velo-acp:app=antigravity:state={state}{kind}\x1b\\", end="", flush=True)
+
 class Client:
     def __init__(self, child):
         self.child = child
@@ -37,6 +44,7 @@ class Client:
         token, frame = self.pending
         self.pending = None
         self.send(dict(id=frame["id"], result={"outcome": outcome}))
+        report("working")
 
     async def receive(self):
         while raw := await self.child.stdout.readline():
@@ -71,6 +79,7 @@ class Client:
                     full = dict(self.tools.get(tool.get("toolCallId"), {}), **tool)
                     p["toolCall"] = full
                     self.pending = (secrets.token_hex(16), event)
+                    report("blocked", permission=True)
                     print("\n" + json.dumps(full, ensure_ascii=False), flush=True)
                     for i, option in enumerate(p.get("options", []), 1):
                         print(f"{i}. {option['name']} ({option['kind']})", flush=True)
@@ -85,6 +94,7 @@ class Client:
 
     async def prompt(self, text):
         try:
+            report("working")
             await self.call("session/prompt", {"sessionId":self.session,"prompt":[{"type":"text","text":text}]})
         except RuntimeError as exc:
             print(str(exc), file=sys.stderr)
@@ -93,6 +103,7 @@ class Client:
                 self.finish_question({"outcome":"cancelled"})
             self.tools.clear()
             self.turn = None
+            report("done")
             print("\n> ", end="", flush=True)
 
     def typed(self):
@@ -163,9 +174,11 @@ async def main():
         server = await asyncio.start_unix_server(client.request, path=path, limit=262144)
         path.chmod(0o600)
         print("Antigravity · Type a message or /cancel.\n> ", end="", flush=True)
+        report("idle")
         loop.add_reader(sys.stdin.fileno(), client.typed)
         await asyncio.wait((read,asyncio.create_task(client.closed.wait())), return_when=asyncio.FIRST_COMPLETED)
     finally:
+        report("clear")
         loop.remove_reader(sys.stdin.fileno())
         if server:
             server.close()

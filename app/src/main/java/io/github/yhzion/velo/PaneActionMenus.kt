@@ -86,15 +86,45 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
         }
     }
 
-    fun open(done: (PaneMenu?) -> Unit) {
+    /** A passive status light must have actual, answerable choices. This read does not own
+     * a selection handle and cannot invalidate a user's open dial. */
+    fun checkChoices(pane: PaneAddress, done: (Boolean) -> Unit) {
+        val conn = connection() ?: return done(false)
+        fun terminalChoices() {
+            conn.paneScreen(pane.session, pane.block, nextAction = true) { raw ->
+                val screen = raw?.let { runCatching { Json.decodeFromString<ActionScreen>(it) }.getOrNull() }
+                val agent = screen?.record?.agent?.let(TabAgent::from)
+                val choices = if (screen?.record?.state == "blocked")
+                    AgentChoices.strategies[agent]?.terminal(screen) else null
+                done(connection() === conn && actionAddress(conn.state) == pane && !choices.isNullOrEmpty())
+            }
+        }
+        if (!isSshLocator(conn.url)) return terminalChoices()
+        stamp(conn, pane) { at ->
+            if (at == null) return@stamp done(false)
+            worker.execute {
+                val permission = runCatching { readProvider(conn, pane, at) is PaneMenu.Permission }.getOrDefault(false)
+                main.post {
+                    if (!permission) terminalChoices()
+                    else stamp(conn, pane) { current -> done(current == at) }
+                }
+            }
+        }
+    }
+
+    fun open(slashOnly: Boolean = false, done: (PaneMenu?) -> Unit) {
         cancel()
         if (sending) return done(null)
         val gen = generation
         val conn = connection() ?: return done(null)
         val pane = actionAddress(conn.state) ?: return done(null)
         fun publish(menu: PaneMenu?) { if (gen == generation) { active = menu; done(menu) } }
-        fun pty() { if (gen == generation) terminal.open { publish(it?.let(PaneMenu::Terminal)) } }
-        if (!isSshLocator(conn.url)) return pty()
+        fun pty() {
+            if (gen == generation) terminal.open { preview ->
+                publish(preview?.takeIf { !slashOnly || it.options.firstOrNull()?.slash != null }?.let(PaneMenu::Terminal))
+            }
+        }
+        if (slashOnly || !isSshLocator(conn.url)) return pty()
         stamp(conn, pane) { at ->
             if (gen != generation) return@stamp
             if (at == null) return@stamp publish(null)
@@ -126,7 +156,7 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
                 val channel = AgentQuestionChannel(TabAgent.Antigravity, pane, session, SystemClock::elapsedRealtime)
                 val form = channel.received(frame) ?: return null
                 val question = form.questions.single()
-                val options = question.options.map { ActionOption(it.label, listOf(question.text, form.scope, it.detail).joinToString("\n"), it.value) }
+                val options = question.options.map { ActionOption(it.label, listOf(question.text, it.label, it.detail.replace('_', ' '), form.scope).joinToString("\n\n"), it.value) }
                 PaneMenu.Permission(pane, conn, at, token, form, channel, options)
             }
             else -> null
@@ -152,6 +182,16 @@ internal class PaneActionMenus(private val terminal: WorkspaceActions, private v
                 main.post { if (gen == generation) { active = next; done(next) } }
             }
         }
+    }
+
+    fun stillCurrent(menu: PaneMenu, done: (Boolean) -> Unit) {
+        if (menu !== active) return done(false)
+        val conn = connection() ?: return done(false)
+        val expected = when (menu) {
+            is PaneMenu.Terminal -> menu.preview.screen.let { "${it.epoch}/${it.revision}" }
+            is PaneMenu.Provider -> menu.stamp
+        }
+        stamp(conn, menu.address) { done(active === menu && expected == it) }
     }
 
     fun confirm(menu: PaneMenu, index: Int, done: (PaneWriteResult) -> Unit) {

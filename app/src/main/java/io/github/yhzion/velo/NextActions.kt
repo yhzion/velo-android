@@ -71,10 +71,23 @@ internal class ActionRanks(private val prefs: SharedPreferences) {
         edit.apply()
     }
 
+    private fun slashKey(agent: TabAgent, command: SlashCommand) = "${agent.name}.Slash.${command.name}"
+    fun slashRank(agent: TabAgent, options: List<ActionOption>) = options.sortedByDescending {
+        prefs.getInt(slashKey(agent, requireNotNull(it.slash)), 0)
+    }.take(3)
+    fun learnSlash(agent: TabAgent, command: SlashCommand) {
+        val edit = prefs.edit()
+        val counts = SlashCommand.entries.associateWith { prefs.getInt(slashKey(agent, it), 0).coerceIn(0, 16) }
+        val decay = counts.values.sum() >= 16
+        for ((cmd, count) in counts) if (count > 0 || cmd == command)
+            edit.putInt(slashKey(agent, cmd), (if (decay) count / 2 else count) + (if (cmd == command) 1 else 0))
+        edit.apply()
+    }
+
     fun reset() = prefs.edit().clear().apply()
 }
 
-internal data class ActionOption(val title: String, val detail: String, val input: String, val command: AgentCommand? = null)
+internal data class ActionOption(val title: String, val detail: String, val input: String, val command: AgentCommand? = null, val slash: SlashCommand? = null)
 internal class ActionPreview(val remote: String, val address: PaneAddress, val screen: ActionScreen, val options: List<ActionOption>,
                              val stage: WorkStage?, val agent: TabAgent)
 
@@ -88,6 +101,7 @@ internal class NextActions(private val ranks: ActionRanks, private val durable: 
     private data class Answered(val id: String, val at: String, val owner: Long)
     private fun stamp(record: ActionRecord) = Answered(record.id, record.updatedAt, record.owner)
     private val answered = mutableMapOf<Pair<String, PaneAddress>, Answered>()
+    private var handledSlash: Pair<Pair<String, PaneAddress>, Pair<Long, Long>>? = null
     private var inFlight = false
 
     fun cancel() { generation++; active = null }
@@ -111,6 +125,9 @@ internal class NextActions(private val ranks: ActionRanks, private val durable: 
         val agent = TabAgent.from(record.agent) ?: return null
         if (screen.epoch <= 0 || screen.revision <= 0 || record.owner <= 0 || record.updatedAt.isBlank()) return null
         val strategy = AgentChoices.strategies[agent] ?: return null
+        val slash = SlashActions.options(agent, screen)
+        if (slash.isNotEmpty() && handledSlash == ((remote to address) to (screen.epoch to screen.revision))) return null
+        if (slash.isNotEmpty()) return ActionPreview(remote, address, screen, ranks.slashRank(agent, slash), null, agent)
         if (answered[remote to address] == stamp(record)) return null
         if (record.state == "blocked") {
             val choices = strategy.terminal(screen) ?: return null
@@ -128,14 +145,20 @@ internal class NextActions(private val ranks: ActionRanks, private val durable: 
         val option = preview.options.getOrNull(index)
         if (inFlight || current != preview.address || option == null) return done(PaneWriteResult.Changed)
         val learning = learningGeneration
-        answered[preview.remote to current] = stamp(preview.screen.record)
+        if (option.slash != null) handledSlash = (preview.remote to current) to (preview.screen.epoch to preview.screen.revision)
+        else answered[preview.remote to current] = stamp(preview.screen.record)
         inFlight = true
         var completed = false
         write(option) { result ->
             if (!completed) {
                 completed = true
-                if (result == PaneWriteResult.NotSent || result == PaneWriteResult.Changed) answered.remove(preview.remote to current)
-                if (result == PaneWriteResult.Sent && learning == learningGeneration && option.command != null && preview.stage != null) {
+                if (result == PaneWriteResult.NotSent || result == PaneWriteResult.Changed) {
+                    if (option.slash != null) handledSlash = null else answered.remove(preview.remote to current)
+                }
+                if (result == PaneWriteResult.Sent && learning == learningGeneration && option.slash != null && !option.slash.argument) {
+                    ranks.learnSlash(preview.agent, option.slash)
+                    durable { inFlight = false; done(result) }
+                } else if (result == PaneWriteResult.Sent && learning == learningGeneration && option.command != null && preview.stage != null) {
                     ranks.learn(preview.agent, preview.stage, option.command)
                     durable { inFlight = false; done(result) }
                 } else {
