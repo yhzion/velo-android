@@ -19,6 +19,16 @@
             android:label="Velo Start Preview"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode" />
+        <!-- Debug builds only: the key bar on the key bar canvas's workspace frame, no node and no connection.
+             adb shell am start -n io.github.yhzion.velo/.ui.KeyBarPreviewActivity \
+                 [-e keys Esc,Ctrl,Alt] [-e armed Ctrl] [-e size small|medium|large] -->
+        <activity
+            android:name=".ui.KeyBarPreviewActivity"
+            android:exported="true"
+            android:label="Velo Key Bar Preview"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode" />
         <!-- Debug builds only: the layout of the screen in front, for the window-size e2e (LayoutProbe.kt).
              adb shell am broadcast -a io.github.yhzion.velo.debug.PROBE -p io.github.yhzion.velo -e id N -->
         <receiver

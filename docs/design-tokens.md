@@ -246,6 +246,46 @@ The app requests light system-bar icons over its dark surfaces, regardless of de
 The settings categories' icon tiles have a tint each (`CategoryTints`, Controls board):
 appearance `#5B4FC4`, keyboard `#3E4A5E`, notifications `#9A3B62`, remotes `#2F6B57`, about `#2F5E9E`.
 
+### Velo keycaps (`KeyCapColors`, `KeyCapShape`), the same in both appearances
+
+The key bar's keys are Velo keycaps: one look, with no theme and no setting (#381; the key bar
+canvas's Caps and Legends boards). A key's function picks its tone (`KeyCapTone`); the group comes
+from `keyCapGroup`.
+
+| token | Keys | Face, top to bottom | Skirt, top to bottom | Legend | Top light |
+|---|---|---|---|---|---|
+| `escape` | Esc | `#F05A2E` → `#E9532A` | `#A93A1A` → `#8F3015` | `#1A0B05` | white 8 % |
+| `base` | Tab, BackTab, Enter, /, ~, \|, -, Space, Paste, Backspace, Delete, and a key the app does not know | `#303135` → `#2D2E32` | `#1D1E21` → `#18191B` | `#ECECEC` | white 8 % |
+| `modifier` | Ctrl, Alt, Shift | `#5A5C62` → `#56585E` | `#3C3D42` → `#333438` | `#F4F4F4` | white 8 % |
+| `navigation` | Left, Down, Up, Right, Home, End, PgUp, PgDn | `#D4D3CF` → `#CDCCC8` | `#9C9B97` → `#8A8985` | `#1A1A1C` | white 35 % |
+| `latched` | an armed Ctrl, Alt or Shift | `#86ABF6` → `#7FA6F5` | `#3F5E9C` → `#334E84` | `#0B0C11` | none: it is down |
+| `strip`, `stripEdge` | the strip under the caps | `#111214` | a 1 dp hairline `#26272B` | | a shadow inside its top, black 60 %, 2 dp |
+
+| `KeyCapShape` | dp at Medium | for |
+|---|---|---|
+| `skirtRadius`, `faceRadius` | 6, 4 | The cap's corners and its face's. The strip keeps the pane card's radius; the caps no longer follow it. |
+| `faceSide` | 2 | The face, inside the skirt's sides. |
+| `restTop`, `restBottom` | 1, 4 | The face at rest, from the cap's top and bottom: 3 of the skirt show under it as the front wall. |
+| `downTop`, `downBottom` | 3, 1 | The face while a finger holds the key or the modifier is armed: 2 lower, the front wall 1. |
+| `legendClear` | 3, at every size | The least room between a legend and the face's sides. A cap is as wide as its legend with this and `faceSide` on each side (`keyLegendPadding`), and at least `key`. |
+| `focusRing`, `focusGap` | 2, 1 | The accent ring around the cap with the keyboard's focus, and its distance from the skirt. |
+
+- **Face.** Matte: a 1 dp light along its top and a 1 dp shade along its bottom (black 18 %). Held
+  or armed, the light gives way to the shadow of the skirt's rim (black 35 %, 2 dp) and the bottom
+  shade is 12 %; a held face is its bottom colour throughout. A grain lies over every face:
+  `KeyCapGrain`, soft noise in a tile of 128 pixels, at 7 % with the overlay blend, each key showing
+  its own patch of it.
+- **Skirt.** A shadow on the strip (`0 1 1.5` black 75 %, `0 0.5 0.5` while down) and a 0.5 dp ring
+  of black 60 %.
+- **Legends.** `ESC`, `CTL` and `ALT` are words in JetBrains Mono SemiBold 11 (`type.key`, the face
+  `fonts/JetBrainsMono-SemiBold.ttf`), 0.02 em between letters; every other key is an icon of
+  `keyIcon`, Home and End as arrows into a corner. A word follows Android's font scale, and the caps
+  widen to keep it `legendClear` inside the face. A screen reader says the full name (`spokenKeyName`).
+- **Motion.** The face is down in the frame after the touch, with no animation, and back in 90 ms
+  (`KeyReleaseMillis`), passing its rest by under 0.3 dp (`KeyReleaseEasing`). A touch that turns into
+  a scroll lifts it and sends no key. `KeyTouch` tells the finger's down, up and cancel.
+- A paused bar keeps the caps and draws the legends in chrome's `disabled`.
+
 What the redesign's boards draw that is not a token, and why:
 
 - The Overlays board writes the destructive confirm's label in white, 3.4 on `#FF453A`; the app
@@ -270,7 +310,7 @@ A value given at Medium is the redesign's; the Large value is it divided by 0.85
 | `overlay` | 32 | A dialog, popover or the palette (Tokens board "dialog"). |
 | `card` | 16 | A card: the raised card on the sheet, a glass card inside a dialog (Tokens board "card"). |
 | key bar strip | `pane`, or `paneCompact` in Compact style | The key bar strip rounds as the pane card above it does (#218). derived: no token of its own. |
-| key cap | the strip's less `keyGap`: 10, or 4.2 in Compact style | A key's cap on the key bar, concentric with the strip (`keyCapRadius`, #218). derived: no token of its own. |
+| key cap | 6, its face 4 (`KeyCapShape`) | A Velo keycap's skirt and face (#381, Caps board); the caps no longer round with the strip. |
 | `tile` | 8 | A tab tile of 30 (Tokens board "tile": the tile's size times 0.27; `TabTile` computes it from its size). |
 | `badge` | 11 | A small badge, such as a license's name (Tokens board "badge"). |
 | `group` | 12 | A group of setting rows (Tokens board "group"). |
@@ -310,7 +350,7 @@ A plain number is the Large size read from the images; "at Medium" is the redesi
 | `rail` | 60 at Medium | The rail: a control and 6 on each side (Rail board); never narrower than that at any size. |
 | `keyBar` | 56 at Medium: `keyCap` and a `keyGap` above and below it | The key bar strip in one row, across the pane column's whole width (#218). Two rows are 6 + 44 + 6 + 44 + 6 = 106. |
 | `key` | 36 at Medium | The least width of a key's cap (#218). Every cap takes the same share of the bar (#142); a key takes the taps up to halfway to the next key, and the first and the last up to the strip's ends. Below it, the bar takes two rows on a window taller than wide and scrolls sideways on any other. |
-| `keyIcon` | 20 at Medium | A key's icon on the key bar and on the Keyboard settings' chips, arrows included (#218: the canvas draws them 20 on a key). |
+| `keyIcon` | 18 at Medium | A key's icon on its cap and on the Keyboard settings' chips, arrows included, its lines 2 on a grid of 24 (#381: the Caps board). |
 | `keyCap` | 44 at Medium, kept at 44 (`MinKey`) | A key's cap inside the strip (#218). |
 | `keyGap` | 6 at Medium | Between two caps on the key bar, and between the caps and the strip's edge on every side (#218). |
 | `gap` | 8 at Medium | Between panes, and between panes and the screen's edge (Tokens board). |
@@ -359,7 +399,7 @@ its board does). The line heights of `key`, `clock` and `wordmark` are derived.
 | `header` | 15 / 18 sp at Medium, Medium | Section headers of the sidebar's list (Sidebar board, session header). |
 | `caption` | 13 / 15 sp at Medium, Normal | Second lines, notes; at Medium weight, a settings group's heading (Tokens board "caption"). |
 | `eyebrow` | 12 / 14 sp at Medium, Bold, tracking 0.06 em | A small heading in capitals: NEW VERSION (Tokens board "eyebrow"). |
-| `key` | 13 / 18 sp at Medium, Medium, monospace | Key labels (Controls and KeyBar boards). |
+| `key` | 11 / 14 sp at Medium, SemiBold, tracking 0.02 em | A key's word on its cap: ESC, CTL, ALT (#381, Caps board). Set in JetBrains Mono SemiBold where it is drawn (`rememberKeyLegendFont`). |
 | `clock` | 17 / 22 sp at Medium, SemiBold | The rail's clock (Rail board). |
 | `wordmark` | 38 / 44 sp at Medium, SemiBold, tracking -0.01 em | The wordmark of the start screen (StartKit board; 44 on the unfolded screen). |
 
@@ -759,8 +799,8 @@ Each reads the colours of the surface it is on. Every icon-only control takes a
 | Button inside a row | `RowIconButton(icon, contentDescription: String, onClick, modifier = Modifier, enabled = true)` | the 36 dp chevron and `…` boxes of `HostHeader` (`ui/Sidebar.kt:327,333`) |
 | Section header | `SectionHeader(text: String, modifier = Modifier, onClick: (() -> Unit)? = null, onClickLabel: String? = null, trailing: (@Composable RowScope.() -> Unit)? = null)` | the session label and "FOUND ON TAILNET" texts (`ui/Sidebar.kt:190,210`), `Section` (`ui/SettingsScreen.kt:94`) |
 | Status mark | `StatusMark(status: Status, contentDescription: String, modifier = Modifier, icon: ImageVector? = null)`, `enum class Status { Ok, Warning, Danger, Active, Off }` | `ConnectionDot` (`ui/Sidebar.kt:354`), the node's dot in `DeviceHeader` (`:286-288`), the activity dot (`:366-369`), `LinkGlyph` (`ui/Rail.kt:50`, with `icon`). A dot or a glyph; it takes no tap |
-| Key cap | `KeyCap(label: String, onClick, modifier = Modifier, armed = false, contentDescription: String? = null, enabled = true, holdRepeat = false, onRepeat = onClick, capInsets = PaddingValues(), capModifier = Modifier, radius = keyCapRadius(radii.pane))` | the key `Box` of `KeyBar` (`ui/KeyBar.kt:69-73`); a `glass` cap rounded by `radius`, `keyCapRadius` of the strip's (#142, #218), `glassSelected` while pressed or focused; `armed` is Ctrl waiting for its letter, the cap in `accent`; an arrow's glyph is drawn and `label` is spoken; `enabled` false (the connection is down) keeps the glass, draws the label in `disabled` and takes no tap |
-| Key bar strip | `KeyStrip(modifier = Modifier, radius = radii.pane, content: @Composable RowScope.() -> Unit)` | the `BoxWithConstraints` of `KeyBar` (`ui/KeyBar.kt:60`); at least `keyBar` high, rounded as the pane card is; the keys bring the padding, and the two rows, the scrolling and the fades stay with `KeyBar` |
+| Key cap | `KeyCap(label: String, onClick, modifier = Modifier, armed = false, contentDescription: String? = null, enabled = true, holdRepeat = false, onRepeat = onClick, capInsets = PaddingValues(), capModifier = Modifier, group: KeyCapGroup = keyCapGroup(label), onTouch: (KeyTouch) -> Unit = {})`, `enum class KeyTouch { Down, Up, Cancel }` | the key `Box` of `KeyBar`; a Velo keycap in its group's tone (`KeyCapColors`, `KeyCapShape`, #381). The face goes down from the cap's own pointer input, in the frame after the touch, and stays down while `armed` (Ctrl waiting for its letter, in the latched blue); `onTouch` tells the finger's down, up and cancel. An arrow's glyph is drawn and `label` is spoken; `enabled` false (the panes' input is paused) keeps the cap, draws the legend in `disabled` and takes no tap; the keyboard's focus is a ring of `accent` |
+| Key bar strip | `KeyStrip(modifier = Modifier, radius = radii.pane, content: @Composable RowScope.() -> Unit)` | the `BoxWithConstraints` of `KeyBar`; `KeyCapColors.strip` with its hairline and the shadow inside its top, at least `keyBar` high, rounded as the pane card is; the keys bring the padding, and the two rows, the scrolling and the fades stay with `KeyBar` |
 | Button | `VeloButton(text: String, onClick, modifier = Modifier, kind: ButtonKind = ButtonKind.Secondary, enabled = true, small = false, icon: Painter? = null, iconAtEnd = false, row = false, danger = false, tag: String? = null)`, `enum class ButtonKind { Primary, Secondary, Destructive, Text }` | Controls board: Primary is the accent's fill (one per screen), Secondary glass with a rim, Destructive a red rim at 50 % with `dangerText`, Text the accent's words (44 high, 8 at each side; 12 with `row`). Not enabled: the `selected` fill with `disabled` words. `small` is the 40 high button of a list row; `row` the 44 high one at the end of a settings row (Edit order, Copy). `danger` sets a Text button's words in `dangerText` (Remove). Words and `row` buttons lay out at their height; the others at 48. Compose's hit testing gives every button a 48 dp touch target; the caller's modifier (a test tag, semantics) applies inside it, to the button drawn. `tag` names the drawn button |
 | Update dot | `AttentionBadge(tint: Color, modifier = Modifier, ring: Color = VeloTheme.surface.surface)` | a flat dot in a 2 ring of what it sits on (Controls board, sample-update-dot); size it with `sizes.dot` |
 | State chip | `StateChip(text: String, status: Status, modifier = Modifier)` | a state in words on a 12 % tint of its colour, with its dot (Controls board: Connected) |
@@ -920,7 +960,7 @@ These notes compare Velo's layout and surfaces with the visual references above.
 | Search field | Height, radius, fill and rim match; the magnifier is Material's (a heavier ring) at the Duo's 24 dp. On the Duo the list scrolls under the field and shows through its glass a little (L06: a row's text is faintly visible inside the capsule); here the field's fill is opaque |
 | Pane header | Title and caption match in size. The Duo's caption has a small chevron after the session name; that is content for the header's screen |
 | Tab capsule | The Duo's is 28 dp high with 2 dp around its selected cell (D12, L01); the gallery shows the tabs in the 52 dp capsule of the sidebar's toolbar. A token for the small capsule is not here; see Open |
-| Key cap | Labels match in size and face (monospace). The Duo's arrows are thin SF Symbols; here Material's arrows. The Duo shows no armed key; the accent fill is derived |
+| Key cap | The Duo's keys are plain labels on the strip; ours are Velo keycaps (#381), the app's own look, with words only for ESC, CTL and ALT |
 | Key bar strip | Height matches. The Duo's strip is a capsule; ours rounds as the pane card above it does and runs across the pane column (#218). On the Duo the strip's glass discs at both ends have the rim highlight described above |
 | Rail | The Duo's rail is 109 dp wide around the camera and its link mark is a ring with a Wi-Fi glyph; the app's rail is the Rail board's 60 dp at Medium and the mark is a glyph in the state's colour |
 | Menu | Radius, width, text size and item height (48 against the Duo's 45.7) match. The Duo's menu is the system's: it has no dividers between groups and its icons are thin. Its material shows what is behind it more faintly than ours over a strongly coloured picture; over a terminal the two agree (`overlayAnchor`) |

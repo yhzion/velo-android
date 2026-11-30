@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.unit.DpRect
-import io.github.yhzion.velo.ui.theme.keyCapRadius
+import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.veloSizes
 import org.junit.Assert.assertNotNull
 import androidx.compose.foundation.layout.width
@@ -51,7 +51,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The key bar's caps (#142, #218) drawn: one width across the bar, in two rows on the upright bar phone and scrolling
  * when it lies on its side, the bar as wide as the pane column, TAB, ENTER, SHIFT and SPACE drawn as icons, taps and
- * holds sent as before, the armed modifier selected and a paused bar taking no tap.
+ * holds sent as before, the armed modifier selected and a paused bar taking no tap. [KeyCapLookTest] has the caps' look.
  */
 @RunWith(RobolectricTestRunner::class)
 // Native graphics: the labels measure as on a phone, which decides whether the caps fit.
@@ -202,16 +202,17 @@ class KeyBarCapsTest {
     @Test fun tabEnterShiftAndSpaceAreDrawnAsIconsAndSaidInWords() {
         val drawn = listOf("Tab", "Enter", "Shift", "Space")
         for (key in drawn) assertNotNull(key, keyIcon(key))
-        // Drawn at 20 at Medium, as the canvas draws them on a key. ALT stays a word: its ink is wider than an icon's box.
+        // Drawn at 18 at Medium, as the Caps board draws them on a key. ALT stays a word: its ink is wider than an icon's box.
         val icon = veloSizes(UiSize.Medium).keyIcon.value
-        assertEquals(20f, icon, 0.01f)
+        assertEquals(18f, icon, 0.01f)
         show(560.dp, keys = drawn + "Alt")
         for (key in drawn) key(key).assertContentDescriptionEquals(key)
         fun ink(key: String): Float {
             val pixels = compose.onNodeWithTag(keyTestTag(key), useUnmergedTree = true).captureToImage().toPixelMap()
-            val glass = VeloPalettes.dark.chrome.glass
-            // The middle of the cap, clear of its rounded corners.
-            val xs = (pixels.height / 4 until pixels.height * 3 / 4).flatMap { y -> (0 until pixels.width).filter { pixels[it, y] != glass } }
+            val legend = (if (key in StickyKeys) KeyCapColors.modifier else KeyCapColors.base).legend
+            // The legend's own colour, which no part of the cap under it comes near.
+            fun inked(x: Int, y: Int) = pixels[x, y].let { kotlin.math.abs(it.red - legend.red) + kotlin.math.abs(it.green - legend.green) + kotlin.math.abs(it.blue - legend.blue) < 0.2f }
+            val xs = (pixels.height / 4 until pixels.height * 3 / 4).flatMap { y -> (0 until pixels.width).filter { inked(it, y) } }
             return if (xs.isEmpty()) 0f else (xs.max() - xs.min() + 1) / compose.density.density
         }
         for (key in drawn) assertTrue("$key inks ${ink(key)} of $icon", ink(key) in 1f..icon + 0.5f)
@@ -244,25 +245,6 @@ class KeyBarCapsTest {
         assertEquals(listOf("Paste" to false), sent.filter { it.first == "Paste" })
     }
 
-    @Test fun aCapRoundsOneGapLessThanTheStrip() {
-        val radii = mutableListOf<Dp>()
-        compose.setContent {
-            VeloTheme(UiSize.Medium) {
-                radii += keyCapRadius(VeloTheme.radii.pane)
-                radii += keyCapRadius(VeloTheme.radii.paneCompact)
-                radii += VeloTheme.radii.pane
-                radii += VeloTheme.sizes.keyGap
-            }
-        }
-        compose.waitForIdle()
-        val (cap, compactCap, pane, gap) = radii
-        assertEquals(16f, pane.value, 0.01f)
-        assertEquals(6f, gap.value, 0.01f)
-        assertEquals(10f, cap.value, 0.01f)
-        // The compact card's 12 at Large is 10.2 at Medium: its caps keep the same 6 to the strip.
-        assertEquals(10.2f - 6f, compactCap.value, 0.01f)
-    }
-
     @Test fun aTapSendsTheKeyAndAHoldRepeatsIt() {
         show(560.dp)
         key("Esc").performClick()
@@ -289,15 +271,19 @@ class KeyBarCapsTest {
         assertTrue("$sent", sent.isEmpty())
     }
 
-    @Test fun theKeyWithTheKeyboardsFocusIsAStepLighter() {
+    @Test fun theKeyWithTheKeyboardsFocusHasARingOfTheAccent() {
         show(560.dp)
-        val cap = compose.onNodeWithTag(keyTestTag("Esc"), useUnmergedTree = true)
-        fun fill() = cap.captureToImage().toPixelMap().let { it[it.width / 2, 4] }
-        assertEquals(VeloPalettes.dark.chrome.glass, fill())
+        val accent = VeloPalettes.dark.chrome.accent
+        // The ring runs outside the cap, in the room between two caps: the bar is searched, not the cap.
+        fun ringed(): Boolean {
+            val bar = compose.onNodeWithTag("key-bar").captureToImage().toPixelMap()
+            return (0 until bar.height).any { y -> (0 until bar.width).any { x -> bar[x, y] == accent } }
+        }
+        assertTrue(!ringed())
         // A hardware keyboard's Tab moves the focus: the keys take it only out of touch mode.
         compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
         key("Esc").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
-        assertEquals(VeloPalettes.dark.chrome.glassSelected, fill())
+        assertTrue(ringed())
     }
 }

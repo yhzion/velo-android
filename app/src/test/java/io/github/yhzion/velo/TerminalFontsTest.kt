@@ -1,5 +1,6 @@
 package io.github.yhzion.velo
 
+import io.github.yhzion.velo.ui.theme.KeyLegendFont
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,7 +74,8 @@ class TerminalFontsTest {
     }
 
     @Test fun everyShippedFontFileIsBundled() {
-        val used = TerminalFont.bundled.flatMap { it.assets }.toSet() + "fonts/Noto-COLRv1.ttf"
+        // The SemiBold face is no terminal font: the key bar's word legends are set in it (KeyLegendFont).
+        val used = TerminalFont.bundled.flatMap { it.assets }.toSet() + "fonts/Noto-COLRv1.ttf" + KeyLegendFont
         val shipped = File(assets, "fonts").listFiles().orEmpty().filter { it.extension == "ttf" }.map { "fonts/${it.name}" }.toSet()
         assertEquals(shipped, used)
     }

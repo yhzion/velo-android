@@ -129,8 +129,8 @@ class VeloSizes(
     val keyBar: Dp = medium(56f),
     /** The least width of a key's cap (#218: 36); narrower, and the bar takes two rows or scrolls ([io.github.yhzion.velo.ui.keyCaps]). */
     val key: Dp = medium(36f),
-    /** A key's icon on the key bar and on the Keyboard settings' chips (#218: "키 위에서는 20 dp"). */
-    val keyIcon: Dp = medium(20f),
+    /** A key's icon on its cap and on the Keyboard settings' chips (Caps board: 18, its lines 2 on a grid of 24). */
+    val keyIcon: Dp = medium(18f),
     /** A key's cap: the least key, [MinKey] (#218: 44). */
     val keyCap: Dp = medium(44f),
     /** Between two caps on the key bar, and between the caps and the strip's edge (#218: 6). */
@@ -210,8 +210,12 @@ class VeloType(
     val caption: TextStyle = TextStyle(fontSize = mediumSp(13f), lineHeight = robotoLine(13f), lineHeightStyle = BrowserLines, fontWeight = FontWeight.Normal),
     /** The title of a dialog or a card (Tokens board "dialog-title"). */
     val overlayTitle: TextStyle = TextStyle(fontSize = mediumSp(20f), lineHeight = robotoLine(20f), lineHeightStyle = BrowserLines, fontWeight = FontWeight.SemiBold),
-    /** Key labels (Controls and KeyBar boards: 13, 500, monospace). */
-    val key: TextStyle = TextStyle(fontSize = mediumSp(13f), lineHeight = mediumSp(18f), fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace),
+    /**
+     * A key's word on its cap (Caps board: JetBrains Mono SemiBold 11, letters 0.02 em apart), on that face's own line,
+     * 14 at 11. The face is an asset, so the legend sets it where it is drawn ([rememberKeyLegendFont]).
+     */
+    val key: TextStyle = TextStyle(fontSize = mediumSp(11f), lineHeight = mediumSp(14f), lineHeightStyle = BrowserLines, fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.02.em),
     /** The rail's clock (Rail board: 17, 600). */
     val clock: TextStyle = TextStyle(fontSize = mediumSp(17f), lineHeight = mediumSp(22f), fontWeight = FontWeight.SemiBold),
     /** The title of a full screen: Settings (Tokens board "screen-title"). */
@@ -420,6 +424,20 @@ fun rememberMono(): FontFamily {
     return remember(assets) {
         val regular = android.graphics.fonts.Font.Builder(assets, "fonts/JetBrainsMono-Regular.ttf").build()
         FontFamily(Typeface(android.graphics.Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(regular).build())
+            .setSystemFallback("monospace").build()))
+    }
+}
+
+/** The face of a key's word on its cap: JetBrains Mono SemiBold, shipped for these legends alone (fonts/PROVENANCE.txt). */
+internal const val KeyLegendFont = "fonts/JetBrainsMono-SemiBold.ttf"
+
+/** JetBrains Mono SemiBold, which a key's word is set in (Caps board); a letter it lacks comes from the device's monospace. */
+@Composable
+fun rememberKeyLegendFont(): FontFamily {
+    val assets = LocalContext.current.assets
+    return remember(assets) {
+        val semiBold = android.graphics.fonts.Font.Builder(assets, KeyLegendFont).build()
+        FontFamily(Typeface(android.graphics.Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(semiBold).build())
             .setSystemFallback("monospace").build()))
     }
 }

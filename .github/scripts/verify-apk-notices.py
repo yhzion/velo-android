@@ -19,7 +19,7 @@ FONT_FILES = {
         'FiraCode': ('Regular', 'Bold'),
     }.items()
     for style in styles
-} | {'Noto-COLRv1.ttf'}
+} | {'Noto-COLRv1.ttf', 'JetBrainsMono-SemiBold.ttf'}  # SemiBold: the key bar's word legends
 FONT_NOTICES = {
     'JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
     'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt',

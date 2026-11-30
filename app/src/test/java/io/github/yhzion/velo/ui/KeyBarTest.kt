@@ -15,6 +15,28 @@ class KeyBarTest {
         assertEquals(Feel.Key, barKeyFeel("Esc", armed = setOf("Ctrl")))
     }
 
+    @Test fun aWordOnACapIsAtMostThreeLettersAndEveryOtherOfferedKeyIsAnIcon() {
+        // Legends board, option 1: ESC, CTL and ALT are the only words, the same on every screen.
+        assertEquals("ESC", keyName("Esc"))
+        assertEquals("CTL", keyName("Ctrl"))
+        assertEquals("ALT", keyName("Alt"))
+        assertEquals(setOf("Esc", "Ctrl", "Alt"), Settings.ALL_KEYS.filter { keyIcon(it) == null }.toSet())
+        // What a screen reader says does not change.
+        assertEquals("Control", spokenKeyName("Ctrl"))
+        assertEquals("Home", spokenKeyName("Home"))
+    }
+
+    @Test fun eachKeyIsInTheGroupThatPicksItsCapsColours() {
+        assertEquals(KeyCapGroup.Escape, keyCapGroup("Esc"))
+        for (key in listOf("Tab", "BackTab", "Enter", "/", "~", "|", "-", "Space", "Paste", "Backspace", "Delete"))
+            assertEquals(key, KeyCapGroup.Base, keyCapGroup(key))
+        for (key in listOf("Ctrl", "Alt", "Shift")) assertEquals(key, KeyCapGroup.Modifier, keyCapGroup(key))
+        for (key in listOf("Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn")) assertEquals(key, KeyCapGroup.Navigation, keyCapGroup(key))
+        // Every offered key has a group, and a key saved by an older Velo is drawn as a base key.
+        assertEquals(Settings.ALL_KEYS.size, Settings.ALL_KEYS.map(::keyCapGroup).size)
+        assertEquals(KeyCapGroup.Base, keyCapGroup("xY"))
+    }
+
     @Test fun unknownLabelsKeepTheirCase() {
         assertEquals("a", keyName("a"))
         assertEquals("Ctrl+x", keyName("Ctrl+x"))
@@ -68,7 +90,7 @@ class KeyBarTest {
     }
 
     @Test fun everyCapTakesTheSameShareOfTheBar() {
-        // The unfolded Fold8 upright, in dp: a pane column of 753, 741 inside the strip's 6 on each side; 36 for a key, CTRL 39, 6 between two caps.
+        // The unfolded Fold8 upright, in dp: a pane column of 753, 741 inside the strip's 6 on each side; 36 for a key, a word set larger 39, 6 between two caps.
         val need = listOf(36, 39, 36, 36, 36, 36, 36, 36, 36)
         val caps = keyCaps(need, floor = 36, gap = 6, available = 741, upright = true)
         // 693 for nine caps: 77 each, nothing left over, in one row.
@@ -84,16 +106,16 @@ class KeyBarTest {
         val need = List(9) { 36 }
         // Nine caps of 36 and eight gaps of 6: 372.
         assertEquals(KeyCaps(List(9) { 36 }, 6), keyCaps(need, floor = 36, gap = 6, available = 372, upright = true))
-        // CTRL needs 47 with 4 on each side: it gives up the padding and keeps one row while its 39 fit, not a pixel less.
-        val ctrl = listOf(36, 47) + List(7) { 36 }
-        assertEquals(KeyCaps(List(9) { 39 }, 6), keyCaps(ctrl, floor = 36, gap = 6, available = 9 * 39 + 8 * 6, give = 8, upright = true))
-        assertEquals(2, keyCaps(ctrl, floor = 36, gap = 6, available = 9 * 39 + 8 * 6 - 1, give = 8, upright = true).rows)
+        // A word set larger needs 39 with its room: every cap is as wide, and the bar keeps one row while they fit, not a pixel less.
+        val word = listOf(36, 39) + List(7) { 36 }
+        assertEquals(KeyCaps(List(9) { 39 }, 6), keyCaps(word, floor = 36, gap = 6, available = 9 * 39 + 8 * 6, upright = true))
+        assertEquals(2, keyCaps(word, floor = 36, gap = 6, available = 9 * 39 + 8 * 6 - 1, upright = true).rows)
     }
 
     @Test fun belowTheLeastCapAnUprightBarTakesTwoRows() {
         // The bar phone upright (393 wide): the strip is 325, 313 inside it, under nine caps of 36.
         val need = listOf(36, 39, 36, 36, 36, 36, 36, 36, 36)
-        val caps = keyCaps(need, floor = 36, gap = 6, available = 313, give = 8, upright = true)
+        val caps = keyCaps(need, floor = 36, gap = 6, available = 313, upright = true)
         // Five caps in the first row and four in the second, all of one width: 289 for five caps.
         assertEquals(KeyCaps(List(4) { 58 } + 57, 6, rows = 2), caps)
         assertEquals(5, caps.columns)
@@ -106,7 +128,7 @@ class KeyBarTest {
 
     @Test fun belowTheLeastCapAWideBarScrollsWithEveryCapAtTheWidestNeed() {
         val need = listOf(36, 39, 36, 36, 36, 36, 36, 36, 36)
-        val caps = keyCaps(need, floor = 36, gap = 6, available = 371, give = 8, upright = false)
+        val caps = keyCaps(need, floor = 36, gap = 6, available = 371, upright = false)
         assertEquals(KeyCaps(List(9) { 39 }, 6, scrolls = true), caps)
         assertTrue(caps.widths.sum() + 6 * 8 > 371)
         // Upright, but too narrow even for two rows: one row that scrolls.

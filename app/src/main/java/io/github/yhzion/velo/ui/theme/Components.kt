@@ -1,12 +1,24 @@
 package io.github.yhzion.velo.ui.theme
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.platform.LocalDensity
+import io.github.yhzion.velo.ui.KeyCapGroup
+import io.github.yhzion.velo.ui.keyCapGroup
+import kotlin.math.ceil
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -249,15 +260,46 @@ fun StatusMark(status: Status, contentDescription: String, modifier: Modifier = 
 }
 
 /**
- * A key on the key bar (KeyBar board), as a touch bar draws it (#142). [label] names the key, not
- * the glyph drawn on it. The key takes the taps in all the room its bar gives it; its cap stands in
- * that room inside [capInsets]: a rectangle of the glass rounded by [radius], `sizes.keyCap` high,
- * at least `sizes.key` wide and as wide as its label with [KeyLegendPadding] on each side. On its
- * own the key is as large as that cap and its insets. The cap is a step lighter while a finger holds it or while it has the
- * keyboard's focus, and filled with the accent while [armed] (a modifier the next key takes).
- * [capModifier] goes on the cap. A key that is not [enabled] keeps its glass, draws its label in
- * the disabled colour and takes no tap. With [holdRepeat], a hold sends [onClick] at the
- * long-press timeout, then [onRepeat] until release or cancellation.
+ * What a finger does on a key's cap ([KeyCap]'s `onTouch`), told once each as it happens, from the cap's own pointer
+ * input. A press is felt and heard from here (#384), and seen from the same event: the face is drawn down in the frame
+ * after [Down]. A click a screen reader or a keyboard makes is no touch and tells none of these.
+ */
+enum class KeyTouch {
+    /** A finger came down on the key. */
+    Down,
+    /** The finger left the screen on the key. The key is sent right after this, unless a hold sent it already. */
+    Up,
+    /** The touch became a scroll, left the key or was taken away: the face rises and no key is sent. */
+    Cancel,
+}
+
+/**
+ * A cap's press: whether a finger holds it, and how far down its face is drawn once nothing holds it ([keyFaceTop]).
+ * The pointer input writes both as the finger comes down, so what is drawn never waits for a composition.
+ */
+private class KeyCapPress {
+    var held by mutableStateOf(false)
+    var depth by mutableFloatStateOf(0f)
+    /** Counts the fingers that came down: a press that began and ended between two compositions is still seen to have ended. */
+    var count by mutableIntStateOf(0)
+}
+
+/**
+ * A key on the key bar, drawn as a Velo keycap (Caps board, #381): a skirt `sizes.keyCap` high and at least
+ * `sizes.key` wide, and standing in it a flat matte face that carries the legend. [label] names the key, not the glyph
+ * drawn on it, and [group] picks the cap's colours. The key takes the taps in all the room its bar gives it; its cap
+ * stands in that room inside [capInsets], as wide as its legend with [keyLegendPadding] on each side. On its own the
+ * key is as large as that cap and its insets. [capModifier] goes on the cap.
+ *
+ * The face goes down in the frame after a finger touches the key, with no animation, and comes back in
+ * [KeyReleaseMillis] when the finger leaves; while [armed] (a modifier the next key takes) it stays down, in the
+ * latched blue. The press is the cap's own pointer input, so a bar that scrolls does not delay it: a touch that turns
+ * into a scroll, or is taken away, lifts the face and sends nothing. [onTouch] tells each of these ([KeyTouch]).
+ * [onClick] sends the key when the finger leaves, or when a screen reader or a keyboard clicks. With [holdRepeat], a
+ * hold sends [onClick] at the long-press timeout, then [onRepeat] until release or cancellation.
+ *
+ * A key that is not [enabled] keeps its cap, draws its legend in the disabled colour and takes no tap. The cap with
+ * the keyboard's focus has a ring of the accent around it.
  */
 @Composable
 fun KeyCap(
@@ -265,100 +307,118 @@ fun KeyCap(
     armed: Boolean = false, contentDescription: String? = null, enabled: Boolean = true,
     holdRepeat: Boolean = false, onRepeat: () -> Unit = onClick,
     capInsets: PaddingValues = PaddingValues(), capModifier: Modifier = Modifier,
-    radius: Dp = keyCapRadius(VeloTheme.radii.pane),
+    group: KeyCapGroup = keyCapGroup(label), onTouch: (KeyTouch) -> Unit = {},
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
-    val lit = armed && enabled
+    val latched = armed && enabled
+    val tone = if (latched) KeyCapColors.latched else KeyCapColors.of(group)
     val presses = remember { MutableInteractionSource() }
-    val pressed by presses.collectIsPressedAsState()
-    // Without a ripple, the cap shows the keyboard's focus as it shows a press.
+    // The cap's own pointer input takes the fingers: what clickable still sees pressed is a keyboard's Enter on the focused key.
+    val keyHeldState = presses.collectIsPressedAsState()
+    val keyHeld by keyHeldState
     val focused by presses.collectIsFocusedAsState()
-    val fill = when {
-        lit -> c.accent
-        (pressed || focused) && enabled -> c.glassSelected
-        else -> c.glass
+    val press = remember { KeyCapPress() }
+    val down = press.held || keyHeld || latched
+    // Back up only once neither a finger nor the latch holds the face: a modifier that latches as the finger leaves never rises.
+    LaunchedEffect(down, press.count) {
+        if (down) press.depth = 1f
+        else animate(press.depth, 0f, animationSpec = tween(KeyReleaseMillis, easing = KeyReleaseEasing)) { value, _ -> press.depth = value }
     }
-    val color = if (!enabled) c.disabled else if (lit) c.onAccent else c.onGlass
+    val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
+    // Read where the cap is drawn: the press shows in the next frame, whenever the next composition comes.
+    val depth = remember(press, latched) { { if (press.held || keyHeldState.value || latched) 1f else press.depth } }
+    // A held face is its bottom colour throughout; an armed one keeps the blue's own gradient.
+    val darken = remember(press, latched) { { if (press.held || keyHeldState.value) 1f else if (latched) 0f else press.depth } }
+    val color = if (enabled) tone.legend else c.disabled
     Box(
         modifier.width(IntrinsicSize.Max)
-            // The cap's change of colour shows the press, in place of a ripple.
+            // Clicks of a screen reader and a keyboard; no ripple: the face shows the press.
             .clickable(presses, indication = null, enabled = enabled, role = Role.Button) { if (enabled) onClick() }
-            .then(if (enabled && holdRepeat) repeatKeyPress(label, presses, onClick, onRepeat) else Modifier)
-            .semantics { if (lit) selected = true; this.contentDescription = contentDescription ?: label },
+            .then(if (enabled) keyPress(label, press, holdRepeat, onClick, onRepeat, onTouch) else Modifier)
+            .semantics { if (latched) selected = true; this.contentDescription = contentDescription ?: label },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier.padding(capInsets).then(capModifier).fillMaxWidth().widthIn(min = s.key).height(s.keyCap)
-                .clip(rounded(radius)).background(fill),
+                .keyCapBody(tone, unit, label.hashCode(), if (focused && enabled) c.accent else null, depth, darken),
             contentAlignment = Alignment.Center,
         ) {
-            // A cap the bar narrowed below its label's room keeps the label whole: it takes the padding.
-            KeyLegend(label, color, Modifier.wrapContentWidth(unbounded = true).padding(horizontal = VeloTheme.medium(KeyLegendPadding)))
+            // The legend stands in the middle of the face and moves with it; a cap narrower than its legend's room keeps the legend whole.
+            KeyLegend(label, color, Modifier.wrapContentWidth(unbounded = true).padding(horizontal = keyLegendPadding())
+                .graphicsLayer { translationY = keyLegendShift(depth(), unit) })
         }
     }
 }
 
-/** The room on each side of a key's label inside its cap, at Medium; the key bar takes it back before it scrolls. */
-internal val KeyLegendPadding = 4.dp
+/**
+ * The room on each side of a key's legend inside its cap: the face's inset from the cap's side and
+ * [KeyCapShape.legendClear] inside the face, a pixel over so that a legend an odd pixel wide keeps it on both sides.
+ * The key bar never takes it back: a cap widens to fit its legend.
+ */
+@Composable
+internal fun keyLegendPadding(): Dp {
+    val side = VeloTheme.medium(KeyCapShape.faceSide)
+    return with(LocalDensity.current) { (ceil(side.toPx()) + ceil(KeyCapShape.legendClear.toPx()) + 1f).toDp() }
+}
 
 private const val KeyRepeatIntervalMillis = 60L
 
-// Inside clickable: own the pointer down/up, leaving accessibility and keyboard clicks to clickable.
-// It tells [presses] of the press itself, as clickable would, so the cap lights while it is held.
+// Inside clickable: own the pointer down and up, leaving a screen reader's and a keyboard's clicks to clickable.
+// The one place a touch on a key is told from ([KeyTouch]) and the press is drawn from ([KeyCapPress.held]).
 @Composable
-private fun repeatKeyPress(label: String, presses: MutableInteractionSource, onClick: () -> Unit, onRepeat: () -> Unit): Modifier {
+private fun keyPress(
+    label: String, press: KeyCapPress, holdRepeat: Boolean, onClick: () -> Unit, onRepeat: () -> Unit, onTouch: (KeyTouch) -> Unit,
+): Modifier {
     val click by rememberUpdatedState(onClick)
     val repeat by rememberUpdatedState(onRepeat)
-    return Modifier.pointerInput(label) {
+    val touch by rememberUpdatedState(onTouch)
+    return Modifier.pointerInput(label, holdRepeat) {
         coroutineScope {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
                 down.consume()
-                val press = PressInteraction.Press(down.position)
-                presses.tryEmit(press)
-                var held = false
-                var released = false
-                val timer = launch {
+                press.held = true
+                press.depth = 1f
+                press.count++
+                touch(KeyTouch.Down)
+                var sent = false
+                val timer = if (!holdRepeat) null else launch {
                     delay(viewConfiguration.longPressTimeoutMillis)
-                    held = true
+                    sent = true
                     click()
                     while (true) {
                         delay(KeyRepeatIntervalMillis)
                         repeat()
                     }
                 }
+                var up: PointerInputChange? = null
                 try {
-                    // Do not consume movement: a parent scroll cancels both the tap and the timer.
-                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-                    up.consume()
-                    released = true
-                    if (!held) click()
+                    // Do not consume movement: a parent's scroll takes it past the touch slop, which ends the press here.
+                    up = waitForUpOrCancellation()
                 } finally {
-                    timer.cancel()
-                    presses.tryEmit(if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press))
+                    timer?.cancel()
+                    press.held = false
+                    touch(if (up != null) KeyTouch.Up else KeyTouch.Cancel)
                 }
+                up?.consume()
+                if (up != null && !sent) click()
             }
         }
     }
 }
 
-/** A key's cap on a strip rounded by [strip]: one gap less, so that the cap's curve runs beside the strip's (#218). */
-@Composable
-@ReadOnlyComposable
-fun keyCapRadius(strip: Dp): Dp = (strip - VeloTheme.sizes.keyGap).coerceAtLeast(0.dp)
-
 /**
- * The strip the keys sit on: chrome, rounded by [radius], the pane card's (#218), and at least
- * `sizes.keyBar` high. The keys bring their own room to its edges ([io.github.yhzion.velo.ui.KeyBar]).
+ * The strip the keys stand on (Caps board): near black with a hairline around it and a shadow inside its top,
+ * rounded by [radius], the pane card's (#218), and at least `sizes.keyBar` high. The keys bring their own room to
+ * its edges ([io.github.yhzion.velo.ui.KeyBar]).
  */
 @Composable
 fun KeyStrip(modifier: Modifier = Modifier, radius: Dp = VeloTheme.radii.pane, content: @Composable RowScope.() -> Unit) {
-    val chrome = VeloTheme.colors.chrome
     val s = VeloTheme.sizes
-    VeloSurface(chrome) {
-        Row(modifier.fillMaxWidth().heightIn(min = s.keyBar).clip(rounded(radius)).background(chrome.surface),
+    VeloSurface(VeloTheme.colors.chrome) {
+        Row(modifier.fillMaxWidth().heightIn(min = s.keyBar).keyStripBody(radius).clip(rounded(radius)),
             verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }

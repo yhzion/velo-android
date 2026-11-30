@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.rememberKeyLegendFont
 
 private fun keyVector(name: String, path: String): ImageVector = ImageVector.Builder(
     name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
@@ -42,6 +43,9 @@ private val keyIcons = mapOf(
     "Down" to keyVector("Down", "M12 4 V20 M5 13 L12 20 L19 13"),
     "PgUp" to keyVector("PageUp", "M6 11 L12 5 L18 11 M6 18 L12 12 L18 18"),
     "PgDn" to keyVector("PageDown", "M6 6 L12 12 L18 6 M6 13 L12 19 L18 13"),
+    // An arrow into a corner, as an extended keyboard prints them (Legends board): Home to the top left, End to the bottom right.
+    "Home" to keyVector("Home", "M4 4 H11 M4 4 V11 M20 20 L9 9 M9 15 V9 H15"),
+    "End" to keyVector("End", "M20 20 H13 M20 20 V13 M4 4 L15 15 M15 9 V15 H9"),
     "Backspace" to keyVector("Backspace", "M9 5 H21 V19 H9 L2 12 Z M11 9 L17 15 M17 9 L11 15"),
     // Backspace turned round: it deletes the character after the cursor (#219).
     "Delete" to keyVector("Delete", "M15 5 H3 V19 H15 L22 12 Z M7 9 L13 15 M13 9 L7 15"),
@@ -49,19 +53,26 @@ private val keyIcons = mapOf(
     "Paste" to keyVector("Paste", "M9 3 H15 V6 H9 Z M9 4.5 H6 V21 H18 V4.5 H15"),
 )
 
-/** The icon [key] is drawn with, or null for a key named in a word. */
+/** The icon [key] is drawn with, or null for a key named in a word: ESC, CTL, ALT, and a key the app does not know. */
 internal fun keyIcon(key: String): ImageVector? = keyIcons[key]
 
 /** The test tag of a key's icon ([KeyLegend]): a cap or a chip that holds one is drawn as an icon. */
 internal const val KeyIconTag = "key-icon"
 
-/** Visual legend only: the enclosing control supplies the key's accessible name. */
+/** The test tag of a key's word ([KeyLegend]): ESC, CTL or ALT on a cap. */
+internal const val KeyWordTag = "key-word"
+
+/**
+ * Visual legend only: the enclosing control supplies the key's accessible name. An icon of `sizes.keyIcon`, or the
+ * key's word in JetBrains Mono SemiBold ([rememberKeyLegendFont]), which follows Android's font scale.
+ */
 @Composable
 internal fun KeyLegend(key: String, color: Color, modifier: Modifier = Modifier) {
     val icon = keyIcon(key)
     if (icon != null) {
         Icon(icon, contentDescription = null, modifier = modifier.size(VeloTheme.sizes.keyIcon).testTag(KeyIconTag), tint = color)
     } else {
-        Text(keyName(key), modifier.clearAndSetSemantics {}, style = VeloTheme.type.key, color = color, maxLines = 1, softWrap = false)
+        Text(keyName(key), modifier.testTag(KeyWordTag).clearAndSetSemantics {}, style = VeloTheme.type.key.copy(fontFamily = rememberKeyLegendFont()),
+            color = color, maxLines = 1, softWrap = false)
     }
 }

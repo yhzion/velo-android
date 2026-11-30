@@ -1,0 +1,383 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onParent
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.ui.theme.KeyCapColors
+import io.github.yhzion.velo.ui.theme.KeyCapGrain
+import io.github.yhzion.velo.ui.theme.KeyCapTone
+import io.github.yhzion.velo.ui.theme.KeyReleaseEasing
+import io.github.yhzion.velo.ui.theme.KeyReleaseMillis
+import io.github.yhzion.velo.ui.theme.KeyTouch
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.mediumAt
+import io.github.yhzion.velo.ui.theme.of
+import io.github.yhzion.velo.ui.theme.veloSizes
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+
+/**
+ * The Velo keycaps drawn (Caps and Legends boards, #381): every legend inside its face on the narrowest cap, at the
+ * Medium and the Large size and with Android's text set larger; each group's colours; the face's place at rest, held
+ * and armed; a release that comes back within its time; and a press that turns into a scroll, which sends no key.
+ */
+@RunWith(RobolectricTestRunner::class)
+// Native graphics: the legends measure and the caps are drawn as on a phone.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w821dp-h1088dp-420dpi")
+class KeyCapLookTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    private val sent = mutableListOf<Pair<String, Boolean>>()
+    private val touches = mutableListOf<Pair<String, KeyTouch>>()
+
+    private data class Shown(
+        val keys: List<String>, val width: Dp, val armed: Set<String>, val upright: Boolean, val size: UiSize, val fontScale: Float, val enabled: Boolean,
+    )
+
+    private var shown by mutableStateOf<Shown?>(null)
+    private var composed = false
+
+    /** Draws the bar anew: a test sets its content once, so each call replaces what the one content shows. */
+    private fun show(
+        keys: List<String>, width: Dp, armed: Set<String> = emptySet(), upright: Boolean = false, size: UiSize = UiSize.Medium,
+        fontScale: Float = 1f, enabled: Boolean = true,
+    ) {
+        shown = Shown(keys, width, armed, upright, size, fontScale, enabled)
+        if (!composed) compose.setContent {
+            val now = shown ?: return@setContent
+            key(now) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, now.fontScale)) {
+                    VeloTheme(now.size) {
+                        KeyBar(now.keys, now.armed, Modifier.width(now.width), enabled = now.enabled, upright = now.upright,
+                            onTouch = { key, touch -> touches += key to touch }) { key, repeat -> sent += key to repeat }
+                    }
+                }
+            }
+        }
+        composed = true
+        compose.waitForIdle()
+    }
+
+    private fun cap(key: String) = compose.onNodeWithTag(keyTestTag(key), useUnmergedTree = true)
+    private fun key(name: String) = cap(name).onParent()
+    private fun legend(key: String) =
+        compose.onNode((hasTestTag(KeyIconTag) or hasTestTag(KeyWordTag)) and hasAnyAncestor(hasTestTag(keyTestTag(key))), useUnmergedTree = true)
+    private fun pixels(key: String) = cap(key).captureToImage().toPixelMap()
+    private fun px(dp: Float) = Math.round(dp * compose.density.density)
+
+    /** How far apart two colours are: the largest difference of a channel, of 255. */
+    private fun apart(a: Color, b: Color) = (maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) * 255f)
+
+    private fun assertNear(what: String, expected: Color, actual: Color, within: Float) =
+        assertTrue("$what: expected $expected, drawn $actual", apart(expected, actual) <= within)
+
+    // The face is the cap less 2 at its sides, 1 at its top and 4 at its bottom; held or armed, 3 and 1 (Caps board).
+
+    @Test fun everyLegendStaysThreeInsideTheFaceOnTheNarrowestCap() {
+        for (size in listOf(UiSize.Medium, UiSize.Large)) for (fontScale in listOf(1f, 1.3f)) {
+            // A bar far too narrow for its keys scrolls with every cap at the least width its legends allow.
+            show(Settings.ALL_KEYS, 200.dp, size = size, fontScale = fontScale)
+            val least = veloSizes(size).key.value
+            val unit = mediumAt(size, 1.dp).value
+            var narrowest = Float.MAX_VALUE
+            for (name in Settings.ALL_KEYS) {
+                key(name).performScrollTo()
+                compose.waitForIdle()
+                val cap = cap(name).getBoundsInRoot()
+                val ink = legend(name).getBoundsInRoot()
+                val what = "$name at $size, text x$fontScale: legend $ink in cap $cap"
+                val face = DpRect(cap.left + (2 * unit).dp, cap.top + (1 * unit).dp, cap.right - (2 * unit).dp, cap.bottom - (4 * unit).dp)
+                // A hundredth for the rounding of a pixel to dp.
+                assertTrue(what, (ink.left - face.left).value >= 3f - 0.01f)
+                assertTrue(what, (face.right - ink.right).value >= 3f - 0.01f)
+                assertTrue(what, (ink.top - face.top).value >= 3f - 0.01f)
+                assertTrue(what, (face.bottom - ink.bottom).value >= 3f - 0.01f)
+                narrowest = minOf(narrowest, (cap.right - cap.left).value)
+            }
+            // At the plain text size the caps are the least a cap may be, 36 at Medium; larger text may widen them.
+            assertTrue("$size x$fontScale: $narrowest", narrowest >= least - 0.5f)
+            if (fontScale == 1f) assertEquals("$size", least, narrowest, 0.5f)
+        }
+    }
+
+    @Test fun aWordLegendIsSetInJetBrainsMonoSemiBoldElevenAndAnIconIsEighteen() {
+        show(listOf("Esc", "Ctrl", "Alt", "Home", "End"), 400.dp)
+        for (word in listOf("Esc", "Ctrl", "Alt")) {
+            val box = legend(word).getBoundsInRoot()
+            // Three letters of 0.6 em each, 0.02 em apart, at 11: 20.5 wide, on the face's line of 14.
+            assertEquals(word, 20.46f, (box.right - box.left).value, 0.8f)
+            assertEquals(word, 14f, (box.bottom - box.top).value, 0.6f)
+        }
+        for (icon in listOf("Home", "End")) {
+            val box = legend(icon).getBoundsInRoot()
+            assertEquals(icon, 18f, (box.right - box.left).value, 0.3f)
+            assertEquals(icon, 18f, (box.bottom - box.top).value, 0.3f)
+        }
+    }
+
+    private fun toneOf(key: String, armed: Boolean = false) = if (armed) KeyCapColors.latched else KeyCapColors.of(keyCapGroup(key))
+
+    /**
+     * Whether the face in [map] has ink of [colour]: a legend's colour is far from every colour of the face under it.
+     * The cap's corners are left out, where the dark ring around the skirt shows.
+     */
+    private fun inked(map: PixelMap, colour: Color) =
+        (px(8f) until map.height - px(8f)).any { y -> (px(4f) until map.width - px(4f)).any { x -> apart(map[x, y], colour) <= 24f } }
+
+    /** Five pixels side by side, a little inside the face's left: the grain moves one pixel a few steps of 255 either way. */
+    private fun face(map: PixelMap, y: Int): Color {
+        val row = (px(5f)..px(5f) + 4).map { map[it, y] }
+        return Color(row.map { it.red }.average().toFloat(), row.map { it.green }.average().toFloat(), row.map { it.blue }.average().toFloat())
+    }
+
+    /**
+     * The colours a cap of [tone] shows: its face under its top and over its bottom, its skirt at the cap's foot, and its
+     * legend's ink. A face that is [down] is read lower, under the shadow of the skirt's rim.
+     */
+    private fun assertDrawnIn(name: String, tone: KeyCapTone, down: Boolean = false) {
+        val map = pixels(name)
+        assertNear("$name face top", tone.faceTop, face(map, px(if (down) 9f else 4f)), 5f)
+        assertNear("$name face bottom", tone.faceBottom, face(map, map.height - px(6f)), 5f)
+        assertNear("$name skirt", tone.skirtBottom, map[map.width / 2, map.height - 2], 4f)
+        assertTrue("$name legend ${tone.legend}", inked(map, tone.legend))
+    }
+
+    @Test fun eachGroupIsDrawnInItsOwnColours() {
+        val keys = listOf("Esc", "Tab", "/", "Space", "Backspace", "Ctrl", "Alt", "Shift", "Up", "Home", "End", "PgDn")
+        show(keys, 800.dp)
+        for (name in keys) assertDrawnIn(name, toneOf(name))
+        // Four tones and no more.
+        assertEquals(4, keys.map { toneOf(it) }.toSet().size)
+    }
+
+    @Test fun anArmedModifierIsTheLatchedBlueAndAPausedBarKeepsItsCapsWithGreyLegends() {
+        show(listOf("Esc", "Ctrl", "Alt"), 400.dp, armed = setOf("Ctrl"))
+        assertDrawnIn("Ctrl", KeyCapColors.latched, down = true)
+        assertDrawnIn("Alt", KeyCapColors.modifier)
+        show(listOf("Esc", "Ctrl", "Up"), 400.dp, armed = setOf("Ctrl"), enabled = false)
+        val disabled = VeloTheme.colors.chrome.disabled
+        for (name in listOf("Esc", "Ctrl", "Up")) {
+            val map = pixels(name)
+            val tone = toneOf(name)
+            // The cap is its own, an armed modifier's too: a paused bar lights nothing.
+            assertNear("$name skirt", tone.skirtBottom, map[map.width / 2, map.height - 2], 4f)
+            assertTrue("$name legend", inked(map, disabled))
+            assertTrue("$name legend", !inked(map, tone.legend))
+        }
+        key("Esc").performClick()
+        compose.waitForIdle()
+        assertTrue("$sent", sent.isEmpty() && touches.isEmpty())
+    }
+
+    /**
+     * Where the face of [name]'s cap begins and ends, in dp from the cap's top and from its bottom: read down the cap a
+     * little inside the face's side, as the first and the last pixel that is not the skirt's. The top of a face that is
+     * down lies under the shadow of the skirt's rim, which on a dark cap is the skirt's own colour: there, read the bottom.
+     */
+    private fun faceInsets(name: String, tone: KeyCapTone): Pair<Float, Float> {
+        val map = pixels(name)
+        val x = px(8f)
+        val last = map.height - 1
+        fun isSkirt(y: Int) = apart(map[x, y], lerp(tone.skirtTop, tone.skirtBottom, y / last.toFloat())) <= 2f
+        val density = compose.density.density
+        return (0..last).first { !isSkirt(it) } / density to (last - (last downTo 0).first { !isSkirt(it) }) / density
+    }
+
+    @Test fun theFaceStandsOneFromTheTopAndFourFromTheBottomAndAnArmedOneThreeAndOne() {
+        show(listOf("Esc", "Ctrl", "Alt", "Tab", "Up"), 500.dp, armed = setOf("Ctrl"))
+        for (name in listOf("Esc", "Alt", "Tab", "Up")) {
+            val (top, bottom) = faceInsets(name, toneOf(name))
+            assertEquals("$name top", 1f, top, 0.4f)
+            assertEquals("$name bottom", 4f, bottom, 0.4f)
+        }
+        val (top, bottom) = faceInsets("Ctrl", KeyCapColors.latched)
+        assertEquals(3f, top, 0.4f)
+        assertEquals(1f, bottom, 0.4f)
+        // The legend stands in the middle of its face: 1.5 over the cap's middle at rest, 1 under it on the armed cap.
+        fun middle(b: DpRect) = (b.top.value + b.bottom.value) / 2f
+        assertEquals(-1.5f, middle(legend("Alt").getBoundsInRoot()) - middle(cap("Alt").getBoundsInRoot()), 0.5f)
+        assertEquals(1f, middle(legend("Ctrl").getBoundsInRoot()) - middle(cap("Ctrl").getBoundsInRoot()), 0.5f)
+    }
+
+    @Test fun aFingerLowersTheFaceInTheNextFrameAndItsReleaseBringsItBackAndSendsTheKey() {
+        show(listOf("Esc", "Tab", "Home"), 400.dp)
+        val tone = KeyCapColors.navigation
+        compose.mainClock.autoAdvance = false
+        key("Home").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        val (top, bottom) = faceInsets("Home", tone)
+        assertEquals(3f, top, 0.4f)
+        assertEquals(1f, bottom, 0.4f)
+        // A held face is its bottom colour throughout: one step darker at its top.
+        assertNear("held face", tone.faceBottom, face(pixels("Home"), px(9f)), 4f)
+        // The other caps stay up, and nothing is sent while the finger is down.
+        assertEquals(1f, faceInsets("Esc", KeyCapColors.escape).first, 0.4f)
+        assertTrue("$sent", sent.isEmpty())
+        assertEquals(listOf("Home" to KeyTouch.Down), touches)
+
+        key("Home").performTouchInput { up() }
+        assertEquals(listOf("Home" to false), sent)
+        assertEquals(listOf("Home" to KeyTouch.Down, "Home" to KeyTouch.Up), touches)
+        // Back within its 90 ms, and still there after.
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 32L)
+        assertEquals(1f, faceInsets("Home", tone).first, 0.4f)
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(1f, faceInsets("Home", tone).first, 0.4f)
+        assertEquals(4f, faceInsets("Home", tone).second, 0.4f)
+    }
+
+    @Test fun aReleasedFacePassesItsRestByLessThanAThirdOfADp() {
+        assertEquals(90, KeyReleaseMillis)
+        val risen = (0..1000).map { KeyReleaseEasing.transform(it / 1000f) }
+        assertEquals(0f, risen.first(), 0.001f)
+        assertEquals(1f, risen.last(), 0.001f)
+        // The top travels 2 and the bottom 3: the most a face passes its rest by, in dp.
+        val over = risen.max() - 1f
+        assertTrue("$over", over > 0f && over * 3f <= 0.3f)
+        // It rises all the way first, without going back down.
+        val peak = risen.indexOf(risen.max())
+        for (i in 1..peak) assertTrue(risen[i] >= risen[i - 1])
+    }
+
+    @Test fun aModifierThatLatchesStaysDownAndRisesWhenItIsTakenBack() {
+        var armed by mutableStateOf(emptySet<String>())
+        compose.setContent {
+            VeloTheme(UiSize.Medium) {
+                KeyBar(listOf("Ctrl", "Tab"), armed, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        key("Ctrl").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(1f, faceInsets("Ctrl", KeyCapColors.modifier).second, 0.4f)
+        key("Ctrl").performTouchInput { up() }
+        assertEquals(setOf("Ctrl"), armed)
+        // Latched at the finger's leaving: the face never comes up, frame after frame. Its legend stands 1 under the cap's middle while it is down.
+        fun middle(b: DpRect) = (b.top.value + b.bottom.value) / 2f
+        repeat(8) {
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it", 1f, middle(legend("Ctrl").getBoundsInRoot()) - middle(cap("Ctrl").getBoundsInRoot()), 0.2f)
+        }
+        val (top, bottom) = faceInsets("Ctrl", KeyCapColors.latched)
+        assertEquals(3f, top, 0.4f)
+        assertEquals(1f, bottom, 0.4f)
+        key("Ctrl").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        key("Ctrl").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 32L)
+        assertTrue(armed.isEmpty())
+        assertEquals(1f, faceInsets("Ctrl", KeyCapColors.modifier).first, 0.4f)
+        assertEquals(4f, faceInsets("Ctrl", KeyCapColors.modifier).second, 0.4f)
+    }
+
+    @Test fun aPressThatTurnsIntoAScrollLiftsTheFaceAndSendsNoKey() {
+        // Twelve caps of 36 in 200: the bar scrolls sideways.
+        val keys = listOf("Esc", "Tab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Space", "Backspace")
+        show(keys, 200.dp)
+        val before = cap("Enter").getBoundsInRoot().left
+        compose.mainClock.autoAdvance = false
+        key("Enter").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeByFrame()
+        // The press answers at once, also on a bar that scrolls.
+        assertEquals(1f, faceInsets("Enter", KeyCapColors.base).second, 0.4f)
+        key("Enter").performTouchInput {
+            repeat(6) { moveBy(Offset(-viewConfiguration.touchSlop, 0f)) }
+        }
+        compose.mainClock.advanceTimeBy(KeyReleaseMillis + 32L)
+        // The bar moved under the finger, and the face is back up while the finger is still down.
+        assertTrue(cap("Enter").getBoundsInRoot().left < before)
+        assertEquals(4f, faceInsets("Enter", KeyCapColors.base).second, 0.4f)
+        key("Enter").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertTrue("$sent", sent.isEmpty())
+        assertEquals(listOf("Enter" to KeyTouch.Down, "Enter" to KeyTouch.Cancel), touches)
+    }
+
+    @Test fun aHeldRepeatKeyThatBecomesAScrollStopsRepeating() {
+        val keys = listOf("Esc", "Tab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Space", "Backspace")
+        show(keys, 200.dp)
+        compose.mainClock.autoAdvance = false
+        key("Enter").performTouchInput { down(center) }
+        key("Enter").performTouchInput { repeat(6) { moveBy(Offset(-viewConfiguration.touchSlop, 0f)) } }
+        compose.mainClock.advanceTimeBy(2_000)
+        key("Enter").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertTrue("$sent", sent.isEmpty())
+    }
+
+    @Test fun aScreenReadersClickSendsTheKeyWithoutATouch() {
+        show(listOf("Esc", "Tab"), 300.dp)
+        key("Esc").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Esc" to false), sent)
+    }
+
+    @Test fun theStripIsNearBlackWithAHairlineAroundIt() {
+        show(listOf("Esc", "Tab"), 300.dp)
+        val map = compose.onNodeWithTag("key-bar").captureToImage().toPixelMap()
+        // The hairline at the middle of the left edge, and the fill between the strip's edge and the first cap, under the top's shadow.
+        assertNear("hairline", KeyCapColors.stripEdge, map[1, map.height / 2], 3f)
+        assertNear("fill", KeyCapColors.strip, map[px(3.5f), map.height / 2], 3f)
+    }
+
+    @Test fun theGrainIsEvenAndJoinsItself() {
+        val tile = KeyCapGrain.Tile
+        val grey = KeyCapGrain.levels()
+        assertEquals(tile * tile, grey.size)
+        // Middle grey on the whole, so the overlay leaves a face's colour as it is.
+        assertEquals(127.5, grey.average(), 2.0)
+        // No row and no column is lighter or darker than the rest: nothing to see as a stripe.
+        for (i in 0 until tile) {
+            assertEquals("row $i", 127.5, (0 until tile).map { grey[i * tile + it] }.average(), 26.0)
+            assertEquals("column $i", 127.5, (0 until tile).map { grey[it * tile + i] }.average(), 26.0)
+        }
+        // Soft: a pixel is near its neighbour, and as near across the tile's edge as inside it.
+        fun step(a: Int, b: Int) = abs(grey[a] - grey[b]).toDouble()
+        val inside = (0 until tile).flatMap { y -> (0 until tile - 1).map { x -> step(y * tile + x, y * tile + x + 1) } }.average()
+        val acrossEdge = (0 until tile).map { y -> step(y * tile + tile - 1, y * tile) }.average()
+        assertTrue("$inside", inside < 64.0)
+        assertEquals(inside, acrossEdge, inside * 0.35)
+        assertEquals(0.07f, KeyCapGrain.Strength, 0f)
+    }
+}

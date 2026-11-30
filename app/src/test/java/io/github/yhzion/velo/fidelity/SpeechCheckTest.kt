@@ -64,6 +64,8 @@ class SpeechCheckTest {
         // The key bar draws a named key in capitals: ESC is Escape, in any case.
         assertTrue(twice(listOf("Escape", "ESC")))
         assertTrue(twice(listOf("Control", "CTRL")))
+        // A cap writes Ctrl in three letters.
+        assertTrue(twice(listOf("Control", "CTL")))
         assertTrue(twice(listOf("Page Up", "PGUP")))
         assertTrue(twice(listOf("Page Down", "PGDN")))
         assertTrue(twice(listOf("Slash", "/")))

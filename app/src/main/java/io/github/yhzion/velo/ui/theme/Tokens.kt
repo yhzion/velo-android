@@ -323,3 +323,36 @@ object CategoryTints {
     val remotes = Color(0xFF2F6B57)
     val about = Color(0xFF2F5E9E)
 }
+
+/**
+ * The colours of one group of Velo keycaps (Caps board, #381): the face and the skirt around it,
+ * each from its top to its bottom, and the legend on the face. [topLight] is the strength of the
+ * white line along the top of a face at rest.
+ */
+@Immutable
+class KeyCapTone(
+    val faceTop: Color, val faceBottom: Color, val skirtTop: Color, val skirtBottom: Color, val legend: Color,
+    val topLight: Float = 0.08f,
+)
+
+/**
+ * The Velo keycaps of the key bar (Caps board, #381): one look, with no theme and no setting,
+ * the same in both appearances. A key's function picks its tone; an armed modifier is [latched].
+ */
+object KeyCapColors {
+    /** Esc: the one signal colour on the bar. */
+    val escape = KeyCapTone(Color(0xFFF05A2E), Color(0xFFE9532A), Color(0xFFA93A1A), Color(0xFF8F3015), legend = Color(0xFF1A0B05))
+    /** The keys that type or edit: Tab, Enter, the symbols, Space, Paste, Backspace, Delete. */
+    val base = KeyCapTone(Color(0xFF303135), Color(0xFF2D2E32), Color(0xFF1D1E21), Color(0xFF18191B), legend = Color(0xFFECECEC))
+    /** Ctrl, Alt and Shift while they are not armed. */
+    val modifier = KeyCapTone(Color(0xFF5A5C62), Color(0xFF56585E), Color(0xFF3C3D42), Color(0xFF333438), legend = Color(0xFFF4F4F4))
+    /** The arrows, Home, End and the pages. The light face takes a stronger top light. */
+    val navigation = KeyCapTone(Color(0xFFD4D3CF), Color(0xFFCDCCC8), Color(0xFF9C9B97), Color(0xFF8A8985), legend = Color(0xFF1A1A1C), topLight = 0.35f)
+    /** An armed Ctrl, Alt or Shift, held down until the next key uses it. */
+    val latched = KeyCapTone(Color(0xFF86ABF6), Color(0xFF7FA6F5), Color(0xFF3F5E9C), Color(0xFF334E84), legend = Color(0xFF0B0C11))
+
+    /** The strip the caps stand on. */
+    val strip = Color(0xFF111214)
+    /** The hairline around the strip. */
+    val stripEdge = Color(0xFF26272B)
+}

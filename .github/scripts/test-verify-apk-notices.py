@@ -32,6 +32,7 @@ class VerifyApkNoticesTest(unittest.TestCase):
             for style in styles:
                 self.add_font(f'{family}-{style}.ttf')
         self.add_font('Noto-COLRv1.ttf')
+        self.add_font('JetBrainsMono-SemiBold.ttf')
         self.add_font('PROVENANCE.txt')
         for notice in ('JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
                        'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt'):

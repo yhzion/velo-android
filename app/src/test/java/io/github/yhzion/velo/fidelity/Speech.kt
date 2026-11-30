@@ -5,6 +5,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import io.github.yhzion.velo.ui.KEY_CODES
 import io.github.yhzion.velo.ui.StickyKeys
+import io.github.yhzion.velo.ui.keyName
 import io.github.yhzion.velo.ui.spokenKeyName
 import io.github.yhzion.velo.ui.theme.TileBrand
 import io.github.yhzion.velo.ui.theme.tileBrand
@@ -150,8 +151,9 @@ internal object Speech {
         return brand?.let { "brand:${it.name}" } ?: part.lowercase()
     }
 
-    /** Each key the key bar draws, by its name in lower case ("esc", as "ESC" is drawn), to what a screen reader says for it. */
-    private val KeysByName = (KEY_CODES.keys + StickyKeys + listOf("-", "|", "/", "~")).associate { it.lowercase() to spokenKeyName(it).lowercase() }
+    /** Each key the key bar draws, by its name and by its word on a cap in lower case ("esc", as "ESC" is drawn; "ctrl" and "ctl"), to what a screen reader says for it. */
+    private val KeysByName = (KEY_CODES.keys + StickyKeys + listOf("-", "|", "/", "~"))
+        .flatMap { key -> listOf(key, keyName(key)).map { it.lowercase() to spokenKeyName(key).lowercase() } }.toMap()
 
     private val BrandsByLabel = TileBrand.entries.filter { it != TileBrand.Terminal }.associateBy { it.label.lowercase() }
 }

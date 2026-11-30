@@ -20,10 +20,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.KeyCap
-import io.github.yhzion.velo.ui.theme.KeyLegendPadding
+import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.KeyStrip
+import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.VeloTheme
-import io.github.yhzion.velo.ui.theme.keyCapRadius
+import io.github.yhzion.velo.ui.theme.keyLegendPadding
 
 internal val KEY_CODES = mapOf(
     "Esc" to KeyEvent.KEYCODE_ESCAPE, "Tab" to KeyEvent.KEYCODE_TAB, "BackTab" to KeyEvent.KEYCODE_TAB, "Enter" to KeyEvent.KEYCODE_ENTER,
@@ -53,8 +54,15 @@ internal const val PasteKey = "Paste"
 /** The key bar's modifiers: a tap arms one for the next key, another tap takes it back. */
 val StickyKeys = setOf("Ctrl", "Alt", "Shift")
 
-/** The text a key shows, in capitals for a named key; a screen reader says [spokenKeyName] instead. */
-internal fun keyName(key: String): String = if (key in KEY_CODES || key in StickyKeys) key.uppercase() else key
+/**
+ * The text a key shows, in capitals for a named key and three letters for Ctrl, so that every word on a cap fits the
+ * narrowest one at one size (Legends board); a screen reader says [spokenKeyName] instead.
+ */
+internal fun keyName(key: String): String = when {
+    key == "Ctrl" -> "CTL"
+    key in KEY_CODES || key in StickyKeys -> key.uppercase()
+    else -> key
+}
 
 /**
  * What a screen reader says for [key], the one name the key bar and the Keyboard settings use,
@@ -135,16 +143,16 @@ internal data class KeyCaps(val widths: List<Int>, val gap: Int, val rows: Int =
 }
 
 /**
- * The caps of [count] keys on a bar with [available] room inside its padding (#218): a touch bar's
+ * The caps of the keys on a bar with [available] room inside its padding (#218): a touch bar's
  * keys, every cap the same width and all of them across the bar, [gap] between two of them. A cap
- * needs the widest label in [need] less the padding in [give], and at least [floor]. When one row
+ * needs the widest legend with its room in [need], and at least [floor]. When one row
  * leaves a cap less than that, a bar on an [upright] window puts the keys in two rows; one that is
  * not, or one too narrow even for two rows, keeps one row of caps at the widest need, and scrolls.
  * A pixel the share cannot split goes to the first caps.
  */
-internal fun keyCaps(need: List<Int>, floor: Int, gap: Int, available: Int, give: Int = 0, upright: Boolean = false): KeyCaps {
+internal fun keyCaps(need: List<Int>, floor: Int, gap: Int, available: Int, upright: Boolean = false): KeyCaps {
     if (need.isEmpty()) return KeyCaps(emptyList(), gap)
-    val least = maxOf(floor, need.max() - give)
+    val least = maxOf(floor, need.max())
     fun fits(columns: Int) = least * columns + gap * (columns - 1) <= available
     fun share(columns: Int, rows: Int): KeyCaps {
         val room = available - gap * (columns - 1)
@@ -165,19 +173,23 @@ internal fun keyTestTag(key: String): String = "key-" + when (key) {
 }
 
 /**
- * The keys in the saved order (KeyBar board), as a touch bar's keys (#142, #218): caps of one width
+ * The keys in the saved order, as Velo keycaps (Caps board, #381) on a touch bar (#142, #218): caps of one width
  * across the bar, `sizes.keyGap` between them and around them ([keyCaps]). The strip rounds as the
- * pane card above it does ([radius]), and each cap one gap less, so the two curves run side by side.
+ * pane card above it does ([radius]); the caps keep their own corners. A cap is as wide as the widest legend
+ * with its room ([keyLegendPadding]), so a word set larger by Android's font scale widens every cap.
  * Each key takes the taps up to halfway to the next, and the first and the last of a row up to the
  * strip's ends. When the caps would be narrower than `sizes.key`, a bar on an [upright] window puts its keys
  * in two rows, and any other scrolls sideways, the edge with more keys beyond it fading out. A sticky
- * key in [armed] is lit until the next key uses it. While the bar is not [enabled] (the panes' input
- * is paused: [paneInputPaused]) every key is drawn disabled and takes no tap.
+ * key in [armed] stays down, in the latched blue, until the next key uses it. While the bar is not [enabled]
+ * (the panes' input is paused: [paneInputPaused]) every key is drawn disabled and takes no tap.
+ * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
+ * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
  */
 @Composable
 internal fun KeyBar(
     keys: List<String>, armed: Set<String>, modifier: Modifier, enabled: Boolean = true,
     radius: Dp = VeloTheme.radii.pane, upright: Boolean = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
+    onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
     onKey: (String, Boolean) -> Unit,
 ) {
     val sizes = VeloTheme.sizes
@@ -186,21 +198,19 @@ internal fun KeyBar(
     // The gap is two halves of whole pixels, so that it is the same between every two caps, and the strip's padding is one gap.
     val gap = with(density) { (sizes.keyGap / 2).roundToPx() } * 2
     val capHeight = with(density) { sizes.keyCap.roundToPx() }
-    // The room on each side of a label that the cap can give up before the bar takes two rows or scrolls.
-    val legendPadding = with(density) { VeloTheme.medium(KeyLegendPadding).roundToPx() }
-    val legendPaddingDp = VeloTheme.medium(KeyLegendPadding)
+    // The room on each side of a legend, which a cap keeps: the face's inset and the clear room inside the face.
+    val legendPadding = keyLegendPadding()
     val floor = with(density) { sizes.key.roundToPx() }
-    val capRadius = keyCapRadius(radius)
     KeyStrip(modifier.testTag("key-bar"), radius) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val viewport = constraints.maxWidth
             SubcomposeLayout(Modifier.fillMaxWidth().horizontalScroll(scroll)) { _ ->
-                // The labels alone first: how wide they are decides whether the keys take one row or two.
+                // The legends alone first: how wide they are decides whether the keys take one row or two.
                 val labels = subcompose(KeyBarSlot.Labels) {
-                    for (key in keys) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendPaddingDp))
+                    for (key in keys) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendPadding))
                 }
                 val need = labels.map { maxOf(floor, it.maxIntrinsicWidth(capHeight)) }
-                val caps = keyCaps(need, floor, gap, viewport - 2 * gap, give = legendPadding * 2, upright = upright)
+                val caps = keyCaps(need, floor, gap, viewport - 2 * gap, upright = upright)
                 val columns = caps.columns
                 // Between two caps, the first takes half the gap and the second the rest; at the strip's edge, a key takes the padding.
                 fun start(i: Int) = if (i % columns == 0) gap else gap - gap / 2
@@ -222,7 +232,7 @@ internal fun KeyBar(
                             KeyCap(key, { onKey(key, false) }, armed = key in armed,
                                 contentDescription = spokenKeyName(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
-                                capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key)), radius = capRadius)
+                                capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key)), onTouch = { onTouch(key, it) })
                         }
                     }
                 }
@@ -244,7 +254,7 @@ internal fun KeyBar(
                 }
             }
             if (scroll.canScrollBackward || scroll.canScrollForward) {
-                val surface = VeloTheme.surface.surface
+                val surface = KeyCapColors.strip
                 val clear = surface.copy(alpha = 0f)
                 val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                 val left = remember(surface) { Brush.horizontalGradient(listOf(surface, clear)) }
