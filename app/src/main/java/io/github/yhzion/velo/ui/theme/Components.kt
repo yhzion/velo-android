@@ -308,18 +308,23 @@ internal class KeyCapPress(private val scope: CoroutineScope) {
      * The face comes back up from where it is, unless it is on its way already. [sinceMillis] is when the finger left,
      * on the clock the frames are told by: the way up is counted from then, so the first frame after it is on its way
      * already. Without it, or when the two clocks do not agree, the way up starts with the first frame.
+     *
+     * Each frame's depth is worked out and written inside that frame's callback, as Compose's own animations do: a
+     * state written there is drawn in the same frame. Written once `withFrameNanos` returned, in the resumed coroutine,
+     * it would be drawn a frame late on a phone, whose dispatcher runs a coroutine resumed from a frame callback after
+     * that frame's draw (#413).
      */
     fun rise(sinceMillis: Long? = null) {
         if (rising?.isActive == true || depth == 0f) return
         rising = scope.launch {
             val from = depth
             var start = Long.MIN_VALUE
-            do {
-                val now = withFrameNanos { it }
-                if (start == Long.MIN_VALUE) start = sinceMillis?.times(1_000_000L)?.takeIf { now - it in 0..MaxRiseLeadNanos } ?: now
-                val fraction = ((now - start) / 1e6f / KeyReleaseMillis).coerceAtMost(1f)
-                depth = from * (1f - KeyReleaseEasing.transform(fraction))
-            } while (fraction < 1f)
+            while (withFrameNanos { now ->
+                    if (start == Long.MIN_VALUE) start = sinceMillis?.times(1_000_000L)?.takeIf { now - it in 0..MaxRiseLeadNanos } ?: now
+                    val fraction = ((now - start) / 1e6f / KeyReleaseMillis).coerceAtMost(1f)
+                    depth = from * (1f - KeyReleaseEasing.transform(fraction))
+                    fraction < 1f
+                }) Unit
         }
     }
 }
