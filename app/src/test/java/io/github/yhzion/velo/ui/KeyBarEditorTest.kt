@@ -275,7 +275,7 @@ class KeyBarEditorTest {
         compose.onNodeWithTag("keyboard-haptics-caption", useUnmergedTree = true).assertTextEquals("Each key clicks as it goes down and comes back up.")
         compose.onNodeWithTag("keyboard-key-sounds-caption", useUnmergedTree = true).assertTextEquals("Only while your phone's sound is on.")
         assertTrue(settings.keySounds)
-        compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOn().performClick()
+        compose.onNodeWithTag("keyboard-key-sounds-row").performScrollTo().assertIsOn().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("keyboard-key-sounds-row").assertIsOff()
         assertFalse(settings.keySounds)

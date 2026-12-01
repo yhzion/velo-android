@@ -163,16 +163,16 @@ internal fun gridMoveAction(move: GridMove): String = "Move ${move.name.lowercas
 internal fun emptyCellNote(cell: GridCell): String = "Empty, row ${cell.row + 1}, column ${cell.column + 1}"
 
 /** What a screen reader hears after its action moved [key] to [cell] of the two rows: "Tab, row 2, column 2". */
-internal fun gridMovedNote(key: String, cell: GridCell): String = "${spokenKeyName(key)}, row ${cell.row + 1}, column ${cell.column + 1}"
+internal fun gridMovedNote(key: String, cell: GridCell, name: String = spokenKeyName(key)): String = "$name, row ${cell.row + 1}, column ${cell.column + 1}"
 
 /**
  * What a screen reader hears after its Remove took [key] off the bar (#393): "Tab removed", and from the two rows the
  * [row] it was in, "Tab removed, row 2". No column: the columns after an emptied one move up as it is trimmed.
  */
-internal fun keyRemovedNote(key: String, row: Int? = null): String = "${spokenKeyName(key)} removed" + if (row != null) ", row ${row + 1}" else ""
+internal fun keyRemovedNote(key: String, row: Int? = null, name: String = spokenKeyName(key)): String = "$name removed" + if (row != null) ", row ${row + 1}" else ""
 
 /** What a screen reader hears after its action moved [key] to [place] of [count] on the one row: "Tab, position 2 of 12". */
-internal fun keyMovedNote(key: String, place: Int, count: Int): String = "${spokenKeyName(key)}, position $place of $count"
+internal fun keyMovedNote(key: String, place: Int, count: Int, name: String = spokenKeyName(key)): String = "$name, position $place of $count"
 
 /**
  * What a screen reader is told after one of its actions, for the note: each has its own [id], so that a new node says
@@ -821,8 +821,9 @@ private fun EditKey(
         if (index < count - 1) CustomAccessibilityAction(MoveLaterAction) { onStep(true) } else null,
         if (count > 1) CustomAccessibilityAction(RemoveKeyAction) { onRemove() } else null,
     )
+    val name = LocalMacroKeys.current.macroLabel(key) ?: spokenKeyName(key)
     KeyFace(key, place.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key).clearAndSetSemantics {
-        contentDescription = spokenKeyName(key)
+        contentDescription = name
         customActions = actions
     })
 }
@@ -1214,9 +1215,10 @@ private fun GridKey(
         val out = around.toPx() + line.toPx() / 2
         drawRoundRect(KeyCapColors.mark, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(corner.toPx() + out), Stroke(line.toPx()))
     } else Modifier)) {
+        val name = LocalMacroKeys.current.macroLabel(key) ?: spokenKeyName(key)
         KeyFace(key, Modifier.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key)
             .clearAndSetSemantics {
-                contentDescription = spokenKeyName(key)
+                contentDescription = name
                 collectionItemInfo = CollectionItemInfo(cell.row, 1, cell.column, 1)
                 customActions = actions
             })

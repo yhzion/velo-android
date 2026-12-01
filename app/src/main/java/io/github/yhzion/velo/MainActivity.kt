@@ -30,6 +30,7 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.ui.FoldInfo
+import io.github.yhzion.velo.ui.LocalMacroKeys
 import io.github.yhzion.velo.ui.MovePaneModifiers
 import io.github.yhzion.velo.ui.PairingScreen
 import io.github.yhzion.velo.ui.PaneShortcutModifiers
@@ -203,8 +204,10 @@ class MainActivity : ComponentActivity() {
                     opening = null
                 },
             )
-            else -> Workspace(app, conn, input, fold, gate, notificationLaunches, settingsOpen = settings,
-                onSettings = { settings = true }, onTailscale = { tailscale = true })
+            else -> CompositionLocalProvider(LocalMacroKeys provides app.settings.macros) {
+                Workspace(app, conn, input, fold, gate, notificationLaunches, settingsOpen = settings,
+                    onSettings = { settings = true }, onTailscale = { tailscale = true })
+            }
         }
         if (settings && !notice && !pairing && !tailscale) SettingsSheet(app, onClose = { settings = false })
         // First time a remote is connected: ask whether Velo may stay connected off screen.

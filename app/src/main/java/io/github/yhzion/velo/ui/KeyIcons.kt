@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import io.github.yhzion.velo.KeyMacro
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -72,7 +74,14 @@ internal fun KeyLegend(key: String, color: Color, modifier: Modifier = Modifier)
     if (icon != null) {
         Icon(icon, contentDescription = null, modifier = modifier.size(VeloTheme.sizes.keyIcon).testTag(KeyIconTag), tint = color)
     } else {
-        Text(keyName(key), modifier.testTag(KeyWordTag).clearAndSetSemantics {}, style = VeloTheme.type.key.copy(fontFamily = rememberKeyLegendFont()),
+        val label = LocalMacroKeys.current.macroLabel(key) ?: keyName(key)
+        Text(label, modifier.testTag(KeyWordTag).clearAndSetSemantics {}, style = VeloTheme.type.key.copy(fontFamily = rememberKeyLegendFont()),
             color = color, maxLines = 1, softWrap = false)
     }
 }
+
+internal val LocalMacroKeys = compositionLocalOf<List<KeyMacro>> { emptyList() }
+
+/** Layouts store stable IDs, not names or terminal input. Never draw or speak the ID. */
+internal fun List<KeyMacro>.macroLabel(key: String): String? =
+    if (key.startsWith("Macro.")) firstOrNull { it.id == key }?.label ?: "Missing macro" else null
