@@ -50,6 +50,9 @@ internal data class PaneReport(
     val msg: String? = null,
 )
 
+/** The report in the core's JSON, or null when the text is not one. */
+internal fun decodePaneReport(text: String): PaneReport? = runCatching { Json.decodeFromString<PaneReport>(text) }.getOrNull()
+
 @Serializable
 internal data class PaneStatusRecord(val id: String, val state: String, val updatedAt: String? = null, val kind: String? = null, val agent: String? = null)
 
