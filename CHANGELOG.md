@@ -5,6 +5,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Changed
+- The app is smaller to download and install: a release build leaves out the resources it does not use.
+- The clock on the rail changes on the minute, instead of being redrawn every fifteen seconds.
 - A pane's reports are read off the main thread, so a program that reports several times a second no longer delays what you touch.
 
 ## 2.19.0 - 2026-12-01
