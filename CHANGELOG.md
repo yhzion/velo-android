@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- The app is smaller to download and install: a release build leaves out the resources it does not use.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added
