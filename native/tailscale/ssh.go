@@ -222,16 +222,3 @@ func cString(b []byte) *C.char {
 	out[len(b)] = 0
 	return (*C.char)(unsafe.Pointer(p))
 }
-
-//export rexssh_next_action
-func rexssh_next_action(locator, block, request *C.char, out **C.char) C.int {
-	if locator == nil || block == nil || request == nil || out == nil {
-		return C.EINVAL
-	}
-	data, err := sshExports.NextAction(C.GoString(locator), C.GoString(block), C.GoString(request))
-	if err != nil {
-		return C.EIO
-	}
-	*out = C.CString(string(data))
-	return 0
-}

@@ -592,19 +592,18 @@ class HostConnection(
      * the write's tag for [forgetPaneWrite].
      */
     internal fun paneWrite(session: String, block: String, text: String, record: String, kind: String?, updatedAt: String?,
-                  guard: kotlinx.serialization.json.JsonObject? = null, done: (PaneWriteResult, String) -> Unit): String {
+                  done: (PaneWriteResult, String) -> Unit): String {
         val tag = "w${++paneWriteSerial}"
         if (destroyed) {
             main.post { done(PaneWriteResult.NotSent, "the connection was closed") }
             return tag
         }
         paneWrites[tag] = done
-        op("paneWrite", "tag" to tag, "session" to session, "block" to block, "text" to text, "guard" to guard, "expect" to buildJsonObject {
+        op("paneWrite", "tag" to tag, "session" to session, "block" to block, "text" to text, "expect" to buildJsonObject {
             put("id", record)
             kind?.let { put("kind", it) }
             updatedAt?.let { put("updatedAt", it) }
         })
-        if (guard != null) main.postDelayed({ paneWrites.remove(tag)?.invoke(PaneWriteResult.Unconfirmed, "No acknowledgment") }, 10_000L)
         return tag
     }
 
@@ -623,14 +622,14 @@ class HostConnection(
      * once on main: with the lines, or with null when they could not be read or did not come
      * within [SCREEN_WAIT_MS], so that the notification is not kept back.
      */
-    internal fun paneScreen(session: String, block: String, nextAction: Boolean = false, stampOnly: Boolean = false, done: (String?) -> Unit) {
+    internal fun paneScreen(session: String, block: String, done: (String?) -> Unit) {
         if (destroyed) {
             main.post { done(null) }
             return
         }
         val tag = "s${++paneScreenSerial}"
         paneScreens[tag] = done
-        op("paneScreen", "tag" to tag, "session" to session, "block" to block, "nextAction" to nextAction, "stampOnly" to stampOnly)
+        op("paneScreen", "tag" to tag, "session" to session, "block" to block)
         main.postDelayed({ paneScreens.remove(tag)?.invoke(null) }, SCREEN_WAIT_MS)
     }
 

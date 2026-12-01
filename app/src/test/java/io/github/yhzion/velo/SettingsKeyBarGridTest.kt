@@ -73,6 +73,28 @@ class SettingsKeyBarGridTest {
         assertEquals(listOf("Up", "Ctrl"), Settings(prefs).keyBar)
     }
 
+    @Test fun theRemovedDialsLeaveBothSavedLayouts() {
+        // A dial key left on the bar would type its name (#422): it goes, and a grid column it alone held closes up.
+        val prefs = FakePrefs()
+        prefs.edit().putString("keyBar", "Ctrl,Dial.Next.1,Up").putBoolean("keyBarOrdered", true)
+            .putString("keyBarGrid", "Dial.Scroll.1,Esc,Dial.Tabs.1;Dial.Next.1,Tab,").commit()
+        assertEquals(listOf("Ctrl", "Up"), Settings(prefs).keyBar)
+        prefs.flush()
+        prefs.crash()
+        val settings = Settings(prefs)
+        assertEquals(listOf("Ctrl", "Up"), settings.keyBar)
+        assertEquals("Esc;Tab", settings.keyBarGrid)
+    }
+
+    @Test fun aBarOfDialsAloneGoesBackToTheDefault() {
+        val prefs = FakePrefs()
+        prefs.edit().putString("keyBar", "Dial.Next.1,Dial.Sessions.1").putBoolean("keyBarOrdered", true)
+            .putString("keyBarGrid", "Dial.Next.1;").commit()
+        val settings = Settings(prefs)
+        assertEquals(Settings.DEFAULT_KEY_BAR.split(','), settings.keyBar)
+        assertEquals(";", settings.keyBarGrid)
+    }
+
     @Test fun anUnchangedWidthIsNotWrittenAgain() {
         val prefs = FakePrefs()
         val settings = Settings(prefs)

@@ -2119,27 +2119,3 @@ test "a pane scrolled back into history has no cell for a click" {
     // The program counts rows from the bottom; the rows on screen are older ones.
     try std.testing.expect(p.mouseCell(tapCell(1, 1)[0], tapCell(1, 1)[1]) == null);
 }
-
-test "next action tail rejects scrollback, clipped grids, streaming output and an away-and-back gesture" {
-    const p = try newPane();
-    defer p.destroy();
-    p.setFontSizePx(10);
-    p.resize(20, 3, 6, 12);
-    p.surface_w = 120;
-    p.surface_h = 36;
-    p.write("old question?\r\n1. historical\r\n2. choice\r\nwork done\r\nready\r\n>");
-    try std.testing.expect(p.actionRevision() == null);
-    p.last_change_ns = 0; // advanced monotonic time without sleeping
-    const live = p.actionRevision().?;
-    try expectReaderText(p, "work done\nready\n>");
-    _ = p.pan(0, 36, 0, 0);
-    try expectReaderText(p, "old question?\n1. historical\n2. choice");
-    try std.testing.expect(p.actionRevision() == null);
-    _ = p.pan(0, -36, 0, 0);
-    try std.testing.expect(p.actionRevision().? != live);
-    p.surface_h -= 10;
-    try std.testing.expect(p.actionRevision() == null);
-    p.surface_h += 10;
-    p.surface_w -= 5;
-    try std.testing.expect(p.actionRevision() == null);
-}

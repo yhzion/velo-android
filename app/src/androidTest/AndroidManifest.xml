@@ -30,5 +30,4 @@
     <instrumentation
         android:name="io.github.yhzion.velo.KeySoundWireInstrumentation"
         android:targetPackage="io.github.yhzion.velo" />
-    <instrumentation android:name="io.github.yhzion.velo.NextActionProbe" android:targetPackage="io.github.yhzion.velo" />
 </manifest>

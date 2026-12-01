@@ -9,8 +9,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -441,14 +439,7 @@ private fun PaneCard(
     val card = LocalPaneStill.current
     var paneView by remember { mutableStateOf<PaneSurfaceView?>(null) }
     // Each pane card is a traversal group so its terminal surface and Move button stay paired, surface first (#337).
-    val dials = LocalDialPanes.current
-    androidx.compose.runtime.DisposableEffect(dials, block, preview) {
-        onDispose { if (!preview) dials?.paneBounds?.remove(block) }
-    }
-    val dialBounds = if (dials == null || preview) Modifier else Modifier.onGloballyPositioned {
-        dials.paneBounds[block] = it.boundsInRoot()
-    }
-    Box(modifier.then(dialBounds).then(if (!preview && number > 0) Modifier.testTag("pane-$number") else Modifier).semantics { isTraversalGroup = true }.paneFrame(focused, radius, focusMark)) {
+    Box(modifier.then(if (!preview && number > 0) Modifier.testTag("pane-$number") else Modifier).semantics { isTraversalGroup = true }.paneFrame(focused, radius, focusMark)) {
         AndroidView(
             factory = { ctx -> PaneSurfaceView(ctx, conn, floating).also { paneView = it } },
             update = { v ->

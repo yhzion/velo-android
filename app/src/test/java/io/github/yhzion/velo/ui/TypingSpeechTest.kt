@@ -91,9 +91,9 @@ class TypingSpeechTest {
     }
 
     @Test fun withTheBarBelowTheViewOnlyTheNoteIsSaid() {
-        // The volume row at the view's bottom leaves room for the note: the bar and its line are below it. This is why the group says the phone's
+        // Key sounds at the view's bottom: the bar and its line are below it. This is why the group says the phone's
         // state in two places, each where it can be seen.
-        show(inView = "keyboard-volume-row")
+        show(inView = "keyboard-key-sounds-row")
         val from = live.mark()
         typing.group = typing.group.copy(note = SilenceNote.Vibrate, hint = TryHint.Vibrate)
         live.settle()

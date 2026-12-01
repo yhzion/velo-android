@@ -23,7 +23,6 @@ pub const Api = struct {
     generate_key: *const fn (comment: ?[*:0]const u8, pem_out: *?[*:0]u8, public_out: *?[*:0]u8) callconv(.c) c_int,
     decrypt_key: *const fn (pem: [*:0]const u8, passphrase: ?[*:0]const u8, pem_out: *?[*:0]u8) callconv(.c) c_int,
     install_key: *const fn (locator: [*:0]const u8, public_line: [*:0]const u8, timeout_ms: c_int) callconv(.c) c_int,
-    next_action: *const fn (locator: [*:0]const u8, block: [*:0]const u8, request: [*:0]const u8, out: *?[*:0]u8) callconv(.c) c_int,
     remembered: *const fn (locator: [*:0]const u8, json_out: *?[*:0]u8) callconv(.c) c_int,
     forget_socket: *const fn (locator: [*:0]const u8) callconv(.c) c_int,
     forget: *const fn (locator: [*:0]const u8) callconv(.c) c_int,
@@ -222,8 +221,4 @@ test "identitiesJson: the keys as a JSON array of strings, in order, at its exac
 
     var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = 0 });
     try std.testing.expectError(error.OutOfMemory, identitiesJson(failing.allocator(), &keys));
-}
-
-comptime {
-    if (@import("builtin").abi.isAndroid()) _ = @import("ssh_next_action.zig");
 }
