@@ -2,7 +2,11 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +50,7 @@ import io.github.yhzion.velo.ui.theme.KeyTouch
 import io.github.yhzion.velo.ui.theme.ShownTap
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.keyCapBody
 import io.github.yhzion.velo.ui.theme.mediumAt
 import io.github.yhzion.velo.ui.theme.of
 import io.github.yhzion.velo.ui.theme.veloSizes
@@ -676,5 +681,42 @@ class KeyCapLookTest {
             assertTrue("$name grain $spread", spread > 0.3 && spread < 6.0)
             assertNear("$name face", over(tone.faceTop, tone.faceBottom, 0.15f), Color(row.map { it.red }.average().toFloat(), row.map { it.green }.average().toFloat(), row.map { it.blue }.average().toFloat()), 4f)
         }
+    }
+
+    // A cap at rest, and one latched down, is drawn from an image made once: the image shows what the primitives draw, where they draw it.
+
+    @Test fun aCapAtRestAndOneLatchedAreDrawnAsTheirPrimitivesDrawThem() {
+        val tone = KeyCapColors.of(KeyCapGroup.Base)
+        var depth by mutableStateOf(0f)
+        var darken by mutableStateOf(0f)
+        compose.setContent {
+            val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
+            VeloTheme(UiSize.Medium) {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    // Room around each cap for the shadow its skirt throws on the strip; the two far enough apart that neither draws in the other's room.
+                    Box(Modifier.size(84.dp, 68.dp).testTag("image")) { Box(Modifier.size(60.dp, 44.dp).keyCapBody(tone, unit, 7, null, { depth }, { darken })) }
+                    // The same cap a ten-thousandth from that look: drawn from its primitives, to the same pixels.
+                    Box(Modifier.size(84.dp, 68.dp).testTag("primitives")) {
+                        Box(Modifier.size(60.dp, 44.dp).keyCapBody(tone, unit, 7, null, { if (depth == 0f) 1e-4f else 0.9999f }, { if (darken == 0f) 1e-4f else darken }))
+                    }
+                }
+            }
+        }
+        fun shot(tag: String) = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
+        val images = listOf("at rest" to (0f to 0f), "latched" to (1f to 0f)).map { (what, look) ->
+            depth = look.first
+            darken = look.second
+            compose.waitForIdle()
+            val image = shot("image")
+            val drawn = shot("primitives")
+            assertTrue("$what: ${image.width}x${image.height} against ${drawn.width}x${drawn.height}", image.width == drawn.width && image.height == drawn.height)
+            // Within two of 255: the image's pixels come round through the bitmap's premultiplied store.
+            val farthest = (0 until image.height).maxOf { y -> (0 until image.width).maxOf { x -> apart(image[x, y], drawn[x, y]) } }
+            assertTrue("$what: the image and the primitives are $farthest of 255 apart", farthest < 3f)
+            image
+        }
+        // The two images are two looks, not one: a latched face stands lower, the shadow of the skirt's rim in the place of its light.
+        assertTrue("${images[0][images[0].width / 2, px(2f)]} against ${images[1][images[1].width / 2, px(2f)]}",
+            apart(images[0][images[0].width / 2, px(2f)], images[1][images[1].width / 2, px(2f)]) > 20f)
     }
 }

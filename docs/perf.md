@@ -383,6 +383,42 @@ CPU.
   24 fills and 10 rounded rectangles and takes 7.1 ms on the RenderThread. Drawing each key cap
   once, into a bitmap, would make every frame cheaper, the key lifts of #419 too.
 
+### 2026-12-02: a key cap at rest is drawn from an image made once
+
+Each cap of the key bar was drawn from its primitives in every frame: a blurred shadow, a dark ring,
+the skirt's gradient, the face's gradient, two clipped edges, an inset shadow and the grain tile in
+the overlay blend. The renderer draws the whole window again for each frame, so the working dots, a
+key press, a title that changes and a scroll all paid for nine caps, each time. A cap at rest, or
+latched down, is now drawn once into an image when its size is known, and a frame draws that image, a
+pixel for a pixel; the primitives are drawn in the frames in which the face moves and while a finger
+holds the key (`ui/theme/KeyCapDraw.kt`, `keyCapBody`). `KeyCapLookTest` checks that the image and
+the primitives are within two of 255 of each other, at rest and latched, the shadow under the skirt
+included.
+
+The scene and the phone are those of the section above, the phase read every 66 ms as shipped and
+every frame, to show what one frame costs at the display's rate. The builds were main and this
+change. Each number is one 20 s window: `dumpsys gfxinfo` for the frames and the CPU ticks of the
+process's threads for the CPU; where two windows were taken, the range is given.
+
+| Build | Phase read every | Frames | CPU of one core | RenderThread | Main thread | Frame, median | Late frames |
+|---|---|---:|---:|---:|---:|---:|---:|
+| main | 66 ms | 327 | 48 to 49 % | 7.05 to 7.10 s | 2.03 s | 34 to 36 ms | 99 % |
+| caps from images | 66 ms | 326 to 330 | 38 % | 4.80 to 4.82 s | 2.22 s | 24 to 25 ms | 86 to 87 % |
+| main | frame | 1337 to 1345 | 105 to 110 % | 12.30 to 12.32 s | 6.11 s | 19 ms | 0.1 to 0.2 % |
+| caps from images | frame | 1333 to 1342 | 95 to 96 % | 10.68 to 10.79 s | 6.10 s | 16 ms | 0.0 % |
+
+- A frame of the RenderThread costs a third less at 15 frames a second (21.7 against 14.7 ms) and
+  an eighth less at 60 (9.2 against 8.1 ms). At the lower rate the cores run at a lower clock, so the
+  same drawing takes longer and the caps were a larger share of the frame. The main thread is
+  unchanged: it composes and records, and does not draw the caps' pixels.
+- At 60 frames a second the median frame is under the display's 16.7 ms only with the images, and
+  the frame timeline has no frame that missed its deadline. A trace of 8 s has the RenderThread's
+  `DrawFrame` at 10.9 ms a frame (median) against 14.4 ms before, under the trace's own overhead.
+- The image is drawn unfiltered (`FilterQuality.None`): it is made where it is drawn, a pixel for a
+  pixel. Filtering it made no difference to the cost.
+- What is left of a frame is the rest of the window: the still pane, the tab's caption and its
+  dots, and the strip under the keys.
+
 
 ## Key press feel
 
