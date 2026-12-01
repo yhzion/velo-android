@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- Scrolling the sidebar and the tab overview does less work: a tab tile's highlight is made once per size, not each time the tile is drawn.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added
