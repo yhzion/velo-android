@@ -5,6 +5,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Changed
+- The app is smaller to download and install: a release build leaves out the resources it does not use.
+- The clock on the rail changes on the minute, instead of being redrawn every fifteen seconds.
+- Scrolling the sidebar and the tab overview does less work: a tab tile's highlight is made once per size, not each time the tile is drawn.
+- A pane's reports are read off the main thread, so a program that reports several times a second no longer delays what you touch.
+- Typing into a terminal is sent as it is, without a command built for each piece of text the keyboard commits.
 - The app is smaller: the Tailscale node it carries is built without the parts the app never uses.
 
 ## 2.19.0 - 2026-12-01

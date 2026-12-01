@@ -525,15 +525,6 @@ class AppController(
                 }
             },
             onForwardsChanged = ::updateBackground,
-            receivePaneReport = { conn, text ->
-                val report = runCatching { Json.decodeFromString<PaneReport>(text) }.getOrNull()
-                if (report != null) {
-                    val alerts = paneAlerts.receive(remote.id, report, paneLabel(remote.label, conn.state.sessions, tabs[report.target]) ?: labels[report.target])
-                    conn.activityReadState.update(report.target, paneAlerts.records(remote.id, report.target))
-                    if (conn.state.status == "connected") conn.noteActivity()
-                    deliver(alerts.map { target -> paneLabel(remote.label, conn.state.sessions, tabs[target.subscription.target])?.let { target.copy(location = it) } ?: target }, conn)
-                }
-            },
             updateActivityTargets = update@{ conn, state ->
                 val structure = paneStructure(state.sessions)
                 if (catalog == structure) return@update
@@ -546,7 +537,15 @@ class AppController(
                 conn.activityReadState.retainTargets(targets)
                 conn.watchPanes(targets)
             },
-        ).also { it.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet()) }
+        ).also { conn ->
+            conn.receivePaneReport = { c, report ->
+                val alerts = paneAlerts.receive(remote.id, report, paneLabel(remote.label, c.state.sessions, tabs[report.target]) ?: labels[report.target])
+                c.activityReadState.update(report.target, paneAlerts.records(remote.id, report.target))
+                if (c.state.status == "connected") c.noteActivity()
+                deliver(alerts.map { target -> paneLabel(remote.label, c.state.sessions, tabs[target.subscription.target])?.let { target.copy(location = it) } ?: target }, c)
+            }
+            conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
+        }
     }
 
     private fun deliver(alerts: List<PaneAlert>, conn: HostConnection) {
