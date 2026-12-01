@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- The app is smaller: the Tailscale node it carries is built without the parts the app never uses.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added
