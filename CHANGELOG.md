@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- A terminal pane asks the screen for 60 frames a second, so a 120 Hz phone need not run at its full rate to show one.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added

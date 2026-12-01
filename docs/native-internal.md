@@ -149,6 +149,11 @@ every pane's view and only moves it, so a preview draws exactly what a shown pan
 (same cell size, padding, pan and viewport). What differs is the size rules, and that
 state is `SizeRules.State` in Core.
 
+As a pane's surface is created it asks the display for 60 frames a second (`PaneSurfaceView.surfaceCreated`
+in `ui/TerminalViews.kt`, `Surface.setFrameRate`): a hint to the system, not a cap on the render thread, which
+still draws only when the pane changed. Without it a 120 Hz screen draws a pane that prints fast output at up
+to 120 frames a second.
+
 Attach in place. `attachStep(current, alive, wanted)` is the whole decision of what an
 attach does with the renderer, and `attachRefs(action, started, given_up)` the whole
 decision of what it does with the window references; both are pure functions tested on

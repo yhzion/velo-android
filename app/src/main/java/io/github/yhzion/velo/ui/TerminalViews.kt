@@ -297,7 +297,11 @@ class PaneSurfaceView(
         super.onDetachedFromWindow()
     }
 
-    override fun surfaceCreated(h: SurfaceHolder) {}
+    override fun surfaceCreated(h: SurfaceHolder) {
+        // A terminal changes at most as fast as its program prints, and 60 frames a second show that as well as
+        // 120: the hint lets a 120 Hz screen run lower while only panes change. It asks; it does not cap.
+        h.surface.setFrameRate(60f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+    }
     override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
         // The core sizes a terminal when its pane is first shown. A later size (keyboard,
         // rotation, fold, split) only moves the surface, until it has stayed for a moment.
