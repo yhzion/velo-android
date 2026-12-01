@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- Typing into a terminal is sent as it is, without a command built for each piece of text the keyboard commits.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added
