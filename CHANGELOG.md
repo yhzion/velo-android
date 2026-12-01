@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- The clock on the rail changes on the minute, instead of being redrawn every fifteen seconds.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added

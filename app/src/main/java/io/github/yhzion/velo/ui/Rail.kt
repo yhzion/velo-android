@@ -103,7 +103,7 @@ internal fun WorkspaceRail(
     val network = rememberDeviceNetwork()
     val battery = rememberBatteryState()
     var now by remember { mutableStateOf(Date()) }
-    LaunchedEffect(Unit) { while (true) { now = Date(); delay(15_000) } }
+    LaunchedEffect(Unit) { while (true) { val at = System.currentTimeMillis(); now = Date(at); delay(railClockDelayMs(at)) } }
     val locale = Locale.getDefault()
     val clock = remember(locale) { SimpleDateFormat("H:mm", locale) }
     RailColumn(clock.format(now), battery, network, mark, remote, failure, keyboard, onReconnect, menuEnabled, fix, onCopyCommand,
@@ -130,6 +130,19 @@ internal fun railPage(tabs: List<String>, shown: String?, front: Int = -1): Rail
     val at = if (front in tabs.indices) front else tabs.indexOf(shown)
     return if (at < 0 || tabs.size < 2) null else RailPage(at + 1, tabs.size)
 }
+
+/** A minute of the wall clock, in ms. */
+internal const val RAIL_CLOCK_MINUTE_MS = 60_000L
+/** How long after a minute's turn the rail's clock reads the time again, so that the minute has turned when it is formatted. */
+internal const val RAIL_CLOCK_TURN_MS = 20L
+
+/**
+ * How long the rail's clock waits before it reads the time again ([WorkspaceRail]): until the wall clock's next
+ * minute, and [RAIL_CLOCK_TURN_MS] past it. Its label ("H:mm") changes once a minute, so of the ticks fifteen
+ * seconds apart three redrew it for nothing. A tick that comes before the minute has turned finds the same minute
+ * and waits for the rest of it, a millisecond or so.
+ */
+internal fun railClockDelayMs(nowMs: Long): Long = RAIL_CLOCK_MINUTE_MS - Math.floorMod(nowMs, RAIL_CLOCK_MINUTE_MS) + RAIL_CLOCK_TURN_MS
 
 /** A length the Rail board gives, at the current size ([VeloTheme.medium]). */
 private val Int.rd: Dp @Composable @ReadOnlyComposable get() = VeloTheme.medium(this.dp)
