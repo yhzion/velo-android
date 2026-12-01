@@ -310,18 +310,21 @@ fun NavigationRow(
     spacing: Dp = VeloTheme.space.s12,
     /** At the end: the chevron, or [Icons.AutoMirrored.Filled.OpenInNew] for a row that leaves the app. */
     icon: ImageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+    /** What a screen reader says in place of [title], such as "Edit <macro>"; the title is then not said too (#443). */
+    contentDescription: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val c = VeloTheme.surface
     val type = VeloTheme.type
     Row(
         modifier.groupBleed().then(tagged(tag, "row")).fillMaxWidth().heightIn(min = VeloTheme.sizes.row).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
             .groupInset().padding(vertical = VeloTheme.medium(6.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(3.dp))) {
-            Text(title, Modifier.fillMaxWidth().then(tagged(tag, "label")), style = type.body, color = if (enabled) c.text else c.disabled, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.fillMaxWidth().then(tagged(tag, "label")).saidBy(contentDescription), style = type.body, color = if (enabled) c.text else c.disabled, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, style = type.caption, color = c.secondary)
         }
         if (value != null) Text(value, tagged(tag, "value"), style = type.value, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

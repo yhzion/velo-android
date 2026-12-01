@@ -14,7 +14,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A terminal pane asks the screen for 60 frames a second, so a 120 Hz phone need not run at its full rate to show one.
 
 ### Fixed
-- Keyboard settings list macros and Create macro as rows like the rest of the page, instead of buttons that touched the group's border.
+- In Settings › Keyboard, saved macros and Create macro are rows like the rest of the page, instead of buttons that touched the group's border.
 
 ## 2.19.0 - 2026-12-01
 

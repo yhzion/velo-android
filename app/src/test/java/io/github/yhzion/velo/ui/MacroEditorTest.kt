@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.app.Application
 import android.content.Context
+import android.view.View
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.platform.LocalView
+import io.github.yhzion.velo.fidelity.Speech
 import io.github.yhzion.velo.MAX_MACROS
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -92,13 +95,18 @@ class MacroEditorTest {
     /** #443: the group is settings rows, not capsule buttons touching its border; at the limit Create macro is off. */
     @Test fun macrosAreRowsAndCreateStopsAtTheLimit() {
         assertTrue(settings.saveMacro(null, "M0", "key Ctrl+B"))
-        compose.setContent { VeloTheme(UiSize.Medium) { Column { MacroSettings(settings) } } }
+        lateinit var view: View
+        compose.setContent { view = LocalView.current; VeloTheme(UiSize.Medium) { Column { MacroSettings(settings) } } }
         val id = settings.macros.single().id
-        val row = compose.onNodeWithTag("keyboard-macro-${keyTagId(id)}-row").assertContentDescriptionEquals("Edit M0")
+        val row = compose.onNodeWithTag("keyboard-${keyTagId(id)}-row").assertContentDescriptionEquals("Edit M0")
         val create = compose.onNodeWithTag("keyboard-create-macro-row").assertIsEnabled()
-        // Each row is as tall as the boards draw it, so neither touches the group's border.
-        assertTrue(row.getBoundsInRoot().height >= 56.dp)
+        // Each row is as tall as the Controls board draws it (a navigation row 60, an action row 56), so neither
+        // touches the group's border.
+        assertTrue(row.getBoundsInRoot().height >= 60.dp)
         assertTrue(create.getBoundsInRoot().height >= 56.dp)
+        // A screen reader hears the row's description alone, not the title beside it.
+        val said = compose.runOnIdle { Speech.saidAt(view, row.fetchSemanticsNode().id) }
+        assertEquals(listOf("Edit M0"), said)
         compose.onNodeWithTag("keyboard-macros-limit").assertDoesNotExist()
         compose.runOnIdle { repeat(MAX_MACROS - 1) { assertTrue(settings.saveMacro(null, "M${it + 1}", "key Ctrl+B")) } }
         create.assertIsNotEnabled()

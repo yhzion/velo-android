@@ -58,14 +58,15 @@ internal fun MacroSettings(s: Settings) {
     val full = s.macros.size >= MAX_MACROS
     GroupCard(Modifier.testTag("keyboard-macros-group")) {
         for (macro in s.macros) {
-            NavigationRow(macro.label, { editId = macro.id }, Modifier.semantics { contentDescription = "Edit ${macro.label}" },
-                tag = "keyboard-macro-${keyTagId(macro.id)}")
+            // keyTagId already starts with "macro-": the row is `keyboard-macro-<id>-row`.
+            NavigationRow(macro.label, { editId = macro.id }, tag = "keyboard-${keyTagId(macro.id)}", contentDescription = "Edit ${macro.label}")
             GroupDivider()
         }
         ActionRow("Create macro", Icons.Default.Add, { creating = true }, enabled = !full, tag = "keyboard-create-macro-row")
     }
+    // Under the group, as the Updates page's status line: 4 at the sides, 8 above.
     if (full) Text("You can save up to $MAX_MACROS macros.",
-        Modifier.fillMaxWidth().testTag("keyboard-macros-limit").padding(start = VeloTheme.space.s8, end = VeloTheme.space.s8, top = VeloTheme.space.s8),
+        Modifier.fillMaxWidth().testTag("keyboard-macros-limit").padding(start = VeloTheme.space.s4, end = VeloTheme.space.s4, top = VeloTheme.space.s8),
         style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
     val selected = s.macros.firstOrNull { it.id == editId }
     if (creating || selected != null) MacroEditor(selected,
