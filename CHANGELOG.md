@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 - The app is smaller to download and install: a release build leaves out the resources it does not use.
 - The clock on the rail changes on the minute, instead of being redrawn every fifteen seconds.
+- Scrolling the sidebar and the tab overview does less work: a tab tile's highlight is made once per size, not each time the tile is drawn.
 
 ## 2.19.0 - 2026-12-01
 
