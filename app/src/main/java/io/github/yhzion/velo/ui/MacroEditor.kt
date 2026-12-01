@@ -1,7 +1,10 @@
 package io.github.yhzion.velo.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.DropdownMenu
@@ -35,7 +38,9 @@ import io.github.yhzion.velo.MacroStep
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.parseMacro
 import io.github.yhzion.velo.validMacroLabel
+import io.github.yhzion.velo.ui.theme.ActionRow
 import io.github.yhzion.velo.ui.theme.GroupCard
+import io.github.yhzion.velo.ui.theme.NavigationRow
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
 import io.github.yhzion.velo.ui.theme.VeloButton
@@ -48,14 +53,20 @@ internal fun MacroSettings(s: Settings) {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     GroupHeader("Macros", Modifier.testTag("keyboard-macros-header"))
-    GroupCard {
+    // Rows, as every other group: a saved macro opens its editor (Appearance's Font), Create macro adds one (Remotes'
+    // Add Remote…). The rows bring their height and padding; a button placed straight in the group had none (#443).
+    val full = s.macros.size >= MAX_MACROS
+    GroupCard(Modifier.testTag("keyboard-macros-group")) {
         for (macro in s.macros) {
-            VeloButton(macro.label, { editId = macro.id }, contentDescription = "Edit ${macro.label}")
+            NavigationRow(macro.label, { editId = macro.id }, Modifier.semantics { contentDescription = "Edit ${macro.label}" },
+                tag = "keyboard-macro-${keyTagId(macro.id)}")
             GroupDivider()
         }
-        VeloButton("Create macro", { creating = true }, enabled = s.macros.size < MAX_MACROS)
-        if (s.macros.size >= MAX_MACROS) Text("You can save up to $MAX_MACROS macros.", style = VeloTheme.type.caption)
+        ActionRow("Create macro", Icons.Default.Add, { creating = true }, enabled = !full, tag = "keyboard-create-macro-row")
     }
+    if (full) Text("You can save up to $MAX_MACROS macros.",
+        Modifier.fillMaxWidth().testTag("keyboard-macros-limit").padding(start = VeloTheme.space.s8, end = VeloTheme.space.s8, top = VeloTheme.space.s8),
+        style = VeloTheme.type.caption, color = VeloTheme.surface.secondary)
     val selected = s.macros.firstOrNull { it.id == editId }
     if (creating || selected != null) MacroEditor(selected,
         save = { name, steps -> s.saveMacro(selected?.id, name, steps) },

@@ -9,7 +9,12 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import io.github.yhzion.velo.MAX_MACROS
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -82,6 +87,26 @@ class MacroEditorTest {
             assertEquals("복구", saved.label)
             assertEquals("text   복구  ", saved.source)
         }
+    }
+
+    /** #443: the group is settings rows, not capsule buttons touching its border; at the limit Create macro is off. */
+    @Test fun macrosAreRowsAndCreateStopsAtTheLimit() {
+        assertTrue(settings.saveMacro(null, "M0", "key Ctrl+B"))
+        compose.setContent { VeloTheme(UiSize.Medium) { Column { MacroSettings(settings) } } }
+        val id = settings.macros.single().id
+        val row = compose.onNodeWithTag("keyboard-macro-${keyTagId(id)}-row").assertContentDescriptionEquals("Edit M0")
+        val create = compose.onNodeWithTag("keyboard-create-macro-row").assertIsEnabled()
+        // Each row is as tall as the boards draw it, so neither touches the group's border.
+        assertTrue(row.getBoundsInRoot().height >= 56.dp)
+        assertTrue(create.getBoundsInRoot().height >= 56.dp)
+        compose.onNodeWithTag("keyboard-macros-limit").assertDoesNotExist()
+        compose.runOnIdle { repeat(MAX_MACROS - 1) { assertTrue(settings.saveMacro(null, "M${it + 1}", "key Ctrl+B")) } }
+        create.assertIsNotEnabled()
+        compose.onNodeWithTag("keyboard-macros-limit").assertTextEquals("You can save up to $MAX_MACROS macros.")
+        compose.runOnIdle { settings.deleteMacro(id) }
+        create.assertIsEnabled()
+        compose.onNodeWithTag("keyboard-macros-limit").assertDoesNotExist()
+        row.assertDoesNotExist()
     }
 
     @Test fun explicitReturnAndLineFeedCanBePickedInSequence() {
