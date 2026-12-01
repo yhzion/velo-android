@@ -11,14 +11,18 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -27,10 +31,14 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import io.github.yhzion.velo.ui.KeyCapGroup
+import kotlin.math.ceil
 
 // How a Velo keycap and its strip are drawn (Caps board, #381): a skirt with a face standing in it,
 // the face lower while a finger holds the key or a modifier is armed. Components.kt has the key itself.
@@ -187,42 +195,76 @@ internal class InsetTopShadow(private val box: Rect, alpha: Float, dp: Float) {
  * read as the cap is drawn, so a press shows in the next frame without a new composition. [unit] is the
  * pixels of one dp at Medium, [seed] moves the grain so that no two keys show the same patch, and
  * [focus] rings the cap that has the keyboard's focus.
+ *
+ * A cap at rest, or latched down, is drawn once into an image, and a frame draws that image: the renderer
+ * draws the whole window again for each frame, and the caps of a key bar, drawn from their primitives,
+ * were most of what a frame cost (`docs/perf.md`, "the working dots are drawn fifteen times a second").
+ * The primitives are drawn in the frames in which the face moves and while a finger holds the key.
  */
 internal fun Modifier.keyCapBody(
     tone: KeyCapTone, unit: Float, seed: Int, focus: Color?, depth: () -> Float, darken: () -> Float,
 ): Modifier = drawWithCache {
-    val dp = density
+    val look = CapLook(tone, unit, seed, size, this, layoutDirection)
+    val rest = look.still(depth = 0f, darken = 0f)
+    val latched by lazy(LazyThreadSafetyMode.NONE) { look.still(depth = 1f, darken = 0f) }
+    onDrawBehind {
+        val d = depth()
+        val dark = darken()
+        val still = when {
+            d == 0f && dark == 0f -> rest
+            d == 1f && dark == 0f -> latched
+            else -> null
+        }
+        // The image is drawn where it was made, a pixel for a pixel: nothing to filter.
+        if (still != null) drawImage(still, dstOffset = IntOffset(-look.stillPad, -look.stillPad), filterQuality = FilterQuality.None)
+        else with(look) { primitives(d, dark) }
+        if (focus != null) {
+            val width = KeyCapShape.focusRing.toPx()
+            val out = KeyCapShape.focusGap.toPx() + width / 2f
+            drawRoundRect(focus, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(look.skirtRadius.x + out), style = Stroke(width))
+        }
+    }
+}
+
+/** The room an image of a cap leaves on each side of it, in dp: the skirt's shadow and the dark ring are drawn there. */
+private const val StillRoomDp = 3
+
+/** One cap's drawing, made for its size: what it draws with, its primitives, and its two steady looks as images. */
+private class CapLook(private val tone: KeyCapTone, private val unit: Float, seed: Int, val size: Size, private val density: Density, private val layoutDirection: LayoutDirection) {
+    private val dp = density.density
     val skirtRadius = CornerRadius(KeyCapShape.skirtRadius.value * unit)
-    val faceRadius = CornerRadius(KeyCapShape.faceRadius.value * unit)
-    val skirt = Brush.verticalGradient(listOf(tone.skirtTop, tone.skirtBottom), 0f, size.height)
-    val ring = 0.5f * dp
-    val restShadow = shadowPaint(1.5f * dp, 0.75f)
-    val downShadow = shadowPaint(0.5f * dp, 0.75f)
-    val line = Math.round(dp).coerceAtLeast(1).toFloat()
-    val facePath = Path()
-    val cut = Path()
-    val grain = KeyCapGrain.brush(dp)
-    val span = Math.round(KeyCapGrain.span(dp))
-    val grainX = Math.floorMod(seed, span).toFloat()
-    val grainY = Math.floorMod(seed / span, span).toFloat()
+    private val faceRadius = CornerRadius(KeyCapShape.faceRadius.value * unit)
+    private val skirt = Brush.verticalGradient(listOf(tone.skirtTop, tone.skirtBottom), 0f, size.height)
+    private val ring = 0.5f * dp
+    private val restShadow = shadowPaint(1.5f * dp, 0.75f)
+    private val downShadow = shadowPaint(0.5f * dp, 0.75f)
+    private val line = Math.round(dp).coerceAtLeast(1).toFloat()
+    private val facePath = Path()
+    private val cut = Path()
+    private val grain = KeyCapGrain.brush(dp)
+    private val span = Math.round(KeyCapGrain.span(dp))
+    private val grainX = Math.floorMod(seed, span).toFloat()
+    private val grainY = Math.floorMod(seed / span, span).toFloat()
     // What a cap that stays as it is draws with, at rest, armed and held: only a face on its way builds its own.
-    val restFace = keyCapFace(size, 0f, unit).let { Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), it.top, it.bottom) }
-    val downRect = keyCapFace(size, 1f, unit)
-    val downFace = Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), downRect.top, downRect.bottom)
-    val heldFace = SolidColor(tone.faceBottom)
-    val rimShadow = InsetTopShadow(downRect, 0.35f, dp)
+    private val restFace = keyCapFace(size, 0f, unit).let { Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), it.top, it.bottom) }
+    private val downRect = keyCapFace(size, 1f, unit)
+    private val downFace = Brush.verticalGradient(listOf(tone.faceTop, tone.faceBottom), downRect.top, downRect.bottom)
+    private val heldFace = SolidColor(tone.faceBottom)
+    private val rimShadow = InsetTopShadow(downRect, 0.35f, dp)
+
+    /** The room on each side of a cap that an image of it leaves, in px. */
+    val stillPad = ceil(StillRoomDp * dp).toInt()
 
     /** [block] drawn where the face is not also [other]: the line the face shows along one edge. */
-    fun DrawScope.outside(other: Rect, block: DrawScope.() -> Unit) {
+    private fun DrawScope.outside(other: Rect, block: DrawScope.() -> Unit) {
         cut.rewind()
         cut.addRoundRect(RoundRect(other, faceRadius))
         clipPath(cut, ClipOp.Difference, block)
     }
 
-    onDrawBehind {
-        val d = depth()
-        val sunk = d.coerceIn(0f, 1f)
-        val dark = darken().coerceIn(0f, 1f)
+    /** The cap with its face at [depth] and its top colour [darken] of the way to its bottom one, drawn from its primitives. */
+    fun DrawScope.primitives(depth: Float, darken: Float) {
+        val sunk = depth.coerceIn(0f, 1f)
         // The skirt's shadow on the strip and the dark ring around it, then the skirt.
         drawIntoCanvas {
             val under = lerp(1f, 0.5f, sunk) * dp
@@ -231,12 +273,12 @@ internal fun Modifier.keyCapBody(
         drawRoundRect(Color.Black.copy(alpha = 0.6f), Offset(-ring, -ring), Size(size.width + 2 * ring, size.height + 2 * ring), CornerRadius(skirtRadius.x + ring))
         drawRoundRect(skirt, cornerRadius = skirtRadius)
 
-        val face = keyCapFace(size, d, unit)
+        val face = keyCapFace(size, depth, unit)
         val fill = when {
-            dark == 1f -> heldFace
-            dark == 0f && d == 0f -> restFace
-            dark == 0f && d == 1f -> downFace
-            else -> Brush.verticalGradient(listOf(lerp(tone.faceTop, tone.faceBottom, dark), tone.faceBottom), face.top, face.bottom)
+            darken == 1f -> heldFace
+            darken == 0f && depth == 0f -> restFace
+            darken == 0f && depth == 1f -> downFace
+            else -> Brush.verticalGradient(listOf(lerp(tone.faceTop, tone.faceBottom, darken), tone.faceBottom), face.top, face.bottom)
         }
         drawRoundRect(fill, face.topLeft, face.size, faceRadius)
         facePath.rewind()
@@ -246,17 +288,24 @@ internal fun Modifier.keyCapBody(
             val light = tone.topLight * (1f - sunk)
             if (light > 0f) outside(face.translate(0f, line)) { drawRect(Color.White.copy(alpha = light), face.topLeft, face.size) }
             outside(face.translate(0f, -line)) { drawRect(Color.Black.copy(alpha = lerp(0.18f, 0.12f, sunk)), face.topLeft, face.size) }
-            if (d == 1f) rimShadow.draw(this) else if (sunk > 0f) InsetTopShadow(face, 0.35f, dp).draw(this, sunk)
+            if (depth == 1f) rimShadow.draw(this) else if (sunk > 0f) InsetTopShadow(face, 0.35f, dp).draw(this, sunk)
             // The canvas moves, and the tile with it: each key shows its own patch.
             translate(-grainX, -grainY) {
                 drawRect(grain, Offset(face.left + grainX, face.top + grainY), face.size, alpha = KeyCapGrain.Strength, blendMode = BlendMode.Overlay)
             }
         }
-        if (focus != null) {
-            val width = KeyCapShape.focusRing.toPx()
-            val out = KeyCapShape.focusGap.toPx() + width / 2f
-            drawRoundRect(focus, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(skirtRadius.x + out), style = Stroke(width))
-        }
+    }
+
+    /**
+     * The cap with its face at [depth] and its top colour [darken] of the way to its bottom one, drawn once
+     * into an image that leaves [stillPad] on each side: the image's (0, 0) is the cap's (-stillPad, -stillPad).
+     */
+    fun still(depth: Float, darken: Float): ImageBitmap {
+        val image = ImageBitmap(ceil(size.width).toInt() + 2 * stillPad, ceil(size.height).toInt() + 2 * stillPad)
+        val canvas = Canvas(image)
+        canvas.translate(stillPad.toFloat(), stillPad.toFloat())
+        CanvasDrawScope().draw(density, layoutDirection, canvas, size) { primitives(depth, darken) }
+        return image
     }
 }
 
