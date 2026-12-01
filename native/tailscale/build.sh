@@ -44,9 +44,16 @@ chmod -R u+w "$src"
 
 mkdir -p "$out"
 cd "$src"
+# What the app's node leaves out, by tailscale.com's ts_omit_* build tags: the features it never
+# runs (the SSH server, the web client, Taildrop, Drive, app connectors, ktail, the client
+# updater, as the app updates itself) and the packages of the CLI and of other platforms. Kept:
+# what the node dials with and what it is diagnosed with (netstack, dns, portmapper, health,
+# logtail). ts_omit_serve and ts_omit_acme do not compile at the pinned commit: tsnet.go
+# references SetServeConfig and GetCertificate. The set was measured at 27 tags for -133,312 B.
+omit=ts_omit_ssh,ts_omit_webclient,ts_omit_taildrop,ts_omit_drive,ts_omit_aws,ts_omit_gro,ts_omit_appconnectors,ts_omit_ktail,ts_omit_clientupdate,ts_omit_completion,ts_omit_completion_scripts,ts_omit_doctor,ts_omit_capture,ts_omit_cliconndiag,ts_omit_colorable,ts_omit_cloud,ts_omit_kube,ts_omit_bird,ts_omit_iptables,ts_omit_dbus,ts_omit_desktop_sessions,ts_omit_favorites,ts_omit_flashappliance,ts_omit_hujsonconf,ts_omit_debugeventbus,ts_omit_debugportmapper,ts_omit_androidbin
 # A soname so the loader recognises the library loaded by name with dlopen; 16 KB
 # pages (Android 15+) are Go's default alignment on these targets.
-go build -buildmode=c-shared -trimpath -buildvcs=false \
+go build -buildmode=c-shared -trimpath -buildvcs=false -tags="$omit" \
 	-ldflags='-s -w -extldflags=-Wl,-soname,libtailscale.so' -o "$out/libtailscale.so" .
 # The header is not needed by the app (native/src/sys/tailnet.zig declares the functions).
 rm -f "$out/libtailscale.h"
