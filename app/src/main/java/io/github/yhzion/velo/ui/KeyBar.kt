@@ -293,7 +293,7 @@ internal fun KeyBar(
                                 PaddingValues(start = start(i).toDp(), end = end(i).toDp(), top = top(i).toDp(), bottom = bottom(i).toDp())
                             }
                             KeyCap(key, { onKey(key, false) }, armed = key in armed,
-                                contentDescription = spoken(key), enabled = enabled,
+                                contentDescription = LocalMacroKeys.current.macroLabel(key) ?: spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
                                 capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)),
                                 onTouch = { onTouch(key, it) }, shown = taps[key])

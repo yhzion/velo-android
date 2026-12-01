@@ -1000,7 +1000,12 @@ internal fun Workspace(
                         onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) },
                         places = keyPlaces) { k, repeated ->
                         keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
-                        if (k in StickyKeys) {
+                        if (k.startsWith("Macro.")) {
+                            // Reserve the namespace even when a stale layout still contains a deleted macro.
+                            if (!repeated) s.macros.firstOrNull { it.id == k }?.let { macro ->
+                                io.github.yhzion.velo.parseMacro(macro.source)?.let { input.sendMacro(conn, it) }
+                            }
+                        } else if (k in StickyKeys) {
                             val next = toggleSticky(armed, k)
                             // Ctrl or Alt is for the key that follows it. What the keyboard composed
                             // before goes first and without it, and the next key arrives alone ([armedLatinKey]).

@@ -5,6 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
+- In Settings › Keyboard, create named macro keys for text, shortcuts, or a sequence such as Ctrl+B followed by M. Add them to either key bar layout.
 - Key bar keys are heard as your finger lands and as it lifts, in a sound made on the phone. Only while the phone's sound is on; Settings › Keyboard › Typing › Key sounds turns it off.
 - Settings › Keyboard › Typing chooses how keys feel and sound: six key feels, three volumes, a Try it bar to press. It says when a muted phone or a slow audio output keeps the keys silent.
 

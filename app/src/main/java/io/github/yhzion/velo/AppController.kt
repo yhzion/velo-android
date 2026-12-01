@@ -84,6 +84,8 @@ class Settings(
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
         private set
     init { forgetDialKeys(prefs) }
+    internal var macros by mutableStateOf(readMacros(prefs))
+        private set
     var keyBar by mutableStateOf(prefs.getString("keyBar", null)?.let {
         readKeyOrder(it, prefs.getBoolean("keyBarOrdered", false))
     } ?: DEFAULT_KEY_BAR.split(','))
@@ -220,6 +222,48 @@ class Settings(
         keyBarGrid = v
         prefs.edit().apply { if (v == null) remove("keyBarGrid") else putString("keyBarGrid", v) }.apply()
     }
+
+    /** A new definition is not placed on either bar; editing one keeps its existing id and placements. */
+    internal fun saveMacro(id: String?, label: String, source: String): Boolean {
+        if (!validMacroLabel(label) || parseMacro(source) == null) return false
+        val next = if (id == null) {
+            if (macros.size >= MAX_MACROS) return false
+            macros + KeyMacro(newMacroId(), label, source)
+        } else {
+            val index = macros.indexOfFirst { it.id == id }
+            if (index < 0) return false
+            macros.toMutableList().also { it[index] = KeyMacro(id, label, source) }
+        }
+        prefs.edit().putString(MACROS_PREF, Json.encodeToString(next)).apply()
+        macros = next
+        return true
+    }
+
+    /** Remove the definition and its placements in one prefs edit; never leave the only bar key missing. */
+    internal fun deleteMacro(id: String) {
+        if (macros.none { it.id == id }) return
+        val kept = macros.filterNot { it.id == id }
+        val edit = prefs.edit()
+        if (kept.isEmpty()) edit.remove(MACROS_PREF) else edit.putString(MACROS_PREF, Json.encodeToString(kept))
+        if (id in keyBar) {
+            val row = keyBar.filterNot { it == id }
+            if (row.isEmpty()) {
+                edit.remove("keyBar").remove("keyBarOrdered")
+                keyBar = DEFAULT_KEY_BAR.split(',')
+            } else {
+                edit.putString("keyBar", row.joinToString(",")).putBoolean("keyBarOrdered", true)
+                keyBar = row
+            }
+        }
+        keyBarGrid?.let { withoutGridKeys(it) { key -> key == id } }?.let { result ->
+            // The last key was this macro: derive the two rows from the surviving one-row layout.
+            keyBarGrid = result.takeUnless { it == ";" }
+            if (keyBarGrid == null) edit.remove("keyBarGrid") else edit.putString("keyBarGrid", keyBarGrid)
+        }
+        macros = kept
+        edit.apply()
+    }
+
     /** Saves the bar's width in dp while it shows the two-row grid (#380); changed by less than 1 dp, nothing is written. */
     fun saveTwoRowWidth(dp: Float) {
         if (twoRowWidth?.let { abs(it - dp) < 1f } == true) return
@@ -260,13 +304,21 @@ private fun forgetDialKeys(prefs: SharedPreferences) {
         if (kept.none { it.isNotBlank() }) edit.remove("keyBar").remove("keyBarOrdered") else edit.putString("keyBar", kept.joinToString(","))
         changed = true
     }
-    prefs.getString("keyBarGrid", null)?.takeIf { saved -> saved.split(';', ',').any(::dial) }?.let { saved ->
-        val rows = saved.split(';').map { row -> row.split(',').map { if (dial(it)) "" else it } }
-        val columns = (0 until rows.maxOf { it.size }).filter { c -> rows.any { it.getOrNull(c).orEmpty().isNotBlank() } }
-        edit.putString("keyBarGrid", rows.joinToString(";") { row -> columns.joinToString(",") { row.getOrNull(it).orEmpty() } })
+    prefs.getString("keyBarGrid", null)?.let { withoutGridKeys(it, ::dial) }?.let { grid ->
+        edit.putString("keyBarGrid", grid)
         changed = true
     }
     if (changed) edit.apply()
+}
+
+/** Null for no change. As in KeyLayout.trim, keep holes opposite another key; close only wholly empty columns. */
+private fun withoutGridKeys(saved: String, remove: (String) -> Boolean): String? {
+    val rows = saved.split(';').map { it.split(',') }
+    if (rows.none { row -> row.any(remove) }) return null
+    val columns = (0 until rows.maxOf { it.size }).filter { c -> rows.any { row ->
+        row.getOrNull(c)?.let { it.isNotBlank() && !remove(it) } == true
+    } }
+    return rows.joinToString(";") { row -> columns.joinToString(",") { c -> row.getOrNull(c)?.takeUnless(remove).orEmpty() } }
 }
 
 /**

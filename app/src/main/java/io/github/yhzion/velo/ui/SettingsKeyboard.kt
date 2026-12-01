@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -101,12 +102,17 @@ internal const val EnterWarning = "Enter sends whatever is typed in the terminal
 internal fun KeyboardSettings(s: Settings, sounds: TypingSounds) {
     val space = VeloTheme.space
     Column(Modifier.fillMaxWidth().testTag("keyboard-content").padding(bottom = space.s24)) {
-        GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)
-        KeyBarSettings(s)
-        TypingSettings(s, sounds)
-        TapGestureSettings(s)
+        CompositionLocalProvider(LocalMacroKeys provides s.macros) {
+            GroupHeader("Key bar", Modifier.testTag("keyboard-key-bar-header"), first = true)
+            KeyBarSettings(s)
+            MacroSettings(s)
+            TypingSettings(s, sounds)
+            TapGestureSettings(s)
+        }
     }
 }
+
+private fun Settings.editorName(key: String) = macros.macroLabel(key) ?: spokenKeyName(key)
 
 /**
  * The key bar's group: the Layout switch, then the layout it chose, to edit. It opens on the layout the bar has in
@@ -219,7 +225,7 @@ private fun OneRowEditor(s: Settings) {
                     val row = rules.rowStep(keys, keys.indexOf(key), later)
                     if (row != null) {
                         s.saveKeyBar(row)
-                        speech.say(keyMovedNote(key, row.indexOf(key) + 1, row.size), key)
+                        speech.say(keyMovedNote(key, row.indexOf(key) + 1, row.size, name = s.editorName(key)), key)
                     }
                     row != null
                 },
@@ -229,7 +235,7 @@ private fun OneRowEditor(s: Settings) {
                     if (row != null) {
                         s.saveKeyBar(row)
                         // The focus goes to the key that came into its place, else to the one before it, else to the list.
-                        scope.launch { speech.focusThenSay(keyRemovedNote(key), row.getOrNull(at) ?: row.getOrNull(at - 1)) }
+                        scope.launch { speech.focusThenSay(keyRemovedNote(key, name = s.editorName(key)), row.getOrNull(at) ?: row.getOrNull(at - 1)) }
                     }
                     row != null
                 })
@@ -280,7 +286,7 @@ private fun GridEditor(s: Settings) {
                         val next = grid.cellOf(key)?.let { rules.gridStep(saved, keys, it, move) }
                         if (next != null) {
                             s.saveKeyBarGrid(next)
-                            rules.grid(next, keys).cellOf(key)?.let { speech.say(gridMovedNote(key, it), key) }
+                            rules.grid(next, keys).cellOf(key)?.let { speech.say(gridMovedNote(key, it, name = s.editorName(key)), key) }
                         }
                         next != null
                     },
@@ -296,7 +302,7 @@ private fun GridEditor(s: Settings) {
                             val left = after.cells.filterNotNull().toSet()
                             val into = from?.let(after::at)
                             val before = grid.cells.filterNotNull().takeWhile { it != key }.lastOrNull { it in left }
-                            scope.launch { speech.focusThenSay(keyRemovedNote(key, from?.row), into ?: before) }
+                            scope.launch { speech.focusThenSay(keyRemovedNote(key, from?.row, name = s.editorName(key)), into ?: before) }
                         }
                         next != null
                     })
@@ -387,7 +393,11 @@ internal val CaptionLine = (18f / 13f).em
 @Composable
 private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, lifted: String?, hidden: Boolean, onTap: (String) -> Unit) {
     val space = VeloTheme.space
-    val offered = Settings.ALL_KEYS + onBar.filter { it !in Settings.ALL_KEYS }.distinct()
+    val macros = LocalMacroKeys.current
+    val macroKeys = remember(macros, onBar) {
+        (macros.map { it.id } + onBar.filter { macros.macroLabel(it) != null }).distinct()
+    }
+    val offered = Settings.ALL_KEYS + onBar.filter { it !in Settings.ALL_KEYS && it !in macroKeys }.distinct()
     val between = VeloTheme.medium(10.dp)
     val caption = VeloTheme.type.caption.paragraph(CaptionLine)
     Column(
@@ -396,13 +406,14 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, li
         verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp)),
     ) {
         var first = true
-        for (group in KeyGroup.entries) {
-            val keys = offered.filter { keyGroup(it) == group }
+        for (index in 0..KeyGroup.entries.size) {
+            val group = KeyGroup.entries.getOrNull(index)
+            val keys = if (group == null) macroKeys else offered.filter { keyGroup(it) == group }
             if (keys.isEmpty()) continue
             // The list's first heading takes the focus of a removed key that had no key before it (#393).
             val takesFocus = if (first) Modifier.takesFocusAfterRemove(speech, null) else Modifier
             first = false
-            Text(group.caption, Modifier.fillMaxWidth().testTag("keyboard-chip-group-${group.name.lowercase()}").padding(top = between)
+            Text(group?.caption ?: "Macros", Modifier.fillMaxWidth().testTag("keyboard-chip-group-${group?.name?.lowercase() ?: "macros"}").padding(top = between)
                 .lineBox(caption).then(takesFocus).semantics { heading() }, style = caption, color = VeloTheme.surface.secondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(between), verticalArrangement = Arrangement.spacedBy(between)) {
                 for (choice in keys) key(choice) { ListKey(choice, choice in onBar, choice == lifted, drag) { onTap(choice) } }
@@ -420,12 +431,13 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, li
 private fun ListKey(key: String, onBar: Boolean, lifted: Boolean, drag: KeyDrag, onTap: () -> Unit) {
     DisposableEffect(drag, key) { onDispose { drag.withdraw(key) } }
     val out = VeloTheme.medium(5.dp)
+    val description = LocalMacroKeys.current.macroLabel(key) ?: spokenKeyName(key)
     Box(
         Modifier.testTag("keyboard-chip-${keyTagId(key)}").onGloballyPositioned { drag.offer(key, it) }
             // A key's least touch target, 44 (MinKey), as on the key bar.
             .height(VeloTheme.medium(44.dp).coerceAtLeast(MinKey))
             .selectable(onBar, role = Role.Checkbox, onClick = onTap)
-            .semantics { contentDescription = spokenKeyName(key) },
+            .semantics { contentDescription = description },
     ) {
         // The cap keeps its room while it is lifted, so the keys after it stay where they are.
         KeyFace(key, Modifier.fadedWhole(if (lifted) 0f else if (onBar) OnBarAlpha else 1f, VeloTheme.medium(4.dp)).fillMaxHeight().widthIn(min = VeloTheme.medium(48.dp)),
