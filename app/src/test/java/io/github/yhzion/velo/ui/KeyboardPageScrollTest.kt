@@ -153,7 +153,7 @@ class KeyboardPageScrollTest {
 
     private companion object {
         /** The steps a test's rule gives the page where the test names no other count, and each one's px toward the page's top. */
-        const val Steps = 13
+        const val Steps = 8
         const val Step = 50f
     }
 }

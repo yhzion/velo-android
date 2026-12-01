@@ -83,6 +83,7 @@ class Settings(
     /** The corner the user chose for minimized-pane capsules; null until they choose, so a changed default reaches them. */
     var capsuleCorner by mutableStateOf(CapsuleCorner.parse(prefs.getString("capsuleCorner", null)))
         private set
+    init { forgetDialKeys(prefs) }
     var keyBar by mutableStateOf(prefs.getString("keyBar", null)?.let {
         readKeyOrder(it, prefs.getBoolean("keyBarOrdered", false))
     } ?: DEFAULT_KEY_BAR.split(','))
@@ -246,6 +247,29 @@ class Settings(
 }
 
 /**
+ * Takes the keys of the removed KeyBar dials (`Dial.Next.1`, …, #422) off the saved one row and two-row grid: a saved
+ * key the app does not know stays on the bar, and a tap on it would type its name. A row left with no key goes back
+ * to the default; a grid column left with no key closes up, as when a key is removed from it.
+ */
+private fun forgetDialKeys(prefs: SharedPreferences) {
+    fun dial(key: String) = key.startsWith("Dial.")
+    val edit = prefs.edit()
+    var changed = false
+    prefs.getString("keyBar", null)?.split(',')?.takeIf { keys -> keys.any(::dial) }?.let { keys ->
+        val kept = keys.filterNot(::dial)
+        if (kept.none { it.isNotBlank() }) edit.remove("keyBar").remove("keyBarOrdered") else edit.putString("keyBar", kept.joinToString(","))
+        changed = true
+    }
+    prefs.getString("keyBarGrid", null)?.takeIf { saved -> saved.split(';', ',').any(::dial) }?.let { saved ->
+        val rows = saved.split(';').map { row -> row.split(',').map { if (dial(it)) "" else it } }
+        val columns = (0 until rows.maxOf { it.size }).filter { c -> rows.any { it.getOrNull(c).orEmpty().isNotBlank() } }
+        edit.putString("keyBarGrid", rows.joinToString(";") { row -> columns.joinToString(",") { row.getOrNull(it).orEmpty() } })
+        changed = true
+    }
+    if (changed) edit.apply()
+}
+
+/**
  * The app-level owner: the global [Settings], the shared [GlyphRasterizer], the [HostStore],
  * the app's Tailscale node (This Device), the SSH pool's secrets and questions, and one
  * [HostConnection] per remote saved on the phone. One remote is active and drawn by the
@@ -299,8 +323,10 @@ class AppController(
         railShake.askSensor { shakeSensor = it }
     }
     val store = HostStore(prefs).also { it.migrate() }
-    private val terminalActions = WorkspaceActions(context.getSharedPreferences("next-actions", Context.MODE_PRIVATE)) { active }
-    internal val nextActions = PaneActionMenus(terminalActions) { active }
+    init {
+        // The rankings the removed dials learned (#422) stay on no phone.
+        context.deleteSharedPreferences("next-actions")
+    }
     internal val paneAlerts = PaneAlertStore(prefs)
     internal val notifications = PaneNotifications(context.applicationContext)
     internal val background = BackgroundConnection(context.applicationContext)
@@ -479,7 +505,7 @@ class AppController(
             val enabled = paneAlerts.find(sub.remote, sub.target)?.enabled(alert.kind) ?: settings.posts(alert.kind)
             if (!foreground && settings.activityNotices && enabled) {
                 // A notification that can be answered shows what the pane's screen ends with (#32).
-                notifications.post(alert, screen = { lines -> conn.paneScreen(sub.target.session, sub.target.block, done = lines) }) {
+                notifications.post(alert, screen = { lines -> conn.paneScreen(sub.target.session, sub.target.block, lines) }) {
                     paneAlerts.rememberRoute(alert.subscription, notifications.activeTokens())
                 }
             }

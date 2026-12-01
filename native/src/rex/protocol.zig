@@ -340,11 +340,11 @@ pub const PaneExpect = struct { id: []const u8, kind: ?[]const u8, updated_at: ?
 
 /// Intent `paneWrite`: an answer to a pane's prompt, from a notification. `tag` names the
 /// result the core reports back (`Core.paneWrite`).
-pub const PaneWrite = struct { tag: []const u8, session: Id, block: Id, text: []const u8, expect: PaneExpect, guard: ?@import("NextAction.zig").Guard = null };
+pub const PaneWrite = struct { tag: []const u8, session: Id, block: Id, text: []const u8, expect: PaneExpect };
 
 /// Intent `paneScreen`: the last lines of a pane's text, for the notification of its prompt.
 /// `tag` names the answer the core reports back (`Core.paneScreen`).
-pub const PaneScreen = struct { tag: []const u8, session: Id, block: Id, next_action: bool = false, stamp_only: bool = false };
+pub const PaneScreen = struct { tag: []const u8, session: Id, block: Id };
 
 pub fn resizePane(gpa: Allocator, session: Id, resize: SplitResize) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
@@ -1139,20 +1139,12 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .text = model.str(model.get(root, "text")) orelse return .unknown,
         } },
         .paneWrite => {
-            const guard: ?@import("NextAction.zig").Guard = if (model.get(root, "guard")) |v| .{
-                .epoch = model.int(model.get(v, "epoch")) orelse return .unknown,
-                .revision = model.int(model.get(v, "revision")) orelse return .unknown,
-                .owner = model.int(model.get(v, "owner")) orelse return .unknown,
-                .state = model.str(model.get(v, "state")) orelse return .unknown,
-                .agent = model.str(model.get(v, "agent")) orelse return .unknown,
-            } else null;
             const expect = model.get(root, "expect") orelse return .unknown;
             return .{ .pane_write = .{
                 .tag = model.str(model.get(root, "tag")) orelse return .unknown,
                 .session = session orelse return .unknown,
                 .block = block orelse return .unknown,
                 .text = model.str(model.get(root, "text")) orelse return .unknown,
-                .guard = guard,
                 .expect = .{
                     .id = model.str(model.get(expect, "id")) orelse return .unknown,
                     .kind = model.str(model.get(expect, "kind")),
@@ -1161,8 +1153,6 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             } };
         },
         .paneScreen => return .{ .pane_screen = .{
-            .next_action = model.boolean(model.get(root, "nextAction")) orelse false,
-            .stamp_only = model.boolean(model.get(root, "stampOnly")) orelse false,
             .tag = model.str(model.get(root, "tag")) orelse return .unknown,
             .session = session orelse return .unknown,
             .block = block orelse return .unknown,

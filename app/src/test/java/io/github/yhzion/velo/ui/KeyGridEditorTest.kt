@@ -511,15 +511,14 @@ class KeyGridEditorTest {
         compose.waitForIdle()
         compose.onNodeWithTag(Editor).assertIsNotDisplayed()
         val from = page!!.state.value
-        // The answers chosen for the page (the list asked along a view this high): whole steps back to the top, then none.
-        val toTop = (from / PageStep).toInt()
-        var steps = toTop
+        // The answers chosen for the page (the list asked along a view this high): ten steps toward its top, then none.
+        var steps = 10
         reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
         val finger = placeOf("keyboard-chip-page-down").center
         longPress("keyboard-chip-page-down")
         compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
-        assertEquals(from - toTop * PageStep.toInt(), page!!.state.value)
+        assertEquals(from - 10 * PageStep.toInt(), page!!.state.value)
         compose.onNodeWithTag(Editor).assertIsDisplayed()
         val cap = placeOf("keyboard-key-lifted").center
         assertEquals(finger.x, cap.x, 1f)

@@ -291,14 +291,6 @@ class KeySounds(
         outputSlow = core.outputSlow
     }
 
-    /** A dial boundary always uses the first quiet grain, independent of rotation speed.
-     * The dial coalesces boundaries before this call. No repeat or delayed sound is scheduled. */
-    fun dialTick(barPosition: Float) {
-        if (!sync()) return
-        core.repeatTick(KeySoundNative.NO_HOLD, uptimeMillis(), barPosition)
-        outputSlow = core.outputSlow
-    }
-
     /**
      * Plays the sound with the stored name [preset] once at the volume named [volume], as a quick tap of a key: for
      * the settings, as a sound or a volume is picked. No key bar need be on screen: the stream opens for it and stays

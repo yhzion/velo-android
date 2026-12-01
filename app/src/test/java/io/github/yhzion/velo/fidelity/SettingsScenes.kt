@@ -91,7 +91,6 @@ import kotlin.coroutines.CoroutineContext
  * page reads runs in place ([io]), so the first frame captured has it.
  */
 internal class FakeSettingsHost(val context: Context) : SettingsHost {
-    override fun resetNextActions() = Unit
     override val settings = Settings(context.getSharedPreferences("fidelity-settings", Context.MODE_PRIVATE))
     override val io: CoroutineContext = Dispatchers.Unconfined
     override val rasterizer = GlyphRasterizer(context.assets)

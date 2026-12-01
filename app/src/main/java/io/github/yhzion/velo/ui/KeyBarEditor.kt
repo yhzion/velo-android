@@ -21,7 +21,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -667,13 +666,6 @@ internal val KeyScrollStep = 12.dp
  */
 @Composable
 internal fun KeyFace(key: String, modifier: Modifier = Modifier, legendRoom: Dp = keyLegendPadding()) {
-    val dial = DialRole.of(key)
-    if (dial != null) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.Canvas(Modifier.fillMaxHeight().aspectRatio(1f)) { drawDialFace(dial) }
-        }
-        return
-    }
     val tone = KeyCapColors.of(rememberKeyCapGroup(key))
     val unit = with(LocalDensity.current) { VeloTheme.medium(1.dp).toPx() }
     // One modifier while nothing it draws with changes, as the bar's caps keep theirs: the cap's drawing is built once.
@@ -759,7 +751,7 @@ internal fun OneRowPreview(
             SubcomposeLayout(Modifier.fillMaxWidth().horizontalScroll(board.scroll)) { _ ->
                 val measured = (landing + shown.keys).distinct()
                 val legends = subcompose(EditorSlot.Legends) {
-                    for (key in measured) KeyLegend(if (DialRole.of(key) == null) key else "Esc", Color.Unspecified, Modifier.padding(horizontal = legendRoom))
+                    for (key in measured) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
                 }
                 val need = measured.zip(legends.map { it.maxIntrinsicWidth(capHeight) }).toMap()
                 // One row whatever the window: the caps share the bar, or take their least width and the row scrolls.
@@ -829,10 +821,10 @@ private fun EditKey(
         if (index < count - 1) CustomAccessibilityAction(MoveLaterAction) { onStep(true) } else null,
         if (count > 1) CustomAccessibilityAction(RemoveKeyAction) { onRemove() } else null,
     )
-    PlacedKeyFace(key, place.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key), onRemove.takeIf { count > 1 }) {
+    KeyFace(key, place.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key).clearAndSetSemantics {
         contentDescription = spokenKeyName(key)
         customActions = actions
-    }
+    })
 }
 
 /** A lifted key is this many times its size. */
@@ -970,7 +962,7 @@ internal fun WithUsedLayout(keys: List<String>, barWidth: Int, modifier: Modifie
     val legendRoom = keyLegendPadding()
     SubcomposeLayout(modifier) { constraints ->
         val legends = subcompose(EditorSlot.Legends) {
-            for (key in keys) KeyLegend(if (DialRole.of(key) == null) key else "Esc", Color.Unspecified, Modifier.padding(horizontal = legendRoom))
+            for (key in keys) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
         }
         val fits = keyBarOneRowFits(legends.map { it.maxIntrinsicWidth(capHeight) }, barWidth, metrics)
         val used = if (rules.usesGrid(upright, fits)) KeyBarLayout.TwoRows else KeyBarLayout.OneRow
@@ -1133,7 +1125,7 @@ internal fun GridEditorPreview(
         val viewport = constraints.maxWidth
         SubcomposeLayout(Modifier.testTag("keyboard-key-grid-editor").horizontalScroll(board.scroll)) { _ ->
             val need = subcompose(GridSlot.Legends) {
-                for (key in legends) KeyLegend(if (DialRole.of(key) == null) key else "Esc", Color.Unspecified, Modifier.padding(horizontal = legendRoom))
+                for (key in legends) KeyLegend(key, Color.Unspecified, Modifier.padding(horizontal = legendRoom))
             }.map { it.maxIntrinsicWidth(capHeight) }
             val caps = keyCaps(need, floor, gap, barWidth - 2 * gap, columns = columns, rows = 2)
             val cells = caps.widths.sum() + gap * (columns - 1).coerceAtLeast(0)
@@ -1222,11 +1214,12 @@ private fun GridKey(
         val out = around.toPx() + line.toPx() / 2
         drawRoundRect(KeyCapColors.mark, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(corner.toPx() + out), Stroke(line.toPx()))
     } else Modifier)) {
-        PlacedKeyFace(key, Modifier.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key), onRemove.takeIf { removable }) {
+        KeyFace(key, Modifier.bringIntoViewRequester(shows).fillMaxSize().testTag(keyTestTag(key)).takesFocusAfterRemove(speech, key)
+            .clearAndSetSemantics {
                 contentDescription = spokenKeyName(key)
                 collectionItemInfo = CollectionItemInfo(cell.row, 1, cell.column, 1)
                 customActions = actions
-            }
+            })
     }
 }
 
