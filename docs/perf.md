@@ -346,6 +346,44 @@ the newer build's version code, and ran it):
   of a copy is a wait for the GPU.
 
 
+### 2026-12-01: the working dots are drawn fifteen times a second
+
+While the shown tab's program works, the three dots at the end of its caption (`ui/TabMarks.kt`,
+`WorkingDots`) are the only thing that changes on the screen, and they were drawn at the display's
+rate: the renderer draws the whole window again for each frame, whatever changed. The phase is now
+read from a timer 66 ms apart.
+
+The scene: the shown tab of a session whose program reports `working` (OSC 7501) and prints
+nothing, the key bar shown, the sidebar closed, on the LG Velvet (LineageOS, Android 16, 60 Hz) on
+AC. The builds were release builds signed with the debug key and installed beside Velo under
+another application id, each of the same source with only the phase changed. Each number is one
+20 s window: `dumpsys gfxinfo` for the frames, and the CPU ticks of the process's threads for the
+CPU.
+
+| Phase read every | Frames | CPU of one core | RenderThread | Main thread |
+|---|---:|---:|---:|---:|
+| frame (before) | 1336 to 1371 | 93 to 95 % | 13.3 to 14.1 s | 4.4 to 4.7 s |
+| 30 ms, frame clock | 672 | 75 % | 10.4 s | 4.1 s |
+| 30 ms, timer | 706 | 72 % | 10.5 s | 3.0 s |
+| 66 ms, frame clock | 326 | 53 % | 6.7 s | 3.6 s |
+| 66 ms, timer | 327 | 46 % | 6.7 s | 2.1 s |
+| 125 ms, timer | 175 | 28 % | 3.8 s | 1.4 s |
+| 220 ms, timer | 100 | 18 % | 2.0 s | 1.5 s |
+| no dots (the program idle) | 1 | 0.1 % | 0.01 s | 0.02 s |
+
+- Three moving dots kept a core busy; with none the process is idle. The CPU time falls less than
+  the frames do: under the lighter load the cores run at a lower clock, so a frame takes more CPU
+  time (10 ms of the RenderThread at 60 frames a second, 20 at 15). The work follows the frames.
+  `simpleperf` could not count cycles on this build of the phone.
+- A timer is better than the frame clock (`withFrameNanos`): the frame clock wakes the main thread
+  on every vsync, for a frame it then does not draw (main thread 4.1 s against 3.0 s at 30 ms).
+- What a frame costs. A trace of 8 s of the unchanged build: 475 frames, `Drawing` 9.8 ms a frame,
+  with 110 rectangle fills, 64 rounded rectangles and 12 circles run by the GPU in each, and
+  2.8 ms waiting for a buffer. The key bar is most of it: built with an empty key bar, a frame runs
+  24 fills and 10 rounded rectangles and takes 7.1 ms on the RenderThread. Drawing each key cap
+  once, into a bitmap, would make every frame cheaper, the key lifts of #419 too.
+
+
 ## Key press feel
 
 A key press is seen, felt and heard (#386, board Unity). The three are meant to start together, at

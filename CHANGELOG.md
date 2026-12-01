@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Typing into a terminal is sent as it is, without a command built for each piece of text the keyboard commits.
 - The app is smaller: the Tailscale node it carries is built without the parts the app never uses.
 - A terminal pane asks the screen for 60 frames a second, so a 120 Hz phone need not run at its full rate to show one.
+- The working dots in a tab's caption are redrawn fifteen times a second instead of on every frame, so a working tab uses far less of the phone while nothing else changes.
 
 ## 2.19.0 - 2026-12-01
 

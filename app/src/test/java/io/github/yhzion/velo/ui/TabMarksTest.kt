@@ -154,6 +154,16 @@ class TabMarksTest {
     }
 
     @Test
+    fun theDotsPhaseIsReadFromTheClockOnceACycleOfThreeSteps() {
+        assertEquals(0f, dotPhase(0L), .0001f)
+        assertEquals(1f, dotPhase(DotIntervalMs.toLong()), .0001f)
+        assertEquals(2f, dotPhase(2L * DotIntervalMs), .0001f)
+        // A cycle later the wave is where it was.
+        assertEquals(0f, dotPhase(3L * DotIntervalMs), .0001f)
+        assertEquals(dotPhase(DotStepMs.toLong()), dotPhase(3L * DotIntervalMs + DotStepMs), .0001f)
+    }
+
+    @Test
     fun statusSummaryIsOneLineAndYieldsToManualAndConversationTitles() {
         val tab = TabInfo("w", icon = "claude", statusSummary = "Checking\npatch")
         assertEquals("Checking patch", row(tab).name)
