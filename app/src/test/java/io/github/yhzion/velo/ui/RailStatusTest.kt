@@ -122,4 +122,19 @@ class RailStatusTest {
         org.junit.Assert.assertEquals(RailPage(2, 4), railPage(listOf("a", "b", "c", "d"), "b", front = -1))
         org.junit.Assert.assertEquals(RailPage(2, 4), railPage(listOf("a", "b", "c", "d"), "b", front = 9))
     }
+
+    @Test fun theClockWaitsForTheMinutesTurn() {
+        // At 12:34:45 the label changes in fifteen seconds, and the clock reads the time just after the turn.
+        val at = ((12 * 60 + 34) * 60 + 45) * 1_000L
+        assertEquals(15_000L + RAIL_CLOCK_TURN_MS, railClockDelayMs(at))
+        // A millisecond before the turn: a tick that came early waits the rest of the minute.
+        assertEquals(1L + RAIL_CLOCK_TURN_MS, railClockDelayMs(((12 * 60 + 35) * 60) * 1_000L - 1))
+    }
+
+    @Test fun aClockReadOnTheTurnWaitsTheWholeMinute() {
+        // Read as the minute turns, the label has changed already: the next change is a minute away.
+        assertEquals(RAIL_CLOCK_MINUTE_MS + RAIL_CLOCK_TURN_MS, railClockDelayMs(((12 * 60 + 35) * 60) * 1_000L))
+        // A time before the epoch counts the same way: the next minute is the turn at zero.
+        assertEquals(1L + RAIL_CLOCK_TURN_MS, railClockDelayMs(-1L))
+    }
 }
