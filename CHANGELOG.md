@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- A pane's reports are read off the main thread, so a program that reports several times a second no longer delays what you touch.
+
 ## 2.19.0 - 2026-12-01
 
 ### Added
