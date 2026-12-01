@@ -18,6 +18,7 @@ object VeloCore {
     @JvmStatic external fun invalidateComposer(core: Long)
     @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, name: String?, data: ByteArray?): String?
     @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
+    @JvmStatic external fun sendText(core: Long, block: String, text: String)
     @JvmStatic external fun paneSurface(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
     @JvmStatic external fun panePreview(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
     @JvmStatic external fun paneResume(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)

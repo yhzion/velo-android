@@ -2660,7 +2660,7 @@ test "Core: input takes a block another client owns, with one take in flight" {
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     // Typing before the answer sends no second take.
     core.key(term_block, 66, 0, 0, 0);
-    core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"ls\"}");
+    core.sendText(term_block, "ls");
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     try answerTake(core, me);
@@ -2676,7 +2676,7 @@ test "Core: input takes a block another client owns, with one take in flight" {
     try answerTake(core, me);
 
     try ownerChanged(core, other);
-    core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"ls\"}");
+    core.sendText(term_block, "ls");
     try testing.expectEqual(@as(usize, 3), queued(core, own_block));
     try answerTake(core, me);
 

@@ -1582,6 +1582,14 @@ pub const Core = struct {
         self.notes.append(self.gpa, .{ .pane_screen = .{ .text = text, .tag_len = tag.len } }) catch self.gpa.free(text);
     }
 
+    /// Text typed into [block], as the `sendText` intent does (`command`): only while a session is attached.
+    pub fn sendText(self: *Core, block: []const u8, text: []const u8) void {
+        self.lock.lock();
+        defer self.release();
+        if (self.quit or self.sessionForCommand() == null) return;
+        self.writeText(block, text);
+    }
+
     /// An Android key event for a terminal block (action: 0 down, 1 up, 2 multiple).
     pub fn key(self: *Core, block: []const u8, key_code: i32, meta: i32, unicode: u32, action: u8) void {
         const pane_action = keyAction(action) orelse return;

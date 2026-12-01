@@ -483,6 +483,8 @@ class HostConnection(
     fun clearSelection(block: String) { if (!destroyed) VeloCore.paneClearSelection(core, block) }
     /** The keyboard's composition, drawn at the pane's cursor until committed ("" clears it). Nothing is sent. */
     fun preedit(block: String, text: String) { if (!destroyed) VeloCore.panePreedit(core, block, text) }
+    /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
+    fun sendText(block: String, text: String) { if (!destroyed) VeloCore.sendText(core, block, text) }
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
     fun bracketedPaste(block: String): Boolean = !destroyed && VeloCore.paneBracketedPaste(core, block)
     /** A tap at ([x], [y]) that the pane's program takes as a left click at that cell; false, with nothing sent, when it does not take the mouse. */

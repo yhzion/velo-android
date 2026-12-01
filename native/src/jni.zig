@@ -289,6 +289,23 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_command(
     self.core.command(json_text.bytes);
 }
 
+/// sendText(core: Long, block: String, text: String)
+/// Text typed into the pane's terminal, as the `sendText` intent does, without a command built for it.
+export fn Java_io_github_yhzion_velo_core_VeloCore_sendText(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+    text: c.jstring,
+) callconv(.c) void {
+    const self = handleFrom(handle) orelse return;
+    const block_text = Text.init(env, block) orelse return;
+    defer block_text.deinit();
+    const typed = Text.init(env, text) orelse return;
+    defer typed.deinit();
+    self.core.sendText(block_text.bytes, typed.bytes);
+}
+
 export fn Java_io_github_yhzion_velo_core_VeloCore_composerTarget(env: Env, _: c.jclass, handle: c.jlong, session: c.jstring, block: c.jstring, require_paste: c.jboolean) callconv(.c) c.jlong {
     const self = handleFrom(handle) orelse return 0;
     const s = Text.init(env, session) orelse return 0;
