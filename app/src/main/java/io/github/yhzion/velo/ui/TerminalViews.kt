@@ -812,7 +812,7 @@ class TerminalInputView(context: Context) : View(context) {
         if (destination.composerRunning || text.any { Character.isISOControl(it) && it !in "\n\t" }) return false
         if (text.none { it in "\n\t" }) {
             retireComposition()
-            if (text.isNotEmpty()) destination.op("sendText", "block" to block, "text" to text)
+            if (text.isNotEmpty()) destination.sendText(block, text)
             return true
         }
         val epoch = destination.composerTarget(session, block, requirePaste = true)
@@ -945,7 +945,7 @@ class TerminalInputView(context: Context) : View(context) {
             interrupted = { state === interruptedEditors && bound() && activityResumed },
             state = state,
             commit = ::emitText,
-            finish = { text -> boundPane { host, block -> host.op("sendText", "block" to block, "text" to text) } },
+            finish = { text -> boundPane { host, block -> host.sendText(block, text) } },
             key = { code -> sendKey(code, 0, if (code == KeyEvent.KEYCODE_ENTER) 13 else 0) },
             forward = { event -> boundPane { host, block -> forward(event, host, block) } },
             armedKey = ::sendArmedKey,
@@ -1036,7 +1036,7 @@ class TerminalInputView(context: Context) : View(context) {
         if (epoch == 0L || finishBarComposition()) return
         forgetImeContext()
         dispatchMacro(steps, { writable() && host.composerTarget(session, block) == epoch },
-            text = { host.op("sendText", "block" to block, "text" to it) },
+            text = { host.sendText(block, it) },
             key = { code, meta, unicode, action -> host.key(block, code, meta, unicode, action) })
     }
 
@@ -1062,7 +1062,7 @@ class TerminalInputView(context: Context) : View(context) {
             sendKey(code, stickyMeta, shifted)
             return
         }
-        a.op("sendText", "block" to block, "text" to text)
+        a.sendText(block, text)
     }
 
     fun sendKey(keyCode: Int, meta: Int, unicode: Int) {

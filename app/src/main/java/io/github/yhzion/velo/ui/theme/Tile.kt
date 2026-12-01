@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -354,7 +355,12 @@ fun TabTile(
         }
         Box(
             Modifier.align(Alignment.BottomStart).size(size).tagged("face")
-                .drawBehind { drawFace(fill, corner.toPx(), filledFace, colors.glassEdge) },
+                // The highlight's paths are made once per size and fill: the face is drawn again on every scroll.
+                .drawWithCache {
+                    val radius = corner.toPx()
+                    val highlight = if (filledFace) topHighlight(this.size, radius, 1.dp.toPx()) else null
+                    onDrawBehind { drawFace(fill, radius, highlight, colors.glassEdge) }
+                },
             contentAlignment = Alignment.Center,
         ) {
             val ink = brand.ink ?: colors.text
@@ -419,20 +425,27 @@ private fun DrawScope.drawLayer(fill: Brush, tint: Color?, corner: Float, bright
     drawRoundRect(Color.Black.copy(alpha = 1 - brightness), cornerRadius = radius)
 }
 
-/** The face: the fill, and a filled tile's light top edge or a glass tile's rim. */
-private fun DrawScope.drawFace(fill: Brush, corner: Float, filled: Boolean, rim: Color) {
+/** A filled face's top highlight: the face's [outline] to clip to, and the [band] of it to draw. */
+private class TopHighlight(val outline: Path, val band: Path)
+
+/**
+ * The top highlight of a face of [size] with corners of [radius]: an inset shadow one [line] down, a light line along
+ * the top inside the round corners. Made once per size ([drawWithCache]), as the face is drawn again on every scroll.
+ */
+private fun topHighlight(size: Size, radius: Float, line: Float): TopHighlight {
+    val outline = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
+    val inner = Path().apply { addRoundRect(RoundRect(0f, line, size.width, size.height + line, CornerRadius(radius))) }
+    return TopHighlight(outline, Path().apply { op(outline, inner, PathOperation.Difference) })
+}
+
+/** The face: the fill, and a filled tile's [highlight] or a glass tile's rim. */
+private fun DrawScope.drawFace(fill: Brush, corner: Float, highlight: TopHighlight?, rim: Color) {
     val radius = CornerRadius(corner)
     drawRoundRect(fill, cornerRadius = radius)
-    val line = 1.dp.toPx()
-    if (filled) {
-        // An inset shadow one line down: a light line along the top, inside the round corners.
-        val outline = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, radius)) }
-        clipPath(outline) {
-            val inner = Path().apply { addRoundRect(RoundRect(0f, line, size.width, size.height + line, radius)) }
-            val band = Path().apply { op(outline, inner, PathOperation.Difference) }
-            drawPath(band, FaceHighlight)
-        }
+    if (highlight != null) {
+        clipPath(highlight.outline) { drawPath(highlight.band, FaceHighlight) }
     } else {
+        val line = 1.dp.toPx()
         drawRoundRect(rim, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(corner - line / 2), Stroke(line))
     }
 }

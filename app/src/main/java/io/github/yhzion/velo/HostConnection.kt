@@ -79,7 +79,6 @@ class HostConnection(
     private val env: CoreEnv,
     initiallyParked: Boolean,
     waitForNode: Boolean = false,
-    private val receivePaneReport: (HostConnection, String) -> Unit = { _, _ -> },
     private val updateActivityTargets: (HostConnection, UiState) -> Unit = { _, _ -> },
     private val onConnectivityChanged: () -> Unit,
     private val onStatusChanged: (HostConnection) -> Unit = {},
@@ -102,6 +101,8 @@ class HostConnection(
     private val coreLock = Any()
     /** True while the first dial waits (for the node, or the SSH pool, to start): nothing dials yet. */
     val waitingToDial: Boolean get() = waiting
+    /** Receives each report the core delivers, decoded, on the main thread ([onPaneReport]). Its owner sets it before the panes are watched. */
+    internal var receivePaneReport: (HostConnection, PaneReport) -> Unit = { _, _ -> }
 
     /** The core's state. [publish] sets [steady] with it; the setter sets [connected]. */
     var state: UiState
@@ -482,6 +483,8 @@ class HostConnection(
     fun clearSelection(block: String) { if (!destroyed) VeloCore.paneClearSelection(core, block) }
     /** The keyboard's composition, drawn at the pane's cursor until committed ("" clears it). Nothing is sent. */
     fun preedit(block: String, text: String) { if (!destroyed) VeloCore.panePreedit(core, block, text) }
+    /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
+    fun sendText(block: String, text: String) { if (!destroyed) VeloCore.sendText(core, block, text) }
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
     fun bracketedPaste(block: String): Boolean = !destroyed && VeloCore.paneBracketedPaste(core, block)
     /** A tap at ([x], [y]) that the pane's program takes as a left click at that cell; false, with nothing sent, when it does not take the mouse. */
@@ -750,7 +753,9 @@ class HostConnection(
     }
 
     override fun onPaneReport(json: String) {
-        main.post { if (!destroyed) receivePaneReport(this, json) }
+        // Decoded here, on the core's thread, as the state is (StateDelivery): on the main thread it delayed what the user touched.
+        val report = decodePaneReport(json) ?: return
+        main.post { if (!destroyed) receivePaneReport(this, report) }
     }
 
     override fun onPaneWrite(tag: String, result: String, message: String) {

@@ -19,7 +19,7 @@ import org.robolectric.annotation.Implements
 
 /**
  * The native core, absent from a unit test: no library is loaded, and each call does nothing (the
- * core starts as handle 1, a pane takes no bracketed paste, and a key sent to a pane is only kept in [keys]). A test that draws a [HostConnection]
+ * core starts as handle 1, a pane takes no bracketed paste, and a key or a text sent to a pane is only kept in [keys] or [texts]). A test that draws a [HostConnection]
  * names this shadow and instruments the core's package (Robolectric's `instrumentedPackages`), so
  * the real connection runs over it and its state is the one [fakeConnection] hands it.
  */
@@ -37,6 +37,13 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int) {
             keys += Triple(block, keyCode, action)
+        }
+
+        /** Each text a pane was sent, as (block, text), since a test last cleared it. */
+        val texts = mutableListOf<Pair<String, String>>()
+
+        @JvmStatic @Implementation fun sendText(core: Long, block: String, text: String) {
+            texts += block to text
         }
     }
 }
