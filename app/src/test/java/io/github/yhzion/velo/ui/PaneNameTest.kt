@@ -97,6 +97,9 @@ class PaneNameTest {
 
     @Test fun aMinimizedPanesCapsuleNamesThePaneByTheRule() {
         val minimized = WindowInfo("window:m", minimizedLayers = panes.keys.map { listOf(it) })
-        assertEquals(panes.keys.map(expected::getValue), capsules(minimized, panes).map { it.name })
+        assertEquals(
+            panes.keys.map(expected::getValue),
+            capsules(state.copy(windows = listOf(minimized)), minimized, ActivityReadState(), connected = true).map { it.name },
+        )
     }
 }

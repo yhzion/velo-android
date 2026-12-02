@@ -9,15 +9,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,17 +30,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.yhzion.velo.ui.theme.Feel
+import io.github.yhzion.velo.ui.theme.TabTile
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.feel
 import io.github.yhzion.velo.ui.theme.glass
@@ -67,8 +68,9 @@ private class RowLift {
 
 /**
  * The minimized floating windows of the shown tab, one glass capsule each, side by side from the left
- * and scrolling sideways when they do not fit. A capsule shows a terminal mark and [Capsule.text] on
- * one line; a tap calls [onShow]. They take no taps while [enabled] is false (no connection to send it on).
+ * and scrolling sideways when they do not fit. A capsule shows its first pane's program tile (with any
+ * progress pie or unread dot), [Capsule.text] on one line, and its trailing activity mark ([Capsule.mark]);
+ * a tap calls [onShow]. They take no taps while [enabled] is false (no connection to send it on).
  * The row stands at [corner] of the box it is placed in, [insets] from its edges. A long press on a capsule
  * lifts the row, with a haptic when [haptics] is on; the row follows the finger, and let go, it goes to the
  * corner whose place is nearest, chosen with [onMoveTo] ([dropCorner]). Let go nearest its own place, it stays.
@@ -76,13 +78,14 @@ private class RowLift {
  * action on every capsule.
  */
 @Composable
-fun MinimizedPanes(
+internal fun MinimizedPanes(
     capsules: List<Capsule>, enabled: Boolean, onShow: (Capsule) -> Unit,
     corner: CapsuleCorner, onMoveTo: (CapsuleCorner) -> Unit, haptics: Boolean, insets: CapsuleInsets,
     modifier: Modifier = Modifier,
 ) {
     val sizes = VeloTheme.sizes
     val colors = VeloTheme.surface
+    val unit = VeloTheme.medium(1.dp)
     val view = LocalView.current
     val shown by rememberUpdatedState(corner)
     val moveTo by rememberUpdatedState(onMoveTo)
@@ -91,7 +94,7 @@ fun MinimizedPanes(
     val lift = remember { RowLift() }
     Row(
         // Its padding is what the drop's places ([capsulePlace]) are made of.
-        modifier.padding(insets.padding(corner)).onGloballyPositioned { lift.row = it }
+        modifier.testTag("minimized-panes").padding(insets.padding(corner)).onGloballyPositioned { lift.row = it }
             .graphicsLayer {
                 translationX = lift.offset.x
                 translationY = lift.offset.y
@@ -102,10 +105,12 @@ fun MinimizedPanes(
             .horizontalScroll(rememberScrollState()).semantics { contentDescription = "Minimized panes"; isTraversalGroup = true },
         horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact),
     ) {
-        for (capsule in capsules) {
+        for (capsule in capsules) key(capsule.block) {
+            val tag = "minimized-capsule-${capsule.block}"
+            val tile = capsule.tile
             var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
             Row(
-                Modifier.height(MinimizedCapsuleHeight).widthIn(max = sizes.menuMinWidth).glass()
+                Modifier.testTag(tag).height(MinimizedCapsuleHeight).widthIn(max = sizes.menuMinWidth).glass()
                     .alpha(if (enabled) 1f else 0.5f)
                     .onGloballyPositioned { placed = it }
                     .pointerInput(Unit) {
@@ -125,17 +130,36 @@ fun MinimizedPanes(
                     // No capsule takes a tap while the row is lifted: not the finger that holds it, nor another.
                     .clickable(enabled = enabled && !lift.lifted, role = Role.Button, onClick = { onShow(capsule) })
                     .semantics {
-                        contentDescription = "Show ${capsule.text}"
+                        contentDescription = capsuleDescription(capsule)
                         customActions = CapsuleCorner.entries.filter { it != corner }.map { c ->
                             CustomAccessibilityAction(moveCornerLabel(c)) { onMoveTo(c); true }
                         }
                     }
                     .padding(horizontal = sizes.rowPadding),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact),
+                horizontalArrangement = Arrangement.spacedBy(unit * 8),
             ) {
-                Icon(Icons.Default.Terminal, null, Modifier.size(sizes.iconSmall), tint = colors.onGlass)
-                Text(capsule.text, color = colors.onGlass, style = VeloTheme.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TabTile(
+                    brand = tile.brand,
+                    panes = 1,
+                    size = unit * CaptionTile,
+                    dot = tile.dot,
+                    ring = colors.glass,
+                    tag = "$tag-tile",
+                    contentDescription = null,
+                    byFace = true,
+                    progress = tile.progress,
+                )
+                // The capsule button says its name, program and status once; children stay silent to avoid double speech.
+                Text(
+                    capsule.text,
+                    Modifier.weight(1f, fill = false).testTag("$tag-title").semantics { hideFromAccessibility() },
+                    color = colors.onGlass,
+                    style = VeloTheme.type.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                CaptionActivityMark(capsule.mark, capsule.activity.indicator, unit, tag, spoken = false)
             }
         }
     }

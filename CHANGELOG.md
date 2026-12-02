@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+- Minimized pane capsules now show the pane's program icon and live work, progress, waiting, error, or completion status, keeping reports unread until the pane is restored.
+
 ## 2.21.0 - 2026-12-02
 
 ### Removed

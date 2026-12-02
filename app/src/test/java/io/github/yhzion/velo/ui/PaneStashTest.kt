@@ -5,10 +5,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.PaneAddress
+import io.github.yhzion.velo.SeenReport
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.TileBrand
+import io.github.yhzion.velo.ui.theme.TileDot
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,14 +49,26 @@ class PaneStashTest {
     fun capsulesListOnePerMinimizedLayerInOrder() {
         val window = WindowInfo("w", layout = tiled("a"), minimizedLayers = listOf(listOf("b"), listOf("c", "d"), emptyList()))
         val blocks = mapOf("b" to BlockInfo(title = "top"), "c" to BlockInfo(title = "", program = "vim"), "d" to BlockInfo(title = "x"))
-        assertEquals(listOf(Capsule("b", "top", 0), Capsule("c", "vim", 1)), capsules(window, blocks))
-        assertEquals(emptyList<Capsule>(), capsules(WindowInfo("w", layout = tiled("a")), blocks))
+        val state = UiState(session = "s", windows = listOf(window), blocks = blocks)
+        val readState = ActivityReadState()
+        assertEquals(
+            listOf(
+                Capsule("b", "top", 0),
+                Capsule("c", "vim", 1, TabTileLook(TileBrand.Vim, panes = 1, dot = null), TabActivity("vim", null, null, null)),
+            ),
+            capsules(state, window, readState, connected = true),
+        )
+        assertEquals(emptyList<Capsule>(), capsules(state, WindowInfo("w", layout = tiled("a")), readState, connected = true))
     }
 
     /** A capsule names its pane as every place does (#208, [paneName]), not by the server's label made from an ID. */
     @Test
     fun aCapsuleNamesItsPaneByTheOneRule() {
-        fun named(info: BlockInfo?) = capsules(WindowInfo("w", minimizedLayers = listOf(listOf("z"))), listOfNotNull(info?.let { "z" to it }).toMap()).single().name
+        fun named(info: BlockInfo?): String {
+            val window = WindowInfo("w", minimizedLayers = listOf(listOf("z")))
+            val state = UiState(session = "s", windows = listOf(window), blocks = listOfNotNull(info?.let { "z" to it }).toMap())
+            return capsules(state, window, ActivityReadState(), connected = true).single().name
+        }
         assertEquals("Terminal", named(null))
         assertEquals("Terminal", named(BlockInfo()))
         assertEquals("Terminal", named(BlockInfo(title = "  ", program = " ")))
@@ -69,18 +87,151 @@ class PaneStashTest {
     }
 
     @Test
+    fun capsuleDescriptionNamesActionProgramAndStatusOnce() {
+        assertEquals("Show top", capsuleDescription(Capsule("b", "top", 0)))
+        // Brand already matches the name (or its command alias): not repeated.
+        val claudeNamed = Capsule("c", "Claude Code", 1, TabTileLook(TileBrand.Claude, 1, null), TabActivity("claude", null, null, null))
+        assertEquals("Show Claude Code +1", capsuleDescription(claudeNamed))
+        val nvimNamed = Capsule("n", "nvim", 0, TabTileLook(TileBrand.Neovim, 1, null), TabActivity("nvim", null, null, null))
+        assertEquals("Show nvim", capsuleDescription(nvimNamed))
+        // Titled pane with unread permission: program and unread reason included.
+        val unreadPerm = Capsule(
+            "p", "Fix #460", 0,
+            TabTileLook(TileBrand.Claude, 1, TileDot.Waiting),
+            TabActivity("claude", TabIndicator.Permission, TabIndicator.Permission, null),
+        )
+        assertEquals("Show Fix #460, Claude Code, Unread, Waiting for approval", capsuleDescription(unreadPerm))
+        // Working with progress pie: progress percent included once.
+        val workingPie = Capsule(
+            "w", "Build", 0,
+            TabTileLook(TileBrand.Claude, 1, null, progress = 45),
+            TabActivity("claude", TabIndicator.Working, null, null),
+        )
+        assertEquals("Show Build, Claude Code, Working, 45%", capsuleDescription(workingPie))
+        // CodexActive already contains "Codex": program is not repeated.
+        val codexActive = Capsule(
+            "x", "Thread", 0,
+            TabTileLook(TileBrand.Codex, 1, null),
+            TabActivity("codex", TabIndicator.CodexActive, null, null),
+        )
+        assertEquals("Show Thread, Codex is active", capsuleDescription(codexActive))
+        // "omp" appears inside "Completed" as a substring, not as a word: program name must stay.
+        val ompDone = Capsule(
+            "m", "Build", 0,
+            TabTileLook(TileBrand.Omp, 1, TileDot.Unread),
+            TabActivity("omp", TabIndicator.Done, TabIndicator.Done, null),
+        )
+        assertEquals("Show Build, omp, Unread, Completed", capsuleDescription(ompDone))
+        // Disconnected active pane.
+        val offline = Capsule(
+            "o", "Build", 0,
+            TabTileLook(TileBrand.Zsh, 1, null),
+            TabActivity("zsh", TabIndicator.Offline, null, null),
+        )
+        assertEquals("Show Build, zsh, Disconnected", capsuleDescription(offline))
+    }
+
+    @Test
+    fun capsuleIconsMapAgentsShellsToolsAndUnidentifiedOrMissingBlocks() {
+        val cases = listOf(
+            "claude" to BlockInfo(title = "Fix #460", icon = "claude", program = "node") to TileBrand.Claude,
+            "claudeCli" to BlockInfo(program = "/usr/local/bin/claude-code") to TileBrand.Claude,
+            "codex" to BlockInfo(program = "codex") to TileBrand.Codex,
+            "gemini" to BlockInfo(icon = "gemini-cli", program = "node") to TileBrand.Gemini,
+            "zsh" to BlockInfo(program = "/bin/zsh") to TileBrand.Zsh,
+            "loginZsh" to BlockInfo(program = "-zsh") to TileBrand.Zsh,
+            "bash" to BlockInfo(program = "bash") to TileBrand.Bash,
+            "fish" to BlockInfo(program = "/usr/bin/fish") to TileBrand.Fish,
+            "vim" to BlockInfo(program = "vim") to TileBrand.Vim,
+            "nodeAgent" to BlockInfo(title = "agent", program = "node") to TileBrand.Claude,
+            "versionOnly" to BlockInfo(program = "2.1.329") to TileBrand.Terminal,
+            "blank" to BlockInfo(title = "Block 9ac42573", titleIsLabel = true) to TileBrand.Terminal,
+            "empty" to BlockInfo() to TileBrand.Terminal,
+        )
+        val window = WindowInfo(
+            "w",
+            layout = tiled("shell"),
+            minimized = true,
+            minimizedLayers = cases.map { listOf(it.first.first) } + listOf(listOf("missing")),
+        )
+        val state = UiState(
+            status = "connected",
+            session = "s",
+            window = "w",
+            windows = listOf(window),
+            blocks = mapOf("shell" to BlockInfo(program = "/bin/zsh")) + cases.associate { it.first },
+        )
+        val readState = ActivityReadState()
+        // A node pane with no block icon adopts the agent named by its live report online, and falls back to Node offline.
+        readState.update(PaneAddress("s", "w", "nodeAgent"), mapOf("turn" to SeenReport("working", "2026-12-02T09:00:00Z", agent = "claude")))
+        val built = capsules(state, window, readState, connected = true).associateBy { it.block }
+        for ((entry, expectedBrand) in cases) {
+            assertEquals(entry.first, expectedBrand, built.getValue(entry.first).tile.brand)
+        }
+        assertEquals(TileBrand.Node, capsules(state, window, readState, connected = false).associateBy { it.block }.getValue("nodeAgent").tile.brand)
+        assertEquals(TileBrand.Terminal, built.getValue("missing").tile.brand)
+        assertEquals("Terminal", built.getValue("missing").name)
+    }
+
+    @Test
+    fun wireSnapshotBeforeRecordsKeepsMinimizedCapsuleUnreadUntilRestored() {
+        val t1 = "2026-12-02T09:00:00.000001Z"
+        val t2 = "2026-12-02T09:00:01.000001Z"
+        val ms = Instant.parse(t1).toEpochMilli()
+        val decoded = UiState.decode(
+            """{
+                "status":"connected","session":"s","window":"w","focused":"sh",
+                "windows":[{"id":"w","layout":{"block":"sh"},"minimized":true,
+                    "minimizedBlocks":["cl"],"minimizedLayers":[["cl"]]}],
+                "blocks":{
+                    "sh":{"title":"alice@host:~","program":"/bin/zsh","activity":"idle"},
+                    "cl":{"title":"Review","icon":"claude","program":"node",
+                        "activity":"blocked","kind":"permission","since":$ms}
+                }
+            }""",
+        )
+        val window = decoded.windows.single()
+        val readState = ActivityReadState()
+        val owner = Any()
+        val shellAddr = PaneAddress("s", "w", "sh")
+        val claudeAddr = PaneAddress("s", "w", "cl")
+
+        // Only visible panes enter ActivityReadState.show; snapshot keeps minimized capsule unread.
+        assertEquals(listOf("sh"), keyboardPaneBlocks(window))
+        readState.show(owner, mapOf(shellAddr to decoded.blocks["sh"]))
+        val before = capsules(decoded, window, readState, connected = true).single()
+        assertEquals(TileBrand.Claude, before.tile.brand)
+        assertEquals(TabIndicator.Permission, before.activity.badge)
+        assertEquals(TileDot.Waiting, before.tile.dot)
+
+        // Restore -> visible -> show reads the snapshot; matching initial record stays read, newer record is unread.
+        val restoredWindow = window.copy(
+            minimized = false, minimizedBlocks = emptyList(), minimizedLayers = emptyList(),
+            floating = listOf(FloatingLayer("cl")),
+        )
+        val restoredState = decoded.copy(windows = listOf(restoredWindow))
+        assertTrue("cl" in keyboardPaneBlocks(restoredWindow))
+        readState.show(owner, mapOf(shellAddr to restoredState.blocks["sh"], claudeAddr to restoredState.blocks["cl"]))
+        readState.hide(owner)
+        readState.update(claudeAddr, mapOf("req" to SeenReport("blocked", t1, kind = "permission", agent = "claude")))
+        assertNull(readState.activity(restoredWindow.paneRow(restoredState, "s", "cl"), connected = true).badge)
+        readState.update(claudeAddr, mapOf("req" to SeenReport("blocked", t2, kind = "permission", agent = "claude")))
+        assertEquals(TabIndicator.Permission, capsules(decoded, window, readState, connected = true).single().activity.badge)
+    }
+
+    @Test
     fun capsulesAreShownOnlyOutsideTheOverviewAndAPaneMove() {
         val window = WindowInfo("w", layout = tiled("a"), minimizedLayers = listOf(listOf("b")))
-        val blocks = mapOf("b" to BlockInfo(title = "top"))
-        val shown = listOf(Capsule("b", "top", 0))
-        assertEquals(shown, shownCapsules(window, blocks, false, false))
-        assertEquals(emptyList<Capsule>(), shownCapsules(null, blocks, false, false))
-        assertEquals(emptyList<Capsule>(), shownCapsules(window, blocks, true, false))
+        assertTrue(hasShownCapsules(window, overviewShown = false, paneMoving = false))
+        assertFalse(hasShownCapsules(null, overviewShown = false, paneMoving = false))
+        assertFalse(hasShownCapsules(window, overviewShown = true, paneMoving = false))
         // A pane move has begun and the overview has not yet moved: no capsule for that frame.
-        assertEquals(emptyList<Capsule>(), shownCapsules(window, blocks, false, true))
+        assertFalse(hasShownCapsules(window, overviewShown = false, paneMoving = true))
+        assertFalse(hasShownCapsules(WindowInfo("w", layout = tiled("a")), overviewShown = false, paneMoving = false))
+        assertFalse(hasShownCapsules(WindowInfo("w", minimizedLayers = listOf(emptyList())), overviewShown = false, paneMoving = false))
         // Every pane of the tab is minimized, so nothing is drawn: the capsules stay.
         val allMinimized = WindowInfo("w", minimizedLayers = listOf(listOf("b")))
-        assertEquals(shown, shownCapsules(allMinimized, blocks, false, false))
+        assertTrue(hasShownCapsules(allMinimized, overviewShown = false, paneMoving = false))
     }
 
     @Test

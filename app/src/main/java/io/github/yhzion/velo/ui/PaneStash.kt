@@ -8,8 +8,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.HostConnection
-import io.github.yhzion.velo.core.BlockInfo
+import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.TileBrand
+import io.github.yhzion.velo.ui.theme.tileBrand
 
 /** Stashing a pane: minimizing its floating layer, floating a tiled pane first. */
 const val FloatAndMinimizeLabel = "Float and Minimize"
@@ -164,30 +166,84 @@ fun liftedFinger(pressed: Boolean, consumed: Boolean): LiftedFinger = when {
     else -> LiftedFinger.Drop
 }
 
-/** One minimized floating window: [block] is its first pane, [others] the panes beside it that come back with it. */
-data class Capsule(val block: String, val name: String, val others: Int) {
+/** Default tile for a capsule built without a pane's report: a single plain terminal tile. */
+private val PlainCapsuleTile = TabTileLook(TileBrand.Terminal, panes = 1, dot = null)
+
+/** Default activity for a capsule built without a pane's report. */
+private val IdleCapsuleActivity = TabActivity(icon = null, indicator = null, badge = null, since = null)
+
+/**
+ * One minimized floating window: [block] is its first pane, [others] the panes beside it that come back with it.
+ * [tile] and [activity] describe that first pane alone ([tabTile], [ActivityReadState.activity]).
+ */
+internal data class Capsule(
+    val block: String,
+    val name: String,
+    val others: Int,
+    val tile: TabTileLook = PlainCapsuleTile,
+    val activity: TabActivity = IdleCapsuleActivity,
+) {
     val text: String get() = if (others > 0) "$name +$others" else name
+    val mark: RowMark? get() = rowMark(activity.indicator, tile)
 }
 
-/** One capsule per minimized floating window of [window], in the layer stack's order, named by its first pane ([paneName], #208). */
-fun capsules(window: WindowInfo, blocks: Map<String, BlockInfo>): List<Capsule> =
-    window.minimizedLayers.mapNotNull { layer ->
+/**
+ * True when the pane area draws minimized capsules over [window]: not without a window, not while the tab overview
+ * is open or closing ([overviewShown]: its progress is above 0), and not from the first frame of a pane move
+ * ([paneMoving], which is set before the overview starts to open).
+ */
+fun hasShownCapsules(window: WindowInfo?, overviewShown: Boolean, paneMoving: Boolean): Boolean =
+    window != null && !overviewShown && !paneMoving && window.minimizedLayers.any { it.isNotEmpty() }
+
+/**
+ * One capsule per minimized floating window of [window] in [state], in the layer stack's order. Each uses only its
+ * first pane's own row ([WindowInfo.paneRow], #208) and a read-only lookup in [readState] ([ActivityReadState.activity]),
+ * so sibling panes never mix in and showing capsules never marks a report read.
+ */
+internal fun capsules(
+    state: UiState,
+    window: WindowInfo,
+    readState: ActivityReadState,
+    connected: Boolean,
+): List<Capsule> {
+    val session = state.session.orEmpty()
+    return window.minimizedLayers.mapNotNull { layer ->
         val first = layer.firstOrNull() ?: return@mapNotNull null
-        Capsule(first, paneName(blocks[first]), layer.size - 1)
+        val row = window.paneRow(state, session, first)
+        val activity = readState.activity(row, connected)
+        Capsule(first, row.name, layer.size - 1, tabTile(row, activity), activity)
     }
+}
 
 /** Shows [block]'s whole minimized floating window again, on top and focused. */
 internal fun HostConnection.showMinimized(session: String, window: String, block: String) =
     op("restorePane", "session" to session, "window" to window, "block" to block, "focus" to true)
 
 /**
- * The capsules the pane area draws over [window]: none without a window, none while the tab overview
- * is open or closing ([overviewShown]: its progress is above 0), and none from the first frame of a pane move
- * ([paneMoving], which is set before the overview starts to open). A tab whose panes are all
- * minimized has capsules too: they are the way back.
+ * What a screen reader says for a minimized pane's [capsule]: "Show <text>", then the program when [Capsule.name]
+ * does not already name it and it is known, then the status drawn on the capsule (an unread report, working with
+ * any progress percent, waiting or disconnected), each once.
  */
-fun shownCapsules(window: WindowInfo?, blocks: Map<String, BlockInfo>, overviewShown: Boolean, paneMoving: Boolean): List<Capsule> =
-    if (window == null || overviewShown || paneMoving) emptyList() else capsules(window, blocks)
+internal fun capsuleDescription(capsule: Capsule): String {
+    val tile = capsule.tile
+    val activity = capsule.activity
+    val program = tile.brand.takeIf { it != TileBrand.Terminal }?.label
+        ?: activity.icon?.trim()?.takeIf { it.isNotEmpty() }
+    val name = capsule.name.trim()
+    val programAlreadyNamed = program == null ||
+        program.equals(name, ignoreCase = true) ||
+        (tile.brand != TileBrand.Terminal && tileBrand(name) == tile.brand)
+    val status = when {
+        activity.badge != null -> "Unread, ${activity.badge.description}"
+        tile.progress != null -> "${(activity.indicator ?: TabIndicator.Working).description}, ${tile.progress}%"
+        capsule.mark != null -> activity.indicator?.description
+        else -> null
+    }
+    val statusNamesProgram = (status != null && status.split(", ").any { it.equals(program, ignoreCase = true) }) ||
+        (activity.badge == null && tile.progress == null && activity.indicator == TabIndicator.CodexActive && tile.brand == TileBrand.Codex)
+    val programPart = program?.takeIf { !programAlreadyNamed && !statusNamesProgram }
+    return listOfNotNull("Show ${capsule.text}", programPart, status).joinToString(", ")
+}
 
 /** True when the stage of [window] stays blank, for the capsules to bring a pane back: no pane is drawn and some are minimized. */
 fun blankStage(window: WindowInfo?): Boolean = window != null && !drawsPanes(window) && window.minimizedLayers.isNotEmpty()

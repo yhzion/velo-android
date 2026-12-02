@@ -826,9 +826,8 @@ internal fun Workspace(
             }
             val captionSaidNow = remember(captionSaid) { { captionSaid.value } }
             // The minimized floating windows, at the chosen corner. Not in the overview, which has no panes to bring one back to.
-            // Their capsules are named by their titles: read only where there are some.
-            val capsuleBlocks = if (window?.minimizedLayers.isNullOrEmpty()) state.blocks else conn.state.blocks
-            val minimized = shownCapsules(window, capsuleBlocks, overviewVisible, overview.paneMove != null)
+            // Only whether capsules show is read from the steady state here; [ShownMinimizedPanes] reads titles and reports.
+            val hasMinimized = hasShownCapsules(window, overviewVisible, overview.paneMove != null)
             val corner = shownCorner(s.capsuleCorner)
             Column(Modifier.fillMaxSize()) {
                 if (activeSearch != null) key(conn, activeSearch) {
@@ -952,12 +951,17 @@ internal fun Workspace(
                     // At a top corner the row starts below the panes' move handles and the input-paused capsule (top centre).
                     val topClearance = maxOf(PaneHandleStrip, sizes.overlayMargin + sizes.capsule)
                     // One row per tab: another tab shown during a drag ends it, and the row goes back with nothing saved.
-                    if (window != null && minimized.isNotEmpty()) key(window.id) {
-                        MinimizedPanes(minimized, conn.connected,
-                            onShow = { c -> state.session?.let { conn.showMinimized(it, window.id, c.block) } },
-                            corner = corner, onMoveTo = s::saveCapsuleCorner, haptics = s.haptics,
+                    if (window != null && hasMinimized) key(window.id) {
+                        ShownMinimizedPanes(
+                            conn = conn,
+                            connected = connected,
+                            windowId = window.id,
+                            corner = corner,
+                            onMoveTo = s::saveCapsuleCorner,
+                            haptics = s.haptics,
                             insets = CapsuleInsets(side = sizes.overlayPadding, top = topClearance + sizes.gapCompact),
-                            modifier = Modifier.align(corner.alignment()))
+                            modifier = Modifier.align(corner.alignment()),
+                        )
                     }
                     if (window != null) openPaneMenu?.let { b ->
                         PaneMenu(window, b, onDismiss = { menuFor = null }, conn = conn,
@@ -1031,7 +1035,7 @@ internal fun Workspace(
             // they stay clear of the soft keyboard. Two or more go side by side there, above the key bar. Last, so
             // they cover the pause layer.
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
-                lift = noticeLift(minimized.isNotEmpty(), corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
+                lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
@@ -1359,6 +1363,42 @@ private fun ShownCaption(
         zoom = zoom, paneName = { block -> conn.state.let { s -> shownWindow(s)?.let { zoomPaneName(s, it, block) }.orEmpty() } },
         // A zoom moves the focus, so it leaves the pane a notification opened, as a tap on another pane does.
         onZoom = { notification?.leave?.invoke(); conn.op("zoom", "block" to it) })
+}
+
+/**
+ * The minimized floating windows of [windowId] ([MinimizedPanes]), composed apart from [Workspace]: it reads the
+ * state with the titles and [HostConnection.activityReadState] inside a derived state, so new titles or sibling
+ * pane reports compose neither the workspace nor the capsules when the shown capsules do not change.
+ */
+@Composable
+private fun ShownMinimizedPanes(
+    conn: HostConnection,
+    connected: Boolean,
+    windowId: String,
+    corner: CapsuleCorner,
+    onMoveTo: (CapsuleCorner) -> Unit,
+    haptics: Boolean,
+    insets: CapsuleInsets,
+    modifier: Modifier = Modifier,
+) {
+    val shown by remember(conn, connected, windowId) {
+        derivedStateOf {
+            val live = conn.state
+            val tab = live.windows.firstOrNull { it.id == windowId }
+            if (tab == null) emptyList() else capsules(live, tab, conn.activityReadState, connected)
+        }
+    }
+    if (shown.isEmpty()) return
+    MinimizedPanes(
+        capsules = shown,
+        enabled = connected,
+        onShow = { c -> conn.state.session?.let { conn.showMinimized(it, windowId, c.block) } },
+        corner = corner,
+        onMoveTo = onMoveTo,
+        haptics = haptics,
+        insets = insets,
+        modifier = modifier,
+    )
 }
 
 /**

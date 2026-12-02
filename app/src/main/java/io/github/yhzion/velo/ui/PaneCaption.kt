@@ -1,15 +1,11 @@
 package io.github.yhzion.velo.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,8 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -121,16 +115,14 @@ internal fun TabCaption(
         Text(title, Modifier.weight(1f, fill).testTag("$tag-title")
             .then(if (titleSaid != null) Modifier.clearAndSetSemantics { text = AnnotatedString(titleSaid) } else Modifier), color = color, style = style, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
-        when (if (tile != null) rowMark(activity?.indicator, tile) else rowMark(activity?.indicator)) {
-            RowMark.Working -> WorkingDots(unit * 4, unit * 3, Modifier.testTag("$tag-working"),
-                description = activity?.indicator?.description ?: TabIndicator.Working.description, surfaceBackdrop = dotsBackdrop)
-            RowMark.Waiting -> Box(
-                Modifier.testTag("$tag-attention").size(unit * 8).background(VeloTheme.surface.warning, CircleShape)
-                    .semantics { contentDescription = activity?.indicator?.description.orEmpty() },
-            )
-            RowMark.Offline -> OfflineMark(VeloTheme.sizes.statusIcon * scale)
-            null -> Unit
-        }
+        CaptionActivityMark(
+            mark = if (tile != null) rowMark(activity?.indicator, tile) else rowMark(activity?.indicator),
+            indicator = activity?.indicator,
+            unit = unit,
+            tag = tag,
+            scale = scale,
+            dotsBackdrop = dotsBackdrop,
+        )
         trailing?.invoke(this)
     }
 }
