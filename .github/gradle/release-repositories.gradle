@@ -1,0 +1,18 @@
+// The release runtime uses these three jars that the Android test cache lacks.
+// Fetch their Maven Central metadata and artifacts from Google's published mirror.
+// All other components keep the repositories declared in settings.gradle.kts.
+settingsEvaluated { settings ->
+    settings.dependencyResolutionManagement.repositories.exclusiveContent {
+        forRepository {
+            settings.dependencyResolutionManagement.repositories.maven {
+                name = 'releaseCentralMirror'
+                url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            }
+        }
+        filter {
+            includeVersion('com.google.guava', 'guava', '33.3.1-android')
+            includeVersion('com.google.auto.value', 'auto-value-annotations', '1.6.3')
+            includeVersion('com.google.errorprone', 'error_prone_annotations', '2.28.0')
+        }
+    }
+}
