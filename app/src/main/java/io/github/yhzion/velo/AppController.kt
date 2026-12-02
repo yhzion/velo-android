@@ -18,6 +18,7 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.CapsuleCorner
+import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
 import io.github.yhzion.velo.ui.KeyFeelPreset
 import io.github.yhzion.velo.ui.PaneHighlight
 import io.github.yhzion.velo.ui.SshKept
@@ -283,7 +284,10 @@ class Settings(
     fun saveTailnetRan(v: Boolean) { if (v != tailnetRan) { tailnetRan = v; prefs.edit().putBoolean("tailnetRan", v).apply() } }
 
     companion object {
-        val ALL_KEYS = listOf("/", "Esc", "Tab", "BackTab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn", "~", "$", "|", "-", "Space", "Paste", "Backspace", "Delete")
+        val ALL_KEYS = listOf(
+            "/", "Esc", "Tab", "BackTab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right",
+            "Home", "End", "PgUp", "PgDn", "~", "$", "|", "&", ">", "-", "Space", "Paste", "Backspace", "Delete",
+        ) + FUNCTION_KEY_CODES.keys
         const val DEFAULT_KEY_BAR = "/,Ctrl,Esc,Tab,Left,Down,Up,Right,Backspace"
         const val DEFAULT_TAILNET_NAME = "velo"
         const val DEFAULT_DEVICE_ICON = "phone"

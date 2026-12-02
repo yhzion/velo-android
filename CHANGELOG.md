@@ -5,7 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
-- In Settings › Keyboard, you can add the dollar sign ($) to either key bar layout.
+- In Settings › Keyboard, you can add $, &, > and the F1 through F12 function keys to either key bar layout.
 
 ### Changed
 - A key at rest, or held down by a latched modifier, is drawn once into an image instead of anew in every frame, so each frame costs less: a working tab uses a fifth less of the phone's processor.

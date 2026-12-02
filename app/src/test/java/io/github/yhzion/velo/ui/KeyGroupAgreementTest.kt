@@ -30,6 +30,7 @@ class KeyGroupAgreementTest {
             val want = when (key) {
                 in modifiers -> KeyGroup.Modifiers
                 in navigation -> KeyGroup.Navigation
+                in FUNCTION_KEY_CODES -> KeyGroup.Function // A picker group with ordinary base caps.
                 else -> KeyGroup.Editing
             }
             assertEquals(key, want, keyGroup(key))

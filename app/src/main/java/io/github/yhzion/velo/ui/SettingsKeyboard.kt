@@ -86,6 +86,8 @@ fun keyTagId(key: String): String = when (key) {
     "~" -> "tilde"
     "$" -> "dollar"
     "|" -> "pipe"
+    "&" -> "ampersand"
+    ">" -> "greater-than"
     "-" -> "minus"
     "PgUp" -> "page-up"
     "PgDn" -> "page-down"
