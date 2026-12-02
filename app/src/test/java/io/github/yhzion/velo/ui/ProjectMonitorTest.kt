@@ -1,29 +1,69 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.PaneAddress
+import io.github.yhzion.velo.SeenReport
+import io.github.yhzion.velo.core.BlockInfo
+import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.TabInfo
+import io.github.yhzion.velo.core.UiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectMonitorTest {
-    private fun reading(vararg states: TabIndicator): MonitorReading {
-        val rows = states.mapIndexed { index, indicator ->
-            TabRow("s", "$index", "", "", null, "", 1, false, "idle", "", false, indicator = indicator)
+    private val remote = Remote("blue", "Build machine", "")
+    private val tab = TabInfo("w", "Builds", block = "p", terminalBlocks = listOf("p", "side"),
+        activity = "done", statusTitle = "Previous snapshot")
+    private val state = UiState(session = "a", sessions = listOf(SessionInfo("a", "Alpha", listOf(tab)),
+        SessionInfo("b", "Beta", listOf(tab.copy(activity = "working", statusTitle = "Publish APK"))),
+        SessionInfo("c", "Fetching")))
+    private val address = PaneAddress("a", "w", "p")
+
+    @Test fun namesEveryWatchedRecordAndIncludesUnselectedSessions() {
+        val store = mapOf(address to mapOf("main" to SeenReport("done", title = "Compile Android"),
+            "child" to SeenReport("blocked", kind = "question", title = "Select build", msg = "Which ABI?")),
+            address.copy(block = "side") to mapOf("lint" to SeenReport("error", title = "Lint Kotlin")))
+        val host = monitorHost(remote, true, state, store, null)
+        assertEquals(listOf("Compile Android", "Select build", "Lint Kotlin", "Publish APK"), host.tasks.map { it.title })
+        assertEquals("Which ABI?", host.tasks.single { it.status == MonitorState.Question }.detail)
+        assertEquals(3, host.sessions)
+        assertEquals(2, host.tabs)
+        assertEquals(1, host.unknownSessions)
+    }
+
+    @Test fun clearedOrEmptyRecordsOverrideSnapshotAndReadReceiptsNeverHideWork() {
+        for (baseline in listOf(emptyMap(), mapOf("old" to SeenReport("clear")))) {
+            val host = monitorHost(remote, true, state, mapOf(address to baseline), null)
+            assertEquals(listOf("Publish APK"), host.tasks.map { it.title })
         }
-        return monitorReading("Project", rows) { TabActivity(null, it.indicator, it.indicator, null) }
     }
 
-    @Test fun approvalsTakePriorityOverWorkingAndDoneTabs() {
-        assertEquals(MonitorReading("Project", "1 tab waiting for approval", true),
-            reading(TabIndicator.Working, TabIndicator.Permission, TabIndicator.Done))
+    @Test fun readsSelectedWindowWhenSessionInventoryIsPending() {
+        val live = UiState(session = "a", sessions = listOf(SessionInfo("a"), SessionInfo("b")),
+            windows = listOf(WindowInfo("win", layout = LayoutNode(block = "left"))),
+            blocks = mapOf("left" to BlockInfo(activity = "blocked", kind = "permission", statusTitle = "Deploy APK")))
+        val host = monitorHost(remote, true, live, emptyMap(), null)
+        assertEquals(1, host.unknownSessions)
+        assertEquals("Deploy APK", host.tasks.single().title)
+        assertEquals(MonitorState.Approval, host.tasks.single().status)
     }
 
-    @Test fun questionsStayDistinctUntilDifferentTypesOfInputArePending() {
-        assertEquals("2 tabs waiting for an answer", reading(TabIndicator.Question, TabIndicator.Question).status)
-        assertEquals("2 tabs waiting for input", reading(TabIndicator.Permission, TabIndicator.Question).status)
+    @Test fun olderSnapshotWithoutPaneIdsStillDescribesTheNamedTask() {
+        val legacy = tab.copy(block = null, terminalBlocks = emptyList(), statusTitle = "Legacy build")
+        val host = monitorHost(remote, true, state.copy(sessions = listOf(SessionInfo("a", tabs = listOf(legacy)))),
+            emptyMap(), null)
+        assertEquals("Legacy build", host.tasks.single().title)
     }
 
-    @Test fun emptyProjectDoesNotClaimCompletion() {
-        assertEquals("No reported activity", reading().status)
-        assertEquals(MonitorReading("Project", "2 tabs working"), reading(TabIndicator.Working, TabIndicator.CodexActive))
-        assertEquals(MonitorReading("Project", "1 tab failed", true), reading(TabIndicator.Error, TabIndicator.Working))
+    @Test fun idleShellDoesNotCountAsAJobAndDisconnectPreservesProvenance() {
+        val shell = tab.copy(activity = "idle", reportedIdle = false, statusTitle = "")
+        val offline = monitorHost(remote, false, state.copy(sessions = listOf(
+            SessionInfo("a", tabs = listOf(shell, shell.copy(id = "idle", reportedIdle = true))))), emptyMap(), 123L)
+        assertEquals(listOf(MonitorState.Idle), offline.tasks.map { it.status })
+        assertEquals(123L, offline.lastSeen)
+        assertTrue(MonitorOverview(listOf(offline)).ordered.isEmpty())
     }
 }

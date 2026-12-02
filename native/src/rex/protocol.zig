@@ -987,6 +987,10 @@ pub const Intent = union(enum) {
     detach,
     /// Resume a parked session, preferring this id when it is still listed.
     resume_session: ?[]const u8,
+    /// The project monitor is on screen (true) or gone (false), #461: while it is on, a parked
+    /// core reads every session's tabs as it reads the other sessions' tabs when one is
+    /// selected. Nothing is attached, selected or streamed for it.
+    monitor_overview: bool,
     /// The label prefix of the sessions that exist for this core; "" is no fence.
     fence: []const u8,
     /// Put `session` before session `before` in the server's order; null puts it at the end.
@@ -1019,7 +1023,7 @@ pub const UndoMove = union(enum) {
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
-/// detach, resumeSession{session?}, fence{prefix?},
+/// detach, resumeSession{session?}, monitorOverview{enabled}, fence{prefix?},
 /// moveSession{session,before?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1); a paste without `confirmed` is not confirmed. Everything returned
@@ -1031,7 +1035,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, detach, resumeSession, fence, moveSession };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, detach, resumeSession, monitorOverview, fence, moveSession };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1168,6 +1172,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         } },
         .detach => return .detach,
         .resumeSession => return .{ .resume_session = session },
+        .monitorOverview => return .{ .monitor_overview = model.boolean(model.get(root, "enabled")) orelse return .unknown },
         .fence => {
             const prefix = model.get(root, "prefix") orelse return .{ .fence = "" };
             return .{ .fence = model.str(prefix) orelse return .unknown };

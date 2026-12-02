@@ -1,0 +1,198 @@
+package io.github.yhzion.velo.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.yhzion.velo.R
+import java.text.DateFormat
+import java.util.Date
+
+private val secondary = Color(0xffb2bcb9)
+private val quiet = Color(0xff9eaba8)
+private val mint = Color(0xffa6e4d0)
+private val amber = Color(0xfff5cc83)
+private val coral = Color(0xffffaaa7)
+
+private fun units(count: Int, unit: String) = "$count $unit" + if (count == 1) "" else "s"
+
+private val MonitorState.tint get() = when (this) {
+    MonitorState.Approval, MonitorState.Question, MonitorState.Input -> amber
+    MonitorState.Failed -> coral
+    MonitorState.Working -> mint
+    else -> secondary
+}
+
+@Composable
+internal fun MonitorOverviewContent(overview: MonitorOverview, onShowControls: () -> Unit,
+    onBrightnessDrag: (Float) -> Unit, modifier: Modifier = Modifier) {
+    var details by rememberSaveable { mutableStateOf(false) }
+    if (details) {
+        BackHandler { details = false }
+        TaskDirectory(overview, { details = false }, modifier)
+        return
+    }
+    val controls by rememberUpdatedState(onShowControls)
+    val brighten by rememberUpdatedState(onBrightnessDrag)
+    val scroll = rememberScrollState()
+    val overflows = scroll.canScrollBackward || scroll.canScrollForward
+    val brightnessGesture = Modifier.pointerInput(Unit) {
+        detectVerticalDragGestures { change, distance ->
+            change.consume()
+            brighten(-distance / (size.height * 0.7f).coerceAtLeast(1f))
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls() } }
+        .then(if (overflows) Modifier else brightnessGesture), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth > maxHeight
+        val compact = maxHeight < 480.dp
+        val gap = if (compact) 5.dp else 16.dp
+        val rows = overview.ordered.take(if (wide) 3 else 2)
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(scroll, enabled = overflows)
+            .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = gap)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val connected = overview.hosts.count { it.online }
+                Text("$connected of ${units(overview.hosts.size, "remote")} online", Modifier.weight(1f),
+                    color = secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = onShowControls) { Text("Controls", color = secondary) }
+                TextButton(onClick = { details = true }) { Text("All tasks", color = mint) }
+            }
+            Spacer(Modifier.height(gap))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Image(painterResource(if (overview.attention) R.drawable.monitor_waiting else R.drawable.monitor_working),
+                    contentDescription = null, modifier = Modifier.size(if (compact) 42.dp else 56.dp))
+                Column {
+                    Text(overview.headline, color = overview.ordered.firstOrNull()?.status?.tint ?: Color.White,
+                        fontSize = if (compact) 23.sp else 28.sp, lineHeight = if (compact) 28.sp else 34.sp,
+                        fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val live = overview.hosts.filter { it.online }
+                    Text("${units(live.sumOf { it.sessions }, "session")} · ${units(live.sumOf { it.tabs }, "known tab")} · ${units(overview.ordered.size, "report")}",
+                        color = secondary, fontSize = 14.sp, lineHeight = 19.sp, minLines = if (compact) 1 else 2, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            val counts = MonitorState.entries.mapNotNull { state -> overview.counts[state]?.let { "$it ${state.label.lowercase()}" } }
+            Text(counts.joinToString("   ·   ").ifEmpty { "No current reports" }, color = secondary,
+                fontSize = 14.sp, lineHeight = 19.sp, minLines = if (compact) 1 else 2, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(gap))
+            for (task in rows) {
+                TaskEntry(task, compact = true, showDetail = !compact)
+                Spacer(Modifier.height(gap))
+            }
+            val unseen = overview.ordered.size - rows.size
+            if (unseen > 0 && !compact) TextButton(onClick = { details = true }) { Text("View $unseen more", color = mint) }
+            val missing = overview.hosts.filter { it.online }.sumOf { it.unknownSessions }
+            if (missing > 0) Text("Tab information unavailable for ${units(missing, "session")}", color = quiet, fontSize = 13.sp)
+            for (host in overview.hosts.filterNot { it.online }.take(1)) {
+                Text("${host.name} · ${lastSeen(host)}", color = quiet, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(if (compact) 8.dp else 36.dp))
+        }
+        if (overflows) Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(20.dp).then(brightnessGesture))
+    }
+}
+
+private fun lastSeen(host: MonitorHost): String = host.lastSeen?.let {
+    "Offline · last seen " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))
+} ?: "Offline · no previous observation"
+
+@Composable
+private fun TaskEntry(task: MonitorTask, compact: Boolean, previous: String? = null, showDetail: Boolean = true) {
+    Column(Modifier.fillMaxWidth()) {
+        val tab = if (!compact && task.tabName.isNotEmpty()) " / ${task.tabName}" else ""
+        Text("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}$tab",
+            color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp,
+            maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+        Text(task.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp,
+            maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+        if (showDetail) task.detail?.let { Text(it, color = secondary, fontSize = 15.sp, lineHeight = 20.sp,
+            maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis) }
+        previous?.let { Text(it, color = quiet, fontSize = 13.sp) }
+    }
+}
+
+@Composable
+private fun TaskDirectory(overview: MonitorOverview, back: () -> Unit, modifier: Modifier) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var hostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var state by rememberSaveable { mutableStateOf<String?>(null) }
+    val hosts = overview.hosts.associateBy { it.id }
+    val selectedHost = hosts[hostId]
+    val options = listOf(null to "All states", "pending" to "Needs input", "offline" to "Offline") +
+        MonitorState.entries.map { it.name to it.label }
+    val filtered = remember(overview, selectedHost?.id, state, query) {
+        val historical = overview.hosts.filterNot { it.online }.flatMap { it.tasks }
+        (overview.ordered + historical).filter { task ->
+            (selectedHost == null || task.hostId == selectedHost.id) && when (state) {
+                null -> true
+                "pending" -> task.status in listOf(MonitorState.Question, MonitorState.Approval, MonitorState.Input)
+                "offline" -> hosts[task.hostId]?.online == false
+                else -> task.status.name == state
+            } && (query.isBlank() || listOfNotNull(task.title, task.detail, task.hostName, task.sessionName, task.tabName,
+                task.status.label).any { it.contains(query.trim(), ignoreCase = true) })
+        }
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(query, selectedHost?.id, state) { listState.scrollToItem(0) }
+    // Keeping the filters in the scrolling content leaves them reachable with a large font or an open IME.
+    Box(modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth(), state = listState,
+            contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item(key = "tools") {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("All tasks", Modifier.weight(1f), color = Color.White, fontSize = 23.sp)
+                        TextButton(onClick = back) { Text("Back to monitor", color = mint) }
+                    }
+                    OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Search tasks") }, colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                            focusedLabelColor = mint, unfocusedLabelColor = secondary, cursorColor = mint))
+                    Row {
+                        Choice(selectedHost?.name ?: "All remotes", listOf(null to "All remotes") +
+                            overview.hosts.map { it.id to it.name }, { hostId = it }, Modifier.weight(1f))
+                        Choice(options.firstOrNull { it.first == state }?.second ?: "All states", options,
+                            { state = it }, Modifier.weight(1f))
+                    }
+                    Text(units(filtered.size, "matching report"), color = secondary, fontSize = 14.sp)
+                }
+            }
+            if (filtered.isEmpty()) item { Text("No matching task reports", color = secondary) }
+            items(filtered, key = { listOf(it.hostId, it.sessionId, it.tabId, it.paneId, it.recordId).joinToString { id -> "${id.length}:$id" } }) {
+                val host = hosts.getValue(it.hostId)
+                TaskEntry(it, compact = false, previous = if (host.online) null else lastSeen(host))
+            }
+            if (state == null || state == "offline") {
+                items(overview.hosts.filter { !it.online && it.tasks.isEmpty() && (selectedHost == null || it.id == selectedHost.id) &&
+                    it.name.contains(query.trim(), true) }) { Text("${it.name} · ${lastSeen(it)}", color = secondary) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choice(label: String, choices: List<Pair<String?, String>>, pick: (String?) -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick = { open = true }) { Text(label, color = mint, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { open = false; pick(id) }) }
+        }
+    }
+}

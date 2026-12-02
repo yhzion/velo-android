@@ -4666,6 +4666,237 @@ fn viewOfB(a: std.mem.Allocator, revision: i64) ![]u8 {
     }, true);
 }
 
+// ------------------------------------------------- the project monitor (#461)
+//
+// While the project monitor is on screen the app sends `monitorOverview` with `enabled` true
+// to every core, and false when it goes. A parked core (a remote in the background) then
+// reads every session's tabs, so the app can make its alert and activity targets from
+// `tabs` and `terminalBlocks`, without attaching, selecting or streaming anything.
+
+const monitor_on = "{\"op\":\"monitorOverview\",\"enabled\":true}";
+const monitor_off = "{\"op\":\"monitorOverview\",\"enabled\":false}";
+
+/// A core parked before it connected (`detach`), then bootstrapped with `session:a` and
+/// `session:b` and nothing attached: what a remote in the background holds.
+fn parkedCore(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    errdefer core.destroy();
+    core.command("{\"op\":\"detach\"}");
+    // No fence: the answer only lists the sessions and attaches none.
+    try answerFencedBootstrap(core, a, &.{ "a", "b" });
+    return core;
+}
+
+/// The `terminalBlocks` of a published tab, joined by spaces.
+fn terminalBlocksOf(a: std.mem.Allocator, tab: std.json.Value) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (model.items(model.get(tab, "terminalBlocks"))) |b| {
+        if (out.items.len > 0) try out.append(a, ' ');
+        try out.appendSlice(a, model.str(b) orelse return error.NotAString);
+    }
+    return out.items;
+}
+
+/// Nothing was attached, focused, owned, resized or streamed since the link came up.
+fn expectReadOnly(core: *Core) !void {
+    const methods = [_][]const u8{ "session.attach", protocol.methods.focusWindow, protocol.methods.focusBlock, own_block, resize, protocol.methods.dataConnect };
+    for (methods) |method| try testing.expectEqual(@as(usize, 0), queued(core, method));
+    try testing.expectEqual(@as(usize, 0), counts(core).panes);
+    try testing.expectEqual(@as(usize, 0), core.live_streams);
+}
+
+test "Core: a parked core reads every session's tabs while the project monitor is on screen, and stops after (#461)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try parkedCore(&recorder, a);
+    defer core.destroy();
+
+    // Parked as before: the sessions are listed, their tabs are not known, nothing is read.
+    try testing.expect(core.selected == null);
+    try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    try testing.expectEqual(@as(usize, 0), queued(core, view_method));
+    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+
+    // The monitor opens: one view request per session, and nothing else changes.
+    core.command(monitor_on);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:a"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 2), counts(core).follows);
+    try testing.expect(core.selected == null);
+    // The same intent again asks nothing twice.
+    const asked = sent(core);
+    core.command(monitor_on);
+    try testing.expectEqual(asked, sent(core));
+
+    try answer(core, try requestId(core, view_method, "\"session:a\""), try tabsView(a, "session:a", 3, "window:a1", &.{
+        .{ .window = "window:a1", .blocks = &.{"block:a1"} },
+    }, true));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try viewOfB(a, 7));
+
+    // Published as the other sessions of a core with a selection are: each session's tabs,
+    // with the terminal blocks the app makes its targets from. No session is shown.
+    try testing.expect(try recorder.lastValue(a, "session") == .null);
+    const tabs_a = try tabsOf(&recorder, a, "session:a");
+    try testing.expectEqual(@as(usize, 1), tabs_a.len);
+    try testing.expectEqualStrings("block:a1", try terminalBlocksOf(a, tabs_a[0]));
+    const tabs_b = try tabsOf(&recorder, a, "session:b");
+    try testing.expectEqual(@as(usize, 3), tabs_b.len);
+    try testing.expectEqualStrings("window:b2", field(tabs_b[1], "id"));
+    try testing.expectEqualStrings("block:b3", field(tabs_b[1], "block"));
+    try testing.expectEqualStrings("block:b2 block:b3", try terminalBlocksOf(a, tabs_b[1]));
+    try testing.expectEqual(@as(usize, 0), model.items(try recorder.lastValue(a, "windows")).len);
+    try testing.expectEqual(@as(usize, 0), (try recorder.lastValue(a, "blocks")).object.count());
+
+    // The tabs' terminals are asked what they run: a lead fully, a pane beside it by its
+    // process only (#226).
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, process_method, "block:a1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, process_method, "block:b2"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.terminalProgramStatus, "block:b2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.terminalProgramStatus, "block:b3"));
+    try answer(core, try requestId(core, process_method, "\"block:b3\""), "{\"foreground\":{\"name\":\"make\",\"cwd\":\"/srv/app\"}}");
+    try answer(core, try requestId(core, protocol.methods.terminalProgramStatus, "\"block:b3\""), "{\"records\":[{\"state\":\"working\"}]}");
+    try testing.expectEqualStrings("make", field((try tabsOf(&recorder, a, "session:b"))[1], "program"));
+    try testing.expectEqualStrings("working", field((try tabsOf(&recorder, a, "session:b"))[1], "activity"));
+
+    // Live: a terminal's change and a session's change are read as they come.
+    try blockEvent(core, "session:b", "block:b3", "process_changed", "{\"generation\":2}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, process_method, "block:b3"));
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 8, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .label = "editor", .blocks = &.{ "block:b2", "block:b3", "block:b5" }, .focused = "block:b3" },
+    }, true));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqualStrings("block:b2 block:b3 block:b5", try terminalBlocksOf(a, (try tabsOf(&recorder, a, "session:b"))[1]));
+    // A new session is read once; nothing is picked for the parked core.
+    core.receive("{\"type\":\"event\",\"seq\":60,\"payload\":{\"type\":\"session_created\",\"payload\":{\"session_id\":\"session:c\"}}}");
+    try answerList(core, a, &.{ "a", "b", "c" });
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:c"));
+    try answer(core, try requestId(core, view_method, "\"session:c\""), try tabsView(a, "session:c", 1, null, &.{}, true));
+    try testing.expect(try knowsTabs(&recorder, a, "session:c"));
+    try testing.expect(core.selected == null);
+
+    // An alert target of a parked tab is checked against the view the monitor holds: it
+    // needs no `session.view` of its own.
+    core.command(watch_b2);
+    try answer(core, (try pendingId(core, .pane_baseline)).?, "{\"records\":[]}");
+    const reports = recorder.reports.items.len;
+    try blockEvent(core, "session:b", "block:b2", "program_status_changed", "{\"record\":{\"state\":\"blocked\"}}");
+    try testing.expect(try pendingId(core, .pane_location) == null);
+    try testing.expectEqual(reports + 1, recorder.reports.items.len);
+    try expectReadOnly(core);
+
+    // The monitor closes while a view answer is still out: every follow goes at once, the
+    // parked default comes back, and nothing is read for it any more.
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":4}");
+    const late = try requestId(core, view_method, "\"session:a\"");
+    core.command(monitor_off);
+    const gone = counts(core);
+    try testing.expectEqual(@as(usize, 0), gone.follows + gone.leads + gone.beside + gone.panes);
+    for ([_][]const u8{ "session:a", "session:b", "session:c" }) |s| try testing.expect(!try knowsTabs(&recorder, a, s));
+    const quiet = sent(core);
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try blockEvent(core, "session:b", "block:b3", "process_changed", "{\"generation\":3}");
+    try answer(core, late, try tabsView(a, "session:a", 4, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"} }}, true));
+    try testing.expectEqual(quiet, sent(core));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
+
+    // Closed and opened again while the first opening's answer is out: that answer is not
+    // the new follow's, so the new one stays the one request in flight.
+    core.command(monitor_on);
+    const first = try requestId(core, view_method, "\"session:a\"");
+    core.command(monitor_off);
+    core.command(monitor_on);
+    const second = try requestId(core, view_method, "\"session:a\"");
+    try testing.expect(first != second);
+    const view_a = try tabsView(a, "session:a", 31, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"} }}, true);
+    try answer(core, first, view_a);
+    try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
+    const before_change = queuedFor(core, view_method, "session:a");
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":31}");
+    try testing.expectEqual(before_change, queuedFor(core, view_method, "session:a"));
+    try answer(core, second, view_a);
+    try testing.expect(try knowsTabs(&recorder, a, "session:a"));
+    try testing.expectEqual(before_change, queuedFor(core, view_method, "session:a"));
+    try expectReadOnly(core);
+
+    // A reconnect: the next bootstrap still attaches nothing and reads each session once more.
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.linkEnded();
+    }
+    try testing.expect(core.bootstrapWanted() == .none);
+    try answerFencedBootstrap(core, a, &.{ "a", "b", "c" });
+    try testing.expect(core.selected == null);
+    for ([_][]const u8{ "session:a", "session:b", "session:c" }) |s| try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, s));
+    try testing.expect(try knowsTabs(&recorder, a, "session:a"));
+    try expectReadOnly(core);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: with the project monitor on, parking and resuming keep every session's tabs without a gap (#461)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // A core with a selection follows the others already: the monitor asks nothing more.
+    const before = sent(core);
+    core.command(monitor_on);
+    try testing.expectEqual(before, sent(core));
+    try testing.expectEqual(@as(usize, 1), counts(core).follows);
+
+    // Parked with the monitor on: the session left is followed from the view it had, at once.
+    core.command("{\"op\":\"detach\"}");
+    try expectRequest(core, "session.detach", "{\"session_id\":\"session:a\"}");
+    try testing.expect(try recorder.lastValue(a, "session") == .null);
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:a")).len);
+    try testing.expectEqual(@as(usize, 3), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:a"));
+    try testing.expectEqual(@as(usize, 2), counts(core).follows);
+    // Its changes are read from here on.
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:a"));
+    const two_tabs = try tabsView(a, "session:a", 2, "window:a2", &.{
+        .{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" },
+        .{ .window = "window:a2", .blocks = &.{"block:a2"} },
+    }, false);
+    try answer(core, try requestId(core, view_method, "\"session:a\""), two_tabs);
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:a")).len);
+
+    // Resumed: attached again, and its tabs stay shown until the attach answers.
+    core.command("{\"op\":\"resumeSession\",\"session\":\"session:a\"}");
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:a\"}");
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:a")).len);
+    try answerAttach(core, two_tabs);
+    try testing.expectEqual(@as(usize, 1), counts(core).follows);
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:a")).len);
+
+    // The monitor closes while a session is selected: the others are still followed.
+    core.command(monitor_off);
+    try testing.expectEqual(@as(usize, 1), counts(core).follows);
+    // Parking without the monitor follows none, as before.
+    core.command("{\"op\":\"detach\"}");
+    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+    try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    // Nothing was focused, owned or streamed for the monitor.
+    for ([_][]const u8{ protocol.methods.focusWindow, protocol.methods.focusBlock, own_block, resize, protocol.methods.dataConnect }) |method|
+        try testing.expectEqual(@as(usize, 0), queued(core, method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: an attach answered session_not_found reports nothing and the first listed session is attached" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

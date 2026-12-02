@@ -37,6 +37,9 @@ internal class ActivityReadState(saved: String? = null, private val persist: (St
         for (receipt in receipts.takeLast(LIMIT)) remember(receipt)
     }
 
+    /** Current per-record reports, independent of whether the user has read a badge. */
+    fun reportedPanes(): Map<PaneAddress, Map<String, SeenReport>> = records.toMap()
+
     fun retainTargets(targets: Set<PaneAddress>) {
         records.keys.removeAll { it !in targets }
     }
