@@ -7,15 +7,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## 2.21.1 - 2026-12-03
 
 ### Fixed
-- Minimized pane capsules now show the pane's program icon and live work, progress, waiting, error, or completion status, keeping reports unread until the pane is restored.
-
-## 2.21.0 - 2026-12-02
-
-### Removed
-- Project monitor is removed, with its sidebar button and its command palette entry. It was only in Edge builds and was never part of a stable release.
-
-### Fixed
 - A pane keeps its text size after you visit a tab of another session and come back.
+- Minimized pane capsules now show the pane's program icon and live work, progress, waiting, error, or completion status, keeping reports unread until the pane is restored.
 
 ## 2.20.1 - 2026-12-02
 
