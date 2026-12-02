@@ -391,7 +391,14 @@ class HostConnection(
     fun surface(block: String, s: Surface?, w: Int, h: Int) {
         if (destroyed) return
         measureShownPane(block, s, w, h)
+        // A pane remade after its session was away, or after a reconnect, comes back at the text
+        // size it had: the core's entry starts at the base size, so a kept scale goes in first and
+        // the first fit is asked for at that scale. The fit after the surface covers an entry that
+        // was not there yet for the scale.
+        val scale = scales.of(block)
+        if (s != null && scale != 1f) VeloCore.paneScale(core, block, scale, false)
         VeloCore.paneSurface(core, block, s, w, h)
+        if (s != null && scale != 1f) fit(block)
     }
     /**
      * [surface] for a pane that is drawn but not shown (the tab overview): nothing is taken and
@@ -680,7 +687,7 @@ class HostConnection(
         // Waiting for the node is connecting, whatever the core says before its first dial. That is the
         // only state whose steady copy is made here: the delivered copy has the core's status.
         val next = if (waiting) delivery.state.copy(status = "connecting") else delivery.state
-        scales.retain(next.blocks.keys)
+        scales.retain(next)
         cover.keep(next.blocks.keys)
         val wasConnected = connected
         val wasParked = parked

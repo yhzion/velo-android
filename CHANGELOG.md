@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+- A pane keeps its text size after you visit a tab of another session and come back.
+
 ## 2.21.0 - 2026-12-02
 
 ### Removed

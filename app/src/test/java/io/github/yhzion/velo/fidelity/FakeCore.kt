@@ -32,6 +32,20 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
+        /** Each pane scale sent, as (block, scale, live), since a test last cleared it. */
+        val paneScales = mutableListOf<Triple<String, Float, Boolean>>()
+
+        @JvmStatic @Implementation fun paneScale(core: Long, block: String, scale: Float, live: Boolean) {
+            paneScales += Triple(block, scale, live)
+        }
+
+        /** Each command sent, since a test last cleared it. */
+        val commands = mutableListOf<String>()
+
+        @JvmStatic @Implementation fun command(core: Long, json: String) {
+            commands += json
+        }
+
         /** Each key a pane was sent, as (block, keyCode, action), since a test last cleared it. */
         val keys = mutableListOf<Triple<String, Int, Int>>()
 
@@ -72,8 +86,14 @@ fun fakeConnection(context: Context, state: UiState, url: String = "https://${st
     return HostConnection(url, env, initiallyParked = false, onConnectivityChanged = {}).also { it.publish(state) }
 }
 
+private val published = java.util.Collections.synchronizedMap(java.util.WeakHashMap<HostConnection, Long>())
+
 /** This connection shows [state] as if the core had published it: applied on the main thread's next turn. */
-fun HostConnection.publish(state: UiState) = onState(1, true, stateJson.encodeToString(UiState.serializer(), state))
+fun HostConnection.publish(state: UiState) {
+    val gen = (published[this] ?: 1L) + 1
+    published[this] = gen
+    onState(gen, true, stateJson.encodeToString(UiState.serializer(), state))
+}
 
 /** A [fakeConnection] for this composition, destroyed when it leaves. */
 @Composable
