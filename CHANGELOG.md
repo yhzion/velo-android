@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.20.0 - 2026-12-02
+
 ### Added
 - In Settings › Keyboard, you can add $, &, > and the F1 through F12 function keys to either key bar layout.
 
