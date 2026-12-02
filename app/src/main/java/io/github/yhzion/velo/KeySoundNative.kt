@@ -77,9 +77,9 @@ object KeySoundNative {
      */
     @JvmStatic external fun measure(on: Boolean)
     /**
-     * The last sounds asked for by time ([playAt], [tickAt]), two numbers each: when it was asked to be heard, and when
-     * its first frame was placed to be heard by the stream's timestamps (-1 when the stream could not say yet), each
-     * in ns on `System.nanoTime`'s clock. Null without memory.
+     * The last timestamped sounds ([playAt], [tickAt]) requested while [measure] was on, two numbers each: the requested
+     * time and the time the stream placed the first frame (-1 without a stream timestamp), in ns on `System.nanoTime`'s
+     * clock. Ending measurement leaves those entries available; ordinary playback adds none. Null without memory.
      */
     @JvmStatic external fun onsets(): LongArray?
     /**

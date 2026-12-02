@@ -66,7 +66,6 @@ import io.github.yhzion.velo.ui.theme.TagBadge
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.paragraph
-import io.github.yhzion.velo.ui.theme.rounded
 import kotlinx.coroutines.withContext
 import java.io.IOException
 

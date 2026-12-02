@@ -3,7 +3,6 @@ package io.github.yhzion.velo
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.ApplicationInfo
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
 import android.view.KeyEvent

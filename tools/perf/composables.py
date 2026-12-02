@@ -18,12 +18,11 @@ PKG = os.environ.get("VELO_PKG", "io.github.yhzion.velo")
 tp = TraceProcessor(trace=sys.argv[1])
 limit = int(sys.argv[2]) if len(sys.argv) > 2 else 40
 rows = list(tp.query(f"""
-  with s as (select s.id, s.dur, s.name, s.depth from slice s
+  with s as (select s.id, s.dur, s.name from slice s
              join thread_track tt on s.track_id = tt.id join thread t using(utid) join process p using(upid)
              where (p.name = '{PKG}' or substr(p.name, 1, length('{PKG}') + 1) = '{PKG}:') and t.tid = p.pid and s.name like '%.kt:%')
   select s.name, count(*) n, sum(s.dur) incl,
-         sum(s.dur - ifnull((select sum(c.dur) from slice c where c.parent_id = s.id), 0)) self,
-         min(s.depth) d
+         sum(s.dur - ifnull((select sum(c.dur) from slice c where c.parent_id = s.id), 0)) self
   from s group by s.name order by incl desc"""))
 states = list(tp.query("select count(*) n from slice where name = 'Core.publishState'"))[0].n
 print(f"{len(rows)} composables, {states} state deliveries")

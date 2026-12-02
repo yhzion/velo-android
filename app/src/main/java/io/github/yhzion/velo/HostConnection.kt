@@ -43,7 +43,7 @@ class CoreEnv(
     val rasterizer: GlyphRasterizer,
     val settings: Settings,
     val store: HostStore,
-    /** Debug checks limit the core's session selection before it can open a data stream. */
+    /** Null skips debug fences. Even an empty prefix opts in before dialing, so a later fence knows our sessions. */
     val fencePrefix: String? = null,
     /**
      * Debug builds log each pane focus and tab selection the app hands the core, so the
@@ -195,7 +195,7 @@ class HostConnection(
     private val core: Long = VeloCore.start(this, env.caDirs, env.pxPerSp)
 
     init {
-        env.fencePrefix?.takeIf { it.isNotEmpty() }?.let { op("fence", "prefix" to it) }
+        env.fencePrefix?.let { op("fence", "prefix" to it) }
         pushSettings()
         // Bootstrap can start streams before main learns that the control link is up.
         if (parked) {

@@ -424,7 +424,7 @@ class AppController(
         settings = settings,
         store = store,
         fencePrefix = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
-            prefs.getString("debugFencePrefix", null) else null,
+            prefs.getString("debugFencePrefix", null).orEmpty() else null,
         logSelections = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
     )
     private val tailnetDir = File(context.filesDir, "tailscale")
@@ -506,10 +506,7 @@ class AppController(
     // A node that never ran (no login yet) is not waited for: the system network is the only way.
     private val remotes = RemoteConnections(store) { url, initiallyParked, onConnectivityChanged ->
         val remote = store.remotes().first { it.url == url }
-        // The labels of the panes of sessions whose tabs are not known; the others are read from the state when used.
-        var labels = emptyMap<PaneAddress, String>()
-        var tabs = emptyMap<PaneAddress, Pair<String, String>>()
-        var catalog: PaneStructure? = null
+        val activityTargets = PaneAlertTargets(remote.id, paneAlerts)
         // An ssh login's first dial waits for the pool, whose setup runs on its own thread;
         // its first status may be the one it starts with, so the poll is not left to a change.
         if (isSshLocator(url)) {
@@ -530,23 +527,17 @@ class AppController(
             },
             onForwardsChanged = ::updateBackground,
             updateActivityTargets = update@{ conn, state ->
-                val structure = paneStructure(state.sessions)
-                if (catalog == structure) return@update
-                catalog = structure
-                val unknown = state.sessions.filter { it.tabs == null }.map { it.id }.toSet()
-                labels = labels.filterKeys { it.session in unknown }
-                tabs = paneTabs(state.sessions, tabs.filterKeys { it.session in unknown })
-                val targets = tabs.keys + labels.keys + paneAlerts.forRemote(remote.id).map { it.target }
-                paneAlerts.retainTargets(remote.id, targets)
+                val targets = activityTargets.update(state.sessions) ?: return@update
                 conn.activityReadState.retainTargets(targets)
                 conn.watchPanes(targets)
             },
         ).also { conn ->
             conn.receivePaneReport = { c, report ->
-                val alerts = paneAlerts.receive(remote.id, report, paneLabel(remote.label, c.state.sessions, tabs[report.target]) ?: labels[report.target])
+                val label = saved.firstOrNull { it.id == remote.id }?.label ?: remote.label
+                val alerts = activityTargets.receive(label, c.state.sessions, report)
                 c.activityReadState.update(report.target, paneAlerts.records(remote.id, report.target))
                 if (c.state.status == "connected") c.noteActivity()
-                deliver(alerts.map { target -> paneLabel(remote.label, c.state.sessions, tabs[target.subscription.target])?.let { target.copy(location = it) } ?: target }, c)
+                deliver(alerts, c)
             }
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
         }
@@ -1165,21 +1156,61 @@ internal data class PaneStructure(val sessions: List<SessionPanes>)
 internal fun paneStructure(sessions: List<SessionInfo>): PaneStructure =
     PaneStructure(sessions.map { s -> SessionPanes(s.id, s.tabs != null, s.tabs.orEmpty().map { t -> t.id to t.terminalBlocks }) })
 
-/** Each terminal block of each known tab, with the session and the tab it is in, and [kept] (a session whose tabs are not known). */
-internal fun paneTabs(sessions: List<SessionInfo>, kept: Map<PaneAddress, Pair<String, String>>): Map<PaneAddress, Pair<String, String>> = buildMap {
-    putAll(kept)
-    for (session in sessions) for (tab in session.tabs.orEmpty()) {
-        for (block in tab.terminalBlocks) put(PaneAddress(session.id, tab.id, block), session.id to tab.id)
-    }
-}
+/** Per connection. Only sessions with unknown tabs may borrow names and addresses from an older state. */
+internal class PaneAlertTargets(private val remoteId: String, private val store: PaneAlertStore) {
+    private var structure: PaneStructure? = null
+    private var latestSessions = emptyList<SessionInfo>()
+    private data class TabName(val session: String, val title: String)
+    private val remembered = mutableMapOf<PaneAddress, TabName>()
 
-/**
- * What a notification calls the pane of [tab] in [session]: the remote, the session and the tab's current name.
- * Read from the state of when the alert is delivered, since it arrives after the state that named its target.
- */
-internal fun paneLabel(remote: String, sessions: List<SessionInfo>, tab: Pair<String, String>?): String? {
-    tab ?: return null
-    val session = sessions.firstOrNull { it.id == tab.first } ?: return null
-    val info = session.tabs?.firstOrNull { it.id == tab.second } ?: return null
-    return listOf(remote, session.label, info.displayName(session.id)).filter { it.isNotBlank() }.joinToString(" · ")
+    /** Null means the watch list need not be updated. A title-only update still replaces the last known names. */
+    fun update(sessions: List<SessionInfo>): Set<PaneAddress>? {
+        val previous = latestSessions
+        latestSessions = sessions
+        if (sessions === previous && structure != null) return null
+        val next = paneStructure(sessions)
+        if (structure == next) return null
+        structure = next
+
+        val unknown = sessions.filter { it.tabs == null }.mapTo(mutableSetOf()) { it.id }
+        remembered.keys.removeAll { it.session !in unknown }
+        for (session in previous) {
+            if (session.id !in unknown) continue
+            for (tab in session.tabs.orEmpty()) {
+                if (tab.terminalBlocks.isEmpty()) continue
+                val name = TabName(session.label, tab.displayName(session.id))
+                for (block in tab.terminalBlocks) remembered[PaneAddress(session.id, tab.id, block)] = name
+            }
+        }
+        val targets = buildSet {
+            addAll(remembered.keys)
+            for (session in sessions) for (tab in session.tabs.orEmpty()) {
+                for (block in tab.terminalBlocks) add(PaneAddress(session.id, tab.id, block))
+            }
+            store.forRemote(remoteId).mapTo(this) { it.target }
+        }
+        store.retainTargets(remoteId, targets)
+        return targets
+    }
+
+    fun receive(remoteLabel: String, sessions: List<SessionInfo>, report: PaneReport): List<PaneAlert> {
+        val label = label(remoteLabel, sessions, report.target)
+        val alerts = store.receive(remoteId, report, label)
+        // A batch belongs to one pane. Explicit subscriptions keep their saved label in the store,
+        // but their notifications, like automatic ones, should show the current location.
+        return if (label != null && alerts.isNotEmpty() && alerts.first().location != label) {
+            alerts.map { it.copy(location = label) }
+        } else alerts
+    }
+
+    private fun label(remote: String, sessions: List<SessionInfo>, target: PaneAddress): String? {
+        val session = sessions.firstOrNull { it.id == target.session } ?: return null
+        val tabs = session.tabs
+        val name = if (tabs == null) remembered[target] ?: return null else {
+            val tab = tabs.firstOrNull { it.id == target.window } ?: return null
+            if (target.block !in tab.terminalBlocks) return null
+            TabName(session.label, tab.displayName(session.id))
+        }
+        return listOf(remote, session.label.ifBlank { name.session }, name.title).filter { it.isNotBlank() }.joinToString(" · ")
+    }
 }

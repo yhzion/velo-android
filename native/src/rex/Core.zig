@@ -1015,7 +1015,10 @@ pub const Core = struct {
     /// The fence (intent `fence`): with a prefix, a session exists for this core only
     /// when its label starts with it or this core created it. "" is no fence.
     fence_prefix: []u8 = &.{},
-    /// Sessions this core created (`session.create` answers) since it started. Owned keys.
+    /// The first fence command opts in, even if its prefix is empty. Lifting the fence
+    /// does not stop tracking: a later prefix must still recognize our earlier creates.
+    track_creations: bool = false,
+    /// Owned session ids from `session.create` answers since opting in.
     made: std.StringHashMapUnmanaged(void) = .empty,
     /// A fenced core's panes outlived the control connection. Their stream restarts
     /// and new input wait for the selected session's attach answer.
@@ -3531,8 +3534,7 @@ pub const Core = struct {
                 if (err) |e| return self.noteResponseError(e);
                 const id = model.str(model.get(payload orelse .null, "session_id")) orelse
                     return self.noteError("bad_response", "session.create named no session");
-                // Its own session exists for this core whatever its label.
-                if (!self.made.contains(id)) if (gpa.dupe(u8, id)) |copy| {
+                if (self.track_creations and !self.made.contains(id)) if (gpa.dupe(u8, id)) |copy| {
                     self.made.put(gpa, copy, {}) catch gpa.free(copy);
                 } else |_| {};
                 // The server does not attach the caller; switch to it like a session tap.
@@ -4244,11 +4246,11 @@ pub const Core = struct {
     // ---------------------------------------------------------------- the fence
     //
     // A debug build runs against servers whose other sessions are in use, and new ones
-    // appear while it runs. The app names a label prefix once (intent `fence`); from then
-    // on a session exists for this core only when its label starts with the prefix or the
-    // core created it. `sessions` holds no other session, so the state, the pick, the
-    // neighbour rule and the follows cannot reach one, and whatever still names one (a
-    // user intent, an event, a bootstrap answer) is dropped where it comes in. A release
+    // appear while it runs. Before connecting, the debug app sends `fence` even if its
+    // prefix is empty. While a prefix is set, a session exists for this core only when
+    // its label starts with the prefix or the core created it. The state, the pick, the
+    // neighbour rule and the follows see only those sessions. An intent, event or bootstrap
+    // answer that still names another session is dropped where it comes in. A release
     // build sends no fence.
 
     /// A session with this label is one of this core's.
@@ -4306,6 +4308,7 @@ pub const Core = struct {
     /// read again, for the sessions that exist now.
     fn setFence(self: *Core, prefix: []const u8) void {
         const gpa = self.gpa;
+        self.track_creations = true;
         if (std.mem.eql(u8, prefix, self.fence_prefix)) return;
         const copy = gpa.dupe(u8, prefix) catch return;
         gpa.free(self.fence_prefix);

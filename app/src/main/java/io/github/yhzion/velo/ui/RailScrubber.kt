@@ -457,15 +457,14 @@ internal fun RailScrubber(
             }
         }
         // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them.
-        if (wheel != null) for (i in (front - 3)..(front + 3)) {
-            if (i !in 0 until count) continue
+        if (wheel != null) for (i in drumTitleRange(front, count)) {
             val window = turned[i]
             key(window.id) {
                 Column(
                     // The slider says the window in front; the titles are only seen.
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().height(TitleHeight).padding(horizontal = 4.dp).clearAndSetSemantics {}.graphicsLayer {
                         val o = open.value.coerceIn(0f, 1f)
-                        val angle = (i - position) * WheelTitleAngle * (0.3f + 0.7f * o)
+                        val angle = drumTitleAngle(i, position, o)
                         val rad = Math.toRadians(angle.toDouble())
                         val c = cos(rad).toFloat()
                         val depth = eye / (eye - radius * (c - 1f))
@@ -476,7 +475,7 @@ internal fun RailScrubber(
                         scaleX = depth
                         scaleY = depth
                         val near = (1f - abs(i - position)).coerceAtLeast(0f)
-                        alpha = if (abs(angle) >= 88f) 0f else c.pow(1.3f) * (0.5f + 0.5f * near) * o
+                        alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * (0.5f + 0.5f * near) * o else 0f
                     },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),

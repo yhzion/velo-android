@@ -155,15 +155,18 @@ class WindowWheelTest {
 
     @Test
     fun theDrumShowsThreeTitlesEachSideTurnedLessThanARightAngle() {
-        val titles = drumTitles(position = 5f, count = 12, open = 1f)
-        assertEquals((3..7).toList(), titles.map { it.index })
-        assertEquals(0f, titles.first { it.index == 5 }.angle, 0f)
-        assertEquals(WheelTitleAngle, titles.first { it.index == 6 }.angle, 1e-4f)
-        // Near an end there are fewer; a closed drum shows none.
-        assertEquals(listOf(0, 1, 2), drumTitles(0f, 12, 1f).map { it.index })
-        assertTrue(drumTitles(5f, 12, 0f).isEmpty())
-        // Opening, the titles unroll from the front.
-        assertTrue(drumTitles(5f, 12, 0.2f).first { it.index == 6 }.angle < WheelTitleAngle)
+        assertEquals(2..8, drumTitleRange(front = 5, count = 12))
+        assertEquals(0..3, drumTitleRange(front = 0, count = 12))
+        assertEquals(8..11, drumTitleRange(front = 11, count = 12))
+        assertTrue(drumTitleRange(front = 0, count = 0).isEmpty())
+        assertEquals(0f, drumTitleAngle(5, 5f, 1f), 0f)
+        assertEquals(-30f, drumTitleAngle(4, 5f, 1f), 1e-4f)
+        assertEquals(22.5f, drumTitleAngle(6, 5.25f, 1f), 1e-4f)
+        assertEquals(13.2f, drumTitleAngle(6, 5f, 0.2f), 1e-4f)
+        assertTrue(drumTitleVisible(-87f, 1f))
+        assertFalse(drumTitleVisible(-88f, 1f))
+        assertFalse(drumTitleVisible(90f, 1f))
+        assertFalse(drumTitleVisible(0f, 0f))
     }
 
     @Test

@@ -17,7 +17,7 @@ object KeyLayoutNative {
     /** The [key]'s group: [GROUP_ESCAPE], [GROUP_BASE], [GROUP_MODIFIER] or [GROUP_NAVIGATION]. */
     @JvmStatic external fun group(key: String): Int
     /**
-     * Where a drop at ([x], [y]) px of the bar lands, packed: [DROP_OFF], else the column in bits 0-15, the row in bits
+     * Where a drop at ([x], [y]) px of the bar lands, packed: -1 off the bar, else the column in bits 0-15, the row in bits
      * 16-23 and [DROP_EXTRA] for the extra column. The bar has [columns] × [rows] cells of [cellWidth] × [cellHeight],
      * [gap] apart and [padding] from its edges, is scrolled by [scroll] and [width] wide; [extra] offers the column
      * past the last.
@@ -65,8 +65,6 @@ object KeyLayoutNative {
     const val DIRECTION_LEFT = 2
     const val DIRECTION_RIGHT = 3
 
-    /** A drop off the bar (`packDrop`). */
-    const val DROP_OFF = -1
     /** The bit of a drop on the extra column (`packDrop`). */
     const val DROP_EXTRA = 1 shl 24
 }

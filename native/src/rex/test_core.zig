@@ -5251,6 +5251,60 @@ test "fence: a session made later by someone else, without the prefix, is never 
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "without a fence command, create and reattach need no creation history" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+    try answer(core, registerBootstrap(core), "{\"attach_all\":{\"sessions\":[]}}");
+
+    core.command("{\"op\":\"newSession\"}");
+    try answer(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "{\"session_id\":\"session:a\"}");
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:a\"}");
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        try testing.expect(core.made.capacity() == 0);
+        const wanted = core.bootstrapWanted();
+        try testing.expect(wanted == .session);
+        try testing.expectEqualStrings("session:a", wanted.session);
+    }
+    try reconnect(core, null);
+    try testing.expectEqualStrings("session:a", core.selected.?);
+}
+
+test "fence: reattach recognizes sessions created before setting the prefix and while it was lifted" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+    core.command("{\"op\":\"fence\",\"prefix\":\"\"}"); // Debug app with no configured prefix.
+    try answerFencedBootstrap(core, a, &.{ "m1", "x1" });
+    core.command("{\"op\":\"newSession\"}");
+    try answer(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "{\"session_id\":\"session:new\"}");
+
+    core.command("{\"op\":\"fence\",\"prefix\":\"mine-\"}");
+    try answerList(core, a, &.{ "m1", "x1", "new" });
+    try testing.expectEqualStrings("session:m1 session:new", try sessionIds(&recorder, a));
+
+    // Create while the fence is lifted, then replace it and drop the link. 'm1'
+    // matches the new prefix and comes first, so a fresh pick cannot pass for reattach.
+    core.command("{\"op\":\"fence\"}");
+    core.command("{\"op\":\"newSession\"}");
+    try answer(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "{\"session_id\":\"session:later\"}");
+    core.command("{\"op\":\"fence\",\"prefix\":\"mine-m\"}");
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try answerFencedBootstrap(core, a, &.{ "m1", "x1", "new", "later" });
+    try testing.expectEqualStrings("session:m1 session:new session:later", try sessionIds(&recorder, a));
+    try expectRequest(core, "session.attach", "{\"session_id\":\"session:later\"}");
+    try testing.expectEqual(@as(usize, 0), naming(core, "\"session:x1\""));
+}
+
 test "fence: a session this core created is kept although its label lacks the prefix" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

@@ -81,9 +81,9 @@ func tailscale_logout(sd C.int) C.int {
 	return s.recErr(lc.Logout(ctx))
 }
 
-// tailscale_https_get GETs url over the tailnet within timeoutMs and writes the HTTP
-// status, and at most 64 KiB of the body as a malloc'd NUL-terminated string the caller
-// frees, to *status_out and *body_out.
+// tailscale_https_get GETs url over the tailnet within timeoutMs. Discovery only reads a
+// 200 response: for that status *bodyOut holds up to 64 KiB as a malloc'd NUL-terminated
+// string the caller frees. Other HTTP statuses return no body.
 //
 //export tailscale_https_get
 func tailscale_https_get(sd C.int, url *C.char, timeoutMs C.int, statusOut *C.int, bodyOut **C.char) C.int {
@@ -103,11 +103,14 @@ func tailscale_https_get(sd C.int, url *C.char, timeoutMs C.int, statusOut *C.in
 		return s.recErr(err)
 	}
 	defer resp.Body.Close()
+	*statusOut = C.int(resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		return 0
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return s.recErr(err)
 	}
-	*statusOut = C.int(resp.StatusCode)
 	*bodyOut = (*C.char)(C.CBytes(append(body, 0)))
 	return 0
 }
