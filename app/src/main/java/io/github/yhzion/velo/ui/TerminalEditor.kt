@@ -220,7 +220,6 @@ internal class TerminalEditor(
     private val paste: (String) -> Unit = commit,
     private val latinFinal: () -> Boolean = { true },
     private val content: (InputContentInfo, Int) -> Boolean = { _, _ -> false },
-    private val textSubmitted: () -> Unit = {},
 ) : BaseInputConnection(view, true) {
     private var closed = false
     init { state.attach(this) }
@@ -331,9 +330,6 @@ internal class TerminalEditor(
                     // The character before the cursor is the last of the whole text, sent now or before.
                     if (plain && whole.isNotEmpty()) state.remember(this, whole) else state.forgetContext()
                 }
-                // Acknowledge the submission, not each preedit update. A deferred insert is
-                // acknowledged only when delivered, never if the old pane or editor dropped it.
-                if (whole.isNotEmpty()) textSubmitted()
             }
         }
         // A cancelled composition, a line break or a key sends nothing to remember: the keyboard

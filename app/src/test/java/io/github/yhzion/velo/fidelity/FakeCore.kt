@@ -42,8 +42,16 @@ class ShadowVeloCore {
         /** Each text a pane was sent, as (block, text), since a test last cleared it. */
         val texts = mutableListOf<Pair<String, String>>()
 
-        @JvmStatic @Implementation fun sendText(core: Long, block: String, text: String) {
+        @JvmStatic @Implementation fun sendText(core: Long, block: String, text: String): Boolean {
             texts += block to text
+            return true
+        }
+
+        /** This core has bracketed paste off. Only record multiline input once confirmed. */
+        @JvmStatic @Implementation fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean {
+            if (!confirmed && text.any { it.isISOControl() && it != '\t' }) return false
+            texts += block to text
+            return true
         }
     }
 }

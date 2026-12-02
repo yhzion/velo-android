@@ -1279,7 +1279,7 @@ internal fun Workspace(
             val shown = !paneInputPaused(live.status) && shownWindow(live)?.let { asked.block in keyboardPaneBlocks(it) } == true
             // A pane a notification opened takes keys only while that notification allows it, as typed keys do.
             if (end() && shown && app.active === asked.conn && notification?.canUsePane() != false) {
-                asked.conn.paste(asked.block, asked.text, confirmed = true)
+                input.sendPanePaste(asked.conn, asked.block, asked.text, confirmed = true)
             }
         })
     }

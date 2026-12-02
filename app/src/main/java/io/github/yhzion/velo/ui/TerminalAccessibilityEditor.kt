@@ -97,9 +97,7 @@ internal class TerminalAccessibilityEditor(
             AccessibilityNodeInfo.ACTION_SET_TEXT -> {
                 val value = arguments?.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)
                     ?: return false
-                val accepted = insert(value.toString())
-                if (accepted && value.isNotEmpty()) textSubmitted()
-                return accepted
+                return insert(value.toString())
             }
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> {
                 val focus = action == AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS

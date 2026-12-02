@@ -813,8 +813,7 @@ class TerminalInputView(context: Context) : View(context) {
         if (destination.composerRunning || text.any { Character.isISOControl(it) && it !in "\n\t" }) return false
         if (text.none { it in "\n\t" }) {
             retireComposition()
-            if (text.isNotEmpty()) destination.sendText(block, text)
-            return true
+            return text.isEmpty() || sendFieldText(destination, block, text)
         }
         val epoch = destination.composerTarget(session, block, requirePaste = true)
         if (epoch == 0L) return false
@@ -823,6 +822,7 @@ class TerminalInputView(context: Context) : View(context) {
         // admitted send, before the IME can submit its old candidate a second time.
         val accepted = destination.sendComposer(session, block, text, null, null, epoch) { error ->
             if (error != null) destination.error = error.message
+            else if (destination.state.session == session) notifyFieldChange(destination, block)
         }
         if (accepted) retireComposition()
         return accepted
@@ -946,7 +946,7 @@ class TerminalInputView(context: Context) : View(context) {
             interrupted = { state === interruptedEditors && bound() && activityResumed },
             state = state,
             commit = ::emitText,
-            finish = { text -> boundPane { host, block -> host.sendText(block, text) } },
+            finish = { text -> boundPane { host, block -> sendFieldText(host, block, text) } },
             key = { code -> sendKey(code, 0, if (code == KeyEvent.KEYCODE_ENTER) 13 else 0) },
             forward = { event -> boundPane { host, block -> forward(event, host, block) } },
             armedKey = ::sendArmedKey,
@@ -954,7 +954,6 @@ class TerminalInputView(context: Context) : View(context) {
             paste = { text -> boundPane { host, block -> pasteTextIntoPane(host, block, text) } },
             latinFinal = { keyboardLatinIsFinal(keyboardLanguage()) },
             content = ::pasteKeyboardContent,
-            textSubmitted = accessibleEditor::textSubmitted,
         )
     }
 
@@ -1011,9 +1010,13 @@ class TerminalInputView(context: Context) : View(context) {
         forgetImeContext()
         val title = pasteQuestion(text, destination.bracketedPaste(block))
         val ask = onPasteQuestion
-        if (title == null || ask == null) return destination.paste(block, text, confirmed = false)
+        if (title == null || ask == null) return sendPanePaste(destination, block, text, confirmed = false)
         pasteAsking = true
         ask(KeyboardPaste(destination, block, title, text))
+    }
+
+    internal fun sendPanePaste(destination: HostConnection, block: String, text: String, confirmed: Boolean) {
+        if (destination.paste(block, text, confirmed) && text.isNotEmpty()) notifyFieldChange(destination, block)
     }
 
     /**
@@ -1064,7 +1067,18 @@ class TerminalInputView(context: Context) : View(context) {
             sendKey(code, stickyMeta, shifted)
             return
         }
-        a.sendText(block, text)
+        sendFieldText(a, block, text)
+    }
+
+    private fun sendFieldText(host: HostConnection, block: String, text: String): Boolean {
+        if (!host.sendText(block, text)) return false
+        if (text.isNotEmpty()) notifyFieldChange(host, block)
+        return true
+    }
+
+    // A paste may finish after a question or in a worker. Never announce it on another pane.
+    private fun notifyFieldChange(host: HostConnection, block: String) {
+        if (host === editorConnection && block == editorBlock) accessibleEditor.textSubmitted()
     }
 
     fun sendKey(keyCode: Int, meta: Int, unicode: Int) {

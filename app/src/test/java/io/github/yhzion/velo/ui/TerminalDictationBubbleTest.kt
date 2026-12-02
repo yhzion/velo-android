@@ -133,6 +133,34 @@ class TerminalDictationBubbleTest {
         assertEquals(listOf(write, write), ShadowVeloCore.texts)
     }
 
+    @Test fun multilineDictationIsNotAcknowledgedUntilThePasteIsSent() {
+        val lines = "첫 줄\n다음 줄"
+        // No confirmation handler: the core refuses the paste.
+        assertTrue(ime.commitText(lines, 1))
+        assertEquals(0, changes)
+        assertTrue(ShadowVeloCore.texts.isEmpty())
+
+        lateinit var asked: KeyboardPaste
+        input.onPasteQuestion = { asked = it }
+        assertTrue(ime.commitText(lines, 1))
+        assertEquals(lines, asked.text)
+        input.pasteAnswered() // Cancel
+        assertEquals(0, changes)
+        assertTrue(ShadowVeloCore.texts.isEmpty())
+
+        assertTrue(ime.commitText(lines, 1))
+        assertEquals(0, changes)
+        input.pasteAnswered()
+        input.sendPanePaste(asked.conn, asked.block, asked.text, confirmed = true)
+        assertEquals(listOf("pane" to lines), ShadowVeloCore.texts)
+        assertEquals(1, changes)
+
+        input.target = { "other" }
+        input.refreshEditorTarget()
+        input.sendPanePaste(asked.conn, asked.block, asked.text, confirmed = true)
+        assertEquals(1, changes) // The field now belongs to another pane.
+    }
+
     @Test fun aDeferredTranscriptIsAcknowledgedOnDeliveryButNotIfDiscarded() {
         controller.windowFocusChanged(false)
         assertTrue(ime.commitText(transcript, 1, null))
