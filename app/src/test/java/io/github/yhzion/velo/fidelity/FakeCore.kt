@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.fidelity
 
 import android.content.Context
+import android.view.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -31,6 +32,30 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long = 1L
 
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
+
+        /** Each pane scale sent, as (block, scale, live), since a test last cleared it. */
+        val paneScales = mutableListOf<Triple<String, Float, Boolean>>()
+
+        /** Scale, surface and fit of each block, in order, since a test last cleared it: `scale a`, `surface a`, `fit a`. */
+        val events = mutableListOf<String>()
+
+        @JvmStatic @Implementation fun paneScale(core: Long, block: String, scale: Float, live: Boolean) {
+            paneScales += Triple(block, scale, live)
+            events += "scale $block"
+        }
+
+        @JvmStatic @Implementation fun paneSurface(core: Long, block: String, surface: Surface?, w: Int, h: Int) {
+            events += "surface $block"
+        }
+
+        /** Each command sent, since a test last cleared it. */
+        val commands = mutableListOf<String>()
+
+        @JvmStatic @Implementation fun command(core: Long, json: String) {
+            commands += json
+            if (json.contains("\"op\":\"fit\"")) json.substringAfter("\"block\":\"").substringBefore('"')
+                .let { if (it.isNotEmpty()) events += "fit $it" }
+        }
 
         /** Each key a pane was sent, as (block, keyCode, action), since a test last cleared it. */
         val keys = mutableListOf<Triple<String, Int, Int>>()
