@@ -4,7 +4,10 @@ import android.app.Application
 import android.content.Context
 import android.view.View
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.fidelity.HostActivityRule
@@ -53,25 +57,27 @@ class MacroEditorTest {
         compose.setContent {
             CompositionLocalProvider(LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides layout,
                 LocalReorderRules provides FakeReorderRules(), LocalSettingsOpen provides SettingsOpen(keyBarLayout = KeyBarLayout.OneRow)) {
-                VeloTheme(UiSize.Medium) { KeyboardSettings(settings, BoardTypingSounds) }
+                VeloTheme(UiSize.Medium) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) { KeyboardSettings(settings, BoardTypingSounds) }
+                }
             }
         }
         val chip = compose.onNodeWithTag("keyboard-chip-${keyTagId(id)}")
         layout.row = bar + id
-        chip.assertContentDescriptionEquals("Mark").assertIsNotSelected().performClick()
+        chip.performScrollTo().assertContentDescriptionEquals("Mark").assertIsNotSelected().performClick()
         chip.assertIsSelected()
         layout.row = bar
-        chip.performClick().assertIsNotSelected()
+        chip.performScrollTo().performClick().assertIsNotSelected()
         compose.runOnIdle { assertEquals(bar, settings.keyBar) }
-        compose.onNodeWithTag("keyboard-layout-${KeyBarLayout.TwoRows.id}", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("keyboard-layout-${KeyBarLayout.TwoRows.id}", useUnmergedTree = true).performScrollTo().performClick()
         chip.assertIsNotSelected()
         layout.shown = UneditedKeyLayoutRules.halves(listOf(id))
         layout.saves = id
-        chip.assertContentDescriptionEquals("Mark").assertIsNotSelected().performClick()
+        chip.performScrollTo().assertContentDescriptionEquals("Mark").assertIsNotSelected().performClick()
         chip.assertIsSelected()
         layout.shown = KeyGrid.Empty
         layout.saves = ""
-        chip.performClick().assertIsNotSelected()
+        chip.performScrollTo().performClick().assertIsNotSelected()
     }
 
     @Test fun restoresUnappliedTextAndLabelWithoutSaving() {

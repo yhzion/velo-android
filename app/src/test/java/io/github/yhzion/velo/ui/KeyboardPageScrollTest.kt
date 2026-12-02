@@ -84,23 +84,23 @@ class KeyboardPageScrollTest {
      * the node tagged [low] is in view; the page scrolls what the rule gives, the cap stays under the finger, and the
      * bar comes into view.
      */
-    private fun liftAtTheEndOfTheListAndWaitForTheBar(editor: String, low: String = "keyboard-chip-page-down", steps: Int = Steps) {
+    private fun liftAtTheEndOfTheListAndWaitForTheBar(editor: String, low: String = "keyboard-chip-f12") {
         compose.onNodeWithTag(low).performScrollTo()
         compose.waitForIdle()
         compose.onNodeWithTag(editor).assertIsNotDisplayed()
-        compose.onNodeWithTag("keyboard-chip-page-down").assertIsDisplayed()
-        // The bar asks along its own width; the other list that asks is the page. Its answers: steps toward its top, then none.
+        val chip = compose.onNodeWithTag("keyboard-chip-f12").assertIsDisplayed()
+        // Stop when the editor reaches the top of the scroll viewport, as the real rule does.
         val barWidth = compose.onNodeWithTag(editor).fetchSemanticsNode().size.width.toFloat()
-        var asked = 0
-        reorder.scrollOf = { ask -> if (ask[2] != barWidth && asked++ < steps) -Step else 0f }
-        val finger = placeOf("keyboard-chip-page-down").center
         val before = placeOf("keyboard-key-bar-editing").top
-        compose.onNodeWithTag("keyboard-chip-page-down").performTouchInput { down(center) }
+        reorder.scrollOf = { ask -> if (ask[2] == barWidth) 0f else ask[5].coerceIn(-50f, 0f) }
+        val finger = placeOf("keyboard-chip-f12").center
+        chip.performTouchInput { down(center) }
         compose.mainClock.advanceTimeBy(1_000)
         compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
-        assertTrue("the page was asked", asked >= steps)
-        assertEquals("the page scrolled what the rule gave", before + steps * Step, placeOf("keyboard-key-bar-editing").top, 1f)
+        val topInViewport = reorder.scrollAsked.first { it[2] != barWidth }[5]
+        assertTrue("the editor began above the viewport", topInViewport < 0f)
+        assertEquals("the editor reached the viewport top", before - topInViewport, placeOf("keyboard-key-bar-editing").top, 1f)
         compose.onNodeWithTag(editor).assertIsDisplayed()
         val cap = placeOf("keyboard-key-lifted").center
         assertEquals(finger.x, cap.x, 1f)
@@ -121,9 +121,9 @@ class KeyboardPageScrollTest {
         compose.onNodeWithTag("settings-sheet").assertDoesNotExist()
         liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor")
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
-        keyRules.row = listOf("PgDn") + bar
+        keyRules.row = listOf("F12") + bar
         dropAfterAMove("keyboard-key-bar-editor")
-        assertEquals(listOf("PgDn") + bar, host.settings.keyBar)
+        assertEquals(listOf("F12") + bar, host.settings.keyBar)
     }
 
     @Config(qualifiers = "w894dp-h300dp-land-420dpi")
@@ -132,9 +132,9 @@ class KeyboardPageScrollTest {
         show(KeyBarLayout.TwoRows, keyRules)
         liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-grid-editor")
         keyRules.drop = BarDrop.Extra(0)
-        keyRules.saves = "/,Ctrl,PgDn;Esc,Tab,"
+        keyRules.saves = "/,Ctrl,F12;Esc,Tab,"
         dropAfterAMove("keyboard-key-grid-editor")
-        assertEquals("/,Ctrl,PgDn;Esc,Tab,", host.settings.keyBarGrid)
+        assertEquals("/,Ctrl,F12;Esc,Tab,", host.settings.keyBarGrid)
     }
 
     // The sheet is drawn where neither side of the window is under 600 dp: the page is its right part, and scrolls there.
@@ -144,16 +144,10 @@ class KeyboardPageScrollTest {
         show(KeyBarLayout.OneRow, keyRules)
         compose.onNodeWithTag("settings-sheet").assertExists()
         // A view this high shows the bar with the end of the list: the page is scrolled on into the group under the list.
-        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", low = "keyboard-volume-row", steps = 14)
+        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", low = "keyboard-volume-row")
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
-        keyRules.row = listOf("PgDn") + bar
+        keyRules.row = listOf("F12") + bar
         dropAfterAMove("keyboard-key-bar-editor")
-        assertEquals(listOf("PgDn") + bar, host.settings.keyBar)
-    }
-
-    private companion object {
-        /** The steps a test's rule gives the page where the test names no other count, and each one's px toward the page's top. */
-        const val Steps = 8
-        const val Step = 50f
+        assertEquals(listOf("F12") + bar, host.settings.keyBar)
     }
 }
