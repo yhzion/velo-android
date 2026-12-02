@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.Surface
 import android.graphics.SurfaceTexture
 import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
@@ -16,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import kotlinx.serialization.json.Json
 import org.robolectric.annotation.Config
 
 /**
@@ -36,6 +38,13 @@ class PaneScaleRestoreTest {
 
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
 
+    private var generation = 1L
+    private val json = Json { encodeDefaults = true }
+    /** The next state after the one [fakeConnection] published: a later generation, so the core takes it. */
+    private fun HostConnection.sends(state: UiState) {
+        onState(++generation, true, json.encodeToString(UiState.serializer(), state))
+    }
+
     private fun session(id: String, vararg blocks: String) =
         SessionInfo(id, tabs = listOf(TabInfo(id = "w-$id", terminalBlocks = blocks.toList())))
 
@@ -53,7 +62,7 @@ class PaneScaleRestoreTest {
         assertEquals(listOf(Triple("a", 2f, false)), ShadowVeloCore.paneScales)
 
         // Another session's tab is shown: s1 is not in the view, its tab still lists a.
-        conn.publish(state("s2", setOf("b"), listOf(s1, s2)))
+        conn.sends(state("s2", setOf("b"), listOf(s1, s2)))
         settle()
         assertEquals("s2", conn.state.session)
         assertEquals(setOf("b"), conn.state.blocks.keys)
@@ -79,7 +88,7 @@ class PaneScaleRestoreTest {
         settle()
 
         // a closes: its tab no longer lists it, and the session stays.
-        conn.publish(state("s1", emptySet(), listOf(session("s1"))))
+        conn.sends(state("s1", emptySet(), listOf(session("s1"))))
         settle()
         assertEquals(emptySet<String>(), conn.state.blocks.keys)
         assertEquals(1f, conn.scaleOf("a"))
