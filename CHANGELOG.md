@@ -4,16 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Changed
-- In Project monitor, tap a task to focus its pane or a tab name to open the tab. Swipe to adjust brightness and use Controls to open the slider.
-
 ## 2.21.0 - 2026-12-02
 
 ### Added
 - Open Project monitor from the sidebar below the coffee button or from the command palette. The shortcut has moved out of Appearance settings.
-- A brief first-use hint shows the brightness gesture. Tap the monitor at any time to see the instructions again, use the brightness slider, or leave the monitor.
+- A brief first-use hint explains the brightness gesture. Open Controls to see the instructions, use the slider, or leave the monitor.
 
 ### Changed
+- In Project monitor, tap a task to focus its pane or a tab name to open the tab. Swipe to adjust brightness and use Controls to open the slider.
 - Project monitor fits complete tasks to your screen and text size. When more tasks are available, it shows how many remain in each state.
 - Project monitor shows named tasks across connected remotes and sessions. See which work needs a reply first, then search all tasks or filter by remote and status.
 
