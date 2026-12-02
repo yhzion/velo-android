@@ -92,11 +92,15 @@ internal fun MonitorOverviewContent(overview: MonitorOverview, onShowControls: (
                         Spacer(Modifier.height(gap))
                     }
                 },
-                sampleRow = { AmbientTaskRow("Remote", "Task", secondary, "Tab", null, null) },
+                sampleRow = { AmbientTaskRow("Remote", "Task", secondary, "Tab", "Open tab", null, null) },
                 row = { index ->
                     val task = ordered[index]
-                    AmbientTaskRow("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}", task.title, task.status.tint,
-                        task.tabLabel, { onOpenDestination(task.destination()) }, { onOpenDestination(task.tabDestination()) })
+                    val destination = task.destination()
+                    key(destination, task.recordId) {
+                        AmbientTaskRow("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}", task.title,
+                            task.status.tint, task.tabLabel, destination.actionLabel,
+                            { onOpenDestination(destination) }, { onOpenDestination(task.tabDestination()) })
+                    }
                 },
                 overflow = { visible -> MoreTasks(monitorMoreLabel(overview.counts, ordered, visible)) { details = true } },
                 notices = {
@@ -121,25 +125,34 @@ private val MoreLabel = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, lineHeig
 
 private val MonitorTask.tabLabel get() = tabName.ifBlank { "Tab " + tabId.substringAfter(':').takeLast(8) }
 
+private val MonitorDestination.actionLabel get() = if (paneId == null) "Open tab" else "Open pane"
+
 private fun Modifier.openTask(label: String, action: (() -> Unit)?): Modifier =
     if (action == null) this else clickable(onClickLabel = label, role = Role.Button, onClick = action)
 
 @Composable
 private fun AmbientTaskRow(origin: String, title: String, tint: Color, tab: String,
-    open: (() -> Unit)?, openTab: (() -> Unit)?) {
+    actionLabel: String, open: (() -> Unit)?, openTab: (() -> Unit)?) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val tabWidth = maxWidth * .33f
+        val tabWidth = (maxWidth * .33f).coerceIn(48.dp, 160.dp)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).openTask("Open task", open)) {
+            Column(Modifier.weight(1f).heightIn(min = 48.dp).openTask(actionLabel, open)) {
                 Text(origin, color = tint, style = LocalTextStyle.current.merge(AmbientOrigin), maxLines = 1,
                     softWrap = false, overflow = TextOverflow.Ellipsis)
                 Text(title, color = Color.White, style = LocalTextStyle.current.merge(AmbientTitle),
                     minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { openTab?.invoke() }, modifier = Modifier.widthIn(max = tabWidth)) {
-                Text(tab, color = mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            TabTarget(tab, openTab, Modifier.widthIn(max = tabWidth))
         }
+    }
+}
+
+@Composable
+private fun TabTarget(label: String, open: (() -> Unit)?, modifier: Modifier = Modifier) {
+    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).openTask("Open tab", open)
+        .padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = mint, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -157,8 +170,9 @@ private fun lastSeen(host: MonitorHost): String = host.lastSeen?.let {
 @Composable
 private fun TaskEntry(task: MonitorTask, previous: String?, open: (MonitorDestination) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        val action: (() -> Unit)? = if (previous == null) ({ open(task.destination()) }) else null
-        Column(Modifier.fillMaxWidth().openTask("Open task", action)) {
+        val destination = task.destination()
+        val action: (() -> Unit)? = if (previous == null) ({ open(destination) }) else null
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).openTask(destination.actionLabel, action)) {
             Text("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}",
                 color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp)
             Text(task.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp)
@@ -169,7 +183,7 @@ private fun TaskEntry(task: MonitorTask, previous: String?, open: (MonitorDestin
                 Text(source, color = quiet, fontSize = 13.sp)
             }
         }
-        if (previous == null) TextButton(onClick = { open(task.tabDestination()) }) { Text(task.tabLabel, color = mint) }
+        if (previous == null) TabTarget(task.tabLabel, { open(task.tabDestination()) })
         else {
             Text(task.tabLabel, color = quiet, fontSize = 13.sp)
             Text(previous, color = quiet, fontSize = 13.sp)
