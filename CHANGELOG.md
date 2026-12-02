@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- Project monitor fits complete tasks to your screen and text size. When more tasks are available, it shows how many remain in each state.
+
 ## 2.21.0 - 2026-12-02
 
 ### Added
