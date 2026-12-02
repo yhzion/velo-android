@@ -24,7 +24,7 @@ import io.github.yhzion.velo.ui.theme.VeloSlider
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-/** Offered by the activity to the appearance page and the command palette. */
+/** Offered by the activity to the workspace rail and the command palette. */
 internal val LocalOpenProjectMonitor = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 private const val MinBrightness = 0.05f

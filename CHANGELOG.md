@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Open Project monitor from the sidebar below the coffee button or from the command palette. The shortcut has moved out of Appearance settings.
+
 ### Changed
 - Project monitor fits complete tasks to your screen and text size. When more tasks are available, it shows how many remain in each state.
 
