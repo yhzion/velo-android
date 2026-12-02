@@ -62,10 +62,6 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             CapsuleCornerRow(shownCorner(s.capsuleCorner), s::saveCapsuleCorner)
             GroupDivider()
             SwitchRow("Keep screen on while using Velo", s.keepScreenOn, s::saveKeepScreenOn, tag = "appearance-keep-screen-on")
-            LocalOpenProjectMonitor.current?.let { open ->
-                GroupDivider()
-                NavigationRow("Project monitor", open, subtitle = "Keep the display awake and swipe to adjust brightness.", tag = "appearance-monitor")
-            }
         }
         PaneHighlightSettings(s)
         GroupHeader("Terminal", Modifier.testTag("appearance-terminal-header"))
