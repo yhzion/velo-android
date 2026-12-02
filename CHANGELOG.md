@@ -11,6 +11,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A key at rest, or held down by a latched modifier, is drawn once into an image instead of anew in every frame, so each frame costs less: a working tab uses a fifth less of the phone's processor.
 - While a program works in the tab you are watching, its three dots keep moving without redrawing the rest of the screen.
 
+### Fixed
+- Dictating with the Typeless floating bubble over Samsung Keyboard or Gboard no longer inserts the same transcript twice in the terminal.
+
 ## 2.19.1 - 2026-12-01
 
 ### Changed

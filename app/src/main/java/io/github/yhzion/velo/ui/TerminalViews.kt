@@ -761,6 +761,8 @@ class TerminalInputView(context: Context) : View(context) {
             taps.cancel()
             endKeyboardRequest()
         }
+        // A deferred commit must be able to notify services from the visible input field.
+        accessibleEditor.updateVisibility()
         if (hasWindowFocus) {
             interruptedEditors?.flushDeferred()
             interruptedEditors?.preeditHidden = false
@@ -774,7 +776,6 @@ class TerminalInputView(context: Context) : View(context) {
                 interruptedEditors = editors
             }
         }
-        accessibleEditor.updateVisibility()
     }
 
     /** The editors take input again. Android starts the keyboard's input itself when the window gets the focus back. */
@@ -953,6 +954,7 @@ class TerminalInputView(context: Context) : View(context) {
             paste = { text -> boundPane { host, block -> pasteTextIntoPane(host, block, text) } },
             latinFinal = { keyboardLatinIsFinal(keyboardLanguage()) },
             content = ::pasteKeyboardContent,
+            textSubmitted = accessibleEditor::textSubmitted,
         )
     }
 
