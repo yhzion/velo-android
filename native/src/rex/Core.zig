@@ -397,9 +397,6 @@ const Entry = struct {
 const Follow = struct {
     /// Session id; also the key in `Core.follows`.
     session: []u8,
-    /// Names this follow in its view requests: a follow dropped and made again for the same
-    /// session (the project monitor closed and opened, #461) does not take the old one's answer.
-    serial: u64,
     arena: ?std.heap.ArenaAllocator = null,
     view: ?model.View = null,
     /// Highest `session_view_changed` revision seen for the session.
@@ -469,8 +466,8 @@ const Pending = union(enum) {
     list,
     /// `select_gen` when the request was sent.
     view: u64,
-    /// `session.view` of a followed session: its id (owned) and the follow's serial.
-    follow_view: struct { session: []u8, serial: u64 },
+    /// `session.view` of a followed session (its id).
+    follow_view: []u8,
     /// `session.move_window` of a tab reorder, with the session it moved a tab in. Owned.
     window_moved: []u8,
     /// `session.float_block` of a pane being stashed, with the session it floated in. On the
@@ -1004,13 +1001,8 @@ pub const Core = struct {
     want_revision: i64 = -1,
     view_inflight: bool = false,
     view_again: bool = false,
-    /// The other sessions of the server, by session id. Empty for a parked core, unless the
-    /// project monitor is on screen (`monitor`).
+    /// The other sessions of the server, by session id. Empty for a parked core.
     follows: std.StringHashMapUnmanaged(*Follow) = .empty,
-    /// The project monitor is on screen (intent `monitorOverview`, #461): a parked core
-    /// follows every listed session as a core with a selection follows the others. Kept
-    /// across connections and servers; only the intent changes it.
-    monitor: bool = false,
     /// Lead blocks of the followed sessions' tabs, by block id.
     leads: std.StringHashMapUnmanaged(*Lead) = .empty,
     /// Terminal blocks of the selected session's minimized layers, by block id: no pane is
@@ -1233,11 +1225,9 @@ pub const Core = struct {
                     if (p.* == .create_session) p.create_session = false;
                 }
                 self.auto_pick = false;
-                // Parked: with no session selected, none is followed either, unless the
-                // project monitor is on screen (`setMonitor`).
+                // Parked: with no session selected, none is followed either.
                 self.setSelected(null);
             },
-            .monitor_overview => |on| self.setMonitor(on),
             .resume_session => |preferred| {
                 // Choose under the same lock as session_destroyed and session.list.
                 if (self.selected != null) return;
@@ -3100,8 +3090,7 @@ pub const Core = struct {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
             },
-            .follow_view => |f| gpa.free(f.session),
-            .window_moved, .stash_floated => |session| gpa.free(session),
+            .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
             .pane_write_check, .pane_write_owner => |op| op.destroy(gpa),
             .pane_write => |w| gpa.free(w.tag),
             .pane_screen, .pane_screen_tail => |op| op.free(gpa),
@@ -3504,10 +3493,8 @@ pub const Core = struct {
                     return self.noteError("internal", "the pane floated but could not be minimized");
                 self.sendFor(session, protocol.methods.setLayerState, protocol.setLayerState(gpa, session, layer, "minimized", null), .command);
             },
-            .follow_view => |f| {
-                const follow = self.follows.get(f.session) orelse return;
-                // Asked by a follow dropped since: the new one's own request is still out.
-                if (follow.serial != f.serial) return;
+            .follow_view => |session| {
+                const follow = self.follows.get(session) orelse return;
                 follow.inflight = false;
                 // A failure is nothing the user did; a destroyed session is reported by
                 // its own event.
@@ -4108,10 +4095,8 @@ pub const Core = struct {
         self.selected = copy;
         self.select_gen += 1;
         if (old) |o| {
-            // Before its panes go: the tabs keep what the panes knew. Parking while the
-            // project monitor is on screen follows the session left, as selecting another does.
-            const follow_old = if (copy) |c| !std.mem.eql(u8, o, c) else self.monitor;
-            if (follow_old) self.handOver(o);
+            // Before its panes go: the tabs keep what the panes knew.
+            if (copy != null and !std.mem.eql(u8, o, copy.?)) self.handOver(o);
             gpa.free(o);
         }
         self.resume_pending = false;
@@ -4231,8 +4216,7 @@ pub const Core = struct {
     // names a newer revision, and it keeps the lead block of each of their tabs current
     // from that block's events (event scope `all`). Nothing here makes a pane, opens a
     // data stream, or reaches the size rules. A core without a selected session follows
-    // none, unless the project monitor is on screen (`setMonitor`, #461): then it follows
-    // every session, still without attaching, selecting or streaming anything.
+    // none.
 
     /// The view the state shows for `session`: the selected session's own, else the
     /// followed one. A session selected a moment ago keeps its followed view until the
@@ -4352,37 +4336,21 @@ pub const Core = struct {
         if (self.ready) self.requestList();
     }
 
-    /// Intent `monitorOverview` (#461). On: a parked core follows every listed session, so
-    /// the state names each one's tabs and terminal blocks (`tabs`, `terminalBlocks`) and
-    /// what the tabs' terminals run and report, from `session.view` and the terminal
-    /// methods alone. No session is attached or selected, no block is owned, focused or
-    /// streamed, and the server's selection stays as it is. A core with a selected session
-    /// follows the others already: nothing changes for it. Off: a parked core drops every
-    /// follow at once, views and lead blocks with it, and the answers still on their way
-    /// find nothing to update; nothing is read for it again. The same value twice changes
-    /// nothing, so a repeated intent asks nothing twice.
-    fn setMonitor(self: *Core, on: bool) void {
-        if (self.monitor == on) return;
-        self.monitor = on;
-        self.syncFollows();
-    }
-
     /// Make `follows` match the session list: one per session other than the selected
-    /// one; without a selected session one per session while the project monitor is on
-    /// screen, else none. Asks for each view not asked for on this connection.
+    /// one, none without a selected session. Asks for each view not asked for on this
+    /// connection.
     fn syncFollows(self: *Core) void {
-        const following = self.selected != null or self.monitor;
         // Removing invalidates the iterator: start over after each removal.
         sweep: while (true) {
             var it = self.follows.valueIterator();
             while (it.next()) |f| {
-                if (following and self.listed(f.*.session)) continue;
+                if (self.selected != null and self.listed(f.*.session)) continue;
                 self.dropFollow(f.*.session);
                 continue :sweep;
             }
             break;
         }
-        if (!following) return;
+        if (self.selected == null) return;
         for (self.sessions.items) |s| {
             if (self.isSelected(s.id)) continue;
             const follow = self.follows.get(s.id) orelse self.createFollow(s.id) orelse continue;
@@ -4397,13 +4365,12 @@ pub const Core = struct {
             gpa.destroy(follow);
             return null;
         };
-        follow.* = .{ .session = id, .serial = self.next_serial };
+        follow.* = .{ .session = id };
         self.follows.put(gpa, id, follow) catch {
             gpa.free(id);
             gpa.destroy(follow);
             return null;
         };
-        self.next_serial += 1;
         return follow;
     }
 
@@ -4427,9 +4394,9 @@ pub const Core = struct {
         }
     }
 
-    /// The selected session `old` is another session's turn, or the core parks while the
-    /// project monitor is on screen: follow it from the view and the block texts its panes
-    /// hold, so that its tabs do not blink. Called while its panes are still there.
+    /// The selected session `old` is another session's turn: follow it from the view and
+    /// the block texts its panes hold, so that its tabs do not blink. Called while its
+    /// panes are still there.
     fn handOver(self: *Core, old: []const u8) void {
         // A follow of the selected session exists only until its attach answers
         // (`applyView` ends it), so with one there is no view of the panes to hand over.
@@ -4455,7 +4422,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         const session = gpa.dupe(u8, follow.session) catch return;
         const payload = protocol.sessionView(gpa, session) catch return gpa.free(session);
-        if (!self.sendRequest(protocol.methods.sessionView, payload, .{ .follow_view = .{ .session = session, .serial = follow.serial } })) return gpa.free(session);
+        if (!self.sendRequest(protocol.methods.sessionView, payload, .{ .follow_view = session })) return gpa.free(session);
         follow.inflight = true;
         follow.again = false;
         follow.asked = true;

@@ -1200,9 +1200,7 @@ internal fun Workspace(
                 }
             }
         }
-        val openMonitor = LocalOpenProjectMonitor.current
-        val commands = paletteItems(units).map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOfNotNull(
-            openMonitor?.let { PaletteCommand("Project monitor", run = it) },
+        val commands = paletteItems(units).map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(
             PaletteCommand(ToggleSidebarCommand) { sidebar = !sidebar },
         ) + listOfNotNull(dockCommand(dockable, s.sidebarDocked)?.let { title ->
             PaletteCommand(title, run = ::toggleDock)

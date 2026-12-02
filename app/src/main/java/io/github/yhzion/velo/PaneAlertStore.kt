@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.UiState
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.util.UUID
@@ -55,33 +54,10 @@ internal data class PaneReport(
 internal fun decodePaneReport(text: String): PaneReport? = runCatching { Json.decodeFromString<PaneReport>(text) }.getOrNull()
 
 @Serializable
-internal data class PaneStatusRecord(
-    val id: String,
-    val state: String,
-    val updatedAt: String? = null,
-    val kind: String? = null,
-    val agent: String? = null,
-    /** As a live report's [PaneReport.title] and [PaneReport.msg]: null where the record has none. */
-    val title: String? = null,
-    val msg: String? = null,
-)
+internal data class PaneStatusRecord(val id: String, val state: String, val updatedAt: String? = null, val kind: String? = null, val agent: String? = null)
 
-/**
- * The latest report of one status record. [title] and [msg] are the program's words for the work and
- * how it goes, as the newest version of the record says them, and null where it says none. A report
- * that repeats the kept state at the kept time keeps the words it leaves out ([keepWords]). A removed
- * record keeps none. The words are not saved with the subscription: every connection's snapshot sends
- * them again, and the program's words stay off the disk.
- */
 @Serializable
-internal data class SeenReport(
-    val state: String,
-    val updatedAt: String? = null,
-    val kind: String? = null,
-    val agent: String? = null,
-    @Transient val title: String? = null,
-    @Transient val msg: String? = null,
-)
+internal data class SeenReport(val state: String, val updatedAt: String? = null, val kind: String? = null, val agent: String? = null)
 
 @Serializable
 internal data class PaneSubscription(
@@ -233,17 +209,11 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
             // A sample also seen on the wire belongs at its live position. Other samples
             // seed their record silently, before any newer live report for that record.
             val changes = pending.withIndex().filter { it.value.state != null }.groupBy { it.value.id }
-            // The snapshot answered after every pending report, so a sample seen on the wire gives
-            // its words after the last report it repeats: the alert keeps that report's words.
-            val echoes = HashMap<Int, MutableList<PaneStatusRecord>>()
             val samples = snapshot.mapNotNull { record ->
                 val live = changes[record.id].orEmpty()
                 val at = times[record.updatedAt]
-                val repeated = live.lastOrNull { it.value.state == record.state && times[it.value.updatedAt] == at }
-                if (repeated != null) {
-                    echoes.getOrPut(repeated.index) { mutableListOf() }.add(record)
-                    null
-                } else {
+                if (live.any { it.value.state == record.state && times[it.value.updatedAt] == at }) null
+                else {
                     val index = if (live.isEmpty() || at == null) 0 else live.firstOrNull {
                         val t = times[it.value.updatedAt]
                         t == null || t >= at
@@ -253,15 +223,10 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
             }.groupBy({ it.first }, { it.second })
             for (i in 0..pending.size) {
                 for (record in samples[i].orEmpty()) {
-                    val old = seen[record.id]
-                    val at = times[record.updatedAt]
-                    seen[record.id] = keepWords(old, SeenReport(record.state, at?.toString() ?: old?.updatedAt, record.kind,
-                        record.agent, record.title, record.msg), at, times)
+                    val at = times[record.updatedAt]?.toString() ?: seen[record.id]?.updatedAt
+                    seen[record.id] = SeenReport(record.state, at, record.kind, record.agent)
                 }
-                if (i < pending.size) {
-                    applyLive(sub, seen, pending[i], activityLabel != null, times)?.let(alerts::add)
-                    for (record in echoes[i].orEmpty()) echo(seen, record, times)
-                }
+                if (i < pending.size) applyLive(sub, seen, pending[i], activityLabel != null, times)?.let(alerts::add)
             }
         }
         val updated = sub.copy(seen = seen)
@@ -279,8 +244,7 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
         val at = times[report.updatedAt]
         val last = old?.updatedAt?.let(times::get)
         if (at != null && last != null && (at < last || at == last && old.state == "clear")) return null
-        seen[report.id] = keepWords(old, SeenReport(state, (at ?: last)?.toString(), report.kind, report.agent,
-            report.title, report.msg), at, times)
+        seen[report.id] = SeenReport(state, (at ?: last)?.toString(), report.kind, report.agent)
         if (old?.state == state) return null
         val kind = when (state) {
             "blocked" -> PaneAlertKind.Blocked
@@ -293,32 +257,11 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
             record = report.id, updatedAt = report.updatedAt) else null
     }
 
-    /**
-     * [next] as kept after [old]. A report of [old]'s state at its very time [at] is that version
-     * again: it replaces the words it has and keeps those it leaves out. Any other report is the
-     * record as it is now, with only the words it has.
-     */
-    private fun keepWords(old: SeenReport?, next: SeenReport, at: Instant?, times: ReportTimes): SeenReport =
-        if (old == null || at == null || old.state != next.state || times[old.updatedAt] != at) next
-        else next.copy(title = next.title ?: old.title, msg = next.msg ?: old.msg)
-
-    /**
-     * The words of a snapshot [record] that repeats the live report just applied. They are given only
-     * while the record is still that version: a report the store held back for being older leaves the
-     * kept record as it was.
-     */
-    private fun echo(seen: MutableMap<String, SeenReport>, record: PaneStatusRecord, times: ReportTimes) {
-        val now = seen[record.id] ?: return
-        val at = times[record.updatedAt]
-        if (now.state != record.state || at != null && times[now.updatedAt] != at) return
-        seen[record.id] = now.copy(title = record.title ?: now.title, msg = record.msg ?: now.msg)
-    }
-
     private fun clearRecords(seen: MutableMap<String, SeenReport>, removed: Collection<String>) {
-        // Keep recent removal timestamps so replaying an old record cannot revive it. The words go with the record.
+        // Keep recent removal timestamps so replaying an old record cannot revive it.
         for (id in removed) {
             val old = seen.remove(id) ?: continue
-            if (old.updatedAt != null) seen[id] = old.copy(state = "clear", title = null, msg = null)
+            if (old.updatedAt != null) seen[id] = old.copy(state = "clear")
         }
         val cleared = seen.filterValues { it.state == "clear" }.keys.toList()
         for (id in cleared.dropLast(64)) seen.remove(id)

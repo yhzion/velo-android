@@ -100,20 +100,14 @@ class RailLayoutTest {
 
     /** The workspace with [rules] at the app's default size, laid out in [direction]; [setUp] changes the settings first. */
     @OptIn(ExperimentalComposeUiApi::class)
-    private fun workspace(
-        rules: FakeRailRules,
-        direction: LayoutDirection = LayoutDirection.Ltr,
-        openProjectMonitor: (() -> Unit)? = null,
-        setUp: AppController.() -> Unit = {},
-    ): AppController {
+    private fun workspace(rules: FakeRailRules, direction: LayoutDirection = LayoutDirection.Ltr, setUp: AppController.() -> Unit = {}): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
         app.setUp()
         compose.setContent {
             view = LocalView.current
             CompositionLocalProvider(LocalLayoutDirection provides direction, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
-                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules(),
-                LocalOpenProjectMonitor provides openProjectMonitor) {
+                LocalReorderRules provides FakeReorderRules(), LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.semantics { testTagsAsResourceId = true }) {
                         Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
@@ -357,35 +351,6 @@ class RailLayoutTest {
         val parts = order.mapNotNull(::part).fold(emptyList<String>()) { seen, p -> if (seen.lastOrNull() == p) seen else seen + p }
         assertTrue("every part is read, in the order:\n" + order.joinToString("\n"), parts.toSet() == setOf("rail", "sidebar", "panes"))
         return parts
-    }
-
-    @Test fun theProjectMonitorButtonOpensTheMonitorWithoutTogglingKeepScreenOn() {
-        var monitorOpens = 0
-        val app = workspace(FakeRailRules(onLeft = false), openProjectMonitor = { monitorOpens++ })
-        assertFalse(app.settings.keepScreenOn)
-        compose.onNodeWithTag("rail-project-monitor").assertExists()
-        compose.onNodeWithTag("rail-keep-screen-on").assertExists()
-
-        compose.onNodeWithTag("rail-project-monitor").performClick()
-        settle()
-        assertEquals(1, monitorOpens)
-        assertFalse(app.settings.keepScreenOn)
-
-        compose.onNodeWithTag("rail-keep-screen-on").performClick()
-        settle()
-        assertTrue(app.settings.keepScreenOn)
-        assertEquals(1, monitorOpens)
-
-        compose.onNodeWithTag("rail-project-monitor").performClick()
-        settle()
-        assertEquals(2, monitorOpens)
-        assertTrue(app.settings.keepScreenOn)
-    }
-
-    @Test fun withoutAMonitorCallbackTheRailOmitsTheProjectMonitorButton() {
-        workspace(FakeRailRules(onLeft = false))
-        compose.onNodeWithTag("rail-project-monitor").assertDoesNotExist()
-        compose.onNodeWithTag("rail-keep-screen-on").assertExists()
     }
 
     @Config(qualifiers = "w821dp-h1088dp-420dpi")

@@ -109,9 +109,6 @@ internal fun TabRow.indicatorWhile(connected: Boolean): TabIndicator? =
 
 // Codex separates its spinner item from either neighbor with a space.
 private val CodexSpinner = Regex("""(?<!\S)[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\s+|$)""")
-internal fun codexIsWorking(program: String, icon: String?, title: String): Boolean =
-    TabAgent.from(programHint(icon, program)) == TabAgent.Codex && CodexSpinner.containsMatchIn(title)
-
 private val CodexActionPrefix = Regex("""^(● )?\[ [.!] ] Action Required(?=\s|$)""")
 // omp's title starts with its π, its state (a braille spinner frame, ⁝ or >) and a Nerd Font
 // icon of the task, as in "π ⠼ <icon> ISSUE: ...". The sidebar draws omp's mark and the activity
@@ -217,7 +214,7 @@ private fun otherPanePrograms(state: UiState, session: String, tab: TabInfo): Li
     if (session != state.session) tab.others.map { it?.let { hint -> programHint(hint, "") } }
     else state.windows.firstOrNull { it.id == tab.id }?.let { otherPanePrograms(state, it, tab.block) }.orEmpty()
 
-internal fun WindowInfo.asTabInfo(state: UiState): TabInfo {
+internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): TabRow {
     val lead = leadBlock(state, this)
     val info = lead?.let(state.blocks::get)
     return TabInfo(id, label, icon, panes = tabBlocks(this).size, minimized = minimized, block = lead,
@@ -226,10 +223,7 @@ internal fun WindowInfo.asTabInfo(state: UiState): TabInfo {
         activity = info?.activity ?: "idle", since = info?.since, statusTitle = info?.statusTitle.orEmpty(),
         kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true,
         statusSummary = info?.statusSummary.orEmpty(), progress = info?.progress)
-}
-
-internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): TabRow = asTabInfo(state).let { tab ->
-    tab.row(state, session, shown, others = otherPanePrograms(state, this, tab.block))
+        .row(state, session, shown, others = otherPanePrograms(state, this, lead))
 }
 
 /**

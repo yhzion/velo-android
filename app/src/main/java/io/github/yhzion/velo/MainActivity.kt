@@ -30,7 +30,6 @@ import androidx.window.layout.WindowInfoTracker
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.ui.FoldInfo
 import io.github.yhzion.velo.ui.LocalMacroKeys
-import io.github.yhzion.velo.ui.LocalOpenProjectMonitor
 import io.github.yhzion.velo.ui.MovePaneModifiers
 import io.github.yhzion.velo.ui.PairingScreen
 import io.github.yhzion.velo.ui.PaneShortcutModifiers
@@ -111,21 +110,15 @@ class MainActivity : ComponentActivity() {
                 // The screens below come and go; this reader of the window's insets stays (#314).
                 // Keep it here, above every screen: InsetsReaderInstrumentation tests it placed so.
                 HoldWindowInsets()
+                val keepScreenOn = app.settings.keepScreenOn
+                SideEffect { root.keepScreenOn = keepScreenOn }
                 CompositionLocalProvider(LocalBackdropSource provides backdrop) {
                     VeloTheme(size = app.settings.uiSize, paneHighlight = app.settings.paneHighlight.override?.let(::opaque)) {
                         // The Haptic feedback setting, for the library's own haptics too (#309).
                         ProvideHaptics(app.settings.haptics) {
                             key(notificationLaunches.generation) {
                                 val gate = notificationLaunches.token?.let { paneNotificationGate(app, it) { notificationLaunches.token = null } }
-                                var monitor by rememberSaveable { mutableStateOf(false) }
-                                val keepOn = monitor || app.settings.keepScreenOn
-                                SideEffect { root.keepScreenOn = keepOn }
-                                CompositionLocalProvider(LocalOpenProjectMonitor provides {
-                                    input.clearFocus()
-                                    monitor = true
-                                }) {
-                                    Screens(gate, monitor) { monitor = false }
-                                }
+                                Screens(gate)
                             }
                             // Over the screens, which start under it: the start screen or the workspace is ready when it goes.
                             if (splash) Splash(animatorScale = animatorScale()) { splash = false }
@@ -162,9 +155,8 @@ class MainActivity : ComponentActivity() {
         root.descendants.filterIsInstance<PaneSurfaceView>().filter { it.isShown }.sortedBy { it.floating }.toList()
 
     @Composable
-    private fun Screens(gate: PaneNotificationGate?, monitor: Boolean, closeMonitor: () -> Unit) {
+    private fun Screens(gate: PaneNotificationGate?) {
         var settings by rememberSaveable { mutableStateOf(false) }
-        var returnToAppearance by rememberSaveable(settings) { mutableStateOf(false) }
         var tailscale by rememberSaveable { mutableStateOf(false) }
         var pairing by remember { mutableStateOf(false) }
         // A computer the start screen's Connect saved, while its first connection is under way (step 3).
@@ -180,23 +172,13 @@ class MainActivity : ComponentActivity() {
         // no pane: back on the workspace they are shown as they were and take no terminal
         // (`PaneCover`). Told while composing, because the views ask as this composition removes them.
         // Settings open over the screen as a sheet: the workspace stays, and so do its pane views.
-        if (pairing || tailscale || monitor) conn?.cover?.begin()
+        if (pairing || tailscale) conn?.cover?.begin()
         val notice = gate != null && (!gate.opened || conn == null)
         val openingView = openingView(opening != null && conn != null, connected = conn?.connected == true,
             failed = conn?.failure != null, slow = openingSlow)
         // Opened, failed, or never saved: the workspace (or the start screen) takes over and a later Connect starts again.
         if (opening != null && openingView == OpeningView.None) SideEffect { opening = null }
         when {
-            monitor -> RoutedProjectMonitor(app, window, leaveNotification = { gate?.leave?.invoke() }, arrive = {
-                // A task's tab or pane shows: the workspace takes the monitor's place, with the terminal's
-                // keys back (the monitor took them) and no keyboard asked for.
-                settings = false
-                closeMonitor()
-                input.requestFocus()
-            }) {
-                returnToAppearance = settings
-                closeMonitor()
-            }
             notice -> PaneNotificationNotice(gate!!)
             // A remote added by its QR code is shown at once: the screens above it close.
             pairing -> PairingScreen(
@@ -226,10 +208,9 @@ class MainActivity : ComponentActivity() {
                     onSettings = { settings = true }, onTailscale = { tailscale = true })
             }
         }
-        if (settings && !monitor && !notice && !pairing && !tailscale)
-            SettingsSheet(app, openAppearance = returnToAppearance, onClose = { settings = false })
+        if (settings && !notice && !pairing && !tailscale) SettingsSheet(app, onClose = { settings = false })
         // First time a remote is connected: ask whether Velo may stay connected off screen.
-        if (!monitor && !notice && !pairing && !tailscale && conn?.connected == true) BackgroundPrompt(app)
+        if (!notice && !pairing && !tailscale && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.
         SshQuestionDialog(app.sshQuestions)
     }

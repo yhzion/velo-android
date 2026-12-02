@@ -1440,11 +1440,6 @@ test "parseIntent: every op Kotlin sends" {
     try testing.expectEqual(true, flag.setting.value.bool);
 
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"detach\"}") == .detach);
-    // The project monitor on screen or gone (#461); the flag is required and a boolean.
-    try testing.expectEqual(true, (try protocol.parseIntent(a, "{\"op\":\"monitorOverview\",\"enabled\":true}")).monitor_overview);
-    try testing.expectEqual(false, (try protocol.parseIntent(a, "{\"op\":\"monitorOverview\",\"enabled\":false}")).monitor_overview);
-    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"monitorOverview\"}") == .unknown);
-    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"monitorOverview\",\"enabled\":1}") == .unknown);
     try testing.expectEqualStrings("velo-test-3-", (try protocol.parseIntent(a, "{\"op\":\"fence\",\"prefix\":\"velo-test-3-\"}")).fence);
     // No prefix, or an empty one: no fence.
     try testing.expectEqualStrings("", (try protocol.parseIntent(a, "{\"op\":\"fence\",\"prefix\":\"\"}")).fence);

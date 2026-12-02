@@ -80,8 +80,8 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
  * the focused pane's menu (off while [menuEnabled] is false: no pane is focused), the keyboard, the
  * free [strip] (empty, or the window wheel of #304, [RailScrubber]), the shown tab's place among the
  * session's tabs ([page], [railPage]), then the keep-screen-on toggle ([keepScreenOn], the setting of
- * the same name), the Project monitor (only while [LocalOpenProjectMonitor] offers it), the tab overview and the
- * sidebar. It reads the clock, the battery and the network itself and draws them with [RailColumn].
+ * the same name), the tab overview and the sidebar. It reads the clock, the battery and the network
+ * itself and draws them with [RailColumn].
  *
  * [onLongPressSidebar]: while it is given (the Dynamic rail's switch action is the long press on the sidebar button,
  * #300), a long press on the sidebar button calls it, named for assistive services by [moveRailLabel] of
@@ -200,11 +200,6 @@ internal fun RailColumn(
                 color = VeloTheme.surface.secondary, style = VeloTheme.type.caption.naturalLines(), maxLines = 1)
             GlassIconButton(if (keepScreenOn) CupFull else CupEmpty, "Keep screen on", onKeepScreenOn, Modifier.testTag("rail-keep-screen-on"),
                 selected = keepScreenOn)
-            // Only where the activity offers the monitor, the same action as the palette's and the appearance page's.
-            LocalOpenProjectMonitor.current?.let { openMonitor ->
-                GlassIconButton(ImageVector.vectorResource(R.drawable.ic_project_monitor), "Project monitor", openMonitor,
-                    Modifier.testTag("rail-project-monitor"))
-            }
             GlassIconButton(Icons.Default.GridView, "Overview", onOverview, Modifier.testTag("rail-overview"), selected = overviewOpen)
             // The same glyph as the sidebar's own Toggle Sidebar button: both buttons do one thing, so they look alike.
             GlassIconButton(ImageVector.vectorResource(R.drawable.ic_toolbar_sidebar), "Sidebar", onSidebar, Modifier.testTag("rail-sidebar"),
