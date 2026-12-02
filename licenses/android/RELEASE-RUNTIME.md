@@ -81,7 +81,7 @@ androidx.media3:media3-container:1.9.0
 androidx.media3:media3-muxer:1.9.0
 androidx.navigationevent:navigationevent-android:1.1.0
 androidx.navigationevent:navigationevent-compose-android:1.1.0
-androidx.profileinstaller:profileinstaller:1.4.0
+androidx.profileinstaller:profileinstaller:1.4.1
 androidx.savedstate:savedstate-android:1.5.0
 androidx.savedstate:savedstate-compose-android:1.5.0
 androidx.savedstate:savedstate-ktx:1.5.0
