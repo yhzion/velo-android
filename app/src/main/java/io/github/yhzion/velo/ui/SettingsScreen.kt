@@ -155,14 +155,15 @@ internal val LocalSettingsOpen = staticCompositionLocalOf { SettingsOpen() }
  * button, a tap beside the sheet on the unfolded screen and Back at the top close it ([onClose]).
  */
 @Composable
-fun SettingsSheet(app: AppController, onClose: () -> Unit) {
+fun SettingsSheet(app: AppController, openAppearance: Boolean = false, onClose: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    SettingsSheet(remember(app) { AppSettingsHost(app, context) }, onClose)
+    SettingsSheet(remember(app) { AppSettingsHost(app, context) }, onClose,
+        start = SettingsRoute(category = SettingsCategory.Appearance.takeIf { openAppearance }))
 }
 
 @Composable
-internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit) {
-    OverlayHost(onDismissRequest = onClose) { SettingsPanel(host, onClose) }
+internal fun SettingsSheet(host: SettingsHost, onClose: () -> Unit, start: SettingsRoute = SettingsRoute()) {
+    OverlayHost(onDismissRequest = onClose) { SettingsPanel(host, onClose, start) }
 }
 
 /**

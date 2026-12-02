@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.descendants
@@ -166,6 +165,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Screens(gate: PaneNotificationGate?, monitor: Boolean, closeMonitor: () -> Unit) {
         var settings by rememberSaveable { mutableStateOf(false) }
+        var returnToAppearance by rememberSaveable(settings) { mutableStateOf(false) }
         var tailscale by rememberSaveable { mutableStateOf(false) }
         var pairing by remember { mutableStateOf(false) }
         // A computer the start screen's Connect saved, while its first connection is under way (step 3).
@@ -188,7 +188,10 @@ class MainActivity : ComponentActivity() {
         // Opened, failed, or never saved: the workspace (or the start screen) takes over and a later Connect starts again.
         if (opening != null && openingView == OpeningView.None) SideEffect { opening = null }
         when {
-            monitor -> ProjectMonitor(app, window, closeMonitor)
+            monitor -> ProjectMonitor(app, window) {
+                returnToAppearance = settings
+                closeMonitor()
+            }
             notice -> PaneNotificationNotice(gate!!)
             // A remote added by its QR code is shown at once: the screens above it close.
             pairing -> PairingScreen(
@@ -218,12 +221,8 @@ class MainActivity : ComponentActivity() {
                     onSettings = { settings = true }, onTailscale = { tailscale = true })
             }
         }
-        if (settings && !notice && !pairing && !tailscale) {
-            val pages = rememberSaveableStateHolder()
-            if (!monitor) pages.SaveableStateProvider("settings") {
-                SettingsSheet(app, onClose = { settings = false })
-            }
-        }
+        if (settings && !monitor && !notice && !pairing && !tailscale)
+            SettingsSheet(app, openAppearance = returnToAppearance, onClose = { settings = false })
         // First time a remote is connected: ask whether Velo may stay connected off screen.
         if (!monitor && !notice && !pairing && !tailscale && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.
