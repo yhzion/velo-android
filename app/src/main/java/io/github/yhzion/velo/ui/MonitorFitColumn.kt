@@ -43,10 +43,16 @@ internal fun MonitorFitColumn(
         val rowHeight = if (rowCount > 0) measure(MonitorSlot.Sample, content = sampleRow).height else 0
         val initial = fittingMonitorRows(available, rowHeight, space, rowCount)
         var visible = initial
-        val more = if (initial < rowCount) {
-            val button = measure(OverflowSlot(initial)) { overflow(initial) }
-            visible = fittingMonitorRows(available - button.height - space, rowHeight, space, rowCount)
-            if (visible == initial) button else measure(OverflowSlot(visible)) { overflow(visible) }
+        // A narrow screen can wrap the remaining-state label. Select the largest prefix
+        // whose actual button and complete rows fit together, measuring visible candidates only.
+        val more = if (visible < rowCount) {
+            var button = measure(OverflowSlot(visible)) { overflow(initial) }
+            while (visible > 0 && fittingMonitorRows(available - button.height - space, rowHeight, space, visible) < visible) {
+                visible--
+                val candidate = visible
+                button = measure(OverflowSlot(candidate)) { overflow(candidate) }
+            }
+            button
         } else null
         val rowBounds = Constraints.fixed(width, rowHeight)
         val rows = List(visible) { index -> measure(index, rowBounds) { row(index) } }

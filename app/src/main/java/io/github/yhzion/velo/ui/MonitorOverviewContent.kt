@@ -139,8 +139,7 @@ private fun AmbientTaskRow(origin: String, title: String, tint: Color) {
 @Composable
 private fun MoreTasks(label: String, open: () -> Unit) {
     TextButton(onClick = open) {
-        Text(label, color = mint, style = LocalTextStyle.current.merge(MoreLabel), maxLines = 1, softWrap = false,
-            overflow = TextOverflow.Ellipsis)
+        Text(label, color = mint, style = LocalTextStyle.current.merge(MoreLabel))
     }
 }
 
