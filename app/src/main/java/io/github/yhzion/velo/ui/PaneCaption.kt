@@ -65,6 +65,7 @@ internal fun PaneCaption(
             .padding(horizontal = VeloTheme.medium(8.dp)),
         // The board's name for the caption's tile, which the fidelity tool pairs with the boards' elements.
         tileTag = "caption-tab-tile",
+        dotsBackdrop = VeloTheme.colors.backdrop.surface,
         trailing = zoom?.let { map ->
             {
                 val unit = VeloTheme.medium(1.dp)
@@ -96,6 +97,7 @@ private const val MinimapHeight = 30f
 internal fun TabCaption(
     tile: TabTileLook?, activity: TabActivity?, title: String, color: Color, style: TextStyle, tag: String,
     modifier: Modifier = Modifier, fill: Boolean = true, tileTag: String = "$tag-tile",
+    dotsBackdrop: Color? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     // One board unit beside this text: the caption type's, or more for a larger name.
@@ -121,7 +123,7 @@ internal fun TabCaption(
             overflow = TextOverflow.Ellipsis)
         when (if (tile != null) rowMark(activity?.indicator, tile) else rowMark(activity?.indicator)) {
             RowMark.Working -> WorkingDots(unit * 4, unit * 3, Modifier.testTag("$tag-working"),
-                description = activity?.indicator?.description ?: TabIndicator.Working.description)
+                description = activity?.indicator?.description ?: TabIndicator.Working.description, surfaceBackdrop = dotsBackdrop)
             RowMark.Waiting -> Box(
                 Modifier.testTag("$tag-attention").size(unit * 8).background(VeloTheme.surface.warning, CircleShape)
                     .semantics { contentDescription = activity?.indicator?.description.orEmpty() },

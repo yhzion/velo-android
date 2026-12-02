@@ -1,6 +1,10 @@
 package io.github.yhzion.velo.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +31,7 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The tab's tile in the caption under the panes (#45): laid out by its face, the face's centre on
@@ -101,6 +106,41 @@ class PaneCaptionTest {
             val face = bounds("caption-tab-tile-face")
             val title = bounds("pane-caption-title")
             assertEquals("$s", ((title.top + title.bottom) / 2).value, ((face.top + face.bottom) / 2).value, 0.5f)
+        }
+    }
+
+    @Test fun aDisconnectedCaptionDropsTheWorkingMarkAndGetsItBackOnReconnect() {
+        val tab = TabInfo("w", label = "build", program = "claude", activity = "working")
+        val state = UiState(status = "connected", sessions = listOf(SessionInfo("s", tabs = listOf(tab))))
+        val row = sessionGroups(state, false, emptySet(), false, "").single().rows.single()
+        var connected by mutableStateOf(true)
+        compose.setContent { VeloTheme { PaneCaption(row, connected, ActivityReadState(), host = "studio") } }
+        val mark = compose.onNodeWithTag("pane-caption-working", useUnmergedTree = true)
+        fun words() = mark.fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        assertEquals(listOf("Working"), words())
+        connected = false
+        mark.assertDoesNotExist()
+        connected = true
+        assertEquals(listOf("Working"), words())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theSurfacePaintsTheBackdropBetweenDotsAndMovesTheLight() {
+        val image = Bitmap.createBitmap(32, 8, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (lit in 0..2) {
+            drawCaptionDots(canvas, paint, Color.WHITE, Color.BLUE, lit.toFloat())
+            for (i in 0..2) {
+                val pixel = image.getPixel(4 + 12 * i, 4)
+                val light = if (i == lit) 255 else 115 // White at 45% over opaque blue.
+                assertEquals(light.toDouble(), Color.red(pixel).toDouble(), 1.0)
+                assertEquals(light.toDouble(), Color.green(pixel).toDouble(), 1.0)
+                assertEquals(255, Color.blue(pixel))
+                assertEquals(255, Color.alpha(pixel))
+            }
+            assertEquals(Color.BLUE, image.getPixel(10, 4))
+            assertEquals(Color.BLUE, image.getPixel(22, 4))
         }
     }
 
