@@ -13,6 +13,7 @@ class PaneScales(
     private val send: (block: String, scale: Float, live: Boolean) -> Unit,
 ) {
     private val live = mutableSetOf<String>()
+    private val alive = HashSet<String>()
 
     fun of(block: String): Float = scales[block] ?: 1f
 
@@ -40,7 +41,10 @@ class PaneScales(
      */
     fun retain(state: UiState) {
         if (scales.isEmpty()) return
-        val alive = HashSet<String>(state.blocks.size + state.sessions.size * 4)
+        // No view, or a list whose tabs are not read yet (a detached row, the state while it
+        // attaches): empty is not the same as gone, so keep every scale until it is known.
+        if (state.session == null || state.sessions.isEmpty() || state.sessions.any { it.tabs == null }) return
+        alive.clear()
         alive += state.blocks.keys
         for (session in state.sessions) for (tab in session.tabs.orEmpty()) {
             alive += tab.terminalBlocks

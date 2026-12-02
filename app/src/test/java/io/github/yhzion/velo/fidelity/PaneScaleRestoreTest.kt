@@ -11,8 +11,6 @@ import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +31,7 @@ class PaneScaleRestoreTest {
     @Before fun clear() {
         ShadowVeloCore.paneScales.clear()
         ShadowVeloCore.commands.clear()
+        ShadowVeloCore.events.clear()
     }
 
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
@@ -61,10 +60,11 @@ class PaneScaleRestoreTest {
         assertEquals(2f, conn.scaleOf("a"))
 
         val surface = Surface(SurfaceTexture(0))
+        ShadowVeloCore.events.clear()
         conn.surface("a", surface, 1000, 600)
         settle()
-        assertTrue(ShadowVeloCore.paneScales.last() == Triple("a", 2f, false))
-        assertTrue(ShadowVeloCore.commands.any { it.contains("\"op\":\"fit\"") && it.contains("\"block\":\"a\"") })
+        // The kept scale goes in before the surface, and the fit after it.
+        assertEquals(listOf("scale a", "surface a", "fit a"), ShadowVeloCore.events)
         assertEquals(2f, conn.scaleOf("a"))
         surface.release()
         conn.destroy()
@@ -85,10 +85,11 @@ class PaneScaleRestoreTest {
         assertEquals(1f, conn.scaleOf("a"))
 
         val surface = Surface(SurfaceTexture(0))
+        ShadowVeloCore.events.clear()
         conn.surface("a", surface, 1000, 600)
         settle()
         assertEquals(listOf(Triple("a", 2f, false)), ShadowVeloCore.paneScales)
-        assertFalse(ShadowVeloCore.commands.any { it.contains("\"op\":\"fit\"") && it.contains("\"block\":\"a\"") })
+        assertEquals(listOf("surface a"), ShadowVeloCore.events)
         surface.release()
         conn.destroy()
     }

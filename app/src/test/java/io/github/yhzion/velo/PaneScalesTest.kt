@@ -11,8 +11,11 @@ class PaneScalesTest {
     private val sent = mutableListOf<Triple<String, Float, Boolean>>()
     private val scales = PaneScales(mutableMapOf()) { block, scale, live -> sent += Triple(block, scale, live) }
 
-    private fun state(blocks: Set<String> = emptySet(), sessions: List<SessionInfo> = emptyList()) =
-        UiState(sessions = sessions, blocks = blocks.associateWith { BlockInfo() })
+    private fun state(
+        blocks: Set<String> = emptySet(),
+        sessions: List<SessionInfo> = emptyList(),
+        shown: String? = sessions.firstOrNull()?.id,
+    ) = UiState(session = shown, sessions = sessions, blocks = blocks.associateWith { BlockInfo() })
 
     private fun session(id: String, listed: Set<String>, lead: String? = null) =
         SessionInfo(id, tabs = listOf(TabInfo(id = "w-$id", block = lead, terminalBlocks = listed.toList())))
@@ -95,6 +98,20 @@ class PaneScalesTest {
         assertEquals(3f, scales.of("c"))
         scales.retain(state(sessions = listOf(session("s", emptySet()))))
         assertEquals(1f, scales.of("c"))
+    }
+
+    @Test
+    fun `a parked row keeps every scale until its tabs are known again`() {
+        scales.set("a", 2f)
+        // Detached: no selected session, and the sessions carry no tabs.
+        scales.retain(state(blocks = emptySet(), sessions = listOf(SessionInfo("s")), shown = null))
+        assertEquals(2f, scales.of("a"))
+        // A selected session whose tabs are still being read: still no evidence of a close.
+        scales.retain(state(blocks = emptySet(), sessions = listOf(SessionInfo("s"))))
+        assertEquals(2f, scales.of("a"))
+        // The tabs are known and a is not among them: now it goes.
+        scales.retain(state(sessions = listOf(session("s", emptySet()))))
+        assertEquals(1f, scales.of("a"))
     }
 
     @Test
