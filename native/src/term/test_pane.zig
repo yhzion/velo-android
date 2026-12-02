@@ -865,7 +865,14 @@ test "encodeKey" {
     try std.testing.expectEqualStrings("\x7f", p.encodeKey(&out, Keys.KEYCODE_DEL, 0, 0, 0));
     try std.testing.expectEqualStrings("\t", p.encodeKey(&out, Keys.KEYCODE_TAB, 0, 0, 0));
     try std.testing.expectEqualStrings("\x1b", p.encodeKey(&out, Keys.KEYCODE_ESCAPE, 0, 0, 0));
-    try std.testing.expectEqualStrings("\x1bOP", p.encodeKey(&out, Keys.KEYCODE_F1, 0, 0, 0));
+    const function_keys = [_][]const u8{
+        "\x1bOP",   "\x1bOQ",   "\x1bOR",   "\x1bOS",   "\x1b[15~", "\x1b[17~",
+        "\x1b[18~", "\x1b[19~", "\x1b[20~", "\x1b[21~", "\x1b[23~", "\x1b[24~",
+    };
+    for (function_keys, 0..) |expected, index| {
+        const code = Keys.KEYCODE_F1 + @as(i32, @intCast(index));
+        try std.testing.expectEqualStrings(expected, p.encodeKey(&out, code, 0, 0, 0));
+    }
     try std.testing.expectEqualStrings("\x1b[1;5C", p.encodeKey(&out, Keys.KEYCODE_DPAD_RIGHT, Keys.META_CTRL_ON, 0, 0));
     // The key bar's Space (#213) is sent with its character; with none it would type nothing.
     try std.testing.expectEqualStrings(" ", p.encodeKey(&out, Keys.KEYCODE_SPACE, 0, ' ', 0));

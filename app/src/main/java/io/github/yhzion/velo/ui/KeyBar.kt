@@ -30,6 +30,10 @@ import io.github.yhzion.velo.ui.theme.keyLegendPadding
 import io.github.yhzion.velo.ui.theme.veloSizes
 import kotlin.math.roundToInt
 
+internal val FUNCTION_KEY_CODES = (KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12).associateBy { code ->
+    "F${code - KeyEvent.KEYCODE_F1 + 1}"
+}
+
 internal val KEY_CODES = mapOf(
     "Esc" to KeyEvent.KEYCODE_ESCAPE, "Tab" to KeyEvent.KEYCODE_TAB, "BackTab" to KeyEvent.KEYCODE_TAB, "Enter" to KeyEvent.KEYCODE_ENTER,
     "Left" to KeyEvent.KEYCODE_DPAD_LEFT, "Right" to KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -37,7 +41,7 @@ internal val KEY_CODES = mapOf(
     "Home" to KeyEvent.KEYCODE_MOVE_HOME, "End" to KeyEvent.KEYCODE_MOVE_END,
     "PgUp" to KeyEvent.KEYCODE_PAGE_UP, "PgDn" to KeyEvent.KEYCODE_PAGE_DOWN,
     "Space" to KeyEvent.KEYCODE_SPACE, "Backspace" to KeyEvent.KEYCODE_DEL, "Delete" to KeyEvent.KEYCODE_FORWARD_DEL,
-)
+) + FUNCTION_KEY_CODES
 
 /**
  * The character a bar key in [KEY_CODES] types, sent with its keycode: a space for Space (#213), as
@@ -82,6 +86,10 @@ fun spokenKeyName(key: String): String = when (key) {
     "|" -> "Pipe"
     "/" -> "Slash"
     "~" -> "Tilde"
+    "$" -> "Dollar sign"
+    "&" -> "Ampersand"
+    ">" -> "Greater than"
+    in FUNCTION_KEY_CODES -> "F ${key.drop(1)}"
     else -> key
 }
 
@@ -94,16 +102,19 @@ fun stickyMeta(armed: Set<String>): Int =
         (if ("Alt" in armed) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON else 0) or
         (if ("Shift" in armed) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0)
 
-/** Categories in the settings picker and in the original fixed-order bar. */
-enum class KeyGroup(val caption: String) { Modifiers("Modifiers"), Editing("Editing"), Navigation("Navigation") }
+/** Categories in the settings picker. The first three also defined the order of the original fixed-order bar. */
+enum class KeyGroup(val caption: String) {
+    Modifiers("Modifiers"), Editing("Editing"), Navigation("Navigation"), Function("Function keys")
+}
 
 private val NAVIGATION_KEYS = setOf("Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn")
 
 /** Only movement by one step and deletion repeat; a held Enter never submits twice, nor a held Paste pastes twice. */
 internal val REPEAT_KEYS = setOf("Backspace", "Delete", "Left", "Down", "Up", "Right")
 
-/** The group [key] belongs to. A key that is neither a modifier nor moves the cursor is typed: Editing, also one the app does not know. */
-fun keyGroup(key: String): KeyGroup = when (key) {
+fun keyGroup(key: String): KeyGroup = if (key in FUNCTION_KEY_CODES) KeyGroup.Function else legacyKeyGroup(key)
+
+private fun legacyKeyGroup(key: String): KeyGroup = when (key) {
     in StickyKeys -> KeyGroup.Modifiers
     in NAVIGATION_KEYS -> KeyGroup.Navigation
     else -> KeyGroup.Editing
@@ -116,7 +127,7 @@ fun keyGroup(key: String): KeyGroup = when (key) {
  */
 internal fun readKeyOrder(saved: String, ordered: Boolean): List<String> {
     val keys = saved.split(',').filter { it.isNotBlank() }.distinct()
-    return if (ordered) keys else keys.sortedBy { keyGroup(it).ordinal }
+    return if (ordered) keys else keys.sortedBy { legacyKeyGroup(it).ordinal }
 }
 
 /**

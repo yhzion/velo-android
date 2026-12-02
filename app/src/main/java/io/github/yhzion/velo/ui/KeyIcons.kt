@@ -37,7 +37,10 @@ private val keyIcons = mapOf(
     "Space" to keyVector("Space", "M4 10 V16 H20 V10"),
     "/" to keyVector("Slash", "M16 4 L8 20"),
     "~" to keyVector("Tilde", "M3 14 Q7 7 12 12 T21 10"),
+    "$" to keyVector("Dollar", "M12 2 V22 M17 7 C16 5 14 5 12 5 C5 5 5 11 12 12 C19 13 19 19 12 19 C9 19 7 18 6 16"),
     "|" to keyVector("Pipe", "M12 4 V20"),
+    "&" to keyVector("Ampersand", "M20 20 L8 9 C4 4 11 1 13 5 C16 10 4 12 5 17 C6 23 16 21 19 11"),
+    ">" to keyVector("GreaterThan", "M5 5 L19 12 L5 19"),
     "-" to keyVector("Minus", "M5 12 H19"),
     "Left" to keyVector("Left", "M20 12 H4 M11 5 L4 12 L11 19"),
     "Right" to keyVector("Right", "M4 12 H20 M13 5 L20 12 L13 19"),
@@ -55,13 +58,13 @@ private val keyIcons = mapOf(
     "Paste" to keyVector("Paste", "M9 3 H15 V6 H9 Z M9 4.5 H6 V21 H18 V4.5 H15"),
 )
 
-/** The icon [key] is drawn with, or null for a key named in a word: ESC, CTL, ALT, and a key the app does not know. */
+/** The icon [key] is drawn with, or null for a text legend such as ESC or F12. */
 internal fun keyIcon(key: String): ImageVector? = keyIcons[key]
 
 /** The test tag of a key's icon ([KeyLegend]): a cap or a chip that holds one is drawn as an icon. */
 internal const val KeyIconTag = "key-icon"
 
-/** The test tag of a key's word ([KeyLegend]): ESC, CTL or ALT on a cap. */
+/** The test tag of a key's text legend ([KeyLegend]). */
 internal const val KeyWordTag = "key-word"
 
 /**

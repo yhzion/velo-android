@@ -50,12 +50,21 @@ class KeyboardChipsTest {
     @Test fun theNewChipsAreOfferedWithTheirIconsAndOff() {
         show()
         for ((chip, said) in listOf("backtab" to "Shift Tab", "delete" to "Delete", "paste" to "Paste",
-            "page-up" to "Page Up", "page-down" to "Page Down")) {
+            "page-up" to "Page Up", "page-down" to "Page Down", "dollar" to "Dollar sign",
+            "ampersand" to "Ampersand", "greater-than" to "Greater than")) {
             compose.onNodeWithTag("keyboard-chip-$chip").assertContentDescriptionEquals(said).assertIsNotSelected()
             icon(chip).assertExists()
         }
         // A key named in a word keeps its word.
         icon("esc").assertDoesNotExist()
+    }
+
+    @Test fun allTwelveFunctionKeysAreOfferedAndStartOff() {
+        show()
+        compose.onNodeWithTag("keyboard-chip-group-function").assertExists()
+        for (number in 1..12) {
+            compose.onNodeWithTag("keyboard-chip-f$number").assertContentDescriptionEquals("F $number").assertIsNotSelected()
+        }
     }
 
     @Test fun aPickedKeyGoesOnTheBarWhereTheRuleSays() {

@@ -69,6 +69,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import kotlin.math.ceil
 
 /**
  * Settings › Keyboard edits the key bar where it shows it (#382): the Layout switch and what it says of this screen, a
@@ -592,15 +593,16 @@ class KeyBarEditorTest {
         compose.waitForIdle()
         compose.onNodeWithTag("keyboard-key-bar-editor").assertIsNotDisplayed()
         val from = page!!.state.value
-        // The answers chosen for the page (the list asked along a view this high): six steps toward its top, then none.
-        var steps = 6
-        reorder.scrollOf = { asked -> if (asked[2] == view && steps-- > 0) -PageStep else 0f }
+        // Scroll until the top of the preview is visible, however many rows the offered keys occupy.
+        val steps = ceil(-placeOf("keyboard-key-bar-editor").top / PageStep).toInt()
+        var remaining = steps
+        reorder.scrollOf = { asked -> if (asked[2] == view && remaining-- > 0) -PageStep else 0f }
         val finger = placeOf("keyboard-chip-page-down").center
         val editor = placeOf("keyboard-key-bar-editing")
         longPress("keyboard-chip-page-down")
         compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
-        assertEquals("the page scrolled what the rule gave", from - 6 * PageStep.toInt(), page!!.state.value)
+        assertEquals("the page scrolled what the rule gave", from - steps * PageStep.toInt(), page!!.state.value)
         compose.onNodeWithTag("keyboard-key-bar-editor").assertIsDisplayed()
         // Asked along the page's view with the cap's middle, between the editor's top and bottom as they lie in it.
         val asked = reorder.scrollAsked.first { it[2] == view }
@@ -623,7 +625,8 @@ class KeyBarEditorTest {
         val first = listOf("PgDn") + bar
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
         keyRules.row = first
-        nudge()
+        compose.onNodeWithTag("key-slash").performTouchInput { moveTo(center) }
+        compose.waitForIdle()
         assertEquals(listOf("rowInsert", bar, "PgDn", 0), keyRules.edits.last())
         letGo()
         assertEquals(first, settings.keyBar)

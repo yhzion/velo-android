@@ -7,12 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KeyBarTest {
-    @Test fun aWordOnACapIsAtMostThreeLettersAndEveryOtherOfferedKeyIsAnIcon() {
-        // Legends board, option 1: ESC, CTL and ALT are the only words, the same on every screen.
+    @Test fun aTextLegendIsAtMostThreeCharactersAndEveryOtherOfferedKeyIsAnIcon() {
         assertEquals("ESC", keyName("Esc"))
         assertEquals("CTL", keyName("Ctrl"))
         assertEquals("ALT", keyName("Alt"))
-        assertEquals(setOf("Esc", "Ctrl", "Alt"), Settings.ALL_KEYS.filter { keyIcon(it) == null }.toSet())
+        val textKeys = Settings.ALL_KEYS.filter { keyIcon(it) == null }
+        assertEquals(setOf("Esc", "Ctrl", "Alt") + (1..12).map { "F$it" }, textKeys.toSet())
+        assertTrue(textKeys.all { keyName(it).length in 1..3 })
         // What a screen reader says does not change.
         assertEquals("Control", spokenKeyName("Ctrl"))
         assertEquals("Home", spokenKeyName("Home"))
@@ -27,7 +28,8 @@ class KeyBarTest {
     @Test fun eachKeyHasOneSpokenNameAndAWordKeepsItsOwn() {
         for ((key, said) in listOf(
             "Ctrl" to "Control", "Esc" to "Escape", "PgUp" to "Page Up", "PgDn" to "Page Down",
-            "-" to "Minus", "|" to "Pipe", "/" to "Slash", "~" to "Tilde", "BackTab" to "Shift Tab",
+            "-" to "Minus", "|" to "Pipe", "/" to "Slash", "~" to "Tilde", "$" to "Dollar sign",
+            "&" to "Ampersand", ">" to "Greater than", "BackTab" to "Shift Tab",
         )) assertEquals(key, said, spokenKeyName(key))
         for (key in listOf("Tab", "Enter", "Alt", "Shift", "Left", "Down", "Up", "Right", "Home", "End", "Space", "Backspace", "Delete", "Paste"))
             assertEquals(key, spokenKeyName(key))
@@ -36,13 +38,31 @@ class KeyBarTest {
     }
 
     @Test fun everyOfferedKeyIsSaidInWords() {
-        for (key in Settings.ALL_KEYS) spokenKeyName(key).let { assertTrue(key, it.isNotBlank() && it.all { c -> c.isLetter() || c == ' ' }) }
+        for (key in Settings.ALL_KEYS) {
+            val spoken = spokenKeyName(key)
+            if (keyGroup(key) == KeyGroup.Function) assertEquals("F ${key.drop(1)}", spoken)
+            else assertTrue(key, spoken.isNotBlank() && spoken.all { it.isLetter() || it == ' ' })
+        }
+    }
+
+    @Test fun functionKeysAreOfferedInNumericOrderAndSendTheirHardwareCodes() {
+        val codes = listOf(
+            KeyEvent.KEYCODE_F1, KeyEvent.KEYCODE_F2, KeyEvent.KEYCODE_F3, KeyEvent.KEYCODE_F4,
+            KeyEvent.KEYCODE_F5, KeyEvent.KEYCODE_F6, KeyEvent.KEYCODE_F7, KeyEvent.KEYCODE_F8,
+            KeyEvent.KEYCODE_F9, KeyEvent.KEYCODE_F10, KeyEvent.KEYCODE_F11, KeyEvent.KEYCODE_F12,
+        )
+        val names = (1..12).map { "F$it" }
+        assertEquals(names, Settings.ALL_KEYS.filter { keyGroup(it) == KeyGroup.Function })
+        assertEquals(codes, names.map { KEY_CODES.getValue(it) })
+        assertTrue(codes.all { barKeyChar(it) == 0 })
+        for (key in listOf("$", "&", ">")) assertNull(key, KEY_CODES[key])
     }
 
     @Test fun upgradesKeepTheOrderThatWasVisibleIncludingUnknownKeys() {
         assertEquals(listOf("Ctrl", "Esc", "Tab", "Left", "Down", "Up", "Right"),
             readKeyOrder("Esc,Tab,Ctrl,Left,Down,Up,Right", ordered = false))
         assertEquals(listOf("Ctrl", "xY", "Esc", "Up"), readKeyOrder("Up,xY,Ctrl,Esc", false))
+        assertEquals(listOf("F2", "Esc", "Up"), readKeyOrder("F2,Up,Esc", false))
         assertEquals(emptyList<String>(), readKeyOrder("", false))
     }
 
