@@ -51,6 +51,17 @@ class ProjectMonitorTest {
         assertEquals(MonitorState.Approval, host.tasks.single().status)
     }
 
+    @Test fun splitPanesUseTheirOwnBlockedKindAndProgramHint() {
+        val split = tab.copy(terminalBlocks = listOf("p", "side", "agent"), kind = "permission", icon = "bash")
+        val live = UiState(session = "a", sessions = listOf(SessionInfo("a", tabs = listOf(split))),
+            blocks = mapOf("p" to BlockInfo(activity = "blocked", kind = "permission"),
+                "side" to BlockInfo(activity = "blocked", kind = null),
+                "agent" to BlockInfo(program = "/usr/bin/codex", title = "⠋ Compile project")))
+        val tasks = monitorHost(remote, true, live, emptyMap(), null).tasks
+        assertEquals(mapOf("p" to MonitorState.Approval, "side" to MonitorState.Input,
+            "agent" to MonitorState.Working), tasks.associate { it.paneId to it.status })
+    }
+
     @Test fun olderSnapshotWithoutPaneIdsStillDescribesTheNamedTask() {
         val legacy = tab.copy(block = null, terminalBlocks = emptyList(), statusTitle = "Legacy build")
         val host = monitorHost(remote, true, state.copy(sessions = listOf(SessionInfo("a", tabs = listOf(legacy)))),

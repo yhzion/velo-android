@@ -67,9 +67,9 @@ internal fun monitorHost(remote: Remote, online: Boolean, state: UiState?,
                 if (activity == null) continue
                 val explicitIdle = info?.reportedIdle ?: tab.reportedIdle
                 val status = if (activity == "idle" && !explicitIdle) {
-                    if (!codexIsWorking(info?.program ?: tab.program, info?.icon ?: tab.icon, terminalTitle.orEmpty())) continue
+                    if (!codexIsWorking(info?.program ?: tab.program, if (info != null) info.icon else tab.icon, terminalTitle.orEmpty())) continue
                     MonitorState.Working
-                } else reportState(activity, info?.kind ?: tab.kind) ?: continue
+                } else reportState(activity, if (info != null) info.kind else tab.kind) ?: continue
                 add("", status, title?.ifBlank { null } ?: namedPane, summary, since)
             }
         }

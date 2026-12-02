@@ -115,7 +115,7 @@ private fun lastSeen(host: MonitorHost): String = host.lastSeen?.let {
 @Composable
 private fun TaskEntry(task: MonitorTask, compact: Boolean, previous: String? = null, showDetail: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
-        val tab = if (!compact && task.tabName.isNotEmpty()) " / ${task.tabName}" else ""
+        val tab = if (compact) "" else " / " + task.tabName.ifEmpty { "Tab " + task.tabId.substringAfter(':').takeLast(8) }
         Text("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}$tab",
             color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp,
             maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
@@ -123,6 +123,11 @@ private fun TaskEntry(task: MonitorTask, compact: Boolean, previous: String? = n
             maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         if (showDetail) task.detail?.let { Text(it, color = secondary, fontSize = 15.sp, lineHeight = 20.sp,
             maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis) }
+        if (!compact && task.paneId.isNotEmpty()) {
+            val pane = task.paneId.substringAfter(':').takeLast(8)
+            val source = if (task.recordId.isEmpty()) "Pane $pane" else "Pane $pane · Report ${task.recordId}"
+            Text(source, color = quiet, fontSize = 13.sp)
+        }
         previous?.let { Text(it, color = quiet, fontSize = 13.sp) }
     }
 }
@@ -145,7 +150,7 @@ private fun TaskDirectory(overview: MonitorOverview, back: () -> Unit, modifier:
                 "offline" -> hosts[task.hostId]?.online == false
                 else -> task.status.name == state
             } && (query.isBlank() || listOfNotNull(task.title, task.detail, task.hostName, task.sessionName, task.tabName,
-                task.status.label).any { it.contains(query.trim(), ignoreCase = true) })
+                task.paneId, task.recordId, task.status.label).any { it.contains(query.trim(), ignoreCase = true) })
         }
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
