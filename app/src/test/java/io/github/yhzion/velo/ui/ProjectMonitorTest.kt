@@ -29,6 +29,9 @@ class ProjectMonitorTest {
         val host = monitorHost(remote, true, state, store, null)
         assertEquals(listOf("Compile Android", "Select build", "Lint Kotlin", "Publish APK"), host.tasks.map { it.title })
         assertEquals("Which ABI?", host.tasks.single { it.status == MonitorState.Question }.detail)
+        val lint = host.tasks.single { it.recordId == "lint" }
+        assertEquals(MonitorDestination("blue", "a", "w", "side"), lint.destination())
+        assertEquals(MonitorDestination("blue", "a", "w"), lint.tabDestination())
         assertEquals(3, host.sessions)
         assertEquals(2, host.tabs)
         assertEquals(1, host.unknownSessions)
@@ -67,6 +70,7 @@ class ProjectMonitorTest {
         val host = monitorHost(remote, true, state.copy(sessions = listOf(SessionInfo("a", tabs = listOf(legacy)))),
             emptyMap(), null)
         assertEquals("Legacy build", host.tasks.single().title)
+        assertEquals(MonitorDestination("blue", "a", "w"), host.tasks.single().destination())
     }
 
     @Test fun idleShellDoesNotCountAsAJobAndDisconnectPreservesProvenance() {

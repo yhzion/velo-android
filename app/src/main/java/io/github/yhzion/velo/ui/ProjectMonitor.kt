@@ -28,12 +28,12 @@ import kotlin.math.roundToInt
 internal val LocalOpenProjectMonitor = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 private const val MinBrightness = 0.05f
-private const val Guide = "Swipe up to brighten or down to dim. If the page scrolls, swipe along the right edge. Tap for controls."
+private const val Guide = "Swipe up to brighten or down to dim. Open Controls for the slider."
 private val Muted = Color(0xffb5c0bd)
 private val Accent = Color(0xffa6e4d0)
 
 @Composable
-internal fun ProjectMonitor(app: AppController, window: Window, close: () -> Unit) {
+internal fun ProjectMonitor(app: AppController, window: Window, onOpenDestination: (MonitorDestination) -> Unit, close: () -> Unit) {
     val connections = app.saved.mapNotNull(app::connectionOf)
     for (connection in connections) key(connection) {
         DisposableEffect(connection) {
@@ -101,7 +101,7 @@ internal fun ProjectMonitor(app: AppController, window: Window, close: () -> Uni
             }
         } else {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                MonitorOverviewContent(overview = overview, onShowControls = {
+                MonitorOverviewContent(overview = overview, onOpenDestination = onOpenDestination, onShowControls = {
                     guide = false
                     feedback = false
                     controls = true
