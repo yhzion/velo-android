@@ -57,6 +57,9 @@ class Settings(
 
     var keepScreenOn by mutableStateOf(prefs.getBoolean("keepScreenOn", false))
         private set
+    internal var monitorGuideSeen: Boolean
+        get() = prefs.getBoolean("monitorGuideSeen", false)
+        set(value) { prefs.edit().putBoolean("monitorGuideSeen", value).apply() }
     var fontSize by mutableStateOf(prefs.getFloat("fontSize", 13f))
         private set
     var font by mutableStateOf(restoreFont(prefs.getString("font", null)))

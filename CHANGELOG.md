@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Open Project monitor from Appearance or the command palette to keep the display awake, see which tabs need attention, and swipe up or down to adjust brightness for that screen.
+
 ## 2.20.1 - 2026-12-02
 
 ### Fixed
