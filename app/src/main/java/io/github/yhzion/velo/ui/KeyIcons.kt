@@ -37,6 +37,7 @@ private val keyIcons = mapOf(
     "Space" to keyVector("Space", "M4 10 V16 H20 V10"),
     "/" to keyVector("Slash", "M16 4 L8 20"),
     "~" to keyVector("Tilde", "M3 14 Q7 7 12 12 T21 10"),
+    "$" to keyVector("Dollar", "M12 2 V22 M17 7 C16 5 14 5 12 5 C5 5 5 11 12 12 C19 13 19 19 12 19 C9 19 7 18 6 16"),
     "|" to keyVector("Pipe", "M12 4 V20"),
     "-" to keyVector("Minus", "M5 12 H19"),
     "Left" to keyVector("Left", "M20 12 H4 M11 5 L4 12 L11 19"),

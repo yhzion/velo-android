@@ -3,8 +3,7 @@ package io.github.yhzion.velo.fidelity
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
-import io.github.yhzion.velo.ui.KEY_CODES
-import io.github.yhzion.velo.ui.StickyKeys
+import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.keyName
 import io.github.yhzion.velo.ui.spokenKeyName
 import io.github.yhzion.velo.ui.theme.TileBrand
@@ -152,7 +151,7 @@ internal object Speech {
     }
 
     /** Each key the key bar draws, by its name and by its word on a cap in lower case ("esc", as "ESC" is drawn; "ctrl" and "ctl"), to what a screen reader says for it. */
-    private val KeysByName = (KEY_CODES.keys + StickyKeys + listOf("-", "|", "/", "~"))
+    private val KeysByName = Settings.ALL_KEYS
         .flatMap { key -> listOf(key, keyName(key)).map { it.lowercase() to spokenKeyName(key).lowercase() } }.toMap()
 
     private val BrandsByLabel = TileBrand.entries.filter { it != TileBrand.Terminal }.associateBy { it.label.lowercase() }

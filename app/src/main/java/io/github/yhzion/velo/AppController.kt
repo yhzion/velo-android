@@ -283,7 +283,7 @@ class Settings(
     fun saveTailnetRan(v: Boolean) { if (v != tailnetRan) { tailnetRan = v; prefs.edit().putBoolean("tailnetRan", v).apply() } }
 
     companion object {
-        val ALL_KEYS = listOf("/", "Esc", "Tab", "BackTab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn", "~", "|", "-", "Space", "Paste", "Backspace", "Delete")
+        val ALL_KEYS = listOf("/", "Esc", "Tab", "BackTab", "Enter", "Ctrl", "Alt", "Shift", "Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn", "~", "$", "|", "-", "Space", "Paste", "Backspace", "Delete")
         const val DEFAULT_KEY_BAR = "/,Ctrl,Esc,Tab,Left,Down,Up,Right,Backspace"
         const val DEFAULT_TAILNET_NAME = "velo"
         const val DEFAULT_DEVICE_ICON = "phone"

@@ -50,7 +50,7 @@ class KeyboardChipsTest {
     @Test fun theNewChipsAreOfferedWithTheirIconsAndOff() {
         show()
         for ((chip, said) in listOf("backtab" to "Shift Tab", "delete" to "Delete", "paste" to "Paste",
-            "page-up" to "Page Up", "page-down" to "Page Down")) {
+            "page-up" to "Page Up", "page-down" to "Page Down", "dollar" to "Dollar sign")) {
             compose.onNodeWithTag("keyboard-chip-$chip").assertContentDescriptionEquals(said).assertIsNotSelected()
             icon(chip).assertExists()
         }

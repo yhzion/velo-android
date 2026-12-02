@@ -82,6 +82,7 @@ fun spokenKeyName(key: String): String = when (key) {
     "|" -> "Pipe"
     "/" -> "Slash"
     "~" -> "Tilde"
+    "$" -> "Dollar sign"
     else -> key
 }
 

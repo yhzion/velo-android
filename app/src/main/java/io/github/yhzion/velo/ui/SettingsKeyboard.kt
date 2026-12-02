@@ -84,6 +84,7 @@ import io.github.yhzion.velo.ui.theme.paragraph
 fun keyTagId(key: String): String = when (key) {
     "/" -> "slash"
     "~" -> "tilde"
+    "$" -> "dollar"
     "|" -> "pipe"
     "-" -> "minus"
     "PgUp" -> "page-up"
