@@ -116,6 +116,14 @@ class HostConnection(
         state = value
         steady = steadyCopy
     }
+    // Keep the last connected inventory across a link failure. Its reports remain historical until reconnection.
+    internal var lastMonitorState: UiState? = null
+        private set
+    internal var lastMonitorReports: Map<PaneAddress, Map<String, SeenReport>> = emptyMap()
+        private set
+    internal var lastMonitorUpdate: Long? = null
+        private set
+
     private var liveState by mutableStateOf(UiState(status = if (waitForNode) "connecting" else "idle"))
     /**
      * [state] without the titles ([io.github.yhzion.velo.core.steady]): read where no title is drawn, so that
@@ -687,6 +695,17 @@ class HostConnection(
         val wasStatus = state.status
         val previousForwards = state.forwards.size
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
+        if (next.status == "connected") {
+            lastMonitorUpdate = System.currentTimeMillis()
+            if (!wasConnected) {
+                lastMonitorState = null
+                lastMonitorReports = emptyMap()
+            }
+        } else if (wasConnected) {
+            lastMonitorState = state
+            lastMonitorReports = activityReadState.reportedPanes()
+            activityReadState.retainTargets(emptySet())
+        }
         publish(next, if (waiting) next.steady() else delivery.steady)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
@@ -755,7 +774,12 @@ class HostConnection(
     override fun onPaneReport(json: String) {
         // Decoded here, on the core's thread, as the state is (StateDelivery): on the main thread it delayed what the user touched.
         val report = decodePaneReport(json) ?: return
-        main.post { if (!destroyed) receivePaneReport(this, report) }
+        main.post {
+            if (!destroyed) {
+                if (connected) lastMonitorUpdate = System.currentTimeMillis()
+                receivePaneReport(this, report)
+            }
+        }
     }
 
     override fun onPaneWrite(tag: String, result: String, message: String) {

@@ -12,6 +12,8 @@ test {
     _ = @import("rex/Download.zig");
     // Its own tests: an import from Core.zig alone does not run them.
     _ = @import("rex/TabMetadata.zig");
+    // Its own tests: what a pane's status reports send to the app (#461).
+    _ = @import("rex/PaneEvents.zig");
     // Its own tests: the rule Balance Splits sends.
     _ = @import("rex/Balance.zig");
     // Its pure part only: the rest needs the Android library.

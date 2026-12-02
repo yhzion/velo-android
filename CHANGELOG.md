@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- Project monitor shows named tasks across connected remotes and sessions. See which work needs a reply first, then search all tasks or filter by remote and status.
+
 ## 2.21.0 - 2026-12-02
 
 ### Added
