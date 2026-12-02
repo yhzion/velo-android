@@ -4,13 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Fixed
-- A pane keeps its text size after you visit a tab of another session and come back.
-
 ## 2.21.0 - 2026-12-02
 
 ### Removed
 - Project monitor is removed, with its sidebar button and its command palette entry. It was only in Edge builds and was never part of a stable release.
+
+### Fixed
+- A pane keeps its text size after you visit a tab of another session and come back.
 
 ## 2.20.1 - 2026-12-02
 
