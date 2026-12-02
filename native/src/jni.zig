@@ -297,13 +297,22 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_sendText(
     handle: c.jlong,
     block: c.jstring,
     text: c.jstring,
-) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const block_text = Text.init(env, block) orelse return;
+) callconv(.c) c.jboolean {
+    const self = handleFrom(handle) orelse return c.JNI_FALSE;
+    const block_text = Text.init(env, block) orelse return c.JNI_FALSE;
     defer block_text.deinit();
-    const typed = Text.init(env, text) orelse return;
+    const typed = Text.init(env, text) orelse return c.JNI_FALSE;
     defer typed.deinit();
-    self.core.sendText(block_text.bytes, typed.bytes);
+    return @intFromBool(self.core.sendText(block_text.bytes, typed.bytes));
+}
+
+export fn Java_io_github_yhzion_velo_core_VeloCore_paste(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring, text: c.jstring, confirmed: c.jboolean) callconv(.c) c.jboolean {
+    const self = handleFrom(handle) orelse return c.JNI_FALSE;
+    const b = Text.init(env, block) orelse return c.JNI_FALSE;
+    defer b.deinit();
+    const value = Text.init(env, text) orelse return c.JNI_FALSE;
+    defer value.deinit();
+    return @intFromBool(self.core.paste(b.bytes, value.bytes, confirmed != 0));
 }
 
 export fn Java_io_github_yhzion_velo_core_VeloCore_composerTarget(env: Env, _: c.jclass, handle: c.jlong, session: c.jstring, block: c.jstring, require_paste: c.jboolean) callconv(.c) c.jlong {

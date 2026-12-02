@@ -484,7 +484,7 @@ class HostConnection(
     /** The keyboard's composition, drawn at the pane's cursor until committed ("" clears it). Nothing is sent. */
     fun preedit(block: String, text: String) { if (!destroyed) VeloCore.panePreedit(core, block, text) }
     /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
-    fun sendText(block: String, text: String) { if (!destroyed) VeloCore.sendText(core, block, text) }
+    fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
     fun bracketedPaste(block: String): Boolean = !destroyed && VeloCore.paneBracketedPaste(core, block)
     /** A tap at ([x], [y]) that the pane's program takes as a left click at that cell; false, with nothing sent, when it does not take the mouse. */
@@ -577,7 +577,7 @@ class HostConnection(
      * and reports `paste_needs_confirm` otherwise: the terminal may have left bracketed paste
      * since [bracketedPaste] was asked.
      */
-    fun paste(block: String, text: String, confirmed: Boolean) = op("paste", "block" to block, "text" to text, "confirmed" to confirmed)
+    fun paste(block: String, text: String, confirmed: Boolean) = !destroyed && VeloCore.paste(core, block, text, confirmed)
     /** The pane's size or text size has settled: the core fits the terminal to it. */
     fun fit(block: String) = op("fit", "block" to block)
     /** A finger went down on the pane: this device is the one in use. */

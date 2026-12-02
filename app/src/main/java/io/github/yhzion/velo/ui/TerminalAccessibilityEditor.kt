@@ -61,8 +61,8 @@ internal class TerminalAccessibilityEditor(
             isFocusable = true
             isFocused = true
             isAccessibilityFocused = accessibilityFocused
-            text = ""
-            setTextSelection(0, 0)
+            // The remote owns the document and cursor. Leave both unknown: "" would claim the
+            // field is still empty after an insert and invite a service to repeat it with SET_TEXT.
             // The IME owner is one pixel; services need the visible receiving pane's bounds.
             val pane = (host.rootView as? ViewGroup)?.descendants?.filterIsInstance<PaneSurfaceView>()
                 ?.firstOrNull { it.isShown && !it.preview && it.block == host.target() }
@@ -119,9 +119,12 @@ internal class TerminalAccessibilityEditor(
         }
     }
 
+    /** Confirm receipt on the virtual field without disclosing the input or any terminal output. */
+    fun textSubmitted() = sendFieldEvent(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
+
     @Suppress("DEPRECATION")
     private fun sendFieldEvent(type: Int) {
-        if (host.context.getSystemService(AccessibilityManager::class.java)?.isEnabled != true) return
+        if (host.context.getSystemService(AccessibilityManager::class.java)?.isEnabled != true || !active()) return
         val event = AccessibilityEvent.obtain(type)
         event.setSource(host, fieldId)
         event.packageName = host.context.packageName

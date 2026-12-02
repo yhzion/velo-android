@@ -2329,7 +2329,7 @@ fn bracketedPasteOn(core: *Core, block: []const u8) void {
     entry.stream.?.live_snapshot.store(true, .release);
 }
 
-/// Send the `paste` command for `text` to a new core's terminal, whose bracketed paste is
+/// Paste `text` into a new core's terminal, whose bracketed paste is
 /// `bracketed`. `want` is the bytes of the one terminal write this queues; null is no write
 /// and the error `paste_needs_confirm`.
 fn expectPaste(bracketed: bool, text: []const u8, confirmed: bool, want: ?[]const u8) !void {
@@ -2338,7 +2338,7 @@ fn expectPaste(bracketed: bool, text: []const u8, confirmed: bool, want: ?[]cons
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
     if (bracketed) bracketedPasteOn(core, term_block);
-    try commandFmt(core, "{{\"op\":\"paste\",\"block\":\"" ++ term_block ++ "\",\"text\":{f},\"confirmed\":{}}}", .{ std.json.fmt(text, .{}), confirmed });
+    try testing.expectEqual(want != null, core.paste(term_block, text, confirmed));
 
     const bytes = want orelse {
         try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
@@ -2660,7 +2660,7 @@ test "Core: input takes a block another client owns, with one take in flight" {
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     // Typing before the answer sends no second take.
     core.key(term_block, 66, 0, 0, 0);
-    core.sendText(term_block, "ls");
+    try testing.expect(core.sendText(term_block, "ls"));
     core.command("{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}");
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     try answerTake(core, me);
@@ -2676,7 +2676,7 @@ test "Core: input takes a block another client owns, with one take in flight" {
     try answerTake(core, me);
 
     try ownerChanged(core, other);
-    core.sendText(term_block, "ls");
+    try testing.expect(core.sendText(term_block, "ls"));
     try testing.expectEqual(@as(usize, 3), queued(core, own_block));
     try answerTake(core, me);
 

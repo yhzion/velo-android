@@ -1238,23 +1238,11 @@ pub const Core = struct {
             .fence => |prefix| self.setFence(prefix),
             .send_text => |t| {
                 if (self.sessionForCommand() == null) return;
-                self.writeText(t.block, t.text);
+                _ = self.writeText(t.block, t.text);
             },
             .pane_write => |w| self.paneWrite(w),
             .pane_screen => |s| self.paneScreen(s),
-            .paste => |p| {
-                if (self.sessionForCommand() == null) return;
-                // The mode is read here, not taken from the app: it may have changed since
-                // the app asked (`paneBracketedPaste`). A terminal this core does not mirror
-                // has no mode to read.
-                const bracketed = if (self.entries.get(p.block)) |entry| pasteMode(entry) else false;
-                const input = protocol.pasteInput(gpa, p.text, bracketed, p.confirmed) catch |err| switch (err) {
-                    error.NeedsConfirm => return self.noteError("paste_needs_confirm", "the terminal has bracketed paste off; paste again to confirm"),
-                    error.OutOfMemory => return,
-                };
-                defer gpa.free(input);
-                self.writeText(p.block, input);
-            },
+            .paste => |p| _ = self.pasteLocked(p.block, p.text, p.confirmed),
             // Reports about a pane, not requests of the user: never an error.
             .fit => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .fit),
             .touch => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .used),
@@ -1419,14 +1407,12 @@ pub const Core = struct {
 
     /// Write `text` to the terminal of `block` in the selected session, which the caller
     /// has checked (`sessionForCommand`).
-    fn writeText(self: *Core, block: []const u8, text: []const u8) void {
-        if (self.entries.get(block)) |entry| {
-            self.queueInput(entry, text);
-        } else if (!self.resume_pending) {
-            // Not a terminal this core mirrors: let the server decide.
-            const session = self.selected.?;
-            self.sendCommand(protocol.methods.terminalWrite, protocol.terminalWrite(self.gpa, session, block, text));
-        }
+    fn writeText(self: *Core, block: []const u8, text: []const u8) bool {
+        if (self.entries.get(block)) |entry| return self.queueInput(entry, text);
+        if (self.resume_pending) return false;
+        // Not a terminal this core mirrors: let the server decide.
+        const payload = protocol.terminalWrite(self.gpa, self.selected.?, block, text) catch return false;
+        return self.sendRequest(protocol.methods.terminalWrite, payload, .command);
     }
 
     pub const PaneWriteResult = enum {
@@ -1583,11 +1569,30 @@ pub const Core = struct {
     }
 
     /// Text typed into [block], as the `sendText` intent does (`command`): only while a session is attached.
-    pub fn sendText(self: *Core, block: []const u8, text: []const u8) void {
+    pub fn sendText(self: *Core, block: []const u8, text: []const u8) bool {
         self.lock.lock();
         defer self.release();
-        if (self.quit or self.sessionForCommand() == null) return;
-        self.writeText(block, text);
+        if (self.quit or self.sessionForCommand() == null) return false;
+        return self.writeText(block, text);
+    }
+
+    /// True once the core has queued the paste, not merely because the UI requested it.
+    pub fn paste(self: *Core, block: []const u8, text: []const u8, confirmed: bool) bool {
+        self.lock.lock();
+        defer self.release();
+        return !self.quit and self.pasteLocked(block, text, confirmed);
+    }
+
+    fn pasteLocked(self: *Core, block: []const u8, text: []const u8, confirmed: bool) bool {
+        if (self.sessionForCommand() == null) return false;
+        // Recheck the mode here: it can change after the UI decides whether to ask.
+        const bracketed = if (self.entries.get(block)) |entry| pasteMode(entry) else false;
+        const input = protocol.pasteInput(self.gpa, text, bracketed, confirmed) catch |err| {
+            if (err == error.NeedsConfirm) self.noteError("paste_needs_confirm", "the terminal has bracketed paste off; paste again to confirm");
+            return false;
+        };
+        defer self.gpa.free(input);
+        return self.writeText(block, input);
     }
 
     /// An Android key event for a terminal block (action: 0 down, 1 up, 2 multiple).
@@ -1598,7 +1603,7 @@ pub const Core = struct {
         const entry = self.entries.get(block) orelse return;
         var buf: [128]u8 = undefined;
         const bytes = entry.pane.encodeKey(&buf, key_code, meta, unicode, pane_action);
-        if (bytes.len > 0) self.queueInput(entry, bytes);
+        if (bytes.len > 0) _ = self.queueInput(entry, bytes);
     }
 
     /// Attach (`window` = ANativeWindow) or detach (null) the pane's render surface.
@@ -1684,7 +1689,7 @@ pub const Core = struct {
         if (!self.ready or self.resume_pending or !stream.live_snapshot.load(.acquire)) return;
         for (0..input.count) |_| switch (input.event) {
             .wheel => |w| self.sendCommand(protocol.methods.blockEvent, protocol.wheel(self.gpa, session, block, w.x, w.y, w.delta_y)),
-            .cursor => |bytes| self.queueInput(entry, bytes),
+            .cursor => |bytes| _ = self.queueInput(entry, bytes),
         };
     }
 
@@ -4789,12 +4794,13 @@ pub const Core = struct {
 
     /// Bytes typed into a terminal. Dropped while disconnected and kept on the pane
     /// while its fenced session is reattaching.
-    fn queueInput(self: *Core, entry: *Entry, bytes: []const u8) void {
-        if (!self.ready or self.selected == null) return;
+    fn queueInput(self: *Core, entry: *Entry, bytes: []const u8) bool {
+        if (!self.ready or self.selected == null) return false;
         // Typing is using the terminal: it follows this device from here on.
         self.sizeStep(entry, .used);
-        entry.input.appendSlice(self.gpa, bytes) catch return;
+        entry.input.appendSlice(self.gpa, bytes) catch return false;
         self.flushInput(entry);
+        return true;
     }
 
     fn flushInput(self: *Core, entry: *Entry) void {
