@@ -1465,6 +1465,10 @@ test "KeyStream: only measured presses and held ticks are recorded, but the stre
         .{ .asked = first + 3 * ms, .heard = first + 3 * ms },
     };
     try testing.expectEqualSlices(KeyPlayer.Onset, &measured, kept[0..onsetsInto(&kept)]);
+    // Requested while measuring, but the callback will not consume these until after it ends.
+    const next = first + 5 * ms;
+    try testing.expect(playAt(voice, 0.5, next));
+    try testing.expect(repeatTickAt(700, false, 0.5, next + ms));
 
     // The measuring screen goes: the close is asked for, then measuring ends (KeyBarPreview).
     wanted = false;
@@ -1478,14 +1482,17 @@ test "KeyStream: only measured presses and held ticks are recorded, but the stre
     settleSilence();
     _ = std.c.pthread_mutex_unlock(&lock);
     try testing.expect(player.silent.load(.acquire));
-    const next = first + 5 * ms;
-    try testing.expect(playAt(voice, 0.5, next));
-    try testing.expect(repeatTickAt(700, false, 0.5, next + ms));
+    try testing.expect(playAt(voice, 0.5, next + 2 * ms));
+    try testing.expect(repeatTickAt(800, true, 0.5, next + 3 * ms));
     const before = voicesStarted();
     player.fillAt(&out, 2, next);
-    try testing.expectEqual(before + 2, voicesStarted());
+    try testing.expectEqual(before + 4, voicesStarted());
     for (out) |s| try testing.expectEqual(@as(f32, 0.0), s);
-    try testing.expectEqualSlices(KeyPlayer.Onset, &measured, kept[0..onsetsInto(&kept)]);
+    const all_measured = measured ++ [_]KeyPlayer.Onset{
+        .{ .asked = next, .heard = next },
+        .{ .asked = next + ms, .heard = next + ms },
+    };
+    try testing.expectEqualSlices(KeyPlayer.Onset, &all_measured, kept[0..onsetsInto(&kept)]);
     // Once it is shut, the next stream is heard.
     stream = null;
     silence.shut();

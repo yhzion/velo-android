@@ -5265,11 +5265,12 @@ test "without a fence command, create and reattach need no creation history" {
         core.lock.lock();
         defer core.lock.unlock();
         try testing.expect(core.made.capacity() == 0);
+        core.linkEnded();
         const wanted = core.bootstrapWanted();
         try testing.expect(wanted == .session);
         try testing.expectEqualStrings("session:a", wanted.session);
     }
-    try reconnect(core, null);
+    try bootstrapAgain(core, null);
     try testing.expectEqualStrings("session:a", core.selected.?);
 }
 
@@ -5282,24 +5283,26 @@ test "fence: reattach recognizes sessions created before setting the prefix and 
     const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
     defer core.destroy();
     core.command("{\"op\":\"fence\",\"prefix\":\"\"}"); // Debug app with no configured prefix.
-    try answerFencedBootstrap(core, a, &.{ "m1", "x1" });
+    try answerFencedBootstrap(core, a, &.{ "m1", "m2", "x1" });
     core.command("{\"op\":\"newSession\"}");
     try answer(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "{\"session_id\":\"session:new\"}");
 
     core.command("{\"op\":\"fence\",\"prefix\":\"mine-\"}");
-    try answerList(core, a, &.{ "m1", "x1", "new" });
-    try testing.expectEqualStrings("session:m1 session:new", try sessionIds(&recorder, a));
+    try answerList(core, a, &.{ "m1", "m2", "x1", "new" });
+    try testing.expectEqualStrings("session:m1 session:m2 session:new", try sessionIds(&recorder, a));
 
     // Create while the fence is lifted, then replace it and drop the link. 'm1'
     // matches the new prefix and comes first, so a fresh pick cannot pass for reattach.
     core.command("{\"op\":\"fence\"}");
+    try answerList(core, a, &.{ "m1", "m2", "x1", "new" });
+    try testing.expectEqualStrings("session:m1 session:m2 session:x1 session:new", try sessionIds(&recorder, a));
     core.command("{\"op\":\"newSession\"}");
     try answer(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "{\"session_id\":\"session:later\"}");
-    core.command("{\"op\":\"fence\",\"prefix\":\"mine-m\"}");
+    core.command("{\"op\":\"fence\",\"prefix\":\"mine-m1\"}"); // m2 matched the old prefix but not this one.
     core.lock.lock();
     core.linkEnded();
     core.lock.unlock();
-    try answerFencedBootstrap(core, a, &.{ "m1", "x1", "new", "later" });
+    try answerFencedBootstrap(core, a, &.{ "m1", "m2", "x1", "new", "later" });
     try testing.expectEqualStrings("session:m1 session:new session:later", try sessionIds(&recorder, a));
     try expectRequest(core, "session.attach", "{\"session_id\":\"session:later\"}");
     try testing.expectEqual(@as(usize, 0), naming(core, "\"session:x1\""));
