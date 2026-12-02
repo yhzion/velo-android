@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.descendants
@@ -217,7 +218,12 @@ class MainActivity : ComponentActivity() {
                     onSettings = { settings = true }, onTailscale = { tailscale = true })
             }
         }
-        if (settings && !monitor && !notice && !pairing && !tailscale) SettingsSheet(app, onClose = { settings = false })
+        if (settings && !notice && !pairing && !tailscale) {
+            val pages = rememberSaveableStateHolder()
+            if (!monitor) pages.SaveableStateProvider("settings") {
+                SettingsSheet(app, onClose = { settings = false })
+            }
+        }
         // First time a remote is connected: ask whether Velo may stay connected off screen.
         if (!monitor && !notice && !pairing && !tailscale && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.
