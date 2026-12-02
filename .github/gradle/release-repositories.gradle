@@ -19,6 +19,7 @@ settingsEvaluated { settings ->
             includeVersion('org.jetbrains', 'annotations', '13.0')
             includeVersion('org.ow2.asm', 'asm-tree', '9.9.1')
             includeVersion('org.ow2.asm', 'asm', '9.9.1')
+            includeVersion('org.ow2', 'ow2', '1.5.1') // Parent POM for ASM.
         }
     }
 }
