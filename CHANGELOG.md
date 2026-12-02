@@ -4,19 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Added
-- Open Project monitor from the sidebar below the coffee button or from the command palette. The shortcut has moved out of Appearance settings.
-
-### Changed
-- Project monitor fits complete tasks to your screen and text size. When more tasks are available, it shows how many remain in each state.
-
 ## 2.21.0 - 2026-12-02
 
 ### Added
-- Open Project monitor from Appearance or the command palette to keep the display awake, see which tabs need attention, and swipe up or down to adjust brightness for that screen.
+- Open Project monitor from the sidebar below the coffee button or from the command palette. The shortcut has moved out of Appearance settings.
 - A brief first-use hint shows the brightness gesture. Tap the monitor at any time to see the instructions again, use the brightness slider, or leave the monitor.
 
 ### Changed
+- Project monitor fits complete tasks to your screen and text size. When more tasks are available, it shows how many remain in each state.
 - Project monitor shows named tasks across connected remotes and sessions. See which work needs a reply first, then search all tasks or filter by remote and status.
 
 ## 2.20.1 - 2026-12-02
