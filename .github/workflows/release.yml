@@ -104,7 +104,9 @@ jobs:
       # plugin). A compile error or a failing test still ends the release at once. The signing
       # step below is offline and needs no retry.
       - name: Run Android unit tests and resolve release dependencies before signing
-        run: bash .github/scripts/gradle-retry.sh gradle --no-daemon --no-scan :app:testDebugUnitTest :app:assembleRelease
+        run: >-
+          bash .github/scripts/gradle-retry.sh gradle --no-daemon --no-scan
+          --init-script .github/gradle/release-repositories.gradle :app:testDebugUnitTest :app:assembleRelease
 
       - name: Sign offline and verify the APK signer
         env:
@@ -124,7 +126,7 @@ jobs:
           unset RELEASE_KEYSTORE_BASE64
           expected=$(keytool -exportcert -keystore "$RELEASE_STORE_FILE" -storepass:env RELEASE_STORE_PASSWORD \
             -alias "$RELEASE_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          gradle --offline --no-daemon --no-scan :app:assembleRelease
+          gradle --offline --no-daemon --no-scan --init-script .github/gradle/release-repositories.gradle :app:assembleRelease
           unset RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD RELEASE_KEY_ALIAS
           apk=app/build/outputs/apk/release/app-release.apk
           certs=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk")
