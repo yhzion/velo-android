@@ -1,7 +1,10 @@
 package io.github.yhzion.velo.ui
 
+import android.graphics.Paint
 import android.os.SystemClock
+import androidx.compose.foundation.AndroidExternalSurface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
@@ -9,13 +12,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.roundToInt
 
 /**
  * The offline mark drawn at the end of a disconnected tab's row or caption. A screen reader hears
@@ -37,23 +45,69 @@ internal fun dotPhase(uptimeMs: Long): Float = (uptimeMs % (3L * DotIntervalMs))
  * the accent, lit one after another. A screen reader hears [description] once for all three; null
  * is for a row whose second line says it.
  *
- * The phase is read every [DotStepMs], not on every frame. The renderer draws the whole window
- * again for each frame, whatever changed, so at the display's rate the dots kept a core busy on a
- * still screen (`docs/perf.md`, "the working dots"). A timer, not the frame clock: the frame clock
- * wakes the main thread on every vsync, for a frame it then does not draw.
+ * In the live caption [surfaceBackdrop] is the solid colour behind the mark. Only the dots' surface
+ * needs a new buffer there; scrolling rows and overview cards keep drawing into their own canvas.
  */
 @Composable
-internal fun WorkingDots(dot: Dp, gap: Dp, modifier: Modifier = Modifier, description: String? = TabIndicator.Working.description) {
+internal fun WorkingDots(
+    dot: Dp, gap: Dp, modifier: Modifier = Modifier, description: String? = TabIndicator.Working.description,
+    surfaceBackdrop: Color? = null,
+) {
     val accent = VeloTheme.surface.accent
+    val mark = modifier.size(dot * 3 + gap * 2, dot).clearAndSetSemantics { if (description != null) contentDescription = description }
+    if (surfaceBackdrop != null) {
+        // Keep the accessible mark on the row, not on the native view inside it.
+        Box(mark) { CaptionDotsSurface(Modifier.matchParentSize(), accent, surfaceBackdrop) }
+        return
+    }
     val phase by produceState(0f) {
         while (true) {
             value = dotPhase(SystemClock.uptimeMillis())
             delay(DotStepMs.toLong())
         }
     }
-    Canvas(modifier.size(dot * 3 + gap * 2, dot).clearAndSetSemantics { if (description != null) contentDescription = description }) {
-        val radius = size.height / 2
-        val step = (size.width - size.height) / 2
-        repeat(3) { index -> drawCircle(accent.copy(alpha = workingDotAlpha(phase, index)), radius, Offset(radius + index * step, center.y)) }
+    Canvas(mark) {
+        forEachWorkingDot(size.width, size.height, phase) { x, radius, alpha ->
+            drawCircle(accent.copy(alpha = alpha), radius, Offset(x, radius))
+        }
     }
+}
+
+/** A small opaque SurfaceView behind the window: menus and notices still draw over it. The
+ * onSurface coroutine is cancelled when the surface is destroyed, including on backgrounding. */
+@Composable
+private fun CaptionDotsSurface(modifier: Modifier, accent: Color, backdrop: Color) {
+    val ink by rememberUpdatedState(accent.toArgb())
+    val background by rememberUpdatedState(backdrop.toArgb())
+    AndroidExternalSurface(modifier) {
+        onSurface { surface, _, _ ->
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            while (isActive) {
+                // A software canvas made SurfaceFlinger GPU-compose this layer on the Velvet.
+                val canvas = surface.lockHardwareCanvas()
+                try {
+                    drawCaptionDots(canvas, paint, ink, background, dotPhase(SystemClock.uptimeMillis()))
+                } finally {
+                    surface.unlockCanvasAndPost(canvas)
+                }
+                delay(DotStepMs.toLong())
+            }
+        }
+    }
+}
+
+/** Paint the whole buffer, including the gaps: the window leaves a hole the size of the mark. */
+internal fun drawCaptionDots(canvas: android.graphics.Canvas, paint: Paint, accent: Int, backdrop: Int, phase: Float) {
+    canvas.drawColor(backdrop)
+    paint.color = accent
+    forEachWorkingDot(canvas.width.toFloat(), canvas.height.toFloat(), phase) { x, radius, alpha ->
+        paint.alpha = (255 * alpha).roundToInt()
+        canvas.drawCircle(x, radius, radius, paint)
+    }
+}
+
+private inline fun forEachWorkingDot(width: Float, height: Float, phase: Float, draw: (Float, Float, Float) -> Unit) {
+    val radius = height / 2
+    val step = (width - height) / 2
+    repeat(3) { index -> draw(radius + index * step, radius, workingDotAlpha(phase, index)) }
 }

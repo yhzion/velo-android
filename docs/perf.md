@@ -419,6 +419,25 @@ process's threads for the CPU; where two windows were taken, the range is given.
 - What is left of a frame is the rest of the window: the still pane, the tab's caption and its
   dots, and the strip under the keys.
 
+### 2026-12-02: the working dots update without redrawing the window
+
+The live pane caption draws its dots on a 50 × 11 px surface on the Velvet. List rows and overview
+cards still draw into the window. The two builds used the same colour, spacing and 66 ms timer.
+On the same phone, the same terminal reported `working` and then printed nothing. Each build was
+measured twice for 20 s. CPU is the change in each process's `utime + stime` divided by elapsed
+time, as a percentage of one core. It is not a battery or whole-device power measurement.
+
+| Caption rendering | Velo | SurfaceFlinger | Both processes |
+|---|---:|---:|---:|
+| In the window (`49883eb`) | 35.4–36.0% | 11.5–12.4% | 46.9–48.5% |
+| On its own surface, hardware canvas | 12.1–12.7% | 12.8–13.1% | 24.9–25.8% |
+
+SurfaceFlinger's per-layer buffer counters showed the dots updating at about 15 Hz while the
+window and terminal buffers did not change. `gfxinfo` also counts the hardware canvas's frames;
+its process-wide total alone cannot tell which surface was redrawn. In screenshots the bright dot
+moved through all three positions. All five visible layers used `DEVICE` composition. A software
+canvas kept the window still too, but the dots layer used `CLIENT` composition on this phone.
+
 
 ## Key press feel
 
