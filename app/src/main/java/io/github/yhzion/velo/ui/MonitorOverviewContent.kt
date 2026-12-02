@@ -2,13 +2,12 @@ package io.github.yhzion.velo.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,32 +43,27 @@ private val MonitorState.tint get() = when (this) {
 
 @Composable
 internal fun MonitorOverviewContent(overview: MonitorOverview, onShowControls: () -> Unit,
-    onBrightnessDrag: (Float) -> Unit, modifier: Modifier = Modifier) {
+    onBrightnessDrag: (Float) -> Unit, onOpenDestination: (MonitorDestination) -> Unit, modifier: Modifier = Modifier) {
     var details by rememberSaveable { mutableStateOf(false) }
     if (details) {
         BackHandler { details = false }
-        TaskDirectory(overview, { details = false }, modifier)
+        TaskDirectory(overview, { details = false }, onOpenDestination, modifier)
         return
     }
-    val controls by rememberUpdatedState(onShowControls)
     val brighten by rememberUpdatedState(onBrightnessDrag)
-    val scroll = rememberScrollState()
-    val overflows = scroll.canScrollBackward || scroll.canScrollForward
     val brightnessGesture = Modifier.pointerInput(Unit) {
         detectVerticalDragGestures { change, distance ->
             change.consume()
             brighten(-distance / (size.height * 0.7f).coerceAtLeast(1f))
         }
     }
-    BoxWithConstraints(modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls() } }
-        .then(if (overflows) Modifier else brightnessGesture), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier.fillMaxSize().then(brightnessGesture), contentAlignment = Alignment.TopCenter) {
         val compact = maxHeight < 480.dp
         val gap = if (compact) 5.dp else 16.dp
         val ordered = overview.ordered
         BoxWithConstraints(Modifier.widthIn(max = 760.dp).fillMaxWidth()
             .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = gap)) {
             MonitorFitColumn(viewportHeight = maxHeight, rowCount = ordered.size, gap = gap,
-                modifier = Modifier.verticalScroll(scroll, enabled = overflows),
                 header = {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,10 +92,11 @@ internal fun MonitorOverviewContent(overview: MonitorOverview, onShowControls: (
                         Spacer(Modifier.height(gap))
                     }
                 },
-                sampleRow = { AmbientTaskRow("Remote", "Task", secondary) },
+                sampleRow = { AmbientTaskRow("Remote", "Task", secondary, "Tab", null, null) },
                 row = { index ->
                     val task = ordered[index]
-                    AmbientTaskRow("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}", task.title, task.status.tint)
+                    AmbientTaskRow("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}", task.title, task.status.tint,
+                        task.tabLabel, { onOpenDestination(task.destination()) }, { onOpenDestination(task.tabDestination()) })
                 },
                 overflow = { visible -> MoreTasks(monitorMoreLabel(overview.counts, ordered, visible)) { details = true } },
                 notices = {
@@ -115,7 +110,6 @@ internal fun MonitorOverviewContent(overview: MonitorOverview, onShowControls: (
                     }
                 })
         }
-        if (overflows) Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(20.dp).then(brightnessGesture))
     }
 }
 
@@ -125,14 +119,27 @@ private val AmbientTitle = TextStyle(fontSize = 19.sp, lineHeight = 24.sp, fontW
     lineHeightStyle = BrowserLines)
 private val MoreLabel = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, lineHeightStyle = BrowserLines)
 
+private val MonitorTask.tabLabel get() = tabName.ifBlank { "Tab " + tabId.substringAfter(':').takeLast(8) }
+
+private fun Modifier.openTask(label: String, action: (() -> Unit)?): Modifier =
+    if (action == null) this else clickable(onClickLabel = label, role = Role.Button, onClick = action)
+
 @Composable
-private fun AmbientTaskRow(origin: String, title: String, tint: Color) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(origin, color = tint,
-            style = LocalTextStyle.current.merge(AmbientOrigin), maxLines = 1, softWrap = false,
-            overflow = TextOverflow.Ellipsis)
-        Text(title, color = Color.White, style = LocalTextStyle.current.merge(AmbientTitle),
-            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun AmbientTaskRow(origin: String, title: String, tint: Color, tab: String,
+    open: (() -> Unit)?, openTab: (() -> Unit)?) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tabWidth = maxWidth * .33f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).openTask("Open task", open)) {
+                Text(origin, color = tint, style = LocalTextStyle.current.merge(AmbientOrigin), maxLines = 1,
+                    softWrap = false, overflow = TextOverflow.Ellipsis)
+                Text(title, color = Color.White, style = LocalTextStyle.current.merge(AmbientTitle),
+                    minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(onClick = { openTab?.invoke() }, modifier = Modifier.widthIn(max = tabWidth)) {
+                Text(tab, color = mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -148,24 +155,30 @@ private fun lastSeen(host: MonitorHost): String = host.lastSeen?.let {
 } ?: "Offline · no previous observation"
 
 @Composable
-private fun TaskEntry(task: MonitorTask, previous: String? = null) {
+private fun TaskEntry(task: MonitorTask, previous: String?, open: (MonitorDestination) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        val tab = " / " + task.tabName.ifEmpty { "Tab " + task.tabId.substringAfter(':').takeLast(8) }
-        Text("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}$tab",
-            color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp)
-        Text(task.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp)
-        task.detail?.let { Text(it, color = secondary, fontSize = 15.sp, lineHeight = 20.sp) }
-        if (task.paneId.isNotEmpty()) {
-            val pane = task.paneId.substringAfter(':').takeLast(8)
-            val source = if (task.recordId.isEmpty()) "Pane $pane" else "Pane $pane · Report ${task.recordId}"
-            Text(source, color = quiet, fontSize = 13.sp)
+        val action: (() -> Unit)? = if (previous == null) ({ open(task.destination()) }) else null
+        Column(Modifier.fillMaxWidth().openTask("Open task", action)) {
+            Text("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}",
+                color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(task.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp)
+            task.detail?.let { Text(it, color = secondary, fontSize = 15.sp, lineHeight = 20.sp) }
+            if (task.paneId.isNotEmpty()) {
+                val pane = task.paneId.substringAfter(':').takeLast(8)
+                val source = if (task.recordId.isEmpty()) "Pane $pane" else "Pane $pane · Report ${task.recordId}"
+                Text(source, color = quiet, fontSize = 13.sp)
+            }
         }
-        previous?.let { Text(it, color = quiet, fontSize = 13.sp) }
+        if (previous == null) TextButton(onClick = { open(task.tabDestination()) }) { Text(task.tabLabel, color = mint) }
+        else {
+            Text(task.tabLabel, color = quiet, fontSize = 13.sp)
+            Text(previous, color = quiet, fontSize = 13.sp)
+        }
     }
 }
 
 @Composable
-private fun TaskDirectory(overview: MonitorOverview, back: () -> Unit, modifier: Modifier) {
+private fun TaskDirectory(overview: MonitorOverview, back: () -> Unit, open: (MonitorDestination) -> Unit, modifier: Modifier) {
     var query by rememberSaveable { mutableStateOf("") }
     var hostId by rememberSaveable { mutableStateOf<String?>(null) }
     var state by rememberSaveable { mutableStateOf<String?>(null) }
@@ -213,7 +226,7 @@ private fun TaskDirectory(overview: MonitorOverview, back: () -> Unit, modifier:
             if (filtered.isEmpty()) item { Text("No matching task reports", color = secondary) }
             items(filtered, key = { listOf(it.hostId, it.sessionId, it.tabId, it.paneId, it.recordId).joinToString { id -> "${id.length}:$id" } }) {
                 val host = hosts.getValue(it.hostId)
-                TaskEntry(it, previous = if (host.online) null else lastSeen(host))
+                TaskEntry(it, previous = if (host.online) null else lastSeen(host), open = open)
             }
             if (state == null || state == "offline") {
                 items(overview.hosts.filter { !it.online && it.tasks.isEmpty() && (selectedHost == null || it.id == selectedHost.id) &&

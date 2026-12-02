@@ -31,7 +31,6 @@ import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.ui.FoldInfo
 import io.github.yhzion.velo.ui.LocalMacroKeys
 import io.github.yhzion.velo.ui.LocalOpenProjectMonitor
-import io.github.yhzion.velo.ui.ProjectMonitor
 import io.github.yhzion.velo.ui.MovePaneModifiers
 import io.github.yhzion.velo.ui.PairingScreen
 import io.github.yhzion.velo.ui.PaneShortcutModifiers
@@ -188,7 +187,13 @@ class MainActivity : ComponentActivity() {
         // Opened, failed, or never saved: the workspace (or the start screen) takes over and a later Connect starts again.
         if (opening != null && openingView == OpeningView.None) SideEffect { opening = null }
         when {
-            monitor -> ProjectMonitor(app, window) {
+            monitor -> RoutedProjectMonitor(app, window, leaveNotification = { gate?.leave?.invoke() }, arrive = {
+                // A task's tab or pane shows: the workspace takes the monitor's place, with the terminal's
+                // keys back (the monitor took them) and no keyboard asked for.
+                settings = false
+                closeMonitor()
+                input.requestFocus()
+            }) {
                 returnToAppearance = settings
                 closeMonitor()
             }

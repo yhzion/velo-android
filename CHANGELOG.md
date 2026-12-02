@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+- In Project monitor, tap a task to focus its pane or a tab name to open the tab. Swipe to adjust brightness and use Controls to open the slider.
+
 ## 2.21.0 - 2026-12-02
 
 ### Added
