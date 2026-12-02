@@ -216,7 +216,7 @@ internal fun SettingsPanel(host: SettingsHost, onClose: () -> Unit, start: Setti
         dot = status.unseen(installed), onSelect = { category = it; level = null },
     )
     BackHandler(enabled = back != null) { back?.invoke() }
-    CompositionLocalProvider(LocalSettingsOpen provides start.open) { SettingsLayout(host, onClose, nav, expanded, home, title, above, back, scrollStates) { top, modifier, scrolls ->
+    CompositionLocalProvider(LocalSettingsOpen provides start.open) { SettingsLayout(onClose, nav, expanded, home, title, above, back, scrollStates) { top, modifier, scrolls ->
         // Each page keeps its own place; each license page keeps its own place in its text.
         scrollStates.SaveableStateProvider(licensed?.let { "License:${it.id}" } ?: level?.name ?: shown.name) {
             SettingsPageContent(host, shown, level, licensed, top, modifier, scrolls,
@@ -256,7 +256,7 @@ internal fun Modifier.pageScroll(scroll: PageScroll): Modifier = onGloballyPosit
  */
 @Composable
 private fun SettingsLayout(
-    host: SettingsHost, onClose: () -> Unit, nav: NavState, expanded: Boolean, home: Boolean, title: String, above: String?,
+    onClose: () -> Unit, nav: NavState, expanded: Boolean, home: Boolean, title: String, above: String?,
     back: (() -> Unit)?, scrollStates: androidx.compose.runtime.saveable.SaveableStateHolder,
     page: @Composable (top: @Composable () -> Unit, modifier: Modifier, scrolls: @Composable (Modifier, @Composable () -> Unit) -> Unit) -> Unit,
 ) {

@@ -7,7 +7,7 @@
 //! `trigger` on one thread racing a `render` on another reads half-written slots. Phase 2 hands
 //! trigger requests to the audio thread through a lock-free single-producer single-consumer
 //! queue and drains it at the top of the callback, before `render`. The same goes for
-//! `setMasterGain`, `setVary` and `reset`.
+//! `setMasterGain` and `reset`.
 //!
 //! The `Bank` is only borrowed for the length of a `render` call, and it has no locking either:
 //! it must stay alive and unchanged while a `render` may be running. To replace it for one of
@@ -279,11 +279,6 @@ pub const Mixer = struct {
     /// Sets the overall linear output gain, within `[0, max_master_gain]` (NaN counts as 0).
     pub fn setMasterGain(self: *Mixer, gain: f32) void {
         self.master_gain = sanitizeGain(gain);
-    }
-
-    /// Enables or disables per-play rate (±1.5%) and level (±1.5 dB) variation.
-    pub fn setVary(self: *Mixer, vary: bool) void {
-        self.vary = vary;
     }
 
     /// Immediately silences all currently playing voices without changing configuration.

@@ -3,7 +3,6 @@ package io.github.yhzion.velo.ui
 import android.view.HapticFeedbackConstants
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.roundToInt
 import kotlin.math.sign
 
 // The rail's window wheel (#304). A long press on the rail's free strip turns the strip into a wheel of the
@@ -108,21 +107,14 @@ internal fun wheelStepTo(at: Int, value: Float, count: Int): Int {
 /** What a screen reader says of the wheel: the window in front and where it stands. */
 internal fun wheelValueText(name: String, index: Int, count: Int): String = "$name, ${index + 1} of $count"
 
-/** A title on the rail's drum: the window at [index], [angle] degrees from the front (later windows below). */
-internal data class DrumTitle(val index: Int, val angle: Float)
+/** Only titles within three places of the front of the drum are laid out. */
+internal fun drumTitleRange(front: Int, count: Int): IntRange = maxOf(0, front - 3)..minOf(count - 1, front + 3)
 
-/**
- * The titles the rail's drum shows at [position] among [count] windows, [open] of the way out of the strip: three on
- * each side at most, those turned less than a right angle from the front. Opening, they unroll from the front.
- */
-internal fun drumTitles(position: Float, count: Int, open: Float): List<DrumTitle> {
-    if (count <= 0 || open <= 0f) return emptyList()
-    val middle = position.roundToInt()
-    val spread = 0.3f + 0.7f * open.coerceIn(0f, 1f)
-    return ((middle - 3)..(middle + 3)).filter { it in 0 until count }
-        .map { DrumTitle(it, (it - position) * WheelTitleAngle * spread) }
-        .filter { abs(it.angle) < 88f }
-}
+/** Degrees from the front; the titles unroll as the drum opens. [open] is in 0..1. */
+internal fun drumTitleAngle(index: Int, position: Float, open: Float): Float =
+    (index - position) * WheelTitleAngle * (0.3f + 0.7f * open)
+
+internal fun drumTitleVisible(angle: Float, open: Float): Boolean = open > 0f && abs(angle) < 88f
 
 /** What the wheel felt in one step of the finger. */
 internal enum class WheelTick { End }

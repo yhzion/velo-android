@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+- Automatic pane alerts no longer disappear when a remote temporarily stops listing a session's tabs.
+
 ## 2.20.0 - 2026-12-02
 
 ### Added

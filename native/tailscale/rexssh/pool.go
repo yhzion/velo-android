@@ -212,7 +212,7 @@ func (p *Pool) Open(ctx context.Context, locator string) (net.Conn, error) {
 		return nil, err
 	}
 	tg := p.target(t)
-	last := errConnectionClosed()
+	var last *Error
 	for range openAttempts {
 		c, err := p.loggedIn(ctx, tg)
 		if err != nil {

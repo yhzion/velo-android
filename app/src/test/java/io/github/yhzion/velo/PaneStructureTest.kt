@@ -41,21 +41,55 @@ class PaneStructureTest {
     }
 
     @Test
-    fun tabsMapCoversEveryTerminalBlockAndKeptUnknownSessions() {
-        val kept = mapOf(PaneAddress("u", "t", "b") to ("u" to "t"))
-        val tabs = paneTabs(listOf(SessionInfo("s", tabs = listOf(tab)), SessionInfo("u", tabs = null), SessionInfo("gone", tabs = listOf(TabInfo(id = "x")))), kept)
-        assertEquals(setOf(PaneAddress("s", "t1", "b1"), PaneAddress("s", "t1", "b2"), PaneAddress("u", "t", "b")), tabs.keys)
-        assertEquals("s" to "t1", tabs[PaneAddress("s", "t1", "b2")])
-        assertEquals("u" to "t", tabs[PaneAddress("u", "t", "b")])
-        assertNull(tabs[PaneAddress("gone", "x", "b")])
+    fun automaticAlertUsesLatestKnownTitleWhileTabsAreUnknown() {
+        val targets = PaneAlertTargets("id", PaneAlertStore(FakePrefs())) // No explicit subscription.
+        val session = SessionInfo("s", "Work", listOf(tab))
+        val b1 = PaneAddress("s", "t1", "b1")
+        val b2 = b1.copy(block = "b2")
+        val report = PaneReport(b2, id = "job", state = "blocked")
+        assertEquals(setOf(b1, b2), targets.update(listOf(session)))
+        val renamed = listOf(session.copy(tabs = listOf(tab.copy(title = "Deploying"))))
+        assertNull(targets.update(renamed))
+
+        // No report while the new title was live: the fallback cannot depend on a previous alert.
+        val unknown = listOf(SessionInfo("s"))
+        assertEquals(setOf(b1, b2), targets.update(unknown))
+        val alert = targets.receive("Renamed host", unknown, report).single()
+        assertEquals(PaneAlertKind.Blocked, alert.kind)
+        assertEquals("Renamed host · Work · Deploying", alert.location)
+        val stillUnknown = unknown + SessionInfo("new")
+        assertEquals(setOf(b1, b2), targets.update(stillUnknown))
+        assertEquals("Renamed host · Work · Deploying", targets.receive("Renamed host", stillUnknown, report.copy(target = b1)).single().location)
+        assertEquals(emptyList<PaneAlert>(), targets.receive("Rex", stillUnknown, report.copy(target = b1.copy(block = "unseen"))))
+
+        val restored = listOf(session.copy(tabs = listOf(tab.copy(title = "Shipped", terminalBlocks = listOf("b1")))))
+        assertEquals(setOf(b1), targets.update(restored))
+        val done = report.copy(state = "done")
+        assertEquals("Rex · Work · Shipped", targets.receive("Rex", restored, done.copy(target = b1)).single().location)
+        assertEquals(emptyList<PaneAlert>(), targets.receive("Rex", restored, done))
     }
 
     @Test
-    fun labelIsReadFromTheCurrentState() {
-        val sessions = listOf(SessionInfo("s", label = "Work", tabs = listOf(tab)))
-        assertEquals("Rex · Work · Building", paneLabel("Rex", sessions, "s" to "t1"))
-        val renamed = listOf(SessionInfo("s", label = "Work", tabs = listOf(tab.copy(title = "Deploying"))))
-        assertEquals("Rex · Work · Deploying", paneLabel("Rex", renamed, "s" to "t1"))
-        assertNull(paneLabel("Rex", emptyList(), "s" to "t1"))
+    fun knownEmptyOrRemovedSessionForgetsAutomaticPanesButNotSubscriptions() {
+        val automatic = PaneAddress("s", "t1", "b1")
+        val explicit = automatic.copy(block = "b2")
+        val session = SessionInfo("s", "Work", listOf(tab))
+        val unknown = listOf(session.copy(tabs = null))
+        for (absent in listOf(listOf(session.copy(tabs = emptyList())), emptyList())) {
+            val store = PaneAlertStore(FakePrefs())
+            store.set("id", explicit, "Saved pane", PaneAlertKind.Blocked, true)
+            val targets = PaneAlertTargets("id", store)
+            val report = PaneReport(automatic, id = "job", state = "blocked")
+            targets.update(listOf(session))
+            targets.update(unknown)
+            assertEquals("Rex · Work · Building", targets.receive("Rex", unknown, report).single().location)
+            assertEquals(setOf("job"), store.records("id", automatic).keys)
+            assertEquals(setOf(explicit), targets.update(absent))
+            assertEquals(emptySet<String>(), store.records("id", automatic).keys)
+            assertEquals(emptyList<PaneAlert>(), targets.receive("Rex", absent, report.copy(state = "done")))
+            assertEquals(setOf(explicit), targets.update(unknown))
+            assertEquals(emptyList<PaneAlert>(), targets.receive("Rex", unknown, report.copy(state = "done")))
+            assertEquals("Saved pane", targets.receive("Rex", unknown, report.copy(target = explicit)).single().location)
+        }
     }
 }

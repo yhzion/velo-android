@@ -206,7 +206,7 @@ var stream_lock: std.c.pthread_mutex_t = .{};
 var stream: ?*AAudioStream = null;
 var facts: Report = .{};
 
-/// One producer at a time into the player's queue.
+/// Guards `player.record_onsets` and serializes producers into the player's queue.
 var produce_lock: std.c.pthread_mutex_t = .{};
 var player: KeyPlayer.Player = .{};
 
@@ -354,6 +354,13 @@ pub fn measure(on: bool) void {
     defer _ = std.c.pthread_mutex_unlock(&lock);
     silence.measure(on, wanted);
     if (on) player.setSilent(true);
+    // Mark requests at enqueue, not at render: a callback can take keys from either side
+    // of a measurement change in one fill. The queue publishes the mark with each command.
+    {
+        _ = std.c.pthread_mutex_lock(&produce_lock);
+        defer _ = std.c.pthread_mutex_unlock(&produce_lock);
+        player.record_onsets = on;
+    }
     if (serving) {
         // The thread latches silence on an open stream, or lifts it once none is open.
         dirty = true;
@@ -380,8 +387,8 @@ fn settleSilence() void {
     player.setSilent(silence.writesSilence());
 }
 
-/// The last sounds asked for by time and when each was placed to be heard (`KeyPlayer.Onset`),
-/// into `out`; how many.
+/// Copies the last timestamped sounds requested while measuring and their placements into `out`.
+/// Returns the number copied; ending measurement does not erase earlier entries.
 pub fn onsetsInto(out: []KeyPlayer.Onset) usize {
     return player.onsetsInto(out);
 }
@@ -1413,28 +1420,55 @@ test "KeyStream: with no stream's thread, measuring is the player's silence at o
     try testing.expect(!player.silent.load(.acquire));
 }
 
-test "KeyStream: a stream asked to close as measuring ends writes silence until its thread shuts it" {
+test "KeyStream: only measured presses and held ticks are recorded, but the stream stays silent until shut" {
     // As if the stream's thread were there with a stream open: nothing waits on the condition
     // here, and the stream is a stand-in nothing calls.
+    var bank = try KeySynth.Bank.init(testing.allocator, 48_000, .hand, KeySynth.default_seed);
+    defer bank.deinit(testing.allocator);
     serving = true;
     stream = @ptrFromInt(0x1000);
+    player.attach(&bank);
     defer {
         stream = null;
         serving = false;
         dirty = false;
         wanted = false;
         silence = .{};
-        player.setSilent(false);
+        player = .{};
     }
     // `open` and `close` as they leave things for the thread (calling them here would bring in the
     // thread itself, and AAudio with it).
     wanted = true;
     silence.want(true);
+    const voice = @backingInt(KeySynth.Voice.base);
+    const first: i64 = std.time.ns_per_s;
+    const ms = std.time.ns_per_ms;
+    var out: [240 * 2]f32 = undefined;
+    var kept: [KeyPlayer.onset_slots]KeyPlayer.Onset = undefined;
+    // The callback takes the ordinary and measured keys together. All four must start;
+    // only the measured pair belongs in the history.
+    const initial_voices = voicesStarted();
+    try testing.expect(playAt(voice, 0.5, first));
+    try testing.expect(repeatTickAt(0, false, 0.5, first + ms));
     measure(true);
     _ = std.c.pthread_mutex_lock(&lock);
     settleSilence();
     _ = std.c.pthread_mutex_unlock(&lock);
     try testing.expect(player.silent.load(.acquire));
+    try testing.expect(playAt(voice, 0.5, first + 2 * ms));
+    try testing.expect(repeatTickAt(600, true, 0.5, first + 3 * ms));
+    player.fillAt(&out, 2, first);
+    try testing.expectEqual(initial_voices + 4, voicesStarted());
+    for (out) |s| try testing.expectEqual(@as(f32, 0.0), s);
+    const measured = [_]KeyPlayer.Onset{
+        .{ .asked = first + 2 * ms, .heard = first + 2 * ms },
+        .{ .asked = first + 3 * ms, .heard = first + 3 * ms },
+    };
+    try testing.expectEqualSlices(KeyPlayer.Onset, &measured, kept[0..onsetsInto(&kept)]);
+    // Requested while measuring, but the callback will not consume these until after it ends.
+    const next = first + 5 * ms;
+    try testing.expect(playAt(voice, 0.5, next));
+    try testing.expect(repeatTickAt(700, false, 0.5, next + ms));
 
     // The measuring screen goes: the close is asked for, then measuring ends (KeyBarPreview).
     wanted = false;
@@ -1448,6 +1482,17 @@ test "KeyStream: a stream asked to close as measuring ends writes silence until 
     settleSilence();
     _ = std.c.pthread_mutex_unlock(&lock);
     try testing.expect(player.silent.load(.acquire));
+    try testing.expect(playAt(voice, 0.5, next + 2 * ms));
+    try testing.expect(repeatTickAt(800, true, 0.5, next + 3 * ms));
+    const before = voicesStarted();
+    player.fillAt(&out, 2, next);
+    try testing.expectEqual(before + 4, voicesStarted());
+    for (out) |s| try testing.expectEqual(@as(f32, 0.0), s);
+    const all_measured = measured ++ [_]KeyPlayer.Onset{
+        .{ .asked = next, .heard = next },
+        .{ .asked = next + ms, .heard = next + ms },
+    };
+    try testing.expectEqualSlices(KeyPlayer.Onset, &all_measured, kept[0..onsetsInto(&kept)]);
     // Once it is shut, the next stream is heard.
     stream = null;
     silence.shut();

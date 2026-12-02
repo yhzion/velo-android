@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Icon
@@ -50,7 +49,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
@@ -1146,7 +1144,7 @@ internal fun GridEditorPreview(
                             // A key held from the list over its own cell would change nothing there: no outline.
                             key != null -> cap(key)(cell, grid.columns, under && key != lift?.key)
                             column >= grid.columns -> key(column) { ExtraCell(marked = under) }
-                            else -> key(column) { EmptyCell(cell, grid.columns, marked = under) }
+                            else -> key(column) { EmptyCell(cell, marked = under) }
                         }
                     }
                 }
@@ -1226,11 +1224,11 @@ private fun GridKey(
 }
 
 /**
- * An empty cell of the two-row preview, [cell] of [columns] columns: dashes of the grey, or of the mark on 14% of it
+ * An empty cell of the two-row preview: dashes of the grey, or of the mark on 14% of it
  * while a held key is over it ([marked]). A screen reader reads its place.
  */
 @Composable
-private fun EmptyCell(cell: GridCell, columns: Int, marked: Boolean) {
+private fun EmptyCell(cell: GridCell, marked: Boolean) {
     val line = VeloTheme.medium(DashLine)
     val corner = VeloTheme.medium(CapCorner)
     Box(Modifier.fillMaxSize().testTag(if (marked) "keyboard-key-slot" else "keyboard-grid-empty-${cell.row + 1}-${cell.column + 1}")
