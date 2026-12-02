@@ -17,11 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.R
+import io.github.yhzion.velo.ui.theme.BrowserLines
 import java.text.DateFormat
 import java.util.Date
 
@@ -61,50 +63,84 @@ internal fun MonitorOverviewContent(overview: MonitorOverview, onShowControls: (
     }
     BoxWithConstraints(modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { controls() } }
         .then(if (overflows) Modifier else brightnessGesture), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth > maxHeight
         val compact = maxHeight < 480.dp
         val gap = if (compact) 5.dp else 16.dp
-        val rows = overview.ordered.take(if (wide) 3 else 2)
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(scroll, enabled = overflows)
+        val ordered = overview.ordered
+        BoxWithConstraints(Modifier.widthIn(max = 760.dp).fillMaxWidth()
             .padding(horizontal = if (compact) 16.dp else 22.dp, vertical = gap)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val connected = overview.hosts.count { it.online }
-                Text("$connected of ${units(overview.hosts.size, "remote")} online", Modifier.weight(1f),
-                    color = secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = onShowControls) { Text("Controls", color = secondary) }
-                TextButton(onClick = { details = true }) { Text("All tasks", color = mint) }
-            }
-            Spacer(Modifier.height(gap))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Image(painterResource(if (overview.attention) R.drawable.monitor_waiting else R.drawable.monitor_working),
-                    contentDescription = null, modifier = Modifier.size(if (compact) 42.dp else 56.dp))
-                Column {
-                    Text(overview.headline, color = overview.ordered.firstOrNull()?.status?.tint ?: Color.White,
-                        fontSize = if (compact) 23.sp else 28.sp, lineHeight = if (compact) 28.sp else 34.sp,
-                        fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val live = overview.hosts.filter { it.online }
-                    Text("${units(live.sumOf { it.sessions }, "session")} · ${units(live.sumOf { it.tabs }, "known tab")} · ${units(overview.ordered.size, "report")}",
-                        color = secondary, fontSize = 14.sp, lineHeight = 19.sp, minLines = if (compact) 1 else 2, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            val counts = MonitorState.entries.mapNotNull { state -> overview.counts[state]?.let { "$it ${state.label.lowercase()}" } }
-            Text(counts.joinToString("   ·   ").ifEmpty { "No current reports" }, color = secondary,
-                fontSize = 14.sp, lineHeight = 19.sp, minLines = if (compact) 1 else 2, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(gap))
-            for (task in rows) {
-                TaskEntry(task, compact = true, showDetail = !compact)
-                Spacer(Modifier.height(gap))
-            }
-            val unseen = overview.ordered.size - rows.size
-            if (unseen > 0 && !compact) TextButton(onClick = { details = true }) { Text("View $unseen more", color = mint) }
-            val missing = overview.hosts.filter { it.online }.sumOf { it.unknownSessions }
-            if (missing > 0) Text("Tab information unavailable for ${units(missing, "session")}", color = quiet, fontSize = 13.sp)
-            for (host in overview.hosts.filterNot { it.online }.take(1)) {
-                Text("${host.name} · ${lastSeen(host)}", color = quiet, fontSize = 13.sp)
-            }
-            Spacer(Modifier.height(if (compact) 8.dp else 36.dp))
+            MonitorFitColumn(viewportHeight = maxHeight, rowCount = ordered.size, gap = gap,
+                modifier = Modifier.verticalScroll(scroll, enabled = overflows),
+                header = {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val connected = overview.hosts.count { it.online }
+                            Text("$connected of ${units(overview.hosts.size, "remote")} online", Modifier.weight(1f),
+                                color = secondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = onShowControls) { Text("Controls", color = secondary) }
+                            TextButton(onClick = { details = true }) { Text("All tasks", color = mint) }
+                        }
+                        Spacer(Modifier.height(gap))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Image(painterResource(if (overview.attention) R.drawable.monitor_waiting else R.drawable.monitor_working),
+                                contentDescription = null, modifier = Modifier.size(if (compact) 42.dp else 56.dp))
+                            Column {
+                                Text(overview.headline, color = ordered.firstOrNull()?.status?.tint ?: Color.White,
+                                    fontSize = if (compact) 23.sp else 28.sp, lineHeight = if (compact) 28.sp else 34.sp,
+                                    fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val live = overview.hosts.filter { it.online }
+                                Text("${units(live.sumOf { it.sessions }, "session")} · ${units(live.sumOf { it.tabs }, "known tab")} · ${units(ordered.size, "report")}",
+                                    color = secondary, fontSize = 14.sp, lineHeight = 19.sp, minLines = if (compact) 1 else 2, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        val counts = MonitorState.entries.mapNotNull { state -> overview.counts[state]?.let { "$it ${state.label.lowercase()}" } }
+                        Text(counts.joinToString("   ·   ").ifEmpty { "No current reports" }, color = secondary,
+                            fontSize = 14.sp, lineHeight = 19.sp, minLines = if (compact) 1 else 2, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(gap))
+                    }
+                },
+                sampleRow = { AmbientTaskRow("Remote", "Task", secondary) },
+                row = { index ->
+                    val task = ordered[index]
+                    AmbientTaskRow("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}", task.title, task.status.tint)
+                },
+                overflow = { visible -> MoreTasks(monitorMoreLabel(overview.counts, ordered, visible)) { details = true } },
+                notices = {
+                    Column {
+                        val missing = overview.hosts.filter { it.online }.sumOf { it.unknownSessions }
+                        val offline = overview.hosts.filterNot { it.online }.take(1)
+                        if (missing > 0) Text("Tab information unavailable for ${units(missing, "session")}", color = quiet, fontSize = 13.sp)
+                        for (host in offline) {
+                            Text("${host.name} · ${lastSeen(host)}", color = quiet, fontSize = 13.sp)
+                        }
+                    }
+                })
         }
         if (overflows) Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(20.dp).then(brightnessGesture))
+    }
+}
+
+// Use the same line boxes for the measurement sample and the displayed reports.
+private val AmbientOrigin = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, lineHeightStyle = BrowserLines)
+private val AmbientTitle = TextStyle(fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium,
+    lineHeightStyle = BrowserLines)
+private val MoreLabel = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, lineHeightStyle = BrowserLines)
+
+@Composable
+private fun AmbientTaskRow(origin: String, title: String, tint: Color) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(origin, color = tint,
+            style = LocalTextStyle.current.merge(AmbientOrigin), maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis)
+        Text(title, color = Color.White, style = LocalTextStyle.current.merge(AmbientTitle),
+            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun MoreTasks(label: String, open: () -> Unit) {
+    TextButton(onClick = open) {
+        Text(label, color = mint, style = LocalTextStyle.current.merge(MoreLabel), maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -113,17 +149,14 @@ private fun lastSeen(host: MonitorHost): String = host.lastSeen?.let {
 } ?: "Offline · no previous observation"
 
 @Composable
-private fun TaskEntry(task: MonitorTask, compact: Boolean, previous: String? = null, showDetail: Boolean = true) {
+private fun TaskEntry(task: MonitorTask, previous: String? = null) {
     Column(Modifier.fillMaxWidth()) {
-        val tab = if (compact) "" else " / " + task.tabName.ifEmpty { "Tab " + task.tabId.substringAfter(':').takeLast(8) }
+        val tab = " / " + task.tabName.ifEmpty { "Tab " + task.tabId.substringAfter(':').takeLast(8) }
         Text("${task.status.label}  ·  ${task.hostName} / ${task.sessionName}$tab",
-            color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp,
-            maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-        Text(task.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp,
-            maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-        if (showDetail) task.detail?.let { Text(it, color = secondary, fontSize = 15.sp, lineHeight = 20.sp,
-            maxLines = if (compact) 2 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis) }
-        if (!compact && task.paneId.isNotEmpty()) {
+            color = if (previous == null) task.status.tint else quiet, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(task.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 24.sp)
+        task.detail?.let { Text(it, color = secondary, fontSize = 15.sp, lineHeight = 20.sp) }
+        if (task.paneId.isNotEmpty()) {
             val pane = task.paneId.substringAfter(':').takeLast(8)
             val source = if (task.recordId.isEmpty()) "Pane $pane" else "Pane $pane · Report ${task.recordId}"
             Text(source, color = quiet, fontSize = 13.sp)
@@ -181,7 +214,7 @@ private fun TaskDirectory(overview: MonitorOverview, back: () -> Unit, modifier:
             if (filtered.isEmpty()) item { Text("No matching task reports", color = secondary) }
             items(filtered, key = { listOf(it.hostId, it.sessionId, it.tabId, it.paneId, it.recordId).joinToString { id -> "${id.length}:$id" } }) {
                 val host = hosts.getValue(it.hostId)
-                TaskEntry(it, compact = false, previous = if (host.online) null else lastSeen(host))
+                TaskEntry(it, previous = if (host.online) null else lastSeen(host))
             }
             if (state == null || state == "offline") {
                 items(overview.hosts.filter { !it.online && it.tasks.isEmpty() && (selectedHost == null || it.id == selectedHost.id) &&

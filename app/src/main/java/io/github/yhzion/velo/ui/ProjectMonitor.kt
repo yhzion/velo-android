@@ -100,19 +100,21 @@ internal fun ProjectMonitor(app: AppController, window: Window, close: () -> Uni
                 }
             }
         } else {
-            MonitorOverviewContent(overview = overview, onShowControls = {
-                guide = false
-                feedback = false
-                controls = true
-            }, onBrightnessDrag = { delta ->
-                guide = false
-                feedback = true
-                applyLevel(level() + delta)
-            })
-            if (guide || feedback) {
-                Text(if (guide) Guide else "Brightness ${(level() * 100).roundToInt()}%",
-                    color = Muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.BottomCenter).background(Color.Black).padding(8.dp))
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                MonitorOverviewContent(overview = overview, onShowControls = {
+                    guide = false
+                    feedback = false
+                    controls = true
+                }, onBrightnessDrag = { delta ->
+                    guide = false
+                    feedback = true
+                    applyLevel(level() + delta)
+                }, modifier = Modifier.weight(1f))
+                if (guide || feedback) {
+                    Text(if (guide) Guide else "Brightness ${(level() * 100).roundToInt()}%",
+                        color = Muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(8.dp))
+                }
             }
         }
     }
