@@ -233,10 +233,14 @@ internal fun capsuleDescription(capsule: Capsule): String {
     val programAlreadyNamed = program == null ||
         program.equals(name, ignoreCase = true) ||
         (tile.brand != TileBrand.Terminal && tileBrand(name) == tile.brand)
+    // "Codex is active" names the program: under a capsule already named Codex it is said as plain working.
+    val indicator = activity.indicator.let {
+        if (it == TabIndicator.CodexActive && tileBrand(name) == TileBrand.Codex) TabIndicator.Working else it
+    }
     val status = when {
         activity.badge != null -> "Unread, ${activity.badge.description}"
-        tile.progress != null -> "${(activity.indicator ?: TabIndicator.Working).description}, ${tile.progress}%"
-        capsule.mark != null -> activity.indicator?.description
+        tile.progress != null -> "${(indicator ?: TabIndicator.Working).description}, ${tile.progress}%"
+        capsule.mark != null -> indicator?.description
         else -> null
     }
     val statusNamesProgram = (status != null && status.split(", ").any { it.equals(program, ignoreCase = true) }) ||

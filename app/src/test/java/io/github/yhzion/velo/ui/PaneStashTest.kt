@@ -115,6 +115,12 @@ class PaneStashTest {
             TabActivity("codex", TabIndicator.CodexActive, null, null),
         )
         assertEquals("Show Thread, Codex is active", capsuleDescription(codexActive))
+        // A capsule already named Codex does not say Codex again in its status.
+        assertEquals("Show Codex, Working", capsuleDescription(codexActive.copy(name = "Codex")))
+        assertEquals(
+            "Show Codex, Working, 40%",
+            capsuleDescription(codexActive.copy(name = "Codex", tile = TabTileLook(TileBrand.Codex, 1, null, progress = 40))),
+        )
         // "omp" appears inside "Completed" as a substring, not as a word: program name must stay.
         val ompDone = Capsule(
             "m", "Build", 0,
