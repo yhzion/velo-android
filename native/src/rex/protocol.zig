@@ -191,13 +191,22 @@ pub const Attach = union(enum) {
     pick,
     /// `attach_session_ids: []`: attach none.
     none,
-    /// Exactly this session (`attached_sessions`).
-    session: Id,
+    /// Exactly these sessions, in this order (`attached_sessions`). The server skips an
+    /// id it does not know. The slice is the caller's; the ids are borrowed.
+    sessions: []const Id,
+
+    /// Free the slice of `sessions`, allocated with `gpa`.
+    pub fn deinit(self: Attach, gpa: Allocator) void {
+        switch (self) {
+            .sessions => |ids| gpa.free(ids),
+            .pick, .none => {},
+        }
+    }
 };
 
 /// `session.bootstrap`: every session's events, block events included (scope `all`: the
-/// core follows the tabs of the sessions it is not attached to), and terminal data
-/// tickets, attaching what `attach` says.
+/// core follows the tabs of the sessions it does not show), and terminal data tickets,
+/// attaching what `attach` says.
 pub fn bootstrap(gpa: Allocator, attach: Attach) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
@@ -210,10 +219,10 @@ pub fn bootstrap(gpa: Allocator, attach: Attach) Allocator.Error![]u8 {
             b.beginArray();
             b.endArray();
         },
-        .session => |s| {
+        .sessions => |ids| {
             b.key("attach_session_ids");
             b.beginArray();
-            b.string(s);
+            for (ids) |id| b.string(id);
             b.endArray();
         },
     }
@@ -999,9 +1008,10 @@ pub const Intent = union(enum) {
     /// A finger went down on this pane.
     touch: Id,
     setting: struct { key: []const u8, value: json.Value },
-    /// Detach the selected session; the control connection stays.
-    detach,
-    /// Resume a parked session, preferring this id when it is still listed.
+    /// Show no session: the panes and their streams go; every attachment and the control
+    /// connection stay.
+    park,
+    /// Show a session again after a `park`, preferring this id when it is still listed.
     resume_session: ?[]const u8,
     /// The label prefix of the sessions that exist for this core; "" is no fence.
     fence: []const u8,
@@ -1035,7 +1045,7 @@ pub const UndoMove = union(enum) {
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
-/// detach, resumeSession{session?}, fence{prefix?},
+/// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1); a paste without `confirmed` is not confirmed. Everything returned
@@ -1047,7 +1057,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, detach, resumeSession, fence, moveSession };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1187,7 +1197,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .key = model.str(model.get(root, "key")) orelse return .unknown,
             .value = model.get(root, "value") orelse json.Value.null,
         } },
-        .detach => return .detach,
+        .park => return .park,
         .resumeSession => return .{ .resume_session = session },
         .fence => {
             const prefix = model.get(root, "prefix") orelse return .{ .fence = "" };

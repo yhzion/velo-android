@@ -1049,13 +1049,16 @@ test "payload builders: documented field names" {
     const a = arena.allocator();
 
     {
-        const p = try parseValue(a, try protocol.bootstrap(a, .{ .session = session_id }));
+        const p = try parseValue(a, try protocol.bootstrap(a, .{ .sessions = &.{session_id} }));
         try expectFields(p, &.{ "event_scope", "attach_session_ids", "data_tickets" });
-        // `all`: the block events of sessions the core is not attached to arrive too.
+        // `all`: the block events of the sessions the core does not show arrive too.
         try expectStr(p, "event_scope", "all");
         const ids = model.items(model.get(p, "attach_session_ids"));
         try testing.expectEqual(@as(usize, 1), ids.len);
         try testing.expectEqualStrings(session_id, ids[0].string);
+        // Every session the core knows, in the order given (#505).
+        const several = try protocol.bootstrap(a, .{ .sessions = &.{ "session:b", "session:a", "session:c" } });
+        try testing.expect(std.mem.find(u8, several, "\"attach_session_ids\":[\"session:b\",\"session:a\",\"session:c\"]") != null);
         const tickets = model.items(model.get(p, "data_tickets"));
         try testing.expectEqual(@as(usize, 1), tickets.len);
         try expectFields(tickets[0], &.{ "creator_name", "data_ref_id", "subprotocol" });
@@ -1264,7 +1267,7 @@ fn buildAll(gpa: std.mem.Allocator) !void {
     const typed: [600]u8 = @splat('x');
     const write = try protocol.terminalWrite(gpa, session_id, block_a, &typed);
     defer gpa.free(write);
-    const boot = try protocol.bootstrap(gpa, .{ .session = session_id });
+    const boot = try protocol.bootstrap(gpa, .{ .sessions = &.{session_id} });
     defer gpa.free(boot);
     const create = try protocol.createSession(gpa, "work");
     defer gpa.free(create);
@@ -1439,7 +1442,7 @@ test "parseIntent: every op Kotlin sends" {
     const flag = try protocol.parseIntent(a, "{\"op\":\"setting\",\"key\":\"paneStyle\",\"value\":true}");
     try testing.expectEqual(true, flag.setting.value.bool);
 
-    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"detach\"}") == .detach);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"park\"}") == .park);
     try testing.expectEqualStrings("velo-test-3-", (try protocol.parseIntent(a, "{\"op\":\"fence\",\"prefix\":\"velo-test-3-\"}")).fence);
     // No prefix, or an empty one: no fence.
     try testing.expectEqualStrings("", (try protocol.parseIntent(a, "{\"op\":\"fence\",\"prefix\":\"\"}")).fence);

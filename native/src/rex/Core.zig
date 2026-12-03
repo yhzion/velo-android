@@ -252,11 +252,23 @@ pub fn writeChunkLen(bytes: []const u8, max: usize) usize {
     return if (n == 0) max else n;
 }
 
-/// What a new connection's `session.bootstrap` attaches: the selected session, none after
-/// a `detach` (so a reconnect does not undo it), else whatever the server picks.
-pub fn bootstrapAttach(selected: ?[]const u8, auto_pick: bool) protocol.Attach {
-    if (selected) |s| return .{ .session = s };
-    return if (auto_pick) .pick else .none;
+/// What a new connection's `session.bootstrap` attaches: every session in `known`, the
+/// selected one first, so that one request brings every attachment back. With none
+/// selected the server picks one to show, unless the core is parked (`auto_pick` false):
+/// then the known sessions, and none is shown. The sessions the answer lists beyond these
+/// are attached when it arrives (`Core.syncAttachments`). The result's slice is allocated
+/// with `gpa` (`protocol.Attach.deinit`); its ids point into the arguments.
+pub fn bootstrapAttach(gpa: Allocator, selected: ?[]const u8, known: []const model.Session, auto_pick: bool) Allocator.Error!protocol.Attach {
+    if (selected == null and auto_pick) return .pick;
+    if (selected == null and known.len == 0) return .none;
+    var ids: std.ArrayList(model.Id) = .empty;
+    errdefer ids.deinit(gpa);
+    if (selected) |s| try ids.append(gpa, s);
+    for (known) |k| {
+        if (selected) |s| if (std.mem.eql(u8, s, k.id)) continue;
+        try ids.append(gpa, k.id);
+    }
+    return .{ .sessions = try ids.toOwnedSlice(gpa) };
 }
 
 /// The session to show when `gone` goes away: the one after it in the list, else the one
@@ -394,7 +406,7 @@ const Entry = struct {
     size: size_rules.State = .{},
 };
 
-/// What the core knows of a session it is not attached to: its view, read again when a
+/// What the core knows of a session it does not show: its view, read again when a
 /// `session_view_changed` of that session names a newer revision. No panes, no streams.
 const Follow = struct {
     /// Session id; also the key in `Core.follows`.
@@ -440,6 +452,17 @@ const Lead = struct {
     const Refresh = struct { inflight: bool = false, again: bool = false };
 };
 
+/// Where the attachment of one session stands on this control connection.
+const Attachment = enum {
+    /// `session.attach` is on its way.
+    asked,
+    /// The bootstrap or a `session.attach` answered with it.
+    attached,
+    /// The server refused it: not asked again on this connection unless the user selects
+    /// the session.
+    refused,
+};
+
 const TitleRequest = struct { serial: u64, revision: u64 };
 
 /// A move of `block` out to a new tab: the tab is made with a temporary anchor, the block
@@ -476,8 +499,9 @@ const Pending = union(enum) {
     /// `session.float_block` of a pane being stashed, with the session it floated in. On the
     /// answer the new layer is minimized. Owned.
     stash_floated: []u8,
-    attach: struct { gen: u64, session: []u8 },
-    /// Whether to attach to the created session when the answer arrives.
+    /// `session.attach` of this session (its id). Owned.
+    attach: []u8,
+    /// Whether to show the created session when the answer arrives.
     create_session: bool,
     /// Entry serial.
     ticket: u64,
@@ -996,16 +1020,22 @@ pub const Core = struct {
     selected: ?[]u8 = null,
     /// Bumped whenever `selected` changes; answers for an older selection are stale.
     select_gen: u64 = 0,
-    /// With no session selected, attach one (the server's pick, else the first listed).
-    /// False after a `detach` intent until selection or promotion resumes it.
+    /// With no session selected, show one (the server's pick, else the first listed).
+    /// False after a `park` intent until selection or promotion resumes it.
     auto_pick: bool = true,
+    /// The sessions this control connection is attached to, by session id (owned keys):
+    /// every session that exists for this core, shown or not, as Rex for Mac keeps them
+    /// (#505). `asked` until the `session.attach` answers. Selecting a session never
+    /// detaches one; a destroyed session is forgotten. Empty while the link is down: the
+    /// next bootstrap attaches them all again (`bootstrapAttach`).
+    attached: std.StringHashMapUnmanaged(Attachment) = .empty,
     view_arena: ?std.heap.ArenaAllocator = null,
     view: ?model.View = null,
     /// Highest `session_view_changed` revision seen for the selected session.
     want_revision: i64 = -1,
     view_inflight: bool = false,
     view_again: bool = false,
-    /// The other sessions of the server, by session id. Empty for a parked core.
+    /// The sessions the core does not show, by session id. Empty for a parked core.
     follows: std.StringHashMapUnmanaged(*Follow) = .empty,
     /// Lead blocks of the followed sessions' tabs, by block id.
     leads: std.StringHashMapUnmanaged(*Lead) = .empty,
@@ -1104,6 +1134,7 @@ pub const Core = struct {
         self.pending.deinit(gpa);
         self.sessions.deinit(gpa);
         self.entries.deinit(gpa);
+        self.attached.deinit(gpa);
         self.follows.deinit(gpa);
         self.leads.deinit(gpa);
         self.stashed.deinit(gpa);
@@ -1164,7 +1195,8 @@ pub const Core = struct {
         self.status = .connecting;
     }
 
-    /// Attach to `session` (a `session:<uuid>` id) and show it.
+    /// Show `session` (a `session:<uuid>` id). The session shown until now stays attached:
+    /// its panes and their streams go, nothing is detached.
     pub fn selectSession(self: *Core, session: []const u8) void {
         self.lock.lock();
         defer self.release();
@@ -1172,9 +1204,8 @@ pub const Core = struct {
         if (self.isSelected(session)) return;
         // Before the list is known this is a wish; the bootstrap answer decides.
         if (self.ready and !self.exists(session)) return;
-        if (self.ready) if (self.selected) |old| self.detach(old);
         self.auto_pick = true;
-        self.attach(session);
+        self.show(session);
     }
 
     /// Handle one control message text as the receive loop does, without a socket.
@@ -1222,14 +1253,14 @@ pub const Core = struct {
             .minimize_floating => |m| if (self.sessionForCommand()) |session| self.minimizeFloating(session, m.window, m.minimize),
             .pane_watches => |value| self.setPaneWatches(value),
             .setting => |s| self.applySetting(s.key, s.value),
-            .detach => {
-                if (self.ready) if (self.selected) |old| self.detach(old);
+            .park => {
                 var pending = self.pending.valueIterator();
                 while (pending.next()) |p| {
                     if (p.* == .create_session) p.create_session = false;
                 }
                 self.auto_pick = false;
-                // Parked: with no session selected, none is followed either.
+                // Parked: with no session selected there is no pane and no stream, and
+                // none is followed either. Every attachment stays (#505).
                 self.setSelected(null);
             },
             .resume_session => |preferred| {
@@ -1237,7 +1268,7 @@ pub const Core = struct {
                 if (self.selected != null) return;
                 self.auto_pick = true;
                 if (preferred) |id| {
-                    if (!self.ready or self.listed(id)) return self.attach(id);
+                    if (!self.ready or self.listed(id)) return self.show(id);
                 }
                 // An empty list is handled by the next bootstrap or list answer.
                 self.pickSession();
@@ -2376,8 +2407,9 @@ pub const Core = struct {
         var a: Ask = .{};
         defer a.deinit(gpa);
         if (!fwd.claimed) {
-            // `data.connect` needs the session attached; the selected one is.
-            if (!self.isSelected(fwd.session)) {
+            // `data.connect` needs the session attached. One that does not exist for this
+            // core (a fence) is attached here, outside `attached`.
+            if (!self.isAttached(fwd.session)) {
                 try self.ask(&a, protocol.methods.attach, try protocol.sessionView(gpa, fwd.session), &fwd.closing, ticket_wait_ms);
                 if (a.payload == null) return self.refusedStream(fwd, &a);
             }
@@ -2939,7 +2971,9 @@ pub const Core = struct {
         const id = self.next_id;
         self.next_id += 1;
         const request: ?[]u8 = blk: {
-            const payload = protocol.bootstrap(gpa, self.bootstrapWanted()) catch break :blk null;
+            const wanted = self.bootstrapWanted(gpa) catch break :blk null;
+            defer wanted.deinit(gpa);
+            const payload = protocol.bootstrap(gpa, wanted) catch break :blk null;
             defer gpa.free(payload);
             const text = protocol.request(gpa, id, protocol.methods.bootstrap, payload) catch break :blk null;
             self.pending.put(gpa, id, .bootstrap) catch {
@@ -3116,6 +3150,8 @@ pub const Core = struct {
         }
         self.resume_pending = false;
         self.refresh_pending = false;
+        // Attachments are the connection's: the next bootstrap asks for them all again.
+        self.clearAttachments();
         var entries = self.entries.valueIterator();
         while (entries.next()) |e| {
             const entry = e.*;
@@ -3132,12 +3168,11 @@ pub const Core = struct {
 
     fn freePending(gpa: Allocator, p: Pending) void {
         switch (p) {
-            .attach => |a| gpa.free(a.session),
             .new_tab_pwd => |question| {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
             },
-            .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
+            .attach, .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -3191,9 +3226,8 @@ pub const Core = struct {
         }
         if (!self.exists(session)) return null;
         if (!self.isSelected(session)) {
-            if (self.selected) |old| self.detach(old);
             self.auto_pick = true;
-            self.attach(session);
+            self.show(session);
         }
         return self.selected;
     }
@@ -3538,6 +3572,7 @@ pub const Core = struct {
                 if (err) |e| return self.noteResponseError(e);
                 self.setSessions(model.get(payload orelse .null, "sessions"));
                 self.pickSession();
+                self.syncAttachments();
                 // A view asked for on this connection is not asked for again.
                 self.syncFollows();
             },
@@ -3583,30 +3618,33 @@ pub const Core = struct {
                 follow.again = false;
                 if (err == null and (again or behind)) self.requestFollowView(follow);
             },
-            .attach => |a| {
-                if (a.gen != self.select_gen) {
-                    // Superseded while in flight: do not stay attached to it.
-                    if (err == null and !self.isSelected(a.session)) self.detach(a.session);
-                    return;
-                }
+            .attach => |session| {
+                const shown = self.isSelected(session);
                 if (err) |e| {
                     if (std.mem.eql(u8, e.code, "session_not_found")) {
                         // It went while this client did not see it: nothing to report.
                         // The list answer picks, as for a saved session that is gone.
-                        self.dropFollow(a.session);
-                        self.removeSession(a.session);
-                        self.setSelected(null);
+                        self.forgetAttachment(session);
+                        self.dropFollow(session);
+                        self.removeSession(session);
+                        if (shown) self.setSelected(null);
                         self.requestList();
                         return;
                     }
-                    // Refused: the user is told, and no other session is attached in
-                    // its place.
+                    self.noteAttachment(session, .refused);
+                    // A session the user did not ask to see: nothing to report.
+                    if (!shown) return;
+                    // Refused: the user is told, and no other session is shown in its
+                    // place.
                     self.noteResponseError(e);
                     self.auto_pick = false;
                     self.setSelected(null);
                     return;
                 }
-                self.applyView(model.get(payload orelse .null, "view"), null, .attach);
+                self.noteAttachment(session, .attached);
+                // The view of a session that is not shown is its follow's to read
+                // (`syncFollows`): the one in this answer is not used.
+                if (shown) self.applyView(model.get(payload orelse .null, "view"), null, .attach);
             },
             .create_session => |attach_on_success| {
                 if (err) |e| return self.noteResponseError(e);
@@ -3616,10 +3654,10 @@ pub const Core = struct {
                     self.made.put(gpa, copy, {}) catch gpa.free(copy);
                 } else |_| {};
                 // The server does not attach the caller; switch to it like a session tap.
+                // Its `session_created` attaches one that is not shown.
                 if (attach_on_success) {
-                    if (self.selected) |old| self.detach(old);
                     self.auto_pick = true;
-                    self.attach(id);
+                    self.show(id);
                 }
                 // A fenced core let the `session_created` of this session pass unread.
                 if (self.fence_prefix.len > 0) self.requestList();
@@ -3785,38 +3823,48 @@ pub const Core = struct {
         _ = self.sendRequest(protocol.methods.whoami, &.{}, .whoami);
         if (self.pane_watches) |watches| for (watches.items) |*w| self.requestPaneBaseline(w);
 
-        // `selected_session` when the server picked, `attached_sessions` when we named one.
-        // With a fence neither was asked for: one that is reported all the same is let go
-        // before anything is made for it, unless it is the selection of this core.
-        var chosen: ?json.Value = null;
+        // `selected_session` when the server picked, `attached_sessions` when we named
+        // them: this connection is attached to every one of them from here on. With a
+        // fence neither was asked for: one that is reported all the same is let go before
+        // anything is made for it, unless it is the selection of this core.
+        var picked: ?json.Value = null;
+        var first: ?json.Value = null;
+        var named: ?json.Value = null;
         if (model.get(payload, "selected_session")) |s| if (s == .object) {
-            if (!self.letGo(s)) chosen = s;
+            if (!self.letGo(s)) picked = s;
+        };
+        if (picked) |s| if (attachedId(s)) |id| {
+            self.noteAttachment(id, .attached);
+            if (self.isSelected(id)) named = s;
         };
         for (model.items(model.get(payload, "attached_sessions"))) |s| {
             if (self.letGo(s)) continue;
-            if (chosen == null) chosen = s;
+            const id = attachedId(s) orelse continue;
+            self.noteAttachment(id, .attached);
+            if (first == null) first = s;
+            if (named == null and self.isSelected(id)) named = s;
         }
+        // The one to show: the selected session; with none selected the server's pick, else
+        // the first it attached; none for a parked core, which stays attached to them all.
+        const chosen = if (self.selected != null) named else if (self.auto_pick) picked orelse first else null;
         const view = if (chosen) |c| model.get(c, "view") else null;
         if (model.str(model.get(view orelse .null, "session_id"))) |session| {
-            if (self.selected == null and !self.auto_pick) {
-                // Detached by the user: do not stay attached to what the server chose.
-                self.detach(session);
-            } else {
-                if (!self.isSelected(session)) self.setSelected(session);
-                self.applyView(view, model.get(payload, "data_tickets"), .bootstrap);
-            }
+            if (!self.isSelected(session)) self.setSelected(session);
+            self.applyView(view, model.get(payload, "data_tickets"), .bootstrap);
         } else if (self.selected != null) {
             if (fenced) {
                 // The list holds it: attach it now. Panes that outlived the last
                 // connection stay, and their streams wait for the answer.
                 self.resume_pending = self.entries.count() > 0;
-                self.attachSelected();
+                self.showSelected();
             } else {
                 // The session we asked for is gone.
                 self.setSelected(null);
             }
         }
         self.pickSession();
+        // The sessions the answer lists and did not attach: a first connection, a fence.
+        self.syncAttachments();
         // Every other session's view is read once per connection; events keep it current.
         self.syncFollows();
 
@@ -3827,10 +3875,16 @@ pub const Core = struct {
         }
     }
 
-    /// With no session selected, attach to the first one, unless the user detached.
+    /// With no session selected, show the first one, unless the core is parked.
     fn pickSession(self: *Core) void {
         if (self.selected != null or !self.ready or !self.auto_pick or self.sessions.items.len == 0) return;
-        self.attach(self.sessions.items[0].id);
+        self.show(self.sessions.items[0].id);
+    }
+
+    /// The session a bootstrap answer's `selected_session` or `attached_sessions` entry is of.
+    fn attachedId(entry: json.Value) ?[]const u8 {
+        return model.str(model.get(model.get(entry, "view") orelse .null, "session_id")) orelse
+            model.str(model.get(model.get(entry, "session") orelse .null, "session_id"));
     }
 
     fn handleEvent(self: *Core, event_session: ?[]const u8, kind_name: []const u8, payload: json.Value) void {
@@ -3874,15 +3928,24 @@ pub const Core = struct {
         }
         const mine = if (session) |s| self.isSelected(s) else false;
         switch (kind) {
-            .session_created, .session_moved => self.requestList(),
+            .session_created => {
+                // Attached at once, as every session is; the list answer gives its place.
+                if (model.str(model.get(model.get(payload, "session") orelse .null, "session_id")) orelse session) |born| {
+                    if (self.exists(born)) self.requestAttach(born);
+                }
+                self.requestList();
+            },
+            .session_moved => self.requestList(),
             .session_destroyed => {
                 const gone = session orelse return self.requestList();
                 // Shown here at once; the list answer confirms it.
                 const next = if (mine and self.auto_pick) neighbour(self.sessions.items, gone) else null;
+                // Forgotten: there is nothing left to detach from.
+                self.forgetAttachment(gone);
                 self.dropFollow(gone);
                 self.removeSession(gone);
                 // `next` is the id of another list entry, which the removal left alone.
-                if (mine) if (next) |n| self.attach(n) else self.setSelected(null);
+                if (mine) if (next) |n| self.show(n) else self.setSelected(null);
                 self.requestList();
             },
             // Only the selected session has panes; no other session reaches the size rules.
@@ -4203,41 +4266,132 @@ pub const Core = struct {
         self.auto_pick = true;
         self.clearView();
         self.clearFollows();
+        self.clearAttachments();
         self.freeSessions();
         self.ever_connected = false;
         self.dirty = true;
     }
 
-    /// Select `session` and ask the server to attach to it. Not connected: the next
-    /// bootstrap attaches it.
-    fn attach(self: *Core, session: []const u8) void {
+    /// Select `session` and show it. Not connected: the next bootstrap attaches it first.
+    fn show(self: *Core, session: []const u8) void {
         if (self.ready and !self.exists(session)) return;
         const gpa = self.gpa;
         // `session` may point into `self.selected`, which setSelected frees.
         const owned = gpa.dupe(u8, session) catch return;
         defer gpa.free(owned);
         self.setSelected(owned);
-        self.attachSelected();
+        self.showSelected();
     }
 
-    /// Ask the server to attach the selected session; its view and panes stay.
-    fn attachSelected(self: *Core) void {
-        const gpa = self.gpa;
+    /// Bring the selected session's view; the view and the panes held stay meanwhile.
+    /// Attached already, as every session is once its attach answered: nothing is asked to
+    /// attach, and the view the core followed it with becomes its own at once (`adopt`).
+    /// Else the `session.attach` answer brings the view.
+    fn showSelected(self: *Core) void {
         if (!self.ready) return;
-        const owned = gpa.dupe(u8, self.selected orelse return) catch return;
-        const payload = protocol.sessionView(gpa, owned) catch return gpa.free(owned);
-        if (!self.sendRequest("session.attach", payload, .{ .attach = .{ .gen = self.select_gen, .session = owned } }))
-            gpa.free(owned);
+        const session = self.selected orelse return;
+        const state = self.attached.get(session) orelse return self.requestAttach(session);
+        switch (state) {
+            .attached => self.adopt(),
+            // Its answer shows it (`Pending.attach`).
+            .asked => {},
+            // The user asks for it now: ask the server once more.
+            .refused => {
+                self.forgetAttachment(session);
+                self.requestAttach(session);
+            },
+        }
     }
 
+    /// The selected session is attached and has no view of its own yet: take the one it
+    /// was followed with, so that its panes and their streams start without waiting for
+    /// the server, and read the view once for what a follow does not keep (the owner of
+    /// each block). Without a followed view that answer is the first one.
+    fn adopt(self: *Core) void {
+        const session = self.selected orelse return;
+        if (self.follows.get(session)) |follow| if (follow.view) |view| {
+            const arena = follow.arena.?;
+            follow.view = null;
+            follow.arena = null;
+            self.want_revision = @max(self.want_revision, follow.want_revision);
+            self.installView(view, arena, null, .adopted);
+        };
+        // `installView` asked already when the follow knew of a newer revision.
+        if (!self.view_inflight) self.requestView();
+    }
+
+    /// The state of the attachment of `session` on this connection, in place.
+    fn noteAttachment(self: *Core, session: []const u8, state: Attachment) void {
+        const gpa = self.gpa;
+        if (self.attached.getPtr(session)) |held| {
+            held.* = state;
+            return;
+        }
+        const id = gpa.dupe(u8, session) catch return;
+        self.attached.put(gpa, id, state) catch gpa.free(id);
+    }
+
+    /// `data.connect` and `session.own_block` of `session` work on this connection.
+    fn isAttached(self: *const Core, session: []const u8) bool {
+        return self.attached.get(session) == .attached;
+    }
+
+    /// Ask the server to attach `session`, once per connection: nothing is sent for one
+    /// that is attached, asked for or refused.
+    fn requestAttach(self: *Core, session: []const u8) void {
+        const gpa = self.gpa;
+        if (!self.ready or self.attached.contains(session)) return;
+        const owned = gpa.dupe(u8, session) catch return;
+        const payload = protocol.sessionView(gpa, owned) catch return gpa.free(owned);
+        if (!self.sendRequest(protocol.methods.attach, payload, .{ .attach = owned })) return gpa.free(owned);
+        self.noteAttachment(session, .asked);
+    }
+
+    /// `session` is none of this connection's any more: it was destroyed, or detached.
+    fn forgetAttachment(self: *Core, session: []const u8) void {
+        const held = self.attached.fetchRemove(session) orelse return;
+        self.gpa.free(held.key);
+    }
+
+    fn clearAttachments(self: *Core) void {
+        var it = self.attached.keyIterator();
+        while (it.next()) |id| self.gpa.free(id.*);
+        self.attached.clearRetainingCapacity();
+    }
+
+    /// Make `attached` match the session list: every listed session is attached or asked
+    /// for, and one that is neither listed nor shown is let go. Without a fence such a
+    /// session is gone (its `session_destroyed` was missed): forgotten, nothing is sent.
+    /// With a fence it may live on outside the prefix: detached.
+    fn syncAttachments(self: *Core) void {
+        if (!self.ready) return;
+        // Removing invalidates the iterator: start over after each removal.
+        sweep: while (true) {
+            var it = self.attached.iterator();
+            while (it.next()) |kv| {
+                const id = kv.key_ptr.*;
+                if (kv.value_ptr.* == .asked or self.listed(id) or self.made.contains(id) or self.isSelected(id)) continue;
+                if (self.fence_prefix.len > 0 and kv.value_ptr.* == .attached) self.detach(id) else self.forgetAttachment(id);
+                continue :sweep;
+            }
+            break;
+        }
+        for (self.sessions.items) |s| self.requestAttach(s.id);
+    }
+
+    /// Detach from `session`, which goes on existing but not for this core (the fence).
+    /// Selecting another session never detaches one.
     fn detach(self: *Core, session: []const u8) void {
         // Its tunnel blocks pass to another client: a forward takes its block back when
         // it next needs a stream.
         for (self.forwards.items) |f| {
             if (std.mem.eql(u8, f.session, session)) f.claimed = false;
         }
-        const payload = protocol.sessionView(self.gpa, session) catch return;
-        _ = self.sendRequest("session.detach", payload, .silent);
+        if (protocol.sessionView(self.gpa, session)) |payload| {
+            _ = self.sendRequest("session.detach", payload, .silent);
+        } else |_| {}
+        // Last: `session` may be the key this frees.
+        self.forgetAttachment(session);
     }
 
     fn requestList(self: *Core) void {
@@ -4260,23 +4414,36 @@ pub const Core = struct {
 
     /// Bootstrap and attach answers supply the authoritative view of an attachment.
     /// A view update older than the held view is dropped.
-    fn applyView(self: *Core, value: ?json.Value, tickets: ?json.Value, source: enum { bootstrap, attach, update }) void {
+    fn applyView(self: *Core, value: ?json.Value, tickets: ?json.Value, source: ViewSource) void {
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         const parsed = model.parseView(arena.allocator(), value orelse .null) catch return arena.deinit();
         if (!self.isSelected(parsed.session)) return arena.deinit();
         if (source == .update) if (self.view) |held| {
             if (parsed.revision < held.revision) return arena.deinit();
         };
+        self.installView(parsed, arena, tickets, source);
+    }
+
+    const ViewSource = enum {
+        bootstrap,
+        attach,
+        update,
+        /// The view the session was followed with, taken over when it is selected.
+        adopted,
+    };
+
+    /// Make `view`, which lives in `arena`, the selected session's: its panes follow.
+    fn installView(self: *Core, view: model.View, arena: std.heap.ArenaAllocator, tickets: ?json.Value, source: ViewSource) void {
         const reattached = source == .attach and self.resume_pending;
         if (reattached) self.resume_pending = false;
-        if (!std.mem.eql(u8, focusedBlock(self.view) orelse "", focusedBlock(parsed) orelse "")) self.invalidateComposerLocked();
-        self.view = parsed;
+        if (!std.mem.eql(u8, focusedBlock(self.view) orelse "", focusedBlock(view) orelse "")) self.invalidateComposerLocked();
+        self.view = view;
         if (self.view_arena) |old| old.deinit();
         self.view_arena = arena;
         self.dirty = true;
         self.reconcile(tickets, source == .bootstrap or reattached);
         // Its panes know its blocks from here on.
-        self.dropFollow(parsed.session);
+        self.dropFollow(view.session);
         // Use the confirmed owners and surviving entries before taking or writing.
         var entries = self.entries.valueIterator();
         while (entries.next()) |entry| {
@@ -4284,21 +4451,21 @@ pub const Core = struct {
             self.sizeStep(entry.*, if (buffered) .used else .online);
             if (buffered) self.flushInput(entry.*);
         }
-        if (self.want_revision > parsed.revision or (reattached and self.view_again)) self.requestView();
+        if (self.want_revision > view.revision or (reattached and self.view_again)) self.requestView();
     }
 
     // ------------------------------------------------------- the other sessions
     //
-    // The core is attached to the selected session only. It reads the view of every other
-    // session once per connection and again when a `session_view_changed` of that session
-    // names a newer revision, and it keeps the lead block of each of their tabs current
-    // from that block's events (event scope `all`). Nothing here makes a pane, opens a
-    // data stream, or reaches the size rules. A core without a selected session follows
-    // none.
+    // The core is attached to every session and shows one, the selected session. It reads
+    // the view of every other session once per connection and again when a
+    // `session_view_changed` of that session names a newer revision, and it keeps the lead
+    // block of each of their tabs current from that block's events (event scope `all`).
+    // Nothing here makes a pane, opens a data stream, or reaches the size rules. A core
+    // without a selected session follows none.
 
     /// The view the state shows for `session`: the selected session's own, else the
-    /// followed one. A session selected a moment ago keeps its followed view until the
-    /// attach answer brings its own.
+    /// followed one. A session selected before its followed view was read keeps its follow
+    /// until its own view arrives.
     fn viewOf(self: *const Core, session: []const u8) ?*const model.View {
         if (self.isSelected(session)) if (self.view) |*v| return v;
         const follow = self.follows.get(session) orelse return null;
@@ -4343,10 +4510,12 @@ pub const Core = struct {
     }
 
     /// What a new connection's `session.bootstrap` attaches (see `bootstrapAttach`). With
-    /// a fence always none: no label is known yet, so the core attaches the selected
-    /// session, or picks one, when the list has arrived. Called with `lock` held.
-    pub fn bootstrapWanted(self: *const Core) protocol.Attach {
-        return if (self.fence_prefix.len > 0) .none else bootstrapAttach(self.selected, self.auto_pick);
+    /// a fence always none: no label is known yet, so the core attaches its sessions, and
+    /// picks one, when the list has arrived. Called with `lock` held; the caller frees the
+    /// result with `protocol.Attach.deinit`.
+    pub fn bootstrapWanted(self: *const Core, gpa: Allocator) Allocator.Error!protocol.Attach {
+        if (self.fence_prefix.len > 0) return .none;
+        return bootstrapAttach(gpa, self.selected, self.sessions.items, self.auto_pick);
     }
 
     /// A session a bootstrap answer reports attached although a fenced core asked for
@@ -4354,8 +4523,7 @@ pub const Core = struct {
     /// core's selection. True when it was let go.
     fn letGo(self: *Core, entry: json.Value) bool {
         if (self.fence_prefix.len == 0) return false;
-        const id = model.str(model.get(model.get(entry, "view") orelse .null, "session_id")) orelse
-            model.str(model.get(model.get(entry, "session") orelse .null, "session_id")) orelse return false;
+        const id = attachedId(entry) orelse return false;
         if (self.exists(id) and (self.selected == null or self.isSelected(id))) return false;
         self.detach(id);
         return true;
@@ -4370,7 +4538,7 @@ pub const Core = struct {
         self.dropFollow(gone);
         // `next` is the id of another list entry, which the removal leaves alone.
         self.removeSession(gone);
-        if (next) |n| self.attach(n) else self.setSelected(null);
+        if (next) |n| self.show(n) else self.setSelected(null);
     }
 
     /// `session` stopped existing for this core.
@@ -4378,6 +4546,7 @@ pub const Core = struct {
         if (self.isSelected(session)) return self.expelSelected();
         self.dropFollow(session);
         self.removeSession(session);
+        if (self.attached.contains(session)) self.detach(session);
     }
 
     /// Set the fence prefix; "" lifts the fence. The same prefix changes nothing. The
@@ -4403,6 +4572,7 @@ pub const Core = struct {
                 i += 1;
             } else {
                 self.dropFollow(s.id);
+                if (self.attached.contains(s.id)) self.detach(s.id);
                 _ = self.sessions.orderedRemove(i);
                 gpa.free(s.id);
                 gpa.free(s.label);
@@ -4914,7 +5084,7 @@ pub const Core = struct {
         self.invalidateComposerLocked();
         // A request that another thread waits for ends: no answer comes on a new link.
         self.lock.signal();
-        // A new link attaches the selected session only, and takes no tunnel block.
+        // A new link takes no tunnel block.
         for (self.forwards.items) |f| f.claimed = false;
         self.ws = null;
         self.link_up = false;

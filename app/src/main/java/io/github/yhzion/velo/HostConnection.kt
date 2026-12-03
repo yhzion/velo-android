@@ -156,7 +156,7 @@ class HostConnection(
     var stoppedOn: String? = null
         private set
 
-    /** True while its session is detached to save the panes (see [rowsToPark]). */
+    /** True while it shows no session, to save the panes (see [rowsToPark]); it stays attached to them all. */
     var parked = initiallyParked
         private set
 
@@ -199,7 +199,7 @@ class HostConnection(
         pushSettings()
         // Bootstrap can start streams before main learns that the control link is up.
         if (parked) {
-            op("detach")
+            op("park")
         } else {
             env.store.lastSession(url)?.let { VeloCore.selectSession(core, it) }
         }
@@ -266,16 +266,19 @@ class HostConnection(
         VeloCore.selectSession(core, id)
     }
 
-    /** Detaches the session so its panes stop streaming; the control connection stays. */
+    /**
+     * Shows no session, so the panes stop streaming. The control connection stays, and so does
+     * the attachment to every session (#505): coming back sends no attach.
+     */
     override fun park() {
         if (parked || destroyed) return
         parked = true
         waitingForSessions = false
         restoring = null
-        op("detach")
+        op("park")
     }
 
-    /** Re-attaches a parked row's last session, else the first one, as the core would pick. */
+    /** Shows a parked row's last session again, else the first one, as the core would pick. */
     override fun unpark() {
         if (!parked || destroyed) return
         parked = false

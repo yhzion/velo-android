@@ -88,8 +88,8 @@ Handles are opaque `Long`s. Every call returns quickly; work happens on core thr
 | `start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long` | Create the core. |
 | `connect(core, url: String, reconnectToken: String?)` | Pair/connect to a server URL. |
 | `disconnect(core)` / `destroy(core)` | |
-| `selectSession(core, sessionId: String)` | Attach to a session. Called before the first `connect`, it names the session the connection attaches, so the server does not pick one (the app does this with the remote's saved session: a shown terminal is taken and sized). |
-| `command(core, json: String)` | User intent as JSON, e.g. `{"op":"split","block":"…","dir":"right"}`, `{"op":"float",…}`, `{"op":"zoom",…}`, `{"op":"close",…}`, `{"op":"focus",…}`, `{"op":"newWindow"}`, `{"op":"selectWindow","window":"…"}`, `{"op":"sendText","block":"…","text":"…"}`. The core maps intents to Rex methods. Two ops report what happened to a pane: `{"op":"fit","block":"…"}` (its surface size has settled, or a pinch on it ended: the terminal is fitted to the pane again) and `{"op":"touch","block":"…"}` (a finger went down on it: the terminal follows this device). Ops that name a session act on any session of the server: `{"op":"newWindow","session":"…"}` and `{"op":"selectWindow","session":"…","window":"…"}` select that session first when it is not the selected one; `{"op":"closeWindow","session":"…","window":"…"}`, `{"op":"closeSession","session":"…"}`, `{"op":"renameSession","session":"…","label":"…"}`, `{"op":"renameWindow","session":"…","window":"…","label":"…"}`, `{"op":"moveWindow","session":"…","window":"…","before":"…"}` and `{"op":"moveSession","session":"…","before":"…"}` select nothing (an empty label restores the server's name; omitting `before` moves to the end). A close whose target is already gone reports no error. `{"op":"detach"}` parks the core: no session selected, no panes, no tabs, until `selectSession` or an op that selects one. `{"op":"fence","prefix":"…"}` (debug builds, before `connect`; it replaces the prefix, and no prefix or `""` is no fence) leaves the core only the sessions whose label starts with the prefix and the ones it created itself: no other session is in the state, nothing attaches or follows one, `selectSession` and ops that name one do nothing, and no request names one, also not a session made later or renamed out of the prefix. With a fence the session named by `selectSession` before `connect` is attached once the session list has arrived, if it is one of them. |
+| `selectSession(core, sessionId: String)` | Show a session. The core is attached to every session of the server, as Rex for Mac is (`session.bootstrap` names them all on a reconnect; a session that appears is attached, one that is destroyed is forgotten), so this sends no `session.detach` and no `session.attach`: the panes of the session shown before go, and the new one starts from the view the core followed it with. Called before the first `connect`, it names the session the connection shows, so the server does not pick one (the app does this with the remote's saved session: a shown terminal is taken and sized). |
+| `command(core, json: String)` | User intent as JSON, e.g. `{"op":"split","block":"…","dir":"right"}`, `{"op":"float",…}`, `{"op":"zoom",…}`, `{"op":"close",…}`, `{"op":"focus",…}`, `{"op":"newWindow"}`, `{"op":"selectWindow","window":"…"}`, `{"op":"sendText","block":"…","text":"…"}`. The core maps intents to Rex methods. Two ops report what happened to a pane: `{"op":"fit","block":"…"}` (its surface size has settled, or a pinch on it ended: the terminal is fitted to the pane again) and `{"op":"touch","block":"…"}` (a finger went down on it: the terminal follows this device). Ops that name a session act on any session of the server: `{"op":"newWindow","session":"…"}` and `{"op":"selectWindow","session":"…","window":"…"}` select that session first when it is not the selected one; `{"op":"closeWindow","session":"…","window":"…"}`, `{"op":"closeSession","session":"…"}`, `{"op":"renameSession","session":"…","label":"…"}`, `{"op":"renameWindow","session":"…","window":"…","label":"…"}`, `{"op":"moveWindow","session":"…","window":"…","before":"…"}` and `{"op":"moveSession","session":"…","before":"…"}` select nothing (an empty label restores the server's name; omitting `before` moves to the end). A close whose target is already gone reports no error. `{"op":"park"}` parks the core: no session selected, no panes, no streams, no tabs, until `selectSession`, `resumeSession` or an op that selects one; every attachment stays. `{"op":"fence","prefix":"…"}` (debug builds, before `connect`; it replaces the prefix, and no prefix or `""` is no fence) leaves the core only the sessions whose label starts with the prefix and the ones it created itself: no other session is in the state, nothing attaches or follows one, `selectSession` and ops that name one do nothing, and no request names one, also not a session made later or renamed out of the prefix. With a fence the session named by `selectSession` before `connect` is attached once the session list has arrived, if it is one of them. |
 | `key(core, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)` | Android key event; the core encodes it (libghostty-vt key encoder) and writes to the terminal. |
 | `sendText(core, block: String, text: String): Boolean` | Text typed into the pane's terminal, as the `sendText` intent does. True if queued locally, not an acknowledgement from the remote. |
 | `paste(core, block: String, text: String, confirmed: Boolean): Boolean` | Queues a paste under the same live-mode and confirmation checks as the `paste` intent. A refusal returns false. |
@@ -151,17 +151,18 @@ edge to edge, never from fonts.
 - **One core per saved remote** (`RemoteConnections`, `HostConnection`), all connected at
   once. A remote that is off stays as a dimmed row and connects when it comes back: the
   core retries by itself. One remote is active and drawn, even if it goes offline.
-  The four most recently active connected remotes keep their sessions. Other connected
-  remotes detach their session (`detach`) and keep the control link. A core without
-  a stream slot starts or retries with a control-only bootstrap. On promotion the
-  app sends `resumeSession` with the last saved session, if any. The core checks its current
-  session list and attaches the saved session if present, otherwise the first one.
+  The four most recently active connected remotes show their sessions. Other connected
+  remotes show none (`park`): their panes and streams go, and they keep the control link
+  and the attachment to every session. A core without a stream slot starts parked. On
+  promotion the app sends `resumeSession` with the last saved session, if any. The core
+  checks its current session list and shows the saved session if present, otherwise the
+  first one; no attach is sent for a session that is attached already.
 - **One client per server.** The cores belong to the process (`VeloApplication`,
   `PerProcess`), not to the activity: starting the activity again or recreating it never
   makes a second connection. Removing the task ends them.
 - **Session selection:** a connection requests the session saved for its remote. A debug
   connection with a test prefix starts without attaching any session; it checks the server's
-  list and attaches only a session matching its prefix or one it created itself.
+  list and attaches only the sessions matching its prefix and the ones it created itself.
 
 Settings → Appearance changes interface sizing and pane presentation, not the terminal palette.
 Velo's interface uses a dark palette independently of the system's appearance.
@@ -215,8 +216,8 @@ A tap on a link to the remote's own loopback (`localhost`, `127.0.0.1`, `[::1]`,
 Only the block's owner may open its streams (the server closes another client's with 4006),
 and `data.connect` needs the block's session attached (`session.attach`; `attach_all` is
 not enough). A forward takes its block back (`session.own_block`, after `session.attach`
-when its session is not the selected one) before its next stream when the link was lost,
-its session was detached, or a stream was refused as not the owner's.
+when its session is not one the core is attached to) before its next stream when the link
+was lost, its session was detached (a fence), or a stream was refused as not the owner's.
 
 A forward stays until it is stopped in Settings > Remotes, where each saved remote lists
 its forwards. One whose block or session is gone on the remote (a stream answered
