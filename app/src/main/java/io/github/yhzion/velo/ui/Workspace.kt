@@ -546,8 +546,9 @@ internal fun Workspace(
         if (activeRemote != null) PaneNotificationSettings(app, activeRemote, target) { alertTarget = null }
     }
 
-    val viewingTerminals = connected && !overview.isOpen && !overviewVisible && !overview.pinching
-    val terminalPanes = if (viewingTerminals) visiblePanes else emptyList()
+    // A tab that stays on screen during a reconnect is still the same manual unread visit.
+    val viewingTerminals = !overview.isOpen && !overviewVisible && !overview.pinching
+    val terminalPanes = if (connected && viewingTerminals) visiblePanes else emptyList()
     val keyboardPanes = if (panesHidden) emptyList() else terminalPanes
     val owner = remember(conn) { Any() }
     val session = state.session

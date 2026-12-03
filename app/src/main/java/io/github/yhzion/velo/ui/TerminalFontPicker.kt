@@ -106,7 +106,7 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
         host.pushFont()
     }
     fun useFace(target: FontSlot, face: TerminalFace?) {
-        if (face?.id == settings.styleFaces[target]?.id) return
+        if (face != null && face.id == settings.styleFaces[target]?.id) return
         settings.saveFace(target, face)
         host.pushFont()
     }
@@ -185,7 +185,8 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
         if (target != null) {
             val current = settings.styleFaces[target]?.id
             item {
-                SelectMenuItem("Automatic", current == null, { useFace(target, null) }, note = "Follow the normal font")
+                SelectMenuItem("Automatic", current == null, { useFace(target, null) }, enabled = !loading,
+                    note = "Follow the normal font")
             }
             if (!loading && styleChoices.isEmpty()) item { Text("No matching faces", color = c.secondary) }
             items(styleChoices, key = { it.id }) { face ->
