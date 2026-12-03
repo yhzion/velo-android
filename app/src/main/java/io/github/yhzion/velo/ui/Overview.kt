@@ -2910,7 +2910,7 @@ private fun OtherPlaceCard(overview: OverviewState, slot: GlobalSlot, index: Int
     // panes are stills while the row moves, as the shown session's previews are ([PaneStill]).
     val sight = remember(overview, index, anchor, stage, gap, input) {
         fun box() = cardBox(index, anchor, overview.progress, overview.scroll, stage)
-        CardSight(overview.global.rules, { box().takeIf { inView(it, stage) } }, gap, input,
+        CardSight(overview.global, { box().takeIf { inView(it, stage) } }, gap, input,
             PaneStill({ overview.rowStill }, { tabTransform(index, anchor, overview.progress, overview.scroll, stage).scale }, { inView(box(), stage) }))
     }
     Box(
@@ -2989,7 +2989,7 @@ private fun OtherDrumCard(
     val backdrop = VeloTheme.colors.backdrop
     // The lambdas are made anew with each stage: the sight is, too, and the card keeps what it asked for across them.
     val sight = remember(overview, index, anchor, stage, gap, input) {
-        CardSight(overview.global.rules, {
+        CardSight(overview.global, {
             val p = overview.progress
             val sc = overview.scroll
             boxAt(p, sc).takeIf { transform(p, sc).alpha > 0f && inView(it, stage) }

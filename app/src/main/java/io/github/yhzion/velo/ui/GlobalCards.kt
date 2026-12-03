@@ -1,5 +1,7 @@
 package io.github.yhzion.velo.ui
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -45,6 +48,7 @@ import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.ui.theme.VeloSurface
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -84,6 +88,9 @@ internal class GlobalSource(
     val card: (GlobalSlot) -> OtherCard?,
     val elsewhere: (slot: GlobalSlot, arrival: Arrival?) -> Boolean,
 ) {
+    /** What the cards of the other sessions' tabs hold of their remotes ([CardHold], #511). */
+    val holds = CardHolds()
+
     companion object {
         /** No remote but the connection's own: the row is the shown session's, as before #508. */
         val None = GlobalSource(
@@ -94,6 +101,7 @@ internal class GlobalSource(
                 // No card of another session is drawn.
                 override fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean) = false
                 override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) = CardFace.Tile
+                override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) = CardLook.None
             },
             order = { GlobalOrder.Empty }, active = { null }, card = { null }, elsewhere = { _, _ -> false },
         )
@@ -117,21 +125,81 @@ internal fun otherNewTabDescription(session: String, remote: String): String = "
 
 /**
  * What the stage tells the card of another session's tab about where it stands, and gives it to draw its panes with
- * (#511). [rules] say when the card wants its panes' streams and what it draws. [at] is where the card stands in the
- * pane area now, null while no part of it is in the pane area: read as state, it changes with each move of the row, the
- * grid or the drum, and a card that stays where it is for [CARD_REST_MS] is at rest. Its panes are drawn [gap] apart
- * over [input], as the shown session's previews are, and are stills while the row moves ([still]).
+ * (#511). [global]'s rules say when the card wants its panes' streams and what it draws, and its holds keep what the
+ * card asked for ([CardHold]). [at] is where the card stands in the pane area now, null while no part of it is in the
+ * pane area: read as state, it changes with each move of the row, the grid or the drum, and a card that stays where it
+ * is for [CARD_REST_MS] is at rest. Its panes are drawn [gap] apart over [input], as the shown session's previews are,
+ * and are stills while the row moves ([still]).
  */
 @Stable
 internal class CardSight(
-    val rules: GlobalTabRules, val at: () -> CardBox?, val gap: Dp, val input: TerminalInputView, val still: PaneStill? = null,
-)
+    val global: GlobalSource, val at: () -> CardBox?, val gap: Dp, val input: TerminalInputView, val still: PaneStill? = null,
+) {
+    val rules: GlobalTabRules get() = global.rules
+}
+
+/**
+ * What the card of one tab of another session holds of its remote (#511): the streams it asked for, under [owner], and
+ * whether its panes have drawn their latest screen. It outlives the card's composition by [CARD_GRACE_MS]. The stage
+ * composes a card anew when the row is built around another tab: for one composition the card is not in the row, and
+ * its streams are not closed and opened again for that. A card whose session becomes the shown one goes for good: by
+ * the time its hold lets go, the core streams that session's panes for itself.
+ */
+@Stable
+internal class CardHold(val conn: HostConnection) {
+    val owner = Any()
+    /** The card wants its panes' streams ([GlobalTabRules.cardWants]). */
+    var wanted by mutableStateOf(false)
+    /** The panes have drawn their latest screen: a card composed anew over this hold draws them at once, under no tile. */
+    var shown = false
+    internal var cards = 0
+    internal var leaving: Runnable? = null
+}
+
+/** The holds of the cards of the other sessions' tabs, each by its remote's connection, its session and its tab. */
+internal class CardHolds {
+    private data class Key(val conn: HostConnection, val session: String, val tab: String)
+
+    private val held = HashMap<Key, CardHold>()
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** The hold of [tab] of [session] on [conn]: the one a card left less than [CARD_GRACE_MS] ago, or a new one. */
+    fun of(conn: HostConnection, session: String, tab: String): CardHold = held.getOrPut(Key(conn, session, tab)) { CardHold(conn) }
+
+    /** A card is composed over [hold]. */
+    fun take(hold: CardHold) {
+        hold.leaving?.let(main::removeCallbacks)
+        hold.leaving = null
+        hold.cards++
+    }
+
+    /** A card over [hold] left the composition: with no card over it [CARD_GRACE_MS] later, its streams go. */
+    fun leave(hold: CardHold) {
+        if (--hold.cards > 0) return
+        val drop = Runnable {
+            hold.leaving = null
+            if (hold.cards > 0) return@Runnable
+            held.values.remove(hold)
+            hold.wanted = false
+            hold.shown = false
+            hold.conn.dropStreams(hold.owner)
+        }
+        hold.leaving = drop
+        main.postDelayed(drop, CARD_GRACE_MS)
+    }
+}
 
 /** How long a card stands where it is before it is at rest and its panes' streams open, in ms: the row's own quiet time. */
 internal const val CARD_REST_MS = ROW_QUIET_MS
 
+/** How long a hold outlives its card, in ms: two frames, in which a card the stage composes anew is back ([CardHold]). */
+internal const val CARD_GRACE_MS = 32L
+
 /** How often a card that waits for its panes' latest screen looks for it, in ms: within two frames of its coming. */
 private const val CARD_WAIT_MS = 32L
+
+/** How many looks a card takes [CARD_WAIT_MS] apart, about a second of them: after those its screen is late (a remote that connects again, a stream that fails), and it looks [CARD_WATCH_MS] apart. */
+private const val CARD_EAGER_LOOKS = 32
 
 /** How often a card that draws its panes looks whether they are still the ones it drew, in ms. */
 private const val CARD_WATCH_MS = 250L
@@ -171,37 +239,42 @@ internal fun cardTab(state: UiState, session: String, tab: String): CardTab? {
 /**
  * Whether the panes of one card hold their latest screen and have drawn it, from what the core says of each of
  * [blocks] when [read]: [isReady] (its pane holds the snapshot of its stream) and [swaps] (the frames its pane has put
- * on a surface). Plain, on the main thread.
+ * on a surface). What a look finds is the core's rule ([step], [GlobalTabRules.cardLook]); this holds the counts
+ * between two looks. Plain, on the main thread.
  * [ready]: every pane holds its screen. [drawn]: every pane has drawn a frame since they all did, so with the surface
  * this card gave it. [screen] counts the times the panes became the ones to draw: the card makes their views anew for
  * each, since a pane takes a surface only once it is there. A pane whose frames went back is another pane of the same
  * block, made since (its stream started over in the core): it has no surface, and the views are made anew for it.
+ * With [shown] the panes drew their screen for the card that stood here just before ([CardHold.shown]): when they
+ * still hold it at the first [read], it counts as drawn.
  */
-internal class CardFrames(private val blocks: List<String>, private val isReady: (String) -> Boolean, private val swaps: (String) -> Long) {
-    var ready = false
-        private set
-    var drawn = false
-        private set
+internal class CardFrames(
+    private val blocks: List<String>, private val isReady: (String) -> Boolean, private val swaps: (String) -> Long,
+    private val step: (was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) -> CardLook,
+    private var shown: Boolean = false,
+) {
+    private var look = CardLook.None
+    val ready: Boolean get() = look.ready
+    val drawn: Boolean get() = look.drawn
     var screen = 0
         private set
+    /** Each pane's frames when the panes became the ones to draw, and at the last look that found them ready. */
     private var from = LongArray(0)
     private var last = LongArray(0)
 
     fun read() {
         val now = LongArray(blocks.size) { swaps(blocks[it]) }
-        if (blocks.isEmpty() || !blocks.all(isReady)) {
-            ready = false
-            drawn = false
-            return
-        }
-        val remade = ready && now.indices.any { now[it] < last[it] }
-        if (!ready || remade) {
-            ready = true
-            drawn = false
-            screen++
+        val was = look
+        look = step(
+            was, blocks.isNotEmpty() && blocks.all(isReady), was.ready && now.indices.any { now[it] < last[it] },
+            was.ready && now.indices.all { now[it] > from[it] }, shown,
+        )
+        shown = false
+        if (look.fresh) {
             from = now
-        } else if (!drawn) drawn = now.indices.all { now[it] > from[it] }
-        last = now
+            screen++
+        }
+        if (look.ready) last = now
     }
 }
 
@@ -223,37 +296,50 @@ private fun cardLive(conn: HostConnection, session: String, tab: String, sight: 
     val drawn = remember(steady, session, tab) { cardTab(steady, session, tab) } ?: return null
     val blocks = drawn.blocks
     val now by rememberUpdatedState(sight)
-    val owner = remember(conn) { Any() }
-    var wanted by remember(conn) { mutableStateOf(false) }
-    var face by remember(conn) { mutableStateOf(CardFace.Tile) }
-    var screen by remember(conn) { mutableIntStateOf(0) }
+    // What the card asked for is its hold's, which a card composed anew in its place finds again.
+    val holds = sight.global.holds
+    val hold = remember(holds, conn, session, tab) { holds.of(conn, session, tab) }
+    DisposableEffect(holds, hold) {
+        holds.take(hold)
+        onDispose { holds.leave(hold) }
+    }
+    val wanted = hold.wanted
+    var face by remember(hold) { mutableStateOf(if (hold.shown) CardFace.Panes else CardFace.Tile) }
+    var screen by remember(hold) { mutableIntStateOf(0) }
+    // An app that left the screen draws no card: its streams go, as the shown session's surfaces do.
     val started by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val onScreen = started.isAtLeast(Lifecycle.State.STARTED)
-    LaunchedEffect(conn, sight, onScreen) {
-        snapshotFlow { if (onScreen) sight.at() else null }.collectLatest { at ->
-            wanted = sight.rules.cardWants(at != null, false, wanted)
-            if (at == null || wanted) return@collectLatest
-            delay(CARD_REST_MS)
-            wanted = sight.rules.cardWants(true, true, wanted)
-        }
+    LaunchedEffect(hold, sight, onScreen) {
+        // To the pixel: the end of a spring moves the card by less for most of a second, and that is no move.
+        snapshotFlow { if (onScreen) sight.at()?.let { IntRect(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) } else null }
+            .collectLatest { at ->
+                hold.wanted = sight.rules.cardWants(at != null, false, hold.wanted)
+                if (at == null || hold.wanted) return@collectLatest
+                delay(CARD_REST_MS)
+                hold.wanted = sight.rules.cardWants(true, true, hold.wanted)
+            }
     }
-    DisposableEffect(conn, owner) { onDispose { conn.dropStreams(owner) } }
-    DisposableEffect(conn, owner, session, blocks, wanted) {
-        conn.wantStreams(owner, if (wanted) blocks.mapTo(LinkedHashSet()) { SessionBlock(session, it) } else emptySet())
+    DisposableEffect(conn, hold, session, blocks, wanted) {
+        conn.wantStreams(hold.owner, if (wanted) blocks.mapTo(LinkedHashSet()) { SessionBlock(session, it) } else emptySet())
         onDispose {}
     }
-    LaunchedEffect(conn, blocks, wanted) {
-        val frames = CardFrames(blocks, conn::paneReady, conn::swaps)
-        var seen = 0
+    LaunchedEffect(conn, hold, blocks, wanted) {
+        val frames = CardFrames(blocks, conn::paneReady, conn::swaps, now.rules::cardLook, hold.shown)
+        // The screens that came after the first look: the views of the first are made when the panes are first drawn.
+        var seen = -1
+        var looks = 0
         while (true) {
             if (wanted) frames.read()
-            if (frames.screen != seen) {
+            if (seen < 0) seen = frames.screen else if (frames.screen != seen) {
                 seen = frames.screen
                 screen++
             }
             face = now.rules.cardFace(wanted, frames.ready, frames.drawn)
-            if (!wanted) break
-            delay(if (face == CardFace.Panes) CARD_WATCH_MS else CARD_WAIT_MS)
+            hold.shown = face == CardFace.Panes
+            // A tab with no terminal pane has no screen to wait for.
+            if (!wanted || blocks.isEmpty()) break
+            // A screen that has not come within a second is looked for as seldom as one that is drawn is watched.
+            delay(if (face == CardFace.Panes || ++looks > CARD_EAGER_LOOKS) CARD_WATCH_MS else CARD_WAIT_MS)
         }
     }
     return CardLive(face, drawn.window, screen)

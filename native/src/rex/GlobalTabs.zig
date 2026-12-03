@@ -2,7 +2,7 @@
 //! feel of passing from one place of it to another. The window wheel, the overview's row and its
 //! grid all walk this order, so they stop at the same places and feel the same there. Also what
 //! the card of a tab of another session does there (#511): when it wants its panes' streams
-//! (`cardWants`) and what it draws (`cardFace`).
+//! (`cardWants`), what a look at its panes finds (`cardLook`) and what it draws (`cardFace`).
 //!
 //! Pure: the app builds the input from every remote's state and asks for the order; nothing is
 //! kept between calls.
@@ -66,6 +66,31 @@ pub const CardFace = enum(u8) {
 pub fn cardFace(wanted: bool, ready: bool, drawn: bool) CardFace {
     if (!wanted or !ready) return .tile;
     return if (drawn) .panes else .covered;
+}
+
+/// What one look at the panes of a card finds (#511). Its bits cross JNI: `ready` 1, `drawn` 2,
+/// `fresh` 4.
+pub const CardLook = packed struct(u8) {
+    /// Every pane holds the snapshot of its stream.
+    ready: bool = false,
+    /// Every pane has put a frame of that screen on the surface this card gave it.
+    drawn: bool = false,
+    /// With this look the panes became the ones to draw: their views are made anew, and their
+    /// frames count from now.
+    fresh: bool = false,
+    _: u5 = 0,
+};
+
+/// One look at the panes of a card, after the look that found `was`. `all_ready`: each pane holds
+/// its snapshot now (a card with no pane is never ready). `remade`: a pane's count of frames went
+/// back since the last look, so it is another pane of the same block, made since (its stream
+/// started over), and has no surface. `advanced`: each pane has put a frame on a surface since
+/// the panes became fresh. `shown`, said with a card's first look alone: the panes drew this
+/// screen for the card that stood here just before, and it counts as drawn.
+pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, advanced: bool, shown: bool) CardLook {
+    if (!all_ready) return .{};
+    if (!was.ready or remade) return .{ .ready = true, .drawn = shown and !remade, .fresh = true };
+    return .{ .ready = true, .drawn = was.drawn or advanced };
 }
 
 const SessionIn = struct {
@@ -404,6 +429,35 @@ test "a card is its tile until every pane has drawn its latest screen" {
     try testing.expectEqual(@as(u8, 0), @intFromEnum(CardFace.tile));
     try testing.expectEqual(@as(u8, 1), @intFromEnum(CardFace.covered));
     try testing.expectEqual(@as(u8, 2), @intFromEnum(CardFace.panes));
+}
+
+test "a look at a card's panes: ready, then drawn, and fresh when they are other panes" {
+    const none: CardLook = .{};
+    // Asked for, and a pane has no screen yet.
+    try testing.expectEqual(none, cardLook(none, false, false, false, false));
+    // Every snapshot is in: the panes are fresh, and none has drawn for this card.
+    const came = cardLook(none, true, false, false, false);
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, came);
+    // A look later one pane has not drawn: still covered, and no longer fresh.
+    const waits = cardLook(came, true, false, false, false);
+    try testing.expectEqual(CardLook{ .ready = true }, waits);
+    // Each has drawn: drawn, and it stays so while they are these panes.
+    const drew = cardLook(waits, true, false, true, false);
+    try testing.expectEqual(CardLook{ .ready = true, .drawn = true }, drew);
+    try testing.expectEqual(drew, cardLook(drew, true, false, false, false));
+    // A pane was made anew between two looks: fresh again, nothing drawn.
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, true, true, true, false));
+    // A pane lost its screen: nothing, and fresh when it is back.
+    try testing.expectEqual(none, cardLook(drew, false, false, true, false));
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(none, true, false, false, false));
+    // The card before this one drew this screen: drawn from the first look, unless a pane is another one.
+    try testing.expectEqual(CardLook{ .ready = true, .drawn = true, .fresh = true }, cardLook(none, true, false, false, true));
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(came, true, true, false, true));
+    try testing.expectEqual(none, cardLook(none, false, false, false, true));
+    // The bits that cross JNI.
+    try testing.expectEqual(@as(u8, 1), @as(u8, @bitCast(CardLook{ .ready = true })));
+    try testing.expectEqual(@as(u8, 2), @as(u8, @bitCast(CardLook{ .drawn = true })));
+    try testing.expectEqual(@as(u8, 4), @as(u8, @bitCast(CardLook{ .fresh = true })));
 }
 
 test "input that is not the order's shape is an error, not a crash" {

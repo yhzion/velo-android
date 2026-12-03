@@ -105,6 +105,12 @@ class ShadowVeloCore {
         val swaps = mutableMapOf<String, Long>()
 
         @JvmStatic @Implementation fun paneSwaps(core: Long, block: String): Long = swaps[block] ?: 0L
+
+        /** The block of each `panePreview`, in the order of the calls (#511): a pane's view gave its surface to be drawn on, with nothing taken. Robolectric's views have no surface, so it is not looked at. */
+        val previews = mutableListOf<String>()
+        @JvmStatic @Implementation fun panePreview(core: Long, block: String, surface: Surface?, w: Int, h: Int, minimized: Boolean) {
+            previews += block
+        }
     }
 }
 

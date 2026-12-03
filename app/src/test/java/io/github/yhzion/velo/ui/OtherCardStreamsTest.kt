@@ -15,8 +15,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.descendants
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.SessionBlock
@@ -33,6 +35,7 @@ import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import kotlin.math.roundToInt
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,6 +115,14 @@ class OtherCardStreamsTest {
         ShadowVeloCore.events.clear()
         ShadowVeloCore.ready.clear()
         ShadowVeloCore.swaps.clear()
+        ShadowVeloCore.previews.clear()
+    }
+
+    /** Robolectric lays out the SurfaceViews without the native surface callback: each pane view is told of its surface here. */
+    private fun giveSurfaces() = compose.runOnIdle {
+        (view.rootView as android.view.ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().forEach {
+            it.surfaceChanged(it.holder, android.graphics.PixelFormat.OPAQUE, it.width, it.height)
+        }
     }
 
     @After fun destroy() {
@@ -231,8 +242,8 @@ class OtherCardStreamsTest {
         assertTrue(onScreen(6))
         assertEquals(setOf(c1), wanted(two))
         assertEquals(emptySet<SessionBlock>(), wanted(r1))
-        // Nothing was taken and no size was asked for: the panes of another session are only looked at (D7).
-        assertEquals(emptyList<String>(), ShadowVeloCore.events.filter { it.startsWith("surface ") || it.startsWith("fit ") })
+        // Asking sends no command: nothing is taken and no size is asked for (D7). What the panes do with their surfaces
+        // is theCardShowsItsTileUntilTheFirstFrame's.
         assertEquals(emptyList<String>(), ShadowVeloCore.commands.filter { "\"op\":\"fit\"" in it || "resize" in it })
     }
 
@@ -268,6 +279,18 @@ class OtherCardStreamsTest {
     }
 
     @Test fun shownSessionCardsWantNothing() {
+        // With other sessions beside it, the shown session's own cards ask for nothing: resting among them names no
+        // block, and with a card of b on screen only b's blocks are named.
+        val r1 = stage()
+        dragTo(2)
+        assertTrue("a1 is not on screen, a2 is", !onScreen(0) && onScreen(1))
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        assertTrue("no block of the shown session", ShadowVeloCore.demands.none { "block:a" in it })
+    }
+
+    @Test fun aSessionAloneWantsNothing() {
         // One session alone: every card is the shown session's, and nothing is ever asked for.
         val r1 = stage(orderOf(a, shown = 1), onA.copy(sessions = listOf(sessionA)))
         dragTo(0)
@@ -277,16 +300,6 @@ class OtherCardStreamsTest {
         compose.runOnIdle { overview.close() }
         settle()
         assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
-    }
-
-    @Test fun shownSessionCardsWantNothingBesideOthers() {
-        // With other sessions beside it, the shown session's own cards still ask for nothing: only b's blocks are named.
-        val r1 = stage()
-        dragTo(2)
-        assertTrue("a1 is not on screen, a2 is", !onScreen(0) && onScreen(1))
-        dragTo(5)
-        assertEquals(setOf(b2, b2x), wanted(r1))
-        assertTrue("no block of the shown session", ShadowVeloCore.demands.none { "block:a" in it })
     }
 
     @Test fun aThrowOpensNoStreamsUntilTheRowRests() {
@@ -320,7 +333,8 @@ class OtherCardStreamsTest {
         var frames = 0
         while (still < 3 && frames++ < 600) {
             frame()
-            val scroll = compose.runOnUiThread<Float> { overview.scroll }
+            // To the pixel, as the card reads where it stands: the end of the spring moves it by less.
+            val scroll = compose.runOnUiThread<Float> { box(4).left.roundToInt().toFloat() }
             if (scroll == last) still++ else still = 0
             last = scroll
             assertEquals("no stream while the row is thrown (frame $frames)", emptyList<String>(), ShadowVeloCore.demands.toList())
@@ -346,6 +360,78 @@ class OtherCardStreamsTest {
         assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
     }
 
+    /** r1 shows the session b and its tab b1: the session a stands before it in the row, its tabs with their own layouts. */
+    private val onB = UiState(status = "connected", server = "one", sessions = listOf(
+        SessionInfo("a", "alpha", listOf(tab("a1"), tab("a2", shown = true))),
+        SessionInfo("b", "beta", listOf(tab("b1", shown = true, layout = null), tab("b2", layout = null, blocks = listOf("block:b2", "block:b2x")))),
+    ), session = "b", windows = listOf(window("b1"), window("b2")), window = "b1", focused = "block:b1")
+
+    @Test fun aCardBeforeTheShownSessionKeepsItsStreamsWhenTheFingerLetsGo() {
+        // a1 a2 a+ | b1 b2 b+ | c1 c+ around the session b: the places -3 -2 -1 | 0 1 2 | 3 4.
+        val r1 = stage(orderOf(a, b, c, shown = 3), onB)
+        val a2 = SessionBlock("a", "block:a2")
+        dragTo(-1)
+        assertTrue("a2 is on screen beside a's New Tab card", onScreen(-2))
+        assertEquals(setOf(a2), wanted(r1))
+        // The finger moves the row a little and lets go: the row is back on that card, and a2 kept its stream.
+        ShadowVeloCore.demands.clear()
+        drag(20f, during = { assertTrue(onScreen(-2)) })
+        assertEquals(0f, away(-1), 1f)
+        assertEquals(setOf(a2), wanted(r1))
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
+        // The row comes to rest on a2: its session is asked for, and until the server shows it the card keeps its stream.
+        dragTo(-2)
+        assertTrue(ShadowVeloCore.commands.any { "selectWindow" in it && "\"window\":\"a2\"" in it })
+        assertTrue(a2 in wanted(r1))
+        assertTrue("a2's stream was never let go: ${ShadowVeloCore.demands}", ShadowVeloCore.demands.all { "block:a2" in it })
+    }
+
+    @Test fun aCardComposedAnewKeepsItsStreams() {
+        // The stage composes a card anew when the row is built around another tab (a card landed on, a tab the server
+        // selected): for one composition the card is not in the row. Its streams are not closed and opened for that.
+        val r1 = fakeConnection(ApplicationProvider.getApplicationContext(), onA).also { one = it }
+        val source = GlobalSource(tabRules, order = { all }, active = { "r1" }, card = { null }, elsewhere = { _, _ -> true })
+        val card = OtherCard(checkNotNull(tabOf(onA, "b", "b1")), connected = true, ActivityReadState(), remote = "one", session = "beta", conn = r1)
+        var there by mutableStateOf(true)
+        compose.setContent {
+            val context = LocalContext.current
+            val input = remember(context) { TerminalInputView(context) }
+            val sight = remember { CardSight(source, { CardBox(0f, 0f, 100f, 100f) }, 8.dp, input) }
+            VeloTheme(UiSize.Medium) { if (there) OtherTabCard(card, 12.dp, sight = sight) }
+        }
+        settle()
+        assertEquals(setOf(b1), wanted(r1))
+        // Its panes drew their screen.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b1"; ShadowVeloCore.swaps["block:b1"] = 1 }
+        settle(400)
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b1"] = 2 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b1"))
+        ShadowVeloCore.demands.clear()
+        // Out of the composition for a frame, and back, within the hold's grace: the device's clock stands meanwhile.
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { there = false; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeByFrame()
+        assertFalse(shows("other-card-b1"))
+        compose.runOnUiThread { there = true; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(setOf(b1), compose.runOnUiThread<Set<SessionBlock>> { r1.wantedStreams })
+        assertTrue("its panes are drawn at once, under no tile", shows("other-card-panes-b1") && !shows("other-card-tile-b1"))
+        settle()
+        assertEquals(setOf(b1), wanted(r1))
+        assertEquals("nothing was let go, and nothing asked for again", emptyList<String>(), ShadowVeloCore.demands.toList())
+        // Gone for good: its streams go once the grace is over.
+        compose.runOnUiThread { there = false }
+        settle()
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        assertEquals("""{"blocks":[]}""", ShadowVeloCore.demands.last())
+        // A card that comes after that starts anew, on its tile.
+        compose.runOnUiThread { there = true }
+        settle()
+        assertEquals(setOf(b1), wanted(r1))
+        assertTrue(shows("other-card-tile-b1") || shows("other-card-panes-b1"))
+    }
+
     @Test fun theCardShowsItsTileUntilTheFirstFrame() {
         stage()
         dragTo(7)
@@ -363,8 +449,11 @@ class OtherCardStreamsTest {
         assertTrue(shows("other-card-panes-c1"))
         assertFalse("the tile is gone", shows("other-card-tile-c1"))
         assertTrue("the card is still found by its tab", shows("other-card-c1"))
-        // The pane is a preview: nothing is taken, no size is asked for (D7).
-        assertEquals(emptyList<String>(), ShadowVeloCore.events.filter { it.startsWith("surface ") || it.startsWith("fit ") })
+        // The pane's view gave its surface for a preview, on its own remote: nothing is taken, no size is asked for (D7).
+        // c1 is of the session its remote shows, whose panes a surface given outright would take and size.
+        giveSurfaces()
+        assertTrue("block:c1" in ShadowVeloCore.previews)
+        assertEquals(emptyList<String>(), ShadowVeloCore.events.filter { it == "surface block:c1" || it.startsWith("fit ") })
         // Its stream starts over (the remote connected again): the tile is back until the screen has come anew.
         compose.runOnIdle { ShadowVeloCore.ready -= "block:c1" }
         settle(600)
@@ -387,6 +476,10 @@ class OtherCardStreamsTest {
         compose.runOnIdle { ShadowVeloCore.swaps["block:b2x"] = 1 }
         settle(400)
         assertFalse(shows("other-card-tile-b2"))
+        // Both panes are previews (D7).
+        giveSurfaces()
+        assertTrue(ShadowVeloCore.previews.containsAll(listOf("block:b2", "block:b2x")))
+        assertEquals(emptyList<String>(), ShadowVeloCore.events.filter { it == "surface block:b2" || it == "surface block:b2x" || it.startsWith("fit ") })
     }
 
     @Test fun aPaneThatDrewBeforeTheCardCameIsNotItsFirstFrame() {
@@ -497,7 +590,7 @@ class OtherCardStreamsTest {
     @Test fun cardFramesFollowTheCore() {
         val ready = mutableSetOf<String>()
         val swaps = mutableMapOf<String, Long>()
-        val frames = CardFrames(listOf("p", "q"), { it in ready }, { swaps[it] ?: 0L })
+        val frames = CardFrames(listOf("p", "q"), { it in ready }, { swaps[it] ?: 0L }, tabRules::cardLook)
         frames.read()
         assertFalse(frames.ready)
         ready += "p"
@@ -539,7 +632,7 @@ class OtherCardStreamsTest {
         assertTrue(frames.ready)
         assertEquals(3, frames.screen)
         // No pane at all is never ready.
-        val none = CardFrames(emptyList(), { true }, { 1L })
+        val none = CardFrames(emptyList(), { true }, { 1L }, tabRules::cardLook)
         none.read()
         assertFalse(none.ready)
     }

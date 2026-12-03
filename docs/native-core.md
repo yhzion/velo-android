@@ -1523,17 +1523,26 @@ state; the app builds the input from each remote's state. Its tests are in the f
   CardFace`: the tile while the card wants nothing or a pane lacks its screen (`ready`:
   `Core.paneReady` of each); the tile over the panes until each has put a frame of it on its
   surface (`drawn`: `Core.paneSwaps` went on); then the panes. No remembered screen.
+- `CardLook` (`packed struct(u8)`): `ready` 1, `drawn` 2, `fresh` 4. `cardLook(was, all_ready,
+  remade, advanced, shown) CardLook`: one look at the card's panes. Not all ready: nothing. Ready
+  for the first time, or a pane `remade` (its count of frames went back: another pane of the
+  block, with no surface): `fresh`, so the card makes its views anew and counts frames from now.
+  Then `drawn` once each pane `advanced`. `shown`, with a card's first look alone: the panes drew
+  this screen for the card that stood here just before, and it counts as drawn.
 
 JNI (`GlobalTabsNative`, `io.github.yhzion.velo`, in `jni.zig`): `order(json: String): String?`
 (null for input of the wrong shape), `feel(fromGroup: Int, toGroup: Int): Int`,
-`cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean` and
-`cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int`. The app
+`cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean`,
+`cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int` and
+`cardLook(was: Int, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean): Int`. The app
 reaches them through `ui.GlobalTabRules` (`ui.NativeGlobalTabRules` in `ui/GlobalTabs.kt`;
-`GlobalSlot`, `GlobalOrder`, `PassFeel`, `CardFace`); `globalInput(rows, stateOf, activeId, newTabs)` builds
+`GlobalSlot`, `GlobalOrder`, `PassFeel`, `CardFace`, `CardLook`); `globalInput(rows, stateOf, activeId, newTabs)` builds
 the input, sending the active remote as connected whatever its status. `passFeedback(feel, sdk)`
 in `ui/WindowWheel.kt` turns a feel into the haptic constant. The card (`OtherTabCard` in
-`ui/GlobalCards.kt`) asks its remote's `HostConnection.wantStreams` by `cardWants` and draws by
-`cardFace`, its panes as previews: nothing is taken and no size is asked for. A JVM test passes
+`ui/GlobalCards.kt`) asks its remote's `HostConnection.wantStreams` by `cardWants`, looks at its
+panes by `cardLook` (`CardFrames` holds the counts between two looks) and draws by `cardFace`, its
+panes as previews: nothing is taken and no size is asked for. What it asked for is kept in a
+`CardHold`, which outlives the card's composition by two frames. A JVM test passes
 `FakeGlobalTabRules`.
 
 ## `jni.zig` (Build + JNI)
@@ -1578,7 +1587,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
 `object SidebarNative` in `io.github.yhzion.velo`),
-`Java_io_github_yhzion_velo_GlobalTabsNative_{order,feel,cardWants,cardFace}` (`rex/GlobalTabs.zig`; Kotlin
+`Java_io_github_yhzion_velo_GlobalTabsNative_{order,feel,cardWants,cardFace,cardLook}` (`rex/GlobalTabs.zig`; Kotlin
 `object GlobalTabsNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),

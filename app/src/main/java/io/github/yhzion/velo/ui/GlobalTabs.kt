@@ -62,6 +62,23 @@ enum class CardFace(val code: Int) {
     }
 }
 
+/**
+ * What one look at the panes of the card of another session's tab found (#511), as the core's bits. [ready]: every pane
+ * holds its latest screen. [drawn]: every pane has put a frame of it on the surface this card gave it. [fresh]: with
+ * this look the panes became the ones to draw, so their views are made anew and their frames count from now.
+ */
+@JvmInline
+value class CardLook(val bits: Int) {
+    val ready: Boolean get() = bits and 1 != 0
+    val drawn: Boolean get() = bits and 2 != 0
+    val fresh: Boolean get() = bits and 4 != 0
+
+    companion object {
+        /** No pane has its screen. */
+        val None = CardLook(0)
+    }
+}
+
 /** The rules of the order. The app uses [NativeGlobalTabRules]; a JVM test, which cannot load the core, a fake. */
 interface GlobalTabRules {
     /** The order of every tab [input] lists ([globalInput]). */
@@ -78,6 +95,13 @@ interface GlobalTabRules {
      * every pane has put a frame of it on its surface.
      */
     fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): CardFace
+    /**
+     * One look at that card's panes, after the look that found [was]. [allReady]: each pane holds its latest screen now.
+     * [remade]: a pane's count of frames went back since the last look (another pane of the same block, made since).
+     * [advanced]: each pane has drawn a frame since the panes became fresh. [shown], with a card's first look alone: the
+     * panes drew this screen for the card that stood here just before.
+     */
+    fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean): CardLook
 }
 
 /** The core's order ([io.github.yhzion.velo.GlobalTabsNative]). */
@@ -88,6 +112,8 @@ object NativeGlobalTabRules : GlobalTabRules {
         io.github.yhzion.velo.GlobalTabsNative.cardWants(onScreen, rested, wanted)
     override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) =
         CardFace.ofCode(io.github.yhzion.velo.GlobalTabsNative.cardFace(wanted, ready, drawn))
+    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) =
+        CardLook(io.github.yhzion.velo.GlobalTabsNative.cardLook(was.bits, allReady, remade, advanced, shown))
 }
 
 private val orderJson = Json { ignoreUnknownKeys = true }

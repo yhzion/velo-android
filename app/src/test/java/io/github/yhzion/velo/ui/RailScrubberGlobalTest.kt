@@ -240,6 +240,7 @@ class RailScrubberGlobalTest {
         // The cards of these tests have no connection to ask: they stay their tiles.
         override fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean) = false
         override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) = CardFace.Tile
+        override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) = CardLook.None
     }
 
     /** An order of [sessions], each a remote, a session and its tabs, with each session's New Tab card when [newTabs]. */
