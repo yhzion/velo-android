@@ -4302,6 +4302,47 @@ test "Core: released border sends its two subtree anchors and local ratio" {
     try testing.expectEqual(@as(f64, 0.625), model.num(model.get(payload, "ratio")).?);
 }
 
+test "transferWindow checks the host and both sessions, then refreshes both views without selecting or recreating" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try following(&recorder, arena.allocator());
+    defer core.destroy();
+    const move =
+        \\{"op":"transferWindow","session":"session:b","window":"window:b2","to":"session:a"}
+    ;
+    const method = protocol.methods.transferWindow;
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"api_revision\":21,\"client\":{\"id\":\"client:me\"}}");
+    core.command(move);
+    try testing.expectEqualStrings("unsupported", recorder.errors.items[0]);
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"api_revision\":22,\"client\":{\"id\":\"client:me\"}}");
+    for ([_][]const u8{
+        \\{"op":"transferWindow","session":"session:b","window":"window:b2","to":"session:b"}
+        ,
+        \\{"op":"transferWindow","session":"session:b","window":"window:b2","to":"session:outside"}
+        ,
+        \\{"op":"transferWindow","session":"session:a","window":"window:b2","to":"session:b"}
+        ,
+    }) |invalid| core.command(invalid);
+    try testing.expectEqual(@as(usize, 4), recorder.errorCount());
+    try testing.expectEqual(@as(usize, 0), queued(core, method));
+    core.command(move);
+    try expectRequest(core, method,
+        \\{"session_id":"session:b","window_id":"window:b2","to_session_id":"session:a"}
+    );
+    const views = queued(core, view_method);
+    try answer(core, try requestId(core, method, "session:b"), "{\"revision\":8,\"to_revision\":2}");
+    try testing.expectEqual(views + 2, queued(core, view_method));
+    try testing.expectEqualStrings("session:a", try recorder.lastString(arena.allocator(), "session"));
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.closeWindow));
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.newWindow));
+    core.command(move);
+    try answerError(core, try requestId(core, method, "session:b"), "conflict");
+    try testing.expectEqualStrings("conflict", recorder.errors.items[4]);
+    try testing.expectEqual(views + 2, queued(core, view_method));
+}
+
 test "Core: the tab and session intents send these requests" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -6124,6 +6165,41 @@ const live_other = "velo-test-cx-";
 /// server, not even to read a view.
 fn fenceOthers(core: *Core) void {
     core.command("{\"op\":\"fence\",\"prefix\":\"" ++ core_prefix ++ "\"}");
+}
+
+// Opt in only with a disposable Rex server's Unix socket (not the user's VELO_URL).
+test "live transferWindow publishes the same tab and block under the destination" {
+    const url = std.mem.span(std.c.getenv("VELO_TRANSFER_TEST_SOCKET") orelse return error.SkipZigTest);
+    if (!std.fs.path.isAbsolute(url)) return error.ExpectedIsolatedSocket;
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var desk: Live = undefined;
+    try desk.open(url);
+    defer desk.close();
+    desk.prefix = core_prefix;
+    const from = try desk.createLabelled(core_prefix ++ "transfer-source");
+    defer desk.remove(from.session);
+    const to = try desk.createLabelled(core_prefix ++ "transfer-target");
+    defer desk.remove(to.session);
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try Core.create(gpa, recorder.host(), .{}, 1);
+    defer core.destroy();
+    fenceOthers(core);
+    core.selectSession(from.session);
+    core.connect(url, null);
+    const source = try expectLive(&recorder, a, .{ .session = from.session, .tabs = 1, .selected = true });
+    _ = try expectLive(&recorder, a, .{ .session = to.session, .tabs = 1 });
+    const window = field(source[0], "id");
+    try desk.mine(to.session);
+    try liveCommand(core, &desk, from.session, "{{\"op\":\"transferWindow\",\"session\":\"{s}\",\"window\":\"{s}\",\"to\":\"{s}\"}}", .{ from.session, window, to.session });
+    _ = try expectLive(&recorder, a, .{ .session = from.session, .tabs = 0, .selected = true });
+    const destination = try expectLive(&recorder, a, .{ .session = to.session, .tabs = 2, .selected = false });
+    try testing.expectEqualStrings(window, field(destination[1], "id"));
+    try testing.expectEqualStrings(from.block, field(destination[1], "block"));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
 }
 
 test "live: the core lists every session's tabs; tabs and sessions are made, renamed and closed by session" {

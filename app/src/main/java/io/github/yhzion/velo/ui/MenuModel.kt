@@ -61,7 +61,7 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MoveForward, MoveBackward, Close }
+enum class TabAction { Rename, MoveForward, MoveBackward, Transfer, Close }
 
 const val MoveTabForwardCommand = "Move Tab Forward"
 const val MoveTabBackwardCommand = "Move Tab Backward"
@@ -71,10 +71,11 @@ const val MoveTabBackwardCommand = "Move Tab Backward"
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them.
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean): List<MenuItem<TabAction>> = listOf(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
     MenuItem(TabAction.MoveForward, MoveTabForwardCommand, connected && forward),
     MenuItem(TabAction.MoveBackward, MoveTabBackwardCommand, connected && backward),
+    if (transfer && connected) MenuItem(TabAction.Transfer, "Move to Session…", true) else null,
     MenuItem(TabAction.Close, "Close Tab", connected),
 )
 

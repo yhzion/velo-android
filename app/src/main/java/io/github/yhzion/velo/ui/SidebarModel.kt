@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -383,6 +384,14 @@ fun sessionTabs(state: UiState, session: String): Int? {
 /** The ids of [session]'s tabs in the server's order, whatever a filter hides; empty when the session or its tabs are not known. */
 fun sessionTabOrder(state: UiState, session: String): List<String> =
     state.sessions.firstOrNull { it.id == session }?.tabs?.map { it.id }.orEmpty()
+
+/** Only this remote's scoped session list can supply either end of a transfer. */
+internal fun canTransferTab(state: UiState, session: String, tab: String): Boolean =
+    state.canTransferWindow && state.status == "connected" && state.sessions.size > 1 &&
+        state.sessions.firstOrNull { it.id == session }?.tabs?.any { it.id == tab } == true
+
+internal fun transferDestinations(state: UiState, session: String, tab: String): List<SessionInfo> =
+    if (canTransferTab(state, session, tab)) state.sessions.filter { it.id != session } else emptyList()
 
 /** What a tap on a session's header does. */
 enum class HeaderTap { Collapse, Select }

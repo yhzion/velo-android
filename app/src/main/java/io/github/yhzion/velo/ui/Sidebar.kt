@@ -179,6 +179,7 @@ class SidebarActions(
     val moveSession: (Remote, SessionMove) -> Unit = { _, _ -> },
     /** Remote: Move Up, Move Down or a drop of its row (#317): the phone's order of the saved remotes. */
     val moveRemote: (Remote, RemoteMove) -> Unit = { _, _ -> },
+    val transferTab: (Remote, TabRow) -> Unit = { _, _ -> },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -463,6 +464,7 @@ internal fun Sidebar(
                         val order = sessionTabOrder(state, row.session)
                         TabRowView(row, connected, readState.activity(row, connected), tabMessage(state, row), revealed == id,
                             forward = tabStep(order, row.tab, true) != null, backward = tabStep(order, row.tab, false) != null,
+                            transfer = canTransferTab(state, row.session, row.tab), onTransfer = { actions.transferTab(remote, row) },
                             onReveal = { show -> if (show) revealed = id else if (revealed == id) revealed = null },
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
                             onRename = { actions.renameTab(remote, row) },
@@ -747,6 +749,7 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
             val remote = byId.getValue(entry.host).remote
             ActivityRow(entry, motion, Modifier.zIndex(if (rememberLifted(entry.priority, motion)) 1f else 0f).activityItem(this, motion),
                 onSelect = { actions.selectTab(remote, entry.row) },
+                onTransfer = if (canTransferTab(byId.getValue(entry.host).state, entry.row.session, entry.row.tab)) ({ actions.transferTab(remote, entry.row) }) else null,
                 onRename = { actions.renameTab(remote, entry.row) },
                 onClose = { actions.closeTab(remote, entry.row) })
         }
@@ -904,6 +907,7 @@ private fun SessionHeader(
 private fun TabRowView(
     row: TabRow, connected: Boolean, activity: TabActivity, message: String?, revealed: Boolean,
     forward: Boolean, backward: Boolean, onReveal: (Boolean) -> Unit,
+    transfer: Boolean, onTransfer: () -> Unit,
     onSelect: () -> Unit, onRename: () -> Unit, onMove: (forward: Boolean) -> Unit, onClose: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -969,13 +973,14 @@ private fun TabRowView(
                 }
             })
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward)) {
+            for (item in tabMenu(connected, forward, backward, transfer)) {
                 val close = item.action == TabAction.Close
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
                     TabAction.Rename -> Icons.Default.Edit
                     TabAction.MoveForward -> Icons.Default.ArrowDownward
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
+                    TabAction.Transfer -> Icons.Default.DriveFileMove
                     TabAction.Close -> Icons.Default.Close
                 }
                 VeloMenuItem(item.label, {
@@ -984,6 +989,7 @@ private fun TabRowView(
                         TabAction.Rename -> onRename()
                         TabAction.MoveForward -> onMove(true)
                         TabAction.MoveBackward -> onMove(false)
+                        TabAction.Transfer -> onTransfer()
                         TabAction.Close -> onClose()
                     }
                 }, icon = icon, enabled = item.enabled, destructive = close)

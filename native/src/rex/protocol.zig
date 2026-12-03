@@ -1,4 +1,4 @@
-//! Rex control/data protocol (API revision 18): message builders and parsers. No I/O.
+//! Rex control/data protocol (API revision 22): message builders and parsers. No I/O.
 //! Argument names follow the Method Reference of the server's /llms.txt.
 
 const std = @import("std");
@@ -8,7 +8,9 @@ const model = @import("model.zig");
 
 pub const Id = model.Id;
 
-pub const api_revision = 18;
+/// session.transfer_window first shipped in server preview.24; the method requires negotiated revision 22.
+pub const transfer_revision = 22;
+pub const api_revision = transfer_revision;
 pub const control_protocol = "rex.control.v1";
 pub const terminal_subprotocol = "rex.data.terminal.v1";
 pub const terminal_creator = model.terminal_creator;
@@ -36,6 +38,7 @@ pub const methods = struct {
     pub const focusBlock = "session.focus_block";
     pub const newWindow = "session.new_window";
     pub const moveWindow = "session.move_window";
+    pub const transferWindow = "session.transfer_window";
     pub const focusWindow = "session.focus_window";
     pub const closeWindow = "session.close_window";
     pub const destroySession = "session.destroy";
@@ -483,6 +486,18 @@ pub fn moveWindow(gpa: Allocator, session: Id, window: Id, before: ?Id) Allocato
     b.field("session_id", session);
     b.field("window_id", window);
     if (before) |w| b.field("before_window_id", w);
+    b.end();
+    return b.finish();
+}
+
+/// Append an intact window to another session without taking focus there.
+pub fn transferWindow(gpa: Allocator, session: Id, window: Id, to: Id) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("window_id", window);
+    b.field("to_session_id", to);
     b.end();
     return b.finish();
 }
@@ -966,6 +981,7 @@ pub const Intent = union(enum) {
     close_window: struct { session: Id, window: Id },
     /// Put tab `window` of `session` before tab `before`; null puts it at the end.
     move_window: struct { session: Id, window: Id, before: ?Id },
+    transfer_window: struct { session: Id, window: Id, to: Id },
     close_session: Id,
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
@@ -1031,7 +1047,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, detach, resumeSession, fence, moveSession };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, detach, resumeSession, fence, moveSession };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1118,6 +1134,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .closeWindow => return .{ .close_window = .{
             .session = session orelse return .unknown,
             .window = window orelse return .unknown,
+        } },
+        .transferWindow => return .{ .transfer_window = .{
+            .session = session orelse return .unknown,
+            .window = window orelse return .unknown,
+            .to = model.str(model.get(root, "to")) orelse return .unknown,
         } },
         .moveWindow => return .{ .move_window = .{
             .session = session orelse return .unknown,

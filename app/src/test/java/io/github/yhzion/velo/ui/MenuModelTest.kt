@@ -98,6 +98,20 @@ class MenuModelTest {
         assertTrue((sessionMenu() + tab).all { it.enabled })
     }
 
+    @Test fun transferOffersOnlyOtherListedSessionsWhileTheSourceStillOwnsTheTab() {
+        val from = SessionInfo("from", tabs = listOf(TabInfo("w")))
+        val to = SessionInfo("to")
+        val live = UiState(status = "connected", canTransferWindow = true, sessions = listOf(from, to))
+        fun choices(s: UiState) = transferDestinations(s, "from", "w")
+        assertEquals(listOf(to), choices(live))
+        assertTrue(tabMenu(true, false, false, canTransferTab(live, "from", "w")).any { it.action == TabAction.Transfer })
+        for (invalid in listOf(live.copy(status = "reconnecting"), live.copy(canTransferWindow = false),
+                live.copy(sessions = listOf(from)), live.copy(sessions = listOf(to)),
+                live.copy(sessions = listOf(from.copy(tabs = emptyList()), to.copy(tabs = from.tabs))))) {
+            assertTrue(choices(invalid).isEmpty())
+        }
+    }
+
     @Test
     fun aSessionHeadersMenuMovesItsSessionOnePlaceButNotPastAnEnd() {
         val menu = sessionMenu(connected = true, up = false, down = true)
