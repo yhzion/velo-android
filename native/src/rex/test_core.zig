@@ -10458,3 +10458,37 @@ test "Core: a title from the stream of a watched block is not its pane's" {
     stream.owner.title(stream.owner.ctx, "from the stream");
     try testing.expectEqualStrings("from the stream", field(model.get(try recorder.lastValue(a, "blocks"), "block:q1").?, "title"));
 }
+
+test "Core: a pane whose tab went to the session shown next is that session's pane, on the same stream" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    // The tab of p1 is on its way from s1, which is shown, to s2: both views have it, and
+    // the app draws it as a card of s2.
+    const q1_and_p1 = [_]Tab{
+        .{ .window = "window:q1", .blocks = &.{"block:q1"}, .focused = "block:q1" },
+        .{ .window = "window:p1", .blocks = &.{"block:p1"}, .focused = "block:p1" },
+    };
+    try viewOfChanged(core, a, "session:s2", 5, "window:q1", &q1_and_p1);
+    const stream = streamOf(core, "block:p1").?;
+    demand(core, "{\"session\":\"session:s2\",\"block\":\"block:p1\"}");
+    try testing.expect(!watched(core, "block:p1"));
+
+    core.selectSession("session:s2");
+    try testing.expect(!watched(core, "block:p1"));
+    try testing.expect(streamOf(core, "block:p1").? == stream);
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:p1"));
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        // A ticket its stream asks for from here on names s2, which draws it.
+        try testing.expectEqualStrings("session:s2", core.entries.get("block:p1").?.session);
+    }
+    try testing.expect(model.get(try recorder.lastValue(a, "blocks"), "block:p1") != null);
+    try testing.expect(core.sendText("block:p1", "ls\n"));
+}

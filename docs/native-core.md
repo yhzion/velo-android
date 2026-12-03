@@ -608,7 +608,9 @@ lists each session's tabs.
   at only (`demote`), and its block is given up with the session's other panes
   (`session.disown_block`), so that the size rules start over for it
   (`SizeRules.State.givenUp`). A pane that the shown session's view draws stays its pane
-  when the demand names another session for the block (a tab on its way there). A new control connection restarts their streams as it
+  when the demand names another session for the block (a tab on its way there); when
+  that other session is shown next, the pane is its pane on the same stream, and its
+  tickets name it (`Entry.session`). A new control connection restarts their streams as it
   restarts the selected session's.
 - Requests: one `session.view` per followed session after the bootstrap and after a
   session appears in the list; after that one per `session_view_changed` of that session

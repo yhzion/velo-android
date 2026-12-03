@@ -5155,6 +5155,8 @@ pub const Core = struct {
                 entry.seen = true;
                 // Demanded until now: its stream goes on as this pane's.
                 if (entry.watched) self.promote(entry, view.session);
+                // Its tickets are asked for in the session that draws it.
+                self.setEntrySession(entry, view.session);
                 // Its stream ended (say, a server restart): open a new one.
                 if (entry.stream) |stream| {
                     if (reattached) stream.restart();
@@ -5260,10 +5262,14 @@ pub const Core = struct {
             if (entry.minimized_preview) continue;
             entry.seen = true;
             if (!entry.watched) {
-                if (selected) continue;
+                // A pane of this session already: its own view is on its way.
+                if (selected and std.mem.eql(u8, entry.session, session)) continue;
                 // A pane the shown session's view draws stays its pane, whatever session
                 // the demand names for the block (a tab on its way to another session).
                 if (self.view) |*own| if (drawsTerminal(own, block)) continue;
+                // A pane of the session shown until now. When the demand names the one
+                // shown from here on (the tab went there), that session's view makes it a
+                // pane again, in its own name (`promote`).
                 self.demote(entry);
             }
             self.setEntrySession(entry, session);
