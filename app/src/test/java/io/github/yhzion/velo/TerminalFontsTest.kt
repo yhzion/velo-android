@@ -49,6 +49,40 @@ class TerminalFontsTest {
         assertEquals(TerminalFont.D2CODING.assets, savedFontAssets(prefs))
     }
 
+    @Test fun slotsPersistConcreteFacesAndResetIndependently() {
+        val prefs = FakePrefs()
+        val settings = Settings(prefs)
+        assertTrue(settings.styleFaces.isEmpty())
+        val chosen = mapOf(
+            FontSlot.Bold to TerminalFont.CASCADIA_CODE.faceChoices().first(),
+            FontSlot.Italic to TerminalFont.CASCADIA_CODE.faceChoices().last(),
+            FontSlot.BoldItalic to TerminalFont.FIRA_CODE.faceChoices().last(),
+        )
+        chosen.forEach(settings::saveFace)
+        settings.saveFont(TerminalFont.D2CODING)
+        val restored = Settings(prefs)
+        assertEquals(chosen.mapValues { it.value.asset }, restored.styleFaces.mapValues { it.value.asset })
+        restored.saveFace(FontSlot.Italic, null)
+        val reset = Settings(prefs)
+        assertEquals(TerminalFont.D2CODING, reset.font)
+        assertEquals((chosen - FontSlot.Italic).mapValues { it.value.asset }, reset.styleFaces.mapValues { it.value.asset })
+    }
+
+    @Test fun unavailableOrMalformedFaceFallsBackOnlyInItsOwnSlot() {
+        val prefs = FakePrefs()
+        val settings = Settings(prefs)
+        settings.saveFont(TerminalFont.FIRA_CODE)
+        val bold = TerminalFont.JETBRAINS.faceChoices().last()
+        settings.saveFace(FontSlot.Bold, bold)
+        prefs.edit().putInt(FontSlot.BoldItalic.preference, 1).apply()
+        for (bad in listOf("", "unknown", "missing.ttf/jetbrains", "regular/device:Removed", "Italic/import:../missing")) {
+            prefs.edit().putString(FontSlot.Italic.preference, bad).apply()
+            val restored = Settings(prefs)
+            assertEquals(TerminalFont.FIRA_CODE, restored.font)
+            assertEquals(mapOf(FontSlot.Bold to bold.id), restored.styleFaces.mapValues { it.value.id })
+        }
+    }
+
     @Test fun bundledFontsHaveDistinctIdsAndLabels() {
         val fonts = TerminalFont.bundled
         assertEquals(fonts.size, fonts.map { it.id }.toSet().size)

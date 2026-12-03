@@ -70,6 +70,28 @@ class GlyphRasterizer(private val assets: AssetManager) {
 
     private var mono: Faces = faces(TerminalFont.JETBRAINS)
     private var monoDesigns = designs(TerminalFont.JETBRAINS)
+
+    private class Override(val face: TerminalFace, make: () -> Typeface) {
+        // If Android cannot open this face, use Automatic until the next selection.
+        val typeface by lazy { try { make() } catch (_: Exception) { null } }
+    }
+    private val overrides = arrayOfNulls<Override>(4)
+
+    @Synchronized
+    fun setStyleFaces(selected: Map<FontSlot, TerminalFace>) {
+        for (slot in FontSlot.entries) {
+            val face = selected[slot]
+            if (face !== overrides[slot.style]?.face) overrides[slot.style] = face?.let {
+                Override(it) { exactFace(it) }
+            }
+        }
+    }
+
+    private fun exactFace(face: TerminalFace): Typeface = when {
+        face.asset != null -> bundledFace(face.asset, files[face.asset]?.value ?: Font.Builder(assets, face.asset).build())
+        face.member != null -> withFallbacks(FontFamily.Builder(face.member).build())
+        else -> faces(TerminalFont.SYSTEM)[Typeface.NORMAL]
+    }
     // Drawn only for an emoji, on the render thread: made then, from the file [prefetch] read.
     private val emoji: Typeface by lazy {
         Typeface.CustomFallbackBuilder(FontFamily.Builder(file(EMOJI)).build()).setSystemFallback("sans-serif").build()
@@ -187,6 +209,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
     }
 
     private companion object {
+        val exactDesign = Designs(bold = true, italic = true) // Never synthesize styles on an explicit face.
         val SYMBOL_FALLBACK = TerminalFont.JETBRAINS.assets[0]
         const val EMOJI = "fonts/Noto-COLRv1.ttf"
         /** The shared Powerline, emoji and Hangul fallback files. */
@@ -237,16 +260,20 @@ class GlyphRasterizer(private val assets: AssetManager) {
         val operatorRun = columns > 1 && text.length == columns && text.all { it.code in 33..126 }
         paint.textScaleX = 1f
         val hangul = cps.any { Character.UnicodeScript.of(it) == Character.UnicodeScript.HANGUL }
-        // A font without Hangul of its own takes it from D2Coding; an installed or imported font keeps its own.
-        val koreanFace = hangul && !font.hangul && font.faces.isEmpty()
+        val selected = if (color) null else overrides[style]
+        val chosen = selected?.typeface
+        val family = if (chosen != null) selected.face.family else font
+        val koreanFace = hangul && !family.hangul && family.faces.isEmpty()
         paint.typeface = when {
             color -> emoji
             koreanFace -> korean[style]
+            chosen != null -> chosen
             else -> mono[style]
         }
         val designs = when {
             color -> Designs(bold = false, italic = false)
             koreanFace -> koreanDesigns
+            chosen != null -> exactDesign
             else -> monoDesigns
         }
         paint.textSize = textSize
@@ -290,7 +317,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
         // Italic glyphs (dedicated faces or synthetic shear) may extend past their cell edges.
         // Draw into a horizontally padded bitmap and trim back to the union of the cell and ink;
         // operator ligatures keep exact cell width for per-cell UV slicing in the renderer (#352).
-        val pad = if (italic && !operatorRun) {
+        val pad = if ((italic || (chosen != null && selected.face.italic)) && !operatorRun) {
             val maxPad = ((MAX_GLYPH_WIDTH - w) / 2).coerceAtLeast(0)
             maxOf(ceil(cellW * 0.5f).toInt(), ceil(abs(paint.textSkewX) * cellH).toInt(), 1).coerceAtMost(maxPad)
         } else 0

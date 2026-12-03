@@ -52,14 +52,21 @@ import kotlin.math.abs
 /** Client-local appearance and keyboard settings, global to every host, persisted in private SharedPreferences. */
 class Settings(
     private val prefs: SharedPreferences,
-    restoreFont: (String?) -> TerminalFont = { id -> TerminalFont.bundledFor(id) ?: TerminalFont.JETBRAINS },
+    findFont: (String?) -> TerminalFont? = { TerminalFont.bundledFor(it) },
 ) {
 
     var keepScreenOn by mutableStateOf(prefs.getBoolean("keepScreenOn", false))
         private set
     var fontSize by mutableStateOf(prefs.getFloat("fontSize", 13f))
         private set
-    var font by mutableStateOf(restoreFont(prefs.getString("font", null)))
+    var font by mutableStateOf(findFont(prefs.getString("font", null)) ?: TerminalFont.JETBRAINS)
+        private set
+    var styleFaces by mutableStateOf(buildMap<FontSlot, TerminalFace> {
+        for (slot in FontSlot.entries) {
+            val id = try { prefs.getString(slot.preference, null) } catch (_: ClassCastException) { null }
+            id?.let { restoreFace(it, findFont) }?.let { put(slot, it) }
+        }
+    })
         private set
     var paneStyle by mutableStateOf(prefs.getString("paneStyle", "comfortable")!!)
         private set
@@ -203,6 +210,10 @@ class Settings(
 
     fun saveFontSize(v: Float) { fontSize = v; prefs.edit().putFloat("fontSize", v).apply() }
     fun saveFont(v: TerminalFont) { font = v; prefs.edit().putString("font", v.id).apply() }
+    fun saveFace(slot: FontSlot, face: TerminalFace?) {
+        styleFaces = if (face == null) styleFaces - slot else styleFaces + (slot to face)
+        prefs.edit().putString(slot.preference, face?.id).apply()
+    }
     fun savePaneStyle(v: String) { paneStyle = v; prefs.edit().putString("paneStyle", v).apply() }
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
@@ -359,7 +370,7 @@ class AppController(
     }
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val fonts = TerminalFonts(context.applicationContext)
-    val settings = Settings(prefs, fonts::restore)
+    val settings = Settings(prefs, fonts::find)
     /**
      * What the app knows of the sensor a shake is felt with, for the core's rules ([RailRules.activeAction],
      * [RailRules.unselectable]): the code [RailShakeSource.askSensor] answered, or [RailNative.SENSOR_UNKNOWN] until it
@@ -411,6 +422,7 @@ class AppController(
         background.update(settings.stayConnected, resumedActivities > 0, saved.size, remotes.all.sumOf { it.state.forwards.size })
     init {
         rasterizer.font = settings.font
+        rasterizer.setStyleFaces(settings.styleFaces)
     }
     private val env = CoreEnv(
         // System and user CAs come through AndroidCAStore ([TrustedCas]): it leaves out the system CAs
@@ -861,10 +873,12 @@ class AppController(
     /** Switches the rasterizer to the chosen font, then has every core redraw with its line height. */
     fun pushFont() {
         val font = settings.font
-        rasterizer.font = font
-        // Its other styles and the emoji are read ahead too: the first bold or italic cell would read them on the
-        // render thread, which holds the rasterizer meanwhile.
-        prefetchFonts(rasterizer) { font.assets }
+        if (rasterizer.font != font) {
+            rasterizer.font = font
+            prefetchFonts(rasterizer) { font.assets }
+        }
+        rasterizer.setStyleFaces(settings.styleFaces)
+        // setFont in every native pane invalidates its glyphs even when the regular metrics are identical.
         remotes.all.forEach { it.pushLineHeight() }
     }
 
