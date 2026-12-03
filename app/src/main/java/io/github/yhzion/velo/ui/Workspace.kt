@@ -1162,16 +1162,17 @@ internal fun Workspace(
                     conn.activityReadState, connected) { slot -> otherWheelWindow(app, slot) }
             }
         }
-        // The shown tab among them, by its remote, session and tab.
-        val wheelShown = remember(app, conn) {
+        // The shown tab among them, by its remote, session and tab: the workspace's ([shownWindow]), its first without one.
+        val wheelShown = remember(app, conn, wheelWindows) {
             derivedStateOf {
                 val now = conn.state
                 val remote = app.activeRemote?.id.orEmpty()
-                wheelWindows.value.indexOfFirst { it.remote == remote && it.session == now.session && it.id == now.window }
+                val id = shownWindow(now)?.id
+                wheelWindows.value.indexOfFirst { it.remote == remote && it.session == now.session && it.id == id }
             }
         }
         // The rail counts the shown tab's place in that order, and while the wheel turns, its front window's.
-        val wheelPage by remember(overview) {
+        val wheelPage by remember(overview, wheelWindows, wheelShown) {
             derivedStateOf {
                 val all = wheelWindows.value
                 railPage(all.map { it.key }, all.getOrNull(wheelShown.value)?.key, front = if (overview.wheel) overview.wheelIndex else -1)

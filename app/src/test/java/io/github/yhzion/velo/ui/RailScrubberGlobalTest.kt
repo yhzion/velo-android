@@ -196,11 +196,11 @@ class RailScrubberGlobalTest {
         turn("strip", 2f)
         compose.drawn("wheel-divider-2").assertExists()
         assertTrue(drumTitleVisible(drumDividerAngle(2, 3f, 1f), 1f))
-        // Never across the front lens: hidden inside it, in sight a fade past its edge, partly in between.
-        assertEquals(0f, drumDividerClear(20f, 29f, 6f), 0f)
-        assertEquals(0f, drumDividerClear(-29f, 29f, 6f), 0f)
-        assertEquals(0.5f, drumDividerClear(-32f, 29f, 6f), 0.001f)
-        assertEquals(1f, drumDividerClear(60f, 29f, 6f), 0f)
+        // Never across the front lens: under it, on its edge on the divider's side; outside it, where it is.
+        assertEquals(31f, drumDividerOffset(20f, 31f), 0f)
+        assertEquals(-31f, drumDividerOffset(-3f, 31f), 0f)
+        assertEquals(-40f, drumDividerOffset(-40f, 31f), 0f)
+        assertEquals(60f, drumDividerOffset(60f, 31f), 0f)
     }
 
     @Test fun screenReaderValueNamesSessionAndRemote() {
@@ -338,6 +338,73 @@ class RailScrubberGlobalTest {
         letGo()
         assertEquals(emptyList<String>(), sent("selectWindow"))
         assertCounter(2, 5)
+        // The wheel let go, the strip went with the drum.
+        assertEquals(emptyList<Any>(), stripChips())
+    }
+
+    /** The strip's chips on the screen. */
+    private fun stripChips() = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Session ", substring = true)).fetchSemanticsNodes()
+
+    @Test fun theStripTakesNoTapWhileTheWheelTurns() {
+        val (one, _) = workspace()
+        holdWheel()
+        // Seen, not touched: a chip has no click and no long press while the finger turns the wheel.
+        val beta = compose.onNodeWithContentDescription("Session beta, 2 tabs")
+        val actions = beta.fetchSemanticsNode().config
+        assertEquals(null, actions.getOrNull(SemanticsActions.OnClick))
+        assertEquals(null, actions.getOrNull(SemanticsActions.OnLongClick))
+        // A thumb on it all the same: nothing is sent, the chip is no current one, and the wheel turns on under the finger.
+        beta.performTouchInput { down(7, center); advanceEventTime(50); up(7) }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+        assertEquals(listOf("Session alpha, 2 tabs"), selectedChips())
+        turn("rail-strip", 3f)
+        assertEquals(listOf("Session gamma on two, 1 tab"), selectedChips())
+        letGo()
+        assertEquals(listOf("""{"op":"selectWindow","session":"c","window":"c1"}"""), sent("selectWindow"))
+        assertEquals(emptyList<String>(), sent("selectSession"))
+        assertEquals(emptyList<Any>(), stripChips())
+        // Once the wheel is let go, the strip of an open overview takes taps again.
+        checkNotNull(one)
+    }
+
+    @Test fun theLandedCardStaysWhileTheDrumCloses() {
+        workspace()
+        holdWheel()
+        // a2 -> b1 -> b2: in front, a card of another session on this remote.
+        turn("rail-strip", 2f)
+        compose.mainClock.advanceTimeBy(300)
+        val stage = compose.onNodeWithTag("overview-stage").fetchSemanticsNode().boundsInRoot
+        val held = compose.drawn("other-card-b2").fetchSemanticsNode().boundsInRoot.center.y
+        compose.onNodeWithTag("rail-strip").performTouchInput { advanceEventTime(16); up() }
+        // While the drum closes and its session is on its way, the card grows where it stands: no jump off the stage.
+        var drawn = 0
+        for (frame in 1..14) {
+            compose.mainClock.advanceTimeByFrame()
+            val nodes = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("other-card-b2"), useUnmergedTree = true).fetchSemanticsNodes()
+            val card = nodes.singleOrNull()?.boundsInRoot ?: continue
+            drawn++
+            assertTrue("frame $frame: b2 at ${card.center.y}, held at $held, stage $stage",
+                kotlin.math.abs(card.center.y - held) < stage.height * 0.12f)
+        }
+        assertTrue("the card was drawn while the drum closed ($drawn frames)", drawn >= 10)
+        assertEquals(listOf("""{"op":"selectWindow","session":"b","window":"b2"}"""), sent("selectWindow"))
+    }
+
+    @Test fun releaseOnAGoneTabOfTheShownSessionSendsNothing() {
+        val (one, _) = workspace()
+        holdWheel()
+        turn("rail-strip", -1f)
+        // While the finger holds the wheel on a1, a1 goes.
+        val gone = sessionA.copy(tabs = listOf(tab("a2", shown = true)))
+        compose.runOnIdle { one.publish(onA.copy(sessions = listOf(gone, sessionB), windows = listOf(window("a2")))) }
+        compose.mainClock.advanceTimeBy(100)
+        forgetHaptic()
+        letGo()
+        // Nothing is asked for and nothing is felt as done: a2 stays.
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+        assertNotEquals(HapticFeedbackConstants.CONFIRM, lastHaptic())
+        assertEquals("a2", one.state.window)
     }
 
     @Test fun releaseOnAnotherRemoteActivatesIt() {

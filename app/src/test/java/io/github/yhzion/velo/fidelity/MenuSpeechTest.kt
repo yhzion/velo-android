@@ -173,8 +173,8 @@ class MenuSpeechTest(private val width: ScanWidth) {
     private val InScene = listOf("workspace-sidebar" to "remote-menu-", "workspace-docked" to "remote-menu-") +
         RailScenes.flatMap { listOf(it to "rail-connection", it to "rail-pane-menu") } +
         RailScenes.filter { it != "workspace-offline" }.map { it to "paste prompt of rail-pane-menu" } +
-        listOf("workspace-compose" to "attach control", "compose-attachment" to "attach control", "workspace-overview" to "long press on a session chip",
-            "workspace-zoom" to "caption-minimap", "workspace-overview-grid" to "long press on a session chip", "workspace-zoom-covered" to "caption-minimap")
+        listOf("workspace-compose" to "attach control", "compose-attachment" to "attach control", "workspace-overview" to "strip-chip-",
+            "workspace-zoom" to "caption-minimap", "workspace-overview-grid" to "strip-chip-", "workspace-zoom-covered" to "caption-minimap")
 
     /**
      * Openers only the unfolded width draws, by scene and kind: settings' home shows Appearance beside

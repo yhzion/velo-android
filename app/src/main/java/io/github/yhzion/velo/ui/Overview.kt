@@ -672,9 +672,9 @@ internal class OverviewState(
 
     /**
      * The place of the card in front of the wheel's drum ([places]: the shown session's tabs from 0, the other sessions'
-     * around them); -1 without one.
+     * around them, those before it below 0); [NoFront] without one.
      */
-    var wheelFront by mutableIntStateOf(-1)
+    var wheelFront by mutableIntStateOf(NoFront)
         private set
 
     /** The window in front among those the rail's wheel turns ([wheelSlots]), as the rail counts it; -1 without one. */
@@ -708,7 +708,7 @@ internal class OverviewState(
         wheelSlots = around.before + own + around.after
         wheelLanded = null
         scroll = 0f
-        wheelFront = rowAnchor()
+        wheelFront = rowAnchor().takeIf { it >= 0 } ?: NoFront
         wheelIndex = if (wheelFront >= 0) around.before.size + wheelFront else -1
         // The strip shows while the wheel turns, its current chip the front card's session (#510): the shown one first.
         frontSession = if (remote != null && session != null) remote to session else null
@@ -727,12 +727,14 @@ internal class OverviewState(
      * turns with it, and the strip's current chip follows the front card's session on its remote. Nothing is sent.
      */
     fun turnWheel(position: Float, front: Int) {
-        if (!wheel) return
+        // Let go on another session's card: the drum closes around that card ([pickWheel]); the wheel settling under
+        // the finger that left turns it no more.
+        if (!wheel || wheelLanded != null) return
         val slot = wheelSlots.getOrNull(front) ?: return
         val place = drumPlaceOf(slot)
         val from = rowAnchor()
         if (place != null && from >= 0) scroll = place + (position - front) - from
-        wheelFront = place ?: -1
+        wheelFront = place ?: NoFront
         wheelIndex = front
         if (global.active() != null) {
             val session = slot.remote to slot.session
@@ -755,6 +757,11 @@ internal class OverviewState(
             return false
         }
         if (slot.remote == global.active().orEmpty() && slot.session == conn.state.session) {
+            // A tab that went while the wheel turned: nothing is asked for, the shown one stays.
+            if (id !in tabs) {
+                if (isOpen) close()
+                return false
+            }
             val other = id != conn.state.window
             pick(id, select)
             if (isOpen) close()
@@ -902,7 +909,7 @@ internal class OverviewState(
             // Closed: the next opening is the row's or the grid's again, unless the rail opens it as its wheel.
             if (goal == 0f) {
                 wheel = false
-                wheelFront = -1
+                wheelFront = NoFront
                 wheelIndex = -1
                 wheelSlots = emptyList()
                 wheelLanded = null
@@ -2395,7 +2402,7 @@ internal fun TabStage(
                         val corner = CornerRadius(radius.toPx())
                         if (t.alpha < 1f) drawRoundRect(backdrop.surface.copy(alpha = 1f - t.alpha), cornerRadius = corner)
                         // The wheel's front, which a let-go wheel picks: past the halfway line by a little, the card behind.
-                        val front = overview.wheelFront.let { if (it >= 0) slot == it else abs(drumOffset(slot, turnAnchor, overview.scroll)) < 0.5f }
+                        val front = overview.wheelFront.let { if (it != NoFront) slot == it else abs(drumOffset(slot, turnAnchor, overview.scroll)) < 0.5f }
                         val width = (if (front) sizes.paneFocus else sizes.edge).toPx() / t.scale
                         drawRoundRect((if (front) selectedEdge else backdrop.glassEdge).copy(alpha = p * t.alpha),
                             Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
@@ -2549,7 +2556,7 @@ internal fun TabStage(
             val drum = stage.drum
             // The drum's front card's name is the bright one; the row's and the grid's, the selected tab's.
             val front by remember(overview, stage, anchor, row.size) {
-                derivedStateOf { overview.wheelFront.takeIf { it >= 0 } ?: centredTab(row.size, anchor, overview.progress, overview.scroll, stage) }
+                derivedStateOf { overview.wheelFront.takeIf { it != NoFront } ?: centredTab(row.size, anchor, overview.progress, overview.scroll, stage) }
             }
             state.windows.forEach { w ->
                 key(w.id) {
@@ -2639,6 +2646,9 @@ internal fun TabStage(
 private object NearOthers
 
 /** The stage's question of which cards of the other sessions are near the drum's front ([OverviewState.decided], #510). */
+/** No card in front of the wheel's drum ([OverviewState.wheelFront]): every place, below 0 too, is a card's. */
+internal const val NoFront = Int.MIN_VALUE
+
 private object NearDrum
 
 /** How far from the drum's front, in cards, a card of another session is composed: past it the drum has turned it out of sight. */
@@ -2788,7 +2798,7 @@ private fun OtherDrumCard(
                 if (t.alpha <= 0f) return@drawWithContent
                 drawContent()
                 if (t.alpha < 1f) drawRoundRect(backdrop.surface.copy(alpha = 1f - t.alpha), cornerRadius = CornerRadius(radius.toPx()))
-                val front = overview.wheelFront.let { if (it >= 0) it == index else abs(drumOffset(index, anchor, overview.scroll)) < 0.5f }
+                val front = overview.wheelFront.let { if (it != NoFront) it == index else abs(drumOffset(index, anchor, overview.scroll)) < 0.5f }
                 val width = (if (front) focusWidth else edgeWidth).toPx() / t.scale
                 drawRoundRect((if (front) selectedEdge else backdrop.glassEdge).copy(alpha = p * t.alpha),
                     Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
@@ -3309,6 +3319,9 @@ internal fun SessionStrip(strip: StripSource, overview: OverviewState, modifier:
     val remotes = strip.remotes().let { all -> if (front != null) stripFront(all, front.first, front.second) else all }
     val items = stripItems(remotes)
     val online = remotes.firstOrNull { it.active }?.connected == true
+    // While the rail's wheel turns (#510) the strip is only seen: a thumb on it would cut the wheel out under the
+    // other finger, so its chips take no tap, no long press and no click, and it does not scroll.
+    val touchable = !overview.wheel
     val scroll = overview.stripScroll
     val density = LocalDensity.current
     val current = items.indexOfFirst { it is StripItem.Chip && it.chip.current }
@@ -3335,13 +3348,13 @@ internal fun SessionStrip(strip: StripSource, overview: OverviewState, modifier:
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            Modifier.horizontalScroll(scroll).padding(horizontal = StripPadding),
+            Modifier.horizontalScroll(scroll, enabled = touchable).padding(horizontal = StripPadding),
             horizontalArrangement = Arrangement.spacedBy(ChipGap), verticalAlignment = Alignment.CenterVertically,
         ) {
             for (item in items) when (item) {
                 is StripItem.Name -> key("remote", item.remote.id) { StripRemoteName(item.remote) }
-                is StripItem.Chip -> key(item.remote.id, item.chip.id) { SessionChipView(item.remote, item.chip, strip, overview) }
-                StripItem.NewSession -> key("new") { NewSessionChip(online, overview) }
+                is StripItem.Chip -> key(item.remote.id, item.chip.id) { SessionChipView(item.remote, item.chip, strip, overview, touchable) }
+                StripItem.NewSession -> key("new") { NewSessionChip(online, overview, touchable) }
             }
         }
     }
@@ -3394,7 +3407,7 @@ internal fun StripRemoteName(remote: StripRemote) {
 }
 
 @Composable
-private fun SessionChipView(remote: StripRemote, chip: SessionChip, strip: StripSource, overview: OverviewState) {
+private fun SessionChipView(remote: StripRemote, chip: SessionChip, strip: StripSource, overview: OverviewState, touchable: Boolean) {
     val backdrop = VeloTheme.colors.backdrop
     val shape = RoundedCornerShape(12.dp)
     val online = remote.connected
@@ -3402,20 +3415,22 @@ private fun SessionChipView(remote: StripRemote, chip: SessionChip, strip: Strip
     var menu by remember { mutableStateOf(false) }
     val show = { if (remote.active) overview.showSession(chip.id) else strip.showElsewhere(remote, chip) }
     Box(
-        Modifier.size(ChipWidth, ChipHeight).graphicsLayer { alpha = if (online) 1f else OFFLINE_ALPHA }
+        Modifier.testTag("strip-chip-${chip.id}").size(ChipWidth, ChipHeight).graphicsLayer { alpha = if (online) 1f else OFFLINE_ALPHA }
             .glass(shape, selected = chip.current)
             .then(if (chip.current) Modifier.border(2.dp, backdrop.accent, shape) else Modifier)
-            .combinedClickable(enabled = online, onLongClickLabel = SessionMenuLabel, onLongClick = { menu = true }, onClick = show)
+            // Not even a disabled click while the wheel turns: that would still be one to the screen reader.
+            .then(if (touchable) Modifier.combinedClickable(enabled = online, onLongClickLabel = SessionMenuLabel, onLongClick = { menu = true }, onClick = show)
+                else Modifier)
             .clearAndSetSemantics {
                 contentDescription = description
                 role = Role.Button
                 selected = chip.current
                 if (!online) disabled()
-                onClick {
+                if (touchable) onClick {
                     show()
                     true
                 }
-                if (online) onLongClick(SessionMenuLabel) {
+                if (online && touchable) onLongClick(SessionMenuLabel) {
                     menu = true
                     true
                 }
@@ -3451,18 +3466,18 @@ private fun SessionChipView(remote: StripRemote, chip: SessionChip, strip: Strip
 }
 
 @Composable
-private fun NewSessionChip(online: Boolean, overview: OverviewState) {
+private fun NewSessionChip(online: Boolean, overview: OverviewState, touchable: Boolean) {
     val backdrop = VeloTheme.colors.backdrop
     val shape = RoundedCornerShape(12.dp)
     Box(
         Modifier.size(ChipHeight, ChipHeight).graphicsLayer { alpha = if (online) 1f else OFFLINE_ALPHA }
             .clip(shape).border(1.dp, backdrop.glassEdge, shape)
-            .clickable(enabled = online) { overview.newSession() }
+            .then(if (touchable) Modifier.clickable(enabled = online) { overview.newSession() } else Modifier)
             .clearAndSetSemantics {
                 contentDescription = "New Session"
                 role = Role.Button
                 if (!online) disabled()
-                onClick {
+                if (touchable) onClick {
                     overview.newSession()
                     true
                 }

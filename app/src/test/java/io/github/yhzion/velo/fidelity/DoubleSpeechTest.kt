@@ -162,7 +162,7 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         // A pane's place to pick says the pane's name alone and offers its places as actions; the name is not pinned.
         MustHear("workspace-pane-move", "a pane's place to pick, with its places") { it.parts.size == 1 && it.actions > 0 && !it.node.startsWith("rail-") },
         // The session strip shows over the drum too (#510): its chips say their selection, the cards still do not.
-        MustHear("workspace-drum", "a card's selection", heard = false) { it.parts.lastOrNull() in setOf("Selected", "Not selected") && !it.parts[0].startsWith("Session ") },
+        MustHear("workspace-drum", "a card's selection", heard = false) { it.parts.lastOrNull() in setOf("Selected", "Not selected") && !it.node.startsWith("strip-chip-") },
         MustHear("workspace-drum", "the session strip's remote") { it.parts.size == 1 && it.parts[0].startsWith("Remote ") },
         // The other states (#188). The grid's close says Undo is there, and Undo is a button of its own.
         MustHear("workspace-overview-grid", "the close that waits for Undo") { it.parts.size == 1 && it.parts[0].endsWith(". Undo is available") },

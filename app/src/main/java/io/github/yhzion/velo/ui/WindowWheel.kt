@@ -154,11 +154,15 @@ internal fun drumTitleAngle(index: Int, position: Float, open: Float): Float =
 internal fun drumDividerAngle(index: Int, position: Float, open: Float): Float = drumTitleAngle(index, position - 0.5f, open)
 
 /**
- * How much of a divider [off] pixels from the drum's middle shows, with the front lens [lensHalf] pixels tall each side:
- * none inside the lens, which stands for the front title, coming in over [fade] pixels past its edge.
+ * Where a divider [off] pixels from the drum's middle is drawn, the front lens reaching [edge] pixels each side: where
+ * it is outside the lens, and on the lens's edge on its own side while it is under it, so that it never crosses the
+ * front title and the boundary next to the front stays in sight. It goes over to the other edge as the front passes it.
  */
-internal fun drumDividerClear(off: Float, lensHalf: Float, fade: Float): Float =
-    ((abs(off) - lensHalf) / fade).coerceIn(0f, 1f)
+internal fun drumDividerOffset(off: Float, edge: Float): Float = when {
+    abs(off) >= edge -> off
+    off < 0f -> -edge
+    else -> edge
+}
 
 internal fun drumTitleVisible(angle: Float, open: Float): Boolean = open > 0f && abs(angle) < 88f
 

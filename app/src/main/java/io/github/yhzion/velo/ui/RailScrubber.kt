@@ -175,8 +175,8 @@ private val CountRoom = 26.dp
 /** The divider between the titles of two sessions (#510): a hairline, short of the strip's sides. */
 private val DividerHeight = 1.5.dp
 private val DividerInset = 10.dp
-/** How far past the lens's edge a divider comes fully into sight. */
-private val DividerFade = 6.dp
+/** How far outside the lens's edge a divider under the lens stands. */
+private val DividerGap = 2.dp
 /** The ridges at the strip's sides: four to a title, the title's own one longer. */
 private const val RidgesPerTitle = 4
 private val RidgeInset = 4.dp
@@ -542,14 +542,12 @@ internal fun RailScrubber(
                             val c = cos(rad).toFloat()
                             val depth = eye / (eye - radius * (c - 1f))
                             val middle = if (centre.isNaN()) (stripHeight - CountRoom.toPx()) / 2 else centre
-                            val off = radius * sin(rad).toFloat() * depth
-                            translationY = middle - size.height / 2 + off
+                            // Never across the lens: under it, on the lens's edge on its side.
+                            val edge = LensHeight.toPx() * (0.35f + 0.65f * o) / 2 + DividerGap.toPx()
+                            translationY = middle - size.height / 2 + drumDividerOffset(radius * sin(rad).toFloat() * depth, edge)
                             rotationX = -angle
                             scaleX = depth
-                            // Not across the lens: the lens's edge is the boundary while the divider is under it.
-                            val lensHalf = LensHeight.toPx() * (0.35f + 0.65f * o) / 2
-                            val clear = drumDividerClear(off, lensHalf, DividerFade.toPx())
-                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o * clear else 0f
+                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
                         }.testTag("wheel-divider-$i").clearAndSetSemantics {}.background(colors.secondary.copy(alpha = 0.55f), rounded(DividerHeight / 2)),
                 )
             }
