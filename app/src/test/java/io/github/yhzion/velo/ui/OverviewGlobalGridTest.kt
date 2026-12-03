@@ -76,6 +76,8 @@ class OverviewGlobalGridTest {
     /** The backdrop's text and secondary colours, as the stage draws with them. */
     private var textColour = Color.Unspecified
     private var secondaryColour = Color.Unspecified
+    /** The caption type the strip's chips use. */
+    private var caption = androidx.compose.ui.text.TextStyle.Default
     /** The order of now, which the stage reads as the workspace's derived order. */
     private var live by mutableStateOf(GlobalOrder.Empty)
     private val tabRules = FakeGlobalTabRules()
@@ -142,6 +144,7 @@ class OverviewGlobalGridTest {
                 VeloTheme(UiSize.Medium) {
                     textColour = VeloTheme.colors.backdrop.text
                     secondaryColour = VeloTheme.colors.backdrop.secondary
+                    caption = VeloTheme.type.caption
                     Box(Modifier.fillMaxSize()) {
                         val now = c.state
                         val selected = now.windows.firstOrNull { it.id == now.window }
@@ -255,16 +258,19 @@ class OverviewGlobalGridTest {
         // A screen reader hears each as a heading.
         assertNotNull(compose.onNodeWithTag("grid-header-r2-c").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Heading))
         // The shown session's header is in the text colour, the others' in the secondary one, the strip's caption type.
-        fun colour(text: String): Color {
+        fun style(text: String): androidx.compose.ui.text.TextStyle {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
-            return layouts.single().layoutInput.style.color
+            return layouts.single().layoutInput.style
         }
+        fun colour(text: String) = style(text).color
         compose.runOnIdle { overview.scrollBy(away(0)) }
         settle()
         assertEquals(textColour, colour("one · alpha"))
         assertEquals(secondaryColour, colour("one · beta"))
         assertTrue("two colours", textColour != secondaryColour)
+        assertEquals("the strip's caption type", caption.fontSize, style("one · beta").fontSize)
+        assertEquals(caption.fontFamily, style("one · beta").fontFamily)
         // Once b is the shown session, its header is the one in the text colour.
         live = orderOf(a, b, c, shown = 3)
         compose.runOnIdle { checkNotNull(conn).publish(onB("b1")) }
@@ -327,6 +333,17 @@ class OverviewGlobalGridTest {
         forgetHaptic()
         compose.runOnIdle { overview.scrollBy(bounds.start - overview.scroll) }
         assertEquals(NoHaptic, lastHaptic())
+        // A grid the finger throws is felt as it goes; one sent to its place for the user (the tab selected) is not.
+        walk(bounds.start)
+        forgetHaptic()
+        compose.runOnIdle { overview.throwRow(0f, to = bounds.endInclusive, lands = true) }
+        settle()
+        assertEquals("the last line the throw passed", lines[passed - 1].let { if (it.header) boundary else tick }, lastHaptic())
+        forgetHaptic()
+        compose.runOnIdle { overview.throwRow(0f, to = bounds.start) }
+        settle()
+        assertEquals(bounds.start, compose.runOnIdle { overview.scroll }, 0.5f)
+        assertEquals(NoHaptic, lastHaptic())
         // With Haptic feedback off nothing is felt.
         haptics = false
         compose.waitForIdle()
@@ -370,10 +387,15 @@ class OverviewGlobalGridTest {
         assertTrue(box(2).top > box(1).top)
         assertTrue(box(5).top < headerTop(2))
         // b's New Tab card is drawn in the grid, and a screen reader hears whose it is.
-        compose.runOnIdle { overview.scrollBy(away(5)) }
+        compose.runOnIdle { overview.throwRow(0f, to = cardScroll(5, overview.rowAnchor(), measures()), lands = true) }
         settle()
         compose.onNodeWithContentDescription("New Tab in session beta on one").assertExists()
-        assertEquals("resting on it sends nothing", emptyList<String>(), ShadowVeloCore.commands)
+        assertEquals("a grid that comes to rest by the user's hand lands on nothing", emptyList<String>(), ShadowVeloCore.commands)
+        // Nor on another session's tab: the grid has no card in front, and only a tap shows one.
+        compose.runOnIdle { overview.throwRow(0f, to = cardScroll(4, overview.rowAnchor(), measures()), lands = true) }
+        settle()
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        assertEquals(1f, overview.progress, 0f)
         // A tap makes a tab in that session, which the core then shows.
         tapCard(5)
         assertEquals(listOf("""{"op":"newWindow","session":"b"}"""), sent("newWindow"))
@@ -420,6 +442,33 @@ class OverviewGlobalGridTest {
         settle(1_500)
         assertEquals("closed into the tapped tab", 0f, overview.progress, 0f)
         assertEquals("nothing more was sent", 1, ShadowVeloCore.commands.size)
+    }
+
+    @Test fun aGridAtRestKeepsItsCardWhenOtherSessionsChange() {
+        stage(all)
+        // The grid rests with c1 in sight. Elsewhere b2 closes: b takes a line less, and c1 stays where it stands.
+        compose.runOnIdle { overview.scrollBy(away(6)) }
+        settle()
+        val stood = box(6).top
+        live = orderOf(a, Triple("r1", "b", listOf("b1")), c, shown = 1)
+        settle()
+        assertEquals("c1, now at the place 5", GlobalSlot("r2", "c", "c1", 2), overview.slotAt(5))
+        assertEquals("c1 did not move", stood, box(5).top, 0.5f)
+        assertTrue(overview.scroll in overview.rowBounds())
+        // The grid rests at its bottom. The remote r2 goes: the grid stays within what is left, and nothing is felt.
+        compose.runOnIdle { overview.scrollBy(overview.rowBounds().endInclusive - overview.scroll) }
+        settle()
+        forgetHaptic()
+        live = orderOf(a, b, shown = 1)
+        settle()
+        val bounds = compose.runOnIdle { overview.rowBounds() }
+        assertTrue("within its content: ${overview.scroll} in $bounds", overview.scroll in bounds.start - 0.5f..bounds.endInclusive + 0.5f)
+        assertEquals(NoHaptic, lastHaptic())
+        // A finger that moves it back up a little is not at an end: no end is felt.
+        forgetHaptic()
+        compose.runOnIdle { overview.scrollBy(-2f, pull = true) }
+        assertTrue("no end felt", lastHaptic() != checkNotNull(wheelEndFeedback(34)))
+        assertEquals("nothing was sent", emptyList<String>(), ShadowVeloCore.commands)
     }
 
     private companion object {

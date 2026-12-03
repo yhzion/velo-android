@@ -1413,7 +1413,8 @@ internal class OverviewState(
         val was = lastLines
         lastLines = lines
         if (!felt || now == null || lines == null || was == null || lines == was) return
-        val passed = now.measures.grid!!.lines.subList(minOf(was, lines), maxOf(was, lines))
+        val all = now.measures.grid!!.lines
+        val passed = all.subList(minOf(was, lines).coerceAtMost(all.size), maxOf(was, lines).coerceAtMost(all.size))
         val boundary = passed.any { line ->
             val from = when {
                 !line.header -> gridGroup(line.session)
@@ -1638,6 +1639,11 @@ internal class OverviewState(
             frontPlace(arrangedPlaces.own, arrangedAnchor, progress, scroll, was)
         } else null
         val held = front?.let(arrangedPlaces::other)
+        // The same in the grid (#509): the card nearest the strip's bottom edge keeps its place on the screen. A change
+        // of the shown session's own tabs is the row's own to arrange ([arrange]).
+        val gridHeld = if (was?.grid != null && stage.grid != null && arrangedSession == session && places != arrangedPlaces &&
+            arrangedRow == row && progress > 0f && !rowMoving) heldInGrid(was) else null
+        val wasRow = arrangedRow
         arrange(tabs, row, anchor, stage, before, session)
         if (front != null && held != null && was != null) {
             val now = places.indexOf(held)
@@ -1646,12 +1652,48 @@ internal class OverviewState(
             // tab shown ([strayed]).
             else throwRow(0f, strays = true)
         }
+        if (gridHeld != null) holdInGrid(gridHeld, wasRow, row, anchor, stage)
         // The cards of the other sessions as they stand now, for the next time the row is drawn anew ([arrive]); and the
         // card in front among them, which a row drawn anew may have changed without a move.
         arrangedPlaces = places
         arrangedAnchor = anchor
         arrangedStage = stage
         fronted(felt = false)
+    }
+
+    /** A card of the grid as it was drawn before ([arrangedPlaces]): its place there and where its top stood, in px. */
+    private class GridHeld(val index: Int, val top: Float)
+
+    /**
+     * The card of the grid drawn on [was] that stands nearest the strip's bottom edge, of those not hidden under the strip
+     * (#509): the card the user looks at, which stays where it stands when the cards of other sessions change under the
+     * grid at rest. Null when no card is in sight.
+     */
+    private fun heldInGrid(was: Stage): GridHeld? {
+        val grid = was.grid ?: return null
+        var best: GridHeld? = null
+        for (index in minOf(grid.first, 0)..maxOf(grid.last, 0)) {
+            val box = cardBox(index, arrangedAnchor, progress, scroll, was)
+            if (box.bottom <= was.stripRoom || box.top >= was.height) continue
+            if (best == null || kotlin.math.abs(box.top - was.stripRoom) < kotlin.math.abs(best.top - was.stripRoom)) best = GridHeld(index, box.top)
+        }
+        return best
+    }
+
+    /**
+     * The grid is drawn anew around the same session with other cards beside it (#509): the card [held] stands where it
+     * stood, found again by its tab (the shown session's, among [wasRow] then and [row] now) or its slot. A grid that the
+     * change left past an end of its content, or whose card is gone, rests within its content. Nothing is felt: the user
+     * did not move it.
+     */
+    private fun holdInGrid(held: GridHeld, wasRow: List<String>, row: List<String>, anchor: Int, stage: Stage) {
+        val now = arrangedPlaces.other(held.index)?.let(places::indexOf) ?: when {
+            held.index !in 0 until arrangedPlaces.own -> null
+            held.index >= wasRow.size -> row.size
+            else -> row.indexOf(wasRow[held.index]).takeIf { it >= 0 }
+        }
+        if (now != null) scroll += cardBox(now, anchor, progress, scroll, stage).top - held.top
+        if (now == null || scroll !in scrollBounds(rowPlaces(row.size), anchor, stage)) throwRow(0f)
     }
 
     private fun arrange(tabs: List<String>, row: List<String>, anchor: Int, stage: Stage, before: Map<String, Offset>, session: String?) {
