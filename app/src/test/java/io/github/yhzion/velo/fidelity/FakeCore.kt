@@ -88,6 +88,13 @@ class ShadowVeloCore {
             texts += block to text
             return true
         }
+
+        /** Each set of demanded blocks sent, as the JSON `demandBlocks` takes, since a test last cleared it. */
+        val demands = mutableListOf<String>()
+
+        @JvmStatic @Implementation fun demandBlocks(core: Long, json: String) {
+            demands += json
+        }
     }
 }
 
