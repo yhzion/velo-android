@@ -2,7 +2,11 @@ package io.github.yhzion.velo.ui
 
 import android.graphics.Typeface
 import android.widget.TextView
+import androidx.compose.foundation.AndroidExternalSurface
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -37,6 +41,25 @@ internal fun TerminalReader(conn: HostConnection, block: String, label: String, 
             ) {
                 val color = VeloTheme.surface.text.toArgb()
                 AndroidView(factory = { body }, update = { it.setTextColor(color) }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** A live read-only stream. Its surface's lifetime owns the subscription, including on backgrounding. */
+@Composable
+internal fun MinimizedTerminalView(conn: HostConnection, block: String, label: String, onClose: () -> Unit, onRestore: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        ProvideHaptics {
+            DialogSurface(title = label, confirmText = "Done", onConfirm = onClose,
+                cancelText = "Restore on All Devices", onCancel = onRestore) {
+                AndroidExternalSurface(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.48f).dp)) {
+                    onSurface { surface, width, height ->
+                        conn.preview(block, surface, width, height, minimized = true)
+                        surface.onChanged { w, h -> conn.preview(block, surface, w, h, minimized = true) }
+                        surface.onDestroyed { conn.preview(block, null, 0, 0, minimized = true) }
+                    }
+                }
             }
         }
     }

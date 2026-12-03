@@ -49,6 +49,7 @@ fun AddRemoteDialog(add: (label: String, url: String) -> String?, onDismiss: () 
     var typed by remember { mutableStateOf(RemoteAddressInput(address)) }
     var taken by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
+    var cameraUnavailable by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
     val fieldFocus = remember { FocusRequester() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
@@ -74,7 +75,9 @@ fun AddRemoteDialog(add: (label: String, url: String) -> String?, onDismiss: () 
                 Box(
                     Modifier.testTag("add-remote-scan-qr").size(VeloTheme.medium(40.dp)).clip(CircleShape).background(glass.glassSelected)
                         .clickable(role = Role.Button, onClickLabel = null) {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            cameraUnavailable = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                            if (cameraUnavailable) cameraDenied = false
+                            else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                                 scanning = true
                                 cameraDenied = false
                             } else permission.launch(Manifest.permission.CAMERA)
@@ -82,10 +85,11 @@ fun AddRemoteDialog(add: (label: String, url: String) -> String?, onDismiss: () 
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.QrCodeScanner, "Scan QR code", Modifier.size(VeloTheme.medium(18.dp)), tint = glass.text) }
             })
+        if (cameraUnavailable) Text(CameraUnavailableMessage, color = VeloTheme.surface.secondary)
         if (cameraDenied) CameraDeniedNotice { cameraDenied = false }
         if (scanning) {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(rounded(VeloTheme.radii.card))) {
-                QrScanner { payloads ->
+                QrScanner(onUnavailable = { scanning = false; cameraUnavailable = true }) { payloads ->
                     scanning = false
                     typed = typed.scan(payloads)
                     taken = null

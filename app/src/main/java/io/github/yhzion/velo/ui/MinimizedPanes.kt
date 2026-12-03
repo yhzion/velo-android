@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,7 +85,7 @@ private class RowLift {
 internal fun MinimizedPanes(
     capsules: List<Capsule>, enabled: Boolean, onShow: (Capsule) -> Unit,
     corner: CapsuleCorner, onMoveTo: (CapsuleCorner) -> Unit, haptics: Boolean, insets: CapsuleInsets,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier, viewLocal: (Capsule) -> (() -> Unit)? = { null },
 ) {
     val sizes = VeloTheme.sizes
     val colors = VeloTheme.surface
@@ -160,6 +164,11 @@ internal fun MinimizedPanes(
                     overflow = TextOverflow.Ellipsis,
                 )
                 CaptionActivityMark(capsule.mark, capsule.activity.indicator, unit, tag, spoken = false)
+                viewLocal(capsule)?.let { view ->
+                    IconButton(onClick = view, enabled = enabled && !lift.lifted) {
+                        Icon(Icons.Default.Visibility, "View ${capsule.text} on this device")
+                    }
+                }
             }
         }
     }

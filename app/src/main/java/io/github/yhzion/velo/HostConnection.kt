@@ -405,9 +405,9 @@ class HostConnection(
      * no size is asked for. With the surface the pane already draws to, it and [surface] switch
      * between the two in place.
      */
-    fun preview(block: String, s: Surface?, w: Int, h: Int) {
-        shownPaneSizes.remove(block)
-        if (!destroyed) VeloCore.panePreview(core, block, s, w, h)
+    fun preview(block: String, s: Surface?, w: Int, h: Int, minimized: Boolean = false) {
+        if (!minimized) shownPaneSizes.remove(block)
+        if (!destroyed) VeloCore.panePreview(core, block, s, w, h, minimized)
     }
     /**
      * [surface] for a pane that is back where it was shown before: the overview closed on the
@@ -782,6 +782,18 @@ class HostConnection(
     override fun onError(code: String, message: String, fix: String) {
         main.post {
             if (destroyed) return@post
+            // Already-connected panes keep their output. Keep the transport reason beside it
+            // without raising a transient command error or stopping automatic retries.
+            if (code == "link_interrupted") {
+                val reason = when (message) {
+                    "", "ConnectionClosed" -> "The connection closed."
+                    "ConnectionResetByPeer" -> "The remote computer reset the connection."
+                    "ConnectionTimedOut", "Timeout", "TimedOut" -> "The connection timed out."
+                    else -> message
+                }
+                failure = ConnectionFailure(code, reason)
+                return@post
+            }
             val text = errorText(code, message)
             errorNote.report(text)
             // The core reports a failed connect before the state that says so (`Core.release`

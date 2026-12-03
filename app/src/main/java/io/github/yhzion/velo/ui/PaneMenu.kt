@@ -154,7 +154,7 @@ internal fun PaneMenu(
 @Composable
 internal fun KeyboardPanePicker(
     panes: List<String>, tabPanes: List<String>, focused: String?, blocks: Map<String, BlockInfo>,
-    onDismiss: () -> Unit, onPick: (String) -> Unit,
+    minimized: List<String> = emptyList(), onDismiss: () -> Unit, onPick: (String) -> Unit,
 ) {
     if (panes.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -166,6 +166,9 @@ internal fun KeyboardPanePicker(
             val label = keyboardPaneLabel(tabPanes, block, focused, blocks[block]) ?: continue
             MenuItem(label, onClick = { onPick(block) },
                 modifier = if (index == 0) Modifier.focusRequester(first) else Modifier)
+        }
+        minimized.forEach { block ->
+            MenuItem("View on This Device: ${paneName(blocks[block])}", onClick = { onPick(block) })
         }
         LaunchedEffect(panes.first()) { first.requestFocus() }
     }

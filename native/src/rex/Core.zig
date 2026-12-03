@@ -350,6 +350,8 @@ const Entry = struct {
     pane: *pane.Pane,
     /// Null when the stream's thread has ended.
     stream: ?*ds.DataStream = null,
+    /// A locally viewed minimized terminal has no input, ownership or resize requests.
+    minimized_preview: bool = false,
     /// The block left the view: the entry is out of `Core.entries` and is destroyed
     /// when its stream thread ends.
     removed: bool = false,
@@ -1631,6 +1633,28 @@ pub const Core = struct {
         self.setPaneSurface(block, window, w, h, .preview);
     }
 
+    /// A surface for a minimized terminal. Its stream lives only while the viewer is open.
+    /// A late surface callback after another client restores the block cannot detach its normal view.
+    pub fn minimizedPreview(self: *Core, block: []const u8, window: ?*anyopaque, w: u32, h: u32) void {
+        self.lock.lock();
+        defer self.release();
+        const win = window orelse {
+            if (self.entries.get(block)) |entry| if (entry.minimized_preview) self.removeEntry(entry);
+            return;
+        };
+        if (!self.quit and self.ready and self.stashed.contains(block)) {
+            if (!self.entries.contains(block)) {
+                self.createEntry(block, null);
+                if (self.entries.get(block)) |entry| entry.minimized_preview = true;
+            }
+            if (self.entries.get(block)) |entry| if (entry.minimized_preview) {
+                entry.pane.attachSurface(win, w, h) catch {};
+                return;
+            };
+        }
+        if (pane.is_android) ANativeWindow_release(win);
+    }
+
     /// Like `paneSurface` for a pane that is back where it was shown before: its surface
     /// was a preview and the overview closed on the tab it was opened from, or its surface
     /// went away without the pane (`paneSuspend`) and is back: the app is on the screen
@@ -1650,6 +1674,7 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         const entry = self.entries.get(block) orelse return;
+        if (entry.minimized_preview) return;
         entry.pane.detachSurface();
         self.sizeStep(entry, .suspended);
     }
@@ -1665,6 +1690,11 @@ pub const Core = struct {
             if (window) |win| if (pane.is_android) ANativeWindow_release(win);
             return;
         };
+        // The old workspace surface can disappear after the local viewer opened.
+        if (entry.minimized_preview) {
+            if (window) |win| if (pane.is_android) ANativeWindow_release(win);
+            return;
+        }
         if (window) |win| {
             // On failure the pane has released the window.
             entry.pane.attachSurface(win, w, h) catch {};
@@ -2818,6 +2848,11 @@ pub const Core = struct {
         self.lock.lock();
         self.linkEnded();
         const replaced = self.quit or self.epoch != epoch;
+        if (got_ready and !replaced) {
+            self.status = .reconnecting;
+            self.dirty = true;
+            self.noteFailure("link_interrupted", if (reason.len > 0) reason else "Connection closed", "");
+        }
         self.lock.signal();
         self.release();
 
@@ -4693,6 +4728,10 @@ pub const Core = struct {
         if (self.view) |view| for (view.windows) |w| for (w.blocks) |b| {
             if (!b.terminal) continue;
             if (self.entries.get(b.id)) |entry| {
+                if (entry.minimized_preview) {
+                    entry.pane.detachSurface();
+                    entry.minimized_preview = false;
+                }
                 if (entry.seen) continue;
                 entry.seen = true;
                 // Its stream ended (say, a server restart): open a new one.
@@ -4720,6 +4759,12 @@ pub const Core = struct {
             var rest = self.entries.valueIterator();
             while (rest.next()) |entry| {
                 if (entry.*.seen) continue;
+                if (entry.*.minimized_preview and self.stashed.contains(entry.*.id)) {
+                    if (reattached) {
+                        if (entry.*.stream) |stream| stream.restart() else self.startStream(entry.*, null);
+                    }
+                    continue;
+                }
                 self.removeEntry(entry.*);
                 continue :sweep;
             }
@@ -4841,7 +4886,7 @@ pub const Core = struct {
     /// Bytes typed into a terminal. Dropped while disconnected and kept on the pane
     /// while its fenced session is reattaching.
     fn queueInput(self: *Core, entry: *Entry, bytes: []const u8) bool {
-        if (!self.ready or self.selected == null) return false;
+        if (entry.minimized_preview or !self.ready or self.selected == null) return false;
         // Typing is using the terminal: it follows this device from here on.
         self.sizeStep(entry, .used);
         entry.input.appendSlice(self.gpa, bytes) catch return false;
@@ -4908,6 +4953,7 @@ pub const Core = struct {
     /// arrives before its take applies when this client becomes the owner. Called with
     /// `lock` held.
     fn sizeStep(self: *Core, entry: *Entry, event: size_rules.Event) void {
+        if (entry.minimized_preview) return;
         // Taking a block needs the attached session.
         const session: ?[]const u8 = if (self.ready and !self.resume_pending) self.selected else null;
         const actions = entry.size.step(event, wantedSize(entry), session != null);
