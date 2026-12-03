@@ -772,13 +772,14 @@ var (
 // login is one connection's handshake: its questions and what the host did with the
 // answers, which decide the error when it fails.
 type login struct {
-	p     *Pool
-	tg    *target
-	t     Target
-	ctx   context.Context
-	ids   []identity // the keys it offers, in order, taken when it started
-	conn  *sniffConn
-	watch *watchdog
+	p              *Pool
+	tg             *target
+	t              Target
+	ctx            context.Context
+	ids            []identity // the keys it offers, in order, taken when it started
+	conn           *sniffConn
+	watch          *watchdog
+	withdrawNotice func()
 
 	kex      bool   // the host got as far as showing its key
 	hostKey  []byte // the key trusted for this connection (a later key exchange must match)
@@ -926,6 +927,7 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 		AuthCallback:      l.nextAuth,
 		BannerCallback:    l.banner,
 	})
+	l.clearNotice()
 	l.watch.finish()
 	if err != nil {
 		raw.Close()
@@ -1059,14 +1061,36 @@ func (l *login) refusalUntold() bool {
 // does while the host boots). One that comes after an answer, or while the keys go out, is
 // noted: sshd then exits without a success or a failure, and after an answer the banner's
 // bytes would read as its reply. Its first line, cleaned, is what the host said
-// (login.said); one before the login (sshd sends its Banner in reply to the first request,
-// before any key goes out) is not shown.
+// (login.said); a banner before any key goes out is not a reason for failure.
 func (l *login) banner(message string) error {
+	l.notice(message)
 	l.bannerSince, l.keyBanner = l.answered, l.keysTrying
 	if l.answered || l.keysTrying {
 		l.said = hostWords(message)
 	}
 	return nil
+}
+
+// A notice is not an authentication method or an answer. Leave both the SSH packet
+// reader and its watchdog running; the host alone decides when the login continues.
+func (l *login) notice(message string) {
+	sink, ok := l.p.ask.(interface {
+		showNotice(target, text string) func()
+	})
+	if !ok {
+		return
+	}
+	if text := hostNoticeText(message); text != "" {
+		l.clearNotice()
+		l.withdrawNotice = sink.showNotice(l.t.String(), text)
+	}
+}
+
+func (l *login) clearNotice() {
+	if l.withdrawNotice != nil {
+		l.withdrawNotice()
+		l.withdrawNotice = nil
+	}
 }
 
 // refuse records that the host refused the answers of the attempt that just ended.
@@ -1246,6 +1270,7 @@ func (l *login) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 // the host about each and signs with the first it takes), then keyboard-interactive, then
 // password, with at most maxSecretTries answers refused.
 func (l *login) nextAuth(ac *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+	l.clearNotice()
 	keysEnded, keyBanner := l.keysTrying, l.keyBanner
 	l.keysTrying, l.keyBanner = false, false
 	if l.ctx.Err() != nil || l.watch.expired() {
@@ -1367,7 +1392,12 @@ func (l *login) password() (string, error) {
 
 // challenge answers keyboard-interactive. A lone hidden "Password:" (PAM, as macOS hosts
 // ask) is the password question, so a saved password answers it.
-func (l *login) challenge(_, instruction string, questions []string, echos []bool) ([]string, error) {
+func (l *login) challenge(name, instruction string, questions []string, echos []bool) ([]string, error) {
+	if len(questions) == 0 {
+		l.notice(name + "\n" + instruction)
+	} else {
+		l.clearNotice()
+	}
 	// A round's request is the host's answer to the round before, and no verdict on it: the
 	// mark moves past it before anything is asked, so a connection that ends while this
 	// round's question waits neither refused the answers before nor left them without a

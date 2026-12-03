@@ -78,6 +78,7 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(TOKEN + key(gone.url))
             .remove(SESSION + key(gone.url))
             .remove(ACTIVITY_READ + key(gone.url))
+            .remove(MANUAL_UNREAD + key(gone.url))
             .apply()
     }
 
@@ -87,6 +88,9 @@ class HostStore(private val prefs: SharedPreferences) {
     internal fun activityReadReceipts(url: String): String? = prefs.getString(ACTIVITY_READ + key(url), null)
     internal fun saveActivityReadReceipts(url: String, value: String) =
         prefs.edit().putString(ACTIVITY_READ + key(url), value).apply()
+
+    internal fun manualUnread(url: String): String? = prefs.getString(MANUAL_UNREAD + key(url), null)
+    internal fun saveManualUnread(url: String, value: String) = prefs.edit().putString(MANUAL_UNREAD + key(url), value).apply()
 
     fun lastSession(url: String): String? = prefs.getString(SESSION + key(url), null)
     fun saveLastSession(url: String, id: String?) = prefs.edit().putString(SESSION + key(url), id).apply()
@@ -121,6 +125,7 @@ class HostStore(private val prefs: SharedPreferences) {
         const val REMOTES = "remotes"
         const val TOKEN = "token:"
         const val ACTIVITY_READ = "activityRead:"
+        const val MANUAL_UNREAD = "manualUnread:"
         const val SESSION = "session:"
         const val ACTIVE = "active"
         const val HOME = "home"

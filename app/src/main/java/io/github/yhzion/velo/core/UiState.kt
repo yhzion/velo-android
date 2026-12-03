@@ -28,6 +28,7 @@ data class UiState(
     val blocks: Map<String, BlockInfo> = emptyMap(),
     /** The remote's ports this phone forwards (#226), in the order they were made. */
     val forwards: List<ForwardInfo> = emptyList(),
+    val canTransferWindow: Boolean = false,
 ) {
     /**
      * What the UI derives from this state and keeps with it ([StateMemo], #358): not on the wire. Main thread only.
@@ -121,6 +122,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var status = base?.status
         var server = base?.server
         var account = base?.account
+        var canTransferWindow = base?.canTransferWindow
         var session = base?.session
         var window = base?.window
         var focused = base?.focused
@@ -139,6 +141,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "status" -> status = decodeStringElement(descriptor, i)
                 "server" -> server = decodeStringElement(descriptor, i)
                 "account" -> account = decodeStringElement(descriptor, i)
+                "canTransferWindow" -> canTransferWindow = decodeBooleanElement(descriptor, i)
                 "session" -> session = decodeSerializableElement(descriptor, i, idSerializer)
                 "window" -> window = decodeSerializableElement(descriptor, i, idSerializer)
                 "focused" -> focused = decodeSerializableElement(descriptor, i, idSerializer)
@@ -156,6 +159,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         if (base == null) require(seen == fullMask) { "Incomplete full state" }
         UiState(status = requireNotNull(status), server = requireNotNull(server),
             account = requireNotNull(account), session = session, window = window, focused = focused,
+            canTransferWindow = requireNotNull(canTransferWindow),
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
             forwards = requireNotNull(forwards))
     }
@@ -168,7 +172,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         private val forwardsSerializer = ListSerializer(ForwardInfo.serializer())
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
-        private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards")
+        private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }
 }

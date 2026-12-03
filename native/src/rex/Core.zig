@@ -470,6 +470,7 @@ const Pending = union(enum) {
     follow_view: []u8,
     /// `session.move_window` of a tab reorder, with the session it moved a tab in. Owned.
     window_moved: []u8,
+    window_transferred: struct { from: []u8, to: []u8 },
     /// `session.float_block` of a pane being stashed, with the session it floated in. On the
     /// answer the new layer is minimized. Owned.
     stash_floated: []u8,
@@ -940,6 +941,7 @@ pub const Core = struct {
     server: []u8 = &.{},
     token: ?[]u8 = null,
     status: model.Status = .idle,
+    can_transfer_window: bool = false,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -1316,6 +1318,7 @@ pub const Core = struct {
                 const owned = gpa.dupe(u8, m.session) catch return;
                 self.sendFor(m.session, protocol.methods.moveWindow, protocol.moveWindow(gpa, m.session, m.window, m.before), .{ .window_moved = owned });
             },
+            .transfer_window => |m| self.transferWindow(m.session, m.window, m.to) catch self.noteError("internal", "could not send the tab move"),
             .close_session => |session| self.sendFor(session, protocol.methods.destroySession, protocol.destroySession(gpa, session), .close),
             .rename_session => |r| self.sendFor(r.session, protocol.methods.setSessionLabel, protocol.setSessionLabel(gpa, r.session, r.label), .command),
             .rename_window => |r| self.sendFor(r.session, protocol.methods.setWindowLabel, protocol.setWindowLabel(gpa, r.session, r.window, r.label), .command),
@@ -1770,6 +1773,13 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         if (self.entries.get(block)) |entry| entry.pane.selectWord(x, y);
+    }
+
+    pub fn paneCopyModeKey(self: *Core, block: []const u8, key_code: i32, extend: bool) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const entry = self.entries.get(block) orelse return false;
+        return entry.pane.copyModeKey(key_code, extend);
     }
 
     pub fn paneMoveSelectionHandle(self: *Core, block: []const u8, start: bool, x: f32, y: f32) ?[4]i32 {
@@ -2566,6 +2576,7 @@ pub const Core = struct {
             .status = self.status,
             .server = self.server,
             .account = self.account,
+            .can_transfer_window = self.ready and self.can_transfer_window,
             .sessions = sessions,
             .session = self.selected,
             .view = if (self.view) |*v| v else null,
@@ -2888,7 +2899,7 @@ pub const Core = struct {
             self.lock.unlock();
             return false;
         }
-        self.setClient(welcome.client_id);
+        self.setClient(welcome.client_id, welcome.api_revision);
         if (welcome.reconnect_token.len > 0) self.storeToken(welcome.reconnect_token);
         const id = self.next_id;
         self.next_id += 1;
@@ -3041,6 +3052,7 @@ pub const Core = struct {
                 .pane_write_check, .pane_write_owner => |op| self.notePaneWrite(op.write.tag, .not_sent, "the connection to the server dropped"),
                 // The server may or may not have run the write.
                 .pane_write => |w| self.notePaneWrite(w.tag, .unconfirmed, "the connection to the server dropped"),
+                .window_transferred => self.noteError("not_confirmed", "the connection dropped before the tab move was confirmed; check both sessions"),
                 .pane_screen, .pane_screen_tail => |op| self.notePaneScreen(op.tag, ""),
                 else => {},
             }
@@ -3091,6 +3103,10 @@ pub const Core = struct {
                 gpa.free(question.cwd);
             },
             .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
+            .window_transferred => |m| {
+                gpa.free(m.from);
+                gpa.free(m.to);
+            },
             .pane_write_check, .pane_write_owner => |op| op.destroy(gpa),
             .pane_write => |w| gpa.free(w.tag),
             .pane_screen, .pane_screen_tail => |op| op.free(gpa),
@@ -3162,6 +3178,25 @@ pub const Core = struct {
             return freePending(self.gpa, pending);
         }
         if (!self.sendRequest(method, text, pending)) freePending(self.gpa, pending);
+    }
+
+    fn transferWindow(self: *Core, from: []const u8, window: []const u8, to: []const u8) Allocator.Error!void {
+        if (!self.ready) return self.noteError("not_connected", "not connected to the server");
+        if (!self.can_transfer_window) return self.noteError("unsupported", "this server cannot move tabs between sessions");
+        if (std.mem.eql(u8, from, to)) return self.noteError("bad_request", "choose a different session");
+        // The list belongs to this host and already excludes sessions outside the fence.
+        if (!self.listed(from) or !self.listed(to)) return self.noteError("session_not_found", "the source or destination session is no longer available");
+        const view = self.viewOf(from) orelse return self.noteError("not_found", "the source session's tabs are unavailable");
+        for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, window)) break;
+        } else return self.noteError("not_found", "the tab is no longer in the source session");
+
+        const source = try self.gpa.dupe(u8, from);
+        errdefer self.gpa.free(source);
+        const dest = try self.gpa.dupe(u8, to);
+        errdefer self.gpa.free(dest);
+        const payload = try protocol.transferWindow(self.gpa, from, window, to);
+        if (!self.sendRequest(protocol.methods.transferWindow, payload, .{ .window_transferred = .{ .from = source, .to = dest } })) return error.OutOfMemory;
     }
 
     fn sendCommand(self: *Core, method: []const u8, payload: Allocator.Error![]u8) void {
@@ -3346,7 +3381,7 @@ pub const Core = struct {
     fn handleIncoming(self: *Core, incoming: protocol.Incoming) void {
         switch (incoming) {
             // `serve` reads the welcome itself; this is the one a test feeds in.
-            .welcome => |w| self.setClient(w.client_id),
+            .welcome => |w| self.setClient(w.client_id, w.api_revision),
             .other => {},
             .response => |r| if (self.pending.fetchRemove(r.id)) |kv| self.handleResponse(r.id, kv.value, r.payload, r.err),
             .event => |e| self.handleEvent(e.session, e.kind, e.payload),
@@ -3481,6 +3516,14 @@ pub const Core = struct {
                 }
                 self.applyView(payload, null, .update);
                 if (self.view_again) self.requestView();
+            },
+            .window_transferred => |m| {
+                if (err) |e| return self.noteResponseError(e);
+                const result = payload orelse .null;
+                const from = model.int(model.get(result, "revision")) orelse return self.noteError("invalid_response", "tab move was not confirmed");
+                const to = model.int(model.get(result, "to_revision")) orelse return self.noteError("invalid_response", "tab move was not confirmed");
+                self.sessionRevision(m.from, from);
+                self.sessionRevision(m.to, to);
             },
             .window_moved => |session| {
                 if (err) |e| return self.noteResponseError(e);
@@ -4837,7 +4880,8 @@ pub const Core = struct {
 
     /// Keep this client's id. Another id is another client to the server (the reconnect
     /// token was not accepted): it owns nothing yet.
-    fn setClient(self: *Core, id: []const u8) void {
+    fn setClient(self: *Core, id: []const u8, revision: i64) void {
+        self.can_transfer_window = revision >= protocol.transfer_revision;
         if (std.mem.eql(u8, self.client_id, id)) return;
         const copy = self.gpa.dupe(u8, id) catch return;
         self.gpa.free(self.client_id);

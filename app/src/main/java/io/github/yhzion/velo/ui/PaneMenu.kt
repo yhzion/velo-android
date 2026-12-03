@@ -53,6 +53,7 @@ private class PasteAsked(val title: String, val text: String)
 @Composable
 internal fun PaneMenu(
     window: WindowInfo, block: String, onDismiss: () -> Unit, conn: HostConnection,
+    onCopyMode: (String) -> Unit,
     onAutoSplit: (String) -> Unit, onFind: (String) -> Unit, onNotifications: (String) -> Unit, onClose: (String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
     keyboard: Boolean = false, expanded: Boolean = true, onMoveToTab: ((String) -> Unit)? = null, onMoveToNewTab: (String) -> Unit,
     beforePaste: () -> Boolean = { false },
@@ -78,6 +79,10 @@ internal fun PaneMenu(
         PaneAction.MoveToNewTab -> act { onMoveToNewTab(block) }
         // The picker takes over from the menu, so the menu only closes; it is no layout command.
         PaneAction.MoveToTab -> { onDismiss(); onMoveToTab?.invoke(block) }
+        PaneAction.MarkUnread -> {
+            session?.let { conn.activityReadState.manual.mark(UnreadTarget(it, window.id, block)) }
+            onDismiss()
+        }
         PaneAction.Copy -> act { copyPane(context, conn, block) }
         // What the keyboard composes goes first ([TerminalInputView.finishCompositionBeforePaste]); a keyboard
         // paste that waits for its question keeps the pane, and the menu only closes.
@@ -133,6 +138,7 @@ internal fun PaneMenu(
         for (item in items.filter { it.action !is PaneSplit && it.action != PaneAction.Close }) {
             MenuItem(text = item.label, enabled = item.enabled, glyph = item.action.glyph(), note = item.note, onClick = { run(item.action) })
         }
+        MenuItem("Copy mode", { act { onCopyMode(block) } }, icon = Icons.Default.ContentCopy, enabled = connected)
         MenuItem("Find in Pane…", { act { onFind(block) } }, icon = Icons.Default.Search,
             enabled = connected)
         MenuItem("Pane notifications…", { onDismiss(); onNotifications(block) }, icon = Icons.Default.Notifications,
@@ -203,6 +209,7 @@ private val PaneAction.icon
         PaneAction.Zoom -> Icons.Default.Fullscreen
         PaneAction.Restore -> Icons.Default.FullscreenExit
         PaneAction.Balance -> Icons.Default.GridView
+        PaneAction.MarkUnread -> Icons.Default.MarkEmailUnread
         PaneAction.Copy -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
         PaneAction.Compose -> Icons.Default.Edit

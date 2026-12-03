@@ -369,6 +369,7 @@ internal fun WorkspaceFrame(
             // The focused pane's menu, as the workspace hands the rail: its Compose opens the dialog below.
             menu = {
                 PaneMenu(window, focused, onDismiss = { menuOpen = false }, conn = conn, onAutoSplit = {}, onFind = {}, onNotifications = {},
+                    onCopyMode = {},
                     onClose = {}, onCompose = { session, block -> composer = ComposerTarget(conn, session, block, 1L, composerTargetLabel(Host, panes)) },
                     showing = { it }, expanded = menuOpen, onMoveToTab = {}, onMoveToNewTab = {})
             },

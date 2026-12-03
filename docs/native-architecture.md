@@ -61,7 +61,7 @@ run separately in Kotlin.
 - WebSocket (RFC 6455) client in Zig: HTTP/1.1 upgrade, masked client frames,
   text/binary/ping/pong/close, fragmentation, no compression.
 - Control: `wss://rex.example.ts.net/api/control`, subprotocol `rex.control.v1`, one JSON object per
-  text message. Hello (< 512 bytes): `{"type":"hello","api_revision":18,"client":{"kind":
+  text message. Hello (< 512 bytes): `{"type":"hello","api_revision":22,"client":{"kind":
   "app","platform":"other","name":"Velo","version":"…"}}` plus `reconnect_token` when
   resuming. First request `session.bootstrap` with `event_scope:"all"` and
   `data_tickets:[{creator_name:"com.superlogical.terminal",data_ref_id:"terminal",
@@ -74,6 +74,7 @@ run separately in Kotlin.
   `ESC _ rex1;<nonce>;<json> ESC \` (`resize`, `theme`, `child_exited`). APCs with another
   nonce are program output.
 - Full protocol reference: `GET https://rex.example.ts.net/llms.txt` (API revision 18).
+- Move to Session uses [`session.transfer_window`](https://www.superlogical.com/rex/docs/reference/api#sessiontransfer_window), first shipped in [server preview.24](https://dl.superlogical.com/public/changelog/server/0.1.0-preview.24.json). It requires **negotiated** revision 22; a newer server still refuses it on a revision-21 connection.
 
 ## JNI contract
 

@@ -1,17 +1,49 @@
 package io.github.yhzion.velo.ui
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateSetOf
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.SeenReport
 import io.github.yhzion.velo.core.BlockInfo
+import io.github.yhzion.velo.core.SessionInfo
 import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 internal data class TabActivity(val icon: String?, val indicator: TabIndicator?, val badge: TabIndicator?, val since: Long?)
 
+/** A local reminder belongs to a tab, or to one specific pane of that tab. Never a server report. */
+@Serializable
+internal data class UnreadTarget(val session: String, val tab: String, val block: String? = null)
+
+internal class ManualUnread(saved: String? = null, private val persist: (String) -> Unit = {}) {
+    private val marks = mutableStateSetOf<UnreadTarget>().apply {
+        if (saved != null) addAll(runCatching { Json.decodeFromString<Set<UnreadTarget>>(saved) }.getOrDefault(emptySet()))
+    }
+
+    fun mark(target: UnreadTarget) { if (marks.add(target)) save() }
+    fun visit(target: UnreadTarget) { if (marks.remove(target)) save() }
+
+    fun includes(row: TabRow): Boolean {
+        if (marks.isEmpty()) return false
+        if (!row.pane && UnreadTarget(row.session, row.tab) in marks) return true
+        return row.terminalBlocks.ifEmpty { listOfNotNull(row.block) }.any { UnreadTarget(row.session, row.tab, it) in marks }
+    }
+
+    fun retain(sessions: List<SessionInfo>) {
+        if (marks.removeAll { target ->
+            val session = sessions.firstOrNull { it.id == target.session } ?: return@removeAll true
+            val tabs = session.tabs ?: return@removeAll false // Not listed yet, not removed.
+            val tab = tabs.firstOrNull { it.id == target.tab } ?: return@removeAll true
+            target.block != null && target.block != tab.block && target.block !in tab.terminalBlocks
+        }) save()
+    }
+
+    private fun save() = persist(Json.encodeToString(marks.toSet()))
+}
+
 /** One host's latest records, with read receipts keyed by pane, record ID and the server's update time. */
-internal class ActivityReadState(saved: String? = null, private val persist: (String) -> Unit = {}) {
+internal class ActivityReadState(saved: String? = null, val manual: ManualUnread = ManualUnread(), private val persist: (String) -> Unit = {}) {
     @Serializable
     private data class Receipt(val target: PaneAddress, val id: String?, val state: String, val updatedAt: String?)
     private data class Candidate(val receipt: Receipt, val mark: TabIndicator, val icon: String?) {
@@ -103,7 +135,8 @@ internal class ActivityReadState(saved: String? = null, private val persist: (St
      * [records] as they are now, so a report that has left the pane takes its agent with it.
      */
     fun activity(row: TabRow, connected: Boolean): TabActivity {
-        if (!connected) return TabActivity(row.icon, row.indicatorWhile(false), null, null)
+        val reminder = TabIndicator.Unread.takeIf { manual.includes(row) }
+        if (!connected) return TabActivity(row.icon, row.indicatorWhile(false), reminder, null)
         var selected: Candidate? = null
         var leadShown: Candidate? = null
         var leadSeen: Candidate? = null
@@ -139,8 +172,8 @@ internal class ActivityReadState(saved: String? = null, private val persist: (St
         }
         // Another pane's report marks the tile but never names it: the front face is the focused pane's program.
         val icon = leadShown?.agent ?: leadSeen?.agent ?: row.icon
-        val result = selected ?: return TabActivity(icon, row.indicator, null, row.since)
-        return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates }, result.at?.toEpochMilli())
+        val result = selected ?: return TabActivity(icon, row.indicator, reminder, row.since)
+        return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates } ?: reminder, result.at?.toEpochMilli())
     }
 
     /** The agent this report names, or null when its icon is a program's (a snapshot's [TabRow.icon]). */

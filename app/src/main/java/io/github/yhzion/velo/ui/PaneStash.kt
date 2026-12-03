@@ -238,7 +238,7 @@ internal fun capsuleDescription(capsule: Capsule): String {
         if (it == TabIndicator.CodexActive && tileBrand(name) == TileBrand.Codex) TabIndicator.Working else it
     }
     val status = when {
-        activity.badge != null -> "Unread, ${activity.badge.description}"
+        activity.badge != null && activity.badge != TabIndicator.Unread -> activity.badge.unreadDescription()
         tile.progress != null -> "${(indicator ?: TabIndicator.Working).description}, ${tile.progress}%"
         capsule.mark != null -> indicator?.description
         else -> null
@@ -246,7 +246,8 @@ internal fun capsuleDescription(capsule: Capsule): String {
     val statusNamesProgram = (status != null && status.split(", ").any { it.equals(program, ignoreCase = true) }) ||
         (activity.badge == null && tile.progress == null && activity.indicator == TabIndicator.CodexActive && tile.brand == TileBrand.Codex)
     val programPart = program?.takeIf { !programAlreadyNamed && !statusNamesProgram }
-    return listOfNotNull("Show ${capsule.text}", programPart, status).joinToString(", ")
+    val reminder = TabIndicator.Unread.description.takeIf { activity.badge == TabIndicator.Unread }
+    return listOfNotNull("Show ${capsule.text}", programPart, reminder, status).joinToString(", ")
 }
 
 /** True when the stage of [window] stays blank, for the capsules to bring a pane back: no pane is drawn and some are minimized. */

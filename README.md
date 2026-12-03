@@ -61,6 +61,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - The sidebar lists the sessions and tabs of several Rex servers. Tap a remote row to fold or unfold its sessions (or select it when nothing is listed or an SSH login waits for an answer), and tap **New Session** under an empty connected remote. Reorder sessions and saved remotes from each row's `…` menu (**Move Up** / **Move Down**, which keep the moved row on screen) or by long-pressing and dragging.
 - Pick an icon for each remote (**Change Icon…** in its `…` menu) or for This Device (**Sidebar icon** under Settings → Remotes → This Device → Tailscale).
 - With a hardware keyboard, the command palette moves focus or full screen to any pane.
+- To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight, **Shift+arrows** to extend it, **Ctrl+C** to copy, and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
 - A screen reader names each pane, key and tab state.
 - Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).
 

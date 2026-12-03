@@ -3,7 +3,10 @@ package io.github.yhzion.velo.ui
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.SeenReport
 import io.github.yhzion.velo.core.BlockInfo
+import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.ui.theme.TileBrand
+import io.github.yhzion.velo.ui.theme.TileDot
 import io.github.yhzion.velo.ui.theme.tileBrand
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,6 +18,71 @@ class ActivityReadStateTest {
         block = lead.block, terminalBlocks = listOf(lead.block, split.block))
     private val time = "2026-11-21T01:00:00.123456Z"
     private val later = "2026-11-21T01:00:00.123789Z"
+
+    @Test fun manualReminderNeedsNoReportAndDoesNotMarkOtherTargets() {
+        var saved: String? = null
+        val state = ActivityReadState(manual = ManualUnread { saved = it })
+        val target = UnreadTarget(row.session, row.tab, split.block)
+        val splitRow = row.copy(pane = true, block = split.block, terminalBlocks = listOf(split.block))
+        val leadRow = row.copy(pane = true, block = lead.block, terminalBlocks = listOf(lead.block))
+        state.manual.mark(target)
+        val drawn = state.activity(row, true)
+        assertEquals(TileDot.Unread, tabTile(row, drawn).dot)
+        assertEquals("Unread", tabRowTileSpeech(tabTile(row, drawn), row.icon, row.name, drawn.badge, drawn.indicator).state)
+        assertNull(drawn.indicator)
+        assertNull(activityPriority(row, drawn))
+        assertEquals(TabIndicator.Unread, state.activity(splitRow, true).badge)
+        assertNull(state.activity(leadRow, true).badge)
+        assertNull(state.activity(row.copy(session = "other"), true).badge)
+        assertNull(state.activity(row.copy(tab = "other"), true).badge)
+        assertNull(ActivityReadState().activity(row, true).badge)
+
+        val restored = ActivityReadState(manual = ManualUnread(saved))
+        assertEquals(TabIndicator.Unread, restored.activity(row, false).badge)
+        restored.manual.mark(target.copy(block = null))
+        restored.manual.visit(target)
+        // A tab reminder survives visiting just a pane, but never labels the pane itself unread.
+        assertNull(restored.activity(splitRow, true).badge)
+        assertEquals(TabIndicator.Unread, restored.activity(row, true).badge)
+        restored.manual.visit(target.copy(block = null))
+        assertNull(restored.activity(row, true).badge)
+    }
+
+    @Test fun manualReminderNeitherCreatesNorConsumesAReport() {
+        val state = ActivityReadState()
+        val target = UnreadTarget(row.session, row.tab, split.block)
+        val report = mapOf("turn" to SeenReport("error", time))
+        state.manual.mark(target)
+        state.update(split, report)
+        assertEquals(TabIndicator.Error, state.activity(row, true).badge)
+        state.manual.visit(target)
+        assertEquals(TabIndicator.Error, state.activity(row, true).badge)
+        state.show(1, mapOf(split to null))
+        state.manual.mark(target)
+        state.update(split, report)
+        assertEquals(TabIndicator.Unread, state.activity(row, true).badge)
+        state.update(split, emptyMap())
+        assertEquals(TabIndicator.Unread, state.activity(row, true).badge)
+        val working = row.copy(activity = "working", indicator = TabIndicator.Working, progress = 35)
+        val tile = tabTile(working, state.activity(working, true))
+        assertEquals(TileDot.Unread, tile.dot)
+        assertEquals(35, tile.progress)
+    }
+
+    @Test fun missingTabListPreservesRemindersButRemovedTargetsAreForgotten() {
+        val state = ActivityReadState()
+        val target = UnreadTarget(row.session, row.tab)
+        state.manual.mark(target)
+        state.manual.mark(target.copy(block = split.block))
+        state.manual.retain(listOf(SessionInfo(row.session)))
+        val splitRow = row.copy(pane = true, block = split.block, terminalBlocks = listOf(split.block))
+        assertEquals(TabIndicator.Unread, state.activity(splitRow, true).badge)
+        state.manual.retain(listOf(SessionInfo(row.session, tabs = listOf(TabInfo(row.tab, block = lead.block)))))
+        assertNull(state.activity(splitRow, true).badge)
+        assertEquals(TabIndicator.Unread, state.activity(row, true).badge)
+        state.manual.retain(listOf(SessionInfo(row.session, tabs = emptyList())))
+        assertNull(state.activity(row, true).badge)
+    }
 
     @Test fun aSplitMarksTheTileButTheFocusedPaneNamesItAndOnlyTheActuallyVisiblePanesAreRead() {
         val state = ActivityReadState()

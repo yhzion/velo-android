@@ -1,7 +1,9 @@
 package io.github.yhzion.velo
 
 import android.content.Context
+import android.graphics.Typeface
 import android.graphics.fonts.Font
+import android.graphics.fonts.FontStyle
 import android.graphics.fonts.SystemFonts
 import android.net.Uri
 import java.io.File
@@ -42,6 +44,49 @@ data class TerminalFont(
         internal fun bundledFor(id: String?): TerminalFont? =
             if (id == "jetendard") D2CODING else bundled.firstOrNull { it.id == id }
     }
+}
+
+/** Normal has no override. The other slots use Android's glyph style bits. */
+enum class FontSlot(val label: String, val preference: String, val style: Int) {
+    Bold("Bold", "fontBoldFace", Typeface.BOLD),
+    Italic("Italic", "fontItalicFace", Typeface.ITALIC),
+    BoldItalic("Bold italic", "fontBoldItalicFace", Typeface.BOLD_ITALIC),
+}
+
+/** One concrete design, not a family to which the rasterizer should apply weight or slant. */
+class TerminalFace internal constructor(
+    val family: TerminalFont, key: String, val design: String, internal val italic: Boolean,
+    internal val asset: String? = null, internal val member: Font? = null,
+) {
+    // Only the first slash separates the member key from the (possibly user-named) family.
+    val id = "$key/${family.id}"
+    val label = "${family.label} $design"
+}
+
+internal fun TerminalFont.faceChoices(): List<TerminalFace> = when {
+    assets.isNotEmpty() -> assets.map { path ->
+        val name = path.substringAfterLast('/')
+        val design = name.substringAfterLast('-').removeSuffix(".ttf").replace("BoldItalic", "Bold Italic")
+        TerminalFace(this, name, design, design.endsWith("Italic"), asset = path)
+    }
+    this == TerminalFont.SYSTEM -> listOf(TerminalFace(this, "regular", "Regular", false))
+    else -> faces.sortedWith(compareBy({ it.style.weight }, { it.style.slant })).map { font ->
+        val weight = font.style.weight
+        val italic = font.style.slant == FontStyle.FONT_SLANT_ITALIC
+        val design = when (weight) {
+            400 -> if (italic) "Italic" else "Regular"
+            700 -> if (italic) "Bold Italic" else "Bold"
+            else -> if (italic) "$weight Italic" else weight.toString()
+        }
+        val key = "${font.file?.name.orEmpty()}:${font.ttcIndex}:$weight:${font.style.slant}"
+        TerminalFace(this, key, design, italic, member = font)
+    }.distinctBy { it.id }
+}
+
+internal fun restoreFace(id: String, findFont: (String?) -> TerminalFont?): TerminalFace? {
+    val separator = id.indexOf('/')
+    if (separator <= 0) return null
+    return findFont(id.substring(separator + 1))?.faceChoices()?.firstOrNull { it.id == id }
 }
 
 /** What [describe] reads of a face: its family name, whether it is fixed-pitch, and whether it draws in color. */
@@ -119,17 +164,16 @@ class TerminalFonts(private val context: Context) {
     fun available() = TerminalFont.bundled + directory.listFiles().orEmpty()
         .filter { it.extension == "font" }.flatMap { runCatching { imported(it, it.nameWithoutExtension) }.getOrDefault(emptyList()) } + device
 
-    fun restore(id: String?): TerminalFont {
+    fun find(id: String?): TerminalFont? {
         TerminalFont.bundledFor(id)?.let { return it }
-        if (id?.startsWith("device:") == true) return device.firstOrNull { it.id == id } ?: TerminalFont.JETBRAINS
+        if (id?.startsWith("device:") == true) return device.firstOrNull { it.id == id }
         if (id?.startsWith("import:") == true) {
             val digest = id.removePrefix("import:").substringBefore(':')
             if (digest.matches(Regex("[a-f0-9]{64}"))) {
-                return runCatching { imported(File(directory, "$digest.font"), digest).first { it.id == id } }
-                    .getOrDefault(TerminalFont.JETBRAINS)
+                return runCatching { imported(File(directory, "$digest.font"), digest).firstOrNull { it.id == id } }.getOrNull()
             }
         }
-        return TerminalFont.JETBRAINS
+        return null
     }
 
     /** The private copy keeps a selection usable after the document provider goes offline. */

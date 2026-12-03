@@ -8,4 +8,6 @@ To use another Nerd Font, import your own font once on each device:
 2. In Velo, open **Settings → Appearance → Font**, then tap **Import font…**.
 3. In the Android file picker, open **Downloads** (or the folder where you saved the file) and tap the font file, not the ZIP. Velo copies and selects the font. To switch back to it later, open **Font** and select the imported row.
 
-The picker takes one TTF, OTF, or TTC file at a time. A Regular TTF supplies one face; Android handles bold and italic when those designs are missing. If you import the separate Bold, Italic, and Bold Italic TTFs, each becomes its own choice and the last import is selected. Velo cannot combine them. If you already have a TTC that holds all four faces under the same embedded family name, pick that single TTC instead to use all four designs. Imported glyphs are available when the imported font is selected; they are not a fallback for other font choices.
+The picker takes one TTF, OTF, or TTC file at a time. Leave the text style on **Normal** to select the base family. **Automatic** uses that family's usual bold or italic design, including the existing fallback when the family lacks one.
+
+To use separate files, open the text style menu and choose **Bold**, **Italic**, or **Bold italic**. Select a face or import the file for that slot. The terminal uses that design as-is, even if you pick an upright face for italic text. Each slot can return to **Automatic** independently without changing the base font or cell size.

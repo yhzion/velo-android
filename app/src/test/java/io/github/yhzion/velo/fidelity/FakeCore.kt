@@ -33,6 +33,16 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
+        /** UI tests stop at JNI; test_pane exercises the same key codes on a real Ghostty history. */
+        @JvmStatic @Implementation fun paneCopyModeKey(core: Long, block: String, key: Int, extend: Boolean): Boolean {
+            events += "copy-mode $block $key $extend"
+            if (key == android.view.KeyEvent.KEYCODE_ESCAPE) selection = ""
+            return true
+        }
+
+        var selection = ""
+        @JvmStatic @Implementation fun paneSelectedText(core: Long, block: String): String = selection
+
         /** Each pane scale sent, as (block, scale, live), since a test last cleared it. */
         val paneScales = mutableListOf<Triple<String, Float, Boolean>>()
 

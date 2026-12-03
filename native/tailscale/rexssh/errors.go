@@ -152,14 +152,37 @@ const maxMarks = 3
 // ending in "…". "" when nothing visible is left.
 func hostWords(text string) string {
 	text = strings.ToValidUTF8(text, "")
-	for line := range strings.FieldsFuncSeq(text, func(r rune) bool {
-		return r == '\n' || r == '\r' || r == '\v' || r == '\f' || r == '\u0085' || r == '\u2028' || r == '\u2029'
-	}) {
+	for line := range strings.FieldsFuncSeq(text, hostLineBreak) {
 		if words := cleanLine(line); words != "" {
 			return cutWords(words)
 		}
 	}
 	return ""
+}
+
+func hostLineBreak(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\v' || r == '\f' || r == '\u0085' || r == '\u2028' || r == '\u2029'
+}
+
+// Unlike a failure sentence, keep multiple lines: the approval URL is often on
+// its own line. Bound the untrusted text before it goes into the polled JSON.
+func hostNoticeText(text string) string {
+	const maxBytes = 8 << 10
+	truncated := len(text) > maxBytes
+	text = strings.ToValidUTF8(text[:min(len(text), maxBytes)], "")
+	var b strings.Builder
+	for line := range strings.FieldsFuncSeq(text, hostLineBreak) {
+		if words := cleanLine(line); words != "" {
+			if b.Len() != 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(words)
+		}
+	}
+	if truncated && b.Len() != 0 {
+		b.WriteString("…")
+	}
+	return b.String()
 }
 
 // cleanLine keeps what hostWords shows of one line, its spaces folded.

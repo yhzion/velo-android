@@ -4,6 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- When an SSH host waits for approval elsewhere, you can select and copy its login message.
+- Mark a tab or pane as unread to return to it later, without sending a notification.
+- Move a running tab to another session on the same remote without restarting its programs.
+- Use keyboard copy mode to browse terminal history and select text without sending keys to the remote program.
+- Choose separate faces for bold, italic, and bold italic terminal text, or leave each on Automatic.
+
 ## 2.22.0 - 2026-12-03
 
 ### Added

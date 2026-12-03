@@ -52,6 +52,7 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.ui.theme.ButtonKind
@@ -66,6 +67,30 @@ import io.github.yhzion.velo.ui.theme.feel
 
 /** Fold posture as observed by the activity. */
 data class FoldInfo(val tabletop: Boolean = false, val hingeTopPx: Int = 0)
+
+private data class TabTransfer(val remote: Remote, val conn: HostConnection, val row: TabRow)
+
+@Composable
+internal fun TransferTabDialog(tabName: String, destinations: List<SessionInfo>, onDismiss: () -> Unit, onMove: (String) -> Unit) {
+    var picked by remember { mutableStateOf<String?>(null) }
+    val target = destinations.firstOrNull { it.id == picked }
+    VeloDialog(title = "Move Tab to Session", onDismissRequest = onDismiss, confirmText = "Move",
+        confirmEnabled = target != null, focusCancel = true, onConfirm = { target?.let { onMove(it.id) } },
+        text = when {
+            destinations.isEmpty() -> "No destination is available for this tab."
+            target == null -> "Choose a session for $tabName."
+            else -> "Move $tabName to ${target.label.ifBlank { target.id }}?"
+        }) {
+        for (s in destinations) {
+            val label = when {
+                s.label.isBlank() -> s.id
+                destinations.count { it.label == s.label } > 1 -> "${s.label} (${s.id})"
+                else -> s.label
+            }
+            VeloButton(label, { picked = s.id }, kind = if (s.id == picked) ButtonKind.Primary else ButtonKind.Secondary)
+        }
+    }
+}
 
 /**
  * The active remote's session: [conn] is the connection the panes, key bar and palette act on.
@@ -121,6 +146,7 @@ internal fun Workspace(
         }
     }
     var renaming by remember { mutableStateOf<Renaming?>(null) }
+    var transferring by remember { mutableStateOf<TabTransfer?>(null) }
     // A paste from the keyboard that waits for its question ([TerminalInputView.onPasteQuestion]).
     var keyboardPaste by remember(conn) { mutableStateOf<KeyboardPaste?>(null) }
     // A link a pane printed that launches another app ([LinkTap.Ask]), one a program set under
@@ -364,6 +390,7 @@ internal fun Workspace(
         if (window != null && block in tabBlocks(window)) alertTarget = PaneAddress(session, window.id, block)
     }
     var menuFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var copyModeFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     // The last pane move, kept until its notice is done; not keyed by the tab, because a move changes the active tab.
     var moveNotice by remember(conn, state.session) { mutableStateOf<MoveNotice?>(null) }
     // A pane move was sent while the tabs were [before]: from the overview or from the pane menu, it is told alike.
@@ -519,12 +546,17 @@ internal fun Workspace(
         if (activeRemote != null) PaneNotificationSettings(app, activeRemote, target) { alertTarget = null }
     }
 
-    val terminalPanes = if (connected && !overview.isOpen && !overviewVisible && !overview.pinching) {
-        visiblePanes
-    } else emptyList()
+    // A tab that stays on screen during a reconnect is still the same manual unread visit.
+    val viewingTerminals = !overview.isOpen && !overviewVisible && !overview.pinching
+    val terminalPanes = if (connected && viewingTerminals) visiblePanes else emptyList()
     val keyboardPanes = if (panesHidden) emptyList() else terminalPanes
     val owner = remember(conn) { Any() }
     val session = state.session
+    // A menu takes window focus, but dismissing it isn't a new visit. Only the automatic
+    // report receipts below depend on that focus or on changes to the report snapshots.
+    if (viewingTerminals && !panesHidden && composer == null && !settingsOpen && session != null && window != null) {
+        ManualUnreadVisits(conn.activityReadState.manual, session, window.id, visiblePanes)
+    }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val paneReports = if (session == null || window == null || !windowFocused || composer != null || settingsOpen) emptyMap() else keyboardPanes.associate { block ->
         PaneAddress(session, window.id, block) to state.blocks[block]
@@ -541,6 +573,11 @@ internal fun Workspace(
     }
     val activeSearch = searchFor?.takeIf { it == focused && it in keyboardPanes }
     if (searchFor != null && activeSearch == null) LaunchedEffect(searchFor) { searchFor = null }
+    copyModeFor?.let { block ->
+        if (block in keyboardPanes && !settingsOpen) key(conn, block) {
+            PaneCopyMode(conn, block, paneLabel(tabPanes, block) ?: "Pane") { copyModeFor = null }
+        } else LaunchedEffect(block) { copyModeFor = null }
+    }
     val requestedMenu = menuFor
     val openPaneMenu = requestedMenu?.takeIf { it in keyboardPanes }
     val railTarget = railMenuFor?.takeIf { it in visiblePanes }
@@ -554,7 +591,8 @@ internal fun Workspace(
     // the rail's) or the pane picker. Each is a window of its own over the panes, which takes the
     // keys and the soft keyboard. A pane being moved across the overview holds them back as well.
     val overlayOpen = pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
-        confirm != null || composer != null || renaming != null || adding || removing != null || keyboardPaste != null ||
+        copyModeFor != null ||
+        confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
         linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
     // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
@@ -667,6 +705,7 @@ internal fun Workspace(
             adding -> adding = false
             removing != null -> removing = null
             renaming != null -> renaming = null
+            transferring != null -> transferring = null
             confirm != null -> confirm = null
             // A sidebar that covers the panes goes before what is open behind it.
             panesHidden -> sidebar = false
@@ -772,6 +811,7 @@ internal fun Workspace(
                 },
                 renameTab = { remote, row -> app.connectionOf(remote)?.let { rename(it, RenameTarget.OfTab(row.session, row.tab)) } },
                 moveTab = { remote, row, forward -> app.connectionOf(remote)?.let { moveTabOnePlace(it, row.session, row.tab, forward) } },
+                transferTab = { remote, row -> app.connectionOf(remote)?.let { transferring = TabTransfer(remote, it, row) } },
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
                 toggleDock = ::toggleDock,
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
@@ -965,6 +1005,7 @@ internal fun Workspace(
                     }
                     if (window != null) openPaneMenu?.let { b ->
                         PaneMenu(window, b, onDismiss = { menuFor = null }, conn = conn,
+                            onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                             onClose = ::askToCloseFromPaneMenu, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
                             beforePaste = input::finishCompositionBeforePaste)
@@ -1072,6 +1113,7 @@ internal fun Workspace(
             menu = {
                 if (window != null && focused != null) {
                     PaneMenu(window, railTarget ?: focused, onDismiss = { railMenuFor = null }, conn = conn,
+                        onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                         onClose = ::askToCloseFromPaneMenu, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
                         onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste)
@@ -1286,6 +1328,19 @@ internal fun Workspace(
             }
         })
     }
+    transferring?.let { move ->
+        val available = app.connectionOf(move.remote) === move.conn && app.removed != move.remote
+        val destinations = if (available) transferDestinations(move.conn.steady, move.row.session, move.row.tab) else emptyList()
+        TransferTabDialog(move.row.name, destinations, onDismiss = { transferring = null }) { to ->
+            // Keep any refusal visible on the host that issued the request. Never retarget a newer connection.
+            if (app.connectionOf(move.remote) === move.conn && app.removed != move.remote) {
+                if (move.remote != activeRemote) notification?.leave?.invoke()
+                app.activate(move.remote.url)
+                move.conn.op("transferWindow", "session" to move.row.session, "window" to move.row.tab, "to" to to)
+            }
+            transferring = null
+        }
+    }
     renaming?.let { r ->
         when (val t = r.target) {
             // A remote's name is the phone's own: a blank one changes nothing, so it cannot be sent.
@@ -1324,6 +1379,22 @@ internal fun UploadToast(conn: HostConnection, heard: HeardNotices? = null, wait
         val key = UploadToastKey(it)
         val wait = if (waits) rememberNoticeWait(heard, key) else null
         ToastSurface(it, modifier.waitsIn(wait), icon = Icons.Default.Upload, live = liveNotice(heard, key, wait))
+    }
+}
+
+/** Entering a tab and revealing one of its panes are independent visits: changing splits
+ * doesn't revisit the tab or a sibling that stayed visible. Resuming the workspace does. */
+@Composable
+internal fun ManualUnreadVisits(manual: ManualUnread, session: String, tab: String, panes: List<String>) {
+    LifecycleResumeEffect(manual, session, tab) {
+        manual.visit(UnreadTarget(session, tab))
+        onPauseOrDispose { }
+    }
+    for (block in panes) key(block) {
+        LifecycleResumeEffect(manual, session, tab) {
+            manual.visit(UnreadTarget(session, tab, block))
+            onPauseOrDispose { }
+        }
     }
 }
 

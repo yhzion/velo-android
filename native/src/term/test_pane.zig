@@ -97,6 +97,36 @@ test "selection then copyText returns selection" {
     try std.testing.expectEqualStrings("abc", text);
 }
 
+test "copy mode pages through local history and copies the real tracked selection" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 2, 1, 1);
+    p.setFontSizePx(10);
+    p.surface_w = 72;
+    p.surface_h = 24;
+    // Mouse reporting would turn a touch scroll into remote input.
+    p.write("\x1b[?1000hfirst\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth");
+    try std.testing.expect(p.copyModeKey(0, false));
+    try expectSelected(p, "f");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_UP, false));
+    try expectSelected(p, "t");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_UP, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, true));
+    try expectSelected(p, "fi");
+    try std.testing.expect(p.selectionBounds() != null);
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_DOWN, true));
+    try expectSelected(p, "first\nse");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_DOWN, false));
+    try expectSelected(p, "o");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_LEFT, true));
+    try expectSelected(p, "fo");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_UP, true));
+    try expectSelected(p, "third\nfo");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    try expectSelected(p, "");
+}
+
 fn expectSelected(p: *Pane, expected: []const u8) !void {
     const text = try p.selectedText(std.testing.allocator);
     defer std.testing.allocator.free(text);

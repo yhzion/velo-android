@@ -22,6 +22,7 @@ import kotlinx.serialization.json.Json
  *   [fingerprint] (`SHA256:…`) describe the key. Answered "trust" or "changed".
  * - `password`: [text] identifies the SSH username and host; answered with the password.
  * - `prompt`: a keyboard-interactive question; [echo] says whether the answer may be shown.
+ * - `notice`: passive host text; neither answering nor declining applies.
  *
  * [target] is the login, `ssh://user@host[:port]`: a saved ssh remote's URL. [retry] marks a
  * password or prompt asked again because the host refused the earlier answer in this login. A
@@ -291,7 +292,7 @@ class SshQuestions(
     }
 
     private val pendingFlow = MutableStateFlow<SshQuestion?>(null)
-    /** The question the user is asked now: the oldest that waits for them. */
+    /** The oldest unanswered question, or else a notice from a still-waiting host. */
     val pending: StateFlow<SshQuestion?> = pendingFlow.asStateFlow()
 
     private val needsAnswerFlow = MutableStateFlow(emptySet<String>())
@@ -300,6 +301,8 @@ class SshQuestions(
 
     /** The questions that wait for the user, by id, oldest first. */
     private val asked = LinkedHashMap<Long, SshQuestion>()
+    // Passive notices share the native snapshot, never the answer/notification path.
+    private val hostNotices = LinkedHashMap<Long, SshQuestion>()
     /** The ids already answered or asked; the pool's ids only grow, so one is never seen twice. */
     private val handled = HashSet<Long>()
     /**
@@ -317,8 +320,8 @@ class SshQuestions(
      */
     private val logins = HashMap<String, Boolean>()
 
-    /** True while a question waits for the user. */
-    val asking: Boolean get() = asked.isNotEmpty()
+    /** Keep polling while either kind of dialog could be withdrawn by the host. */
+    val asking: Boolean get() = asked.isNotEmpty() || hostNotices.isNotEmpty()
 
     /** The questions that wait for the user, oldest first. */
     fun waiting(): List<SshQuestion> = asked.values.toList()
@@ -337,10 +340,15 @@ class SshQuestions(
         val ids = live.mapTo(HashSet()) { it.id }
         // Timed out or withdrawn: no dialog can answer it any more. Its login stays in needsAnswer.
         asked.keys.retainAll(ids)
+        hostNotices.keys.retainAll(ids)
         handled.retainAll(ids)
         for (q in live) {
             if (!handled.add(q.id)) continue
             when (q.kind) {
+                "notice" -> {
+                    hostNotices[q.id] = q
+                    continue
+                }
                 "hostkey" -> logins[q.target] = false
                 "password", "prompt" -> logins[q.target] = true
             }
@@ -464,6 +472,7 @@ class SshQuestions(
      * installed on [background], never here.
      */
     fun connected(target: String) {
+        clearHostNotices(target)
         if (logins.remove(target) == false) {
             candidates.remove(target)
             installs.remove(target)
@@ -500,6 +509,7 @@ class SshQuestions(
 
     /** The user reconnects [target]: it no longer waits for an answer; the next login asks again if it must. */
     fun retry(target: String) {
+        clearHostNotices(target)
         if (target in needsAnswerFlow.value) settle(target)
     }
 
@@ -511,6 +521,7 @@ class SshQuestions(
 
     /** The remote [target] was removed: its questions are declined and its saved password goes with it. */
     fun removed(target: String) {
+        clearHostNotices(target)
         for (q in asked.values.filter { it.target == target }) {
             asked.remove(q.id)
             pool.answer(q.id, "", false)
@@ -532,8 +543,17 @@ class SshQuestions(
         notices.clear(target)
     }
 
+    /** Hide the message on this phone only; approval and the login stay with the host. */
+    fun hideNotice(id: Long) {
+        if (hostNotices.remove(id) != null) publish()
+    }
+
+    private fun clearHostNotices(target: String) {
+        if (hostNotices.values.removeAll { it.target == target }) publish()
+    }
+
     private fun publish() {
-        pendingFlow.value = asked.values.firstOrNull()
+        pendingFlow.value = asked.values.firstOrNull() ?: hostNotices.values.firstOrNull()
     }
 
     companion object {

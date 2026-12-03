@@ -111,7 +111,8 @@ type testServer struct {
 	kbdNotice string
 	// kbdNothing: every keyboard-interactive attempt asks nothing and is refused: 1 at once,
 	// 2 after a round with no prompts and no words.
-	kbdNothing int
+	kbdNothing    int
+	configureAuth func(*ssh.ServerConfig) // tests that hold a real authentication callback open
 }
 
 // kbdQuestion is one keyboard-interactive question and the answer the server wants.
@@ -305,6 +306,7 @@ func (s *testServer) handle(nc net.Conn) {
 	kbdEmptyRound, kbdResetLogin := s.kbdEmptyRound, s.kbdResetLogin
 	kbdDenied, kbdDeniedClose, kbdWordsFirst, kbdNotice := s.kbdDenied, s.kbdDeniedClose, s.kbdWordsFirst, s.kbdNotice
 	kbdNothing := s.kbdNothing
+	configureAuth := s.configureAuth
 	s.mu.Unlock()
 	// The connection the SSH server uses; with closeOnRefuse, refused arms it to close right
 	// after the next packet it writes, the refusal.
@@ -491,6 +493,9 @@ func (s *testServer) handle(nc net.Conn) {
 	}
 	if password == "" && len(keys) == 0 && len(kbd) == 0 {
 		cfg.NoClientAuth = true
+	}
+	if configureAuth != nil {
+		configureAuth(cfg)
 	}
 	cfg.AddHostKey(hostKey)
 	sc, chans, reqs, err := ssh.NewServerConn(conn, cfg)

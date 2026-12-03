@@ -246,7 +246,7 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 ## `rex/protocol.zig` (Model) — message builders/parsers, no I/O
 
 ```zig
-pub const api_revision = 18;
+pub const api_revision = 22;
 pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8) ![]u8; // < 512 bytes
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
 pub const Incoming = union(enum) {

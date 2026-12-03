@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
@@ -37,8 +38,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.FontSlot
 import io.github.yhzion.velo.GlyphRasterizer
+import io.github.yhzion.velo.TerminalFace
 import io.github.yhzion.velo.TerminalFont
+import io.github.yhzion.velo.faceChoices
 import io.github.yhzion.velo.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -85,6 +89,9 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     val scope = rememberCoroutineScope()
     // The application's: a shared face set keeps the manager it was made with, never the activity's.
     val assets = LocalContext.current.applicationContext.assets
+    // A null slot edits the normal family; all other slots pick a single physical face.
+    var slot by rememberSaveable { mutableStateOf<FontSlot?>(null) }
+    var choosingSlot by remember { mutableStateOf(false) }
     var all by rememberSaveable { mutableStateOf(!settings.font.fixedPitch) }
     var query by rememberSaveable { mutableStateOf("") }
     var choices by remember { mutableStateOf(TerminalFont.bundled) }
@@ -97,6 +104,11 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     fun use(font: TerminalFont) {
         if (font.id == settings.font.id) return
         settings.saveFont(font)
+        host.pushFont()
+    }
+    fun useFace(target: FontSlot, face: TerminalFace?) {
+        if (face != null && face.id == settings.styleFaces[target]?.id) return
+        settings.saveFace(target, face)
         host.pushFont()
     }
     val selected = settings.font
@@ -119,16 +131,26 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
                 choices = catalog
                 all = !imported.first().fixedPitch
                 query = ""
-                use(imported.first())
+                val family = imported.first()
+                val target = slot
+                if (target == null) use(family) else useFace(target, family.faceChoices().first())
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { error = "Could not read this font. Choose a TTF, OTF, or TTC file." }
             finally { loading = false }
         }
     }
-    val matches = remember(choices, all, query) {
-        choices.filter { (all || it.fixedPitch) && it.label.contains(query.trim(), ignoreCase = true) }
+    val visibleFonts = remember(choices, all) { if (all) choices else choices.filter { it.fixedPitch } }
+    val editingFamily = slot == null
+    val matches = remember(visibleFonts, editingFamily, query) {
+        if (editingFamily) visibleFonts.filter { it.label.contains(query.trim(), ignoreCase = true) } else emptyList()
     }
     val groups = remember(matches) { fontGroups(matches) }
+    val catalogFaces = remember(visibleFonts, editingFamily) {
+        if (editingFamily) emptyList() else visibleFonts.flatMap { it.faceChoices() }
+    }
+    val styleChoices = remember(catalogFaces, query) {
+        if (query.isBlank()) catalogFaces else catalogFaces.filter { it.label.contains(query.trim(), ignoreCase = true) }
+    }
     val frame = GroupFrame(c.divider, VeloTheme.radii.group, hairline(), VeloTheme.space.s4)
     // One scroll owner: with the IME up there may not be height left over for a nested list.
     // Keep import above the results so it is reachable even with hundreds of installed fonts.
@@ -138,17 +160,41 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     LazyColumn(Modifier.weight(1f, fill = false).testTag("font-picker-content"), contentPadding = PaddingValues(bottom = space.s24)) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = space.s8), verticalArrangement = Arrangement.spacedBy(space.s12)) {
+                Box {
+                    val label = slot?.label ?: "Normal"
+                    MenuButton("Text style: $label", { choosingSlot = true }, enabled = !loading, tag = "font-slot-menu")
+                    SelectMenu(choosingSlot, { choosingSlot = false }, listOf(null) + FontSlot.entries, slot, { it?.label ?: "Normal" }, onPick = {
+                        slot = it
+                        query = ""
+                        all = !(if (it == null) settings.font else settings.styleFaces[it]?.family ?: settings.font).fixedPitch
+                    })
+                }
                 Box(Modifier.testTag("font-search")) {
                     VeloTextField(query, { query = it }, placeholder = "Search fonts", icon = rememberVectorPainter(Icons.Default.Search),
                         tagPrefix = "font-search")
                 }
                 VeloSegmented(listOf(false, true), all, { if (it) "All fonts" else "Monospaced" }, Modifier.fillMaxWidth().testTag("font-filter"),
                     optionTag = { if (it) "font-filter-all" else "font-filter-monospaced" }, stretch = true, onPick = { all = it })
-                FontSample(selected, preview, fontSizeValue(settings.fontSize))
+                if (slot == null) FontSample(selected, preview, fontSizeValue(settings.fontSize))
+                else Text("${slot?.label}: ${settings.styleFaces[slot]?.label ?: "Automatic"}", style = VeloTheme.type.value, color = c.text)
                 VeloButton("Import font…", { importer.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !loading,
                     icon = rememberVectorPainter(Icons.Default.Upload), tag = "font-import-button")
                 error?.let { Text(it, color = c.dangerText) }
             }
+        }
+        val target = slot
+        if (target != null) {
+            val current = settings.styleFaces[target]?.id
+            item {
+                SelectMenuItem("Automatic", current == null, { useFace(target, null) }, enabled = !loading,
+                    note = "Follow the normal font")
+            }
+            if (!loading && styleChoices.isEmpty()) item { Text("No matching faces", color = c.secondary) }
+            items(styleChoices, key = { it.id }) { face ->
+                SelectMenuItem(face.label, current == face.id, { useFace(target, face) }, enabled = !loading,
+                    note = fontGroup(face.family).title)
+            }
+            return@LazyColumn
         }
         if (matches.isEmpty()) item {
             Text(if (loading) "Loading fonts…" else "No matching fonts", Modifier.padding(top = space.s12), color = c.secondary)

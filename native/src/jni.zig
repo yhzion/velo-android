@@ -743,6 +743,20 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectionBounds(
     return out;
 }
 
+export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopyModeKey(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+    key: c.jint,
+    extend: c.jboolean,
+) callconv(.c) c.jboolean {
+    const self = handleFrom(handle) orelse return 0;
+    const id = Text.init(env, block) orelse return 0;
+    defer id.deinit();
+    return @intFromBool(self.core.paneCopyModeKey(id.bytes, key, extend != 0));
+}
+
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectedText(
     env: Env,
     _: c.jclass,

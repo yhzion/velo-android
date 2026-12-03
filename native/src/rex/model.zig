@@ -409,6 +409,7 @@ pub const UiState = struct {
     server: []const u8,
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
+    can_transfer_window: bool = false,
     pane_watches: []const PaneAddress = &.{},
     sessions: []const Session,
     session: ?Id,
@@ -516,6 +517,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.server);
     try jw.objectField("account");
     try writeString(jw, state.account);
+    try jw.objectField("canTransferWindow");
+    try jw.write(state.can_transfer_window);
 
     try jw.objectField("session");
     try writeOptString(jw, state.session);

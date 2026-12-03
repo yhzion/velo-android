@@ -29,6 +29,7 @@ object VeloCore {
     @JvmStatic external fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float)
     @JvmStatic external fun paneFind(core: Long, block: String, needle: String, direction: Int): Long
     @JvmStatic external fun paneCopy(core: Long, block: String, viewport: Boolean): String
+    @JvmStatic external fun paneCopyModeKey(core: Long, block: String, key: Int, extend: Boolean): Boolean
     @JvmStatic external fun paneBracketedPaste(core: Long, block: String): Boolean
     @JvmStatic external fun paneClick(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun downloadGeneration(core: Long): Long

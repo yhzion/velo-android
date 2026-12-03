@@ -106,7 +106,7 @@ internal fun TabCaption(
                 ring = VeloTheme.surface.surface, tag = tileTag, byFace = true, stop = true,
                 contentDescription = tabTileDescription(tile, activity?.icon),
                 // With the pie, the working dots and their words give way: the tile says the program works.
-                stateDescription = activity?.badge?.let { "Unread, ${it.description}" }
+                stateDescription = activity?.badge?.unreadDescription()
                     ?: activity?.indicator?.description?.takeIf { tile.progress != null },
                 progress = tile.progress)
         }

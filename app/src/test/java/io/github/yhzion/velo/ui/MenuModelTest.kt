@@ -93,9 +93,23 @@ class MenuModelTest {
     fun aSessionsAndATabsMenuRenameAndCloseTheirOwnUnit() {
         assertEquals(listOf(SessionAction.Rename, SessionAction.Close), sessionMenu().map { it.action })
         val tab = tabMenu(true, true, true)
-        assertEquals(listOf(TabAction.Rename, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close), tab.map { it.action })
-        assertEquals(listOf("Rename…", "Move Tab Forward", "Move Tab Backward", "Close Tab"), tab.map { it.label })
+        assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close), tab.map { it.action })
+        assertEquals(listOf("Rename…", "Mark as Unread", "Move Tab Forward", "Move Tab Backward", "Close Tab"), tab.map { it.label })
         assertTrue((sessionMenu() + tab).all { it.enabled })
+    }
+
+    @Test fun transferOffersOnlyOtherListedSessionsWhileTheSourceStillOwnsTheTab() {
+        val from = SessionInfo("from", tabs = listOf(TabInfo("w")))
+        val to = SessionInfo("to")
+        val live = UiState(status = "connected", canTransferWindow = true, sessions = listOf(from, to))
+        fun choices(s: UiState) = transferDestinations(s, "from", "w")
+        assertEquals(listOf(to), choices(live))
+        assertTrue(tabMenu(true, false, false, canTransferTab(live, "from", "w")).any { it.action == TabAction.Transfer })
+        for (invalid in listOf(live.copy(status = "reconnecting"), live.copy(canTransferWindow = false),
+                live.copy(sessions = listOf(from)), live.copy(sessions = listOf(to)),
+                live.copy(sessions = listOf(from.copy(tabs = emptyList()), to.copy(tabs = from.tabs))))) {
+            assertTrue(choices(invalid).isEmpty())
+        }
     }
 
     @Test
@@ -136,7 +150,7 @@ class MenuModelTest {
     fun aSessionAndATabOfARemoteThatIsOfflineCannotBeRenamedOrClosed() {
         // Its rows may still be listed from before it went away; both items ask the remote.
         assertEquals(listOf(SessionAction.Rename, SessionAction.Close), sessionMenu(connected = false).map { it.action })
-        assertTrue((sessionMenu(connected = false) + tabMenu(false, true, true)).none { it.enabled })
+        assertEquals(listOf(TabAction.MarkUnread), (sessionMenu(connected = false) + tabMenu(false, true, true)).filter { it.enabled }.map { it.action })
     }
 
     @Test
@@ -145,11 +159,12 @@ class MenuModelTest {
 
         assertEquals(
             listOf(
-                PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.Copy, PaneAction.Paste,
+                PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Copy, PaneAction.Paste,
                 PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
             ),
             menu.map { it.action },
         )
+        assertEquals("Mark as Unread", menu.single { it.action == PaneAction.MarkUnread }.label)
         // The same words as the palette's commands for the same pane.
         assertEquals(
             listOf("Text Size Larger", "Text Size Smaller", "Text Size Reset"),
@@ -168,12 +183,12 @@ class MenuModelTest {
         val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false)
         assertEquals(online.map { it.action }, offline.map { it.action })
         assertEquals(
-            setOf(PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset),
+            setOf(PaneAction.MarkUnread, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset),
             offline.filter { it.enabled }.map { it.action }.toSet(),
         )
         // Every state of the pane: float, dock, restore in a new tab, full screen, the last pane.
         for (menu in listOf(paneMenu(true, true, 3, connected = false), paneMenu(true, false, 1, hasTiledPane = false, connected = false))) {
-            assertTrue(menu.filter { it.action !in setOf(PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset) }
+            assertTrue(menu.filter { it.action !in setOf(PaneAction.MarkUnread, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset) }
                 .none { it.enabled })
         }
     }

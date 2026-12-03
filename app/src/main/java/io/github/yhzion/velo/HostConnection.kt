@@ -467,6 +467,8 @@ class HostConnection(
         if (!destroyed) VeloCore.panePan(core, block, dxPx, dyPx, xPx, yPx)
     }
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
+    fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
+        !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)
     fun find(block: String, needle: String, direction: Int = 0): Long =
         if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction)
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)
@@ -740,9 +742,9 @@ class HostConnection(
         main.post { if (!destroyed) apply(decoded) }
     }
 
-    internal val activityReadState = io.github.yhzion.velo.ui.ActivityReadState(env.store.activityReadReceipts(url)) {
-        env.store.saveActivityReadReceipts(url, it)
-    }
+    internal val activityReadState = io.github.yhzion.velo.ui.ActivityReadState(env.store.activityReadReceipts(url),
+        io.github.yhzion.velo.ui.ManualUnread(env.store.manualUnread(url)) { env.store.saveManualUnread(url, it) },
+    ) { env.store.saveActivityReadReceipts(url, it) }
     /** Notes which Activity group each tab is in now ([io.github.yhzion.velo.ui.observeActivity]): with every state and report. */
     internal fun noteActivity() = io.github.yhzion.velo.ui.observeActivity(state, activityReadState, System.currentTimeMillis())
 

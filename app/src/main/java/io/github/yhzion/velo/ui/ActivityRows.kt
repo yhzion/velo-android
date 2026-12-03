@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -86,6 +88,8 @@ internal fun nextAgeChangeMs(atMs: Long, nowMs: Long): Long = 60_000 - Math.floo
 internal fun ActivityRow(
     entry: ActivityEntry, motion: Float, modifier: Modifier = Modifier,
     onSelect: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
+    onTransfer: (() -> Unit)? = null,
+    onMarkUnread: () -> Unit,
 ) {
     val c = VeloTheme.surface
     val type = VeloTheme.type
@@ -158,14 +162,16 @@ internal fun ActivityRow(
             }
         }
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            // Its place in its session is not what this list shows, so the moves are left to the session's list.
-            for (item in tabMenu(true, forward = false, backward = false)) {
-                val close = item.action == TabAction.Close
-                if (item.action != TabAction.Rename && !close) continue
-                VeloMenuItem(item.label, {
-                    menu = false
-                    if (close) onClose() else onRename()
-                }, icon = if (close) Icons.Default.Close else Icons.Default.Edit, enabled = item.enabled, destructive = close)
+            // Reordering is meaningful only in the session list; transferring is meaningful here too.
+            for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null)) {
+                val (icon, run) = when (item.action) {
+                    TabAction.MarkUnread -> Icons.Default.MarkEmailUnread to onMarkUnread
+                    TabAction.Rename -> Icons.Default.Edit to onRename
+                    TabAction.Transfer -> Icons.Default.DriveFileMove to (onTransfer ?: continue)
+                    TabAction.Close -> Icons.Default.Close to onClose
+                    else -> continue
+                }
+                VeloMenuItem(item.label, { menu = false; run() }, icon = icon, destructive = item.action == TabAction.Close)
             }
         }
     }
