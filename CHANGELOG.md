@@ -4,15 +4,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Added
-- Read live output from a minimized terminal on this device while the pane stays minimized on your other devices.
-- When a terminal disconnects, read the cause and reconnect above its scrollback.
-- If a remote added by QR code or address is unreachable, you can log in to Tailscale and continue connecting to the same remote.
-
-### Fixed
-- If no camera is available to scan a pairing code, Velo now offers address entry.
-
-## 2.23.0 - 2026-12-03
+## 2.23.0 - 2026-12-04
 
 ### Added
 - When an SSH host waits for approval elsewhere, you can select and copy its login message.
@@ -20,9 +12,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Move a running tab to another session on the same remote without restarting its programs.
 - Use keyboard copy mode to browse terminal history and select text without sending keys to the remote program.
 - Choose separate faces for bold, italic, and bold italic terminal text, or leave each on Automatic.
+- Read live output from a minimized terminal on this device while the pane stays minimized on your other devices.
+- When a terminal disconnects, read the cause and reconnect above its scrollback.
+- If a remote added by QR code or address is unreachable, you can log in to Tailscale and continue connecting to the same remote.
 
 ### Fixed
 - When you reopen a terminal that has large images in its history, new output and typed text appear sooner on connections to Rex servers that support compression.
+- If no camera is available to scan a pairing code, Velo now offers address entry.
 
 ## 2.22.0 - 2026-12-03
 
