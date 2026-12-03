@@ -1,0 +1,318 @@
+//! One order of every tab of every session of every connected remote (#507, epic #504), and the
+//! feel of passing from one place of it to another. The window wheel, the overview's row and its
+//! grid all walk this order, so they stop at the same places and feel the same there.
+//!
+//! Pure: the app builds the input from every remote's state and asks for the order; nothing is
+//! kept between calls.
+//!
+//! Input:
+//!   {"remotes":[{"remote":"<row id>","connected":true,
+//!                "sessions":[{"session":"session:…","tabs":["window:…"]|null}]}],
+//!    "shown":{"remote":"…","session":"…","tab":"…"}|null,
+//!    "newTabs":true}
+//! Output:
+//!   {"slots":[{"remote":"…","session":"…","tab":"window:…"|null,"group":0}],"shown":<index>|-1}
+//!
+//! Remotes come in the given order (the sidebar's), sessions and tabs in theirs. A remote that is
+//! not connected, and a session whose tabs are not known yet (`tabs: null`), add no slots. With
+//! `newTabs` each session ends with its New Tab slot (`tab: null`); the wheel asks without them.
+//! `group` numbers the sessions that have slots, from 0, across remotes: two slots of one group
+//! are tabs of one session, and passing between groups crosses a session (or remote) boundary.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+/// The feel of passing from one place of the order to the next. Its code is what crosses JNI.
+pub const Feel = enum(u8) {
+    /// Another tab of the same session: the wheel's light tick.
+    tick = 0,
+    /// Into another session, or another remote: a distinct tick.
+    boundary = 1,
+};
+
+/// The feel of passing from a slot of `from_group` to a slot of `to_group`.
+pub fn feel(from_group: i32, to_group: i32) Feel {
+    return if (from_group == to_group) .tick else .boundary;
+}
+
+const SessionIn = struct {
+    session: []const u8,
+    /// Null while the session's tabs are not known.
+    tabs: ?[]const []const u8 = null,
+};
+
+const RemoteIn = struct {
+    remote: []const u8,
+    connected: bool = false,
+    sessions: []const SessionIn = &.{},
+};
+
+const ShownIn = struct {
+    remote: []const u8,
+    session: []const u8,
+    tab: ?[]const u8 = null,
+};
+
+const Input = struct {
+    remotes: []const RemoteIn = &.{},
+    shown: ?ShownIn = null,
+    newTabs: bool = false,
+};
+
+const Slot = struct {
+    remote: []const u8,
+    session: []const u8,
+    /// Null for the session's New Tab slot.
+    tab: ?[]const u8,
+    group: u32,
+};
+
+/// The order of `input` (see the file's comment), as JSON the caller frees with `gpa`.
+/// A parse error for input that is not of that shape (JNI gives Kotlin null for it).
+pub fn order(gpa: Allocator, input: []const u8) ![]u8 {
+    const parsed = try std.json.parseFromSlice(Input, gpa, input, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    const in = parsed.value;
+
+    var slots: std.ArrayList(Slot) = .empty;
+    defer slots.deinit(gpa);
+    var shown: i64 = -1;
+    var group: u32 = 0;
+
+    for (in.remotes) |r| {
+        if (!r.connected) continue;
+        for (r.sessions) |s| {
+            const tabs = s.tabs orelse continue;
+            if (tabs.len == 0 and !in.newTabs) continue;
+            for (tabs) |t| {
+                if (shown < 0 and isShown(in.shown, r.remote, s.session, t)) shown = @intCast(slots.items.len);
+                try slots.append(gpa, .{ .remote = r.remote, .session = s.session, .tab = t, .group = group });
+            }
+            if (in.newTabs) try slots.append(gpa, .{ .remote = r.remote, .session = s.session, .tab = null, .group = group });
+            group += 1;
+        }
+    }
+
+    return std.json.Stringify.valueAlloc(gpa, .{ .slots = slots.items, .shown = shown }, .{});
+}
+
+fn isShown(shown: ?ShownIn, remote: []const u8, session: []const u8, tab: []const u8) bool {
+    const s = shown orelse return false;
+    const t = s.tab orelse return false;
+    return std.mem.eql(u8, s.remote, remote) and std.mem.eql(u8, s.session, session) and std.mem.eql(u8, t, tab);
+}
+
+// ---- tests ----
+
+const testing = std.testing;
+
+/// The order of `input`, parsed back for the checks.
+const Out = struct {
+    slots: []const Slot,
+    shown: i64,
+};
+
+fn orderOf(input: []const u8) !std.json.Parsed(Out) {
+    const text = try order(testing.allocator, input);
+    defer testing.allocator.free(text);
+    return std.json.parseFromSlice(Out, testing.allocator, text, .{ .allocate = .alloc_always });
+}
+
+fn expectSlot(slot: Slot, remote: []const u8, session: []const u8, tab: ?[]const u8, group: u32) !void {
+    try testing.expectEqualStrings(remote, slot.remote);
+    try testing.expectEqualStrings(session, slot.session);
+    if (tab) |t| {
+        try testing.expect(slot.tab != null);
+        try testing.expectEqualStrings(t, slot.tab.?);
+    } else try testing.expect(slot.tab == null);
+    try testing.expectEqual(group, slot.group);
+}
+
+const two_remotes =
+    \\{"remotes":[
+    \\  {"remote":"mac","connected":true,"sessions":[
+    \\    {"session":"session:b","tabs":["window:b2","window:b1"]},
+    \\    {"session":"session:a","tabs":["window:a1"]}]},
+    \\  {"remote":"ws","connected":true,"sessions":[
+    \\    {"session":"session:v","tabs":["window:v1","window:v2"]}]}],
+    \\ "shown":null,"newTabs":false}
+;
+
+test "remotes keep the given order, sessions and tabs theirs" {
+    const out = try orderOf(two_remotes);
+    defer out.deinit();
+    const s = out.value.slots;
+    try testing.expectEqual(@as(usize, 5), s.len);
+    try expectSlot(s[0], "mac", "session:b", "window:b2", 0);
+    try expectSlot(s[1], "mac", "session:b", "window:b1", 0);
+    try expectSlot(s[2], "mac", "session:a", "window:a1", 1);
+    try expectSlot(s[3], "ws", "session:v", "window:v1", 2);
+    try expectSlot(s[4], "ws", "session:v", "window:v2", 2);
+}
+
+test "a disconnected remote has no slots" {
+    const out = try orderOf(
+        \\{"remotes":[
+        \\  {"remote":"off","connected":false,"sessions":[{"session":"session:x","tabs":["window:x1"]}]},
+        \\  {"remote":"on","connected":true,"sessions":[{"session":"session:y","tabs":["window:y1"]}]}],
+        \\ "shown":{"remote":"off","session":"session:x","tab":"window:x1"},"newTabs":true}
+    );
+    defer out.deinit();
+    const s = out.value.slots;
+    try testing.expectEqual(@as(usize, 2), s.len);
+    try expectSlot(s[0], "on", "session:y", "window:y1", 0);
+    try expectSlot(s[1], "on", "session:y", null, 0);
+    // Its shown tab is not in the order either.
+    try testing.expectEqual(@as(i64, -1), out.value.shown);
+}
+
+test "a session with unknown tabs has no slots" {
+    const out = try orderOf(
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[
+        \\  {"session":"session:u","tabs":null},
+        \\  {"session":"session:k","tabs":["window:k1"]},
+        \\  {"session":"session:w"}]}],
+        \\ "shown":null,"newTabs":true}
+    );
+    defer out.deinit();
+    const s = out.value.slots;
+    try testing.expectEqual(@as(usize, 2), s.len);
+    // Not even a New Tab slot, and no group number of its own.
+    try expectSlot(s[0], "mac", "session:k", "window:k1", 0);
+    try expectSlot(s[1], "mac", "session:k", null, 0);
+}
+
+test "each session ends with its New Tab slot when asked" {
+    const out = try orderOf(
+        \\{"remotes":[
+        \\  {"remote":"mac","connected":true,"sessions":[
+        \\    {"session":"session:b","tabs":["window:b2","window:b1"]},
+        \\    {"session":"session:a","tabs":["window:a1"]}]},
+        \\  {"remote":"ws","connected":true,"sessions":[
+        \\    {"session":"session:v","tabs":["window:v1"]}]}],
+        \\ "shown":null,"newTabs":true}
+    );
+    defer out.deinit();
+    const s = out.value.slots;
+    try testing.expectEqual(@as(usize, 7), s.len);
+    try expectSlot(s[0], "mac", "session:b", "window:b2", 0);
+    try expectSlot(s[1], "mac", "session:b", "window:b1", 0);
+    try expectSlot(s[2], "mac", "session:b", null, 0);
+    try expectSlot(s[3], "mac", "session:a", "window:a1", 1);
+    try expectSlot(s[4], "mac", "session:a", null, 1);
+    try expectSlot(s[5], "ws", "session:v", "window:v1", 2);
+    try expectSlot(s[6], "ws", "session:v", null, 2);
+}
+
+test "no New Tab slots for the wheel" {
+    const out = try orderOf(two_remotes);
+    defer out.deinit();
+    for (out.value.slots) |slot| try testing.expect(slot.tab != null);
+}
+
+test "an empty session has only its New Tab slot when asked" {
+    const input_with =
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[
+        \\  {"session":"session:e","tabs":[]},
+        \\  {"session":"session:f","tabs":["window:f1"]}]}],
+        \\ "shown":null,"newTabs":true}
+    ;
+    const with = try orderOf(input_with);
+    defer with.deinit();
+    try testing.expectEqual(@as(usize, 3), with.value.slots.len);
+    try expectSlot(with.value.slots[0], "mac", "session:e", null, 0);
+    try expectSlot(with.value.slots[1], "mac", "session:f", "window:f1", 1);
+    try expectSlot(with.value.slots[2], "mac", "session:f", null, 1);
+
+    // Without New Tab slots it has nothing to show, and takes no group number.
+    const without = try orderOf(
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[
+        \\  {"session":"session:e","tabs":[]},
+        \\  {"session":"session:f","tabs":["window:f1"]}]}],
+        \\ "shown":null,"newTabs":false}
+    );
+    defer without.deinit();
+    try testing.expectEqual(@as(usize, 1), without.value.slots.len);
+    try expectSlot(without.value.slots[0], "mac", "session:f", "window:f1", 0);
+}
+
+test "shown is the shown tab's slot, -1 without one" {
+    const shown =
+        \\{"remotes":[
+        \\  {"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":["window:1","window:2"]}]},
+        \\  {"remote":"ws","connected":true,"sessions":[{"session":"session:a","tabs":["window:1","window:2"]}]}],
+        \\ "shown":{"remote":"ws","session":"session:a","tab":"window:2"},"newTabs":true}
+    ;
+    const out = try orderOf(shown);
+    defer out.deinit();
+    // The same ids on another remote are another place: mac's 2 slots and its New Tab come first.
+    try testing.expectEqual(@as(i64, 4), out.value.shown);
+
+    const cases = [_][]const u8{
+        // No shown tab at all.
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":["window:1"]}]}],
+        \\ "shown":null,"newTabs":true}
+        ,
+        // A shown tab that is not in the order.
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":["window:1"]}]}],
+        \\ "shown":{"remote":"mac","session":"session:a","tab":"window:9"},"newTabs":true}
+        ,
+        // A shown session with no shown tab never lands on its New Tab slot.
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":[]}]}],
+        \\ "shown":{"remote":"mac","session":"session:a","tab":null},"newTabs":true}
+        ,
+        // The shown session's tabs are not known yet.
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":null}]}],
+        \\ "shown":{"remote":"mac","session":"session:a","tab":"window:1"},"newTabs":false}
+        ,
+    };
+    for (cases) |case| {
+        const none = try orderOf(case);
+        defer none.deinit();
+        try testing.expectEqual(@as(i64, -1), none.value.shown);
+    }
+}
+
+test "groups count sessions across remotes" {
+    const out = try orderOf(
+        \\{"remotes":[
+        \\  {"remote":"a","connected":true,"sessions":[
+        \\    {"session":"session:1","tabs":["window:1"]},
+        \\    {"session":"session:2","tabs":["window:2","window:3"]}]},
+        \\  {"remote":"gone","connected":false,"sessions":[{"session":"session:9","tabs":["window:9"]}]},
+        \\  {"remote":"b","connected":true,"sessions":[
+        \\    {"session":"session:1","tabs":["window:1"]}]},
+        \\  {"remote":"c","connected":true,"sessions":[]},
+        \\  {"remote":"d","connected":true,"sessions":[
+        \\    {"session":"session:4","tabs":["window:4"]}]}],
+        \\ "shown":null,"newTabs":false}
+    );
+    defer out.deinit();
+    const groups = [_]u32{ 0, 1, 1, 2, 3 };
+    try testing.expectEqual(groups.len, out.value.slots.len);
+    for (groups, out.value.slots) |g, slot| try testing.expectEqual(g, slot.group);
+}
+
+test "feel is tick inside a group and boundary across groups" {
+    try testing.expectEqual(Feel.tick, feel(0, 0));
+    try testing.expectEqual(Feel.tick, feel(3, 3));
+    try testing.expectEqual(Feel.boundary, feel(0, 1));
+    try testing.expectEqual(Feel.boundary, feel(2, 1));
+    try testing.expectEqual(Feel.boundary, feel(0, 5));
+    // The codes that cross JNI.
+    try testing.expectEqual(@as(u8, 0), @intFromEnum(Feel.tick));
+    try testing.expectEqual(@as(u8, 1), @intFromEnum(Feel.boundary));
+}
+
+test "input that is not the order's shape is an error, not a crash" {
+    for ([_][]const u8{ "{", "[]", "not json", "{\"remotes\":[{\"connected\":true}]}" }) |bad| {
+        if (order(testing.allocator, bad)) |text| {
+            testing.allocator.free(text);
+            return error.TestExpectedError;
+        } else |_| {}
+    }
+    // Unknown fields are left alone, and missing ones take their defaults.
+    const text = try order(testing.allocator, "{\"extra\":1}");
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("{\"slots\":[],\"shown\":-1}", text);
+}

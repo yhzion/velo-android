@@ -1802,3 +1802,27 @@ export fn Java_io_github_yhzion_velo_KeySoundNative_onsets(env: Env, _: c.jclass
     env.*.*.SetLongArrayRegion.?(env, out, 0, @intCast(n * 2), &flat);
     return out;
 }
+
+// ---- io.github.yhzion.velo.GlobalTabsNative: one order of every tab (rex/GlobalTabs.zig, #507) ----
+//
+// The order crosses as JSON both ways (the input and output shapes are in GlobalTabs.zig). The
+// feel crosses as the code of global_tabs.Feel (tick 0, boundary 1).
+
+const global_tabs = @import("rex/GlobalTabs.zig");
+
+/// GlobalTabsNative.order(json: String): String?  The order of every tab the input lists; null
+/// for input that is not of its shape, or without memory.
+export fn Java_io_github_yhzion_velo_GlobalTabsNative_order(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    if (input == null) return null;
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = global_tabs.order(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// GlobalTabsNative.feel(fromGroup: Int, toGroup: Int): Int  The feel of passing from a slot of
+/// one group to a slot of another: tick 0, boundary 1.
+export fn Java_io_github_yhzion_velo_GlobalTabsNative_feel(_: Env, _: c.jclass, from_group: c.jint, to_group: c.jint) callconv(.c) c.jint {
+    return @intFromEnum(global_tabs.feel(from_group, to_group));
+}

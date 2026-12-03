@@ -85,6 +85,16 @@ internal fun stripFinger(dx: Float, dy: Float, slop: Float, pressed: Boolean, fi
 internal fun wheelTickFeedback(sdk: Int): Int =
     if (sdk >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK
 
+/**
+ * The haptic of passing from one place of the order of every tab to the next (#507, [PassFeel]): another tab of the
+ * same session is the wheel's tick ([wheelTickFeedback]); another session, or another remote, is the distinct tick of
+ * a segment where the system has it (API 34), else a context click.
+ */
+internal fun passFeedback(feel: PassFeel, sdk: Int): Int = when (feel) {
+    PassFeel.Tick -> wheelTickFeedback(sdk)
+    PassFeel.Boundary -> if (sdk >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CONTEXT_CLICK
+}
+
 /** The haptic of a pull past an end; none below API 34, where no constant says it. */
 internal fun wheelEndFeedback(sdk: Int): Int? =
     if (sdk >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE else null

@@ -49,3 +49,7 @@
 -keepclassmembers class * implements io.github.yhzion.velo.ui.RailShakeListener {
     public void onShake();
 }
+# One order of every tab (#507): GlobalTabsNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.GlobalTabsNative {
+    native <methods>;
+}
