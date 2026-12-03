@@ -32,8 +32,14 @@ data class TerminalFont(
         val CASCADIA_CODE = TerminalFont("cascadia-code", "Cascadia Code", true,
             assets = files("CascadiaCode", "Regular", "Bold", "Italic", "BoldItalic"))
         val D2CODING = TerminalFont("d2coding", "D2Coding", true, assets = files("D2CodingLigature", "Regular", "Bold"), hangul = true)
+        // OpenMono draws 341 symbols two cells wide (the arrows, the em dash, the ellipsis, the geometric shapes); the
+        // rasterizer scales a glyph wider than its cells down to fit. OpenMono Nerd adds the Nerd Font icons, one cell each.
+        val OPENMONO = TerminalFont("openmono", "OpenMono", true,
+            assets = files("OpenMono", "Regular", "Bold", "Italic", "BoldItalic"))
+        val OPENMONO_NERD = TerminalFont("openmono-nerd", "OpenMono Nerd", true,
+            assets = files("OpenMonoNerd", "Regular", "Bold", "Italic", "BoldItalic"))
         val SYSTEM = TerminalFont("system", "System monospace", true)
-        val bundled = listOf(JETBRAINS, FIRA_CODE, CASCADIA_CODE, D2CODING, SYSTEM)
+        val bundled = listOf(JETBRAINS, FIRA_CODE, CASCADIA_CODE, D2CODING, OPENMONO, OPENMONO_NERD, SYSTEM)
 
         internal fun bundledFor(id: String?): TerminalFont? =
             if (id == "jetendard") D2CODING else bundled.firstOrNull { it.id == id }

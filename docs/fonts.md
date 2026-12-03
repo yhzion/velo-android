@@ -1,8 +1,8 @@
 # Terminal fonts
 
-Velo defaults to stock JetBrains Mono and uses D2Coding for Hangul. Basic Powerline symbols still work, but Nerd Font icons are no longer bundled. On upgrade, a saved JetBrains Mono choice switches to the stock font; a saved Jetendard choice uses D2Coding.
+Velo defaults to stock JetBrains Mono and uses D2Coding for Hangul. It also bundles OpenMono and OpenMono Nerd. OpenMono Nerd has the Nerd Font icons, one cell each. OpenMono draws some symbols (the arrows, the em dash, the ellipsis, the geometric shapes) at half size in one cell. Basic Powerline symbols work in every bundled font. On upgrade, a saved JetBrains Mono choice switches to the stock font; a saved Jetendard choice uses D2Coding.
 
-To restore Nerd icons in the terminal, import your own font once on each device:
+To use another Nerd Font, import your own font once on each device:
 
 1. Obtain a Nerd Font Mono from its publisher. Extract the download and save the Regular `.ttf` file on your device (for example, `JetBrainsMonoNerdFontMono-Regular.ttf` in Downloads).
 2. In Velo, open **Settings → Appearance → Font**, then tap **Import font…**.

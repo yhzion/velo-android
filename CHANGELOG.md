@@ -11,8 +11,16 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Use keyboard copy mode to browse terminal history and select text without sending keys to the remote program.
 - Choose separate faces for bold, italic, and bold italic terminal text, or leave each on Automatic.
 
+## 2.22.0 - 2026-12-03
+
+### Added
+- OpenMono and OpenMono Nerd are new bundled terminal fonts. OpenMono Nerd includes the Nerd Font icons for prompts and status lines.
+
 ### Changed
 - A terminal with a long history shows its current screen before the rest of its scrollback loads, including when you return from another session.
+
+### Fixed
+- Switching terminal fonts many times no longer makes Velo run out of memory.
 
 ## 2.21.1 - 2026-12-03
 

@@ -63,7 +63,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - With a hardware keyboard, the command palette moves focus or full screen to any pane.
 - To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight, **Shift+arrows** to extend it, **Ctrl+C** to copy, and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
 - A screen reader names each pane, key and tab state.
-- Import a Nerd Font to bring back prompt icons ([terminal fonts](docs/fonts.md)).
+- Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).
 
 ## Get started
 
