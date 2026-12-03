@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.23.0 - 2026-12-03
+
 ### Added
 - When an SSH host waits for approval elsewhere, you can select and copy its login message.
 - Mark a tab or pane as unread to return to it later, without sending a notification.
