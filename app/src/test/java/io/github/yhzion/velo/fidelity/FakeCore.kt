@@ -110,8 +110,9 @@ fun fakeConnection(context: Context, state: UiState, url: String = "https://${st
 /** This connection shows [state] as if the core had published it: applied on the main thread's next turn. */
 private val published = java.util.Collections.synchronizedMap(java.util.WeakHashMap<HostConnection, Long>())
 
+/** The first state of a connection is generation 1, as the core's is: its accumulator starts at 0. */
 fun HostConnection.publish(state: UiState) {
-    val gen = (published[this] ?: 1L) + 1
+    val gen = (published[this] ?: 0L) + 1
     published[this] = gen
     onState(gen, true, stateJson.encodeToString(UiState.serializer(), state))
 }
