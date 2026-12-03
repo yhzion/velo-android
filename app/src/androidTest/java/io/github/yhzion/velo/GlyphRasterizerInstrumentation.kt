@@ -3,12 +3,15 @@ package io.github.yhzion.velo
 import android.app.Activity
 import android.app.Instrumentation
 import android.graphics.Paint
+import android.graphics.fonts.Font
 import android.os.Bundle
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 import kotlin.math.abs
+import kotlin.concurrent.thread
 
 /**
  * The glyph rasterizer reads its font files when they are first needed, and [GlyphRasterizer.prefetch] may read them
@@ -19,8 +22,8 @@ import kotlin.math.abs
  *   comes out byte for byte as from a rasterizer that read everything on one thread, and so does the line height.
  * - After a change of font, and back, it draws as a rasterizer made for that font.
  * - The files and faces of a font are made once per process and shared by every rasterizer (#482): drawing the bundled
- *   fonts again reads nothing, two rasterizers show one face of one font, and a prefetch of a font left meanwhile
- *   changes nothing.
+ *   fonts again reads nothing, two rasterizers show one face of one font, a prefetch of a font left meanwhile changes
+ *   nothing, and nothing a shared set keeps leads back to a rasterizer, its not-yet-made faces included.
  *
  * The reference is this same code on one thread: that it draws as before #336 rests on the same builders and fallback
  * chains, and on screens of the same terminal compared before and after.
@@ -36,6 +39,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
     override fun onStart() {
         val result = runCatching {
             readsNothingUntilAsked()
+            sharedSetsKeepNoRasterizer()
             // The thread checks come first for the fonts whose faces they race to make: a font drawn before already has its faces.
             drawsAsOneThreadWould(TerminalFont.CASCADIA_CODE)
             drawsAsOneThreadWould(TerminalFont.OPENMONO_NERD)
@@ -66,19 +70,22 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
     private fun draw(r: GlyphRasterizer, g: Glyph): ByteArray? = r.rasterize(g.text.toByteArray(), g.bold, g.italic, 18, 38, g.columns)
 
+    /** A private property of [GlyphRasterizer]'s companion by name: the compiler keeps it in the outer class or in the companion itself. */
+    private fun companionValue(name: String): Any {
+        val owner = GlyphRasterizer::class.java
+        val companion = owner.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
+        val field = owner.declaredFields.find { it.name == name } ?: companion.javaClass.declaredFields.single { it.name == name }
+        field.isAccessible = true
+        return field.get(companion)!!
+    }
+
     /**
      * The bundled font files read so far in this process, each with the font its read made: every rasterizer shares
      * them (#482).
      */
     @Suppress("UNCHECKED_CAST")
-    private fun readFonts(): Map<String, Any> {
-        // The compiler keeps a companion object's private property in the outer class or in the companion itself.
-        val owner = GlyphRasterizer::class.java
-        val companion = owner.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
-        val field = owner.declaredFields.find { it.name == "files" } ?: companion.javaClass.declaredFields.single { it.name == "files" }
-        field.isAccessible = true
-        return (field.get(companion) as Map<String, Lazy<*>>).filterValues { it.isInitialized() }.mapValues { it.value.value as Any }
-    }
+    private fun readFonts(): Map<String, Any> =
+        (companionValue("files") as Map<String, Lazy<*>>).filterValues { it.isInitialized() }.mapValues { it.value.value as Any }
 
     private fun readsNothingUntilAsked() {
         val before = readFonts().keys
@@ -171,6 +178,64 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
         val again = readFonts()
         val reread = again.filter { (path, file) -> read[path] !== file }.keys
         check(again.keys == read.keys && reread.isEmpty()) { "Drawing the bundled fonts again read $reread and ${again.keys - read.keys}" }
+    }
+
+    /**
+     * What [root] keeps: every object reachable from it through instance fields, array elements and the entries of
+     * collections and maps, as far as Velo's own classes, Kotlin's and the Java collections go: a lambda's captured
+     * values and a lazy value's initializer are among them. Anything else is kept as a leaf and not opened: what a
+     * framework object holds is not ours.
+     */
+    private fun keeps(root: Any): Set<Any> {
+        val kept = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        fun walk(any: Any) {
+            if (!kept.add(any)) return
+            val name = any.javaClass.name
+            val open = any is Array<*> || any is Collection<*> || any is Map<*, *> ||
+                name.startsWith("io.github.yhzion.velo") || name.startsWith("kotlin.")
+            if (!open) return
+            when (any) {
+                is Array<*> -> any.filterNotNull().forEach(::walk)
+                is Collection<*> -> any.filterNotNull().forEach(::walk)
+                is Map<*, *> -> { any.keys.filterNotNull().forEach(::walk); any.values.filterNotNull().forEach(::walk) }
+                else -> generateSequence(any.javaClass as Class<*>) { it.superclass }.takeWhile { it != Any::class.java }.forEach { c ->
+                    c.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }.forEach { f ->
+                        f.isAccessible = true
+                        f.get(any)?.let(::walk)
+                    }
+                }
+            }
+        }
+        walk(root)
+        return kept
+    }
+
+    /**
+     * A shared set outlives the rasterizer that made it (#482), so nothing it keeps may lead back to one. A
+     * rasterizer selects the system's font, an installed one and each bundled font, which makes their sets and asks
+     * for no face yet, so the faces not made before are still lazy initializers. The font files read so far are
+     * walked the same way. The walk itself must find the rasterizer that a lambda and an unmade lazy value keep.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun sharedSetsKeepNoRasterizer() {
+        val assets = targetContext.assets
+        val maker = GlyphRasterizer(assets)
+        val installed = TerminalFont("probe-installed", "Probe", true, faces = listOf(Font.Builder(assets, TerminalFont.OPENMONO.assets.first()).build()))
+        val fonts = listOf(TerminalFont.SYSTEM, installed) + TerminalFont.bundled.filter { it.assets.isNotEmpty() }
+        for (font in fonts) maker.font = font
+        val ids = fonts.map { it.id }
+        val sets = companionValue("faceSets") as Map<String, Any>
+        check(sets.keys.containsAll(ids)) { "No shared set for ${ids - sets.keys}" }
+        val held = GlyphRasterizer(assets)
+        val holds: () -> Any = { held }
+        check(keeps(holds).any { it === held } && keeps(lazy { held }).any { it === held }) { "The walk missed the rasterizer a lambda and an unmade lazy value keep" }
+        val files = companionValue("files") as Map<String, Any>
+        check(files.isNotEmpty()) { "No font file was read: the files are not checked" }
+        val shared: List<Pair<String, Any>> = ids.map { it to sets.getValue(it) } + files.map { "file ${it.key}" to it.value }
+        for ((what, thing) in shared) {
+            val kept = keeps(thing)
+            check(kept.none { it is GlyphRasterizer }) { "The shared faces of $what keep ${kept.count { it is GlyphRasterizer }} rasterizer(s)" }
+        }
     }
 
     /**
