@@ -1826,3 +1826,18 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_order(env: Env, _: c.jclas
 export fn Java_io_github_yhzion_velo_GlobalTabsNative_feel(_: Env, _: c.jclass, from_group: c.jint, to_group: c.jint) callconv(.c) c.jint {
     return @intFromEnum(global_tabs.feel(from_group, to_group));
 }
+
+/// VeloCore.demandBlocks(core: Long, json: String)
+/// The blocks of sessions the core does not show that the app draws now, as
+/// `{"blocks":[{"session":"session:…","block":"block:…"}]}`: the whole set (`Core.demandBlocks`).
+export fn Java_io_github_yhzion_velo_core_VeloCore_demandBlocks(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    json: c.jstring,
+) callconv(.c) void {
+    const self = handleFrom(handle) orelse return;
+    const json_text = Text.init(env, json) orelse return;
+    defer json_text.deinit();
+    self.core.demandBlocks(json_text.bytes);
+}

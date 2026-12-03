@@ -352,11 +352,20 @@ pub fn worstActivity(result: json.Value) Report {
 
 // ------------------------------------------------------------------------- Core
 
-/// One terminal block of the selected session.
+/// One terminal block with a pane and a data stream: a block of the selected session, or
+/// a block of another session that the app demands (`watched`).
 const Entry = struct {
     core: *Core,
     /// Block id; also the key in `Core.entries`.
     id: []u8,
+    /// The session the block is of (owned): its `data.connect` names it.
+    session: []u8,
+    /// A block of a session the core does not show, streamed because the app demands it
+    /// (`Core.demanded`): it is drawn and nothing else. No input goes to it, the size rules
+    /// send nothing for it, and it has no record in `Core.blocks`: what its tab shows comes
+    /// from its lead (`Core.leads`). Showing its session makes it a pane like any other,
+    /// on the same stream (`promote`), and the other way round (`demote`).
+    watched: bool = false,
     /// Names the entry in pending requests (an id would dangle once the block is gone).
     serial: u64,
     pane: *pane.Pane,
@@ -407,7 +416,8 @@ const Entry = struct {
 };
 
 /// What the core knows of a session it does not show: its view, read again when a
-/// `session_view_changed` of that session names a newer revision. No panes, no streams.
+/// `session_view_changed` of that session names a newer revision. No panes and no streams
+/// but those of the blocks the app demands (`Core.demanded`).
 const Follow = struct {
     /// Session id; also the key in `Core.follows`.
     session: []u8,
@@ -1061,7 +1071,8 @@ pub const Core = struct {
     want_revision: i64 = -1,
     view_inflight: bool = false,
     view_again: bool = false,
-    /// The sessions the core does not show, by session id. Empty for a parked core.
+    /// The sessions the core does not show, by session id: every listed session but the
+    /// selected one, also for a parked core, which shows none (#518).
     follows: std.StringHashMapUnmanaged(*Follow) = .empty,
     /// Lead blocks of the followed sessions' tabs, by block id.
     leads: std.StringHashMapUnmanaged(*Lead) = .empty,
@@ -1085,7 +1096,15 @@ pub const Core = struct {
     resume_pending: bool = false,
 
     // Panes.
+    /// By block id: the terminal blocks of the selected session's view, and the demanded
+    /// blocks of the other sessions that their followed views draw (`Entry.watched`).
     entries: std.StringHashMapUnmanaged(*Entry) = .empty,
+    /// The blocks of sessions the core does not show that the app wants streamed now
+    /// (`demandBlocks`): block id → session id, both owned. The app's wish, kept as given:
+    /// a block has a pane only while the view of its session draws it as a terminal, and a
+    /// block of the selected session is a pane by its view, whatever this holds. It outlives
+    /// the control connection; another server or `destroy` drops it.
+    demanded: std.StringHashMapUnmanaged([]u8) = .empty,
     /// Block id → what the UI shows for it. Keys and text are owned by the entries.
     blocks: std.StringHashMapUnmanaged(model.BlockInfo) = .empty,
     /// Operating system account the server runs as; "" until `server.whoami` answers.
@@ -1160,6 +1179,7 @@ pub const Core = struct {
         self.pending.deinit(gpa);
         self.sessions.deinit(gpa);
         self.entries.deinit(gpa);
+        self.demanded.deinit(gpa);
         self.attached.deinit(gpa);
         self.dropPicked();
         self.follows.deinit(gpa);
@@ -1235,6 +1255,64 @@ pub const Core = struct {
         self.show(session);
     }
 
+    /// The blocks of sessions the core does not show that the app draws now, as
+    /// `{"blocks":[{"session":"session:…","block":"block:…"}]}`: the whole set, which
+    /// replaces the one before. Each terminal block of it that the view of its session
+    /// draws gets a pane and a data stream, with a ticket asked for in that session, also
+    /// while the core is parked. A block that left the set loses them, and so does one that
+    /// leaves its session's view while it is still in the set. A block of the selected
+    /// session is a pane already: naming it opens no second stream, and leaving it out stops
+    /// none. Showing the session of a demanded block keeps its stream. A text of another
+    /// shape changes nothing.
+    pub fn demandBlocks(self: *Core, text: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const value = json.parseFromSliceLeaky(json.Value, arena.allocator(), text, .{}) catch return;
+        const list = model.get(value, "blocks") orelse return;
+        if (list != .array) return;
+
+        self.lock.lock();
+        defer self.release();
+        if (self.quit) return;
+        const gpa = self.gpa;
+        var next: std.StringHashMapUnmanaged([]u8) = .empty;
+        for (list.array.items) |item| {
+            const session = model.str(model.get(item, "session")) orelse continue;
+            const block = model.str(model.get(item, "block")) orelse continue;
+            if (session.len == 0 or block.len == 0 or next.contains(block)) continue;
+            const id = gpa.dupe(u8, block) catch continue;
+            const owner = gpa.dupe(u8, session) catch {
+                gpa.free(id);
+                continue;
+            };
+            next.put(gpa, id, owner) catch {
+                gpa.free(owner);
+                gpa.free(id);
+            };
+        }
+        var same = next.count() == self.demanded.count();
+        var it = next.iterator();
+        while (same) {
+            const kv = it.next() orelse break;
+            const held = self.demanded.get(kv.key_ptr.*) orelse "";
+            same = std.mem.eql(u8, held, kv.value_ptr.*);
+        }
+        if (same) return freeDemand(gpa, &next);
+        freeDemand(gpa, &self.demanded);
+        self.demanded = next;
+        self.syncWatched();
+    }
+
+    fn freeDemand(gpa: Allocator, set: *std.StringHashMapUnmanaged([]u8)) void {
+        var it = set.iterator();
+        while (it.next()) |kv| {
+            gpa.free(kv.key_ptr.*);
+            gpa.free(kv.value_ptr.*);
+        }
+        set.deinit(gpa);
+        set.* = .empty;
+    }
+
     /// Handle one control message text as the receive loop does, without a socket.
     /// Test seam: lets host tests drive responses and events through the real handlers.
     pub fn receive(self: *Core, text: []const u8) void {
@@ -1286,8 +1364,9 @@ pub const Core = struct {
                     if (p.* == .create_session) p.create_session = false;
                 }
                 self.auto_pick = false;
-                // Parked: with no session selected there is no pane and no stream, and
-                // none is followed either. Every attachment stays (#505).
+                // Parked: with no session selected the only panes and streams left are
+                // those of demanded blocks. Every attachment stays (#505), and every
+                // session is followed, so that the state lists their tabs (#518).
                 self.setSelected(null);
             },
             .resume_session => |preferred| {
@@ -1721,7 +1800,8 @@ pub const Core = struct {
         };
         if (!self.quit and self.ready and self.stashed.contains(block)) {
             if (!self.entries.contains(block)) {
-                self.createEntry(block, null);
+                // A stashed block is one of the selected session's view.
+                if (self.selected) |session| self.createEntry(block, session, null, false);
                 if (self.entries.get(block)) |entry| entry.minimized_preview = true;
             }
             if (self.entries.get(block)) |entry| if (entry.minimized_preview) {
@@ -1797,6 +1877,8 @@ pub const Core = struct {
         defer self.release();
         const entry = self.entries.get(block) orelse return;
         const input = entry.pane.pan(dx, dy, x, y) orelse return;
+        // A watched pane scrolls what it holds; nothing goes to its program.
+        if (entry.watched) return;
         const session = self.selected orelse return;
         const stream = entry.stream orelse return;
         if (!self.ready or self.resume_pending or !stream.live_snapshot.load(.acquire)) return;
@@ -1811,7 +1893,7 @@ pub const Core = struct {
     pub fn paneClick(self: *Core, block: []const u8, x: f32, y: f32) bool {
         self.lock.lock();
         defer self.release();
-        const entry = self.entries.get(block) orelse return false;
+        const entry = self.shownEntry(block) orelse return false;
         // A terminal another device sized is taken by this very tap (the `touch` op): the program is
         // refitted before a click could reach it, and the cell would hold something else then.
         // That tap only takes the terminal; the next one clicks.
@@ -1953,7 +2035,7 @@ pub const Core = struct {
             pending.again = true;
             return;
         }
-        if (!self.ready or self.resume_pending) return;
+        if (!self.ready or self.resume_pending or entry.watched) return;
         const session = self.selected orelse return;
         const mode = protocol.blockCall(self.gpa, session, entry.id) catch return;
         const mode_id = self.next_id;
@@ -2023,7 +2105,7 @@ pub const Core = struct {
     /// The directory the tab of `block` shows, as an absolute path; null without one. The
     /// result lives in `buf`.
     fn newTabCwd(self: *Core, block: []const u8, buf: []u8) ?[]const u8 {
-        const cwd = if (self.entries.get(block)) |entry|
+        const cwd = if (self.shownEntry(block)) |entry|
             entry.cwd
         else if (self.leads.get(block) orelse self.beside.get(block) orelse self.stashed.get(block)) |lead|
             lead.cwd
@@ -2055,7 +2137,7 @@ pub const Core = struct {
 
     fn composerGeneration(self: *Core, session: []const u8, block: []const u8) u64 {
         if (self.quit or !self.ready or self.status != .connected or self.resume_pending or
-            !self.isSelected(session) or !self.entries.contains(block)) return 0;
+            !self.isSelected(session) or self.shownEntry(block) == null) return 0;
         const focused = focusedBlock(self.view) orelse return 0;
         return if (std.mem.eql(u8, focused, block)) self.composer_gen else 0;
     }
@@ -2095,7 +2177,7 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         if (self.download_cancel.load(.acquire) != generation) return error.Canceled;
-        if (!self.entries.contains(block)) return error.UnknownBlock;
+        if (self.shownEntry(block) == null) return error.UnknownBlock;
         if (self.download != null) return error.Busy;
         const session = self.selected orelse return error.NotConnected;
         var random: [16]u8 = undefined;
@@ -2208,7 +2290,7 @@ pub const Core = struct {
                 continue;
             }
             defer self.lock.unlock();
-            if (!self.entries.contains(block)) return error.UnknownBlock;
+            if (self.shownEntry(block) == null) return error.UnknownBlock;
             if (!self.ready) return error.NotConnected;
             break try self.gpa.dupe(u8, self.selected orelse return error.NotConnected);
         };
@@ -3769,8 +3851,10 @@ pub const Core = struct {
                     entry.ticket_len = ticket.?.len;
                     entry.ticket_state = .ready;
                 } else {
-                    // `not_found` is a block that closed while the request was on its way.
-                    if (err) |e| if (!std.mem.eql(u8, e.code, "not_found")) self.noteResponseError(e);
+                    // `not_found` is a block that closed while the request was on its way. A
+                    // block that is only looked at is nothing the user asked for: its stream
+                    // tries again, and nothing is reported.
+                    if (err) |e| if (!entry.watched and !std.mem.eql(u8, e.code, "not_found")) self.noteResponseError(e);
                     entry.ticket_state = .failed;
                 }
                 self.lock.signal();
@@ -3939,6 +4023,7 @@ pub const Core = struct {
         self.syncAttachments();
         // Every other session's view is read once per connection; events keep it current.
         self.syncFollows();
+        self.restartWatched();
 
         if (self.refresh_pending) {
             self.refresh_pending = false;
@@ -4020,9 +4105,9 @@ pub const Core = struct {
                 if (mine) if (next) |n| self.show(n) else self.setSelected(null);
                 self.requestList();
             },
-            // Only the selected session has panes; no other session reaches the size rules.
+            // Only the panes of the selected session reach the size rules.
             .block_owner_changed => if (mine) {
-                const entry = self.entries.get(model.str(model.get(payload, "block_id")) orelse return) orelse return;
+                const entry = self.shownEntry(model.str(model.get(payload, "block_id")) orelse return) orelse return;
                 entry.size.owned = self.isMe(model.str(model.get(payload, "owner")));
             },
             .block_event => {
@@ -4050,7 +4135,7 @@ pub const Core = struct {
                 if (std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "block_event") and
                     std.mem.eql(u8, model.str(model.get(payload, "block_event_name")) orelse "", "title_changed"))
                 {
-                    const entry = self.entries.get(model.str(model.get(payload, "block_id")) orelse return) orelse return;
+                    const entry = self.shownEntry(model.str(model.get(payload, "block_id")) orelse return) orelse return;
                     self.requestEntryTitle(entry);
                 }
             } else if (self.follows.get(session.?)) |follow| {
@@ -4153,7 +4238,7 @@ pub const Core = struct {
     /// only part of what the methods return, so each one asks for the whole answer.
     fn handleBlockEvent(self: *Core, payload: json.Value) void {
         const block = model.str(model.get(payload, "block_id")) orelse return;
-        const entry = self.entries.get(block) orelse {
+        const entry = self.shownEntry(block) orelse {
             // A minimized pane: named in the state, with no pane to refresh.
             if (self.stashed.get(block)) |lead| self.leadEvent(lead, payload);
             return;
@@ -4222,7 +4307,8 @@ pub const Core = struct {
     /// Publish what `entry` knows about its block. Entries with nothing to say have no
     /// record, so the UI falls back to the block's label.
     fn syncBlockInfo(self: *Core, entry: *Entry) void {
-        if (entry.removed) return;
+        // The tab of a watched block shows what its lead knows.
+        if (entry.removed or entry.watched) return;
         self.blocks.put(self.gpa, entry.id, .{
             .title = entry.title,
             .program = entry.program,
@@ -4299,7 +4385,8 @@ pub const Core = struct {
         self.sessions.clearRetainingCapacity();
     }
 
-    /// Change the selected session: its view and panes go away.
+    /// Change the selected session: its view and panes go away, but for the panes of
+    /// blocks the app demands (`demanded`), which go on streaming.
     fn setSelected(self: *Core, session: ?[]const u8) void {
         self.invalidateComposerLocked();
         const gpa = self.gpa;
@@ -4311,8 +4398,9 @@ pub const Core = struct {
             const other = copy == null or !std.mem.eql(u8, o, copy.?);
             // While its panes are still known: their terminals are let go.
             if (other) self.disownPanes(o);
-            // Before its panes go: the tabs keep what the panes knew.
-            if (copy != null and other) self.handOver(o);
+            // Before its panes go: the tabs keep what the panes knew. Also for a core that
+            // shows no session from here on (#518).
+            if (other) self.handOver(o);
             gpa.free(o);
         }
         self.resume_pending = false;
@@ -4340,6 +4428,8 @@ pub const Core = struct {
         self.selected = null;
         self.select_gen += 1;
         self.auto_pick = true;
+        // Its blocks are this server's: before the panes go, so that none stays for it.
+        freeDemand(self.gpa, &self.demanded);
         self.clearView();
         self.clearFollows();
         self.clearAttachments();
@@ -4404,12 +4494,15 @@ pub const Core = struct {
     /// its size. Showing the session again takes them as a first surface does. Tunnel
     /// blocks are not panes and stay claimed.
     fn disownPanes(self: *Core, session: []const u8) void {
-        if (!self.ready or !self.isAttached(session) or self.entries.count() == 0) return;
+        if (!self.ready or !self.isAttached(session)) return;
         const gpa = self.gpa;
         var blocks: std.ArrayList(model.Id) = .empty;
         defer blocks.deinit(gpa);
-        var it = self.entries.keyIterator();
-        while (it.next()) |id| blocks.append(gpa, id.*) catch return;
+        var it = self.entries.valueIterator();
+        // A watched block is of another session, and nothing of it was ever taken. A pane
+        // that goes on as a watched one (its block is demanded) is given up like the rest.
+        while (it.next()) |entry| if (!entry.*.watched) blocks.append(gpa, entry.*.id) catch return;
+        if (blocks.items.len == 0) return;
         // The same order whatever the map's: one request reads like the next.
         std.mem.sort(model.Id, blocks.items, {}, struct {
             fn before(_: void, a: model.Id, b: model.Id) bool {
@@ -4610,8 +4703,9 @@ pub const Core = struct {
     // the view of every other session once per connection and again when a
     // `session_view_changed` of that session names a newer revision, and it keeps the lead
     // block of each of their tabs current from that block's events (event scope `all`).
-    // Nothing here makes a pane, opens a data stream, or reaches the size rules. A core
-    // without a selected session follows none.
+    // Nothing here reaches the size rules, and the only panes and data streams of these
+    // sessions are those of the blocks the app demands (`keepDemanded`). A parked core,
+    // which shows no session, follows them all, so its state lists every tab (#518).
 
     /// The view the state shows for `session`: the selected session's own, else the
     /// followed one. A session selected before its followed view was read keeps its follow
@@ -4736,20 +4830,19 @@ pub const Core = struct {
     }
 
     /// Make `follows` match the session list: one per session other than the selected
-    /// one, none without a selected session. Asks for each view not asked for on this
-    /// connection.
+    /// one, also for a parked core, which shows none and follows them all (#518). Asks for
+    /// each view not asked for on this connection.
     fn syncFollows(self: *Core) void {
         // Removing invalidates the iterator: start over after each removal.
         sweep: while (true) {
             var it = self.follows.valueIterator();
             while (it.next()) |f| {
-                if (self.selected != null and self.listed(f.*.session)) continue;
+                if (self.listed(f.*.session)) continue;
                 self.dropFollow(f.*.session);
                 continue :sweep;
             }
             break;
         }
-        if (self.selected == null) return;
         for (self.sessions.items) |s| {
             if (self.isSelected(s.id)) continue;
             const follow = self.follows.get(s.id) orelse self.createFollow(s.id) orelse continue;
@@ -4783,6 +4876,8 @@ pub const Core = struct {
         self.gpa.free(follow.session);
         self.gpa.destroy(follow);
         self.dirty = true;
+        // Without its view a demanded block of the session has nothing to be drawn from.
+        self.syncWatched();
     }
 
     fn clearFollows(self: *Core) void {
@@ -4849,6 +4944,8 @@ pub const Core = struct {
         follow.view = parsed;
         self.dirty = true;
         self.syncLeads(follow);
+        // A demanded block the view draws now starts; one it no longer draws stops.
+        self.syncWatched();
     }
 
     /// Make `leads` match the tabs of `follow`'s view: one per tab whose lead block is a
@@ -4913,7 +5010,7 @@ pub const Core = struct {
         // Only its process is asked about a block beside a followed tab's lead (#226).
         const full = map != &self.beside;
         // The pane of a session shown until now knows its block already.
-        if (self.entries.get(block)) |entry| {
+        if (self.shownEntry(block)) |entry| {
             self.setText(&lead.program, entry.program);
             self.setText(&lead.cwd, entry.cwd);
             lead.agent = entry.agent;
@@ -5041,7 +5138,8 @@ pub const Core = struct {
     // ------------------------------------------------------------------- panes
 
     /// Make `entries` match the terminal blocks of the view: new blocks get a pane and
-    /// a data stream, blocks that left every window lose theirs.
+    /// a data stream, blocks that left every window lose theirs. The demanded blocks of
+    /// the other sessions keep theirs (`keepDemanded`).
     fn reconcile(self: *Core, tickets: ?json.Value, reattached: bool) void {
         var it = self.entries.valueIterator();
         while (it.next()) |entry| entry.*.seen = false;
@@ -5055,6 +5153,8 @@ pub const Core = struct {
                 }
                 if (entry.seen) continue;
                 entry.seen = true;
+                // Demanded until now: its stream goes on as this pane's.
+                if (entry.watched) self.promote(entry, view.session);
                 // Its stream ended (say, a server restart): open a new one.
                 if (entry.stream) |stream| {
                     if (reattached) stream.restart();
@@ -5067,11 +5167,12 @@ pub const Core = struct {
                     if (entry.pane.hidePreedit()) self.checkPreedit(entry);
                 }
             } else {
-                self.createEntry(b.id, ticketFor(tickets, b.id));
+                self.createEntry(b.id, view.session, ticketFor(tickets, b.id), false);
             }
             // The view names each block's owner; a block this client made is its own.
             if (self.entries.get(b.id)) |entry| entry.size.owned = self.isMe(b.owner);
         };
+        self.keepDemanded();
         // Before the panes go: a pane minimized now starts from what it knew.
         self.syncStashed(reattached);
 
@@ -5120,6 +5221,117 @@ pub const Core = struct {
         }
     }
 
+    // ------------------------------------------- demanded blocks of other sessions
+    //
+    // The app draws tabs of sessions the core does not show (the cards of the overview and
+    // of the window wheel, #504) and names their terminal blocks with `demandBlocks`. Each
+    // of them that the followed view of its session draws has an entry here as a pane of the
+    // selected session has: a pane and a data stream, whose ticket is asked for in the
+    // block's own session, which is attached as every session is (#505). Such an entry is
+    // `watched`: looked at only. What its tab shows in the state stays its lead's.
+
+    /// The followed view of `view` draws `block` as a terminal (not in a minimized layer).
+    fn drawsTerminal(view: *const model.View, block: []const u8) bool {
+        for (view.windows) |w| for (w.blocks) |b| {
+            if (b.terminal and std.mem.eql(u8, b.id, block)) return true;
+        };
+        return false;
+    }
+
+    /// Mark the entries of the demanded blocks that the views of their sessions draw, and
+    /// make the ones that are missing. A pane of the session shown until now that is
+    /// demanded stays, looked at only (`demote`). The selected session's own view decides
+    /// for its blocks.
+    fn keepDemanded(self: *Core) void {
+        var it = self.demanded.iterator();
+        while (it.next()) |kv| {
+            const block = kv.key_ptr.*;
+            const session = kv.value_ptr.*;
+            const selected = self.isSelected(session);
+            if (selected and self.view != null) continue;
+            // Selected and not shown yet: the view it was followed with still holds.
+            const view = self.viewOf(session) orelse continue;
+            if (!drawsTerminal(view, block)) continue;
+            const entry = self.entries.get(block) orelse {
+                self.createEntry(block, session, null, true);
+                continue;
+            };
+            // The local viewer of a minimized pane is the shown session's.
+            if (entry.minimized_preview) continue;
+            entry.seen = true;
+            if (!entry.watched) {
+                if (selected) continue;
+                self.demote(entry);
+            }
+            self.setEntrySession(entry, session);
+            if (entry.stream == null) self.startStream(entry, null);
+        }
+    }
+
+    /// The demand or a followed view changed: make the watched entries match. The panes of
+    /// the selected session are left as they are.
+    fn syncWatched(self: *Core) void {
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry| {
+            if (entry.*.watched) entry.*.seen = false;
+        }
+        self.keepDemanded();
+        // Removing invalidates the iterator: start over after each removal.
+        sweep: while (true) {
+            var rest = self.entries.valueIterator();
+            while (rest.next()) |entry| {
+                if (!entry.*.watched or entry.*.seen) continue;
+                self.removeEntry(entry.*);
+                continue :sweep;
+            }
+            break;
+        }
+    }
+
+    /// A new control connection: the streams of the watched entries may have died with the
+    /// old one, as those of the shown session's panes (`reconcile` restarts these).
+    fn restartWatched(self: *Core) void {
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry| {
+            if (!entry.*.watched) continue;
+            if (entry.*.stream) |stream| stream.restart() else self.startStream(entry.*, null);
+        }
+    }
+
+    /// The session of the watched `entry` is shown: it is a pane of `session` from here on,
+    /// on the stream it has. It starts from what its tab showed and asks as a pane made now.
+    fn promote(self: *Core, entry: *Entry, session: []const u8) void {
+        entry.watched = false;
+        self.setEntrySession(entry, session);
+        self.inherit(entry);
+        self.requestBlockInfo(entry);
+    }
+
+    /// The session of `entry` is no longer shown and its block is demanded: it is looked at
+    /// only from here on, on the stream it has. Its lead holds what the pane knew
+    /// (`handOver`), so its record leaves `blocks`; input not sent yet is dropped.
+    fn demote(self: *Core, entry: *Entry) void {
+        entry.watched = true;
+        _ = self.blocks.remove(entry.id);
+        entry.input.clearRetainingCapacity();
+        entry.preedit_ask = null;
+        _ = entry.pane.hidePreedit();
+        self.dirty = true;
+    }
+
+    fn setEntrySession(self: *Core, entry: *Entry, session: []const u8) void {
+        if (std.mem.eql(u8, entry.session, session)) return;
+        const copy = self.gpa.dupe(u8, session) catch return;
+        self.gpa.free(entry.session);
+        entry.session = copy;
+    }
+
+    /// The pane of `block` in the selected session; a block that is only watched has none.
+    fn shownEntry(self: *const Core, block: []const u8) ?*Entry {
+        const entry = self.entries.get(block) orelse return null;
+        return if (entry.watched) null else entry;
+    }
+
     fn ticketFor(tickets: ?json.Value, block: []const u8) ?[]const u8 {
         for (model.items(tickets)) |t| {
             const id = model.str(model.get(t, "block_id")) orelse continue;
@@ -5128,7 +5340,9 @@ pub const Core = struct {
         return null;
     }
 
-    fn createEntry(self: *Core, block: []const u8, ticket: ?[]const u8) void {
+    /// A pane and a data stream for `block` of `session`. `watched`: a demanded block of a
+    /// session the core does not show, which asks the server nothing about its block.
+    fn createEntry(self: *Core, block: []const u8, session: []const u8, ticket: ?[]const u8, watched: bool) void {
         const gpa = self.gpa;
         const p = pane.Pane.create(gpa, self.host.glyphs) catch return;
         p.setThreadTag(pane.Trace.blockTag(block));
@@ -5140,23 +5354,33 @@ pub const Core = struct {
             gpa.destroy(entry);
             return p.destroy();
         };
-        entry.* = .{ .core = self, .id = id, .serial = self.next_serial, .pane = p };
+        const owner = gpa.dupe(u8, session) catch {
+            gpa.free(id);
+            gpa.destroy(entry);
+            return p.destroy();
+        };
+        entry.* = .{ .core = self, .id = id, .session = owner, .watched = watched, .serial = self.next_serial, .pane = p };
         self.entries.put(gpa, id, entry) catch return self.destroyEntry(entry);
-        // A tab of a session followed until now, or a pane shown again: start from what
-        // its row or its capsule showed.
-        if (self.stashed.get(block) orelse self.leads.get(block) orelse self.beside.get(block)) |lead| {
-            if (lead.title) |title| _ = self.setTitle(&entry.title, title);
-            self.setText(&entry.program, lead.program);
-            self.setText(&entry.cwd, lead.cwd);
-            entry.agent = lead.agent;
-            _ = entry.tab_report.replace(gpa, lead.tab_report) catch false;
-            entry.activity = lead.activity;
-            entry.since = lead.since;
-            self.syncBlockInfo(entry);
-        }
-        self.requestBlockInfo(entry);
         self.next_serial += 1;
+        if (!watched) {
+            self.inherit(entry);
+            self.requestBlockInfo(entry);
+        }
         self.startStream(entry, ticket);
+    }
+
+    /// A tab of a session followed until now, or a pane shown again: `entry` starts from
+    /// what its row or its capsule showed.
+    fn inherit(self: *Core, entry: *Entry) void {
+        const lead = self.stashed.get(entry.id) orelse self.leads.get(entry.id) orelse self.beside.get(entry.id) orelse return;
+        if (lead.title) |title| _ = self.setTitle(&entry.title, title);
+        self.setText(&entry.program, lead.program);
+        self.setText(&entry.cwd, lead.cwd);
+        entry.agent = lead.agent;
+        _ = entry.tab_report.replace(self.gpa, lead.tab_report) catch false;
+        entry.activity = lead.activity;
+        entry.since = lead.since;
+        self.syncBlockInfo(entry);
     }
 
     fn startStream(self: *Core, entry: *Entry, ticket: ?[]const u8) void {
@@ -5194,6 +5418,7 @@ pub const Core = struct {
         if (entry.title) |title| gpa.free(title);
         gpa.free(entry.program);
         gpa.free(entry.cwd);
+        gpa.free(entry.session);
         gpa.free(entry.id);
         gpa.destroy(entry);
     }
@@ -5207,7 +5432,7 @@ pub const Core = struct {
     /// Bytes typed into a terminal. Dropped while disconnected and kept on the pane
     /// while its fenced session is reattaching.
     fn queueInput(self: *Core, entry: *Entry, bytes: []const u8) bool {
-        if (entry.minimized_preview or !self.ready or self.selected == null) return false;
+        if (entry.minimized_preview or entry.watched or !self.ready or self.selected == null) return false;
         // Typing is using the terminal: it follows this device from here on.
         self.sizeStep(entry, .used);
         entry.input.appendSlice(self.gpa, bytes) catch return false;
@@ -5216,7 +5441,7 @@ pub const Core = struct {
     }
 
     fn flushInput(self: *Core, entry: *Entry) void {
-        if (!self.ready or self.resume_pending) return;
+        if (!self.ready or self.resume_pending or entry.watched) return;
         if (self.composer) |op| if (std.mem.eql(u8, op.block, entry.id)) return;
         if (entry.write_inflight or entry.input.items.len == 0) return;
         const session = self.selected orelse return;
@@ -5275,8 +5500,9 @@ pub const Core = struct {
     /// `lock` held.
     fn sizeStep(self: *Core, entry: *Entry, event: size_rules.Event) void {
         if (entry.minimized_preview) return;
-        // Taking a block needs the attached session.
-        const session: ?[]const u8 = if (self.ready and !self.resume_pending) self.selected else null;
+        // Taking a block needs the attached session. A watched block is never taken or
+        // sized: the rules hear of its surface and send nothing, as without a connection.
+        const session: ?[]const u8 = if (self.ready and !self.resume_pending and !entry.watched) self.selected else null;
         const actions = entry.size.step(event, wantedSize(entry), session != null);
         const to = session orelse return;
         const gpa = self.gpa;
@@ -5298,17 +5524,20 @@ pub const Core = struct {
 
     // ------------------------------------------- data stream callbacks (its thread)
 
-    /// Get a `data.connect` ticket for the entry's block; waits for the answer.
+    /// Get a `data.connect` ticket for the entry's block, in the block's own session; waits
+    /// for the answer.
     fn streamTicket(ctx: *anyopaque, buf: *[ds.max_ticket_len]u8) ds.Ticket {
         const entry: *Entry = @ptrCast(@alignCast(ctx));
         const self = entry.core;
         self.lock.lock();
         defer self.lock.unlock();
         if (self.quit or entry.removed) return .gone;
-        // Tickets need the attached session.
-        if (self.resume_pending) return .retry;
-        const session = self.selected orelse return .retry;
-        const payload = protocol.dataConnect(self.gpa, session, entry.id) catch return .retry;
+        // Tickets need the attached session: the selected one's attach may be on its way
+        // (`resume_pending`); a watched block's session is attached as every session is.
+        if (entry.watched) {
+            if (!self.isAttached(entry.session)) return .retry;
+        } else if (self.resume_pending or self.selected == null) return .retry;
+        const payload = protocol.dataConnect(self.gpa, entry.session, entry.id) catch return .retry;
         if (!self.sendRequest(protocol.methods.dataConnect, payload, .{ .ticket = entry.serial })) return .retry;
 
         entry.ticket_state = .waiting;
@@ -5340,8 +5569,9 @@ pub const Core = struct {
         const self = entry.core;
         self.lock.lock();
         defer self.release();
-        // A snapshot replayed on the data stream may be older than a control event.
-        if (entry.removed or entry.has_control_title) return;
+        // A snapshot replayed on the data stream may be older than a control event. The
+        // title of a watched block is its lead's to keep.
+        if (entry.removed or entry.watched or entry.has_control_title) return;
         self.updateEntryTitle(entry, title);
     }
 

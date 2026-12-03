@@ -230,6 +230,15 @@ data class TabInfo(
      * the core does not know. Empty for a tab of one pane (#226).
      */
     val others: List<String?> = emptyList(),
+    /**
+     * How the tab places its panes, as [WindowInfo.layout], [WindowInfo.zoomed] and
+     * [WindowInfo.floating] say it for a tab of the shown session. The core writes them for the
+     * tabs of the other sessions only (#506): a tab of the shown session is read from
+     * [UiState.windows].
+     */
+    val layout: LayoutNode? = null,
+    val zoomed: String? = null,
+    val floating: List<FloatingLayer> = emptyList(),
 )
 
 @Serializable

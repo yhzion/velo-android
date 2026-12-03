@@ -434,7 +434,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
-///  activity,since?,progress?,others?}]}], session, windows:[{id,label,icon?,
+///  activity,since?,progress?,others?,layout?,zoomed?,floating?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h}]}], window, focused,
 ///  blocks:{id:{icon?,title,program,cwd,activity,since?,progress?}}}
 /// `tabs` are the session's windows in order. It is left out while the windows are not
@@ -446,6 +446,8 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 /// after it describe that block as an entry of `blocks` does. `others` names the programs of
 /// its other panes, as `icon` names the lead's, in layout order (`writeOtherPanes`, #226); a tab of
 /// the selected session leaves it out, the app reads its `windows` and `blocks` instead.
+/// A tab of another session also carries `layout`, `zoomed` and `floating`, in the shapes of
+/// its entry of `windows` if its session were selected: what the app draws its card from (#506).
 /// Both lists use the reported app, window hint, recognized executable, or program basename.
 /// layout node: {"block":id} or {"dir":"row"|"column","ratio":f,"first":node,"second":node}
 /// ("row" = side by side = Rex "horizontal"). `window` = active window, `focused` = its
@@ -584,7 +586,16 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
                 }
                 try writeBlockInfo(jw, lead, info);
                 // The app makes the selected session's from its `windows` and `blocks`.
-                if (!isSelectedSession(state, s.id)) try writeOtherPanes(jw, state, w, lead);
+                if (!isSelectedSession(state, s.id)) {
+                    try writeOtherPanes(jw, state, w, lead);
+                    // How the tab places its panes, as its entry of `windows` would say it:
+                    // the app draws the tab's card from this (#506).
+                    try jw.objectField("layout");
+                    if (w.layout) |l| try writeLayout(jw, l) else try jw.write(null);
+                    try jw.objectField("zoomed");
+                    try writeOptString(jw, w.zoomed);
+                    try writeFloating(jw, w);
+                }
                 try jw.endObject();
             }
             try jw.endArray();
@@ -629,19 +640,7 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
             try jw.endArray();
             try jw.endArray();
         }
-        try jw.objectField("floating");
-        try jw.beginArray();
-        for (w.floating) |f| {
-            try jw.beginObject();
-            try jw.objectField("block");
-            try writeString(jw, f.block);
-            inline for (.{ "x", "y", "w", "h" }) |name| {
-                try jw.objectField(name);
-                try writeF32(jw, @field(f, name));
-            }
-            try jw.endObject();
-        }
-        try jw.endArray();
+        try writeFloating(jw, w);
         try jw.endObject();
     }
     try jw.endArray();
@@ -680,6 +679,23 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     const blocks_end = jw.writer.end;
     try jw.endObject();
     return .{ scalars_end, sessions_end, windows_end, blocks_end };
+}
+
+/// A window's `floating`: each floating pane with its place in the window, as fractions.
+fn writeFloating(jw: *json.Stringify, w: *const Window) std.Io.Writer.Error!void {
+    try jw.objectField("floating");
+    try jw.beginArray();
+    for (w.floating) |f| {
+        try jw.beginObject();
+        try jw.objectField("block");
+        try writeString(jw, f.block);
+        inline for (.{ "x", "y", "w", "h" }) |name| {
+            try jw.objectField(name);
+            try writeF32(jw, @field(f, name));
+        }
+        try jw.endObject();
+    }
+    try jw.endArray();
 }
 
 /// What the core learned about block `id`: from the selected session's panes, else from

@@ -590,8 +590,23 @@ lists each session's tabs.
 - How it follows: the bootstrap asks for `event_scope: "all"`, which brings every
   session's events. For each session other than the selected one the core holds a
   `Follow` (its last `session.view`) and, per tab whose lead block is a terminal, a
-  `Lead` (title, program, directory, activity). Nothing of a followed session reaches a
-  pane, a data stream or the size rules, although the connection is attached to it.
+  `Lead` (title, program, directory, activity). Nothing of a followed session reaches
+  the size rules, although the connection is attached to it, and its only panes and data
+  streams are those of the blocks the app demands (below).
+- Demanded blocks (`Core.demandBlocks`, #506): the app names the terminal blocks of the
+  tabs of other sessions that it draws now (`Core.demanded`, block → session). Each one
+  that the followed view of its session draws has an `Entry` with `watched` set: a pane
+  and a data stream whose ticket is asked for in the block's own session, once that
+  session is attached, and nothing else. No input goes to it, the size rules send
+  nothing for it (no `session.own_block`, no `terminal.resize`), its ticket errors are
+  not reported, and it has no record in `blocks`: its tab shows what its `Lead` knows.
+  `reconcile` keeps these entries beside the selected session's, and `syncWatched` makes
+  them match when the demand or a followed view changes. Selecting the session of a
+  watched block makes it a pane on the same stream (`promote`), taken as a first surface
+  takes one; selecting another session while a pane's block is demanded keeps it, looked
+  at only (`demote`), and its block is given up with the session's other panes
+  (`session.disown_block`). A new control connection restarts their streams as it
+  restarts the selected session's.
 - Requests: one `session.view` per followed session after the bootstrap and after a
   session appears in the list; after that one per `session_view_changed` of that session
   with a revision above the view held. While one is in flight, further events only raise
@@ -682,13 +697,15 @@ lists each session's tabs.
   server no longer has, and a `session.attach` answered `session_not_found`: nothing is
   attached for it and the core shows the first listed session (there is no place in
   the list to take a neighbour from).
-- `{"op":"park"}` (a parked remote): no selected session, no view, no panes and no
-  streams, no follows and no leads, so no view request; `tabs` is left out of every
-  session. No `session.detach` is sent: every attachment stays, and so does the session
-  list. The panes' blocks of the session it showed are given up
-  (`session.disown_block`). A reconnect of a parked core names the sessions it knows and
-  shows none. `selectSession`, `resumeSession`, or an intent that names a session to
-  select, brings all of it back without an attach.
+- `{"op":"park"}` (a parked remote): no selected session, no view of its own, and no
+  panes or streams but those of demanded blocks. No `session.detach` is sent: every
+  attachment stays, and so does the session list. Every session is followed, the one
+  shown until now from the view its panes had (#518): the state lists the tabs of every
+  session, at the cost of the requests a followed session has. The panes' blocks of the
+  session it showed are given up (`session.disown_block`). A reconnect of a parked core
+  names the sessions it knows and shows none. `selectSession`, `resumeSession`, or an
+  intent that names a session to select, shows one again without an attach, at once when
+  its view is held.
 - A reconnect: the bootstrap names every known session, the selected one first; each
   followed session's view and each lead are asked for once on the new connection, since
   events sent while the link was down are gone. The tabs held stay in the state
@@ -1474,7 +1491,7 @@ in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
-command,key,paneSurface,panePreview,paneResume,paneSuspend,paneScale,panePan,paneTouch,paneCopy,
+command,demandBlocks,key,paneSurface,panePreview,paneResume,paneSuspend,paneScale,panePan,paneTouch,paneCopy,
 paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps}` and `JNI_OnLoad`
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,

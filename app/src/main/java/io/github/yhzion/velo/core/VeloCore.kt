@@ -60,6 +60,13 @@ object VeloCore {
     @JvmStatic external fun paneSwaps(core: Long, block: String): Long
     @JvmStatic external fun paneClearSelection(core: Long, block: String)
     @JvmStatic external fun panePreedit(core: Long, block: String, text: String)
+    /**
+     * The blocks of sessions the core does not show that the app draws now, as
+     * `{"blocks":[{"session":"session:…","block":"block:…"}]}`: the whole set, which replaces
+     * the one before. The core streams each of them that its session's view draws, also while
+     * it is parked, and stops the ones that left the set.
+     */
+    @JvmStatic external fun demandBlocks(core: Long, json: String)
 }
 
 /** Callbacks from the core, invoked on a core thread. */

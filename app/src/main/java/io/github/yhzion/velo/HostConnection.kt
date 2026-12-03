@@ -85,7 +85,7 @@ class HostConnection(
     private val onReconnect: (HostConnection) -> Unit = {},
     /** The number of forwards changed: the background service may be needed now, or no more. */
     private val onForwardsChanged: () -> Unit = {},
-) : CoreListener, RemoteLink {
+) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
     private var waiting = waitForNode
     /**
@@ -391,6 +391,22 @@ class HostConnection(
         else shownPaneSizes.remove(block)
     }
 
+    /**
+     * The blocks of sessions this remote does not show that are drawn now, for every owner. The
+     * core streams them while they are wanted, also while the remote is parked. [surface] and
+     * [preview] draw such a block as they draw a pane of the shown session, once it is wanted;
+     * nothing is taken or sized for it, whichever of the two draws it.
+     */
+    private val streams = StreamDemand { json -> VeloCore.demandBlocks(core, json) }
+
+    override fun wantStreams(owner: Any, blocks: Set<SessionBlock>) {
+        if (!destroyed) streams.want(owner, blocks)
+    }
+
+    override fun dropStreams(owner: Any) {
+        if (!destroyed) streams.drop(owner)
+    }
+
     fun surface(block: String, s: Surface?, w: Int, h: Int) {
         if (destroyed) return
         measureShownPane(block, s, w, h)
@@ -656,6 +672,8 @@ class HostConnection(
     override fun destroy() {
         if (destroyed) return
         for (block in state.blocks.keys) VeloCore.paneSurface(core, block, null, 0, 0)
+        // The blocks of other sessions that are drawn are not in the state's `blocks`.
+        for (wanted in streams.sent) VeloCore.paneSurface(core, wanted.block, null, 0, 0)
         invalidateComposer()
         destroyed = true
         val forwarded = state.forwards.isNotEmpty()
@@ -710,6 +728,8 @@ class HostConnection(
                 restoring = null
                 // A Reconnect that went through: a later failure is no answer to it.
                 errorNote.connected()
+                // The core keeps the set while its link is down; said again, it is sure to hold.
+                streams.resend()
                 // Once per connection: the forwards of an app that was stopped left their blocks.
                 if (!swept) {
                     swept = true

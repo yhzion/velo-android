@@ -637,9 +637,11 @@ test "stateJson: every session lists its tabs with their lead block" {
     const tabs = model.items(model.get(list[1], "tabs"));
     try testing.expectEqual(@as(usize, 4), tabs.len);
     const full = [_][]const u8{ "id", "label", "icon", "panes", "terminalBlocks", "active", "minimized", "block", "title", "program", "cwd", "activity" };
+    // A tab of a session that is not shown says how it places its panes (#506).
+    const shape = [_][]const u8{ "layout", "zoomed", "floating" };
 
     // Window order; tiled and floating blocks both count; the lead is the focused block.
-    try expectFields(tabs[0], &(full ++ .{ "since", "others" }));
+    try expectFields(tabs[0], &(full ++ shape ++ .{ "since", "others" }));
     try expectStr(tabs[0], "id", "window:a");
     // Its other panes in layout order, the tiled one then the floating one: neither is known (#226).
     const others = model.items(model.get(tabs[0], "others"));
@@ -659,7 +661,7 @@ test "stateJson: every session lists its tabs with their lead block" {
 
     // Without a focused block the lead is the first; without a title its label stands in.
     // Its program works and the server gave no time: `since` is left out.
-    try expectFields(tabs[1], &(full ++ .{"titleIsLabel"}));
+    try expectFields(tabs[1], &(full ++ shape ++ .{"titleIsLabel"}));
     try expectStr(tabs[1], "id", "window:b");
     try expectStr(tabs[1], "icon", "vim");
     try expectNum(model.get(tabs[1], "panes"), 1);
@@ -671,13 +673,13 @@ test "stateJson: every session lists its tabs with their lead block" {
     try expectStr(tabs[1], "activity", "working");
 
     // A tab without blocks names no lead block.
-    try expectFields(tabs[2], &.{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity" });
+    try expectFields(tabs[2], &(shape ++ .{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity" }));
     try expectStr(tabs[2], "id", "window:c");
     try expectNum(model.get(tabs[2], "panes"), 0);
     try testing.expectEqual(false, model.boolean(model.get(tabs[2], "active")).?);
     try expectStr(tabs[2], "title", "");
     // Minimized layers are not counted: a tab with nothing else shows no pane and no lead.
-    try expectFields(tabs[3], &.{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity" });
+    try expectFields(tabs[3], &(shape ++ .{ "id", "label", "panes", "terminalBlocks", "active", "minimized", "title", "program", "cwd", "activity" }));
     try expectStr(tabs[3], "id", "window:d");
     try expectNum(model.get(tabs[3], "panes"), 0);
     try expectStr(tabs[3], "title", "");
@@ -1756,4 +1758,77 @@ test "stateJson: a tab of another session names its other panes' programs in lay
     try testing.expectEqualStrings("opencode", model.str(others[0]).?);
     try testing.expect(others[1] == .null);
     try testing.expect(others[2] == .null);
+}
+
+test "stateJson: other session's tab carries its layout, zoom and floating layers" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const shell = "\"creator_name\":\"com.superlogical.terminal\"";
+    // One tab: c | (a above f), zoomed on `a`, with `w` floating; a second tab without panes.
+    const windows = "{\"window_id\":\"window:s\",\"label\":\"split\",\"focused_block_id\":\"block:a\",\"zoomed_block_id\":\"block:a\",\"layers\":[" ++
+        "{\"layer_id\":\"layer:t\",\"kind\":\"tiled\",\"bounds\":[0,0,1,1],\"layout\":{\"rect\":[0,0,1,1],\"split\":{" ++
+        "\"split_id\":\"split:1\",\"direction\":\"horizontal\",\"ratio\":0.25," ++
+        "\"before\":{\"rect\":[0,0,0.25,1],\"block_id\":\"block:c\"}," ++
+        "\"after\":{\"rect\":[0.25,0,0.75,1],\"split\":{\"split_id\":\"split:2\",\"direction\":\"vertical\",\"ratio\":0.5," ++
+        "\"before\":{\"rect\":[0.25,0,0.75,0.5],\"block_id\":\"block:a\"},\"after\":{\"rect\":[0.25,0.5,0.75,0.5],\"block_id\":\"block:f\"}}}}}," ++
+        "\"blocks\":[{\"block_id\":\"block:f\",\"label\":\"shell\"," ++ shell ++ "},{\"block_id\":\"block:a\",\"label\":\"shell\"," ++ shell ++ "}," ++
+        "{\"block_id\":\"block:c\",\"label\":\"shell\"," ++ shell ++ "}]}," ++
+        "{\"layer_id\":\"layer:w\",\"kind\":\"floating\",\"bounds\":[0.125,0.25,0.5,0.5],\"layout\":{\"rect\":[0.125,0.25,0.5,0.5],\"block_id\":\"block:w\"}," ++
+        "\"blocks\":[{\"block_id\":\"block:w\",\"label\":\"shell\"," ++ shell ++ "}]}]}," ++
+        "{\"window_id\":\"window:e\",\"label\":\"empty\",\"layers\":[]}";
+    const other = try model.parseView(a, try parseValue(a, "{\"session_id\":\"session:o\",\"label\":\"o\",\"revision\":2,\"windows\":[" ++ windows ++ "]}"));
+    const own = try model.parseView(a, try parseValue(a, "{\"session_id\":\"session:me\",\"label\":\"me\",\"revision\":1,\"windows\":[" ++ windows ++ "]}"));
+    var panes: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
+    const sessions = [_]model.Session{
+        .{ .id = "session:me", .label = "me", .view = &own },
+        .{ .id = "session:o", .label = "o", .view = &other },
+    };
+    const text = try model.stateJson(testing.allocator, .{
+        .status = .connected,
+        .server = "rex.test.example",
+        .sessions = &sessions,
+        .session = "session:me",
+        .view = &own,
+        .blocks = &panes,
+    });
+    defer testing.allocator.free(text);
+    const root = try parseValue(a, text);
+    const mine = model.items(model.get(model.items(model.get(root, "sessions"))[0], "tabs"));
+    const tabs = model.items(model.get(model.items(model.get(root, "sessions"))[1], "tabs"));
+    const shown = model.items(model.get(root, "windows"));
+    try testing.expectEqual(@as(usize, 2), tabs.len);
+
+    // The same views: the tab of the other session says what the shown session's window says.
+    for (tabs, shown) |tab, window| {
+        for ([_][]const u8{ "layout", "zoomed", "floating" }) |name| {
+            const of_tab = try std.json.Stringify.valueAlloc(a, model.get(tab, name).?, .{});
+            const of_window = try std.json.Stringify.valueAlloc(a, model.get(window, name).?, .{});
+            try testing.expectEqualStrings(of_window, of_tab);
+        }
+    }
+    // And that is the tab's own: the split, the zoomed pane and the floating pane's place.
+    const layout = model.get(tabs[0], "layout").?;
+    try expectStr(layout, "dir", "row");
+    try expectNum(model.get(layout, "ratio"), 0.25);
+    try expectStr(model.get(layout, "first").?, "block", "block:c");
+    const second = model.get(layout, "second").?;
+    try expectStr(second, "dir", "column");
+    try expectStr(model.get(second, "first").?, "block", "block:a");
+    try expectStr(model.get(second, "second").?, "block", "block:f");
+    try expectStr(tabs[0], "zoomed", "block:a");
+    const floating = model.items(model.get(tabs[0], "floating"));
+    try testing.expectEqual(@as(usize, 1), floating.len);
+    try expectStr(floating[0], "block", "block:w");
+    try expectNum(model.get(floating[0], "x"), 0.125);
+    try expectNum(model.get(floating[0], "y"), 0.25);
+    try expectNum(model.get(floating[0], "w"), 0.5);
+    try expectNum(model.get(floating[0], "h"), 0.5);
+    // A tab without panes: no layout, nothing zoomed, nothing floating.
+    try testing.expect(model.get(tabs[1], "layout").? == .null);
+    try testing.expect(model.get(tabs[1], "zoomed").? == .null);
+    try testing.expectEqual(@as(usize, 0), model.items(model.get(tabs[1], "floating")).len);
+
+    // The shown session's tabs leave them out: the app reads its `windows`.
+    for (mine) |tab| for ([_][]const u8{ "layout", "zoomed", "floating" }) |name| try testing.expect(model.get(tab, name) == null);
 }

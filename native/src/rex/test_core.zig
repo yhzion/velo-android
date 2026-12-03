@@ -4624,39 +4624,49 @@ test "Core: park stops everything for the core but its attachments, and selectSe
     try testing.expect(try recorder.lastValue(a, "window") == .null);
     try testing.expectEqual(@as(usize, 0), model.items(try recorder.lastValue(a, "windows")).len);
     try testing.expectEqual(@as(usize, 0), (try recorder.lastValue(a, "blocks")).object.count());
-    // The sessions stay listed; what their tabs are is not known to a parked core.
+    // The sessions stay listed with their tabs: a parked core follows them all, the one
+    // shown until now from the view it held (#518). No pane is left, so no stream.
     try testing.expectEqual(@as(usize, 2), model.items(try recorder.lastValue(a, "sessions")).len);
-    try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
-    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
-    const none = counts(core);
-    try testing.expectEqual(@as(usize, 0), none.follows + none.leads + none.panes);
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:a")).len);
+    try testing.expectEqual(@as(usize, 3), (try tabsOf(&recorder, a, "session:b")).len);
+    const parked = counts(core);
+    try testing.expectEqual(@as(usize, 2), parked.follows);
+    try testing.expectEqual(@as(usize, 3), parked.leads);
+    try testing.expectEqual(@as(usize, 0), parked.panes);
 
-    // Nothing the server says makes a parked core ask about a session's windows.
+    // A change of a session costs a parked core what it costs a core that shows another
+    // session: one view request. The view of the session shown until now was not asked
+    // for again by parking.
     const quiet = sent(core);
+    const views_a = queuedFor(core, view_method, "session:a");
+    const views_b = queuedFor(core, view_method, "session:b");
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":20}");
     try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":20}");
-    try blockEvent(core, "session:b", "block:b3", "process_changed", "{\"generation\":4}");
     try sessionEvent(core, "session:b", "window_label_changed", "{\"window_id\":\"window:b1\",\"label\":\"x\"}");
-    try testing.expectEqual(quiet, sent(core));
+    try testing.expectEqual(quiet + 2, sent(core));
+    try testing.expectEqual(views_a + 1, queuedFor(core, view_method, "session:a"));
+    try testing.expectEqual(views_b + 1, queuedFor(core, view_method, "session:b"));
     core.receive("{\"type\":\"event\",\"seq\":60,\"payload\":{\"type\":\"session_created\",\"payload\":{\"session_id\":\"session:c\"}}}");
     try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest,
         \\{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"},{"session_id":"session:c","label":"c"}]}
     );
-    // A new session is attached, parked or not: that and the list are all it costs.
-    try testing.expectEqual(quiet + 2, sent(core));
-    try expectRequest(core, "session.attach", "{\"session_id\":\"session:c\"}");
+    // A new session is attached and followed, parked or not: that, the list and its view.
+    try testing.expectEqual(quiet + 5, sent(core));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:c"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:c"));
     try testing.expect(try recorder.lastValue(a, "session") == .null);
-    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+    try testing.expectEqual(@as(usize, 3), counts(core).follows);
+    try testing.expectEqual(@as(usize, 0), queued(core, "data.connect"));
 
-    // Back: the session is attached still, so its view is read, and so are the others'.
-    const views_b = queuedFor(core, view_method, "session:b");
+    // Back: the session is attached still and its view is held, so its panes are there at
+    // once. The view is read once more for the change the core heard of while parked.
     core.selectSession("session:b");
     try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 4), counts(core).panes);
     try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:b"));
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
-    try testing.expectEqual(quiet + 5, sent(core));
-    try testing.expectEqual(views_b + 1, queuedFor(core, view_method, "session:b"));
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:a") - 0);
+    try testing.expectEqual(views_b + 2, queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(views_a + 1, queuedFor(core, view_method, "session:a"));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:c"));
     try testing.expectEqual(@as(usize, 2), counts(core).follows);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
@@ -4933,10 +4943,10 @@ test "Core: tabs are left out until a session's windows are known; a session wit
     try testing.expect(try knowsTabs(&recorder, a, "session:b"));
     try testing.expectEqual(@as(usize, 0), (try tabsOf(&recorder, a, "session:b")).len);
 
-    // (3) Parked: nothing is known about any session's windows.
+    // (3) Parked: what is known stays known, as a parked core follows every session (#518).
     core.command("{\"op\":\"park\"}");
-    try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
-    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    try testing.expectEqual(@as(usize, 0), (try tabsOf(&recorder, a, "session:a")).len);
+    try testing.expectEqual(@as(usize, 0), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
@@ -5002,9 +5012,10 @@ test "Core: an attach the server refuses is reported and no other session is sho
     try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest,
         \\{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"},{"session_id":"session:c","label":"c"}]}
     );
-    // The refused one is not asked for again on its own.
+    // The refused one is not asked for again on its own. With no session shown, every
+    // listed one is followed (#518).
     try testing.expectEqual(@as(usize, 3), queued(core, "session.attach"));
-    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+    try testing.expectEqual(@as(usize, 3), counts(core).follows);
     // The user picks another one.
     core.selectSession("session:c");
     try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:c"));
@@ -6647,13 +6658,17 @@ test "parked alerts check the latest tab and discard moved or unsubscribed panes
     const at_original = try tabsView(a, "session:b", 7, "window:b2", &.{.{ .window = "window:b2", .blocks = &.{"block:b2"} }}, true);
     const moved = try tabsView(a, "session:b", 8, "window:b1", &.{.{ .window = "window:b1", .blocks = &.{"block:b2"} }}, true);
     const removed = "{\"ids\":[\"worker\"]}";
+    // A parked core follows the session (#518): the view it holds places the pane, and
+    // the alert costs no request.
+    const quiet = sent(core);
     try blockEvent(core, "session:b", "block:b2", "program_status_removed", removed);
-    try testing.expectEqual(1, recorder.reports.items.len);
-    try answer(core, (try pendingId(core, .pane_location)).?, at_original);
     try testing.expectEqual(2, recorder.reports.items.len);
+    try testing.expectEqual(quiet, sent(core));
+    try testing.expect((try pendingId(core, .pane_location)) == null);
 
-    try blockEvent(core, "session:b", "block:b2", "program_status_changed", "{\"record\":{\"state\":\"blocked\"}}");
+    // The session changed and its view is on its way: the alert waits for the pane's place.
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
+    try blockEvent(core, "session:b", "block:b2", "program_status_changed", "{\"record\":{\"state\":\"blocked\"}}");
     try answer(core, (try pendingId(core, .pane_location)).?, at_original);
     try testing.expectEqual(2, recorder.reports.items.len);
     try answer(core, (try pendingId(core, .pane_location)).?, moved);
@@ -9488,13 +9503,16 @@ test "Core: parking keeps the attachments" {
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
     try testing.expect(try recorder.lastValue(a, "session") == .null);
     try testing.expectEqual(@as(usize, 0), counts(core).panes);
-    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+    // Every session is followed while none is shown (#518).
+    try testing.expectEqual(@as(usize, 3), counts(core).follows);
     try testing.expectEqual(@as(usize, 3), attachments(core));
 
-    // Unparked: the last session's panes come back with its view, and no attach is sent.
+    // Unparked: the last session's panes come back at once, from the view the core
+    // followed it with, and no attach is sent. The server's view confirms it.
     core.command("{\"op\":\"resumeSession\",\"session\":\"session:s1\"}");
     try testing.expectEqualStrings("session:s1", try recorder.lastString(a, "session"));
     try testing.expectEqual(attaches, queued(core, "session.attach"));
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
     try answer(core, try requestId(core, view_method, "\"session:s1\""), try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true));
     try testing.expectEqual(@as(usize, 1), counts(core).panes);
     try testing.expect(hasPane(core, "block:p1"));
@@ -9766,4 +9784,468 @@ test "Core: a refused pick of a tab goes back to the tab the server names" {
     const tabs = try tabsOf(&recorder, a, "session:b");
     try testing.expectEqual(true, model.boolean(model.get(tabs[1], "active")).?);
     try testing.expectEqual(false, model.boolean(model.get(tabs[2], "active")).?);
+}
+
+// ------------------------------------- blocks of other sessions, streamed on demand (#506)
+
+/// Replace the set of demanded blocks: `blocks` are `{"session":…,"block":…}` objects.
+fn demand(core: *Core, comptime blocks: []const u8) void {
+    core.demandBlocks("{\"blocks\":[" ++ blocks ++ "]}");
+}
+
+const demand_q1 = "{\"session\":\"session:s2\",\"block\":\"block:q1\"}";
+
+/// Queued `data.connect` requests for `block` that name `session`.
+fn connects(core: *Core, session: []const u8, block: []const u8) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    var session_buf: [96]u8 = undefined;
+    var block_buf: [96]u8 = undefined;
+    const session_needle = std.fmt.bufPrint(&session_buf, "\"session_id\":\"{s}\"", .{session}) catch unreachable;
+    const block_needle = std.fmt.bufPrint(&block_buf, "\"block_id\":\"{s}\"", .{block}) catch unreachable;
+    var n: usize = 0;
+    for (core.outbox.items) |text| {
+        if (std.mem.find(u8, text, "\"method\":\"data.connect\"") == null) continue;
+        if (std.mem.find(u8, text, session_needle) != null and std.mem.find(u8, text, block_needle) != null) n += 1;
+    }
+    return n;
+}
+
+/// The stream of `block` asks for its ticket on its own thread: wait for the request.
+fn waitConnect(core: *Core, session: []const u8, block: []const u8) !void {
+    for (0..400) |_| {
+        if (connects(core, session, block) > 0) return;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    return error.NoDataConnect;
+}
+
+/// Stream threads end on their own time after a stop: wait for `count` to be left.
+fn waitStreams(core: *Core, count: usize) !void {
+    for (0..400) |_| {
+        core.lock.lock();
+        const live = core.live_streams;
+        core.lock.unlock();
+        if (live == count) return;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    return error.StreamsStillLive;
+}
+
+fn streamOf(core: *Core, block: []const u8) ?*ds.DataStream {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return (core.entries.get(block) orelse return null).stream;
+}
+
+/// The block is streamed for the app to look at only: no pane of the shown session.
+fn watched(core: *Core, block: []const u8) bool {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.entries.get(block).?.watched;
+}
+
+/// A newer view of s2 arrives for the core that follows it.
+fn s2ViewChanged(core: *Core, a: std.mem.Allocator, revision: i64, tabs: []const Tab) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":70,"payload":{{"type":"session_event","payload":{{"session_id":"session:s2",
+        \\"event":{{"type":"session_view_changed","payload":{{"revision":{d}}}}}}}}}}}
+    , .{revision});
+    try answer(core, try requestId(core, view_method, "\"session:s2\""), try tabsView(a, "session:s2", revision, "window:q1", tabs, true));
+}
+
+test "Core: a demanded block of another session streams" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    const asked = queuedApart(core, "data.connect");
+
+    demand(core, demand_q1);
+    // A pane and a stream for that block only, beside the shown session's.
+    try testing.expectEqual(@as(usize, 2), counts(core).panes);
+    try testing.expect(hasPane(core, "block:q1") and hasPane(core, "block:p1"));
+    try testing.expect(!hasPane(core, "block:q2"));
+    try testing.expect(watched(core, "block:q1") and !watched(core, "block:p1"));
+    // Its ticket is asked for in its own session.
+    try waitConnect(core, "session:s2", "block:q1");
+    try testing.expectEqual(@as(usize, 0), connects(core, "session:s1", "block:q1"));
+    // The shown session is the same, and the state names no block of another session.
+    try testing.expectEqualStrings("session:s1", try recorder.lastString(a, "session"));
+    try testing.expect(model.get(try recorder.lastValue(a, "blocks"), "block:q1") == null);
+    try testing.expectEqualStrings("block:q1", field((try tabsOf(&recorder, a, "session:s2"))[0], "block"));
+
+    // Looking at it claims nothing: no take, no size, no block request, and no input.
+    core.panePreview("block:q1", &fake_window, 1000, 600);
+    core.paneSurface("block:q1", &fake_window, 1000, 600);
+    core.command("{\"op\":\"touch\",\"block\":\"block:q1\"}");
+    core.key("block:q1", 29, 0, 'a', 0);
+    try testing.expect(!core.sendText("block:q1", "ls\n"));
+    try testing.expectEqual(asked, queuedApart(core, "data.connect"));
+
+    // The same set again changes nothing.
+    const stream = streamOf(core, "block:q1").?;
+    demand(core, demand_q1);
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:q1"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a block no longer demanded stops" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    demand(core, demand_q1 ++ ",{\"session\":\"session:s2\",\"block\":\"block:q2\"}");
+    try testing.expectEqual(@as(usize, 3), counts(core).panes);
+    try waitStreams(core, 3);
+
+    // The set is the whole demand: what it leaves out stops.
+    demand(core, "{\"session\":\"session:s2\",\"block\":\"block:q2\"}");
+    try testing.expect(!hasPane(core, "block:q1") and hasPane(core, "block:q2"));
+    try waitStreams(core, 2);
+
+    demand(core, "");
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expect(hasPane(core, "block:p1"));
+    try waitStreams(core, 1);
+    // What does not read as a set changes nothing.
+    demand(core, demand_q1);
+    core.demandBlocks("{\"blocks\":");
+    core.demandBlocks("[]");
+    try testing.expect(hasPane(core, "block:q1"));
+}
+
+test "Core: a demanded block of the shown session is not doubled" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    const stream = streamOf(core, "block:p1").?;
+    const requests = queuedApart(core, "data.connect");
+
+    demand(core, "{\"session\":\"session:s1\",\"block\":\"block:p1\"}");
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expect(streamOf(core, "block:p1").? == stream);
+    try testing.expect(!watched(core, "block:p1"));
+    try waitStreams(core, 1);
+
+    // Leaving the set does not stop a pane of the shown session.
+    demand(core, "");
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expect(streamOf(core, "block:p1").? == stream);
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:p1"));
+    try testing.expect(model.get(try recorder.lastValue(a, "blocks"), "block:p1") != null);
+    try testing.expectEqual(requests, queuedApart(core, "data.connect"));
+}
+
+test "Core: selecting a session whose block is demanded keeps the stream" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    demand(core, demand_q1);
+    const stream = streamOf(core, "block:q1").?;
+    try waitConnect(core, "session:s2", "block:q1");
+    const asked_q1 = queuedFor(core, process_method, "block:q1");
+
+    core.selectSession("session:s2");
+    // The stream that ran goes on: the block is a pane of the shown session now.
+    try testing.expectEqual(@as(usize, 2), counts(core).panes);
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:q1"));
+    try testing.expect(!watched(core, "block:q1") and !watched(core, "block:q2"));
+    try testing.expect(!hasPane(core, "block:p1"));
+    // As a pane it is asked about like one made now, and the state names it.
+    try testing.expectEqual(asked_q1 + 1, queuedFor(core, process_method, "block:q1"));
+    const pane_process = try requestId(core, process_method, "\"block:q1\"");
+    try testing.expect(model.get(try recorder.lastValue(a, "blocks"), "block:q1") != null);
+    // The view the server confirms it with changes nothing.
+    try answer(core, try requestId(core, view_method, "\"session:s2\""), try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:q1"));
+    // It takes input as any pane of the shown session.
+    try testing.expect(core.sendText("block:q1", "ls\n"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, terminal_write, "block:q1"));
+
+    // Back to s1 while it is still demanded: it is looked at only again, on the same stream.
+    core.selectSession("session:s1");
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expect(watched(core, "block:q1"));
+    try testing.expect(!hasPane(core, "block:q2"));
+    try testing.expect(model.get(try recorder.lastValue(a, "blocks"), "block:q1") == null);
+    try testing.expectEqualStrings("block:q1", field((try tabsOf(&recorder, a, "session:s2"))[0], "block"));
+    // Its tab shows what its lead hears from here on, not what the pane held: an answer
+    // to what the pane asked while it was shown publishes nothing.
+    try answer(core, pane_process, "{\"foreground\":{\"name\":\"vim\"}}");
+    try testing.expect(std.mem.find(u8, field((try tabsOf(&recorder, a, "session:s2"))[0], "program"), "vim") == null);
+    try blockEvent(core, "session:s2", "block:q1", "title_changed", "{\"title\":\"renamed\"}");
+    try testing.expectEqualStrings("renamed", field((try tabsOf(&recorder, a, "session:s2"))[0], "title"));
+    try testing.expect(!core.sendText("block:q1", "ls\n"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, terminal_write, "block:q1"));
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:q1"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a demanded block that leaves its view stops" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    demand(core, demand_q1);
+    try testing.expect(hasPane(core, "block:q1"));
+    try waitStreams(core, 2);
+
+    // Its tab closed: the stream goes although the app has not taken its demand back.
+    try s2ViewChanged(core, a, 5, s2_view_tabs[1..]);
+    try testing.expect(!hasPane(core, "block:q1"));
+    try waitStreams(core, 1);
+
+    // A demand for a block its session's view does not draw opens nothing.
+    demand(core, demand_q1 ++ ",{\"session\":\"session:s2\",\"block\":\"block:nowhere\"},{\"session\":\"session:s3\",\"block\":\"block:r1\"}");
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+
+    // The view of s3 arrives: its demanded block starts. The tab of s2 is back: so does that one.
+    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
+    try testing.expect(hasPane(core, "block:r1"));
+    try s2ViewChanged(core, a, 6, &s2_view_tabs);
+    try testing.expect(hasPane(core, "block:q1"));
+    try testing.expectEqual(@as(usize, 3), counts(core).panes);
+
+    // A destroyed session takes its demanded blocks with it.
+    try sessionEvent(core, "session:s2", "session_destroyed", "{}");
+    try testing.expect(!hasPane(core, "block:q1"));
+    try testing.expect(hasPane(core, "block:r1") and hasPane(core, "block:p1"));
+    try waitStreams(core, 2);
+}
+
+test "Core: a parked core streams a demanded block" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    core.command("{\"op\":\"park\"}");
+    try testing.expectEqual(@as(usize, 0), counts(core).panes);
+    try waitStreams(core, 0);
+
+    demand(core, demand_q1);
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expect(watched(core, "block:q1"));
+    try waitConnect(core, "session:s2", "block:q1");
+    // Still parked: no session is shown.
+    try testing.expect(try recorder.lastValue(a, "session") == .null);
+    const stream = streamOf(core, "block:q1").?;
+
+    // Shown again on that session: the stream goes on.
+    core.command("{\"op\":\"resumeSession\",\"session\":\"session:s2\"}");
+    try testing.expectEqual(@as(usize, 2), counts(core).panes);
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expect(!watched(core, "block:q1"));
+
+    // Parked again while it is demanded: only that block goes on streaming.
+    core.command("{\"op\":\"park\"}");
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expect(watched(core, "block:q1"));
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, "block:q1"));
+
+    demand(core, "");
+    try testing.expectEqual(@as(usize, 0), counts(core).panes);
+    try waitStreams(core, 0);
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
+}
+
+test "Core: a parked core's state lists the tabs of each session, and no stream opens (#518)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    try waitConnect(core, "session:s1", "block:p1");
+
+    core.command("{\"op\":\"park\"}");
+    // Every session is followed, the one shown until now from what its panes knew.
+    try testing.expectEqual(@as(usize, 3), counts(core).follows);
+    try testing.expectEqual(@as(usize, 0), counts(core).panes);
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s1")).len);
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:s2")).len);
+    try testing.expect(!try knowsTabs(&recorder, a, "session:s3"));
+    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s3")).len);
+
+    // A parked core that connects reads every view again, and opens no stream.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try answerBootstrapOf(core, a, null, &.{
+        try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true),
+        try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true),
+        try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true),
+    });
+    for ([_][]const u8{ "session:s1", "session:s2", "session:s3" }) |s| try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, s));
+    try testing.expect(try recorder.lastValue(a, "session") == .null);
+    try testing.expectEqual(@as(usize, 0), counts(core).panes);
+    try testing.expectEqual(@as(usize, 0), queued(core, "data.connect"));
+    try waitStreams(core, 0);
+}
+
+test "Core: a demanded block's stream starts again with a new connection, in its own session" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    demand(core, demand_q1);
+    const stream = streamOf(core, "block:q1").?;
+
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    // The demand and its pane outlive the link, as the panes of the shown session do.
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try answerBootstrapOf(core, a, null, &.{
+        try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true),
+        try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true),
+        try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true),
+    });
+    try testing.expect(streamOf(core, "block:q1").? == stream);
+    try testing.expectEqual(@as(u32, 1), streamRestarts(core, "block:q1"));
+    try testing.expectEqual(@as(u32, 1), streamRestarts(core, "block:p1"));
+    try testing.expect(watched(core, "block:q1"));
+    try waitConnect(core, "session:s2", "block:q1");
+    try testing.expectEqual(@as(usize, 0), connects(core, "session:s1", "block:q1"));
+}
+
+test "Core: a demanded block is never taken or sized, and is taken once its session is shown" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    demand(core, demand_q1);
+
+    // Whatever the app does with the pane it looks at: a preview, a surface of its own, a
+    // touch, a fit, a setting that fits every pane.
+    core.panePreview("block:q1", &fake_window, 1000, 600);
+    core.command("{\"op\":\"touch\",\"block\":\"block:q1\"}");
+    core.command("{\"op\":\"fit\",\"block\":\"block:q1\"}");
+    core.command("{\"op\":\"setting\",\"key\":\"fontSize\",\"value\":20}");
+    core.paneSurface("block:q1", &fake_window, 1000, 600);
+    core.command("{\"op\":\"touch\",\"block\":\"block:q1\"}");
+    core.command("{\"op\":\"fit\",\"block\":\"block:q1\"}");
+    core.paneResume("block:q1", &fake_window, 900, 600);
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, own_block, "block:q1"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, resize, "block:q1"));
+
+    // Its session is shown: the pane, which has a surface, is taken and sized as one shown now.
+    core.selectSession("session:s2");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, own_block, "block:q1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resize, "block:q1"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, own_block, "block:q2"));
+
+    // Looked at only again: nothing more is taken or sized.
+    core.selectSession("session:s1");
+    core.command("{\"op\":\"touch\",\"block\":\"block:q1\"}");
+    core.command("{\"op\":\"fit\",\"block\":\"block:q1\"}");
+    core.paneSurface("block:q1", &fake_window, 800, 600);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, own_block, "block:q1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resize, "block:q1"));
+}
+
+test "Core: a demanded block asks for no ticket before its session is attached" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+    // The server picked s1; the attach of s2 is on its way, and its view is read already.
+    try answerBootstrapOf(core, a, try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true), &.{});
+    try answer(core, try requestId(core, view_method, "\"session:s2\""), try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
+    try testing.expect(!attachedTo(core, "session:s2"));
+
+    demand(core, demand_q1);
+    try testing.expect(hasPane(core, "block:q1"));
+    // The shown session's pane asks at once; the demanded one waits for its session.
+    try waitConnect(core, "session:s1", "block:p1");
+    try std.Io.sleep(testing.io, .fromMilliseconds(150), .awake);
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, "data.connect", "block:q1"));
+
+    try answerAttach(core, try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
+    // Its stream tries again by itself (after a second at first).
+    for (0..1000) |_| {
+        if (connects(core, "session:s2", "block:q1") > 0) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    } else return error.NoDataConnect;
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: giving up a session's panes names no block of another session, and names a pane that stays watched" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
+
+    demand(core, demand_q1);
+    try waitConnect(core, "session:s2", "block:q1");
+
+    // s1 is shown no more: the watched block is of s2, and was never taken.
+    core.selectSession("session:s3");
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s1\",\"block_ids\":[\"block:p1\"]}");
+    try testing.expectEqual(@as(usize, 1), queued(core, disown_block));
+    try testing.expect(watched(core, "block:q1"));
+
+    // s2 is shown, then shown no more: its pane that goes on being looked at is given up
+    // with the other, as it may have been taken while it was a pane.
+    core.selectSession("session:s2");
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s3\",\"block_ids\":[\"block:r1\"]}");
+    try testing.expect(!watched(core, "block:q1"));
+    core.selectSession("session:s1");
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s2\",\"block_ids\":[\"block:q1\",\"block:q2\"]}");
+    try testing.expect(watched(core, "block:q1"));
+    try testing.expect(!hasPane(core, "block:q2"));
+
+    // Parked, the core goes on looking at the block. The next session it shows and
+    // parks again gives up its own pane only.
+    core.command("{\"op\":\"park\"}");
+    try testing.expect(watched(core, "block:q1"));
+    const given = queued(core, disown_block);
+    core.selectSession("session:s3");
+    try testing.expectEqual(given, queued(core, disown_block));
+    core.command("{\"op\":\"park\"}");
+    try testing.expectEqual(given + 1, queued(core, disown_block));
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s3\",\"block_ids\":[\"block:r1\"]}");
 }
