@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import io.github.yhzion.velo.ui.theme.TileBrand
 import io.github.yhzion.velo.ui.theme.VeloSurface
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
@@ -71,11 +70,8 @@ private val OtherTileText = 34.sp
 private val OtherLineText = 22.sp
 
 /** The lines under the name on the card of another session's tab: what it runs, then what that does now and where. */
-internal fun otherCardLines(row: TabRow, tile: TabTileLook, activity: TabActivity): List<String> {
-    val program = if (tile.brand != TileBrand.Terminal) tile.brand.label
-    else row.program.substringAfterLast('/').ifEmpty { tile.brand.label }
-    return listOfNotNull(program, tabRowSubtitle(activity.indicator, null, row.folder))
-}
+internal fun otherCardLines(row: TabRow, tile: TabTileLook, activity: TabActivity): List<String> =
+    listOfNotNull(tileProgram(tile, activity.icon), tabRowSubtitle(activity.indicator, null, row.folder))
 
 /** What a screen reader says for the card of another session's tab: the tab, then its session and its remote. */
 internal fun otherCardDescription(name: String, session: String, remote: String): String =

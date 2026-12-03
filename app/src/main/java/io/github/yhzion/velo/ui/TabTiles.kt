@@ -109,7 +109,7 @@ internal fun tabTileDescription(tile: TabTileLook, hint: String?): String =
     listOfNotNull(tileProgram(tile, hint), tilePanes(tile)).joinToString(", ") + tileMakeUp(tile, hint).orEmpty()
 
 /** The program a tile names: its brand's name, or the program's own ([hint]) for one without a brand. */
-private fun tileProgram(tile: TabTileLook, hint: String?): String =
+internal fun tileProgram(tile: TabTileLook, hint: String?): String =
     if (tile.brand != TileBrand.Terminal) tile.brand.label else programName(hint) ?: tile.brand.label
 
 /** What a pane running [hint] is called: its brand's name, or the program's own; null when neither is known. */

@@ -42,7 +42,9 @@ import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
 import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.feelConstant
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -181,9 +183,10 @@ class OverviewGlobalRowTest {
 
     /**
      * One finger drags the row by [dx] px ([steps] moves), rests, and lets go: the row then rests on the card nearest.
-     * [during] runs after each move, while the finger is down; [held] once, after the last move, while it still is.
+     * [during] runs after each move, while the finger is down; [held] once, after the last move, while it still is;
+     * [let] at once after the finger let go, before the next frame of the row. [cancelled]: the system takes the touch.
      */
-    private fun drag(dx: Float, steps: Int = 8, held: () -> Unit = {}, during: () -> Unit = {}) {
+    private fun drag(dx: Float, steps: Int = 8, cancelled: Boolean = false, held: () -> Unit = {}, let: () -> Unit = {}, during: () -> Unit = {}) {
         val node = compose.onNodeWithTag("overview-stage")
         // The first move only says that the finger scrolls: the row follows from the next one.
         val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
@@ -195,7 +198,12 @@ class OverviewGlobalRowTest {
         }
         held()
         compose.waitForIdle()
-        node.performTouchInput { advanceEventTime(400); up() }
+        // A cancelled touch ends at the time of its last move: the finger rests first, so the row is thrown at no speed.
+        if (cancelled) node.performTouchInput { repeat(6) { advanceEventTime(70); moveBy(Offset.Zero) } }
+        compose.mainClock.autoAdvance = false
+        node.performTouchInput { advanceEventTime(400); if (cancelled) cancel() else up() }
+        compose.runOnUiThread { let() }
+        compose.mainClock.autoAdvance = true
         settle()
     }
 
@@ -245,6 +253,26 @@ class OverviewGlobalRowTest {
         node.performTouchInput { up() }
         settle()
         assertEquals("nothing was sent", emptyList<String>(), ShadowVeloCore.commands.filter { "selectWindow" in it || "newWindow" in it })
+        // The row of one session ticks from card to card and feels its ends too (D4).
+        fun pulled(dx: Float): Int {
+            forgetHaptic()
+            compose.runOnIdle { overview.scrollBy(dx, pull = true) }
+            compose.waitForIdle()
+            return lastHaptic()
+        }
+        assertEquals("a2 to a1", wheelTickFeedback(34), pulled(away(0)))
+        assertEquals("past the first card", wheelEndFeedback(34), pulled(-12 * view.context.resources.displayMetrics.density))
+        assertEquals("a1 to a2", wheelTickFeedback(34), pulled(away(1)))
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+        // A card lifted past the way to its close is felt at the threshold, and flies off with the confirm, as before.
+        forgetHaptic()
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); repeat(8) { advanceEventTime(16); moveBy(Offset(0f, -height / 12f)) } }
+        compose.waitForIdle()
+        assertEquals("the threshold", feelConstant(Feel.ThresholdOn, 34), lastHaptic())
+        node.performTouchInput { advanceEventTime(16); up() }
+        compose.waitForIdle()
+        assertEquals("the card that flies off", feelConstant(Feel.Confirm, 34), lastHaptic())
+        settle()
     }
 
     @Test fun sessionsAreSeparatedBySessionGap() {
@@ -279,11 +307,13 @@ class OverviewGlobalRowTest {
         assertEquals(listOf("a1", "a2", null, "b1", "b2", null, "c1", null), (0..7).map { overview.slotAt(it)?.tab })
         assertEquals(listOf("a", "a", "a", "b", "b", "b", "c", "c"), (0..7).map { overview.slotAt(it)?.session })
         // The row at b's New Tab card: it is drawn, and a screen reader hears whose it is.
-        compose.runOnIdle { overview.scrollBy(away(5)) }
-        settle()
+        dragTo(5)
+        assertEquals(GlobalSlot("r1", "b", null, 1), overview.front)
+        assertEquals("the row rests on it", 0f, away(5), 0.5f)
         compose.onNodeWithContentDescription("New Tab in session beta on one").assertExists()
-        // Resting on it sends nothing; a tap makes a tab in that session, which the core then shows.
-        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        // The row that came to rest on it by the hand sends nothing (D4); a tap makes a tab in that session, which the
+        // core then shows.
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
         compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
         compose.waitForIdle()
         assertEquals(listOf("""{"op":"newWindow","session":"b"}"""), sent("newWindow"))
@@ -362,7 +392,7 @@ class OverviewGlobalRowTest {
     }
 
     @Test fun landingOnAGoneSlotStays() {
-        stage(all)
+        val c = stage(all)
         // While the finger holds the row on c's tab, its remote goes: the card stays under the finger.
         drag(-away(6), held = {
             live = orderOf(a, b, shown = 1)
@@ -379,9 +409,98 @@ class OverviewGlobalRowTest {
         drag(-away(4), held = { live = orderOf(a, Triple("r1", "b", listOf("b1")), shown = 1) })
         assertEquals(emptyList<String>(), ShadowVeloCore.commands)
         assertEquals(GlobalSlot("r1", "a", "a2", 0), overview.front)
-        // Nor is anything sent while the server cannot hear it.
+        // A place the order never had is no place to land on.
         assertFalse(overview.land(GlobalSlot("r1", "zz", "z1", 9)))
         assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        // Nor is anything sent while the server cannot hear it: the row goes back to the tab shown.
+        live = all
+        settle()
+        compose.runOnIdle { c.publish(onA.copy(status = "reconnecting")) }
+        settle()
+        assertFalse("the server cannot hear", c.connected)
+        dragTo(4)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+        assertEquals(GlobalSlot("r1", "a", "a2", 0), overview.front)
+    }
+
+    /** A touch the system took let nothing go (review of #508): the row lands on no card of another session. */
+    @Test fun aCancelledTouchLandsNowhere() {
+        stage(all)
+        drag(-away(4), cancelled = true)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+        assertEquals(emptyList<Pair<GlobalSlot, Arrival?>>(), elsewhere.toList())
+        assertEquals("back on the tab shown", GlobalSlot("r1", "a", "a2", 0), overview.front)
+        assertEquals(0f, away(1), 0.5f)
+        // Nor on a card of another remote.
+        drag(-away(6), cancelled = true)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+        assertEquals(emptyList<Pair<GlobalSlot, Arrival?>>(), elsewhere.toList())
+        // On another session's New Tab card the row may rest, as after a hand.
+        drag(-away(5), cancelled = true)
+        assertEquals(GlobalSlot("r1", "b", null, 1), overview.front)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+    }
+
+    /** An overview that closes shows the tab it closes into (review of #508): a row still on its way lands on nothing. */
+    @Test fun aRowThrownIntoAClosingOverviewLandsNowhere() {
+        stage(all)
+        // The finger lets go on b's second tab, and the overview is closed before the row's next frame: the row rests
+        // there while the overview has only begun to close.
+        var onItsWay = false
+        drag(-away(4), let = {
+            onItsWay = overview.rowMoving
+            overview.close()
+        })
+        assertTrue("the row was on its way as the overview closed", onItsWay)
+        settle(1_500)
+        assertEquals("closed", 0f, overview.progress, 0f)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+        assertEquals(emptyList<Pair<GlobalSlot, Arrival?>>(), elsewhere.toList())
+    }
+
+    /** A finger that moved the row and ended as a pinch threw nothing (review of #508): the cards are those of now. */
+    @Test fun aRowLeftForAPinchHasTheCardsOfNow() {
+        stage(all)
+        val node = compose.onNodeWithTag("overview-stage")
+        val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
+        var held = true
+        // One finger moves the row a little; a second one comes, the two close in a little, rest and lift: the overview
+        // is open.
+        node.performTouchInput {
+            down(0, Offset(width * 0.55f, height / 2f)); advanceEventTime(16); moveBy(0, Offset(-slop, 0f))
+            repeat(4) { advanceEventTime(16); moveBy(0, Offset(-12f, 0f)) }
+            advanceEventTime(16); down(1, Offset(width * 0.35f, height / 2f))
+            repeat(6) { advanceEventTime(16); moveBy(0, Offset(-10f, 0f)); moveBy(1, Offset(10f, 0f)) }
+            advanceEventTime(400); up(0); up(1)
+        }
+        compose.runOnUiThread { held = overview.rowMoving }
+        settle(1_500)
+        assertFalse("the fingers threw no row", held)
+        assertTrue("the overview is open", overview.isOpen)
+        assertEquals(1f, overview.progress, 0f)
+        // The other remote goes: its cards go from the row.
+        live = orderOf(a, b, shown = 1)
+        settle()
+        assertEquals("the row has the cards of now", 5, overview.places.last)
+    }
+
+    /** A card that is dragged stays among its session's places (review of #508): the edge scrolls through those alone. */
+    @Test fun aDraggedCardsEdgeStaysInItsSession() {
+        stage(all)
+        val node = compose.onNodeWithTag("overview-stage")
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)) }
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitForIdle()
+        assertNotNull("the card is picked up", overview.tabDrag)
+        val m = measures()
+        // An edge that scrolls far goes no further than the session's own New Tab card.
+        compose.runOnIdle { repeat(40) { overview.scrollBy(m.measures.pitch) } }
+        assertEquals("the row ends on a's New Tab card", 0f, away(2), 0.5f)
+        compose.runOnIdle { repeat(40) { overview.scrollBy(-m.measures.pitch) } }
+        assertEquals(0f, away(0), 0.5f)
+        node.performTouchInput { up() }
+        settle()
+        assertEquals(emptyList<String>(), sent("selectWindow"))
     }
 
     @Test fun otherSessionCardsTakeTapOnly() {
@@ -456,6 +575,9 @@ class OverviewGlobalRowTest {
         forgetHaptic()
         compose.runOnIdle { overview.scrollBy(pull, pull = true) }
         assertEquals("once", NoHaptic, lastHaptic())
+        // A finger that trembles at the end and pulls on feels it once, as on the wheel.
+        compose.runOnIdle { overview.scrollBy(-1f, pull = true); overview.scrollBy(pull, pull = true) }
+        assertEquals("once, though the row came a px back", NoHaptic, lastHaptic())
         step(6)
         step(7)
         forgetHaptic()

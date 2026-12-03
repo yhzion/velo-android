@@ -1214,7 +1214,10 @@ internal class OverviewState(
     /** A finger has the row: from its first move until the row it let go has come to rest, and shown the card it rests on. */
     private var rowHeld by mutableStateOf(false)
 
-    /** The finger's gesture was cut off (the wheel took the stage, the stage left the screen): nothing holds the row. */
+    /**
+     * Nothing holds the row: the finger's gesture was cut off (the wheel took the stage, the stage left the screen), or
+     * it ended as another gesture than a throw of the row (a pinch, a swipe up or down).
+     */
     fun letGoRow() {
         rowHeld = false
     }
@@ -1357,10 +1360,24 @@ internal class OverviewState(
      * New Tab card is no tab to show: the row rests on it, and a tap makes the tab.
      */
     private fun rested() {
+        // An overview that closes shows the tab it closes into: a row still on its way lands on nothing.
+        if (!isOpen) return
         val slot = front ?: return
         if (slot.remote == places.remote && slot.session == places.session) return
         if (slot.tab == null) return
         if (!land(slot)) backToShown()
+    }
+
+    /**
+     * The row came to rest where no hand put it ([throwRow]): the system took the touch that moved it, or the card it
+     * stood on went from under it. A tab of another session is not shown for that, so the row goes back to the tab
+     * shown. On another session's New Tab card it may rest, as after a hand ([rested]).
+     */
+    private fun strayed() {
+        if (!isOpen || landing != null) return
+        val slot = front ?: return
+        if (slot.tab == null || (slot.remote == places.remote && slot.session == places.session)) return
+        backToShown()
     }
 
     /** The row goes back to the card of the tab shown. */
@@ -1481,8 +1498,9 @@ internal class OverviewState(
         if (front != null && held != null && was != null) {
             val now = places.indexOf(held)
             if (now != null) scroll += cardScroll(now, anchor, stage) - cardScroll(front, arrangedAnchor, was)
-            // Its card is gone: the row rests on the card nearest, and shows nothing for that.
-            else throwRow(0f)
+            // Its card is gone: the row rests on the card nearest, and from a tab of another session it goes back to the
+            // tab shown ([strayed]).
+            else throwRow(0f, strays = true)
         }
         // The cards of the other sessions as they stand now, for the next time the row is drawn anew ([arrive]); and the
         // card in front among them, which a row drawn anew may have changed without a move.
@@ -1769,7 +1787,10 @@ internal class OverviewState(
      */
     fun scrollBy(dx: Float, pull: Boolean = false) {
         val now = stage ?: return
-        val bounds = scrollBounds(rowPlaces(tabs.size), rowAnchor(), now)
+        // A card that is dragged is put down among its session's own places ([dropPlace]): the edge it is held at scrolls
+        // through those alone, and no further from them than the row already stands.
+        val own = if (tabDrag != null && now.row != null) scrollBounds(rowPlaces(tabs.size), rowAnchor(), now.copy(row = null)) else null
+        val bounds = own?.let { minOf(it.start, scroll)..maxOf(it.endInclusive, scroll) } ?: scrollBounds(rowPlaces(tabs.size), rowAnchor(), now)
         if (pull && now.grid == null && now.drum == null) {
             rowHeld = true
             endPull(scroll + dx, bounds)
@@ -1777,7 +1798,10 @@ internal class OverviewState(
         moveRow((scroll + dx).coerceIn(bounds), felt = pull)
     }
 
-    /** How far the finger has pulled the row past an end since it came there, in px, and whether that end was felt. */
+    /**
+     * How far the finger has pulled the row past an end since it came there, in px (past the last card above 0, past
+     * the first below), and whether that end was felt.
+     */
     private var pulled = 0f
     private var endFelt = false
     /** How far a pull past an end goes before it is felt, in px: [RowEndPull] at the density TabStage draws with. */
@@ -1786,17 +1810,29 @@ internal class OverviewState(
     /**
      * A finger asks the row to [want], within [bounds] or past them. Past the first or the last card the row does not
      * follow, and once the pull is [rowEndPull] long the end is felt ([RowFeel.End]), once: again only after the finger
-     * has moved the row back from that end.
+     * has moved the row back from that end as far as it pulled, so a finger that trembles at the end feels it once, as
+     * on the wheel ([WindowWheel.drag]). A new throw begins anew ([throwRow]).
      */
     private fun endPull(want: Float, bounds: ClosedFloatingPointRange<Float>) {
-        val over = maxOf(bounds.start - want, want - bounds.endInclusive, 0f)
+        // Past the last card above 0, past the first below.
+        val over = want - want.coerceIn(bounds)
         if (over == 0f) {
-            pulled = 0f
-            endFelt = false
+            // How far the row is back from the end that was pulled.
+            val back = if (pulled > 0f) bounds.endInclusive - want else want - bounds.start
+            if (pulled == 0f || back >= abs(pulled)) {
+                pulled = 0f
+                endFelt = false
+            }
             return
         }
-        pulled += over
-        if (!endFelt && pulled >= rowEndPull) {
+        // The other end is another pull.
+        if (pulled != 0f && sign(pulled) != sign(over)) {
+            pulled = 0f
+            endFelt = false
+        }
+        // No pull counts for more than twice the way to the end's feel: that far back, the end is felt again.
+        pulled = (pulled + over).coerceIn(-rowEndPull * 2, rowEndPull * 2)
+        if (!endFelt && abs(pulled) >= rowEndPull) {
             endFelt = true
             felt(RowFeel.End)
         }
@@ -1855,18 +1891,23 @@ internal class OverviewState(
     /**
      * The finger let the row go at [velocity] px per second: it rests on a card. [lands]: the rest is the user's (a throw,
      * a screen reader's step), so a card of another session it comes to rest on is shown ([rested], #508); a row that
-     * only goes back within its cards, or follows the server's selection, lands on nothing.
+     * only goes back within its cards, or follows the server's selection, lands on nothing. [strays]: no hand let it go
+     * (the system took the touch, the card in front went), so from a tab of another session it goes back to the tab
+     * shown ([strayed]).
      */
-    fun throwRow(velocity: Float, to: Float? = null, lands: Boolean = false) {
+    fun throwRow(velocity: Float, to: Float? = null, lands: Boolean = false, strays: Boolean = false) {
         val now = stage ?: return
         val rest = to ?: restingScroll(scroll, velocity, rowPlaces(tabs.size), rowAnchor(), now)
         rowMotion?.cancel()
         if (!lands) rowHeld = false
+        // The pull at an end was this gesture's: the next one feels the end anew.
+        pulled = 0f
+        endFelt = false
         rowMotion = scope.launch {
             try {
                 // The grid is at rest within half a px: a finger that lands after a fling is a tap again at once ([throwSpring]).
                 animate(scroll, rest, velocity, throwSpring(now)) { value, _ -> moveRow(value, felt = lands) }
-                if (lands) rested()
+                if (lands) rested() else if (strays) strayed()
             } finally {
                 // The cards are those of now from here ([drawnOrder]), also when a finger caught the throw.
                 if (lands) rowHeld = false
@@ -2667,6 +2708,8 @@ private suspend fun PointerInputScope.stageGestures(overview: OverviewState, con
         var held = false
         // The touch was cancelled (the system took it): what the fingers did is not let go.
         var cancelled = false
+        // The gesture ended as a throw of the row.
+        var thrown = false
         finger[0] = null
 
         // [cut]: the pinch became another gesture, or the touch was cancelled; it takes no step of the ladder.
@@ -2931,8 +2974,12 @@ private suspend fun PointerInputScope.stageGestures(overview: OverviewState, con
                 val velocity = speed.perSecond(time)
                 when {
                     !horizontal -> overview.release(velocity)
-                    // Three fingers sideways moved no grid ([Touch.Swipe] above): there is nothing to throw.
-                    start > 0f -> if (overview.stage?.grid == null) overview.throwRow(velocity, lands = true)
+                    // Three fingers sideways moved no grid ([Touch.Swipe] above): there is nothing to throw. A touch the
+                    // system took let nothing go: the row lands on no card of another session.
+                    start > 0f -> if (overview.stage?.grid == null) {
+                        thrown = true
+                        overview.throwRow(velocity, lands = !cancelled, strays = cancelled)
+                    }
                     overview.pageGeneration == pageGeneration -> overview.stage?.let { overview.releasePage(velocity, it) }
                 }
             }
@@ -2940,12 +2987,15 @@ private suspend fun PointerInputScope.stageGestures(overview: OverviewState, con
             Touch.Row -> when {
                 lifting != null -> {
                     if (overview.letGo(lifting, speed.perSecond(time), ends.dismiss)) ends.flies()
-                    // The lift stopped a row on its way: it rests on a card.
-                    overview.throwRow(0f)
+                    // The lift stopped a row on its way: it rests on a card, and shows no tab of another session for that.
+                    overview.throwRow(0f, strays = true)
                 }
                 spreading -> overview.release(speed.perSecond(time))
-                // The row rests on a card: one of another session is shown (#508).
-                moving -> overview.throwRow(speed.perSecond(time), lands = true)
+                // The row rests on a card: one of another session is shown (#508), unless the system took the touch.
+                moving -> {
+                    thrown = true
+                    overview.throwRow(speed.perSecond(time), lands = !cancelled, strays = cancelled)
+                }
                 // The finger only stopped the grid: no tab is picked, and a grid stopped past an end of its content goes back within it.
                 caught -> overview.throwRow(0f)
                 // A tap: on a card it picks that tab, beside the cards it goes back to the selected one.
@@ -2971,6 +3021,10 @@ private suspend fun PointerInputScope.stageGestures(overview: OverviewState, con
         }
         // However the fingers left it: the overview never stays between its ends.
         if (mode != Touch.Pane && overview.adrift) overview.release(0f)
+        // A finger that moved the row and ended as another gesture (a pinch, a swipe up or down) threw nothing: it has
+        // the row no more, and the cards are those of now ([OverviewState.drawnOrder]). A thrown row keeps its order
+        // until it has come to rest ([OverviewState.throwRow]).
+        if (!thrown) overview.letGoRow()
     }
 }
 
