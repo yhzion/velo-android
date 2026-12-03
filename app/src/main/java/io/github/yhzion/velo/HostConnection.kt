@@ -177,7 +177,7 @@ class HostConnection(
     private var forwardWorkers = 0
     /** The tunnel blocks this client left behind were looked for on this connection's first link. */
     private var swept = false
-    /** Detach disabled the core's automatic selection; wait for a session if the list is empty. */
+    /** Parking disabled the core's automatic selection; wait for a session if the list is empty. */
     private var waitingForSessions = false
     /** A session selected to restore it; the last session is not saved until the core shows it. */
     private var restoring: String? = null

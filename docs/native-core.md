@@ -258,7 +258,7 @@ pub const Incoming = union(enum) {
 pub fn parse(arena, text: []const u8) !Incoming;
 
 // Payload builders (JSON object text). Argument names verified against /llms.txt rev 18:
-pub const Attach = union(enum) { pick, none, session: Id }; // the server picks / attach_session_ids [] / [id]
+pub const Attach = union(enum) { pick, none, sessions: []const Id }; // the server picks / attach_session_ids [] / [id, …]
 pub fn bootstrap(gpa, attach: Attach) ![]u8;            // event_scope "all" (every session's events, block events too); data_tickets terminal
 pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
@@ -312,7 +312,7 @@ pub const Intent = union(enum) {
     fit: Id, touch: Id,
     setting: struct { key: []const u8, value: std.json.Value },
     hosts_put: struct { id: []const u8, label: []const u8, url: []const u8 }, hosts_remove: []const u8,
-    detach, fence: []const u8, unknown,
+    park, fence: []const u8, unknown,
 };
 /// ops: split{block,dir:"right"|"below"}, float, dock, zoom, unzoom, close, focus, fit,
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
@@ -323,7 +323,7 @@ pub const Intent = union(enum) {
 /// moveSession{session,before?}, closeSession{session}, renameSession{session,label},
 /// renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
-/// hostsPut{id,label,url}, hostsRemove{id}, detach, fence{prefix?}. An unknown op, or one
+/// hostsPut{id,label,url}, hostsRemove{id}, park, fence{prefix?}. An unknown op, or one
 /// missing a required field, is `.unknown`, and so is an undoMove beside with a ratio
 /// outside (0, 1); a paste without `confirmed` is not confirmed.
 pub fn parseIntent(arena, json: []const u8) !Intent;
@@ -551,22 +551,47 @@ Behaviour:
   `closeSession` answered `not_found` or `session_not_found` (the target is gone, which
   is what was asked for); a `session.attach` answered `session_not_found` (the session
   went while this client did not see it: its row goes and the core picks, see below);
-  and a failed view request of a followed session. Any other error of an attach is
-  reported, and then no session is selected and none is attached in its place.
+  and a failed view request of a followed session. Any other error of the attach of the
+  session shown is reported, and then no session is selected and none is shown in its
+  place. A refused attach of a session that is not shown is not reported and not asked
+  again on that connection, unless the user selects the session.
 
 ### Sessions and tabs
 
-The core is attached to one session of its server, the selected one, and follows the
-windows of every other one, so that the state lists each session's tabs.
+The core is attached to every session of its server, as Rex for Mac is, and shows one of
+them, the selected one. It follows the windows of every other one, so that the state
+lists each session's tabs.
+
+- Attachments (`Core.attached`, by session id: `asked`, `attached` or `refused`):
+  - A first connection's bootstrap lets the server pick one session. A reconnect's
+    bootstrap names every session the core knows in `attach_session_ids`, the selected
+    one first, then the others in list order; the server skips an id it no longer has.
+    The answer lists them in `attached_sessions` in that order (`selected_session` is
+    null then; run live). After a bootstrap that failed, the next one names the selected
+    session only.
+  - Every session of the list that the connection is not attached to is asked for with
+    one `session.attach`, once per connection: after the bootstrap answer, after each
+    list answer, and at a `session_created`.
+  - A session that is destroyed, or leaves the list, is forgotten. No `session.detach`
+    is sent for it. The only `session.detach` left is for a session that goes on
+    existing outside a fence.
+  - The set is the connection's: it is emptied when the link ends.
+  - An attached client is listed in `session.list_clients` and is in line for the
+    session's blocks. A client in line gets a block when its owner leaves, and the
+    terminal then takes the size that client asked for last. So when a session stops
+    being shown (another is selected, or the core is parked), the core sends one
+    `session.disown_block` naming its panes' blocks: it leaves the line, as the
+    `session.detach` of old made it, and stays attached. Measured live: with the phone
+    out of the line a terminal the desktop owned at 200x50 kept that size when the
+    desktop disconnected; in the line it went to the phone's 40x20. A session that was
+    never shown has no size of this client, and nothing of it is given up. Tunnel
+    blocks are not panes and stay claimed.
 
 - How it follows: the bootstrap asks for `event_scope: "all"`, which brings every
-  session's events to a connection attached to one (scope `session` leaves out
-  `block_event` of the sessions it is not attached to). For each session other than the
-  selected one the core holds a `Follow` (its last `session.view`) and, per tab whose
-  lead block is a terminal, a `Lead` (title, program, directory, activity). It attaches
-  no session but the selected one: an attached client is listed in
-  `session.list_clients`, is in line for the session's blocks and can take their size.
-  Nothing of a followed session reaches a pane, a data stream or the size rules.
+  session's events. For each session other than the selected one the core holds a
+  `Follow` (its last `session.view`) and, per tab whose lead block is a terminal, a
+  `Lead` (title, program, directory, activity). Nothing of a followed session reaches a
+  pane, a data stream or the size rules, although the connection is attached to it.
 - Requests: one `session.view` per followed session after the bootstrap and after a
   session appears in the list; after that one per `session_view_changed` of that session
   with a revision above the view held. While one is in flight, further events only raise
@@ -594,18 +619,34 @@ windows of every other one, so that the state lists each session's tabs.
 - `event_dropped` for a followed session reads its view again, and its lead block
   (all three methods) when the event names one. A session that leaves `session.list`
   without a `session_destroyed` is no longer followed.
-- Selecting another session: the session shown until now is followed from the view and
-  the block texts its panes held, so its tabs do not blink and nothing is asked again.
-  The newly selected one keeps its followed view in the state until the attach answer
-  brings its own; then its follow and leads end and its panes take over.
+- Selecting another session sends no `session.detach` and no `session.attach` when the
+  connection is attached to it. The session shown until now is followed from the view
+  and the block texts its panes held, so its tabs do not blink and nothing is asked
+  again; its panes and their streams go, and its panes' blocks are given up
+  (`session.disown_block`, above). The newly selected one takes the view it was
+  followed with at once (`adopt`): its follow and leads end, its panes are made and
+  their streams start, without waiting for the server. One `session.view` is asked with
+  it, for what a follow does not keep: `block_owner_changed` of a session that is not
+  shown is not read, so a pane made from a followed view counts as not owned until that
+  answer, and its first surface takes it. A session whose attach is still on its way
+  (`asked`) is shown when that answer brings its view; one that was refused, or is not
+  attached, is asked for again.
 - Intents that name a session:
   - `{"op":"newWindow","session":S}` and `{"op":"selectWindow","session":S,"window":W}`:
-    when S is not the selected session, `session.detach` of the old one and
-    `session.attach` of S are queued first, then `session.new_window` /
-    `session.focus_window` on the same connection. Whichever answer comes first, the
-    panes end on the tab asked for: the view of the attach answer is replaced by the
+    when S is not the selected session, S is shown first as a selection shows it (no
+    detach, no attach), then `session.new_window` / `session.focus_window` is queued on
+    the same connection, after the `session.view` that showing asks. Whichever answer
+    comes first, the panes end on the tab asked for: the view held is replaced by the
     `session.view` the method's `session_view_changed` asks for. Without `session` both
     act on the selected session, as before.
+  - A `selectWindow` that names a session that is not shown is a pick (`Core.picked`):
+    the state names W the active tab as soon as S is shown, although the view S was
+    followed with, and a view the server read before it ran the focus, name the tab S
+    had before. The focus answer's `revision` says which view holds the focus: a view at
+    least that new is the server's word again (the core reads it if no event asked), and
+    so is one that names W itself. A refused focus, a view without W, or another
+    selection ends the pick at once, and the state names the tab the server named. A
+    `selectWindow` in the shown session while a pick is not settled replaces the pick.
   - `{"op":"closeWindow","session":S,"window":W}`, `{"op":"closeSession","session":S}`,
     `{"op":"renameSession","session":S,"label":L}` and
     `{"op":"renameWindow","session":S,"window":W,"label":L}` are sent for S whichever
@@ -635,19 +676,23 @@ windows of every other one, so that the state lists each session's tabs.
     and it is never replayed on a reconnect. The server's `session_moved` event has the
     core request `session.list` again so the session list reflects the new order.
 - The selected session is destroyed (`session_destroyed`, by this client or another):
-  the core attaches the session after it in the list, else the one before it, else none
-  (`neighbour`), and the state says so at once. After `detach` it selects none.
+  the core shows the session after it in the list, else the one before it, else none
+  (`neighbour`), and the state says so at once. After `park` it selects none.
 - A session named before the first connect (`selectSession`, then `connect`) that the
   server no longer has, and a `session.attach` answered `session_not_found`: nothing is
-  attached for it and the core attaches the first listed session (there is no place in
+  attached for it and the core shows the first listed session (there is no place in
   the list to take a neighbour from).
-- `{"op":"detach"}` (a parked remote): `session.detach`, no selected session, no view,
-  no panes, no follows and no leads, so no view request; `tabs` is left out of every
-  session. The session list itself stays current. A reconnect attaches nothing.
-  `selectSession`, or an intent that names a session to select, brings all of it back.
-- A reconnect: the bootstrap names the selected session; each followed session's view
-  and each lead are asked for once on the new connection, since events sent while the
-  link was down are gone. The tabs held stay in the state meanwhile.
+- `{"op":"park"}` (a parked remote): no selected session, no view, no panes and no
+  streams, no follows and no leads, so no view request; `tabs` is left out of every
+  session. No `session.detach` is sent: every attachment stays, and so does the session
+  list. The panes' blocks of the session it showed are given up
+  (`session.disown_block`). A reconnect of a parked core names the sessions it knows and
+  shows none. `selectSession`, `resumeSession`, or an intent that names a session to
+  select, brings all of it back without an attach.
+- A reconnect: the bootstrap names every known session, the selected one first; each
+  followed session's view and each lead are asked for once on the new connection, since
+  events sent while the link was down are gone. The tabs held stay in the state
+  meanwhile.
 - The fence, `{"op":"fence","prefix":"velo-test-3-"}`: with a prefix, a session
   exists for this core only when its label starts with the prefix, or this core created
   it since it started (the id its own `session.create` answered). A debug build of the
@@ -657,19 +702,21 @@ windows of every other one, so that the state lists each session's tabs.
   `""` is no fence and changes nothing (the same requests and the same state as without
   the intent). The prefix is kept across connections. A session that does not exist:
   - is in no `sessions[]` of the state and is never the top-level `session`;
-  - is never attached: `selectSession` and every intent that names it are dropped (no
+  - is never attached or shown: `selectSession` and every intent that names it are dropped (no
     request, no `onError`), and the pick and the neighbour rule work on the list without
     it, so they skip it in both directions and give none when no other is left;
   - is never followed: no `session.view`, no lead request, and every event of it is
     dropped without a request (a `session_label_changed` is read for its label only).
   The label decides whenever it is known (`session.list`, `session_created`,
-  `session_label_changed`): a session renamed out of the prefix stops existing (the
-  selected one is detached, the one request that names it, and the core picks as after
-  its destruction), one renamed into it starts existing (the list is read again).
+  `session_label_changed`): a session renamed out of the prefix stops existing (it is
+  detached, the one request that names it, and when it was the selected one the core
+  picks as after its destruction), one renamed into it starts existing (the list is
+  read again, and it is attached).
   No label is known at the bootstrap, so with a fence the bootstrap always asks for
   `attach_session_ids: []`, also with a selection. When its answer has brought the list,
-  the core attaches the selected session if it exists (`session.attach`), else picks
-  the first that does. The attach answer confirms which panes survived. The core
+  the core attaches every session that exists for it (`session.attach`, one each) and
+  shows the selected one if it exists, else picks the first that does. The attach answer
+  of the session shown confirms which panes survived. The core
   restarts each surviving stream once. Input entered on a held pane while the attach
   is pending stays with that pane. After attach, the core applies the size rules and
   queues any required `session.own_block` before sending that pane's buffered input.

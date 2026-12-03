@@ -452,6 +452,22 @@ const Lead = struct {
     const Refresh = struct { inflight: bool = false, again: bool = false };
 };
 
+/// A tab picked in a session as it was shown (`Core.picked`): the view the session was
+/// followed with, and one read before the focus ran, name the tab it had before (#517).
+const Picked = struct {
+    /// Window id. Owned.
+    window: []u8,
+    /// Which `session.focus_window` it waits for (`Pending.focus_picked`).
+    serial: u64,
+    /// The session's revision after the focus, from its answer: a view at least that new
+    /// is the server's word. Null until the answer.
+    revision: ?i64 = null,
+    /// Whether the held view's `active_window` is this pick and not the server's word,
+    /// which `was` keeps then (it lives in that view's arena).
+    written: bool = false,
+    was: ?model.Id = null,
+};
+
 /// Where the attachment of one session stands on this control connection.
 const Attachment = enum {
     /// `session.attach` is on its way.
@@ -501,6 +517,8 @@ const Pending = union(enum) {
     stash_floated: []u8,
     /// `session.attach` of this session (its id). Owned.
     attach: []u8,
+    /// `session.focus_window` of the tab in `Core.picked` with this serial.
+    focus_picked: u64,
     /// Whether to show the created session when the answer arrives.
     create_session: bool,
     /// Entry serial.
@@ -1029,6 +1047,14 @@ pub const Core = struct {
     /// detaches one; a destroyed session is forgotten. Empty while the link is down: the
     /// next bootstrap attaches them all again (`bootstrapAttach`).
     attached: std.StringHashMapUnmanaged(Attachment) = .empty,
+    /// The last `session.bootstrap` failed: the next one names the selected session only,
+    /// as before #505, in case one of the many it named was the reason. The others are
+    /// attached one by one when the answer arrives. Cleared by a bootstrap that answers.
+    bootstrap_failed: bool = false,
+    /// The tab the user picked in a session that was not shown then (`selectWindow`
+    /// naming it): the active one in the state until the server's view says which is.
+    picked: ?Picked = null,
+    picked_serial: u64 = 0,
     view_arena: ?std.heap.ArenaAllocator = null,
     view: ?model.View = null,
     /// Highest `session_view_changed` revision seen for the selected session.
@@ -1135,6 +1161,7 @@ pub const Core = struct {
         self.sessions.deinit(gpa);
         self.entries.deinit(gpa);
         self.attached.deinit(gpa);
+        self.dropPicked();
         self.follows.deinit(gpa);
         self.leads.deinit(gpa);
         self.stashed.deinit(gpa);
@@ -1340,10 +1367,29 @@ pub const Core = struct {
                     if (focused) |block| self.askNewTab(session, block, cwd) else self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, null));
                 }
             },
-            // Sent with the attach, not after it: whichever the server runs first, the
-            // view this core ends on is the one after the focus (see `applyView`).
-            .select_window => |s| if (self.sessionFor(s.session)) |session|
-                self.sendCommand(protocol.methods.focusWindow, protocol.focusWindow(gpa, session, s.window)),
+            // Sent with the `session.view` that showing another session asks, not after its
+            // answer: whichever the server runs first, the view this core ends on is the one
+            // after the focus (see `installView`).
+            .select_window => |s| {
+                // Another session's tab, or one picked while the last such pick is not
+                // settled: the state names it at once.
+                const pick = self.picked != null or (if (s.session) |named| self.ready and !self.isSelected(named) else false);
+                const session = self.sessionFor(s.session) orelse return;
+                const call = protocol.focusWindow(gpa, session, s.window) catch return;
+                if (!pick) return self.sendCommand(protocol.methods.focusWindow, call);
+                self.picked_serial += 1;
+                if (!self.sendRequest(protocol.methods.focusWindow, call, .{ .focus_picked = self.picked_serial })) return;
+                const window = gpa.dupe(u8, s.window) catch return;
+                var next: Picked = .{ .window = window, .serial = self.picked_serial };
+                // The held view may carry the pick this one replaces.
+                if (self.picked) |last| {
+                    next.written = last.written;
+                    next.was = last.was;
+                    gpa.free(last.window);
+                }
+                self.picked = next;
+                self.keepPicked();
+            },
             .close_window => |c| self.sendFor(c.session, protocol.methods.closeWindow, protocol.closeWindow(gpa, c.session, c.window), .close),
             // The answer's revision tells whether the tab strip changed, so the view is
             // read at once instead of waiting for the server's event (see `sessionRevision`).
@@ -2412,6 +2458,9 @@ pub const Core = struct {
             if (!self.isAttached(fwd.session)) {
                 try self.ask(&a, protocol.methods.attach, try protocol.sessionView(gpa, fwd.session), &fwd.closing, ticket_wait_ms);
                 if (a.payload == null) return self.refusedStream(fwd, &a);
+                // An answer of the link that just ended says nothing of the next one.
+                if (!self.ready) return error.NotConnected;
+                if (self.exists(fwd.session)) self.noteAttachment(fwd.session, .attached);
             }
             try self.ask(&a, protocol.methods.ownBlock, try protocol.ownBlock(gpa, fwd.session, fwd.block), &fwd.closing, ticket_wait_ms);
             if (a.payload == null) return self.refusedStream(fwd, &a);
@@ -2434,10 +2483,13 @@ pub const Core = struct {
 
     /// What a refused step of `forwardTicket` says about the forward.
     fn refusedStream(self: *Core, fwd: *Forward, a: *const Ask) error{Refused} {
-        _ = self;
         const code = a.code orelse "";
-        // The session is not attached any more: attach it next time.
-        if (std.mem.eql(u8, code, "conflict")) fwd.claimed = false;
+        // The session is not attached any more, whatever `attached` says: attach it next
+        // time.
+        if (std.mem.eql(u8, code, "conflict")) {
+            fwd.claimed = false;
+            self.forgetAttachment(fwd.session);
+        }
         // No such block or session (`own_block` of a block the session lacks is a bad request).
         if (std.mem.eql(u8, code, "not_found") or std.mem.eql(u8, code, "session_not_found") or std.mem.eql(u8, code, "bad_request"))
             fwd.gone = true;
@@ -3534,10 +3586,12 @@ pub const Core = struct {
                     // A failed bootstrap may have taken effect in part: start over on
                     // a new connection.
                     self.noteResponseError(e);
+                    self.bootstrap_failed = true;
                     self.drop_link = true;
                     self.drop_reason = "session.bootstrap failed";
                     return;
                 }
+                self.bootstrap_failed = false;
                 self.applyBootstrap(payload orelse .null);
             },
             .pane_baseline => |serial| {
@@ -3577,8 +3631,9 @@ pub const Core = struct {
                 self.syncFollows();
             },
             .view => |gen| {
-                self.view_inflight = false;
+                // Of a session shown before: the flag is the newer request's (`clearView`).
                 if (gen != self.select_gen) return;
+                self.view_inflight = false;
                 if (err) |e| {
                     // A destroyed session is reported by its own event.
                     if (!std.mem.eql(u8, e.code, "session_not_found")) self.noteResponseError(e);
@@ -3788,6 +3843,23 @@ pub const Core = struct {
             },
             .close => if (err) |e| self.noteCloseError(e),
             .command => if (err) |e| self.noteResponseError(e),
+            .focus_picked => |serial| {
+                if (err) |e| self.noteResponseError(e);
+                const p = if (self.picked) |*p| p else return;
+                if (p.serial != serial) return;
+                // Refused: the state goes back to the tab the server names.
+                if (err != null) return self.settlePicked();
+                const held: i64 = if (self.view) |v| v.revision else -1;
+                const revision = model.int(model.get(payload orelse .null, "revision")) orelse held + 1;
+                p.revision = revision;
+                // The held view may be that new already; else it is read, also when the
+                // focus changed nothing an event tells of.
+                self.keepPicked();
+                if (self.picked != null and self.want_revision < revision) {
+                    self.want_revision = revision;
+                    self.requestView();
+                }
+            },
             .new_tab_pwd => |question| {
                 // The directory the shell reported, else the one the tab shows.
                 var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
@@ -4236,8 +4308,11 @@ pub const Core = struct {
         self.selected = copy;
         self.select_gen += 1;
         if (old) |o| {
+            const other = copy == null or !std.mem.eql(u8, o, copy.?);
+            // While its panes are still known: their terminals are let go.
+            if (other) self.disownPanes(o);
             // Before its panes go: the tabs keep what the panes knew.
-            if (copy != null and !std.mem.eql(u8, o, copy.?)) self.handOver(o);
+            if (copy != null and other) self.handOver(o);
             gpa.free(o);
         }
         self.resume_pending = false;
@@ -4253,6 +4328,7 @@ pub const Core = struct {
         self.want_revision = -1;
         self.view_inflight = false;
         self.view_again = false;
+        self.dropPicked();
         // The last move was in this view: no Undo for another session.
         self.forgetMove();
         self.reconcile(null, false);
@@ -4306,7 +4382,8 @@ pub const Core = struct {
     /// The selected session is attached and has no view of its own yet: take the one it
     /// was followed with, so that its panes and their streams start without waiting for
     /// the server, and read the view once for what a follow does not keep (the owner of
-    /// each block). Without a followed view that answer is the first one.
+    /// each block: until that answer a pane counts as not owned, see `installView`).
+    /// Without a followed view that answer is the first one.
     fn adopt(self: *Core) void {
         const session = self.selected orelse return;
         if (self.follows.get(session)) |follow| if (follow.view) |view| {
@@ -4318,6 +4395,66 @@ pub const Core = struct {
         };
         // `installView` asked already when the follow knew of a newer revision.
         if (!self.view_inflight) self.requestView();
+    }
+
+    /// `session` is shown no more and stays attached: give up its panes' terminals, as the
+    /// `session.detach` of old did for them. A client that stays in line for a block gets
+    /// it when its owner leaves, and the terminal then takes the size this client asked
+    /// for when it showed the pane; out of the line, a terminal nobody looks at here keeps
+    /// its size. Showing the session again takes them as a first surface does. Tunnel
+    /// blocks are not panes and stay claimed.
+    fn disownPanes(self: *Core, session: []const u8) void {
+        if (!self.ready or !self.isAttached(session) or self.entries.count() == 0) return;
+        const gpa = self.gpa;
+        var blocks: std.ArrayList(model.Id) = .empty;
+        defer blocks.deinit(gpa);
+        var it = self.entries.keyIterator();
+        while (it.next()) |id| blocks.append(gpa, id.*) catch return;
+        // The same order whatever the map's: one request reads like the next.
+        std.mem.sort(model.Id, blocks.items, {}, struct {
+            fn before(_: void, a: model.Id, b: model.Id) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.before);
+        const payload = protocol.disownBlocks(gpa, session, blocks.items) catch return;
+        _ = self.sendRequest(protocol.methods.disownBlock, payload, .silent);
+    }
+
+    /// Name the picked tab the active one of the held view, or let the pick go: when the
+    /// view is the server's word on it (as new as the focus answer said, or naming that
+    /// tab itself), or has no such tab.
+    fn keepPicked(self: *Core) void {
+        const p = if (self.picked) |*p| p else return;
+        const view = if (self.view) |*v| v else return;
+        const word = if (p.written) p.was else view.active_window;
+        const agrees = std.mem.eql(u8, word orelse "", p.window);
+        const settled = if (p.revision) |r| view.revision >= r else false;
+        if (!agrees and !settled) for (view.windows) |w| {
+            if (!std.mem.eql(u8, w.id, p.window)) continue;
+            if (!p.written) p.was = view.active_window;
+            p.written = true;
+            // The view's own copy of the id: it lives as long as the view.
+            view.active_window = w.id;
+            self.dirty = true;
+            return;
+        };
+        self.settlePicked();
+    }
+
+    /// The pick is over: the held view names the tab the server named again.
+    fn settlePicked(self: *Core) void {
+        const p = self.picked orelse return;
+        if (p.written) if (self.view) |*view| {
+            view.active_window = p.was;
+            self.dirty = true;
+        };
+        self.dropPicked();
+    }
+
+    fn dropPicked(self: *Core) void {
+        const p = self.picked orelse return;
+        self.gpa.free(p.window);
+        self.picked = null;
     }
 
     /// The state of the attachment of `session` on this connection, in place.
@@ -4441,7 +4578,20 @@ pub const Core = struct {
         if (self.view_arena) |old| old.deinit();
         self.view_arena = arena;
         self.dirty = true;
+        // A new view: its active tab is the server's word, until a pick is written over it.
+        if (self.picked) |*p| {
+            p.written = false;
+            p.was = null;
+        }
+        self.keepPicked();
         self.reconcile(tickets, source == .bootstrap or reattached);
+        // A followed view's owners are as old as its last read: `block_owner_changed` of a
+        // session that is not shown is not kept. A pane made from one counts as not owned,
+        // so that its first surface takes it; the view `adopt` asks for names the owners.
+        if (source == .adopted) {
+            var made = self.entries.valueIterator();
+            while (made.next()) |entry| entry.*.size.owned = false;
+        }
         // Its panes know its blocks from here on.
         self.dropFollow(view.session);
         // Use the confirmed owners and surviving entries before taking or writing.
@@ -4515,7 +4665,8 @@ pub const Core = struct {
     /// result with `protocol.Attach.deinit`.
     pub fn bootstrapWanted(self: *const Core, gpa: Allocator) Allocator.Error!protocol.Attach {
         if (self.fence_prefix.len > 0) return .none;
-        return bootstrapAttach(gpa, self.selected, self.sessions.items, self.auto_pick);
+        const known: []const model.Session = if (self.bootstrap_failed) &.{} else self.sessions.items;
+        return bootstrapAttach(gpa, self.selected, known, self.auto_pick);
     }
 
     /// A session a bootstrap answer reports attached although a fenced core asked for

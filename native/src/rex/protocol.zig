@@ -46,6 +46,7 @@ pub const methods = struct {
     pub const setWindowLabel = "session.set_window_label";
     pub const blockEvent = "block.event";
     pub const ownBlock = "session.own_block";
+    pub const disownBlock = "session.disown_block";
     pub const terminalWrite = "com.superlogical.terminal.write";
     pub const uploadBegin = "com.superlogical.terminal.upload_begin";
     pub const downloadBegin = "com.superlogical.terminal.download_begin";
@@ -730,6 +731,21 @@ pub fn ownBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
     b.string(block);
     b.endArray();
     b.field("mode", "take");
+    b.end();
+    return b.finish();
+}
+
+/// `session.disown_block` of `blocks`: this client owns them no more and leaves the line
+/// for each, so that none passes to it when its owner leaves. The attachment stays.
+pub fn disownBlocks(gpa: Allocator, session: Id, blocks: []const Id) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.key("block_ids");
+    b.beginArray();
+    for (blocks) |block| b.string(block);
+    b.endArray();
     b.end();
     return b.finish();
 }

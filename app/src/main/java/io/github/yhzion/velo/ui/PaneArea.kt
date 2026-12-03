@@ -68,7 +68,7 @@ private enum class EmptyPanes { Loading, NoTabs, NoneChosen, NoSessions }
  * followed view, which the session's events keep current: New Tab is right then too.
  */
 private fun emptyPanes(state: UiState): EmptyPanes {
-    // Sessions listed and none selected: the attach was refused, or the user detached.
+    // Sessions listed and none selected: the attach was refused, or the remote is parked.
     val session = state.session ?: return if (state.sessions.isEmpty()) EmptyPanes.NoSessions else EmptyPanes.NoneChosen
     val known = state.windows.isNotEmpty() || state.sessions.firstOrNull { it.id == session }?.tabs?.isEmpty() == true
     return if (known) EmptyPanes.NoTabs else EmptyPanes.Loading

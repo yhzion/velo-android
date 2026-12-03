@@ -13,7 +13,7 @@ import io.github.yhzion.velo.core.remoteWithUrl
 interface RemoteLink {
     /** True once the control connection has completed bootstrap, even when its panes are parked. */
     val connected: Boolean
-    /** Detach the session so its panes stop streaming. */
+    /** Show no session, so its panes stop streaming; it stays attached to every session. */
     fun park()
     fun unpark()
     fun invalidateComposer() {}

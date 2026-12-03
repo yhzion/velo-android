@@ -4523,8 +4523,8 @@ test "Core: selectWindow in another session ends on that tab, whichever the serv
         try testing.expectEqual(attaches, queued(core, "session.attach"));
         try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
         try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
-        // It is shown at once from the view the core followed it with: the tab it had active.
-        try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+        // It is shown at once from the view the core followed it with, on the picked tab.
+        try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
         // Both sessions keep their rows meanwhile, and the one left costs no request.
         try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:a")).len);
         try testing.expectEqual(@as(usize, 3), (try tabsOf(&recorder, a, "session:b")).len);
@@ -4535,7 +4535,7 @@ test "Core: selectWindow in another session ends on that tab, whichever the serv
         if (view_first) {
             // The server read the view, then ran the focus: its event says so.
             try answer(core, view_id, before);
-            try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+            try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
             try sessionEvent(core, "session:b", "active_window_changed", "{\"window_id\":\"window:b3\"}");
             try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
             try answer(core, focus_id, "{\"revision\":8}");
@@ -9517,4 +9517,253 @@ test "Core: parking keeps the attachments" {
     try testing.expectEqual(@as(usize, 3), attachments(core));
     try testing.expectEqual(@as(usize, 0), queued(core, "session.attach"));
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
+}
+
+// ------------------------------------------------- what the review of #505 found
+
+/// `session:b`'s view with the terminal `block:u` owned by `owner`.
+fn ownedViewOfB(a: std.mem.Allocator, revision: u32, owner: []const u8) ![]u8 {
+    var buf: [1024]u8 = undefined;
+    const v = try sizeView(&buf, revision, owner);
+    const b = try std.mem.replaceOwned(u8, a, v, "session:a", "session:b");
+    return std.mem.replaceOwned(u8, a, b, term_block, "block:u");
+}
+
+test "Core: a pane made from a followed view takes its terminal, whatever owner that view named" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, other);
+    defer core.destroy();
+
+    // b is attached and followed; when its view was read, this client owned block:u.
+    try answerAttach(core, try ownedViewOfB(a, 3, me));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try ownedViewOfB(a, 3, me));
+    // Another client takes block:u while b is not shown: not kept for a followed session.
+    try sessionEvent(core, "session:b", "block_owner_changed", "{\"block_id\":\"block:u\",\"owner\":\"" ++ other ++ "\",\"reason\":\"take\"}");
+
+    core.selectSession("session:b");
+    try testing.expect(hasPane(core, "block:u"));
+    const takes = queued(core, own_block);
+    // The pane gets its surface before the server's view comes back: it is taken, as
+    // a shown pane this client may not own is.
+    core.paneSurface("block:u", &fake_window, 1000, 600);
+    try testing.expectEqual(takes + 1, queued(core, own_block));
+    // The server's view names the other owner; nothing more is asked for it.
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try ownedViewOfB(a, 4, other));
+    try testing.expectEqual(takes + 1, queued(core, own_block));
+}
+
+test "Core: a forward whose stream is refused as not attached attaches its session again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const port = try freePort();
+    try openForward(core, port);
+    try testing.expect(attachedTo(core, "session:a"));
+    {
+        // The server says this connection is not attached, whatever the core holds.
+        const browser = try connectLoopback(port);
+        defer browser.close(testing.io);
+        try answerError(core, try waitAsk(core, protocol.methods.dataConnect), "conflict");
+        try waitConnections(&recorder, 0);
+    }
+    for (0..400) |_| {
+        if (!attachedTo(core, "session:a")) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    try testing.expect(!attachedTo(core, "session:a"));
+
+    // The next connection attaches the session, takes the block, then asks for a stream.
+    const browser = try connectLoopback(port);
+    defer browser.close(testing.io);
+    try answerAsk(core, "session.attach", "\"payload\":{\"session_id\":\"session:a\"}", "{\"client_id\":\"client:me\",\"view\":{\"session_id\":\"session:a\",\"revision\":3,\"windows\":[]}}");
+    try answer(core, try waitAsk(core, protocol.methods.ownBlock), "{\"blocks\":[{\"block_id\":\"block:fwd\",\"owner\":\"client:me\"}]}");
+    try answerError(core, try waitAsk(core, protocol.methods.dataConnect), "internal");
+    try waitConnections(&recorder, 0);
+    try testing.expect(attachedTo(core, "session:a"));
+}
+
+test "Core: after a bootstrap that failed, the next one names the shown session only" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    const all = "\"attach_session_ids\":[\"session:s1\",\"session:s2\",\"session:s3\"]";
+
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    {
+        const text = try bootstrapText(core);
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.find(u8, text, all) != null);
+    }
+    // The server refuses it, say for one of the sessions it names: the link is dropped.
+    try answerError(core, registerBootstrap(core), "internal");
+    core.lock.lock();
+    try testing.expect(core.drop_link);
+    core.linkEnded();
+    core.lock.unlock();
+    {
+        // As before #505: the shown session alone.
+        const text = try bootstrapText(core);
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.find(u8, text, "\"attach_session_ids\":[\"session:s1\"]") != null);
+    }
+    // It answers: the others are attached one by one, where one refusal costs one session.
+    try answerBootstrapOf(core, a, null, &.{try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true)});
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, "session.attach", "session:s1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:s2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:s3"));
+
+    // The connection after that one names them all again.
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    const text = try bootstrapText(core);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, all) != null);
+}
+
+const disown_block = protocol.methods.disownBlock;
+
+test "Core: a session that is shown no more gives up its panes' terminals and stays attached" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    try testing.expectEqual(@as(usize, 0), queued(core, disown_block));
+
+    // Another session is shown: the panes of the one before leave the line for their
+    // terminals, so that none passes to this client when its owner leaves.
+    core.selectSession("session:s2");
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s1\",\"block_ids\":[\"block:p1\"]}");
+    try testing.expect(attachedTo(core, "session:s1"));
+
+    // Parking does the same for the session it stops showing, every pane in one request.
+    core.command("{\"op\":\"park\"}");
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s2\",\"block_ids\":[\"block:q1\",\"block:q2\"]}");
+    try testing.expectEqual(@as(usize, 2), queued(core, disown_block));
+    try testing.expectEqual(@as(usize, 3), attachments(core));
+
+    // Nothing is shown now: showing a session gives up nothing.
+    core.command("{\"op\":\"resumeSession\",\"session\":\"session:s3\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, disown_block));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
+}
+
+test "Core: the panes of a destroyed session are not given up" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    try sessionEvent(core, "session:s1", "session_destroyed", "{}");
+    try testing.expectEqualStrings("session:s2", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 0), queued(core, disown_block));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
+}
+
+// ------------------------------------- a tab picked in another session (#517)
+
+const b_tabs = [_]Tab{
+    .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+    .{ .window = "window:b2", .label = "editor", .blocks = &.{ "block:b2", "block:b3" }, .focused = "block:b3" },
+    .{ .window = "window:b3", .blocks = &.{"block:b4"} },
+};
+
+test "Core: a tab picked in another session is the active one at once" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `session:b` is followed with tab b2 active.
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    const views = queuedFor(core, view_method, "session:b");
+
+    core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b3\"}");
+    // Before any answer: the session is shown on the picked tab, not on the one it had.
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    {
+        const tabs = try tabsOf(&recorder, a, "session:b");
+        try testing.expectEqual(true, model.boolean(model.get(tabs[2], "active")).?);
+        try testing.expectEqual(false, model.boolean(model.get(tabs[1], "active")).?);
+    }
+    const view_id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+    const focus_id = try requestId(core, "session.focus_window", "\"window:b3\"");
+
+    // A view the server read before it ran the focus names the old tab: not taken back.
+    try answer(core, view_id, try tabsView(a, "session:b", 7, "window:b2", &b_tabs, true));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+
+    // The focus answer names the revision that holds it: that view is read, with no event.
+    try answer(core, focus_id, "{\"revision\":8}");
+    try testing.expectEqual(views + 2, queuedFor(core, view_method, "session:b"));
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    // From that view on the server's word counts: here another client went to b1 since.
+    try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, try tabsView(a, "session:b", 8, "window:b1", &b_tabs, true));
+    try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a tab picked right after another in that session is the active one at once too" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b3\"}");
+    const first = try requestId(core, "session.focus_window", "\"window:b3\"");
+    // The first pick is not settled: the next one, in the session now shown, replaces it.
+    core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+    // The answer of the first focus says nothing of the second pick.
+    try answer(core, first, "{\"revision\":8}");
+    try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+    try answer(core, try requestId(core, "session.focus_window", "\"window:b1\""), "{\"revision\":9}");
+    try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+}
+
+test "Core: a refused pick of a tab goes back to the tab the server names" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b3\"}");
+    try testing.expectEqualStrings("window:b3", try recorder.lastString(a, "window"));
+    const view_id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+
+    // At once, from the view it holds: no request is needed to know the tab.
+    try answerError(core, try requestId(core, "session.focus_window", "\"window:b3\""), "not_found");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    // The view on its way says the same.
+    try answer(core, view_id, try tabsView(a, "session:b", 7, "window:b2", &b_tabs, true));
+    try testing.expectEqualStrings("window:b2", try recorder.lastString(a, "window"));
+    const tabs = try tabsOf(&recorder, a, "session:b");
+    try testing.expectEqual(true, model.boolean(model.get(tabs[1], "active")).?);
+    try testing.expectEqual(false, model.boolean(model.get(tabs[2], "active")).?);
 }

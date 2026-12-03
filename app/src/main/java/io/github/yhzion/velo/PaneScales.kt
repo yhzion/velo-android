@@ -41,8 +41,9 @@ class PaneScales(
      */
     fun retain(state: UiState) {
         if (scales.isEmpty()) return
-        // No view, or a list whose tabs are not read yet (a detached row, the state while it
-        // attaches): empty is not the same as gone, so keep every scale until it is known.
+        // No view, or a list whose tabs are not read yet (a parked row, the state while a
+        // session's view is on its way): empty is not the same as gone, so keep every scale
+        // until it is known.
         if (state.session == null || state.sessions.isEmpty() || state.sessions.any { it.tabs == null }) return
         alive.clear()
         alive += state.blocks.keys
