@@ -5,12 +5,13 @@
 //!
 //! A Rex terminal takes its size from the client that owns its block, and the server
 //! keeps the size each client asked for last. So this client takes a block when its pane
-//! is shown or used, and asks for the size that fits the pane. It never gives a block up:
-//! a client that takes it gets its own size back. Three things are neither: looking at the
-//! tab overview and coming back to the same tab, the app leaving the screen (the screen
-//! went off, another app came to the front) and coming back, and the app's own sidebar or
-//! screen covering the panes and giving them back. A pane that was shown before is then
-//! shown again without a take (`resumed`).
+//! is shown or used, and asks for the size that fits the pane. The rules give no block
+//! up: a client that takes it gets its own size back. The core gives up the panes of a
+//! session it shows no more, and tells a pane that goes on (`givenUp`). Three things are
+//! neither a take nor a new size: looking at the tab overview and coming back to the same
+//! tab, the app leaving the screen (the screen went off, another app came to the front)
+//! and coming back, and the app's own sidebar or screen covering the panes and giving
+//! them back. A pane that was shown before is then shown again without a take (`resumed`).
 
 /// A terminal size request: the grid, and the size of one cell in px.
 pub const Size = struct {
@@ -179,5 +180,22 @@ pub const State = struct {
     pub fn linkLost(s: *State) void {
         s.asked = null;
         s.take_inflight = false;
+    }
+
+    /// This client gave the block up (`session.disown_block`) and the pane goes on: the
+    /// server holds nothing of this client for it. What its surface is stays as it is. A
+    /// pane that is shown again is taken and sized as by a first surface, also when
+    /// `resumed` says it is back, and a take sent before the block was given up counts
+    /// for nothing.
+    pub fn givenUp(s: *State) void {
+        s.owned = false;
+        s.asked = null;
+        s.take_inflight = false;
+        s.was_shown = false;
+        s.was_take_pending = false;
+        if (s.shown) {
+            s.take_pending = true;
+            s.ask_pending = true;
+        }
     }
 };

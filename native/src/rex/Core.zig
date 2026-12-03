@@ -4011,7 +4011,7 @@ pub const Core = struct {
             if (fenced) {
                 // The list holds it: attach it now. Panes that outlived the last
                 // connection stay, and their streams wait for the answer.
-                self.resume_pending = self.entries.count() > 0;
+                self.resume_pending = self.hasPanes();
                 self.showSelected();
             } else {
                 // The session we asked for is gone.
@@ -5261,6 +5261,9 @@ pub const Core = struct {
             entry.seen = true;
             if (!entry.watched) {
                 if (selected) continue;
+                // A pane the shown session's view draws stays its pane, whatever session
+                // the demand names for the block (a tab on its way to another session).
+                if (self.view) |*own| if (drawsTerminal(own, block)) continue;
                 self.demote(entry);
             }
             self.setEntrySession(entry, session);
@@ -5309,9 +5312,13 @@ pub const Core = struct {
 
     /// The session of `entry` is no longer shown and its block is demanded: it is looked at
     /// only from here on, on the stream it has. Its lead holds what the pane knew
-    /// (`handOver`), so its record leaves `blocks`; input not sent yet is dropped.
+    /// (`handOver`), so its record leaves `blocks`; input not sent yet is dropped, and the
+    /// size rules forget what this client took and asked for.
     fn demote(self: *Core, entry: *Entry) void {
         entry.watched = true;
+        // Its block was given up with the session's other panes (`disownPanes`): shown
+        // again, it is taken and sized as a pane made then.
+        entry.size.givenUp();
         _ = self.blocks.remove(entry.id);
         entry.input.clearRetainingCapacity();
         entry.preedit_ask = null;
@@ -5324,6 +5331,13 @@ pub const Core = struct {
         const copy = self.gpa.dupe(u8, session) catch return;
         self.gpa.free(entry.session);
         entry.session = copy;
+    }
+
+    /// Whether the selected session has a pane: a watched block is none of its.
+    fn hasPanes(self: *const Core) bool {
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry| if (!entry.*.watched) return true;
+        return false;
     }
 
     /// The pane of `block` in the selected session; a block that is only watched has none.

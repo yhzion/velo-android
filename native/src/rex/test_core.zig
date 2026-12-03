@@ -10249,3 +10249,212 @@ test "Core: giving up a session's panes names no block of another session, and n
     try testing.expectEqual(given + 1, queued(core, disown_block));
     try expectRequest(core, disown_block, "{\"session_id\":\"session:s3\",\"block_ids\":[\"block:r1\"]}");
 }
+
+// ------------------------------------------------- what the review of #506 found
+
+test "size rules: a block given up is taken and sized again when its pane is shown, also by a resume" {
+    // Shown, taken and sized; its overview opens; the block is given up; the overview
+    // closes on its tab. Without the block given up that is no take (`resumed`).
+    var s: rules.State = .{};
+    try expectActions(true, fit_a, s.step(.surface, fit_a, true));
+    s.owned = true;
+    s.take_inflight = false;
+    _ = s.step(.preview, fit_a, true);
+    var kept = s;
+    try expectActions(false, null, kept.step(.resumed, fit_a, true));
+    s.givenUp();
+    try expectActions(false, null, s.step(.fit, fit_a, false));
+    try expectActions(true, fit_a, s.step(.resumed, fit_a, true));
+
+    // Its surface stayed: the take and the size are owed, and go out once they can.
+    var shown: rules.State = .{};
+    try expectActions(true, fit_a, shown.step(.surface, fit_a, true));
+    shown.givenUp();
+    try expectActions(false, null, shown.step(.fit, fit_a, false));
+    try expectActions(true, fit_a, shown.step(.online, fit_a, true));
+
+    // A pane without a surface owes nothing until it has one.
+    var hidden: rules.State = .{ .owned = true, .asked = fit_a };
+    hidden.givenUp();
+    try expectActions(false, null, hidden.step(.online, null, true));
+    try expectActions(true, fit_a, hidden.step(.surface, fit_a, true));
+}
+
+test "Core: a pane given up while its block is demanded is taken and sized again when its session is shown" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    // q1 is a pane of the shown session, taken and sized; q2 too, on a surface that stays.
+    core.selectSession("session:s2");
+    core.paneSurface("block:q1", &fake_window, 1000, 600);
+    core.paneSurface("block:q2", &fake_window, 1000, 600);
+    try answer(core, try requestId(core, own_block, "\"block:q1\""), "{}");
+    try answer(core, try requestId(core, own_block, "\"block:q2\""), "{}");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, own_block, "block:q1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, resize, "block:q1"));
+    // The overview opens on q1, and the app draws both as cards from here on.
+    core.panePreview("block:q1", &fake_window, 1000, 600);
+    demand(core, demand_q1 ++ ",{\"session\":\"session:s2\",\"block\":\"block:q2\"}");
+
+    // Another session is shown: both are given up, and looked at only.
+    core.selectSession("session:s1");
+    try expectRequest(core, disown_block, "{\"session_id\":\"session:s2\",\"block_ids\":[\"block:q1\",\"block:q2\"]}");
+    try testing.expect(watched(core, "block:q1") and watched(core, "block:q2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, own_block, "block:q1"));
+
+    // s2 is shown again. q2 has its surface: taken and sized at once, as a pane made now.
+    core.selectSession("session:s2");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, own_block, "block:q2"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resize, "block:q2"));
+    // q1 is a preview still: the overview closes on its tab, which is no return to a
+    // pane this client holds, since it gave the block up.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, own_block, "block:q1"));
+    core.paneResume("block:q1", &fake_window, 1000, 600);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, own_block, "block:q1"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, resize, "block:q1"));
+}
+
+/// A newer view of `session` arrives, whether the core shows or follows it.
+fn viewOfChanged(core: *Core, a: std.mem.Allocator, comptime session: []const u8, revision: i64, active: []const u8, tabs: []const Tab) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":71,"payload":{{"type":"session_event","payload":{{"session_id":"{s}",
+        \\"event":{{"type":"session_view_changed","payload":{{"revision":{d}}}}}}}}}}}
+    , .{ session, revision });
+    try answer(core, try requestId(core, view_method, "\"" ++ session ++ "\""), try tabsView(a, session, revision, active, tabs, true));
+}
+
+test "Core: a pane the shown session draws stays its pane when the demand names another session for it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    // The tab of p1 is on its way to s2: the view of s2 has it already, that of s1 still.
+    const q1_and_p1 = [_]Tab{
+        .{ .window = "window:q1", .blocks = &.{"block:q1"}, .focused = "block:q1" },
+        .{ .window = "window:p1", .blocks = &.{"block:p1"}, .focused = "block:p1" },
+    };
+    try viewOfChanged(core, a, "session:s2", 5, "window:q1", &q1_and_p1);
+    const stream = streamOf(core, "block:p1").?;
+    demand(core, "{\"session\":\"session:s2\",\"block\":\"block:p1\"}");
+    try testing.expect(!watched(core, "block:p1"));
+    try testing.expect(core.sendText("block:p1", "ls\n"));
+
+    // s2 does not keep it after all: the pane of the shown session is not lost.
+    try viewOfChanged(core, a, "session:s2", 6, "window:q1", &s2_view_tabs);
+    try testing.expect(hasPane(core, "block:p1"));
+    try testing.expect(!watched(core, "block:p1"));
+
+    // It does move: s1 draws it no more, and s2's view, which does, keeps it looked at.
+    try viewOfChanged(core, a, "session:s2", 7, "window:q1", &q1_and_p1);
+    const other_tab = [_]Tab{.{ .window = "window:p2", .blocks = &.{"block:p2"}, .focused = "block:p2" }};
+    try viewOfChanged(core, a, "session:s1", 2, "window:p2", &other_tab);
+    try testing.expect(watched(core, "block:p1"));
+    try testing.expect(streamOf(core, "block:p1").? == stream);
+    try testing.expect(!core.sendText("block:p1", "ls\n"));
+    try testing.expect(hasPane(core, "block:p2") and !watched(core, "block:p2"));
+}
+
+test "Core: a drag on a watched pane scrolls what it holds and sends nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    demand(core, demand_q1);
+
+    // Its program asked for the mouse wheel, and its stream is live.
+    const entry = core.entries.get("block:q1").?;
+    entry.stream.?.live_snapshot.store(true, .release);
+    entry.pane.setFontSizePx(10);
+    entry.pane.surface_h = 288;
+    entry.pane.write("\x1b[?1049h\x1b[?1007h\x1b[?1000h");
+    core.panePan("block:q1", 0, 24, 30, 30);
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.blockEvent));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, terminal_write, "block:q1"));
+
+    // As a pane of the shown session the same drag is the program's.
+    core.selectSession("session:s2");
+    core.panePan("block:q1", 0, 24, 30, 30);
+    try testing.expect(queued(core, protocol.methods.blockEvent) > 0);
+}
+
+test "Core: a ticket refused for a watched block is not reported; one for a pane is" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    demand(core, demand_q1);
+    try waitConnect(core, "session:s2", "block:q1");
+    try waitConnect(core, "session:s1", "block:p1");
+
+    try answerError(core, try requestId(core, "data.connect", "\"block:q1\""), "internal");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try answerError(core, try requestId(core, "data.connect", "\"block:p1\""), "internal");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "Core: input a pane had not sent is dropped when it becomes watched" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    demand(core, demand_q1);
+    core.selectSession("session:s2");
+
+    // One write is on its way; what is typed meanwhile waits for its answer.
+    try testing.expect(core.sendText("block:q1", "first"));
+    try testing.expect(core.sendText("block:q1", "second"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, terminal_write, "block:q1"));
+    const write = try requestId(core, terminal_write, "\"block:q1\"");
+
+    core.selectSession("session:s1");
+    try testing.expect(watched(core, "block:q1"));
+    core.selectSession("session:s2");
+    // The answer lets the next write go: there is none, typed for a pane that is no more.
+    try answer(core, write, "{}");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, terminal_write, "block:q1"));
+    try testing.expect(core.sendText("block:q1", "third"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, terminal_write, "block:q1"));
+}
+
+test "Core: a title from the stream of a watched block is not its pane's" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    demand(core, demand_q1);
+
+    const stream = streamOf(core, "block:q1").?;
+    stream.owner.title(stream.owner.ctx, "from the stream");
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        try testing.expect(core.entries.get("block:q1").?.title == null);
+    }
+    try testing.expect(std.mem.find(u8, field((try tabsOf(&recorder, a, "session:s2"))[0], "title"), "from the stream") == null);
+
+    // The pane of the shown session takes it, as any pane does.
+    core.selectSession("session:s2");
+    stream.owner.title(stream.owner.ctx, "from the stream");
+    try testing.expectEqualStrings("from the stream", field(model.get(try recorder.lastValue(a, "blocks"), "block:q1").?, "title"));
+}

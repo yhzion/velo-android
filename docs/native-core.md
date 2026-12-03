@@ -417,8 +417,8 @@ Behaviour:
   `session_created`/`session_destroyed`/`session_moved`/`session_label_changed`/`window_label_changed`
   → refresh the session list / view.
 - One `DataStream` (thread + WebSocket `/api/data`) per terminal block of the selected
-  session's windows. Ticket from bootstrap `data_tickets` when present, else
-  `data.connect`. HELLO → WELCOME; first stream bytes are the snapshot. `Framing` reads
+  session's windows, and per demanded block of another session (#506, see "Sessions and
+  tabs"). Ticket from bootstrap `data_tickets` when present, else `data.connect`. HELLO → WELCOME; first stream bytes are the snapshot. `Framing` reads
   its record headers as they arrive. In format 1, READY ends the screen and FINISH ends
   the snapshot. If they arrive separately, `pane.restoreScreen` validates and shows the
   READY prefix. At FINISH, `pane.restoreSnapshot` installs the terminal with its history.
@@ -437,7 +437,8 @@ Behaviour:
   stream starts within about 4 s of the server letting go.
 - Panes live in a `block id → *pane.Pane` map, created on first sight with
   `host.glyphs`, `setFontSizePx(font_sp * px_per_sp)`; destroyed when the block leaves
-  every window of the selected session. Pane title changes (poll `generation()` on the
+  every window of the selected session, unless the app demands it and the view of its
+  session draws it (a watched pane, #506). Pane title changes (poll `generation()` on the
   data thread after each write) republish state.
 - Threads name themselves as they start, so a trace tells them apart:
   `velo-control`, `velo-writer` (the control socket's writer), `velo-tslog` (the tailnet log
@@ -605,7 +606,9 @@ lists each session's tabs.
   watched block makes it a pane on the same stream (`promote`), taken as a first surface
   takes one; selecting another session while a pane's block is demanded keeps it, looked
   at only (`demote`), and its block is given up with the session's other panes
-  (`session.disown_block`). A new control connection restarts their streams as it
+  (`session.disown_block`), so that the size rules start over for it
+  (`SizeRules.State.givenUp`). A pane that the shown session's view draws stays its pane
+  when the demand names another session for the block (a tab on its way there). A new control connection restarts their streams as it
   restarts the selected session's.
 - Requests: one `session.view` per followed session after the bootstrap and after a
   session appears in the list; after that one per `session_view_changed` of that session
@@ -760,8 +763,11 @@ neither condition prevents the keyboard from committing input.
 
 A Rex terminal takes its size from the client that owns its block, and the server keeps
 the size each client asked for last (`desired`) and applies it when that client becomes
-the owner. So the device used last decides the size with takes alone: the core never
-gives a block up (no `session.disown_block`) and has no timer. Kotlin reports events; the
+the owner. So the device used last decides the size with takes alone, and there is no
+timer. The rules give no block up; the core gives up the panes of a session it shows no
+more (`session.disown_block`, see "Sessions and tabs"), and a pane that goes on then,
+watched, forgets what this client took and asked for (`State.givenUp`): shown again it is
+taken and sized as by a first surface, also when the overview closes on its tab. Kotlin reports events; the
 core decides. `SizeRules.State` (one per terminal block, in `Entry.size`) holds the
 decisions as a pure function `step(event, wanted, can_send) → {take, resize}`; `Core`
 feeds it and sends what it returns through the request queue, the take before the size.
