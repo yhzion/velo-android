@@ -5,7 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
-- Swipe through the tabs of every session on every connected remote in the overview and with the rail's window wheel, in the order of the sidebar.
+- Swipe through the tabs of every session on every connected remote in the overview and with the rail's window wheel, in the order of the sidebar. Each card shows its tab's live screen.
 
 ### Changed
 - Switching between sessions on the same remote is quicker, because Velo now stays connected to all of them.
