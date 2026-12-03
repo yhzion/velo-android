@@ -507,12 +507,15 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePreview(
     surface: c.jobject,
     width_px: c.jint,
     height_px: c.jint,
+    minimized: c.jboolean,
 ) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     const window: ?*anyopaque = if (surface == null) null else ANativeWindow_fromSurface(env, surface);
-    self.core.panePreview(block_text.bytes, window, @intCast(@max(width_px, 0)), @intCast(@max(height_px, 0)));
+    const w: u32 = @intCast(@max(width_px, 0));
+    const h: u32 = @intCast(@max(height_px, 0));
+    if (minimized != 0) self.core.minimizedPreview(block_text.bytes, window, w, h) else self.core.panePreview(block_text.bytes, window, w, h);
 }
 
 /// paneResume(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)

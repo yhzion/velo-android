@@ -21,7 +21,7 @@ object VeloCore {
     @JvmStatic external fun sendText(core: Long, block: String, text: String): Boolean
     @JvmStatic external fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean
     @JvmStatic external fun paneSurface(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
-    @JvmStatic external fun panePreview(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
+    @JvmStatic external fun panePreview(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int, minimized: Boolean)
     @JvmStatic external fun paneResume(core: Long, block: String, surface: Surface?, widthPx: Int, heightPx: Int)
     @JvmStatic external fun paneSuspend(core: Long, block: String)
     /** [live]: a pinch is still changing [scale]; a scale that is not live follows when it settles. */

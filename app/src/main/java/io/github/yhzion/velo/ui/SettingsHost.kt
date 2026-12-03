@@ -151,7 +151,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val saved get() = app.saved
     override fun forwards(remote: Remote) = app.connectionOf(remote)?.state?.forwards.orEmpty()
     override fun stopForward(remote: Remote, block: String) { app.connectionOf(remote)?.closeForward(block) }
-    override fun addRemote(label: String, url: String) = app.addRemote(label, url)
+    override fun addRemote(label: String, url: String) = app.pairRemote(label, url)
     override fun renameRemote(id: String, label: String) = app.renameRemote(id, label)
     override fun removeRemote(id: String) = app.removeRemote(id)
     override fun moveRemote(id: String, before: String?) = app.moveRemote(id, before)
