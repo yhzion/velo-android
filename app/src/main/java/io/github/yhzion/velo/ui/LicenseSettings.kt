@@ -154,8 +154,8 @@ private class LoadedNotice(val text: LicenseText, val blocks: List<String>?)
 /**
  * One component's page (canvas SetLicense block): its license, version and where its code is
  * as badges; its project home; then the texts bundled in the APK, each in a frame, monospaced
- * and selectable, read through [read]. A collection lists its [LicenseComponent.parts] instead,
- * each opening its own page through [open]. The page scrolls itself under [top], a block at a time.
+ * and selectable, read through [read]. A component with [LicenseComponent.parts] lists them first, each opening
+ * its own page through [open], then its own texts. The page scrolls itself under [top], a block at a time.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

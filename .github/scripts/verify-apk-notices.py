@@ -8,8 +8,8 @@ import sys
 from zipfile import ZipFile
 
 
-# Check the release inventory independently of the source-to-APK byte match:
-# a matching source and APK must not reintroduce the removed composite.
+# Check the release inventory independently of the source-to-APK byte match: a matching source and APK must not
+# bring back the retired Jetendard composite, or carry a font or a notice outside these lists.
 FONT_FILES = {
     f'{family}-{style}.ttf'
     for family, styles in {
@@ -17,13 +17,23 @@ FONT_FILES = {
         'CascadiaCode': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
         'D2CodingLigature': ('Regular', 'Bold'),
         'FiraCode': ('Regular', 'Bold'),
+        'OpenMono': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
+        'OpenMonoNerd': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
     }.items()
     for style in styles
 } | {'Noto-COLRv1.ttf', 'JetBrainsMono-SemiBold.ttf'}  # SemiBold: the key bar's word legends
+# The Nerd Fonts icon sets of OpenMono Nerd: upstream's index and, in the licenses folder beside it, one text per set.
+OPENMONO_NERD_ICON_LICENSES = {
+    'codicons.txt', 'devicons.txt', 'fira-code-progress.txt', 'font-awesome-extension.txt',
+    'font-awesome.txt', 'font-logos.txt', 'hack-extra-glyphs.txt', 'material-design.txt', 'nerd-fonts.txt',
+    'octicons.txt', 'pomicons.txt', 'power-symbols.txt', 'powerline-extra.txt', 'powerline-symbols.txt',
+    'seti-ui.txt', 'weather-icons.txt',
+}
 FONT_NOTICES = {
     'JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
-    'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt',
-}
+    'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt',
+    'openmono-nerd/NERD-FONTS.md',
+} | {f'openmono-nerd/licenses/{name}' for name in OPENMONO_NERD_ICON_LICENSES}
 
 
 def verify_font_inventory(expected):

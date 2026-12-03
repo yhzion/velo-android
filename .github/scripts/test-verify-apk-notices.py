@@ -28,6 +28,8 @@ class VerifyApkNoticesTest(unittest.TestCase):
             'CascadiaCode': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
             'D2CodingLigature': ('Regular', 'Bold'),
             'FiraCode': ('Regular', 'Bold'),
+            'OpenMono': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
+            'OpenMonoNerd': ('Regular', 'Bold', 'Italic', 'BoldItalic'),
         }.items():
             for style in styles:
                 self.add_font(f'{family}-{style}.ttf')
@@ -35,9 +37,18 @@ class VerifyApkNoticesTest(unittest.TestCase):
         self.add_font('JetBrainsMono-SemiBold.ttf')
         self.add_font('PROVENANCE.txt')
         for notice in ('JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
-                       'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt'):
+                       'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt'):
             self.add_font(notice)
             self.add_notice(notice)
+        # The Nerd Fonts icon notices of OpenMono Nerd, in upstream's layout: beside the faces and under the notices.
+        for name in ('NERD-FONTS.md', 'licenses/codicons.txt', 'licenses/devicons.txt', 'licenses/fira-code-progress.txt',
+                     'licenses/font-awesome-extension.txt', 'licenses/font-awesome.txt', 'licenses/font-logos.txt',
+                     'licenses/hack-extra-glyphs.txt', 'licenses/material-design.txt', 'licenses/nerd-fonts.txt',
+                     'licenses/octicons.txt', 'licenses/pomicons.txt', 'licenses/power-symbols.txt',
+                     'licenses/powerline-extra.txt', 'licenses/powerline-symbols.txt', 'licenses/seti-ui.txt',
+                     'licenses/weather-icons.txt'):
+            self.add_font(f'openmono-nerd/{name}')
+            self.add_notice(f'openmono-nerd/{name}')
         self.assets['licenses/android/example.txt'] = 'assets/notices/third-party/android/example.txt'
 
     def git(self, *args):
@@ -74,11 +85,11 @@ class VerifyApkNoticesTest(unittest.TestCase):
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_rejects_composite_even_if_source_and_apk_match(self):
+    def test_rejects_an_unlisted_composite_even_if_source_and_apk_match(self):
         self.add_font('JetBrainsMonoNerdFontMono-Regular.ttf')
         self.assert_rejected(self.verify(), 'JetBrainsMonoNerdFontMono-Regular.ttf')
 
-    def test_rejects_composite_notice_even_if_source_and_apk_match(self):
+    def test_rejects_an_unlisted_composite_notice_even_if_source_and_apk_match(self):
         self.add_notice('nerd-fonts/license-audit.md')
         self.assert_rejected(self.verify(), 'nerd-fonts/license-audit.md')
 

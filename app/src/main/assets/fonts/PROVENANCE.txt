@@ -55,6 +55,36 @@ TTF SHA-256:
   aff1984cbbdd990137691ae9567b87e7b1190f6a4e146017c6a0893ca4b000e7  CascadiaCode-BoldItalic.ttf
 CascadiaCode-OFL.txt is LICENSE at tag v2407.24 (SIL Open Font License 1.1), Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code.
 
+OpenMono-{Regular,Bold,Italic,BoldItalic}.ttf — OpenMono 1.001, the Normal width.
+https://github.com/anomalyco/openmono/releases/download/v1.001/OpenMono-1.001.zip (tag commit 3eeaab3859c4bc7e4bb1a3502900fcdb6c6cffff)
+Archive SHA-256: 9432b508cb1e7a839262616e6967c58cdafcf18d1ef6dba46d11ac3695637477 (matches the GitHub release digest).
+Archive members: OpenMono-1.001/ttf/OpenMono-{Regular,Bold,Italic,BoldItalic}.ttf
+TTF SHA-256:
+  4c3f6c78487ec5c8fce902696f6a3500cf180142288653bf03eeb3cd5d7f23ef  OpenMono-Regular.ttf
+  6435449680d059347ced35a45387fec151f28fbca37c450025cba45ec582bec3  OpenMono-Bold.ttf
+  552585911836b2c8035be74023aff32354c26bc703c401bce0d809ccb94cf80e  OpenMono-Italic.ttf
+  6be1c022a595f25068e0b2eb8aecca5708b1bf2d78ae6480547d1befc807777a  OpenMono-BoldItalic.ttf
+OpenMono-OFL.txt is the archive's OFL.txt (SIL Open Font License 1.1): Copyright (c) 2015-2026 Renzhi Li (aka. Belleve Invis),
+Copyright (c) 2025 Ahmed Hatem, Copyright (c) 2026 Anomaly. It declares no Reserved Font Name.
+OpenMono is Anomaly's build of Iosevka. Its 'M' is 600 of 1000 units. 341 of its glyphs are two cells wide, the arrows
+U+2190 to U+21FF, the em dash, the ellipsis and the geometric shapes U+25A0 to U+25FF among them; box drawing and block
+elements are one cell wide. The rasterizer scales a glyph wider than its cells down to fit. The font has no Hangul.
+
+OpenMonoNerd-{Regular,Bold,Italic,BoldItalic}.ttf — OpenMono Nerd 1.001: OpenMono with the Nerd Fonts v3.5.1 icons, one cell wide each.
+https://github.com/anomalyco/openmono/releases/download/v1.001/OpenMonoNerd-1.001.zip (tag commit 3eeaab3859c4bc7e4bb1a3502900fcdb6c6cffff)
+Archive SHA-256: 1ce41fc09ec180244ecc1c15d01da2b755fe49128c47964b8a23e7631dc0e667 (matches the GitHub release digest).
+Archive members: OpenMonoNerd-1.001/ttf/OpenMonoNerd-{Regular,Bold,Italic,BoldItalic}.ttf
+TTF SHA-256:
+  1e0e5723710fd3d49590c9dce64ec25217df34a41d55c006a887cec87276a035  OpenMonoNerd-Regular.ttf
+  26464e323d4deeec7493db484765a79ecfe450a97ab8bb2cce67cabddb417565  OpenMonoNerd-Bold.ttf
+  db7576c05dccb72b11b5e450e8377edeb02ef6af93f5b86d248837b2732cfaaa  OpenMonoNerd-Italic.ttf
+  f0e6aa10d644544f80bd0116ed6f3f4504486306252f8d4ff136de44d6ddde5e  OpenMonoNerd-BoldItalic.ttf
+The archive's OFL.txt is the same text as OpenMono's (SHA-256 1cd7104eb5b154ededc31554380a42d73aff422da1be1e726e3317581b6b4962), so OpenMono-OFL.txt serves both.
+The archive's NERD-FONTS.md and its licenses folder (sixteen files) are copied unmodified, in the same layout, to
+licenses/fonts/openmono-nerd/ and beside the faces here, so the index's licenses/<set>.txt paths resolve in both. The index
+names each icon set's code points, copyright line, source commit and license, and the files hold the license texts. The
+icons are the Nerd Fonts patcher's modified versions of each icon font, as NERD-FONTS.md says. Preserve all seventeen files.
+
 Powerline Symbols 1.000 (2013), glyphs by Fabrizio Schiavi:
 https://github.com/powerline/powerline/tree/c1bf60dbcea9029be7e1eb492b570aaa248acf41/font
 https://github.com/powerline/powerline/blob/develop/docs/source/license-and-credits.rst
