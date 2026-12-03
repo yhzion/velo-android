@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.24.0 - 2026-12-04
+
 ### Added
 - Swipe through the tabs of every session on every connected remote in the overview and with the rail's window wheel, in the order of the sidebar. Each card shows its tab's live screen.
 
