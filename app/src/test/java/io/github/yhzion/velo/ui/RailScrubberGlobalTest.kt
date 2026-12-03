@@ -196,6 +196,11 @@ class RailScrubberGlobalTest {
         turn("strip", 2f)
         compose.drawn("wheel-divider-2").assertExists()
         assertTrue(drumTitleVisible(drumDividerAngle(2, 3f, 1f), 1f))
+        // Never across the front lens: hidden inside it, in sight a fade past its edge, partly in between.
+        assertEquals(0f, drumDividerClear(20f, 29f, 6f), 0f)
+        assertEquals(0f, drumDividerClear(-29f, 29f, 6f), 0f)
+        assertEquals(0.5f, drumDividerClear(-32f, 29f, 6f), 0.001f)
+        assertEquals(1f, drumDividerClear(60f, 29f, 6f), 0f)
     }
 
     @Test fun screenReaderValueNamesSessionAndRemote() {

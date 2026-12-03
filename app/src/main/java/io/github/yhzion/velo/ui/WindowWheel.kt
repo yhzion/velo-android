@@ -153,6 +153,13 @@ internal fun drumTitleAngle(index: Int, position: Float, open: Float): Float =
 /** Degrees from the front of the divider after the title at [index] (#510): halfway to the next title, as the drum turns. */
 internal fun drumDividerAngle(index: Int, position: Float, open: Float): Float = drumTitleAngle(index, position - 0.5f, open)
 
+/**
+ * How much of a divider [off] pixels from the drum's middle shows, with the front lens [lensHalf] pixels tall each side:
+ * none inside the lens, which stands for the front title, coming in over [fade] pixels past its edge.
+ */
+internal fun drumDividerClear(off: Float, lensHalf: Float, fade: Float): Float =
+    ((abs(off) - lensHalf) / fade).coerceIn(0f, 1f)
+
 internal fun drumTitleVisible(angle: Float, open: Float): Boolean = open > 0f && abs(angle) < 88f
 
 /** What the wheel felt in one step of the finger. */

@@ -175,6 +175,8 @@ private val CountRoom = 26.dp
 /** The divider between the titles of two sessions (#510): a hairline, short of the strip's sides. */
 private val DividerHeight = 1.5.dp
 private val DividerInset = 10.dp
+/** How far past the lens's edge a divider comes fully into sight. */
+private val DividerFade = 6.dp
 /** The ridges at the strip's sides: four to a title, the title's own one longer. */
 private const val RidgesPerTitle = 4
 private val RidgeInset = 4.dp
@@ -540,10 +542,14 @@ internal fun RailScrubber(
                             val c = cos(rad).toFloat()
                             val depth = eye / (eye - radius * (c - 1f))
                             val middle = if (centre.isNaN()) (stripHeight - CountRoom.toPx()) / 2 else centre
-                            translationY = middle - size.height / 2 + radius * sin(rad).toFloat() * depth
+                            val off = radius * sin(rad).toFloat() * depth
+                            translationY = middle - size.height / 2 + off
                             rotationX = -angle
                             scaleX = depth
-                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
+                            // Not across the lens: the lens's edge is the boundary while the divider is under it.
+                            val lensHalf = LensHeight.toPx() * (0.35f + 0.65f * o) / 2
+                            val clear = drumDividerClear(off, lensHalf, DividerFade.toPx())
+                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o * clear else 0f
                         }.testTag("wheel-divider-$i").clearAndSetSemantics {}.background(colors.secondary.copy(alpha = 0.55f), rounded(DividerHeight / 2)),
                 )
             }
