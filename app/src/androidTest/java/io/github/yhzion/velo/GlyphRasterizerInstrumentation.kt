@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
  * - Made, it has read no file; its line height reads the regular face's file alone.
  * - Every glyph below, in every style, with the files read ahead on a thread of their own while three threads draw,
  *   comes out byte for byte as from a rasterizer that read everything on one thread, and so does the line height.
- * - After a change of font, and back, it draws as a rasterizer made for that font.
+ * - After a change of font, and back, it draws as a rasterizer made for that font, and so it does for every bundled font chosen after every other one.
  * - The files and faces of a font are made once per process and shared by every rasterizer (#482): drawing the bundled
  *   fonts again reads nothing, two rasterizers show one face of one font, a prefetch of a font left meanwhile changes
  *   nothing, and nothing a shared set keeps leads back to a rasterizer, its not-yet-made faces included.
@@ -48,6 +48,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
             italicStrokesAreNotClipped()
             wideGlyphsFitOneCell()
             followsAChangeOfFont()
+            drawsAfterEveryFont()
             facesAreSharedBetweenRasterizers()
         }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
@@ -146,6 +147,26 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
             val (height, expected) = reference(font)
             for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "after a change to ${font.id}: $g differs" }
             check(r.lineHeight == height) { "after a change to ${font.id}: line height differs" }
+        }
+    }
+
+    /**
+     * Every bundled font chosen right after every other one, on the one rasterizer the panes share (#492): [after] is
+     * chosen and draws first, then comes [font]. Every glyph of [font] comes out byte for byte as from a rasterizer made
+     * for it, and the line height is its own. A font chosen in Settings follows whichever was chosen before it, which
+     * [followsAChangeOfFont] tries in one order only.
+     */
+    private fun drawsAfterEveryFont() {
+        val fonts = listOf(TerminalFont.JETBRAINS, TerminalFont.FIRA_CODE, TerminalFont.CASCADIA_CODE, TerminalFont.D2CODING,
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD, TerminalFont.SYSTEM)
+        val r = GlyphRasterizer(targetContext.assets)
+        for (after in fonts) for (font in fonts) if (font != after) {
+            r.font = after
+            for (g in glyphs) draw(r, g)
+            r.font = font
+            val (height, expected) = reference(font)
+            for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "${font.id} after ${after.id}: $g differs" }
+            check(r.lineHeight == height) { "${font.id} after ${after.id}: line height differs" }
         }
     }
 
