@@ -464,11 +464,68 @@ class OverviewGlobalGridTest {
         val bounds = compose.runOnIdle { overview.rowBounds() }
         assertTrue("within its content: ${overview.scroll} in $bounds", overview.scroll in bounds.start - 0.5f..bounds.endInclusive + 0.5f)
         assertEquals(NoHaptic, lastHaptic())
-        // A finger that moves it back up a little is not at an end: no end is felt.
+        // A finger that moves it back up a little is not at an end: nothing is felt.
         forgetHaptic()
         compose.runOnIdle { overview.scrollBy(-2f, pull = true) }
-        assertTrue("no end felt", lastHaptic() != checkNotNull(wheelEndFeedback(34)))
+        assertEquals(NoHaptic, lastHaptic())
         assertEquals("nothing was sent", emptyList<String>(), ShadowVeloCore.commands)
+    }
+
+    /** The shown session's own tabs change under a grid at rest that shows another session's card (re-review of #509). */
+    @Test fun aGridAtRestKeepsItsCardWhenTheShownSessionChanges() {
+        val c = stage(all)
+        // b1 in sight. Elsewhere a1 closes: a takes a line less, and b1 stays where it stands.
+        compose.runOnIdle { overview.scrollBy(away(3)) }
+        settle()
+        val stood = box(3)
+        val onlyA2 = onA.copy(sessions = listOf(sessionA.copy(tabs = listOf(tab("a2", shown = true))), sessionB), windows = listOf(window("a2")))
+        live = orderOf(Triple("r1", "a", listOf("a2")), b, this.c, shown = 0)
+        compose.runOnIdle { c.publish(onlyA2) }
+        settle()
+        assertEquals("b1, now at the place 2", GlobalSlot("r1", "b", "b1", 1), overview.slotAt(2))
+        assertEquals("b1 did not move", stood.top, box(2).top, 0.5f)
+        assertEquals(stood.left, box(2).left, 0.5f)
+        // A tap where it stands shows it.
+        val at = box(2)
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset((at.left + at.right) / 2, (at.top + at.bottom) / 2)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"selectWindow","session":"b","window":"b1"}"""), ShadowVeloCore.commands.toList())
+    }
+
+    @Test fun aGridAtRestKeepsItsCardWhenTheShownSessionGrows() {
+        val c = stage(all)
+        // c1 in sight. Elsewhere a gets a3 and a4: a takes a line more, and c1 stays where it stands.
+        compose.runOnIdle { overview.scrollBy(away(6)) }
+        settle()
+        val stood = box(6).top
+        val more = listOf("a1", "a2", "a3", "a4")
+        live = orderOf(Triple("r1", "a", more), b, this.c, shown = 1)
+        compose.runOnIdle {
+            c.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = more.map { tab(it, shown = it == "a2") }), sessionB), windows = more.map(::window)))
+        }
+        settle()
+        assertEquals("c1, now at the place 8", GlobalSlot("r2", "c", "c1", 2), overview.slotAt(8))
+        assertEquals("c1 did not move", stood, box(8).top, 0.5f)
+        assertTrue(overview.scroll in overview.rowBounds())
+    }
+
+    /** An overview that opens draws the other sessions' cards for the first time: the tab shown stands where it should. */
+    @Test fun theGridOpensOnTheTabShown() {
+        stage(orderOf(a, b, c, shown = 3), onB("b1"))
+        assertEquals("b1 is the row's own first place", "b", overview.places.session)
+        assertEquals("opened by the button: on b1's place", 0f, away(overview.rowAnchor()), 0.5f)
+        // Closed, and opened by a finger that stops on the way.
+        compose.runOnIdle { overview.close() }
+        settle()
+        assertEquals(0f, overview.progress, 0f)
+        compose.runOnIdle { overview.follow(0.3f) }
+        compose.waitForIdle()
+        compose.runOnIdle { overview.follow(0.6f) }
+        compose.waitForIdle()
+        compose.runOnIdle { overview.release(5f) }
+        settle()
+        assertEquals(1f, overview.progress, 0f)
+        assertEquals("opened by a finger: on b1's place", 0f, away(overview.rowAnchor()), 0.5f)
     }
 
     /** A card that is dragged in the grid stays among its session's places, as in the row: the edge scrolls through those alone. */
