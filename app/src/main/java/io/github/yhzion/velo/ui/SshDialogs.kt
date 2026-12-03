@@ -254,7 +254,18 @@ internal fun SshQuestionDialog(questions: SshQuestions) {
     val q = pending ?: return
     val send = { a: SshAnswer -> questions.answer(a.id, a.text, a.ok, a.savePassword, a.installKey) }
     key(q.id) {
-        if (q.kind == "hostkey") HostKeyDialog(q, send) else AnswerDialog(q, send)
+        when (q.kind) {
+            "hostkey" -> HostKeyDialog(q, send)
+            "notice" -> {
+                val context = LocalContext.current
+                VeloDialog("This host is waiting", onDismissRequest = { questions.hideNotice(q.id) },
+                    text = sshLogin(q.target), cancelText = "Hide", confirmText = "Copy message",
+                    onConfirm = { copyPlainText(context, q.text) }, keyFocus = { true }) {
+                    CodeBlock(q.text)
+                }
+            }
+            else -> AnswerDialog(q, send)
+        }
     }
 }
 

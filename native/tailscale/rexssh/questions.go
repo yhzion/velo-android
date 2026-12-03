@@ -20,6 +20,7 @@ const questionTimeout = 120 * time.Second
 //   - password: Text identifies the SSH username and host; answer with the password.
 //   - prompt: a keyboard-interactive question; Text is the host's question, Echo whether
 //     the answer may be shown.
+//   - notice: selectable host text while authentication waits. It accepts no answer.
 //
 // Retry marks a password or prompt asked again because the host refused an earlier
 // answer in the same login (a password question: because it refused a password; a code
@@ -71,8 +72,9 @@ type Queue struct {
 }
 
 type waiting struct {
-	q      Question
-	answer chan answer
+	q         Question
+	answer    chan answer
+	visibleAt time.Time // notices only: don't flash a banner immediately followed by a verdict or question
 }
 
 type answer struct {
@@ -81,6 +83,21 @@ type answer struct {
 }
 
 func NewQueue() *Queue { return &Queue{waiting: map[int64]*waiting{}} }
+
+// showNotice publishes host text without parking the SSH callback. Only its owning
+// login withdraws it; an Answer, including a decline, must never consume it.
+func (q *Queue) showNotice(target, text string) (withdraw func()) {
+	q.mu.Lock()
+	q.last++
+	id := q.last
+	q.waiting[id] = &waiting{q: Question{ID: id, Kind: "notice", Target: target, Text: text}, visibleAt: time.Now().Add(time.Second)}
+	q.mu.Unlock()
+	return func() {
+		q.mu.Lock()
+		delete(q.waiting, id)
+		q.mu.Unlock()
+	}
+}
 
 // Ask gives q a fresh ID and waits for its answer.
 func (q *Queue) Ask(ctx context.Context, question Question) (string, bool) {
@@ -112,12 +129,16 @@ func (q *Queue) Ask(ctx context.Context, question Question) (string, bool) {
 	return "", false
 }
 
-// Pending lists the questions waiting for an answer, oldest first.
+// Pending lists live questions and notices, oldest first. A fleeting banner or empty
+// round before a question, success or failure is not a wait to show the user.
 func (q *Queue) Pending() []Question {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	out := make([]Question, 0, len(q.waiting))
 	for _, w := range q.waiting {
+		if w.answer == nil && time.Now().Before(w.visibleAt) {
+			continue
+		}
 		out = append(out, w.q)
 	}
 	slices.SortFunc(out, func(a, b Question) int { return cmp.Compare(a.ID, b.ID) })
@@ -131,7 +152,7 @@ func (q *Queue) Answer(id int64, text string, ok bool) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	w := q.waiting[id]
-	if w == nil {
+	if w == nil || w.answer == nil {
 		return false
 	}
 	delete(q.waiting, id)

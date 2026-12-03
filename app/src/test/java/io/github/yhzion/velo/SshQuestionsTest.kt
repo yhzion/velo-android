@@ -107,6 +107,50 @@ private fun secretsWithBusyKey(prefs: FakePrefs, keys: FakeKeys, n: Int, busy: (
 class SshQuestionsTest {
 
     @Test
+    fun hostNoticeShowsWithoutAnAnswerAndYieldsToRealQuestions() {
+        val pool = FakePool { 0L }
+        val notices = RecordingNotices()
+        val secrets = SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()).also { it.savePassword(target, "saved") }
+        val questions = SshQuestions(pool, secrets, notices, reconnect = { fail("a notice cannot reconnect") })
+        val notice = pool.ask(SshQuestion(0, "notice", target, "Approve elsewhere:\nhttps://example.org/approve"))
+        questions.poll()
+        assertEquals(notice, questions.pending.value)
+        assertTrue(questions.asking) // keep polling for withdrawal
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        assertTrue(questions.waiting().isEmpty())
+        assertTrue(notices.asked.isEmpty())
+        questions.answer(notice.id, "", true, savePassword = true, installKey = true)
+        questions.answer(notice.id, "", false, savePassword = false, installKey = false)
+        assertTrue(pool.answers.isEmpty())
+
+        val other = pool.ask(SshQuestion(0, "prompt", "ssh://bob@another", "Code?"))
+        questions.poll()
+        assertEquals(other, questions.pending.value)
+        questions.answer(other.id, "", false, savePassword = false, installKey = false)
+        assertEquals(notice, questions.pending.value)
+        questions.hideNotice(notice.id)
+        questions.poll() // the server is still waiting; hide was local only
+        assertNull(questions.pending.value)
+        assertEquals(listOf(Triple(other.id, "", false)), pool.answers)
+    }
+
+    @Test
+    fun hostNoticeIsWithdrawnRatherThanLeftAsAnUnansweredPrompt() {
+        val questions = SshQuestions(FakePool { 0L }, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()))
+        val notice = SshQuestion(1, "notice", target, "Read this on your other device")
+        questions.handle(listOf(notice))
+        questions.handle(emptyList())
+        assertNull(questions.pending.value)
+        assertFalse(questions.asking)
+        assertTrue(questions.needsAnswer.value.isEmpty())
+        val next = notice.copy(id = 2)
+        questions.handle(listOf(next))
+        assertEquals(next, questions.pending.value)
+        questions.connected(target)
+        assertNull(questions.pending.value)
+    }
+
+    @Test
     fun aKnownHostKeyIsTrustedAndAnotherOneIsChanged() {
         val q = hostKeyQuestion()
         assertEquals(AutoAnswer.Answer("trust"), autoAnswer(q, mapOf(hostPort to "ssh-ed25519 $fingerprint"), emptyMap()))
