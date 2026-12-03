@@ -86,7 +86,7 @@ class KeyBarFeelTest {
      */
     private fun workspace(output: (View) -> HapticOutput = { out }, haptics: Boolean = true) {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.settings.saveHaptics(haptics)
         compose.setContent {
             view = LocalView.current

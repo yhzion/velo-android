@@ -78,7 +78,7 @@ class TryItSendsNothingTest {
     }
 
     private fun show() {
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         // The app's own active connection, over the shadow core: only its focused pane takes the keys.
         app.addRemote("velo", "https://velo.example.ts.net")
         val c = checkNotNull(app.active)

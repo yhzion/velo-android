@@ -111,7 +111,7 @@ class PaneDividerOrderTest {
             windows = listOf(WindowInfo("w1", label = "one", layout = layout)),
         )
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val a = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(onLeft = railOnLeft), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { app = it }
+        val a = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(onLeft = railOnLeft), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { app = it }
         compose.setContent {
             view = LocalView.current
             CompositionLocalProvider(

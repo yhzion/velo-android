@@ -204,7 +204,7 @@ class ConnectionMarkIconTest {
         val state = UiState(status = "connected", server = "velo", session = "s", window = "w1", focused = "a",
             windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))))
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
             .also { this.app = it }
         app.addRemote("velo", "https://velo.example.ts.net")
         val id = checkNotNull(app.activeRemote).id

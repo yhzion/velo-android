@@ -115,7 +115,7 @@ class RailMoveSpeechTest {
         setUp: AppController.() -> Unit = {},
     ): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val controller = AppController(ApplicationProvider.getApplicationContext(), railRules, judges::make, shake, FakeKeySoundCore()).also { app = it }
+        val controller = AppController(ApplicationProvider.getApplicationContext(), railRules, judges::make, shake, FakeKeySoundCore(), FakeGlobalTabRules()).also { app = it }
         controller.setUp()
         compose.setContent {
             view = live.attach(LocalView.current)

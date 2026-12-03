@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.ui.theme.TabTile
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.rounded
 import io.github.yhzion.velo.ui.theme.tileBrand
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -78,19 +80,72 @@ import kotlin.math.sin
 
 /**
  * A window the rail's wheel turns past: its tab's [id], the [name] the sidebar shows, and the icon its tile shows
- * ([icon]: [TabActivity.icon], the agent a report names, else the program).
+ * ([icon]: [TabActivity.icon], the agent a report names, else the program). The wheel walks every tab of every session
+ * of every connected remote (#510): the tab is of the session [session] on the remote whose row id is [remote]
+ * ([GlobalSlot]), and [group] numbers its session in the order, so that two windows of one group are tabs of one
+ * session. [sessionName] and [remoteName] are what a screen reader calls them; empty, it names the tab alone.
  */
-internal data class WheelWindow(val id: String, val name: String, val icon: String?)
+internal data class WheelWindow(
+    val id: String, val name: String, val icon: String?,
+    val remote: String = "", val session: String = "", val group: Int = 0,
+    val sessionName: String = "", val remoteName: String = "",
+) {
+    /** The place of the order it stands for. */
+    val slot: GlobalSlot get() = GlobalSlot(remote, session, id, group)
+
+    /** Whether it stands for the place [slot] names, whatever the groups' numbers. */
+    fun isAt(slot: GlobalSlot): Boolean = remote == slot.remote && session == slot.session && id == slot.tab
+
+    /** What tells it from the windows of other sessions and remotes, whose tabs may have the same id: the rail counts by it. */
+    val key: String get() = "$remote\u0000$session\u0000$id"
+}
 
 /**
  * The wheel's windows for the selected session's tabs, in [UiState.windows]' order. Each tile is the tab's activity's
- * icon, as the sidebar row's: the agent a report names, else the program ([ActivityReadState.activity]).
+ * icon, as the sidebar row's: the agent a report names, else the program ([ActivityReadState.activity]). They are of
+ * the session [UiState.session] on the remote [remote], named [remoteName] for a screen reader, in the order's group [group].
  */
-internal fun wheelWindows(state: UiState, reads: ActivityReadState, connected: Boolean): List<WheelWindow> =
-    state.windows.map { w ->
-        val row = w.row(state, state.session.orEmpty(), w.id == state.window)
-        WheelWindow(w.id, row.name, reads.activity(row, connected).icon)
+internal fun wheelWindows(state: UiState, reads: ActivityReadState, connected: Boolean, remote: String = "", group: Int = 0,
+    remoteName: String = ""): List<WheelWindow> {
+    val session = state.session.orEmpty()
+    val sessionName = if (remoteName.isEmpty()) "" else state.sessions.firstOrNull { it.id == session }?.label?.ifEmpty { "Session" } ?: "Session"
+    return state.windows.map { w ->
+        val row = w.row(state, session, w.id == state.window)
+        WheelWindow(w.id, row.name, reads.activity(row, connected).icon, remote, session, group, sessionName, remoteName)
     }
+}
+
+/**
+ * The wheel's windows for every tab of [order] (#510), the order of every session of every connected remote without
+ * New Tab cards: the shown session's tabs as [wheelWindows] makes them of [state], the state of the active remote
+ * [active] (named [activeName]), and the other places as [other] makes them, null for one it cannot name (its remote
+ * or its tab went). An order that does not hold the shown session (the core gave none, its tabs are not known yet)
+ * gives the shown session's windows alone, as the wheel was before.
+ */
+internal fun globalWheelWindows(
+    order: GlobalOrder, active: String?, activeName: String, state: UiState, reads: ActivityReadState, connected: Boolean,
+    other: (GlobalSlot) -> WheelWindow?,
+): List<WheelWindow> {
+    val places = orderPlaces(GlobalOrder(order.slots.filter { it.tab != null }, -1), active, state.session, state.windows.size)
+    val own = wheelWindows(state, reads, connected, active.orEmpty(), places.group, if (places.before.isEmpty() && places.after.isEmpty()) "" else activeName)
+    if (places.before.isEmpty() && places.after.isEmpty()) return own
+    return places.before.mapNotNull(other) + own + places.after.mapNotNull(other)
+}
+
+/**
+ * The wheel's drum in the order of the overview's [slots] ([OverviewState.openWheel]), each one the window of [windows]
+ * that stands for it, or a window with no name for one that has none.
+ */
+internal fun drumWindows(slots: List<GlobalSlot>, windows: List<WheelWindow>): List<WheelWindow> = slots.map { slot ->
+    windows.firstOrNull { it.isAt(slot) } ?: WheelWindow(slot.tab.orEmpty(), "", null, slot.remote, slot.session, slot.group)
+}
+
+/** Whether a divider stands between the window at [index] of [windows] and the one after it: they are of two sessions (#510). */
+internal fun dividerAfter(windows: List<WheelWindow>, index: Int): Boolean {
+    val here = windows.getOrNull(index) ?: return false
+    val next = windows.getOrNull(index + 1) ?: return false
+    return here.group != next.group || here.remote != next.remote || here.session != next.session
+}
 
 /** What a screen reader calls the strip. */
 internal const val WheelName = "Windows"
@@ -117,6 +172,9 @@ private val ChargeRadius = 22.dp
 private val ChargeStroke = 3.dp
 /** Room under the drum for the count of windows. */
 private val CountRoom = 26.dp
+/** The divider between the titles of two sessions (#510): a hairline, short of the strip's sides. */
+private val DividerHeight = 1.5.dp
+private val DividerInset = 10.dp
 /** The ridges at the strip's sides: four to a title, the title's own one longer. */
 private const val RidgesPerTitle = 4
 private val RidgeInset = 4.dp
@@ -129,11 +187,14 @@ private val RidgeShort = 4.dp
  * finger's speed and coasts (#384): a press on the strip catches it before anything else, it starts only while
  * [pressed] says no finger is down anywhere in the workspace, any new touch in the workspace ([touchEpoch]) ends
  * it, and a pane that has gone ends it ([onScroll] says so when it takes no scroll).
- * A long press turns it into a wheel of the session's
- * [windows]: [onOpen] opens the overview as the wheel's drum and gives its tabs in the drum's order, which the wheel
- * counts by (null when the overview could not open), the strip shows the window titles on a drum of its own, each window
- * turned past ticks ([wheelTickFeedback]), and [onTurn] follows the wheel's position and the window in front. Let go,
- * the window in front is [onPick]ed. A screen reader moves the wheel as a slider, and its window is [onSelect]ed at once.
+ * A long press turns it into a wheel of the [windows], every tab of every session of every connected remote (#510), the
+ * one at [shown] in front: [onOpen] opens the overview as the wheel's drum and gives its windows in the drum's order,
+ * which the wheel counts by (null when the overview could not open), the strip shows the window titles on a drum of its
+ * own with a divider between the titles of two sessions, each window turned past is felt as [feel] says of the two
+ * windows' groups ([passFeedback]: a tick inside a session, a distinct tick into another), and [onTurn] follows the
+ * wheel's position and the window in front. Turning sends nothing. Let go, the window in front is [onPick]ed, which
+ * says whether it shows another tab (felt as done). A screen reader moves the wheel as a slider, and its window is
+ * [onSelect]ed at once.
  *
  * [scrolls]: a pane can be scrolled. [turns]: the wheel may open. Both are read when a finger goes down.
  *
@@ -143,11 +204,12 @@ private val RidgeShort = 4.dp
  */
 @Composable
 internal fun RailScrubber(
-    windows: List<WheelWindow>, shown: String?, scrolls: Boolean, turns: Boolean, haptics: Boolean,
+    windows: List<WheelWindow>, shown: Int, scrolls: Boolean, turns: Boolean, haptics: Boolean,
     pane: () -> String?, touchEpoch: () -> Int, pressed: () -> Boolean,
-    onScroll: (block: String?, dy: Float) -> Boolean, onOpen: () -> List<String>?, onTurn: (position: Float, front: Int) -> Unit, onPick: (id: String) -> Unit,
-    onSelect: (id: String) -> Unit, modifier: Modifier = Modifier,
+    onScroll: (block: String?, dy: Float) -> Boolean, onOpen: () -> List<WheelWindow>?, onTurn: (position: Float, front: Int) -> Unit,
+    onPick: (WheelWindow) -> Boolean, onSelect: (WheelWindow) -> Unit, modifier: Modifier = Modifier,
     onDoubleTap: (() -> Unit)? = null, tapJudge: () -> RailTapJudge = ::NativeRailTapJudge,
+    feel: (fromGroup: Int, toGroup: Int) -> PassFeel = ::groupFeel,
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
@@ -165,6 +227,7 @@ internal fun RailScrubber(
     val openNow by rememberUpdatedState(onOpen)
     val turnNow by rememberUpdatedState(onTurn)
     val pickNow by rememberUpdatedState(onPick)
+    val feelNow by rememberUpdatedState(feel)
     val doubleTapNow by rememberUpdatedState(onDoubleTap)
     // The double tap's judge, only while the double tap moves the rail: the core holds its state until it is let go,
     // when the composition forgets it or abandons it before it is applied ([HeldRailTapJudge]).
@@ -230,7 +293,8 @@ internal fun RailScrubber(
             charge = pressCharge(SystemClock.uptimeMillis() - pressAt, longPress)
         }
     }
-    // The wheel turns toward the finger frame by frame, no faster than WheelMaxSpeed; each window it passes ticks.
+    // The wheel turns toward the finger frame by frame, no faster than WheelMaxSpeed; each window it passes is felt:
+    // a tick within its session, a distinct tick into another session or remote (#510).
     LaunchedEffect(wheel) {
         val w = wheel ?: return@LaunchedEffect
         val start = w.position
@@ -238,9 +302,17 @@ internal fun RailScrubber(
         var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
+            val from = w.index
             val passed = w.advance((now - last) / 1e9f)
             last = now
-            repeat(passed) { ticks.trySend(wheelTickFeedback(Build.VERSION.SDK_INT)) }
+            val drum = turned
+            val way = sign((w.index - from).toFloat()).toInt()
+            for (k in 0 until passed) {
+                val was = drum.getOrNull(from + k * way)
+                val next = drum.getOrNull(from + (k + 1) * way)
+                val pass = if (was != null && next != null) feelNow(was.group, next.group) else PassFeel.Tick
+                ticks.trySend(passFeedback(pass, Build.VERSION.SDK_INT))
+            }
             position = w.position
             front = w.index
             ridges = base + (w.position - start) * WheelTitleAngle
@@ -276,7 +348,7 @@ internal fun RailScrubber(
     }
 
     val count = turned.size
-    val shownAt = windows.indexOfFirst { it.id == shown }
+    val shownAt = shown.takeIf { it in windows.indices } ?: -1
     val canTurnAloud = turns && windows.size >= 2 && shownAt >= 0
 
     Box(
@@ -285,10 +357,10 @@ internal fun RailScrubber(
             .then(if (canTurnAloud) Modifier.semantics {
                 contentDescription = WheelName
                 progressBarRangeInfo = ProgressBarRangeInfo((shownAt + 1).toFloat(), 1f..windows.size.toFloat(), steps = (windows.size - 2).coerceAtLeast(0))
-                stateDescription = wheelValueText(windows[shownAt].name, shownAt, windows.size)
+                stateDescription = wheelValueText(windows[shownAt], shownAt, windows.size)
                 setProgress { value ->
                     val at = wheelStepTo(shownAt, value, windows.size)
-                    if (at != shownAt) onSelect(windows[at].id)
+                    if (at != shownAt) onSelect(windows[at])
                     true
                 }
             } else Modifier.clearAndSetSemantics {})
@@ -371,12 +443,11 @@ internal fun RailScrubber(
                     }
                     if (decided != null || !canTurn) return@awaitEachGesture
                     // A long press: the wheel, opened on the window shown now, counting the windows in the drum's order.
-                    val order = openNow() ?: return@awaitEachGesture
-                    val named = list.associateBy { it.id }
-                    val drum = order.map { id -> named[id] ?: WheelWindow(id, "", null) }
+                    val drum = openNow() ?: return@awaitEachGesture
                     if (drum.isEmpty()) return@awaitEachGesture
                     if (hapticsNow) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    val start = drum.indexOfFirst { it.id == shownNow }.coerceAtLeast(0)
+                    val shownWindow = list.getOrNull(shownNow)
+                    val start = drum.indexOfFirst { shownWindow != null && it.key == shownWindow.key }.coerceAtLeast(0)
                     val w = WindowWheel(drum.size, start)
                     turned = drum
                     position = start.toFloat()
@@ -406,9 +477,9 @@ internal fun RailScrubber(
                         }
                     }
                     w.release()
-                    val picked = drum[w.index].id
-                    if (picked != shownNow && hapticsNow) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    pickNow(picked)
+                    // Letting go on another tab is felt as done once that tab is asked for; on the shown one, or one that
+                    // went while the wheel turned, nothing is.
+                    if (pickNow(drum[w.index]) && hapticsNow) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                     scope.launch {
                         open.animateTo(0f, tween(240))
                         if (wheel === w) {
@@ -459,7 +530,24 @@ internal fun RailScrubber(
         // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them.
         if (wheel != null) for (i in drumTitleRange(front, count)) {
             val window = turned[i]
-            key(window.id) {
+            // Between the titles of two sessions, a divider, on the drum halfway between them (#510).
+            if (dividerAfter(turned, i)) key(window.key, "divider") {
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(DividerHeight).padding(horizontal = DividerInset).graphicsLayer {
+                            val o = open.value.coerceIn(0f, 1f)
+                            val angle = drumDividerAngle(i, position, o)
+                            val rad = Math.toRadians(angle.toDouble())
+                            val c = cos(rad).toFloat()
+                            val depth = eye / (eye - radius * (c - 1f))
+                            val middle = if (centre.isNaN()) (stripHeight - CountRoom.toPx()) / 2 else centre
+                            translationY = middle - size.height / 2 + radius * sin(rad).toFloat() * depth
+                            rotationX = -angle
+                            scaleX = depth
+                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
+                        }.testTag("wheel-divider-$i").clearAndSetSemantics {}.background(colors.secondary.copy(alpha = 0.55f), rounded(DividerHeight / 2)),
+                )
+            }
+            key(window.key) {
                 Column(
                     // The slider says the window in front; the titles are only seen.
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().height(TitleHeight).padding(horizontal = 4.dp).clearAndSetSemantics {}.graphicsLayer {

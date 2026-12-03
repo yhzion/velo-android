@@ -62,6 +62,7 @@ import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.wantsAttention
 import io.github.yhzion.velo.ui.wheelWindows
+import io.github.yhzion.velo.ui.drumWindows
 import io.github.yhzion.velo.ui.zoomMap
 import io.github.yhzion.velo.ui.zoomPaneName
 import kotlinx.coroutines.flow.first
@@ -174,7 +175,7 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
         WorkspaceFrame(basis, sidebar = null, panes, conn, down = false, paneMenu = false, overviewOpen = overview.showing && !overview.wheel,
             railOnLeft = onLeft,
             // The shown tab's place among the session's, or the drum's front tab's.
-            page = railPage(panes.windows.map { it.id }, shown, front = if (overview.wheel) overview.wheelFront else -1),
+            page = railPage(panes.windows.map { it.id }, shown, front = if (overview.wheel) overview.wheelIndex else -1),
             paneArea = {
                 when {
                     view.overview -> Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -191,10 +192,11 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
             },
             // As the workspace draws it: it turns only while the overview is shut, and a turn sends nothing here.
             strip = {
-                RailScrubber(wheelWindows(conn.state, conn.activityReadState, conn.connected), shown = shown, scrolls = !overview.showing,
+                val windows = wheelWindows(conn.state, conn.activityReadState, conn.connected)
+                RailScrubber(windows, shown = windows.indexOfFirst { it.id == shown }, scrolls = !overview.showing,
                     turns = conn.connected && !overview.showing && overview.paneMove == null && !overview.pinching, haptics = false, pane = { focused }, touchEpoch = { 0 }, pressed = { false },
-                    onScroll = { _, _ -> false }, onOpen = { overview.openWheel() }, onTurn = overview::turnWheel,
-                    onPick = { overview.pickWheel(it, select = false) }, onSelect = {}, modifier = Modifier.weight(1f))
+                    onScroll = { _, _ -> false }, onOpen = { overview.openWheel()?.let { drumWindows(it, windows) } }, onTurn = overview::turnWheel,
+                    onPick = { overview.pickWheel(it.slot, select = false) }, onSelect = {}, modifier = Modifier.weight(1f))
             })
         if (picking) {
             // As the workspace opens it: the shown tab's panes, each named by its place, the focused one marked, and the

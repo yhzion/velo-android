@@ -75,7 +75,7 @@ class KeyBarNoticeTest {
     /** The workspace at the app's default size, Medium, the bar's keys the default ones. */
     private fun workspace(): HostConnection {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         compose.setContent {
             view = LocalView.current
             // The rail's connection mark draws the remote's icon (#325): the icon rules are fixed answers here.

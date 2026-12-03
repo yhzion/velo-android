@@ -60,6 +60,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -669,38 +670,110 @@ internal class OverviewState(
     var wheel by mutableStateOf(false)
         private set
 
-    /** The place in [tabs] of the tab in front of the wheel's drum, as the rail's wheel counts it; -1 without one. */
+    /**
+     * The place of the card in front of the wheel's drum ([places]: the shown session's tabs from 0, the other sessions'
+     * around them); -1 without one.
+     */
     var wheelFront by mutableIntStateOf(-1)
+        private set
+
+    /** The window in front among those the rail's wheel turns ([wheelSlots]), as the rail counts it; -1 without one. */
+    var wheelIndex by mutableIntStateOf(-1)
+        private set
+
+    /**
+     * The places the rail's wheel turns, in its order, as they were when it opened (#510): every tab of every session of
+     * every connected remote, the shown session's in the row's order. A remote that goes, or a tab that closes, while
+     * the wheel turns takes no card from under the finger.
+     */
+    var wheelSlots by mutableStateOf<List<GlobalSlot>>(emptyList())
+        private set
+
+    /** The card of another session the let-go wheel was landed on ([pickWheel]): the drum closes around it. */
+    var wheelLanded by mutableStateOf<GlobalSlot?>(null)
         private set
 
     /**
      * The rail's wheel opened: the overview opens as its drum, on the tab shown now. Not over an overview already open.
-     * The row's tabs, in its order, for the rail to count by; null when it did not open.
+     * [slots] are every tab of the order without New Tab cards (#510); the drum stands them around the shown session's
+     * own tabs, which it takes in the row's order, as the row does ([orderPlaces]). An order without the shown session
+     * gives that session's tabs alone. The places in the drum's order, for the rail to count by; null when it did not open.
      */
-    fun openWheel(): List<String>? {
+    fun openWheel(slots: List<GlobalSlot> = emptyList()): List<GlobalSlot>? {
         if (isOpen || progress > 0f || paneMove != null || pinching) return null
+        val remote = global.active()
+        val session = conn.state.session
+        val around = orderPlaces(GlobalOrder(slots.filter { it.tab != null }, -1), remote, session, tabs.size)
+        val own = tabs.map { GlobalSlot(remote.orEmpty(), session.orEmpty(), it, around.group) }
+        wheelSlots = around.before + own + around.after
+        wheelLanded = null
         scroll = 0f
         wheelFront = rowAnchor()
+        wheelIndex = if (wheelFront >= 0) around.before.size + wheelFront else -1
+        // The strip shows while the wheel turns, its current chip the front card's session (#510): the shown one first.
+        frontSession = if (remote != null && session != null) remote to session else null
         settle(1f, asWheel = true)
-        return tabs.toList()
-    }
-
-    /** The rail turned its wheel to [position], a place in [tabs], with the tab at [front] in front of it. */
-    fun turnWheel(position: Float, front: Int) {
-        if (!wheel) return
-        val from = rowAnchor()
-        if (from >= 0) scroll = position - from
-        wheelFront = front
+        return wheelSlots
     }
 
     /**
-     * The rail's wheel was let go on [id]: that tab is picked ([pick]). When it cannot be (the connection went, the row
-     * is on its way after another session's), the drum closes on the tab it was opened on all the same.
+     * The place of the drum card [slot] stands for, among the [places] the stage drew around the shown session's [own]
+     * tabs; null when it has none (the tab went).
      */
-    fun pickWheel(id: String, select: Boolean) {
+    private fun drumPlaceOf(slot: GlobalSlot): Int? = drumPlace(slot, places, tabs)
+
+    /**
+     * The rail turned its wheel to [position] with the window at [front] in front, both counted in [wheelSlots]. The drum
+     * turns with it, and the strip's current chip follows the front card's session on its remote. Nothing is sent.
+     */
+    fun turnWheel(position: Float, front: Int) {
         if (!wheel) return
-        pick(id, select)
-        if (isOpen) close()
+        val slot = wheelSlots.getOrNull(front) ?: return
+        val place = drumPlaceOf(slot)
+        val from = rowAnchor()
+        if (place != null && from >= 0) scroll = place + (position - front) - from
+        wheelFront = place ?: -1
+        wheelIndex = front
+        if (global.active() != null) {
+            val session = slot.remote to slot.session
+            if (session != frontSession) frontSession = session
+        }
+    }
+
+    /**
+     * The rail's wheel was let go on [slot] (#510). A tab of the shown session is picked ([pick]). A tab of another
+     * session, or of another remote, is shown with its session and its remote ([land]), and the drum closes around its
+     * card. When it cannot be (its place is gone, the connection went, the row is on its way after another session's),
+     * nothing is sent and the drum closes on the tab it was opened on all the same. [select]: false when the server
+     * selects the tab by itself. Whether another tab than the one shown was asked for.
+     */
+    fun pickWheel(slot: GlobalSlot, select: Boolean): Boolean {
+        if (!wheel) return false
+        val id = slot.tab
+        if (id == null) {
+            close()
+            return false
+        }
+        if (slot.remote == global.active().orEmpty() && slot.session == conn.state.session) {
+            val other = id != conn.state.window
+            pick(id, select)
+            if (isOpen) close()
+            return other
+        }
+        val place = drumPlaceOf(slot)
+        val from = rowAnchor()
+        if (!land(slot, close = true)) {
+            if (isOpen) close()
+            return false
+        }
+        // The drum closes around the landed card: turned so that it stays where it stands.
+        if (place != null && from >= 0) {
+            scroll += from - place
+            wheelLanded = slot
+            wheelFront = place
+        }
+        close()
+        return true
     }
 
     /** Fingers took over: nothing moves by itself any more. */
@@ -830,6 +903,9 @@ internal class OverviewState(
             if (goal == 0f) {
                 wheel = false
                 wheelFront = -1
+                wheelIndex = -1
+                wheelSlots = emptyList()
+                wheelLanded = null
             }
             shiftMotion.values.forEach(Job::cancel)
             shiftMotion.clear()
@@ -1288,6 +1364,11 @@ internal class OverviewState(
      * ([GlobalTabRules.feel]). A row drawn anew numbers its places anew, so nothing is felt then.
      */
     private fun fronted(felt: Boolean) {
+        // The rail's wheel says which card is in front, and its session is the strip's ([turnWheel]).
+        if (wheel) {
+            lastFront = null
+            return
+        }
         val index = frontIndex()
         val was = lastFront
         lastFront = index
@@ -1529,6 +1610,15 @@ internal class OverviewState(
         for (id in arrangedTabs) if (id !in tabs) forget(id)
         arrangedTabs = tabs
         if (switchedSession(arrangedSession, askedFrom, session)) {
+            // The session of a card the rail's wheel landed on (#510): the drum closes around that card already
+            // ([wheelLanded]), which is a card of the shown session now. Nothing drops in, nothing slides.
+            if (wheel) {
+                askedFrom = null
+                newSessionWait?.cancel()
+                arrangedSession = session
+                arrangedRow = row
+                return
+            }
             // The session of a card the row landed on (#508): its row does not drop in, the cards stay where they are.
             val landed = landing?.takeIf { it.slot.remote == places.remote && progress > 0f && !awaitingRow }
             val stood = if (landed != null) stoodAt(session, row) else null
@@ -1783,6 +1873,11 @@ internal class OverviewState(
         val landed = landing
         if (landed != null && landed.close && landed.slot.tab == id && landed.slot.session == conn.state.session && id in tabs) {
             endLanding()
+            // The rail's wheel landed on it (#510): its drum closes around that card already ([wheelLanded]).
+            if (wheel) {
+                anchor = id
+                return
+            }
             hold()
             rebase(id)
             close()
@@ -2152,7 +2247,10 @@ internal fun TabStage(
         // move's overview, which offers its own session's places alone. The order is read only while the row shows.
         val walks = showing && !grid && !overview.wheel && !overview.forMove
         val order = if (walks) overview.drawnOrder() else GlobalOrder.Empty
-        val places = orderPlaces(order, overview.global.active(), state.session, rowPlaces(row.size))
+        // The rail's wheel walks every tab too (#510): its drum stands the tabs it turns, as they were when it opened, around
+        // the shown session's own, with no New Tab card.
+        val places = if (overview.wheel) orderPlaces(GlobalOrder(overview.wheelSlots, -1), overview.global.active(), state.session, row.size)
+        else orderPlaces(order, overview.global.active(), state.session, rowPlaces(row.size))
         val stage = with(density) {
             val width = constraints.maxWidth.toFloat()
             // The rail's wheel: a drum of cards with their names beside them, no strip, note or new-tab card.
@@ -2193,12 +2291,15 @@ internal fun TabStage(
         val anchorId = if (displayId != selected.id && displayId in tabs) displayId else selected.id
         // A drag keeps the row built around the place it began with: the places stay put while the cards move between them.
         val anchor = drag?.frameAnchor ?: rowAnchor(tabs, closing, anchorId)
+        // The drum turns around the anchor's card, and closes around the card of another session the rail's wheel was let
+        // go on (#510, [OverviewState.wheelLanded]), which grows into the pane area while its session is on its way.
+        val turnAnchor = if (stage.drum != null) overview.wheelLanded?.let { drumPlace(it, places, row) } ?: anchor else anchor
         // A card's transform on the stage, built around the anchor: the drum's shared ones where there is a drum, made
         // as asked otherwise.
         fun transform(index: Int, progress: Float, scroll: Float) =
-            if (drums != null) drums.at(index, anchor, progress, scroll) else tabTransform(index, anchor, progress, scroll, stage)
+            if (drums != null) drums.at(index, turnAnchor, progress, scroll) else tabTransform(index, anchor, progress, scroll, stage)
         fun boxAt(index: Int, progress: Float, scroll: Float) =
-            if (drums != null) drums.box(index, anchor, progress, scroll) else cardBox(index, anchor, progress, scroll, stage)
+            if (drums != null) drums.box(index, turnAnchor, progress, scroll) else cardBox(index, anchor, progress, scroll, stage)
         overview.drawnAnchor = anchor
         // Before this frame is drawn: cards that stay slide from where they were to their new places.
         SideEffect { overview.arranged(tabs, row, anchor, stage, drawnBefore, state.session) }
@@ -2255,7 +2356,7 @@ internal fun TabStage(
                     // On the drum the card in front is drawn over those behind it, read while laying out as the wheel turns.
                     .then(if (stage.drum != null) Modifier.layout { measurable, constraints ->
                         val card = measurable.measure(constraints)
-                        layout(card.width, card.height) { card.place(0, 0, zIndex = -abs(drumOffset(slot, anchor, overview.scroll))) }
+                        layout(card.width, card.height) { card.place(0, 0, zIndex = -abs(drumOffset(slot, turnAnchor, overview.scroll))) }
                     } else Modifier)
                     .graphicsLayer {
                     val t = transform(slot, overview.progress, overview.scroll)
@@ -2294,7 +2395,7 @@ internal fun TabStage(
                         val corner = CornerRadius(radius.toPx())
                         if (t.alpha < 1f) drawRoundRect(backdrop.surface.copy(alpha = 1f - t.alpha), cornerRadius = corner)
                         // The wheel's front, which a let-go wheel picks: past the halfway line by a little, the card behind.
-                        val front = overview.wheelFront.let { if (it >= 0) slot == it else abs(drumOffset(slot, anchor, overview.scroll)) < 0.5f }
+                        val front = overview.wheelFront.let { if (it >= 0) slot == it else abs(drumOffset(slot, turnAnchor, overview.scroll)) < 0.5f }
                         val width = (if (front) sizes.paneFocus else sizes.edge).toPx() / t.scale
                         drawRoundRect((if (front) selectedEdge else backdrop.glassEdge).copy(alpha = p * t.alpha),
                             Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
@@ -2358,6 +2459,16 @@ internal fun TabStage(
         for (index in near) {
             val slot = places.other(index) ?: continue
             key(slot.remote, slot.session, slot.tab) { OtherPlaceCard(overview, slot, index, anchor, stage, radius) }
+        }
+        // On the rail's wheel's drum, the cards of the other sessions near its front (#510), read as their places as the
+        // row's are: a card that comes near or goes composes the stage again, a turn among them does not.
+        val drumNear = if (drums != null) overview.decided(NearDrum) { nearDrum(places, turnAnchor, overview.scroll) } else emptyList()
+        DisposableEffect(overview) { onDispose { overview.forgetDecided(NearDrum) } }
+        if (drums != null) for (index in drumNear) {
+            val slot = places.other(index) ?: continue
+            key(slot.remote, slot.session, slot.tab) {
+                OtherDrumCard(overview, slot, index, turnAnchor, radius, { p, sc -> transform(index, p, sc) }, sizes.paneFocus, sizes.edge, selectedEdge)
+            }
         }
         // Every card has an edge, the selected tab's in the accent colour. Drawn over the tabs:
         // a pane's surface lies behind the window and shows through whatever is under it.
@@ -2463,7 +2574,7 @@ internal fun TabStage(
                             }
                         }.graphicsLayer {
                             val drawn = if (overview.hidden(w.id)) 0f else overview.progress * (1f - overview.drop)
-                            alpha = if (drum == null) drawn else drawn * drumLabelAlpha(drumOffset(slot, anchor, overview.scroll)) *
+                            alpha = if (drum == null) drawn else drawn * drumLabelAlpha(drumOffset(slot, turnAnchor, overview.scroll)) *
                                 transform(slot, 1f, overview.scroll).alpha
                         }.padding(horizontal = 8.dp).clearAndSetSemantics {},
                         // On the drum the name keeps to its card's side, the screen's as the card and its box are.
@@ -2499,6 +2610,14 @@ internal fun TabStage(
                 val slot = places.other(index) ?: continue
                 key(slot.remote, slot.session, slot.tab) { OtherPlaceName(overview, slot, index, anchor, stage) }
             }
+            // Beside the drum's cards of the other sessions (#510), as beside the shown session's.
+            if (drum != null && drums != null) for (index in drumNear) {
+                val slot = places.other(index) ?: continue
+                key(slot.remote, slot.session, slot.tab) {
+                    OtherDrumName(overview, slot, index, drum, { p, sc -> transform(index, p, sc) }, { p, sc -> boxAt(index, p, sc) },
+                        turnAnchor)
+                }
+            }
         }
         // A pane being moved: its places, the New Tab card, its ghost and the capsule, over the cards. It hides the grid's
         // cards under the strip's room while the move goes on; the closing after the move keeps them hidden here.
@@ -2511,12 +2630,32 @@ internal fun TabStage(
     // Over the stage, beside it like the note: a tap on a chip is not a tap beside the cards.
     // Only where the cards keep room enough under it, and not in a pane move's overview ([showsStrip]).
     // Grid cards scrolled up pass under the strip: its room hides them behind the chips.
-    if (showing && !overview.wheel && showsStrip(stripRoom, overview.forMove)) SessionStrip(strip, overview, Modifier.align(Alignment.TopCenter), opaque = grid)
+    // While the rail's wheel turns the strip shows too (#510): its current chip follows the session of the card in front.
+    if (showing && showsStrip(stripRoom, overview.forMove)) SessionStrip(strip, overview, Modifier.align(Alignment.TopCenter), opaque = grid)
     }
 }
 
 /** The stage's question of which cards of the other sessions are near the pane area ([OverviewState.decided]). */
 private object NearOthers
+
+/** The stage's question of which cards of the other sessions are near the drum's front ([OverviewState.decided], #510). */
+private object NearDrum
+
+/** How far from the drum's front, in cards, a card of another session is composed: past it the drum has turned it out of sight. */
+private const val DRUM_NEAR = 3f
+
+/**
+ * The place of the drum card [slot] stands for (#510): a tab of the shown session ([OrderPlaces.remote],
+ * [OrderPlaces.session]) at its place in [own], the shown session's tabs as the stage draws them; another session's at
+ * its place among the other cards of [places]. Null when it has none (its tab went).
+ */
+internal fun drumPlace(slot: GlobalSlot, places: OrderPlaces, own: List<String>): Int? =
+    if (slot.remote == places.remote.orEmpty() && slot.session == places.session) own.indexOf(slot.tab).takeIf { it >= 0 }
+    else places.indexOf(slot)
+
+/** The places of the other sessions' cards within [DRUM_NEAR] cards of the drum's front, the drum turned [scroll] about [anchor] (#510). */
+internal fun nearDrum(places: OrderPlaces, anchor: Int, scroll: Float): List<Int> =
+    (places.first..places.last).filter { index -> index !in 0 until places.own && abs(drumOffset(index, anchor, scroll)) < DRUM_NEAR }
 
 /**
  * The places of the other sessions' cards that are in the pane area or within a card's width of it, in the open row
@@ -2606,6 +2745,88 @@ private fun OtherPlaceName(overview: OverviewState, slot: GlobalSlot, index: Int
         val row = card.row
         if (row == null) Text(if (card.connected) "New Tab" else "Offline", color = backdrop.secondary, style = VeloTheme.type.caption, maxLines = 1)
         else CardName(row, card.connected, card.readState, bright = false, room = with(density) { stage.labelRoom.toDp() })
+    }
+}
+
+/**
+ * The card of [slot], a tab of another session, on the rail's wheel's drum (#510), at the place [index] of the drum
+ * turned about [anchor]: its tab's card ([OtherTabCard]) leaning and dimmed as the shown session's drum cards are
+ * ([transform]), the card in front edged in the selected tab's colour ([selectedEdge], [focusWidth]) and the others in
+ * the glass's ([edgeWidth]). The rail's slider names it, so it says nothing, and the drum takes no touch.
+ */
+@Composable
+private fun OtherDrumCard(
+    overview: OverviewState, slot: GlobalSlot, index: Int, anchor: Int, radius: Dp, transform: (progress: Float, scroll: Float) -> TabTransform,
+    focusWidth: Dp, edgeWidth: Dp, selectedEdge: Color,
+) {
+    val card = overview.global.card(slot)
+    val backdrop = VeloTheme.colors.backdrop
+    Box(
+        Modifier.fillMaxSize()
+            // The card in front is drawn over those behind it, as on the shown session's drum.
+            .layout { measurable, constraints ->
+                val placed = measurable.measure(constraints)
+                layout(placed.width, placed.height) { placed.place(0, 0, zIndex = -abs(drumOffset(index, anchor, overview.scroll))) }
+            }
+            .graphicsLayer {
+                val t = transform(overview.progress, overview.scroll)
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = t.scale
+                scaleY = t.scale * t.squash
+                translationX = t.dx
+                translationY = t.dy
+                alpha = 1f - overview.drop
+            }
+            .drawWithContent {
+                val p = overview.progress
+                if (p <= 0f) {
+                    drawContent()
+                    return@drawWithContent
+                }
+                val t = transform(p, overview.scroll)
+                // Turned fully away: nothing on the glass.
+                if (t.alpha <= 0f) return@drawWithContent
+                drawContent()
+                if (t.alpha < 1f) drawRoundRect(backdrop.surface.copy(alpha = 1f - t.alpha), cornerRadius = CornerRadius(radius.toPx()))
+                val front = overview.wheelFront.let { if (it >= 0) it == index else abs(drumOffset(index, anchor, overview.scroll)) < 0.5f }
+                val width = (if (front) focusWidth else edgeWidth).toPx() / t.scale
+                drawRoundRect((if (front) selectedEdge else backdrop.glassEdge).copy(alpha = p * t.alpha),
+                    Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
+                    CornerRadius(radius.toPx() - width / 2), Stroke(width))
+            }
+            .clearAndSetSemantics {},
+    ) {
+        val row = card?.row
+        // Its tab went while the wheel turns: a plain card, as on the row.
+        if (card == null || row == null) Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.chrome.glass))
+        else OtherTabCard(card, radius)
+    }
+}
+
+/**
+ * The name beside the drum card of [slot], a tab of another session (#510), at the place [index] of the drum turned
+ * about [anchor]: as beside the shown session's drum cards, away from the rail, the front one's [bright].
+ */
+@Composable
+private fun OtherDrumName(
+    overview: OverviewState, slot: GlobalSlot, index: Int, drum: DrumSpec, transform: (progress: Float, scroll: Float) -> TabTransform,
+    boxAt: (progress: Float, scroll: Float) -> CardBox, anchor: Int,
+) {
+    val card = overview.global.card(slot) ?: return
+    val row = card.row ?: return
+    Box(
+        // Placed while laying out: the name follows its card without a recomposition.
+        Modifier.layout { measurable, constraints ->
+            val at = drumLabelAt(boxAt(overview.progress, overview.scroll), drum)
+            val name = measurable.measure(Constraints.fixedWidth(drum.labelWidth.roundToInt()))
+            layout(constraints.maxWidth, constraints.maxHeight) { name.place(at.x.roundToInt(), (at.y - name.height / 2f).roundToInt()) }
+        }.graphicsLayer {
+            alpha = overview.progress * (1f - overview.drop) * drumLabelAlpha(drumOffset(index, anchor, overview.scroll)) *
+                transform(1f, overview.scroll).alpha
+        }.padding(horizontal = 8.dp).clearAndSetSemantics {},
+        contentAlignment = if (drum.railOnLeft) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight,
+    ) {
+        CardName(row, card.connected, card.readState, bright = overview.wheelFront == index, room = null)
     }
 }
 

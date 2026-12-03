@@ -60,9 +60,9 @@ class RailWheelTilesTest {
                 LocalReorderRules provides FakeReorderRules(),
             ) {
                 VeloTheme(size = size) {
-                    RailScrubber(windows, shown = shown, scrolls = false, turns = true, haptics = false,
+                    RailScrubber(windows, shown = windows.indexOfFirst { it.id == shown }, scrolls = false, turns = true, haptics = false,
                         pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
-                        onOpen = { windows.map { it.id } }, onTurn = { _, _ -> }, onPick = {}, onSelect = {},
+                        onOpen = { windows }, onTurn = { _, _ -> }, onPick = { false }, onSelect = {},
                         modifier = Modifier.size(60.dp, 600.dp).testTag("strip"))
                 }
             }

@@ -119,6 +119,10 @@ internal fun Workspace(
     val globalOrder = remember(app) {
         derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = true)) }
     }
+    // The rail's window wheel walks the same order, without New Tab cards (#510).
+    val wheelOrder = remember(app) {
+        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false)) }
+    }
     // Set below, once the dialogs it reads are declared.
     val elsewhereNow = remember { object { var run: (GlobalSlot, Arrival?) -> Boolean = { _, _ -> false } } }
     val global = remember(app) {
@@ -1147,6 +1151,32 @@ internal fun Workspace(
         }
         },
     ) {
+        // The rail's window wheel turns through every tab of every session of every connected remote (#510). Each tab's
+        // tile has the brand its sidebar row's has: of the agent its report names, else of its program. The names are the
+        // titles: derived from the states with them, apart from the workspace, and what reads them is composed again only
+        // when a name or a tile changes, not for each title.
+        val wheelWindows = remember(app, conn, connected) {
+            derivedStateOf {
+                val active = app.activeRemote
+                globalWheelWindows(wheelOrder.value, active?.id, active?.label?.ifEmpty { "Remote" } ?: "Remote", conn.state,
+                    conn.activityReadState, connected) { slot -> otherWheelWindow(app, slot) }
+            }
+        }
+        // The shown tab among them, by its remote, session and tab.
+        val wheelShown = remember(app, conn) {
+            derivedStateOf {
+                val now = conn.state
+                val remote = app.activeRemote?.id.orEmpty()
+                wheelWindows.value.indexOfFirst { it.remote == remote && it.session == now.session && it.id == now.window }
+            }
+        }
+        // The rail counts the shown tab's place in that order, and while the wheel turns, its front window's.
+        val wheelPage by remember(overview) {
+            derivedStateOf {
+                val all = wheelWindows.value
+                railPage(all.map { it.key }, all.getOrNull(wheelShown.value)?.key, front = if (overview.wheel) overview.wheelIndex else -1)
+            }
+        }
         WorkspaceRail(mark, remoteName, notice?.text, keyboard, icon = activeRemote?.icon.orEmpty(),
             onReconnect = { app.reconnect(conn) },
             fix = notice?.fix, onCopyCommand = ::copyFix,
@@ -1159,7 +1189,7 @@ internal fun Workspace(
             keyboardAvailable = activeSearch == null && (canType || keyboard),
             onKeyboard = { toggleKeyboard(); haptic() },
             onSidebar = { sidebar = !sidebar; haptic() },
-            page = railPage(state.windows.map { it.id }, window?.id, front = if (overview.wheel) overview.wheelFront else -1),
+            page = wheelPage,
             // The long press on the sidebar button moves the rail while it is the switch action; a tap is still the sidebar's.
             // As with the shake, a long press while another finger holds the window wheel or pinches the overview is
             // dropped, with no feel: the rail would slip from under that finger.
@@ -1183,15 +1213,12 @@ internal fun Workspace(
             },
             strip = {
                 // The free strip (#304): a plain drag scrolls the focused pane as a finger on it would; a long press turns
-                // a wheel of the session's tabs over the overview's drum, and the tab in front when the finger lifts is selected.
-                // Each tab's tile has the brand its sidebar row's has: of the agent its report names, else of its program.
-                // The names are the titles: derived from the state with them, apart from the workspace, and the strip
-                // is composed again only when a name or a tile changes, not for each title. The workspace's [state]
-                // is without the titles: the wheel reads [HostConnection.state].
-                val wheelWindows by remember(conn, connected) {
-                    derivedStateOf { wheelWindows(conn.state, conn.activityReadState, connected) }
-                }
-                RailScrubber(wheelWindows, shown = window?.id,
+                // a wheel of every tab over the overview's drum (#510), and the tab in front when the finger lifts is shown,
+                // with its session and its remote. The workspace's [state] is without the titles: the wheel reads
+                // [HostConnection.state].
+                val windows by wheelWindows
+                val shownAt by wheelShown
+                RailScrubber(windows, shown = shownAt,
                     scrolls = focused != null && !panesHidden && !overviewVisible,
                     turns = connected && window != null && !panesHidden && !overviewVisible && overview.paneMove == null && !overview.pinching,
                     // The pane the strip's scroll is for now; a coast keeps the one it began for, and ends when it has gone.
@@ -1212,15 +1239,19 @@ internal fun Workspace(
                             true
                         }
                     },
-                    onOpen = { overview.openWheel() },
+                    onOpen = { overview.openWheel(windows.map { it.slot })?.let { drumWindows(it, windows) } },
                     onTurn = overview::turnWheel,
-                    onPick = { id -> overview.pickWheel(id, select = id != state.window) },
-                    onSelect = { id ->
-                        state.session?.let { session ->
+                    onPick = { w -> overview.pickWheel(w.slot, select = w.id != state.window) },
+                    // A screen reader's step shows the window at once: a tab of the shown session as before, another one
+                    // with its session and its remote ([OverviewState.land]).
+                    onSelect = { w ->
+                        val session = state.session
+                        if (w.remote == app.activeRemote?.id.orEmpty() && w.session == session) {
                             notification?.leave?.invoke()
-                            conn.op("selectWindow", "session" to session, "window" to id)
-                        }
+                            conn.op("selectWindow", "session" to session, "window" to w.id)
+                        } else overview.land(w.slot, close = true)
                     },
+                    feel = { from, to -> app.globalTabs.feel(from, to) },
                     modifier = Modifier.weight(1f).testTag("rail-strip"),
                     // The double tap on the strip moves the rail while it is the switch action; the core judges it.
                     onDoubleTap = if (railAction == RailSwitchAction.DoubleTapRail) {
@@ -1807,3 +1838,19 @@ val SidebarKeepingCommands = setOf(ToggleSidebarCommand, DockSidebarCommand, Mov
 /** [commands] with [close] run after each one not in [SidebarKeepingCommands]: what they change is behind the sidebar that covers the panes. */
 fun closingSidebarAfter(commands: List<PaletteCommand>, close: () -> Unit): List<PaletteCommand> =
     commands.map { c -> if (c.title in SidebarKeepingCommands) c else c.copy(run = { c.run(); close() }) }
+
+/**
+ * The rail's wheel's window for [slot], a tab of another session (#510): its name and tile as its sidebar row has them,
+ * read from its remote's state with the titles, and the names of its session and its remote for a screen reader. Null
+ * when its remote, its session or its tab is gone.
+ */
+private fun otherWheelWindow(app: AppController, slot: GlobalSlot): WheelWindow? {
+    val tab = slot.tab ?: return null
+    val remote = app.rows.firstOrNull { it.id == slot.remote } ?: return null
+    val c = app.connectionOf(remote) ?: return null
+    val now = c.state
+    val session = now.sessions.firstOrNull { it.id == slot.session } ?: return null
+    val row = tabOf(now, slot.session, tab) ?: return null
+    return WheelWindow(tab, row.name, c.activityReadState.activity(row, c.connected).icon, remote.id, slot.session, slot.group,
+        session.label.ifEmpty { "Session" }, remote.label.ifEmpty { "Remote" })
+}

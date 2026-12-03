@@ -53,10 +53,10 @@ class RailDoubleTapTest {
     private fun strip() {
         compose.setContent {
             VeloTheme(UiSize.Medium) {
-                if (shown) RailScrubber(windows, shown = "a", scrolls = true, turns = true, haptics = false,
+                if (shown) RailScrubber(windows, shown = 0, scrolls = true, turns = true, haptics = false,
                     pane = { "p" }, touchEpoch = { 0 }, pressed = { false },
                     onScroll = { _, dy -> scrolled += dy; true },
-                    onOpen = { opened++; windows.map { it.id } }, onTurn = { _, _ -> }, onPick = { picked += it }, onSelect = {},
+                    onOpen = { opened++; windows }, onTurn = { _, _ -> }, onPick = { picked += it.id; false }, onSelect = {},
                     modifier = Modifier.size(60.dp, 600.dp).testTag("strip"),
                     onDoubleTap = if (watching) ({ doubleTaps++ }) else null, tapJudge = judges::make)
             }

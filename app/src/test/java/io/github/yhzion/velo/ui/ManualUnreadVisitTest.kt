@@ -45,7 +45,7 @@ class ManualUnreadVisitTest {
         val state = UiState(status = "connected", server = "velo", session = "s", window = "w", focused = "one",
             windows = listOf(WindowInfo("w", layout = LayoutNode(block = "one"))))
         val conn = fakeConnection(context, state)
-        val app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        val app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules())
         val manual = conn.activityReadState.manual
         val tab = TabRow("s", "w", "Shell", "", null, "", 1, false, "idle", "", true)
         val pane = tab.copy(pane = true, block = "one")

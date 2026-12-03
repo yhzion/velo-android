@@ -131,12 +131,27 @@ internal fun wheelStepTo(at: Int, value: Float, count: Int): Int {
 /** What a screen reader says of the wheel: the window in front and where it stands. */
 internal fun wheelValueText(name: String, index: Int, count: Int): String = "$name, ${index + 1} of $count"
 
+/**
+ * What a screen reader says of the wheel that walks every tab (#510): the tab in front, its session and its remote, as a
+ * card of another session is named ([otherCardDescription]), and where it stands in the order. A window whose session
+ * has no name to say (the wheel of one session) is named alone, as before.
+ */
+internal fun wheelValueText(window: WheelWindow, index: Int, count: Int): String =
+    if (window.sessionName.isEmpty() || window.remoteName.isEmpty()) wheelValueText(window.name, index, count)
+    else "${otherCardDescription(window.name, window.sessionName, window.remoteName)}, ${index + 1} of $count"
+
+/** The feel of passing between two windows of [fromGroup] and [toGroup] where no rules are given: the core's answer today. */
+internal fun groupFeel(fromGroup: Int, toGroup: Int): PassFeel = if (fromGroup == toGroup) PassFeel.Tick else PassFeel.Boundary
+
 /** Only titles within three places of the front of the drum are laid out. */
 internal fun drumTitleRange(front: Int, count: Int): IntRange = maxOf(0, front - 3)..minOf(count - 1, front + 3)
 
 /** Degrees from the front; the titles unroll as the drum opens. [open] is in 0..1. */
 internal fun drumTitleAngle(index: Int, position: Float, open: Float): Float =
     (index - position) * WheelTitleAngle * (0.3f + 0.7f * open)
+
+/** Degrees from the front of the divider after the title at [index] (#510): halfway to the next title, as the drum turns. */
+internal fun drumDividerAngle(index: Int, position: Float, open: Float): Float = drumTitleAngle(index, position - 0.5f, open)
 
 internal fun drumTitleVisible(angle: Float, open: Float): Boolean = open > 0f && abs(angle) < 88f
 

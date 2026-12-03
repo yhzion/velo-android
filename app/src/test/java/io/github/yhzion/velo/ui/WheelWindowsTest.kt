@@ -22,12 +22,12 @@ class WheelWindowsTest {
     }
 
     @Test fun aReportedAgentOutranksTheProgramAndATabWithNoReportShowsItsProgram() {
-        assertEquals(listOf(WheelWindow("w1", "Thread", "claude"), WheelWindow("w2", "Build", "node")),
+        assertEquals(listOf(WheelWindow("w1", "Thread", "claude", session = "s"), WheelWindow("w2", "Build", "node", session = "s")),
             wheelWindows(state, reads, connected = true))
     }
 
     @Test fun offlineEveryTileShowsItsProgram() {
-        assertEquals(listOf(WheelWindow("w1", "Thread", "node"), WheelWindow("w2", "Build", "node")),
+        assertEquals(listOf(WheelWindow("w1", "Thread", "node", session = "s"), WheelWindow("w2", "Build", "node", session = "s")),
             wheelWindows(state, reads, connected = false))
     }
 }

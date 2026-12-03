@@ -81,7 +81,7 @@ class LandscapeKeyboardCaptionTest {
     /** The workspace at the app's default size, Medium, in the pane [style], the bar's keys the default ones. */
     private fun workspace(style: String, state: UiState = this.state) {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.settings.savePaneStyle(style)
         compose.setContent {
             view = LocalView.current

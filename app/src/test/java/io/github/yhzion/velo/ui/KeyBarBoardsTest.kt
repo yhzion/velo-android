@@ -74,7 +74,7 @@ class KeyBarBoardsTest {
     private fun workspace(takesGrid: Boolean, row: List<String> = this.row): AppController {
         rules.grid = takesGrid
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.settings.saveKeyBar(row)
         app.settings.saveKeyBarGrid("Esc,Ctrl,Alt,Backspace,Up,;/,Tab,Enter,Left,Down,Right")
         compose.setContent {

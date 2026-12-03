@@ -250,8 +250,11 @@ private const val SLOTS = 64
  * Plain fields, on the main thread.
  */
 internal class DrumTransforms(private val stage: Stage, private val drum: DrumSpec) {
-    /** What each slot was asked: the place, the numbers (as bits), and what was made for them. */
-    private val askedIndex = IntArray(SLOTS) { -1 }
+    /**
+     * What each slot was asked: the place, the numbers (as bits), and what was made for them. No place is
+     * [Int.MIN_VALUE]: the drum's places run below 0 too, the cards of the sessions before the shown one (#510).
+     */
+    private val askedIndex = IntArray(SLOTS) { Int.MIN_VALUE }
     private val askedAnchor = IntArray(SLOTS)
     private val askedProgress = IntArray(SLOTS)
     private val askedScroll = IntArray(SLOTS)

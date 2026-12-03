@@ -102,7 +102,7 @@ class RailLayoutTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun workspace(rules: FakeRailRules, direction: LayoutDirection = LayoutDirection.Ltr, setUp: AppController.() -> Unit = {}): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.setUp()
         compose.setContent {
             view = LocalView.current
@@ -277,7 +277,7 @@ class RailLayoutTest {
         val rules = FakeRailRules(sides = mapOf(RailFlip(RailPosition.Left, false) to true, RailFlip(RailPosition.Dynamic, true) to true),
             entered = true)
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.settings.saveRailPosition(RailPosition.Left)
         var settingsShown by mutableStateOf(false)
         compose.setContent {

@@ -86,7 +86,7 @@ class KeyBarSoundTest {
     private fun workspace(inFront: Boolean = true, ringerMode: Int = AudioManager.RINGER_MODE_NORMAL, keySounds: Boolean = true) {
         context.getSystemService(AudioManager::class.java).ringerMode = ringerMode
         val c = fakeConnection(context, state).also { conn = it }
-        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), core)
+        app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), core, FakeGlobalTabRules())
         app.settings.saveKeySounds(keySounds)
         if (inFront) {
             app.resumedActivities++

@@ -79,7 +79,7 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
  * popover naming [remote] and the [failure] that keeps it down, with "Copy command" for its one-line [fix]),
  * the focused pane's menu (off while [menuEnabled] is false: no pane is focused), the keyboard, the
  * free [strip] (empty, or the window wheel of #304, [RailScrubber]), the shown tab's place among the
- * session's tabs ([page], [railPage]), then the keep-screen-on toggle ([keepScreenOn], the setting of
+ * tabs the window wheel walks ([page], [railPage]), then the keep-screen-on toggle ([keepScreenOn], the setting of
  * the same name), the tab overview and the sidebar. It reads the clock, the battery and the network
  * itself and draws them with [RailColumn].
  *
@@ -114,7 +114,7 @@ internal fun WorkspaceRail(
 /** What assistive services call the long press that moves the rail ([railOnLeft]: where it is now): the move to the other side. */
 internal fun moveRailLabel(railOnLeft: Boolean): String = if (railOnLeft) "Move rail to right" else "Move rail to left"
 
-/** The shown tab's place among the session's tabs, as the rail counts them: [number] of [count], from 1. */
+/** The shown tab's place among the tabs the rail counts: [number] of [count], from 1. */
 internal data class RailPage(val number: Int, val count: Int) {
     /** The counter's text (Rail board: "2 / 4"). */
     val text: String get() = "$number / $count"
@@ -123,8 +123,9 @@ internal data class RailPage(val number: Int, val count: Int) {
 }
 
 /**
- * The shown tab's place among [tabs], the session's tabs in order; null without a shown tab or with a single tab. While
- * the rail's wheel turns, [front] is the index of the tab in front, and the counter follows it.
+ * The shown tab's place among [tabs], every tab the rail's wheel walks in its order (#510: of every session of every
+ * connected remote, each told apart by its [WheelWindow.key]); null without a shown tab or with a single tab. While the
+ * rail's wheel turns, [front] is the index of the tab in front, and the counter follows it.
  */
 internal fun railPage(tabs: List<String>, shown: String?, front: Int = -1): RailPage? {
     val at = if (front in tabs.indices) front else tabs.indexOf(shown)
