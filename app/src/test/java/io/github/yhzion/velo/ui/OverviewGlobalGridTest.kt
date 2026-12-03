@@ -471,6 +471,26 @@ class OverviewGlobalGridTest {
         assertEquals("nothing was sent", emptyList<String>(), ShadowVeloCore.commands)
     }
 
+    /** A card that is dragged in the grid stays among its session's places, as in the row: the edge scrolls through those alone. */
+    @Test fun aDraggedCardsEdgeStaysInItsSessionInTheGrid() {
+        stage(all)
+        val at = box(1)
+        val node = compose.onNodeWithTag("overview-stage")
+        node.performTouchInput { down(Offset((at.left + at.right) / 2, (at.top + at.bottom) / 2)) }
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitForIdle()
+        assertNotNull("the card is picked up", overview.tabDrag)
+        // An edge that scrolls far goes no further than the session's own New Tab card, and back no further than its first.
+        compose.runOnIdle { repeat(40) { overview.scrollBy(cells().rowStep) } }
+        assertEquals("the grid stops at a's New Tab card", cardScroll(2, overview.rowAnchor(), measures()), overview.scroll, 0.5f)
+        assertTrue("b's header is not reached", headerTop(1) > 0f)
+        compose.runOnIdle { repeat(40) { overview.scrollBy(-cells().rowStep) } }
+        assertEquals(cardScroll(0, overview.rowAnchor(), measures()), overview.scroll, 0.5f)
+        node.performTouchInput { up() }
+        settle()
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
     private companion object {
         const val NoHaptic = -1
     }
