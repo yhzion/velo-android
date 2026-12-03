@@ -353,6 +353,8 @@ class AppController(
     val railShake: RailShakeSource = NativeRailShake,
     /** The key sounds' rule and output stream: the core's (`native/src/audio/`); a JVM test passes its own. */
     keySoundCore: KeySoundCore = NativeKeySoundCore,
+    /** The order of every tab of every connected remote (#507): the core's (`native/src/rex/GlobalTabs.zig`); a JVM test passes its own. */
+    val globalTabs: io.github.yhzion.velo.ui.GlobalTabRules = io.github.yhzion.velo.ui.NativeGlobalTabRules,
 ) {
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;

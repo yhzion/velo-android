@@ -100,6 +100,20 @@ internal fun wheelEndFeedback(sdk: Int): Int? =
     if (sdk >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE else null
 
 /**
+ * What the overview's row is felt as while it moves (#508), the same as the wheel: the card in front passing to another
+ * tab of its session ([Tick]), into another session or remote ([Boundary]), and a pull past the first or the last card
+ * ([End]).
+ */
+internal enum class RowFeel { Tick, Boundary, End }
+
+/** The haptic of [feel] on API [sdk]: the wheel's own for each ([passFeedback], [wheelEndFeedback]); none for an end below API 34. */
+internal fun rowFeedback(feel: RowFeel, sdk: Int): Int? = when (feel) {
+    RowFeel.Tick -> passFeedback(PassFeel.Tick, sdk)
+    RowFeel.Boundary -> passFeedback(PassFeel.Boundary, sdk)
+    RowFeel.End -> wheelEndFeedback(sdk)
+}
+
+/**
  * Where a screen reader's step of the slider goes from the window at [at] of [count], asked for [value] (1 to [count]):
  * the window nearest [value], and at least the next one in the way it moved. A slider of two windows has no steps, and
  * its reader moves it a twentieth at a time: rounded, that would never leave the window.

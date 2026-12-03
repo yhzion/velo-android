@@ -101,7 +101,7 @@ class RailShakeTest {
     /** The workspace with [rules] and [shake], in Dynamic with the shake saved unless [setUp] says otherwise. */
     private fun workspace(rules: FakeRailRules, shake: FakeRailShake, setUp: AppController.() -> Unit = {}): AppController {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
-        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, shake, FakeKeySoundCore()).also { this.app = it }
+        val app = AppController(ApplicationProvider.getApplicationContext(), rules, FakeRailTapJudges()::make, shake, FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.settings.saveRailPosition(RailPosition.Dynamic)
         app.settings.saveRailSwitchAction(RailSwitchAction.Shake)
         app.setUp()

@@ -93,6 +93,16 @@ fun stripRemotes(remotes: List<StripRemote>, chosen: String? = null): List<Strip
             }
         }
 
+/**
+ * [remotes] with the chip of the session [session] of the remote [remote] as the current one, and no other (#508): the
+ * overview's row stands on that session's cards, whichever remote it is on. A session the strip has no chip for
+ * changes nothing.
+ */
+fun stripFront(remotes: List<StripRemote>, remote: String, session: String): List<StripRemote> {
+    if (remotes.none { r -> r.id == remote && r.chips.any { it.id == session } }) return remotes
+    return remotes.map { r -> r.copy(chips = r.chips.map { it.copy(current = r.id == remote && it.id == session) }) }
+}
+
 /** One thing the strip draws: a remote's name, a session's chip, or New Session. */
 sealed interface StripItem {
     data class Name(val remote: StripRemote) : StripItem

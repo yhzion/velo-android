@@ -114,3 +114,69 @@ fun globalInput(rows: List<Remote>, stateOf: (Remote) -> UiState?, activeId: Str
     }
     return input.toString()
 }
+
+/** Whether this place and [other] are the same card: one tab, or one session's New Tab card, whatever their groups' numbers. */
+internal fun GlobalSlot.isAt(other: GlobalSlot): Boolean = remote == other.remote && session == other.session && tab == other.tab
+
+/** The place of the card [slot] names in this order; null when the order has no such card (its remote went, its tab or session closed). */
+internal fun GlobalOrder.find(slot: GlobalSlot): GlobalSlot? = slots.firstOrNull { it.isAt(slot) }
+
+/**
+ * The overview's row of every tab (#508), around the shown session's own places: the session [session] on the remote
+ * [remote], whose tabs and New Tab card the row draws itself, as it did, at the places 0 until [own]. The cards of the
+ * sessions before it in the order are [before], at the places below 0 (the last of them at -1); those after it are
+ * [after], from [own] on. [group] is the shown session's in the order. A row whose order does not hold the shown
+ * session has no other cards.
+ */
+internal data class OrderPlaces(
+    val remote: String?, val session: String?, val group: Int, val before: List<GlobalSlot>, val own: Int, val after: List<GlobalSlot>,
+) {
+    /** The first and the last place of the row. */
+    val first: Int get() = -before.size
+    val last: Int get() = own - 1 + after.size
+
+    /** The card of another session at the place [index]; null at a place of the shown session, and past the row's ends. */
+    fun other(index: Int): GlobalSlot? = if (index < 0) before.getOrNull(index + before.size) else after.getOrNull(index - own)
+
+    /** The place of the card [slot] names among the other sessions' cards; null when the row has no such card. */
+    fun indexOf(slot: GlobalSlot): Int? {
+        before.indexOfFirst { it.isAt(slot) }.takeIf { it >= 0 }?.let { return it - before.size }
+        return after.indexOfFirst { it.isAt(slot) }.takeIf { it >= 0 }?.let { it + own }
+    }
+
+    /**
+     * The sessions of the row for its geometry ([RowGroups]), [gap] px between two of them; null for a row of the shown
+     * session alone, which is laid out as before.
+     */
+    fun groups(gap: Float): RowGroups? =
+        if (before.isEmpty() && after.isEmpty()) null else RowGroups(runs(before), own, runs(after), gap)
+
+    /** How many cards each session of [slots] has, in their order. */
+    private fun runs(slots: List<GlobalSlot>): List<Int> {
+        val sizes = mutableListOf<Int>()
+        var last: GlobalSlot? = null
+        for (slot in slots) {
+            if (last != null && last.group == slot.group) sizes[sizes.lastIndex]++ else sizes += 1
+            last = slot
+        }
+        return sizes
+    }
+
+    companion object {
+        /** The shown session's [own] places and no other card. */
+        fun alone(own: Int, remote: String? = null, session: String? = null) = OrderPlaces(remote, session, 0, emptyList(), own, emptyList())
+    }
+}
+
+/**
+ * The row's places for [order] around the session [session] of the remote [remote], which has [own] places of its own
+ * (its tabs as the row draws them, and its New Tab card): the order's cards before that session's and after them. An
+ * order without that session (not listed yet, its tabs not known, no order at all) gives the session's places alone.
+ */
+internal fun orderPlaces(order: GlobalOrder, remote: String?, session: String?, own: Int): OrderPlaces {
+    val from = order.slots.indexOfFirst { it.remote == remote && it.session == session }
+    if (remote == null || session == null || from < 0) return OrderPlaces.alone(own, remote, session)
+    val to = order.slots.indexOfLast { it.remote == remote && it.session == session }
+    return OrderPlaces(remote, session, order.slots[from].group, order.slots.subList(0, from).toList(), own,
+        order.slots.subList(to + 1, order.slots.size).toList())
+}

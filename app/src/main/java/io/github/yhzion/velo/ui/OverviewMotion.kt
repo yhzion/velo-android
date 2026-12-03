@@ -102,6 +102,11 @@ data class Stage(
     val grid: GridSpec? = null,
     /** The drum of the rail's window wheel (#304); null is the row or the grid. It wins over [grid]. */
     val drum: DrumSpec? = null,
+    /**
+     * The sessions whose cards stand in the row beside the shown session's (#508); null is the shown session's row alone,
+     * as before. The grid and the drum do not read it.
+     */
+    val row: RowGroups? = null,
 ) {
     /**
      * What the overview derives from the stage, made once with it (#362): the stage changes only when the pane area is
@@ -282,6 +287,49 @@ fun drumLabelAt(box: CardBox, drum: DrumSpec): Offset =
 fun drumLabelAlpha(d: Float): Float = (1.25f - kotlin.math.abs(d) * 0.32f).coerceIn(0f, 1f)
 
 /**
+ * The row of every tab of every session (#508), around the shown session's own places. The shown session's tabs and its
+ * new-tab card are the places 0 until [own], as they are without this. The cards of the sessions before it in the order
+ * stand at the places below 0, [before] cards for each session, the nearest session last; those of the sessions after
+ * it from [own] on, [after] cards for each, the nearest first. Two cards of one session stand [Stage.cardGap] apart;
+ * the last card of a session and the first of the next, [gap] px.
+ */
+data class RowGroups(val before: List<Int>, val own: Int, val after: List<Int>, val gap: Float) {
+    /** No session without a card, and a shown session with its new-tab card at least. */
+    init {
+        require(own >= 1) { "own must be at least 1: $own" }
+        require(before.all { it >= 1 } && after.all { it >= 1 }) { "a session has a card at least: $before, $after" }
+    }
+
+    /** The first and the last place of the row. */
+    val first: Int = -before.sum()
+    val last: Int = own - 1 + after.sum()
+
+    /**
+     * How many sessions the place [index] is from the shown one: 0 for its own places, 1 for the next session's cards,
+     * -1 for those of the session before. A place past an end counts as its end's.
+     */
+    fun session(index: Int): Int {
+        if (index >= own) {
+            var end = own
+            for ((k, size) in after.withIndex()) {
+                end += size
+                if (index < end) return k + 1
+            }
+            return after.size
+        }
+        if (index < 0) {
+            var start = 0
+            for (k in before.indices.reversed()) {
+                start -= before[k]
+                if (index >= start) return -(before.size - k)
+            }
+            return -before.size
+        }
+        return 0
+    }
+}
+
+/**
  * The measures of the overview's grid, in px: [columns] of cards, [pad] at each side, [gap] between two columns and between
  * two rows (a row's name included in the row), [top] between the session strip and the first row, and [places] cards in all
  * (the tabs and the new-tab card).
@@ -424,6 +472,36 @@ private fun gridHome(index: Int, stage: Stage, grid: GridSpec): Float {
 private fun step(progress: Float, stage: Stage) = blend(stage.width + stage.pageGap, stage.measures.pitch, progress)
 
 /**
+ * How far the left edge of the card at place [index] is from that of the card at place [from] in the open row, in px:
+ * a pitch for each card, and what a session gap is wider than a card gap for each session between them ([RowGroups]).
+ */
+internal fun rowOffset(index: Int, from: Int, stage: Stage): Float {
+    val cards = (index - from) * stage.measures.pitch
+    val groups = stage.row ?: return cards
+    return cards + (groups.session(index) - groups.session(from)) * (groups.gap - stage.cardGap)
+}
+
+/** The first and the last place of a row of [count] places of the shown session: with the other sessions' where it has them ([Stage.row]). */
+internal fun rowRange(count: Int, stage: Stage): IntRange = stage.row?.let { it.first..it.last } ?: (0..(count - 1).coerceAtLeast(0))
+
+/**
+ * How far along the row the place [index] is from [selected] at [progress], in px: a page for each place in the
+ * workspace, the cards' places in the open row ([rowOffset]), the linear blend of the two between them.
+ */
+private fun rowReach(index: Int, selected: Int, progress: Float, stage: Stage): Float =
+    blend((index - selected) * (stage.width + stage.pageGap), rowOffset(index, selected, stage), progress)
+
+/**
+ * The place of the row whose card is nearest the pane area's middle at [progress] and [scroll], among the row's places
+ * ([rowRange] of [count]): the front card (#508). A row of one session finds it as [centredTab] does.
+ */
+fun frontPlace(count: Int, selected: Int, progress: Float, scroll: Float, stage: Stage): Int {
+    if (stage.row == null || stage.grid != null || stage.drum != null) return centredTab(count, selected, progress, scroll, stage)
+    val at = progress * scroll
+    return rowRange(count, stage).minByOrNull { kotlin.math.abs(rowReach(it, selected, progress, stage) - at) } ?: 0
+}
+
+/**
  * The tab at [index] when the tab at [selected] is the one of the workspace. At progress 0
  * it is a full-size page of a row centred on [selected]; at 1 a card of a row that [scroll]
  * has moved to the left; between them the linear blend of the two.
@@ -434,7 +512,7 @@ fun tabTransform(index: Int, selected: Int, progress: Float, scroll: Float, stag
     if (grid != null) return gridTransform(index, selected, progress, scroll, stage, grid)
     val scale = stage.measures.cardScale
     val offset = (index - selected).toFloat()
-    val cardLeft = stage.width * (1 - scale) / 2 + offset * stage.measures.pitch - scroll
+    val cardLeft = stage.width * (1 - scale) / 2 + rowOffset(index, selected, stage) - scroll
     val cardTop = when {
         // As it has been: in the middle of what the session strip above and the names below leave.
         stage.measures.todaysScale >= minOf(stage.measures.heightFill, stage.measures.widthFill) ->
@@ -499,7 +577,8 @@ fun scrollBounds(count: Int, selected: Int, stage: Stage): ClosedFloatingPointRa
         val cells = stage.measures.grid!!
         return -gridHome(selected, stage, grid)..(cells.maxTop - gridHome(selected, stage, grid))
     }
-    return cardScroll(0, selected, stage)..cardScroll((count - 1).coerceAtLeast(0), selected, stage)
+    val range = rowRange(count, stage)
+    return cardScroll(range.first, selected, stage)..cardScroll(range.last, selected, stage)
 }
 
 /** The row offset that centres [index] in the fully open overview; the grid's, as far as the content allows. */
@@ -507,7 +586,7 @@ fun cardScroll(index: Int, selected: Int, stage: Stage): Float {
     if (stage.drum != null) return (index - selected).toFloat()
     val grid = stage.grid
     if (grid != null) return gridHome(index, stage, grid) - gridHome(selected, stage, grid)
-    return (index - selected) * stage.measures.pitch
+    return rowOffset(index, selected, stage)
 }
 
 /**
@@ -518,7 +597,10 @@ fun restingScroll(scroll: Float, velocity: Float, count: Int, selected: Int, sta
     // The rail turns the drum and lets it rest; nothing throws it.
     if (stage.drum != null) return Math.round(scroll).toFloat().coerceIn(scrollBounds(count, selected, stage))
     if (stage.grid != null) return (scroll + velocity * GRID_THROW_SECONDS).coerceIn(scrollBounds(count, selected, stage))
-    val cards = Math.round((scroll + velocity * ROW_THROW_SECONDS) / stage.measures.pitch)
+    val reach = scroll + velocity * ROW_THROW_SECONDS
+    // Among the cards of several sessions the places are not a pitch apart everywhere: the one nearest is found.
+    if (stage.row != null) return cardScroll(frontPlace(count, selected, 1f, reach, stage), selected, stage)
+    val cards = Math.round(reach / stage.measures.pitch)
     return (cards * stage.measures.pitch).coerceIn(scrollBounds(count, selected, stage))
 }
 
@@ -585,6 +667,8 @@ fun rebasedScroll(scroll: Float, from: Int, to: Int, progress: Float, stage: Sta
     if (stage.drum != null) return scroll - (to - from)
     val grid = stage.grid
     if (grid != null) return scroll + gridHome(from, stage, grid) - gridHome(to, stage, grid)
+    if (stage.row != null) return scroll - rowOffset(to, from, stage) -
+        (to - from) * (1f - progress) / progress * (stage.width + stage.pageGap)
     return scroll - (to - from) * step(progress, stage) / progress
 }
 
@@ -602,6 +686,18 @@ fun cardAt(x: Float, y: Float, count: Int, selected: Int, progress: Float, scrol
         val box = cardBox(index, selected, progress, scroll, stage)
         x in box.left..box.right && y in box.top..(box.bottom + stage.labelRoom * progress)
     }
+
+/**
+ * The place under a finger among all the row's places ([rowRange] of [count]), its name included: the shown session's as
+ * [cardAt] finds them, and the other sessions' cards beside them (#508). Null between cards.
+ */
+fun placeAt(x: Float, y: Float, count: Int, selected: Int, progress: Float, scroll: Float, stage: Stage): Int? {
+    if (stage.row == null || stage.grid != null || stage.drum != null) return cardAt(x, y, count, selected, progress, scroll, stage)
+    return rowRange(count, stage).firstOrNull { index ->
+        val box = cardBox(index, selected, progress, scroll, stage)
+        x in box.left..box.right && y in box.top..(box.bottom + stage.labelRoom * progress)
+    }
+}
 
 /*
  * Closing a tab by lifting its card (#216), as the recent apps of Android and the app switcher of
@@ -767,7 +863,14 @@ fun nextPlace(current: Int, forward: Boolean, places: Int): Int? =
  * so can rows at an end of the content, so a step by one place or one row could leave the grid where it is.
  */
 fun readerStep(scroll: Float, forward: Boolean, places: Int, selected: Int, progress: Float, stage: Stage): Int? {
-    val grid = stage.grid ?: return nextPlace(centredTab(places, selected, progress, scroll, stage), forward, places)
+    val grid = stage.grid ?: run {
+        // Among the cards of several sessions a step goes on to the next session's first card, or back to the last one's.
+        if (stage.row != null && stage.drum == null) {
+            val next = frontPlace(places, selected, progress, scroll, stage) + if (forward) 1 else -1
+            return next.takeIf { it in rowRange(places, stage) }
+        }
+        return nextPlace(centredTab(places, selected, progress, scroll, stage), forward, places)
+    }
     val rows = 0 until places step grid.columns
     return if (forward) rows.firstOrNull { cardScroll(it, selected, stage) > scroll + GRID_TIE }
     else rows.lastOrNull { cardScroll(it, selected, stage) < scroll - GRID_TIE }

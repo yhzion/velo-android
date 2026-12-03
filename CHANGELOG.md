@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Swipe through the tabs of every session on every connected remote in the overview, in the order of the sidebar.
+
 ### Changed
 - Switching between sessions on the same remote is quicker, because Velo now stays connected to all of them.
 

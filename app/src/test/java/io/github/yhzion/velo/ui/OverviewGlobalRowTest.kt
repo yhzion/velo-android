@@ -1,0 +1,536 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.FakeKeySoundCore
+import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.PaneNotificationLaunches
+import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.TabInfo
+import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.fidelity.fakeConnection
+import io.github.yhzion.velo.fidelity.publish
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+
+/**
+ * The overview's row walks every tab of every session of every connected remote (#508). The stage ([TabStage]) is drawn
+ * over a connection of the shadow core, with an order the test chose ([FakeGlobalTabRules], never the order's rules
+ * again): the remote r1 has the sessions a (shown) and b, the remote r2 the session c. The last test draws the whole
+ * workspace over two remotes of an [AppController], since going to another remote is the workspace's.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi",
+    shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+class OverviewGlobalRowTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    private var conn: HostConnection? = null
+    private var app: AppController? = null
+    private lateinit var overview: OverviewState
+    private lateinit var view: View
+    private var haptics by mutableStateOf(true)
+    /** The order of now, which the stage reads as the workspace's derived order. */
+    private var live by mutableStateOf(GlobalOrder.Empty)
+    private val tabRules = FakeGlobalTabRules()
+    /** Each place of another remote the row asked the workspace to show, with what it handed on. */
+    private val elsewhere = mutableListOf<Pair<GlobalSlot, Arrival?>>()
+
+    private fun window(id: String) = WindowInfo(id, label = id, layout = LayoutNode(block = "block:$id"))
+    private fun tab(id: String, shown: Boolean = false) = TabInfo(id, label = "tab $id", panes = 1, program = "zsh", cwd = "~/src", block = "block:$id", active = shown)
+
+    private val sessionA = SessionInfo("a", "alpha", listOf(tab("a1"), tab("a2", shown = true)))
+    private val sessionB = SessionInfo("b", "beta", listOf(tab("b1", shown = true), tab("b2")))
+    /** r1 shows the session a and its tab a2. */
+    private val onA = UiState(status = "connected", server = "one", sessions = listOf(sessionA, sessionB), session = "a",
+        windows = listOf(window("a1"), window("a2")), window = "a2", focused = "block:a2")
+    /** r1 once the server shows the session b and its tab [shown]. */
+    private fun onB(shown: String) = onA.copy(session = "b", windows = listOf(window("b1"), window("b2")), window = shown, focused = "block:$shown")
+    private val other = UiState(status = "connected", server = "two", sessions = listOf(SessionInfo("c", "gamma", listOf(tab("c1", shown = true)))),
+        session = "c", windows = listOf(window("c1")), window = "c1", focused = "block:c1")
+
+    /** An order of [sessions], each a remote, a session and its tabs, with every session's New Tab card. */
+    private fun orderOf(vararg sessions: Triple<String, String, List<String>>, shown: Int = 0) = GlobalOrder(
+        sessions.withIndex().flatMap { (group, s) -> (s.third + null).map { GlobalSlot(s.first, s.second, it, group) } }, shown)
+
+    private val a = Triple("r1", "a", listOf("a1", "a2"))
+    private val b = Triple("r1", "b", listOf("b1", "b2"))
+    private val c = Triple("r2", "c", listOf("c1"))
+    /** a1 a2 a+ | b1 b2 b+ | c1 c+: the row's places 0 1 2 | 3 4 5 | 6 7 around the session a. */
+    private val all = orderOf(a, b, c, shown = 1)
+
+    @Before fun forget() = ShadowVeloCore.commands.clear()
+
+    @After fun destroy() {
+        conn?.destroy()
+        app?.destroy()
+        ShadowVeloCore.commands.clear()
+    }
+
+    /** The frames and the device's clock go on by [ms]: the row knows that it rests by the device's clock ([RowMotionClock]). */
+    private fun settle(ms: Long = 700) {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(ms)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+        compose.mainClock.advanceTimeBy(ROW_QUIET_MS * 2)
+        compose.waitForIdle()
+    }
+
+    /** The stage alone, open, over r1 with the order [order]. */
+    private fun stage(order: GlobalOrder, state: UiState = onA): HostConnection {
+        live = order
+        val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
+        val source = GlobalSource(
+            rules = tabRules, order = { live }, active = { "r1" },
+            card = card@{ slot ->
+                val of = if (slot.remote == "r1") c.state else other
+                val session = of.sessions.firstOrNull { it.id == slot.session } ?: return@card null
+                val row = slot.tab?.let { tabOf(of, slot.session, it) ?: return@card null }
+                OtherCard(row, connected = true, ActivityReadState(), remote = if (slot.remote == "r1") "one" else "two", session = session.label)
+            },
+            elsewhere = { slot, arrival -> elsewhere += slot to arrival; true },
+        )
+        compose.setContent {
+            view = LocalView.current
+            val context = LocalContext.current
+            val input = remember(context) { TerminalInputView(context) }
+            overview = rememberOverviewState(c, remember { OverviewCarry() }, source) {}
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
+                VeloTheme(UiSize.Medium) {
+                    Box(Modifier.fillMaxSize()) {
+                        val now = c.state
+                        val selected = now.windows.firstOrNull { it.id == now.window }
+                        val strip = remember {
+                            StripSource(remotes = {
+                                stripRemotes(listOf(
+                                    StripRemote("r1", "one", active = true, connected = true, chips = sessionChips(c.state) { false }, icon = ""),
+                                    StripRemote("r2", "two", active = false, connected = true, chips = sessionChips(other) { false }, icon = ""),
+                                ), overview.chosen)
+                            }, showElsewhere = { _, _ -> }, rename = { _, _ -> }, close = { _, _ -> })
+                        }
+                        if (selected != null) TabStage(c, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
+                            controls = true, haptics = haptics, handles = null, strip = strip, onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> },
+                            grid = false, fontSize = 13f)
+                    }
+                }
+            }
+        }
+        settle()
+        compose.runOnIdle { overview.open() }
+        settle()
+        assertEquals("the overview is open", 1f, overview.progress, 0f)
+        ShadowVeloCore.commands.clear()
+        forgetHaptic()
+        return c
+    }
+
+    private fun measures() = checkNotNull(overview.stage)
+    private fun box(index: Int) = cardBox(index, overview.rowAnchor(), overview.progress, overview.scroll, measures())
+    /** How far the row is from resting on the place [index], in px. */
+    private fun away(index: Int) = cardScroll(index, overview.rowAnchor(), measures()) - overview.scroll
+
+    /**
+     * One finger drags the row by [dx] px ([steps] moves), rests, and lets go: the row then rests on the card nearest.
+     * [during] runs after each move, while the finger is down; [held] once, after the last move, while it still is.
+     */
+    private fun drag(dx: Float, steps: Int = 8, held: () -> Unit = {}, during: () -> Unit = {}) {
+        val node = compose.onNodeWithTag("overview-stage")
+        // The first move only says that the finger scrolls: the row follows from the next one.
+        val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); advanceEventTime(16); moveBy(Offset(Math.signum(dx) * slop, 0f)) }
+        repeat(steps) {
+            node.performTouchInput { advanceEventTime(16); moveBy(Offset(dx / steps, 0f)) }
+            compose.waitForIdle()
+            during()
+        }
+        held()
+        compose.waitForIdle()
+        node.performTouchInput { advanceEventTime(400); up() }
+        settle()
+    }
+
+    /** The finger takes the row to the place [index] and lets go there. */
+    private fun dragTo(index: Int, during: () -> Unit = {}) = drag(-away(index), during = during)
+
+    private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", NoHaptic)
+    private fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+
+    private fun sent(op: String) = ShadowVeloCore.commands.filter { it.contains("\"op\":\"$op\"") }
+
+    private fun currentChips(): List<Pair<String, String>> {
+        var chips = emptyList<Pair<String, String>>()
+        compose.runOnIdle {
+            val front = overview.frontSession.takeIf { overview.chosen == null }
+            val remotes = stripRemotes(listOf(
+                StripRemote("r1", "one", active = true, connected = true, chips = sessionChips(checkNotNull(conn).state) { false }, icon = ""),
+                StripRemote("r2", "two", active = false, connected = true, chips = sessionChips(other) { false }, icon = ""),
+            ))
+            val shown = if (front != null) stripFront(remotes, front.first, front.second) else remotes
+            chips = shown.flatMap { r -> r.chips.filter { it.current }.map { r.id to it.id } }
+        }
+        return chips
+    }
+
+    @Test fun oneSessionRowIsUnchanged() {
+        // One remote with one session: the order holds the shown session's places alone.
+        stage(orderOf(a, shown = 1), onA.copy(sessions = listOf(sessionA)))
+        val m = measures()
+        assertNull("no session stands beside the shown one", m.row)
+        assertEquals(OrderPlaces.alone(3, "r1", "a"), overview.places)
+        // The cards are a pitch apart, as before: the tabs and the New Tab card, around the shown tab.
+        val left = m.width * (1 - m.measures.cardScale) / 2
+        for (index in 0..2) assertEquals("card $index", left + (index - 1) * m.measures.pitch - overview.scroll, box(index).left, 0.01f)
+        assertEquals("the row ends on its New Tab card", cardScroll(0, 1, m)..cardScroll(2, 1, m), scrollBounds(3, 1, m))
+        // Nothing but the session's own cards is drawn.
+        compose.onAllNodesWithContentDescription("session", substring = true).fetchSemanticsNodes()
+            .forEach { node -> assertFalse("no card of another session", node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { " on " in it && "New Tab" in it }) }
+        assertEquals(emptyList<Int>(), nearOthers(overview.places, overview.rowAnchor(), overview.scroll, m))
+        // A card is picked up after a long press, and that is felt as it was.
+        forgetHaptic()
+        val node = compose.onNodeWithTag("overview-stage")
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)) }
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitForIdle()
+        assertEquals("the card that is picked up", HapticFeedbackConstants.LONG_PRESS, lastHaptic())
+        node.performTouchInput { up() }
+        settle()
+        assertEquals("nothing was sent", emptyList<String>(), ShadowVeloCore.commands.filter { "selectWindow" in it || "newWindow" in it })
+    }
+
+    @Test fun sessionsAreSeparatedBySessionGap() {
+        stage(all)
+        val m = measures()
+        val density = view.context.resources.displayMetrics.density
+        val cardGap = 24 * density
+        val sessionGap = 64 * density
+        assertEquals(RowGroups(before = emptyList(), own = 3, after = listOf(3, 2), gap = sessionGap), m.row)
+        assertEquals(cardGap, m.cardGap, 0.01f)
+        fun gap(index: Int) = box(index + 1).left - box(index).right
+        // Within a session, 24 dp; between two sessions, and between two remotes, 64 dp.
+        for (index in listOf(0, 1, 3, 4, 6)) assertEquals("inside a session, after $index", cardGap, gap(index), 0.01f)
+        for (index in listOf(2, 5)) assertEquals("between sessions, after $index", sessionGap, gap(index), 0.01f)
+        // The row rests on every card, with the card in the middle of the pane area.
+        for (index in 0..7) assertEquals("card $index centred", (m.width - (box(index).right - box(index).left)) / 2,
+            cardBox(index, overview.rowAnchor(), 1f, cardScroll(index, overview.rowAnchor(), m), m).left, 0.01f)
+        assertEquals(cardScroll(0, 1, m)..cardScroll(7, 1, m), scrollBounds(3, 1, m))
+        // The same around another session: the cards before the shown one stand below 0.
+        val around = orderPlaces(all, "r1", "b", 3)
+        assertEquals(-3, around.first)
+        assertEquals(4, around.last)
+        val other = m.copy(row = around.groups(sessionGap))
+        assertEquals(sessionGap, cardBox(0, 0, 1f, 0f, other).left - cardBox(-1, 0, 1f, 0f, other).right, 0.01f)
+        assertEquals(cardGap, cardBox(-1, 0, 1f, 0f, other).left - cardBox(-2, 0, 1f, 0f, other).right, 0.01f)
+        assertEquals(sessionGap, cardBox(3, 0, 1f, 0f, other).left - cardBox(2, 0, 1f, 0f, other).right, 0.01f)
+    }
+
+    @Test fun newTabCardEndsEachSession() {
+        val c = stage(all)
+        // Every session's places end on its New Tab card: the shown session's own, and the others'.
+        assertEquals(listOf("a1", "a2", null, "b1", "b2", null, "c1", null), (0..7).map { overview.slotAt(it)?.tab })
+        assertEquals(listOf("a", "a", "a", "b", "b", "b", "c", "c"), (0..7).map { overview.slotAt(it)?.session })
+        // The row at b's New Tab card: it is drawn, and a screen reader hears whose it is.
+        compose.runOnIdle { overview.scrollBy(away(5)) }
+        settle()
+        compose.onNodeWithContentDescription("New Tab in session beta on one").assertExists()
+        // Resting on it sends nothing; a tap makes a tab in that session, which the core then shows.
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","session":"b"}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+        assertTrue("the overview stays until the tab has come", overview.isOpen)
+        // The server shows b with its new tab: the overview closes into it.
+        compose.runOnIdle {
+            c.publish(onA.copy(sessions = listOf(sessionA, sessionB.copy(tabs = sessionB.tabs.orEmpty().map { it.copy(active = false) } + tab("b3", shown = true))),
+                session = "b", windows = listOf(window("b1"), window("b2"), window("b3")), window = "b3", focused = "block:b3"))
+        }
+        settle(1_500)
+        assertEquals("closed into the new tab", 0f, overview.progress, 0f)
+        // Another remote's New Tab card: that remote is gone to and makes the tab; the overview is not open there.
+        elsewhere.clear()
+        compose.runOnIdle { overview.open() }
+        settle()
+        val place = checkNotNull(overview.places.indexOf(GlobalSlot("r2", "c", null, 0)))
+        compose.runOnIdle { overview.pickOther(place) }
+        assertEquals(listOf(GlobalSlot("r2", "c", null, 2) to null), elsewhere.toList())
+    }
+
+    @Test fun frontChipFollowsTheSession() {
+        stage(all)
+        assertEquals("the shown session's chip", listOf("r1" to "a"), currentChips())
+        // While the finger moves the row, the chip is that of the card in front.
+        val seen = mutableListOf<Pair<String, String>>()
+        drag(-away(3)) { seen += currentChips() }
+        assertTrue("the chip was a's, then b's, under the finger: $seen", seen.first() == ("r1" to "a") && seen.last() == ("r1" to "b"))
+        // On to the other remote's session: its chip, on its remote, and no chip of the active one.
+        compose.runOnIdle { overview.scrollBy(away(7)) }
+        compose.waitForIdle()
+        assertEquals(GlobalSlot("r2", "c", null, 2), overview.front)
+        assertEquals("a New Tab card's session has the chip too", listOf("r2" to "c"), currentChips())
+        compose.runOnIdle { overview.scrollBy(away(0)) }
+        compose.waitForIdle()
+        assertEquals(listOf("r1" to "a"), currentChips())
+        // The strip draws it so.
+        compose.runOnIdle { overview.scrollBy(away(6)) }
+        compose.waitForIdle()
+        val selected = compose.onAllNodesWithContentDescription("Session", substring = true).fetchSemanticsNodes()
+            .filter { it.config.getOrNull(SemanticsProperties.Selected) == true }
+            .map { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().joinToString() }
+        assertEquals(listOf("Session gamma on two, 1 tab"), selected)
+    }
+
+    @Test fun landingOnAnotherSessionSelectsIt() {
+        val c = stage(all)
+        // The row comes to rest on a's own New Tab card: nothing is sent.
+        dragTo(2)
+        assertEquals(GlobalSlot("r1", "a", null, 0), overview.front)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        // And on b's second tab: one selectWindow names the session and the tab (D4), and the overview stays open.
+        dragTo(4)
+        assertEquals(GlobalSlot("r1", "b", "b2", 1), overview.front)
+        assertEquals(listOf("""{"op":"selectWindow","session":"b","window":"b2"}"""), ShadowVeloCore.commands.toList())
+        assertEquals(emptyList<Pair<GlobalSlot, Arrival?>>(), elsewhere.toList())
+        assertEquals(1f, overview.progress, 0f)
+        val before = box(4)
+        // The server shows it: b's cards are the row's own now, and every card stays where it stood.
+        live = orderOf(a, b, this.c, shown = 4)
+        compose.runOnIdle { c.publish(onB("b2")) }
+        settle()
+        assertEquals(1f, overview.progress, 0f)
+        assertEquals("b", overview.places.session)
+        assertEquals(listOf("b1", "b2"), overview.tabs)
+        assertEquals(GlobalSlot("r1", "b", "b2", 1), overview.front)
+        assertEquals("the card landed on did not move", before.left, box(1).left, 0.5f)
+        assertEquals(before.top, box(1).top, 0.5f)
+        assertEquals("a's cards stand before b's now", listOf("a1", "a2", null), (-3..-1).map { overview.slotAt(it)?.tab })
+        assertEquals("nothing more was sent", 1, ShadowVeloCore.commands.size)
+        // A tab of the shown session it rests on is not selected, as before.
+        ShadowVeloCore.commands.clear()
+        dragTo(0)
+        assertEquals(GlobalSlot("r1", "b", "b1", 1), overview.front)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+    }
+
+    @Test fun landingOnAGoneSlotStays() {
+        stage(all)
+        // While the finger holds the row on c's tab, its remote goes: the card stays under the finger.
+        drag(-away(6), held = {
+            live = orderOf(a, b, shown = 1)
+            compose.waitForIdle()
+            assertEquals("the card stays under the finger", GlobalSlot("r2", "c", "c1", 2), overview.front)
+        })
+        // Nothing is sent, nothing is gone to, and the row goes back to the tab shown.
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        assertEquals(emptyList<Pair<GlobalSlot, Arrival?>>(), elsewhere.toList())
+        assertEquals(GlobalSlot("r1", "a", "a2", 0), overview.front)
+        assertEquals("on the shown tab's card", 0f, away(1), 0.5f)
+        assertEquals("the row has the cards of now", 5, overview.places.last)
+        // A tab that closed under the finger, in a session of this remote, is not selected either.
+        drag(-away(4), held = { live = orderOf(a, Triple("r1", "b", listOf("b1")), shown = 1) })
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+        assertEquals(GlobalSlot("r1", "a", "a2", 0), overview.front)
+        // Nor is anything sent while the server cannot hear it.
+        assertFalse(overview.land(GlobalSlot("r1", "zz", "z1", 9)))
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands)
+    }
+
+    @Test fun otherSessionCardsTakeTapOnly() {
+        val c = stage(all)
+        compose.runOnIdle { overview.scrollBy(away(3)) }
+        settle()
+        val node = compose.onNodeWithTag("overview-stage")
+        // A long press on b's card picks nothing up: no card is dragged, nothing is felt.
+        forgetHaptic()
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)) }
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitForIdle()
+        assertNull("no card is picked up", overview.tabDrag)
+        assertEquals(NoHaptic, lastHaptic())
+        node.performTouchInput { up() }
+        settle()
+        // A finger that goes up on it lifts no card: no tab is closed.
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); repeat(8) { advanceEventTime(16); moveBy(Offset(0f, -height / 12f)) }; up() }
+        settle()
+        assertEquals(emptyList<String>(), sent("closeWindow"))
+        assertEquals("no close waits for Undo", null, overview.undoName)
+        // Its card offers a screen reader a click, and neither a close nor a move.
+        val card = compose.onNodeWithContentDescription("tab b1, session beta on one").fetchSemanticsNode()
+        assertNotNull(card.config.getOrNull(SemanticsActions.OnClick))
+        assertNull(card.config.getOrNull(SemanticsActions.CustomActions))
+        assertNull(card.config.getOrNull(SemanticsActions.OnLongClick))
+        // A tap shows its tab and the overview closes into it.
+        ShadowVeloCore.commands.clear()
+        compose.runOnIdle { overview.open() }
+        settle()
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"selectWindow","session":"b","window":"b1"}"""), ShadowVeloCore.commands.toList())
+        live = orderOf(a, b, this.c, shown = 3)
+        compose.runOnIdle { c.publish(onB("b1")) }
+        settle(1_500)
+        assertEquals("closed into the tapped tab", 0f, overview.progress, 0f)
+        assertEquals("nothing more was sent", 1, ShadowVeloCore.commands.size)
+    }
+
+    @Test fun rowFeel() {
+        stage(all)
+        val tick = wheelTickFeedback(34)
+        val boundary = passFeedback(PassFeel.Boundary, 34)
+        val end = checkNotNull(wheelEndFeedback(34))
+        fun step(to: Int): Int {
+            forgetHaptic()
+            compose.runOnIdle { overview.scrollBy(away(to), pull = true) }
+            compose.waitForIdle()
+            return lastHaptic()
+        }
+        // Within the session a card that comes in front is a light tick (D4: with one session too).
+        assertEquals("a2 to a1", tick, step(0))
+        assertEquals("a1 to a2", tick, step(1))
+        assertEquals("a2 to a's New Tab", tick, step(2))
+        // Into another session, and into another remote, the distinct one; and back.
+        assertEquals("a to b", boundary, step(3))
+        assertEquals("b1 to b2", tick, step(4))
+        assertEquals("b's New Tab", tick, step(5))
+        assertEquals("b to c on the other remote", boundary, step(6))
+        assertEquals("back into b", boundary, step(5))
+        // The feel is the rules': what they call a boundary is felt as one.
+        tabRules.feels = { _, _ -> PassFeel.Boundary }
+        assertEquals(boundary, step(4))
+        tabRules.feels = { from, to -> if (from == to) PassFeel.Tick else PassFeel.Boundary }
+        // A pull past the last card is felt once, and again only after the row was moved back.
+        step(7)
+        forgetHaptic()
+        val pull = 12 * view.context.resources.displayMetrics.density
+        compose.runOnIdle { overview.scrollBy(pull, pull = true) }
+        assertEquals("the end", end, lastHaptic())
+        forgetHaptic()
+        compose.runOnIdle { overview.scrollBy(pull, pull = true) }
+        assertEquals("once", NoHaptic, lastHaptic())
+        step(6)
+        step(7)
+        forgetHaptic()
+        compose.runOnIdle { overview.scrollBy(pull, pull = true) }
+        assertEquals("again after the row came back", end, lastHaptic())
+        // And past the first card.
+        step(0)
+        forgetHaptic()
+        compose.runOnIdle { overview.scrollBy(-pull, pull = true) }
+        assertEquals("the first card's end", end, lastHaptic())
+        // A row that is moved for the user (an edge under a dragged card) pulls nothing.
+        step(1)
+        step(0)
+        forgetHaptic()
+        compose.runOnIdle { overview.scrollBy(-pull) }
+        assertEquals(NoHaptic, lastHaptic())
+        // With Haptic feedback off nothing is felt.
+        haptics = false
+        compose.waitForIdle()
+        assertEquals(NoHaptic, step(1))
+        assertEquals(NoHaptic, step(3))
+    }
+
+    @Test fun landingOnAnotherRemoteActivatesIt() {
+        // The workspace over two remotes, with the order the test chose.
+        val rules = FakeGlobalTabRules()
+        val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), rules)
+            .also { this.app = it }
+        app.addRemote("one", "https://one.example.ts.net")
+        app.addRemote("two", "https://two.example.ts.net")
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        val two = checkNotNull(app.connectionOf(second))
+        app.activate(first.url)
+        one.publish(onA.copy(sessions = listOf(sessionA)))
+        two.publish(other)
+        // a1 a2 a+ | c1 c+: the other remote's tab is the fourth card.
+        rules.order = orderOf(Triple(first.id, "a", listOf("a1", "a2")), Triple(second.id, "c", listOf("c1")), shown = 1)
+        compose.setContent {
+            view = LocalView.current
+            val active = checkNotNull(app.active)
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                VeloTheme(UiSize.Medium) {
+                    Workspace(app, active, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
+                        settingsOpen = false, onSettings = {}, onTailscale = {})
+                }
+            }
+        }
+        settle()
+        assertSame(one, app.active)
+        compose.onNodeWithTag("rail-overview").performClick()
+        settle()
+        // The workspace asked the rules for the order of every remote's tabs, with the New Tab cards.
+        assertTrue("the order was asked for: ${rules.inputs.lastOrNull()}", rules.inputs.lastOrNull().orEmpty().let { "\"newTabs\":true" in it && first.id in it && second.id in it })
+        compose.onNodeWithContentDescription("Session alpha, 2 tabs").assert(isSelected())
+        ShadowVeloCore.commands.clear()
+        // The finger takes the row to the other remote's card and lets go on it.
+        val stage = compose.onNodeWithTag("overview-stage").fetchSemanticsNode().boundsInRoot
+        // Its card stands beyond the pane area's edge still: brought to the area's left edge, it is the card nearest the middle.
+        val card = compose.onNodeWithContentDescription("tab c1, session gamma on two").fetchSemanticsNode().positionInRoot
+        drag(stage.left - card.x)
+        // That remote is the active one now, and was told to show the tab, with its session.
+        assertSame("the other remote is active", two, app.active)
+        assertEquals(listOf("""{"op":"selectWindow","session":"c","window":"c1"}"""), sent("selectWindow"))
+        assertEquals(emptyList<String>(), sent("selectSession"))
+        // Its overview is open, as after a chip of its strip: its session has the chip, and the first remote's cards
+        // stand beside its own.
+        settle(1_500)
+        compose.onNodeWithContentDescription("Session gamma, 1 tab").assert(isSelected())
+        compose.onNodeWithContentDescription("New Tab in session alpha on one").assertExists()
+        assertEquals("nothing more was sent", 1, sent("selectWindow").size)
+    }
+
+    private companion object {
+        const val NoHaptic = -1
+    }
+}

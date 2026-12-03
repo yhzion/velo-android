@@ -113,7 +113,30 @@ internal fun Workspace(
     // State that names a tab or pane belongs to one host: a host switch starts it afresh. Only a switch
     // made on the overview's strip hands the next host's overview what it opens with (#236).
     val overviewCarry = remember { OverviewCarry() }
-    val overview = rememberOverviewState(conn, overviewCarry) { id -> if (id != conn.state.window) notification?.leave?.invoke() }
+    // Every tab of every connected remote, for the overview's row to walk (#508). The order is the core's, of the
+    // states without their titles: it is worked out again only when a remote, a session or a tab comes or goes, and
+    // only while something reads it (the open row).
+    val globalOrder = remember(app) {
+        derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = true)) }
+    }
+    // Set below, once the dialogs it reads are declared.
+    val elsewhereNow = remember { object { var run: (GlobalSlot, Arrival?) -> Boolean = { _, _ -> false } } }
+    val global = remember(app) {
+        GlobalSource(
+            rules = app.globalTabs, order = { globalOrder.value }, active = { app.activeRemote?.id },
+            card = card@{ slot ->
+                val remote = app.rows.firstOrNull { it.id == slot.remote } ?: return@card null
+                val c = app.connectionOf(remote) ?: return@card null
+                // With its titles: the card that reads this is composed again for each, and no other.
+                val now = c.state
+                val session = now.sessions.firstOrNull { it.id == slot.session } ?: return@card null
+                val row = slot.tab?.let { tabOf(now, slot.session, it) ?: return@card null }
+                OtherCard(row, c.connected, c.activityReadState, remote.label.ifEmpty { "Remote" }, session.label.ifEmpty { "Session" })
+            },
+            elsewhere = { slot, arrival -> elsewhereNow.run(slot, arrival) },
+        )
+    }
+    val overview = rememberOverviewState(conn, overviewCarry, global) { id -> if (id != conn.state.window) notification?.leave?.invoke() }
     val density = LocalDensity.current
     // An input method's inset that covers the whole window takes no room (#325); whether one is shown is read as it is.
     val imeInsets = WindowInsets.screenIme
@@ -358,6 +381,27 @@ internal fun Workspace(
             else if (c.state.session != chip.id) c.selectSession(chip.id)
         }
     })
+    // A card of another remote (#508): that remote becomes the active one, as for a chip of its strip, and is told
+    // to show the card's tab with its session, or to make a tab in that session for its New Tab card. With an
+    // [Arrival] the overview is open there; without, the panes show the tab.
+    elsewhereNow.run = elsewhere@{ slot, arrival ->
+        val r = app.rows.firstOrNull { it.id == slot.remote }
+        val c = r?.let(app::connectionOf)
+        if (r == null || c == null || c === conn || !c.connected) return@elsewhere false
+        // As for a chip: a question about a tab of this remote keeps the remote.
+        if (confirm?.conn === conn) return@elsewhere false
+        overviewCarry.next = arrival
+        notification?.leave?.invoke()
+        app.activate(r.url)
+        if (app.active !== c) {
+            overviewCarry.next = null
+            return@elsewhere false
+        }
+        val tab = slot.tab
+        if (tab != null) c.op("selectWindow", "session" to slot.session, "window" to tab)
+        else c.op("newWindow", "session" to slot.session)
+        true
+    }
     val renameChipNow by rememberUpdatedState({ remote: StripRemote, chip: SessionChip ->
         stripRemote(remote)?.let(app::connectionOf)?.let { rename(it, RenameTarget.OfSession(chip.id)) }
     })
