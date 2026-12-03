@@ -509,6 +509,55 @@ class OverviewGlobalGridTest {
         assertTrue(overview.scroll in overview.rowBounds())
     }
 
+    /** r1 shows a1 of the session a, whose tabs are [tabs]. */
+    private fun onA1(vararg tabs: String) = onA.copy(sessions = listOf(sessionA.copy(tabs = tabs.map { tab(it, shown = it == "a1") }), sessionB),
+        windows = tabs.map(::window), window = "a1", focused = "block:a1")
+
+    /** The shown session's own card is the one in sight (third review of #509): it stays when its session changes. */
+    @Test fun aGridAtRestKeepsTheShownSessionsCardWhenItGrows() {
+        val c = stage(orderOf(Triple("r1", "a", listOf("a1")), b, this.c, shown = 0), onA1("a1"))
+        val stood = box(0)
+        // Elsewhere a2 comes; a1 stays shown.
+        live = orderOf(a, b, this.c, shown = 0)
+        compose.runOnIdle { c.publish(onA1("a1", "a2")) }
+        settle()
+        assertEquals("a1 did not move", stood.top, box(0).top, 0.5f)
+        assertEquals("the tab shown is in the middle still", 0f, away(overview.rowAnchor()), 0.5f)
+        // A tap where it stands is a tap on a1, not on a's New Tab card.
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset((stood.left + stood.right) / 2, (stood.top + stood.bottom) / 2)); up() }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), sent("newWindow"))
+    }
+
+    @Test fun aGridAtRestKeepsTheShownSessionsCardWhenItShrinks() {
+        val c = stage(orderOf(a, b, this.c, shown = 0), onA1("a1", "a2"))
+        // a1's line nearest the strip, b1 in sight below it.
+        compose.runOnIdle { overview.scrollBy(560f) }
+        settle()
+        val stood = box(0).top
+        // Elsewhere a2 closes.
+        live = orderOf(Triple("r1", "a", listOf("a1")), b, this.c, shown = 0)
+        compose.runOnIdle { c.publish(onA1("a1")) }
+        settle()
+        assertEquals("a1 did not move", stood, box(0).top, 0.5f)
+    }
+
+    /** A grid open on one session alone, when the first other session comes: its card stays where it stands. */
+    @Test fun aGridOfOneSessionKeepsItsCardWhenOthersCome() {
+        stage(orderOf(a, shown = 1))
+        assertEquals("no header", false, measures().grid!!.headed)
+        val stood = box(1).top
+        live = orderOf(a, b, c, shown = 1)
+        settle()
+        assertEquals("after it: a2 did not move", stood, box(1).top, 0.5f)
+        live = orderOf(a, shown = 1)
+        settle()
+        val alone = box(1).top
+        live = orderOf(c, a, shown = 3)
+        settle()
+        assertEquals("before it: a2 did not move", alone, box(1).top, 0.5f)
+    }
+
     /** An overview that opens draws the other sessions' cards for the first time: the tab shown stands where it should. */
     @Test fun theGridOpensOnTheTabShown() {
         stage(orderOf(a, b, c, shown = 3), onB("b1"))

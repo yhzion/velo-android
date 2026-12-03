@@ -1640,12 +1640,12 @@ internal class OverviewState(
         } else null
         val held = front?.let(arrangedPlaces::other)
         // The same in the grid (#509): the card nearest the strip's bottom edge keeps its place on the screen, when the
-        // grid drew other sessions' cards before and stays open. An overview that opens draws them for the first time and
-        // centres the tab shown; one that closes goes to its page.
-        val gridHeld = if (was?.grid?.headed == true && stage.grid != null && arrangedSession == session && places != arrangedPlaces &&
-            isOpen && progress > 0f && !rowMoving) heldInGrid(was, row) else null
+        // grid was drawn before on the overview shown and stays open. An overview that opens draws the other sessions'
+        // cards for the first time and centres the tab shown; one that closes goes to its page.
+        val gridHeld = if (was?.grid != null && arrangedShown && stage.grid != null && arrangedSession == session &&
+            places != arrangedPlaces && isOpen && progress > 0f && !rowMoving) heldInGrid(was) else emptyList()
         // Before the shown session's own cards slide to their new places ([arrange]), from where the held card leaves them.
-        val gridKept = gridHeld?.let { holdInGrid(it, row, anchor, stage) }
+        val gridKept = if (gridHeld.isEmpty()) null else holdInGrid(gridHeld, row, anchor, stage)
         arrange(tabs, row, anchor, stage, before, session)
         if (front != null && held != null && was != null) {
             val now = places.indexOf(held)
@@ -1655,48 +1655,54 @@ internal class OverviewState(
             else throwRow(0f, strays = true)
         }
         // A grid the change left past an end of its content, or whose card is gone, rests within its content.
-        if (gridHeld != null && (gridKept == false || scroll !in scrollBounds(rowPlaces(row.size), anchor, stage))) throwRow(0f)
+        if (gridKept != null && (!gridKept || scroll !in scrollBounds(rowPlaces(row.size), anchor, stage))) throwRow(0f)
         // The cards of the other sessions as they stand now, for the next time the row is drawn anew ([arrive]); and the
         // card in front among them, which a row drawn anew may have changed without a move.
         arrangedPlaces = places
         arrangedAnchor = anchor
         arrangedStage = stage
+        arrangedShown = progress > 0f
         fronted(felt = false)
     }
+
+    /** Whether the overview was shown when the cards were last arranged ([arranged]): an overview that opens was not. */
+    private var arrangedShown = false
 
     /** A card of the grid as it was drawn before ([arrangedPlaces]): its place there and where its top stood in the open grid, in px. */
     private class GridHeld(val index: Int, val top: Float)
 
     /**
-     * The card of the open grid drawn on [was] that stands nearest the strip's bottom edge, of those not hidden under the
-     * strip (#509): the card the user looks at, which stays where it stands when the cards of other sessions change under
-     * the grid at rest. A card of the shown session only while its tabs are [row] still: when they change, its cards
-     * slide to their places ([arrange]). Null when no card is in sight. Measured in the open grid, whatever the progress.
+     * The cards of the open grid drawn on [was] that are in sight, not hidden under the strip, nearest the strip's bottom
+     * edge first (#509): the first is the card the user looks at, which stays where it stands when the cards change under
+     * the grid at rest. Measured in the open grid, whatever the progress.
      */
-    private fun heldInGrid(was: Stage, row: List<String>): GridHeld? {
-        val grid = was.grid ?: return null
-        val ownChanged = arrangedRow != row
-        var best: GridHeld? = null
+    private fun heldInGrid(was: Stage): List<GridHeld> {
+        val grid = was.grid ?: return emptyList()
+        val seen = mutableListOf<GridHeld>()
         for (index in minOf(grid.first, 0)..maxOf(grid.last, 0)) {
-            if (ownChanged && arrangedPlaces.other(index) == null) continue
             val box = cardBox(index, arrangedAnchor, 1f, scroll, was)
             if (box.bottom <= was.stripRoom || box.top >= was.height) continue
-            if (best == null || kotlin.math.abs(box.top - was.stripRoom) < kotlin.math.abs(best.top - was.stripRoom)) best = GridHeld(index, box.top)
+            seen += GridHeld(index, box.top)
         }
-        return best
+        return seen.sortedBy { kotlin.math.abs(it.top - was.stripRoom) }
     }
 
     /**
-     * The grid is drawn anew around the same session with other cards beside it (#509): the card [held] stands where it
-     * stood, found again by its slot, or by its place among the shown session's unchanged [row]. Nothing is felt: the user
-     * did not move it. False when its card is gone.
+     * The grid is drawn anew around the same session with other cards beside it (#509): the first card of [held] that is
+     * there still stands where it stood. It is found again by its slot, or among the shown session's tabs ([arrangedRow]
+     * then, [row] now), or as its New Tab card. Nothing is felt: the user did not move it. False when all are gone.
      */
-    private fun holdInGrid(held: GridHeld, row: List<String>, anchor: Int, stage: Stage): Boolean {
-        val now = arrangedPlaces.other(held.index)?.let(places::indexOf)
-            ?: held.index.takeIf { it in 0 until rowPlaces(row.size) && arrangedPlaces.other(it) == null }
-            ?: return false
-        scroll += cardBox(now, anchor, 1f, scroll, stage).top - held.top
-        return true
+    private fun holdInGrid(held: List<GridHeld>, row: List<String>, anchor: Int, stage: Stage): Boolean {
+        for (card in held) {
+            val now = arrangedPlaces.other(card.index)?.let(places::indexOf) ?: when (card.index) {
+                arrangedRow.size -> row.size
+                in arrangedRow.indices -> row.indexOf(arrangedRow[card.index]).takeIf { it >= 0 }
+                else -> null
+            } ?: continue
+            scroll += cardBox(now, anchor, 1f, scroll, stage).top - card.top
+            return true
+        }
+        return false
     }
 
     private fun arrange(tabs: List<String>, row: List<String>, anchor: Int, stage: Stage, before: Map<String, Offset>, session: String?) {
