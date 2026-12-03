@@ -135,7 +135,8 @@ internal fun Workspace(
                 val now = c.state
                 val session = now.sessions.firstOrNull { it.id == slot.session } ?: return@card null
                 val row = slot.tab?.let { tabOf(now, slot.session, it) ?: return@card null }
-                OtherCard(row, c.connected, c.activityReadState, remote.label.ifEmpty { "Remote" }, session.label.ifEmpty { "Session" })
+                // Its panes are streamed and drawn by its own remote's connection (#511).
+                OtherCard(row, c.connected, c.activityReadState, remote.label.ifEmpty { "Remote" }, session.label.ifEmpty { "Session" }, conn = c)
             },
             elsewhere = { slot, arrival -> elsewhereNow.run(slot, arrival) },
         )

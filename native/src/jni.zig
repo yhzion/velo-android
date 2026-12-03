@@ -1841,3 +1841,30 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_demandBlocks(
     defer json_text.deinit();
     self.core.demandBlocks(json_text.bytes);
 }
+
+/// GlobalTabsNative.cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean
+/// Whether the card of a tab of another session wants its panes' streams (`global_tabs.cardWants`, #511).
+export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardWants(_: Env, _: c.jclass, on_screen: c.jboolean, rested: c.jboolean, wanted: c.jboolean) callconv(.c) c.jboolean {
+    return @intFromBool(global_tabs.cardWants(on_screen != 0, rested != 0, wanted != 0));
+}
+
+/// GlobalTabsNative.cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int
+/// What that card draws, as the code of global_tabs.CardFace: tile 0, covered 1, panes 2 (#511).
+export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardFace(_: Env, _: c.jclass, wanted: c.jboolean, ready: c.jboolean, drawn: c.jboolean) callconv(.c) c.jint {
+    return @intFromEnum(global_tabs.cardFace(wanted != 0, ready != 0, drawn != 0));
+}
+
+/// VeloCore.paneReady(core: Long, block: String): Boolean
+/// True once the pane of `block` holds the snapshot of its stream (`Core.paneReady`): the card
+/// of a tab of another session shows its tile until then (#511).
+export fn Java_io_github_yhzion_velo_core_VeloCore_paneReady(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+) callconv(.c) c.jboolean {
+    const self = handleFrom(handle) orelse return 0;
+    const block_text = Text.init(env, block) orelse return 0;
+    defer block_text.deinit();
+    return @intFromBool(self.core.paneReady(block_text.bytes));
+}

@@ -15,4 +15,8 @@ object GlobalTabsNative {
     @JvmStatic external fun order(json: String): String?
     /** The code of the feel of passing from a slot of [fromGroup] to a slot of [toGroup]: tick 0, boundary 1. */
     @JvmStatic external fun feel(fromGroup: Int, toGroup: Int): Int
+    /** Whether the card of a tab of another session wants its panes' streams (#511): on screen, and at rest there or wanting them already. */
+    @JvmStatic external fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean
+    /** The code of what that card draws: its tile 0, its tile over its panes 1, its panes 2. */
+    @JvmStatic external fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int
 }

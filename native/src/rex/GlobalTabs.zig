@@ -1,6 +1,8 @@
 //! One order of every tab of every session of every connected remote (#507, epic #504), and the
 //! feel of passing from one place of it to another. The window wheel, the overview's row and its
-//! grid all walk this order, so they stop at the same places and feel the same there.
+//! grid all walk this order, so they stop at the same places and feel the same there. Also what
+//! the card of a tab of another session does there (#511): when it wants its panes' streams
+//! (`cardWants`) and what it draws (`cardFace`).
 //!
 //! Pure: the app builds the input from every remote's state and asks for the order; nothing is
 //! kept between calls.
@@ -37,6 +39,33 @@ pub const Feel = enum(u8) {
 /// The feel of passing from a slot of `from_group` to a slot of `to_group`.
 pub fn feel(from_group: i32, to_group: i32) Feel {
     return if (from_group == to_group) .tick else .boundary;
+}
+
+/// Whether the card of a tab of another session wants the streams of its panes (#511). A card
+/// that is `on_screen` asks for them once the row, the grid or the drum it stands in has `rested`
+/// there, so a throw opens none for the cards it only passes; one that `wanted` them keeps them
+/// while it stays on screen, whatever moves. Off screen it wants none.
+pub fn cardWants(on_screen: bool, rested: bool, wanted: bool) bool {
+    return on_screen and (wanted or rested);
+}
+
+/// What the card of a tab of another session draws (#511). Its code is what crosses JNI.
+pub const CardFace = enum(u8) {
+    /// The tab's tile and name alone: its panes are not asked for, or a screen has not come.
+    tile = 0,
+    /// The tile over the panes: each pane holds its latest screen and one has yet to draw it.
+    covered = 1,
+    /// The panes, in the tab's layout.
+    panes = 2,
+};
+
+/// The face of a card that `wanted` its panes' streams (`cardWants`): `ready` once every pane
+/// holds the snapshot of its stream, `drawn` once every pane has put a frame of it on its
+/// surface. No remembered screen: a card that wants nothing, or whose panes are not all ready,
+/// is its tile.
+pub fn cardFace(wanted: bool, ready: bool, drawn: bool) CardFace {
+    if (!wanted or !ready) return .tile;
+    return if (drawn) .panes else .covered;
 }
 
 const SessionIn = struct {
@@ -345,6 +374,36 @@ test "feel is tick inside a group and boundary across groups" {
     // The codes that cross JNI.
     try testing.expectEqual(@as(u8, 0), @intFromEnum(Feel.tick));
     try testing.expectEqual(@as(u8, 1), @intFromEnum(Feel.boundary));
+}
+
+test "a card wants its streams once it rests on screen, and keeps them while it stays there" {
+    // A throw passes the card: on screen, never at rest.
+    try testing.expect(!cardWants(true, false, false));
+    // The row rests with the card on screen.
+    try testing.expect(cardWants(true, true, false));
+    // The row moves again and the card stays on screen: its streams stay.
+    try testing.expect(cardWants(true, false, true));
+    // Off screen it wants none, at rest or not, whatever it wanted.
+    try testing.expect(!cardWants(false, true, true));
+    try testing.expect(!cardWants(false, false, true));
+    try testing.expect(!cardWants(false, true, false));
+}
+
+test "a card is its tile until every pane has drawn its latest screen" {
+    try testing.expectEqual(CardFace.tile, cardFace(false, false, false));
+    // Asked for, nothing has come.
+    try testing.expectEqual(CardFace.tile, cardFace(true, false, false));
+    // Every snapshot is in: the panes come under the tile, which stays until each has a frame.
+    try testing.expectEqual(CardFace.covered, cardFace(true, true, false));
+    try testing.expectEqual(CardFace.panes, cardFace(true, true, true));
+    // A screen that is no longer asked for is not shown, however ready it was.
+    try testing.expectEqual(CardFace.tile, cardFace(false, true, true));
+    // A pane that lost its screen (its stream started over) takes the card back to its tile.
+    try testing.expectEqual(CardFace.tile, cardFace(true, false, true));
+    // The codes that cross JNI.
+    try testing.expectEqual(@as(u8, 0), @intFromEnum(CardFace.tile));
+    try testing.expectEqual(@as(u8, 1), @intFromEnum(CardFace.covered));
+    try testing.expectEqual(@as(u8, 2), @intFromEnum(CardFace.panes));
 }
 
 test "input that is not the order's shape is an error, not a crash" {

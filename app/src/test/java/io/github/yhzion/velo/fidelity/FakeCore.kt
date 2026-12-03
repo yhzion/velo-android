@@ -95,6 +95,16 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun demandBlocks(core: Long, json: String) {
             demands += json
         }
+
+        /** The blocks whose pane holds its latest screen, as a test says them (#511); none until it does. */
+        val ready = mutableSetOf<String>()
+
+        @JvmStatic @Implementation fun paneReady(core: Long, block: String): Boolean = block in ready
+
+        /** The frames each block's pane has drawn, as a test says them (#511); 0 for a block it does not list. */
+        val swaps = mutableMapOf<String, Long>()
+
+        @JvmStatic @Implementation fun paneSwaps(core: Long, block: String): Long = swaps[block] ?: 0L
     }
 }
 

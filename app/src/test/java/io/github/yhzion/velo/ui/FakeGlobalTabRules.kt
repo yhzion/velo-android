@@ -10,6 +10,12 @@ class FakeGlobalTabRules(
     var order: GlobalOrder = GlobalOrder.Empty,
     /** What [feel] gives for two groups; by default the core's own answer, tick inside a group. */
     var feels: (fromGroup: Int, toGroup: Int) -> PassFeel = { from, to -> if (from == to) PassFeel.Tick else PassFeel.Boundary },
+    /** What [cardWants] gives; by default the core's own answer, on screen and at rest or wanting already. */
+    var wants: (onScreen: Boolean, rested: Boolean, wanted: Boolean) -> Boolean = { onScreen, rested, wanted -> onScreen && (wanted || rested) },
+    /** What [cardFace] gives; by default the core's own answer, the tile until every pane is ready and has drawn. */
+    var faces: (wanted: Boolean, ready: Boolean, drawn: Boolean) -> CardFace = { wanted, ready, drawn ->
+        if (!wanted || !ready) CardFace.Tile else if (drawn) CardFace.Panes else CardFace.Covered
+    },
 ) : GlobalTabRules {
     /** The input of each [order] question, in order. */
     val inputs = mutableListOf<String>()
@@ -20,4 +26,8 @@ class FakeGlobalTabRules(
     }
 
     override fun feel(fromGroup: Int, toGroup: Int) = feels(fromGroup, toGroup)
+
+    override fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean) = wants(onScreen, rested, wanted)
+
+    override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) = faces(wanted, ready, drawn)
 }

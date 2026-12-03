@@ -47,18 +47,47 @@ enum class PassFeel(val code: Int) {
     }
 }
 
+/**
+ * What the card of a tab of another session draws (#511): its [Tile] and name alone; the tile [Covered] over its panes,
+ * which hold their latest screen and have yet to draw it; or its [Panes], in the tab's layout. [code] is what crosses JNI.
+ */
+enum class CardFace(val code: Int) {
+    Tile(0),
+    Covered(1),
+    Panes(2);
+
+    companion object {
+        /** The face a code stands for; an unknown one is [Tile]. */
+        fun ofCode(code: Int) = entries.firstOrNull { it.code == code } ?: Tile
+    }
+}
+
 /** The rules of the order. The app uses [NativeGlobalTabRules]; a JVM test, which cannot load the core, a fake. */
 interface GlobalTabRules {
     /** The order of every tab [input] lists ([globalInput]). */
     fun order(input: String): GlobalOrder
     /** The feel of passing from a place of [fromGroup] to a place of [toGroup]. */
     fun feel(fromGroup: Int, toGroup: Int): PassFeel
+    /**
+     * Whether the card of a tab of another session wants its panes' streams (#511): [onScreen], and either [rested]
+     * there (the row, the grid or the drum stands still) or [wanted] them already.
+     */
+    fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean
+    /**
+     * What that card draws: [wanted] as [cardWants] said, [ready] once every pane holds its latest screen, [drawn] once
+     * every pane has put a frame of it on its surface.
+     */
+    fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): CardFace
 }
 
 /** The core's order ([io.github.yhzion.velo.GlobalTabsNative]). */
 object NativeGlobalTabRules : GlobalTabRules {
     override fun order(input: String) = readGlobalOrder(io.github.yhzion.velo.GlobalTabsNative.order(input))
     override fun feel(fromGroup: Int, toGroup: Int) = PassFeel.ofCode(io.github.yhzion.velo.GlobalTabsNative.feel(fromGroup, toGroup))
+    override fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean) =
+        io.github.yhzion.velo.GlobalTabsNative.cardWants(onScreen, rested, wanted)
+    override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) =
+        CardFace.ofCode(io.github.yhzion.velo.GlobalTabsNative.cardFace(wanted, ready, drawn))
 }
 
 private val orderJson = Json { ignoreUnknownKeys = true }

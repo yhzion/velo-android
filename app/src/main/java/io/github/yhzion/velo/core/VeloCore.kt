@@ -67,6 +67,8 @@ object VeloCore {
      * it is parked, and stops the ones that left the set.
      */
     @JvmStatic external fun demandBlocks(core: Long, json: String)
+    /** True once the pane of [block] holds the snapshot of its stream: its latest screen has come (#511). */
+    @JvmStatic external fun paneReady(core: Long, block: String): Boolean
 }
 
 /** Callbacks from the core, invoked on a core thread. */

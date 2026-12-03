@@ -397,6 +397,7 @@ pub const Core = struct {
     pub fn paneHasSelection(self: *Core, block: []const u8) bool; // would paneCopy copy a selection
     pub fn paneClearSelection(self: *Core, block: []const u8) void; // a tap on the pane ends its selection
     pub fn paneSwaps(self: *Core, block: []const u8) u64; // frames its surfaces took (Pane.swaps); 0 for no pane
+    pub fn paneReady(self: *Core, block: []const u8) bool; // its pane holds the snapshot of its stream; false for no pane
 };
 ```
 
@@ -1499,9 +1500,10 @@ in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid
 ## `rex/GlobalTabs.zig` (Overview and rail wheel)
 
 One order of every tab of every session of every connected remote (#504, #507): the order the
-overview's row and grid and the rail's window wheel walk, and the feel between two places in it.
-Pure decisions, no I/O and no state; the app builds the input from each remote's state. Its tests
-are in the file (`zig build test -Dtest-filter=GlobalTabs`).
+overview's row and grid and the rail's window wheel walk, and the feel between two places in it;
+and what the card of a tab of another session does there (#511). Pure decisions, no I/O and no
+state; the app builds the input from each remote's state. Its tests are in the file
+(`zig build test -Dtest-filter=GlobalTabs`).
 
 - `order(gpa, input) ![]u8`: input `{"remotes":[{"remote","connected","sessions":[{"session",
   "tabs":["window:…"]|null}]}],"shown":{"remote","session","tab"|null}|null,"newTabs":bool}`,
@@ -1513,20 +1515,32 @@ are in the file (`zig build test -Dtest-filter=GlobalTabs`).
   is its New Tab slot with `newTabs`, else -1.
 - `Feel` (`enum(u8)`): `tick` 0, `boundary` 1. `feel(from_group, to_group) Feel`: `tick` inside a
   group, `boundary` across groups. The ends are the app's (`wheelEndFeedback`).
+- `cardWants(on_screen, rested, wanted) bool` (#511): whether the card of a tab of another session
+  wants the streams of its panes. On screen, it asks once the row, the grid or the drum has rested
+  with it there, and keeps them while it stays on screen; off screen it wants none. A throw opens
+  no stream for the cards it only passes.
+- `CardFace` (`enum(u8)`): `tile` 0, `covered` 1, `panes` 2. `cardFace(wanted, ready, drawn)
+  CardFace`: the tile while the card wants nothing or a pane lacks its screen (`ready`:
+  `Core.paneReady` of each); the tile over the panes until each has put a frame of it on its
+  surface (`drawn`: `Core.paneSwaps` went on); then the panes. No remembered screen.
 
 JNI (`GlobalTabsNative`, `io.github.yhzion.velo`, in `jni.zig`): `order(json: String): String?`
-(null for input of the wrong shape) and `feel(fromGroup: Int, toGroup: Int): Int`. The app
+(null for input of the wrong shape), `feel(fromGroup: Int, toGroup: Int): Int`,
+`cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean` and
+`cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int`. The app
 reaches them through `ui.GlobalTabRules` (`ui.NativeGlobalTabRules` in `ui/GlobalTabs.kt`;
-`GlobalSlot`, `GlobalOrder`, `PassFeel`); `globalInput(rows, stateOf, activeId, newTabs)` builds
+`GlobalSlot`, `GlobalOrder`, `PassFeel`, `CardFace`); `globalInput(rows, stateOf, activeId, newTabs)` builds
 the input, sending the active remote as connected whatever its status. `passFeedback(feel, sdk)`
-in `ui/WindowWheel.kt` turns a feel into the haptic constant. A JVM test passes
+in `ui/WindowWheel.kt` turns a feel into the haptic constant. The card (`OtherTabCard` in
+`ui/GlobalCards.kt`) asks its remote's `HostConnection.wantStreams` by `cardWants` and draws by
+`cardFace`, its panes as previews: nothing is taken and no size is asked for. A JVM test passes
 `FakeGlobalTabRules`.
 
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
 command,demandBlocks,key,paneSurface,panePreview,paneResume,paneSuspend,paneScale,panePan,paneTouch,paneCopy,
-paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps}` and `JNI_OnLoad`
+paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and `JNI_OnLoad`
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
 `onReconnectToken(String)`, `onError(String,String,String)` (code, message, fix),
@@ -1564,7 +1578,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
 `object SidebarNative` in `io.github.yhzion.velo`),
-`Java_io_github_yhzion_velo_GlobalTabsNative_{order,feel}` (`rex/GlobalTabs.zig`; Kotlin
+`Java_io_github_yhzion_velo_GlobalTabsNative_{order,feel,cardWants,cardFace}` (`rex/GlobalTabs.zig`; Kotlin
 `object GlobalTabsNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),

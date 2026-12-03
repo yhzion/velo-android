@@ -407,6 +407,15 @@ class HostConnection(
         if (!destroyed) streams.drop(owner)
     }
 
+    /** The blocks of other sessions the core was last told to stream: what every owner wants now ([wantStreams]). */
+    internal val wantedStreams: Set<SessionBlock> get() = streams.sent
+
+    /**
+     * True once the pane of [block] holds the snapshot of its stream: its latest screen has come. The card of a tab of
+     * another session shows its tile until then (`ui/GlobalCards.kt`, #511). False for a block with no pane.
+     */
+    fun paneReady(block: String): Boolean = !destroyed && VeloCore.paneReady(core, block)
+
     fun surface(block: String, s: Surface?, w: Int, h: Int) {
         if (destroyed) return
         measureShownPane(block, s, w, h)

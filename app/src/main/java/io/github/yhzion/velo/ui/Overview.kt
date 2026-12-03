@@ -2589,7 +2589,7 @@ internal fun TabStage(
         DisposableEffect(overview) { onDispose { overview.forgetDecided(NearOthers) } }
         for (index in near) {
             val slot = places.other(index) ?: continue
-            key(slot.remote, slot.session, slot.tab) { OtherPlaceCard(overview, slot, index, anchor, stage, radius) }
+            key(slot.remote, slot.session, slot.tab) { OtherPlaceCard(overview, slot, index, anchor, stage, radius, gap, input) }
         }
         // On the rail's wheel's drum, the cards of the other sessions near its front (#510), read as their places as the
         // row's are: a card that comes near or goes composes the stage again, a turn among them does not.
@@ -2598,7 +2598,8 @@ internal fun TabStage(
         if (drums != null) for (index in drumNear) {
             val slot = places.other(index) ?: continue
             key(slot.remote, slot.session, slot.tab) {
-                OtherDrumCard(overview, slot, index, turnAnchor, radius, { p, sc -> transform(index, p, sc) }, sizes.paneFocus, sizes.edge, selectedEdge)
+                OtherDrumCard(overview, slot, index, turnAnchor, radius, { p, sc -> transform(index, p, sc) }, sizes.paneFocus, sizes.edge, selectedEdge,
+                    stage, { p, sc -> boxAt(index, p, sc) }, gap, input)
             }
         }
         // Every card has an edge, the selected tab's in the accent colour. Drawn over the tabs:
@@ -2898,12 +2899,20 @@ private fun NewTabMark(waiting: Boolean) {
  * tab's card ([OtherTabCard]) or the session's New Tab card, moved and scaled as the shown session's cards are. What
  * it shows is read here ([GlobalSource.card]), so a tab's new title composes its own card alone. It takes a tap and
  * nothing else: the stage's gestures find no card to lift or pick up here ([cardAt]), and a screen reader has its click.
+ * A tab's card draws its panes [gap] apart over [input] once their latest screen has come (#511, [CardSight]).
  */
 @Composable
-private fun OtherPlaceCard(overview: OverviewState, slot: GlobalSlot, index: Int, anchor: Int, stage: Stage, radius: Dp) {
+private fun OtherPlaceCard(overview: OverviewState, slot: GlobalSlot, index: Int, anchor: Int, stage: Stage, radius: Dp, gap: Dp, input: TerminalInputView) {
     val card = overview.global.card(slot)
     val backdrop = VeloTheme.colors.backdrop
     val online = card?.connected != false
+    // Where the card stands, for its panes' streams (#511): in the pane area as the row or the grid draws it now. Its
+    // panes are stills while the row moves, as the shown session's previews are ([PaneStill]).
+    val sight = remember(overview, index, anchor, stage, gap, input) {
+        fun box() = cardBox(index, anchor, overview.progress, overview.scroll, stage)
+        CardSight(overview.global.rules, { box().takeIf { inView(it, stage) } }, gap, input,
+            PaneStill({ overview.rowStill }, { tabTransform(index, anchor, overview.progress, overview.scroll, stage).scale }, { inView(box(), stage) }))
+    }
     Box(
         Modifier.fillMaxSize().graphicsLayer {
             val t = tabTransform(index, anchor, overview.progress, overview.scroll, stage)
@@ -2932,7 +2941,7 @@ private fun OtherPlaceCard(overview: OverviewState, slot: GlobalSlot, index: Int
             // Its tab went while the row moves: a plain card until the row is drawn with the cards of now.
             card == null -> Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.chrome.glass))
             card.row == null -> NewTabMark(waiting = overview.addingTab && overview.addingIn == slot.session)
-            else -> OtherTabCard(card, radius)
+            else -> OtherTabCard(card, radius, sight = sight)
         }
     }
 }
@@ -2968,14 +2977,24 @@ private fun OtherPlaceName(overview: OverviewState, slot: GlobalSlot, index: Int
  * turned about [anchor]: its tab's card ([OtherTabCard]) leaning and dimmed as the shown session's drum cards are
  * ([transform]), the card in front edged in the selected tab's colour ([selectedEdge], [focusWidth]) and the others in
  * the glass's ([edgeWidth]). The rail's slider names it, so it says nothing, and the drum takes no touch.
+ * Its panes are drawn [gap] apart over [input] once their latest screen has come (#511, [CardSight]): the card is on
+ * screen while the drum shows any of it ([boxAt] in [stage], and not turned fully away).
  */
 @Composable
 private fun OtherDrumCard(
     overview: OverviewState, slot: GlobalSlot, index: Int, anchor: Int, radius: Dp, transform: (progress: Float, scroll: Float) -> TabTransform,
-    focusWidth: Dp, edgeWidth: Dp, selectedEdge: Color,
+    focusWidth: Dp, edgeWidth: Dp, selectedEdge: Color, stage: Stage, boxAt: (progress: Float, scroll: Float) -> CardBox, gap: Dp, input: TerminalInputView,
 ) {
     val card = overview.global.card(slot)
     val backdrop = VeloTheme.colors.backdrop
+    // The lambdas are made anew with each stage: the sight is, too, and the card keeps what it asked for across them.
+    val sight = remember(overview, index, anchor, stage, gap, input) {
+        CardSight(overview.global.rules, {
+            val p = overview.progress
+            val sc = overview.scroll
+            boxAt(p, sc).takeIf { transform(p, sc).alpha > 0f && inView(it, stage) }
+        }, gap, input)
+    }
     Box(
         Modifier.fillMaxSize()
             // The card in front is drawn over those behind it, as on the shown session's drum.
@@ -3014,7 +3033,7 @@ private fun OtherDrumCard(
         val row = card?.row
         // Its tab went while the wheel turns: a plain card, as on the row.
         if (card == null || row == null) Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.chrome.glass))
-        else OtherTabCard(card, radius)
+        else OtherTabCard(card, radius, sight = sight)
     }
 }
 

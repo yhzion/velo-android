@@ -1,0 +1,546 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import android.os.Looper
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.SessionBlock
+import io.github.yhzion.velo.core.FloatingLayer
+import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.TabInfo
+import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.fidelity.fakeConnection
+import io.github.yhzion.velo.fidelity.publish
+import io.github.yhzion.velo.ui.theme.UiSize
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * The card of a tab of another session shows the tab's latest screen while it is on screen (#511). The stage
+ * ([TabStage]) is drawn over two connections of the shadow core, as [OverviewGlobalRowTest] draws it: the remote r1
+ * shows the session a and has the session b, the remote r2 shows the session c. A card asks its own remote's
+ * connection for its panes' streams ([HostConnection.wantedStreams]); the shadow core says when a pane holds its
+ * screen ([ShadowVeloCore.ready]) and how many frames it has drawn ([ShadowVeloCore.swaps]). The rules themselves
+ * (when a card wants, what it draws) are the core's (`GlobalTabs.zig`); [FakeGlobalTabRules] answers as it does.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi",
+    shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+class OtherCardStreamsTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    private var one: HostConnection? = null
+    private var two: HostConnection? = null
+    private lateinit var overview: OverviewState
+    private lateinit var view: View
+    private var live by mutableStateOf(GlobalOrder.Empty)
+    private var grid by mutableStateOf(false)
+    private val tabRules = FakeGlobalTabRules()
+
+    private fun window(id: String) = WindowInfo(id, label = id, layout = LayoutNode(block = "block:$id"))
+    /** A tab of one pane; a tab of a session its remote does not show carries its own layout, as the core writes it (#506). */
+    private fun tab(id: String, shown: Boolean = false, layout: LayoutNode? = LayoutNode(block = "block:$id"),
+        blocks: List<String> = listOf("block:$id")) =
+        TabInfo(id, label = "tab $id", panes = blocks.size, terminalBlocks = blocks, program = "zsh", cwd = "~/src", block = blocks.firstOrNull(),
+            active = shown, layout = layout)
+
+    private val sessionA = SessionInfo("a", "alpha", listOf(tab("a1", layout = null), tab("a2", shown = true, layout = null)))
+    /** b2 is split in two panes. */
+    private val sessionB = SessionInfo("b", "beta", listOf(tab("b1", shown = true),
+        tab("b2", layout = LayoutNode(dir = "row", first = LayoutNode(block = "block:b2"), second = LayoutNode(block = "block:b2x")),
+            blocks = listOf("block:b2", "block:b2x"))))
+    /** r1 shows the session a and its tab a2. */
+    private val onA = UiState(status = "connected", server = "one", sessions = listOf(sessionA, sessionB), session = "a",
+        windows = listOf(window("a1"), window("a2")), window = "a2", focused = "block:a2")
+    /** r2 shows the session c: its tab is laid out in its windows, as a shown session's are. */
+    private val other = UiState(status = "connected", server = "two",
+        sessions = listOf(SessionInfo("c", "gamma", listOf(tab("c1", shown = true, layout = null)))),
+        session = "c", windows = listOf(window("c1")), window = "c1", focused = "block:c1")
+
+    private fun orderOf(vararg sessions: Triple<String, String, List<String>>, shown: Int = 0, newTabs: Boolean = true) = GlobalOrder(
+        sessions.withIndex().flatMap { (group, s) -> (if (newTabs) s.third + null else s.third).map { GlobalSlot(s.first, s.second, it, group) } }, shown)
+
+    private val a = Triple("r1", "a", listOf("a1", "a2"))
+    private val b = Triple("r1", "b", listOf("b1", "b2"))
+    private val c = Triple("r2", "c", listOf("c1"))
+    /** a1 a2 a+ | b1 b2 b+ | c1 c+: the row's places 0 1 2 | 3 4 5 | 6 7 around the session a. */
+    private val all = orderOf(a, b, c, shown = 1)
+
+    private val b1 = SessionBlock("b", "block:b1")
+    private val b2 = SessionBlock("b", "block:b2")
+    private val b2x = SessionBlock("b", "block:b2x")
+    private val c1 = SessionBlock("c", "block:c1")
+
+    @Before fun forget() {
+        ShadowVeloCore.commands.clear()
+        ShadowVeloCore.demands.clear()
+        ShadowVeloCore.events.clear()
+        ShadowVeloCore.ready.clear()
+        ShadowVeloCore.swaps.clear()
+    }
+
+    @After fun destroy() {
+        one?.destroy()
+        two?.destroy()
+        forget()
+    }
+
+    /** The frames and the device's clock go on by [ms]: the row knows that it rests by the device's clock ([RowMotionClock]). */
+    private fun settle(ms: Long = 700) {
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(ms)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+        compose.mainClock.advanceTimeBy(ROW_QUIET_MS * 2)
+        compose.waitForIdle()
+    }
+
+    /** The stage alone over r1 with the order [order], the overview open unless [open] is false. Its cards ask r1 and r2. */
+    private fun stage(order: GlobalOrder = all, state: UiState = onA, open: Boolean = true): HostConnection {
+        live = order
+        val r1 = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { one = it }
+        val r2 = fakeConnection(ApplicationProvider.getApplicationContext(), other).also { two = it }
+        val source = GlobalSource(
+            rules = tabRules, order = { live }, active = { "r1" },
+            card = card@{ slot ->
+                val conn = if (slot.remote == "r1") r1 else r2
+                val of = conn.state
+                val session = of.sessions.firstOrNull { it.id == slot.session } ?: return@card null
+                val row = slot.tab?.let { tabOf(of, slot.session, it) ?: return@card null }
+                OtherCard(row, connected = true, ActivityReadState(), remote = if (slot.remote == "r1") "one" else "two", session = session.label, conn = conn)
+            },
+            elsewhere = { _, _ -> true },
+        )
+        compose.setContent {
+            view = LocalView.current
+            val context = LocalContext.current
+            val input = remember(context) { TerminalInputView(context) }
+            overview = rememberOverviewState(r1, remember { OverviewCarry() }, source) {}
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
+                VeloTheme(UiSize.Medium) {
+                    Box(Modifier.fillMaxSize()) {
+                        val now = r1.state
+                        val selected = now.windows.firstOrNull { it.id == now.window }
+                        val strip = remember {
+                            StripSource(remotes = {
+                                stripRemotes(listOf(
+                                    StripRemote("r1", "one", active = true, connected = true, chips = sessionChips(r1.state) { false }, icon = ""),
+                                    StripRemote("r2", "two", active = false, connected = true, chips = sessionChips(other) { false }, icon = ""),
+                                ), overview.chosen)
+                            }, showElsewhere = { _, _ -> }, rename = { _, _ -> }, close = { _, _ -> })
+                        }
+                        if (selected != null) TabStage(r1, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
+                            controls = true, haptics = false, handles = null, strip = strip, onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> },
+                            grid = grid, fontSize = 13f)
+                    }
+                }
+            }
+        }
+        settle()
+        if (!open) return r1
+        compose.runOnIdle { overview.open() }
+        settle()
+        assertEquals("the overview is open", 1f, overview.progress, 0f)
+        ShadowVeloCore.commands.clear()
+        return r1
+    }
+
+    private fun measures() = checkNotNull(overview.stage)
+    private fun box(index: Int) = cardBox(index, overview.rowAnchor(), overview.progress, overview.scroll, measures())
+    private fun onScreen(index: Int) = inView(box(index), measures())
+    /** How far the row is from resting on the place [index], in px. */
+    private fun away(index: Int) = cardScroll(index, overview.rowAnchor(), measures()) - overview.scroll
+
+    /** One finger drags the row by [dx] px, rests, and lets go: the row then rests on the card nearest. [during] runs after each move. */
+    private fun drag(dx: Float, steps: Int = 8, during: () -> Unit = {}) {
+        val node = compose.onNodeWithTag("overview-stage")
+        // The first move only says that the finger scrolls: the row follows from the next one.
+        val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); advanceEventTime(16); moveBy(Offset(Math.signum(dx) * slop, 0f)) }
+        repeat(steps) {
+            node.performTouchInput { advanceEventTime(16); moveBy(Offset(dx / steps, 0f)) }
+            compose.waitForIdle()
+            during()
+        }
+        compose.mainClock.autoAdvance = false
+        node.performTouchInput { advanceEventTime(400); up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+    }
+
+    /** The finger takes the row to the place [index] and lets go there. */
+    private fun dragTo(index: Int, during: () -> Unit = {}) = drag(-away(index), during = during)
+
+    private fun wanted(conn: HostConnection?): Set<SessionBlock> {
+        var blocks = emptySet<SessionBlock>()
+        compose.runOnIdle { blocks = checkNotNull(conn).wantedStreams }
+        return blocks
+    }
+
+    private fun shows(tag: String) = compose.onAllNodes(androidx.compose.ui.test.hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun aCardOnScreenWantsItsTerminalBlocks() {
+        val r1 = stage()
+        // The row rests on the shown tab: its neighbours are the shown session's own, and no card of another is on screen.
+        assertFalse(onScreen(3))
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        // On b's New Tab card: b2 stands beside it, on screen. Both of its panes are asked for, of r1.
+        dragTo(5)
+        assertTrue("b2 is on screen", onScreen(4))
+        assertFalse("c1, past the session gap, is not", onScreen(6))
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        assertEquals("""{"blocks":[{"session":"b","block":"block:b2"},{"session":"b","block":"block:b2x"}]}""", ShadowVeloCore.demands.last())
+        assertEquals(emptySet<SessionBlock>(), wanted(two))
+        // On c's New Tab card: c1, asked of its own remote, r2; b2 has left the screen.
+        dragTo(7)
+        assertTrue(onScreen(6))
+        assertEquals(setOf(c1), wanted(two))
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        // Nothing was taken and no size was asked for: the panes of another session are only looked at (D7).
+        assertEquals(emptyList<String>(), ShadowVeloCore.events.filter { it.startsWith("surface ") || it.startsWith("fit ") })
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.filter { "\"op\":\"fit\"" in it || "resize" in it })
+    }
+
+    @Test fun aCardOffScreenDropsThem() {
+        val r1 = stage()
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        // On the shown session's New Tab card: b2 has left the pane area; b1's card is composed, a card's width from it.
+        dragTo(2)
+        assertFalse(onScreen(3) || onScreen(4))
+        assertTrue("b1's card is still composed", 3 in nearOthers(overview.places, overview.rowAnchor(), overview.scroll, measures()))
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        assertEquals("""{"blocks":[]}""", ShadowVeloCore.demands.last())
+    }
+
+    @Test fun closingTheOverviewDropsAll() {
+        val r1 = stage()
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        compose.runOnIdle { overview.close() }
+        settle()
+        assertEquals(0f, overview.progress, 0f)
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        assertEquals("""{"blocks":[]}""", ShadowVeloCore.demands.last())
+        // And the other remote's card.
+        compose.runOnIdle { overview.open() }
+        settle()
+        dragTo(7)
+        assertEquals(setOf(c1), wanted(two))
+        compose.runOnIdle { overview.close() }
+        settle()
+        assertEquals(emptySet<SessionBlock>(), wanted(two))
+    }
+
+    @Test fun shownSessionCardsWantNothing() {
+        // One session alone: every card is the shown session's, and nothing is ever asked for.
+        val r1 = stage(orderOf(a, shown = 1), onA.copy(sessions = listOf(sessionA)))
+        dragTo(0)
+        dragTo(2)
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        compose.runOnIdle { overview.close() }
+        settle()
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
+    }
+
+    @Test fun shownSessionCardsWantNothingBesideOthers() {
+        // With other sessions beside it, the shown session's own cards still ask for nothing: only b's blocks are named.
+        val r1 = stage()
+        dragTo(2)
+        assertTrue("a1 is not on screen, a2 is", !onScreen(0) && onScreen(1))
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        assertTrue("no block of the shown session", ShadowVeloCore.demands.none { "block:a" in it })
+    }
+
+    @Test fun aThrowOpensNoStreamsUntilTheRowRests() {
+        val r1 = stage()
+        // The finger takes the row past b1 and lets it go at speed: the row runs on and comes to rest further on. One
+        // frame follows each move, as on a device: the test's own waiting would let the strip's motion run out between
+        // two moves, and a finger that holds the row still for that long is at rest.
+        val node = compose.onNodeWithTag("overview-stage")
+        val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
+        val far = -away(4)
+        compose.mainClock.autoAdvance = false
+        fun frame() {
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16))
+        }
+        fun on(index: Int) = compose.runOnUiThread<Boolean> { inView(box(index), measures()) }
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); advanceEventTime(16); moveBy(Offset(-slop, 0f)) }
+        frame()
+        var passed = false
+        repeat(10) {
+            node.performTouchInput { advanceEventTime(16); moveBy(Offset(far / 10, 0f)) }
+            frame()
+            if (on(3)) passed = true
+            assertEquals("no stream while the finger moves the row", emptyList<String>(), ShadowVeloCore.demands.toList())
+        }
+        assertTrue("b1 passed through the pane area", passed)
+        node.performTouchInput { advanceEventTime(16); up() }
+        // The throw, frame by frame, until the row has stood for three frames: less than its quiet time.
+        var last = Float.NaN
+        var still = 0
+        var frames = 0
+        while (still < 3 && frames++ < 600) {
+            frame()
+            val scroll = compose.runOnUiThread<Float> { overview.scroll }
+            if (scroll == last) still++ else still = 0
+            last = scroll
+            assertEquals("no stream while the row is thrown (frame $frames)", emptyList<String>(), ShadowVeloCore.demands.toList())
+        }
+        assertTrue("the row ran on past the card it was let go on", frames > 6)
+        settle()
+        assertEquals("the row rests on b's New Tab card", 0f, away(5), 1f)
+        // At rest: b2, on screen beside the card the row rests on, and not b1, which only passed.
+        assertFalse(onScreen(3))
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        assertTrue("b1 was never asked for", ShadowVeloCore.demands.none { "block:b1" in it })
+    }
+
+    @Test fun aCardKeepsItsStreamsWhileTheRowMovesWithItOnScreen() {
+        val r1 = stage()
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        ShadowVeloCore.demands.clear()
+        // The finger moves the row a little and lets go: b2 stays on screen, and its streams are not closed and opened again.
+        drag(-20f, during = { assertTrue(onScreen(4)) })
+        assertEquals(0f, away(5), 1f)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
+    }
+
+    @Test fun theCardShowsItsTileUntilTheFirstFrame() {
+        stage()
+        dragTo(7)
+        assertEquals(setOf(c1), wanted(two))
+        // Asked for, and nothing has come: the tile, and no pane.
+        assertTrue(shows("other-card-tile-c1"))
+        assertFalse(shows("other-card-panes-c1"))
+        // The pane holds its screen: it is drawn under the tile, which stays until the pane has put a frame on its surface.
+        compose.runOnIdle { ShadowVeloCore.ready += "block:c1" }
+        settle(200)
+        assertTrue(shows("other-card-panes-c1"))
+        assertTrue("the tile covers a surface with no frame yet", shows("other-card-tile-c1"))
+        compose.runOnIdle { ShadowVeloCore.swaps["block:c1"] = 1 }
+        settle(400)
+        assertTrue(shows("other-card-panes-c1"))
+        assertFalse("the tile is gone", shows("other-card-tile-c1"))
+        assertTrue("the card is still found by its tab", shows("other-card-c1"))
+        // The pane is a preview: nothing is taken, no size is asked for (D7).
+        assertEquals(emptyList<String>(), ShadowVeloCore.events.filter { it.startsWith("surface ") || it.startsWith("fit ") })
+        // Its stream starts over (the remote connected again): the tile is back until the screen has come anew.
+        compose.runOnIdle { ShadowVeloCore.ready -= "block:c1" }
+        settle(600)
+        assertTrue(shows("other-card-tile-c1"))
+        assertFalse(shows("other-card-panes-c1"))
+    }
+
+    @Test fun aCardOfSeveralPanesWaitsForEachOfThem() {
+        stage()
+        dragTo(5)
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2" }
+        settle(200)
+        assertFalse("one pane of two has its screen", shows("other-card-panes-b2"))
+        compose.runOnIdle { ShadowVeloCore.ready += "block:b2x" }
+        settle(200)
+        assertTrue(shows("other-card-panes-b2"))
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 3 }
+        settle(400)
+        assertTrue("one pane of two has drawn", shows("other-card-tile-b2"))
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b2x"] = 1 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b2"))
+    }
+
+    @Test fun aPaneThatDrewBeforeTheCardCameIsNotItsFirstFrame() {
+        // c1 is of the session r2 shows: its pane streams already, and has drawn frames on another surface before.
+        ShadowVeloCore.ready += "block:c1"
+        ShadowVeloCore.swaps["block:c1"] = 41
+        stage()
+        dragTo(7)
+        settle(400)
+        assertTrue(shows("other-card-panes-c1"))
+        assertTrue("it has drawn nothing on this card's surface", shows("other-card-tile-c1"))
+        compose.runOnIdle { ShadowVeloCore.swaps["block:c1"] = 42 }
+        settle(400)
+        assertFalse(shows("other-card-tile-c1"))
+    }
+
+    @Test fun aGridCardWantsItsBlocksToo() {
+        // The grid of every tab draws the same card (#509): what is in the pane area and at rest asks, as in the row.
+        grid = true
+        val r1 = stage()
+        val node = compose.onNodeWithTag("overview-stage")
+        val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
+        /** One finger moves the grid up by [dy] px, rests, and lets go. */
+        fun up(dy: Float) {
+            node.performTouchInput { down(Offset(width / 2f, height * 0.8f)); advanceEventTime(16); moveBy(Offset(0f, -slop)) }
+            repeat(8) { node.performTouchInput { advanceEventTime(16); moveBy(Offset(0f, -dy / 8)) } }
+            node.performTouchInput { advanceEventTime(400); up() }
+            settle()
+        }
+        fun seen() = (overview.places.first..overview.places.last).filter { overview.places.other(it)?.tab != null && onScreen(it) }
+        // The shown session's two lines fill the pane area: b's line is under it, and asks for nothing.
+        assertEquals(emptyList<Int>(), seen())
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        // The grid moves up until b's line is in the pane area: both of its cards are, and both ask.
+        up(box(3).top - measures().height / 2f)
+        assertEquals(listOf(3, 4), seen())
+        assertEquals(setOf(b1, b2, b2x), wanted(r1))
+        assertEquals(emptySet<SessionBlock>(), wanted(two))
+        // On to the grid's end: c1 is in the pane area and asks its own remote.
+        up(box(6).top - measures().height / 2f)
+        assertTrue("c1 is in the pane area: ${seen()}", 6 in seen())
+        assertEquals(setOf(c1), wanted(two))
+        assertEquals("only what is still in the pane area", seen().filter { it < 6 }.flatMap { if (it == 3) listOf(b1) else listOf(b2, b2x) }.toSet(), wanted(r1))
+        // Closed: every stream goes.
+        compose.runOnIdle { overview.close() }
+        settle()
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        assertEquals(emptySet<SessionBlock>(), wanted(two))
+    }
+
+    @Test fun aDrumCardWantsItsBlocksOnceTheWheelRests() {
+        val r1 = stage(open = false)
+        // The rail's wheel opens on a2, the second of a1 a2 | b1 b2 | c1, and rests there: b1 stands under it on the drum.
+        val slots = orderOf(a, b, c, shown = 1, newTabs = false).slots
+        compose.runOnIdle { assertEquals(slots.map { it.tab }, overview.openWheel(slots)?.map { it.tab }) }
+        settle()
+        assertEquals(setOf(b1), wanted(r1))
+        // It turns on, a little with each frame, to c1: b2 only passes the front, and nothing new is asked for meanwhile.
+        compose.mainClock.autoAdvance = false
+        ShadowVeloCore.demands.clear()
+        var position = 1f
+        while (position < 4f) {
+            position += 0.125f
+            compose.runOnUiThread { overview.turnWheel(position, position.toInt().coerceAtMost(4)) }
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue("no stream opens while the wheel turns: ${ShadowVeloCore.demands}", ShadowVeloCore.demands.none { "block:b2" in it || "block:c1" in it })
+        }
+        assertEquals(emptySet<SessionBlock>(), compose.runOnUiThread<Set<SessionBlock>> { checkNotNull(two).wantedStreams })
+        settle()
+        // At rest on c1: it is asked of its own remote, and b2, which stands over it on the drum, of r1.
+        assertEquals(setOf(c1), wanted(two))
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        // Let go on a tab of the shown session: the drum closes and every stream goes.
+        compose.runOnIdle { overview.pickWheel(slots[1], select = true) }
+        settle()
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        assertEquals(emptySet<SessionBlock>(), wanted(two))
+    }
+
+    @Test fun aTabThatGoesTakesItsStreams() {
+        val r1 = stage()
+        dragTo(5)
+        assertEquals(setOf(b2, b2x), wanted(r1))
+        // b2 closes on its remote: its card goes, and so does what it asked for.
+        live = orderOf(a, Triple("r1", "b", listOf("b1")), c, shown = 1)
+        r1.publish(onA.copy(sessions = listOf(sessionA, sessionB.copy(tabs = sessionB.tabs?.filter { it.id != "b2" }))))
+        settle()
+        assertFalse(b2 in wanted(r1) || b2x in wanted(r1))
+    }
+
+    @Test fun cardBlocksAreTheTerminalsTheLayoutDraws() {
+        val split = LayoutNode(dir = "row", first = LayoutNode(block = "t1"), second = LayoutNode(block = "web"))
+        val float = FloatingLayer("t2")
+        // The terminals among the panes drawn, tiled then floating; a pane that is no terminal has no stream.
+        assertEquals(listOf("t1", "t2"), cardBlocks(WindowInfo("w", layout = split, floating = listOf(float)), listOf("t1", "t2", "t3")))
+        // A zoomed tab draws the zoomed pane and the floating ones.
+        assertEquals(listOf("t1", "t2"), cardBlocks(WindowInfo("w", layout = LayoutNode(dir = "row", first = LayoutNode(block = "t1"), second = LayoutNode(block = "t3")),
+            zoomed = "t1", floating = listOf(float)), listOf("t1", "t2", "t3")))
+        // A terminal the tab holds in a minimized layer is in no layout: not asked for.
+        assertEquals(listOf("t1"), cardBlocks(WindowInfo("w", layout = LayoutNode(block = "t1")), listOf("t1", "stashed")))
+        // A tab of the session the remote shows is laid out in its windows; one of another session carries its layout.
+        assertEquals(CardTab(window("c1"), listOf("block:c1")), cardTab(other, "c", "c1"))
+        assertEquals(listOf("block:b2", "block:b2x"), cardTab(onA, "b", "b2")?.blocks)
+        assertNull(cardTab(onA, "b", "gone"))
+        assertNull(cardTab(onA, "gone", "b1"))
+    }
+
+    @Test fun cardFramesFollowTheCore() {
+        val ready = mutableSetOf<String>()
+        val swaps = mutableMapOf<String, Long>()
+        val frames = CardFrames(listOf("p", "q"), { it in ready }, { swaps[it] ?: 0L })
+        frames.read()
+        assertFalse(frames.ready)
+        ready += "p"
+        frames.read()
+        assertFalse("one of two", frames.ready)
+        // Both hold their screens: the first screen to draw. p drew before, with another surface.
+        swaps["p"] = 7
+        ready += "q"
+        frames.read()
+        assertTrue(frames.ready)
+        assertFalse(frames.drawn)
+        assertEquals(1, frames.screen)
+        swaps["q"] = 1
+        frames.read()
+        assertFalse("p has drawn nothing with this card's surface", frames.drawn)
+        swaps["p"] = 8
+        frames.read()
+        assertTrue(frames.drawn)
+        assertEquals(1, frames.screen)
+        // q's pane was made anew in the core: its frames start over, and its views are to be made anew.
+        swaps["q"] = 0
+        frames.read()
+        assertTrue(frames.ready)
+        assertFalse(frames.drawn)
+        assertEquals(2, frames.screen)
+        swaps["q"] = 1
+        frames.read()
+        assertFalse("p has not drawn since", frames.drawn)
+        swaps["p"] = 9
+        frames.read()
+        assertTrue(frames.drawn)
+        // A pane that lost its screen: not ready, and the next screen is another.
+        ready -= "p"
+        frames.read()
+        assertFalse(frames.ready)
+        assertFalse(frames.drawn)
+        ready += "p"
+        frames.read()
+        assertTrue(frames.ready)
+        assertEquals(3, frames.screen)
+        // No pane at all is never ready.
+        val none = CardFrames(emptyList(), { true }, { 1L })
+        none.read()
+        assertFalse(none.ready)
+    }
+}
