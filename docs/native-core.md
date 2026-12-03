@@ -1496,6 +1496,32 @@ exported over JNI. The app reaches them through `ui.RemoteIconRules` (`ui.Native
 in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid(columns)` returns
 `IconGrid(rows, places, columns)`); a JVM test passes its own (`FakeRemoteIconRules`).
 
+## `rex/GlobalTabs.zig` (Overview and rail wheel)
+
+One order of every tab of every session of every connected remote (#504, #507): the order the
+overview's row and grid and the rail's window wheel walk, and the feel between two places in it.
+Pure decisions, no I/O and no state; the app builds the input from each remote's state. Its tests
+are in the file (`zig build test -Dtest-filter=GlobalTabs`).
+
+- `order(gpa, input) ![]u8`: input `{"remotes":[{"remote","connected","sessions":[{"session",
+  "tabs":["window:…"]|null}]}],"shown":{"remote","session","tab"|null}|null,"newTabs":bool}`,
+  output `{"slots":[{"remote","session","tab"|null,"group"}],"shown":<index>|-1}`. Remotes keep
+  the given (sidebar) order, sessions and tabs theirs. A remote that is not connected and a
+  session whose tabs are not known add no slots. With `newTabs` each session ends with its New
+  Tab slot (`tab: null`); the wheel asks without them. `group` counts the sessions that have
+  slots, from 0, across remotes. `shown` is the shown tab's slot; a shown session without a tab
+  is its New Tab slot with `newTabs`, else -1.
+- `Feel` (`enum(u8)`): `tick` 0, `boundary` 1. `feel(from_group, to_group) Feel`: `tick` inside a
+  group, `boundary` across groups. The ends are the app's (`wheelEndFeedback`).
+
+JNI (`GlobalTabsNative`, `io.github.yhzion.velo`, in `jni.zig`): `order(json: String): String?`
+(null for input of the wrong shape) and `feel(fromGroup: Int, toGroup: Int): Int`. The app
+reaches them through `ui.GlobalTabRules` (`ui.NativeGlobalTabRules` in `ui/GlobalTabs.kt`;
+`GlobalSlot`, `GlobalOrder`, `PassFeel`); `globalInput(rows, stateOf, activeId, newTabs)` builds
+the input, sending the active remote as connected whatever its status. `passFeedback(feel, sdk)`
+in `ui/WindowWheel.kt` turns a feel into the haptic constant. A JVM test passes
+`FakeGlobalTabRules`.
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -1538,6 +1564,8 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
 `object SidebarNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_GlobalTabsNative_{order,feel}` (`rex/GlobalTabs.zig`; Kotlin
+`object GlobalTabsNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,scrollArmed,autoScroll,liftable,keepInView}`
