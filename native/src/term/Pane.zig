@@ -725,6 +725,13 @@ pub const Pane = struct {
 
     // ---------------------------------------------------------------- stream
 
+    /// A new HELLO abandons any cursor reveal pending for the previous stream.
+    pub fn beginSnapshot(self: *Pane) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.reveal_ready_cursor = false;
+    }
+
     /// READY contains the renderable screen; history follows on the same stream.
     pub fn restoreScreen(self: *Pane, bytes: []const u8) !void {
         Trace.begin("Pane.restoreScreen");
@@ -742,26 +749,30 @@ pub const Pane = struct {
     }
 
     fn decodeSnapshot(self: *Pane, bytes: []const u8, part: enum { screen, full }) !usize {
-        var dec: c.GhosttySnapshotDecoder = null;
-        if (c.ghostty_snapshot_decoder_new_buf(null, &dec, bytes.ptr, bytes.len) != c.GHOSTTY_SUCCESS)
-            return error.OutOfMemory;
-        defer c.ghostty_snapshot_decoder_free(dec);
         var term: c.GhosttyTerminal = null;
-        const r = switch (part) {
-            .screen => c.ghostty_snapshot_decoder_ready(dec, &term),
-            .full => c.ghostty_snapshot_decoder_decode(dec, &term),
-        };
-        switch (r) {
-            c.GHOSTTY_SUCCESS => {},
-            // Truncated input reports INVALID_VALUE (buffer ended before a marker).
-            c.GHOSTTY_INVALID_VALUE => return error.NeedMoreData,
-            c.GHOSTTY_OUT_OF_MEMORY => return error.OutOfMemory,
-            else => return error.InvalidSnapshot,
-        }
         var used: usize = 0;
-        if (c.ghostty_snapshot_decoder_get(dec, c.GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, &used) != c.GHOSTTY_SUCCESS) {
-            c.ghostty_terminal_free(term);
-            return error.InvalidSnapshot;
+        {
+            var dec: c.GhosttySnapshotDecoder = null;
+            if (c.ghostty_snapshot_decoder_new_buf(null, &dec, bytes.ptr, bytes.len) != c.GHOSTTY_SUCCESS)
+                return error.OutOfMemory;
+            // A READY terminal must outlive its decoder. End that borrow before
+            // publishing the terminal to the pane.
+            defer c.ghostty_snapshot_decoder_free(dec);
+            const r = switch (part) {
+                .screen => c.ghostty_snapshot_decoder_ready(dec, &term),
+                .full => c.ghostty_snapshot_decoder_decode(dec, &term),
+            };
+            switch (r) {
+                c.GHOSTTY_SUCCESS => {},
+                // Truncated input reports INVALID_VALUE (buffer ended before a marker).
+                c.GHOSTTY_INVALID_VALUE => return error.NeedMoreData,
+                c.GHOSTTY_OUT_OF_MEMORY => return error.OutOfMemory,
+                else => return error.InvalidSnapshot,
+            }
+            if (part == .full and c.ghostty_snapshot_decoder_get(dec, c.GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, &used) != c.GHOSTTY_SUCCESS) {
+                c.ghostty_terminal_free(term);
+                return error.InvalidSnapshot;
+            }
         }
 
         self.lock.lock();
@@ -772,7 +783,8 @@ pub const Pane = struct {
         self.wheel_rem = 0;
         c.ghostty_terminal_free(self.term);
         self.term = term;
-        self.reveal_ready_cursor = part == .screen;
+        // FINISH neither cancels an unseen READY nor re-arms a reveal after a pan.
+        if (part == .screen) self.reveal_ready_cursor = true;
         self.applyThemeLocked();
         self.bump();
         return used;
@@ -1131,10 +1143,12 @@ pub const Pane = struct {
         if (!std.math.isFinite(dx) or !std.math.isFinite(dy) or !std.math.isFinite(x) or !std.math.isFinite(y)) return null;
         self.lock.lock();
         defer self.lock.unlock();
+        // Cursor framing is a layout change, not unconsumed finger motion.
+        if (self.reveal_ready_cursor) self.clampPanLocked();
         self.pan_x -= dx;
         const wanted_y = self.pan_y - dy;
         self.pan_y = wanted_y;
-        self.clampPanLocked();
+        self.clampPanBoundsLocked();
         // The settle waits again from now, wherever the drag leaves the offset.
         self.scroll_last_pan_ns = monoNow();
         self.scroll_settle_start_ns = 0;
@@ -1312,6 +1326,10 @@ pub const Pane = struct {
             self.reveal_ready_cursor = false;
             self.pan_y = revealCell(self.pan_y, self.pad, self.termU16(c.GHOSTTY_TERMINAL_DATA_CURSOR_Y), self.cellSizeLocked().h, self.surface_h);
         }
+        self.clampPanBoundsLocked();
+    }
+
+    fn clampPanBoundsLocked(self: *Pane) void {
         const max_x = @max(self.contentWidthLocked() - @as(f32, @floatFromInt(self.surface_w)), 0);
         const max_y = @max(self.contentHeightLocked() - @as(f32, @floatFromInt(self.surface_h)), 0);
         self.pan_x = std.math.clamp(self.pan_x, 0, max_x);

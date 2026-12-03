@@ -225,6 +225,52 @@ fn snapshotReadyEnd(bytes: []const u8) !usize {
     return f.ready_end;
 }
 
+test "READY cursor framing is not wheel input and FINISH respects a user pan" {
+    const snapshot = try bigSnapshot(48); // cursor is on the last of 24 rows
+    defer testing.allocator.free(snapshot);
+    const end = try snapshotReadyEnd(snapshot);
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    var c: ds.Consumer = .init(testing.allocator, p);
+    defer c.deinit();
+    c.begin(1);
+    const h = p.cellSizeLocked().h;
+    p.surface_h = 4 * h;
+    p.surface_w = 200;
+    try c.feed(snapshot[0..end]);
+    p.write("\x1b[?1000h"); // a stray vertical delta would become wheel input
+    try testing.expect(p.pan(-10, 0, 0, 0) == null);
+    try testing.expectEqual(@as(f32, 10), p.pan_x);
+    const framed: f32 = @floatFromInt(20 * h);
+    try testing.expectEqual(framed, p.pan_y);
+    const dy: f32 = @floatFromInt(2 * h);
+    try testing.expect(p.pan(0, dy, 0, 0) == null);
+    try c.feed(snapshot[end..]);
+    p.clampPanLocked();
+    try testing.expectEqual(framed - dy, p.pan_y);
+}
+
+test "pending READY cursor survives FINISH before layout but not a new HELLO" {
+    const snapshot = try bigSnapshot(48);
+    defer testing.allocator.free(snapshot);
+    const end = try snapshotReadyEnd(snapshot);
+    for ([_]bool{ false, true }) |new_stream| {
+        const p = try pane.Pane.create(testing.allocator, no_glyphs);
+        defer p.destroy();
+        var c: ds.Consumer = .init(testing.allocator, p);
+        defer c.deinit();
+        c.begin(1);
+        try c.feed(snapshot[0..end]);
+        if (new_stream) c.begin(2);
+        try c.feed(if (new_stream) snapshot else snapshot[end..]);
+        const h = p.cellSizeLocked().h;
+        p.surface_h = 4 * h;
+        p.clampPanLocked();
+        const expected: f32 = if (new_stream) 0 else @floatFromInt(20 * h);
+        try testing.expectEqual(expected, p.pan_y);
+    }
+}
+
 test "Consumer shows the current screen once at READY and keeps the whole history and live suffix at FINISH" {
     const snapshot = try markedSnapshot(600, "numbered");
     defer testing.allocator.free(snapshot);

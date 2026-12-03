@@ -166,6 +166,7 @@ pub const Consumer = struct {
     /// A RESUME does not call this: the server goes on from `consumed`, so what follows
     /// belongs to the snapshot collected so far.
     pub fn begin(self: *Consumer, nonce: u64) void {
+        self.pane.beginSnapshot();
         self.consumed = 0;
         // What a stream that ended before FINISH collected goes, with its memory.
         self.snapshot.clearAndFree(self.gpa);
