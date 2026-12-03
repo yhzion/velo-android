@@ -42,6 +42,9 @@ import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.VeloButton
+import io.github.yhzion.velo.ui.theme.glass
 import io.github.yhzion.velo.ui.theme.GlassCapsule
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
@@ -116,17 +119,22 @@ internal fun emptyActions(state: UiState, removed: Boolean, sidebar: Boolean, co
 internal fun inputPausedText(status: String) = "${statusText(status)} · Input is paused"
 
 /**
- * What lies over the panes while their input is paused ([paneInputPaused]): the scrim, and at
- * the top centre [InputPausedCapsule] with the connection's [mark] (the rail's, as the remote's
- * [icon]) and its [status]. The scrim takes no touch, so the panes under it still scroll and their
- * scrollback can be read. The capsule takes the touches in its bounds and does nothing with
- * them: a tap on its text reaches no pane.
+ * The scrim leaves scrollback available. Only the notice and its reconnect button occupy
+ * touch targets; reconnect uses the same eligibility as the connection menu.
  */
 @Composable
-internal fun BoxScope.InputPausedCover(mark: ConnectionMark, status: String, radius: Dp, icon: String) {
+internal fun BoxScope.InputPausedCover(
+    mark: ConnectionMark, status: String, radius: Dp, icon: String, reason: String? = null, onReconnect: (() -> Unit)? = null,
+) {
     val sizes = VeloTheme.sizes
     Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.colors.scrim))
-    InputPausedCapsule(mark, icon, status, Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).pointerInput(Unit) {})
+    Column(Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).widthIn(max = 360.dp)
+        .glass(rounded(VeloTheme.radii.card)).pointerInput(Unit) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+        InputPausedCapsule(mark, icon, status)
+        if (!reason.isNullOrBlank()) Text(reason, Modifier.padding(horizontal = sizes.rowPadding),
+            color = VeloTheme.surface.onGlass, style = VeloTheme.type.caption)
+        if (mark.canReconnect && onReconnect != null) VeloButton("Reconnect", onReconnect, kind = ButtonKind.Text)
+    }
 }
 
 /**

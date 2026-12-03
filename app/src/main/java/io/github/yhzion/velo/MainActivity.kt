@@ -31,6 +31,7 @@ import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.ui.FoldInfo
 import io.github.yhzion.velo.ui.LocalMacroKeys
 import io.github.yhzion.velo.ui.MovePaneModifiers
+import io.github.yhzion.velo.ui.PairingConnection
 import io.github.yhzion.velo.ui.PairingScreen
 import io.github.yhzion.velo.ui.PaneShortcutModifiers
 import io.github.yhzion.velo.ui.PaneMenuShortcut
@@ -158,7 +159,8 @@ class MainActivity : ComponentActivity() {
     private fun Screens(gate: PaneNotificationGate?) {
         var settings by rememberSaveable { mutableStateOf(false) }
         var tailscale by rememberSaveable { mutableStateOf(false) }
-        var pairing by remember { mutableStateOf(false) }
+        var pairing by rememberSaveable { mutableStateOf(false) }
+        val paired = app.pairingRemoteId?.let(app::savedConnection)
         // A computer the start screen's Connect saved, while its first connection is under way (step 3).
         // Kept when the activity is made again, as the connection is: else the workspace would take step 3's place.
         var opening by rememberSaveable(stateSaver = StartOpeningSaver) { mutableStateOf<StartOpening?>(null) }
@@ -167,12 +169,13 @@ class MainActivity : ComponentActivity() {
         BackHandler(settings && !pairing) { settings = false }
         BackHandler(tailscale && !pairing) { tailscale = false }
         BackHandler(pairing) { pairing = false }
+        BackHandler(paired != null) { app.finishPairing() }
         val conn = app.active
         // Each of these screens takes the workspace's place and its pane views go, which closes
         // no pane: back on the workspace they are shown as they were and take no terminal
         // (`PaneCover`). Told while composing, because the views ask as this composition removes them.
         // Settings open over the screen as a sheet: the workspace stays, and so do its pane views.
-        if (pairing || tailscale) conn?.cover?.begin()
+        if (pairing || tailscale || paired != null) conn?.cover?.begin()
         val notice = gate != null && (!gate.opened || conn == null)
         val openingView = openingView(opening != null && conn != null, connected = conn?.connected == true,
             failed = conn?.failure != null, slow = openingSlow)
@@ -180,9 +183,9 @@ class MainActivity : ComponentActivity() {
         if (opening != null && openingView == OpeningView.None) SideEffect { opening = null }
         when {
             notice -> PaneNotificationNotice(gate!!)
-            // A remote added by its QR code is shown at once: the screens above it close.
+            paired != null -> PairingConnection(app, paired, app::finishPairing)
             pairing -> PairingScreen(
-                add = { app.addRemote("", it) },
+                add = { app.pairRemote("", it) },
                 onDone = { pairing = false; settings = false },
                 onBack = { pairing = false },
             )
@@ -208,9 +211,9 @@ class MainActivity : ComponentActivity() {
                     onSettings = { settings = true }, onTailscale = { tailscale = true })
             }
         }
-        if (settings && !notice && !pairing && !tailscale) SettingsSheet(app, onClose = { settings = false })
+        if (settings && !notice && !pairing && !tailscale && paired == null) SettingsSheet(app, onClose = { settings = false })
         // First time a remote is connected: ask whether Velo may stay connected off screen.
-        if (!notice && !pairing && !tailscale && conn?.connected == true) BackgroundPrompt(app)
+        if (!notice && !pairing && !tailscale && paired == null && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.
         SshQuestionDialog(app.sshQuestions)
     }

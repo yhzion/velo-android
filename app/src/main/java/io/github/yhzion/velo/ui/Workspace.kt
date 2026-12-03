@@ -252,8 +252,8 @@ internal fun Workspace(
     // area already says what happened.
     val covered = paused && !removedActive
     /** Save a remote; when that changes the remote drawn here (the removed one saved again), the rule of [showing] applies. */
-    fun addRemote(label: String, url: String): String? {
-        val taken = app.addRemote(label, url)
+    fun addRemote(label: String, url: String, pairing: Boolean = false): String? {
+        val taken = if (pairing) app.pairRemote(label, url) else app.addRemote(label, url)
         if (app.active !== conn) showing {}()
         return taken
     }
@@ -433,6 +433,13 @@ internal fun Workspace(
         pendingMove = PendingMove(block, place, before, SystemClock.uptimeMillis())
         return true
     }
+    var localView by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    val minimizedTerminals = if (window == null || window.minimizedBlocks.isEmpty()) emptyList() else {
+        val terminals = state.sessions.firstOrNull { it.id == state.session }?.tabs?.firstOrNull { it.id == window.id }?.terminalBlocks.orEmpty()
+        window.minimizedBlocks.filter { it in terminals }
+    }
+    val openLocalView = localView?.takeIf { connected && it in minimizedTerminals }
+    LaunchedEffect(openLocalView) { if (openLocalView == null) localView = null }
     var pickingPane by remember(conn, state.session, window?.id) { mutableStateOf(false) }
     val visiblePanes = window?.let(::keyboardPaneBlocks).orEmpty()
     val focused = state.focused?.takeIf { it in visiblePanes } ?: visiblePanes.firstOrNull()
@@ -590,7 +597,7 @@ internal fun Workspace(
     // An overlay of the workspace is open: the palette, a dialog, a menu of a pane (its own or
     // the rail's) or the pane picker. Each is a window of its own over the panes, which takes the
     // keys and the soft keyboard. A pane being moved across the overview holds them back as well.
-    val overlayOpen = pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
+    val overlayOpen = openLocalView != null || pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
         copyModeFor != null ||
         confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
         linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
@@ -671,10 +678,17 @@ internal fun Workspace(
             if (s.tapGestures && !exploring) s.doubleTapKey to s.tripleTapKey else null
         }
     }
+    if (openLocalView != null && window != null) MinimizedTerminalView(
+        conn, openLocalView, zoomPaneName(conn.state, window, openLocalView), onClose = { localView = null },
+        onRestore = {
+            localView = null
+            conn.state.session?.let { conn.showMinimized(it, window.id, openLocalView) }
+        },
+    )
     if (pickingPane) {
-        KeyboardPanePicker(keyboardPanes, tabPanes, focused, conn.state.blocks, onDismiss = { pickingPane = false }) { block ->
+        KeyboardPanePicker(keyboardPanes, tabPanes, focused, conn.state.blocks, minimized = minimizedTerminals, onDismiss = { pickingPane = false }) { block ->
             pickingPane = false
-            menuFor = block
+            if (block in minimizedTerminals) localView = block else menuFor = block
         }
     }
 
@@ -986,13 +1000,17 @@ internal fun Workspace(
                         }
                     }
                     // The panes stay to be read; the cover says that nothing typed reaches them.
-                    if (covered && window != null && drawsPanes(window)) InputPausedCover(mark, state.status, radius, icon = activeRemote?.icon.orEmpty())
+                    if (covered && window != null && drawsPanes(window)) InputPausedCover(
+                        mark, state.status, radius, activeRemote?.icon.orEmpty(), notice?.text,
+                        onReconnect = { app.reconnect(conn) },
+                    )
                     // The row of capsules is a child of this box: a drag drops it at the nearest of its four places in this box.
                     // At a top corner the row starts below the panes' move handles and the input-paused capsule (top centre).
                     val topClearance = maxOf(PaneHandleStrip, sizes.overlayMargin + sizes.capsule)
                     // One row per tab: another tab shown during a drag ends it, and the row goes back with nothing saved.
                     if (window != null && hasMinimized) key(window.id) {
                         ShownMinimizedPanes(
+                            viewLocal = { localView = it }, terminals = minimizedTerminals,
                             conn = conn,
                             connected = connected,
                             windowId = window.id,
@@ -1262,6 +1280,8 @@ internal fun Workspace(
         } else null) + window?.let { focusPaneCommands(it, live, focused) }.orEmpty().map { c ->
             // What a tap on that pane does: it leaves the pane a notification opened, then moves the focus.
             PaletteCommand(c.label, connected) { notification?.leave?.invoke(); conn.op("focus", "block" to c.block) }
+        } + minimizedTerminals.map { block ->
+            PaletteCommand("View on This Device: ${paneName(live.blocks[block])}", connected) { localView = block }
         } + window?.let { fullScreenPaneCommands(it, live) }.orEmpty().map { c ->
             // What the minimap's picker does with that pane (#157): it leaves the pane a notification opened, too.
             PaletteCommand(c.label, connected) { notification?.leave?.invoke(); conn.op("zoom", "block" to c.block) }
@@ -1353,7 +1373,7 @@ internal fun Workspace(
         }
     }
     // Both dialogs act on the sidebar's rows: a sidebar that covers the panes stays open behind them.
-    if (adding) AddRemoteDialog(add = ::addRemote, onDismiss = { adding = false })
+    if (adding) AddRemoteDialog(add = { label, url -> addRemote(label, url, pairing = true) }, onDismiss = { adding = false })
     removing?.let { remote ->
         // Removing the remote drawn here empties the panes: that follows the rule of showing().
         val remove = if (remote == activeRemote) showing { app.removeRemote(remote.id) } else ({ app.removeRemote(remote.id) })
@@ -1443,6 +1463,7 @@ private fun ShownCaption(
  */
 @Composable
 private fun ShownMinimizedPanes(
+    viewLocal: (String) -> Unit, terminals: List<String>,
     conn: HostConnection,
     connected: Boolean,
     windowId: String,
@@ -1462,6 +1483,7 @@ private fun ShownMinimizedPanes(
     if (shown.isEmpty()) return
     MinimizedPanes(
         capsules = shown,
+        viewLocal = { c -> if (c.block in terminals) ({ viewLocal(c.block) }) else null },
         enabled = connected,
         onShow = { c -> conn.state.session?.let { conn.showMinimized(it, windowId, c.block) } },
         corner = corner,

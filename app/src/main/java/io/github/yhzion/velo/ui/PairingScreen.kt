@@ -12,6 +12,12 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalUriHandler
+import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.TailnetState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -64,6 +70,7 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
     var address by remember { mutableStateOf(RemoteAddressInput()) }
     var taken by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
+    var cameraUnavailable by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { scanning = it; cameraDenied = !it }
     fun submit(accepted: String?) {
@@ -103,11 +110,17 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(s.gap), verticalArrangement = Arrangement.spacedBy(s.gap)) {
                 VeloButton("Add", { submit(address.acceptedUrl) }, kind = ButtonKind.Primary, enabled = address.acceptedUrl != null)
                 VeloButton("Scan QR code", onClick = {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    cameraUnavailable = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                    if (cameraUnavailable) cameraDenied = false
+                    else if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                         scanning = true
                         cameraDenied = false
                     } else permission.launch(Manifest.permission.CAMERA)
                 })
+            }
+            if (cameraUnavailable) {
+                Text(CameraUnavailableMessage, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = c.secondary)
             }
             if (cameraDenied) {
                 Spacer(Modifier.height(s.overlayPadding))
@@ -118,7 +131,7 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
     val camera: @Composable (Modifier) -> Unit = { modifier ->
         if (scanning) {
             Box(modifier.clip(rounded(VeloTheme.radii.card))) {
-                QrScanner { payloads ->
+                QrScanner(onUnavailable = { scanning = false; cameraUnavailable = true }) { payloads ->
                     scanning = false
                     val scanned = address.scan(payloads)
                     address = scanned
@@ -142,6 +155,44 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
         }
     }
 }
+
+/** Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. */
+internal fun pairingOffersLogin(failure: io.github.yhzion.velo.ConnectionFailure?, state: TailnetState): Boolean =
+    state !is TailnetState.Running && failure != null && (failure.code == "unreachable" ||
+        failure.code == "connect_failed" && !failure.text.contains("(HTTP "))
+
+/** Keep the saved address while an optional Tailscale login opens the route to it. */
+@Composable
+internal fun PairingConnection(app: AppController, conn: HostConnection, onDone: () -> Unit) {
+    val state = Tailnet.state
+    val login = rememberTailnetLogin(app)
+    val uri = LocalUriHandler.current
+    val failure = conn.failure
+    val done by rememberUpdatedState(onDone)
+    LaunchedEffect(conn.connected) { if (conn.connected) done() }
+    DisposableEffect(login) { onDispose { login.done(); login.cancel() } }
+    val waiting = login.wanted || login.waitingFor != null
+    val offerLogin = pairingOffersLogin(failure, state)
+    Column(Modifier.fillMaxSize().background(VeloTheme.surface.surface).windowInsetsPadding(WindowInsets.safeDrawing)
+        .verticalScroll(rememberScrollState()).padding(VeloTheme.sizes.rowPadding),
+        verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.menuPadding, Alignment.CenterVertically)) {
+        Text(conn.url, style = VeloTheme.type.screenTitle, color = VeloTheme.surface.text)
+        Text(if (waiting) "Waiting for Tailscale login…" else failure?.text ?: statusText(conn.state.status),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.secondary)
+        if (offerLogin || waiting) {
+            val page = loginPageAgain(state)
+            VeloButton(if (login.waitingFor != null) "Open the login page again" else "Log in to Tailscale",
+                { if (page == null) login.start() else login.open(uri, page) }, enabled = !login.wanted, kind = ButtonKind.Primary)
+            login.unopened?.let { SelectionContainer { Text("Open in a browser: $it") } }
+        }
+        if (connectionPhase(conn.state.status, false).canReconnect && !waiting) {
+            VeloButton("Reconnect", { app.reconnect(conn) })
+        }
+        VeloButton("Done", onDone, kind = ButtonKind.Text)
+    }
+}
+
+internal const val CameraUnavailableMessage = "No camera is available. Type the address instead."
 
 /** Said when the camera permission was denied: scanning cannot start, and only the system settings can allow it. */
 const val CAMERA_DENIED_MESSAGE = "Camera access is off. Allow it in Settings to scan a code."
@@ -174,7 +225,7 @@ fun CameraDeniedNotice(onGranted: () -> Unit) {
 
 /** The back camera, reporting the decoded QR payloads from one frame for the form to validate. */
 @Composable
-internal fun QrScanner(onCodes: (List<String>) -> Unit) {
+internal fun QrScanner(onUnavailable: () -> Unit, onCodes: (List<String>) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -186,6 +237,7 @@ internal fun QrScanner(onCodes: (List<String>) -> Unit) {
     val analysis = remember {
         ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
     }
+    val unavailable by rememberUpdatedState(onUnavailable)
     val reportCodes by rememberUpdatedState(onCodes)
     val future = remember(context) { ProcessCameraProvider.getInstance(context) }
     DisposableEffect(Unit) {
@@ -203,7 +255,12 @@ internal fun QrScanner(onCodes: (List<String>) -> Unit) {
         val view = PreviewView(ctx)
         future.addListener({
             if (stopped.get()) return@addListener
-            val provider = future.get()
+            val provider = try {
+                future.get()
+            } catch (_: java.util.concurrent.ExecutionException) {
+                unavailable()
+                return@addListener
+            }
             preview.surfaceProvider = view.surfaceProvider
             analysis.setAnalyzer(executor) { proxy ->
                 val source = synchronized(frameLock) {
@@ -227,7 +284,17 @@ internal fun QrScanner(onCodes: (List<String>) -> Unit) {
                     }
                 }
             }
-            provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            try {
+                val lens = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) CameraSelector.DEFAULT_BACK_CAMERA
+                    else CameraSelector.DEFAULT_FRONT_CAMERA
+                provider.bindToLifecycle(owner, lens, preview, analysis)
+            } catch (_: androidx.camera.core.CameraInfoUnavailableException) {
+                unavailable()
+            } catch (_: IllegalArgumentException) {
+                unavailable()
+            } catch (_: IllegalStateException) {
+                unavailable()
+            }
         }, ContextCompat.getMainExecutor(ctx))
         view
     }, modifier = Modifier.fillMaxSize())

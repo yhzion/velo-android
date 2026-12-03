@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.CapsuleCorner
@@ -651,6 +652,20 @@ class AppController(
      * (nothing changes), else null. No server is told.
      */
     fun addRemote(label: String, url: String): String? = remotes.add(label, url)
+
+    /** The remote just saved by an address form, while its first connection or login finishes. */
+    var pairingRemoteId by mutableStateOf<String?>(null)
+        private set
+
+    fun pairRemote(label: String, url: String): String? {
+        val existing = addRemote(label, url)
+        if (existing == null && (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("ssh://"))) {
+            pairingRemoteId = remoteWithUrl(saved, url)?.id
+        }
+        return existing
+    }
+
+    fun finishPairing() { pairingRemoteId = null }
 
     /** Rename the saved remote [id] on this phone; a blank [label] changes nothing. No server is told. */
     fun renameRemote(id: String, label: String) = remotes.rename(id, label)
