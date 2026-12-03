@@ -21,7 +21,8 @@ import kotlinx.serialization.json.putJsonObject
 /**
  * A place of the order: the tab [tab] of the session [session] on the remote whose row id is [remote]
  * ([Remote.id]). A null [tab] is that session's New Tab card. [group] numbers the sessions that have places, from 0,
- * across remotes: two places of one group are tabs of one session.
+ * across remotes: two places of one group are tabs of one session. Groups compare only within one [GlobalOrder]
+ * (with and without New Tab cards an empty session differs); a session is found again by [remote] and [session].
  */
 @Serializable
 data class GlobalSlot(val remote: String, val session: String, val tab: String?, val group: Int)

@@ -18,6 +18,8 @@
 //! `newTabs` each session ends with its New Tab slot (`tab: null`); the wheel asks without them.
 //! `group` numbers the sessions that have slots, from 0, across remotes: two slots of one group
 //! are tabs of one session, and passing between groups crosses a session (or remote) boundary.
+//! Groups compare only within one answer (with and without `newTabs` an empty session differs):
+//! a session is found again by its `remote` and `session`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

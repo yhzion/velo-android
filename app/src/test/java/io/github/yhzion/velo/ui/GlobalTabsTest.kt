@@ -42,7 +42,7 @@ class GlobalTabsTest {
         session = "session:v",
         window = "window:v1",
     )
-    private val offState = UiState(status = "offline", sessions = listOf(SessionInfo("session:x", "x", tabs("window:x1"))))
+    private val offState = UiState(status = "reconnecting", sessions = listOf(SessionInfo("session:x", "x", tabs("window:x1"))))
 
     private fun parse(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
     private fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
@@ -74,7 +74,7 @@ class GlobalTabsTest {
         val input = parse(globalInput(listOf(mac, off, nothing), { states[it] }, activeId = null, newTabs = false))
         val connected = input.remotes().associate { it.str("remote") to it.getValue("connected").jsonPrimitive.boolean }
         assertEquals(mapOf("r-mac" to true, "r-off" to false, "r-none" to false), connected)
-        // A remote with no state lists no session; an offline one still says what it knows.
+        // A remote with no state lists no session; one reconnecting is not connected and still says what it knows.
         assertEquals(emptyList<JsonObject>(), input.remotes()[2].sessions())
         assertEquals(listOf("session:x"), input.remotes()[1].sessions().map { it.str("session") })
         assertEquals(false, input.getValue("newTabs").jsonPrimitive.boolean)
@@ -107,8 +107,9 @@ class GlobalTabsTest {
     }
 
     @Test
-    fun aFilterOrAFoldChangesNothing() {
-        // The sidebar folds and filters from its own state; the order reads only the remote's state.
+    fun topLevelWindowsDoNotChangeTheOrder() {
+        // Tabs come from sessionTabOrder, not the shown session's top-level windows. Folds and the filter are not
+        // arguments at all: the sidebar keeps them, the order reads only the remote's state.
         val withWindows = macState.copy(windows = listOf(WindowInfo("window:b1")))
         assertEquals(
             globalInput(listOf(mac), { macState }, "r-mac", true),

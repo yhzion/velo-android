@@ -1,8 +1,9 @@
 package io.github.yhzion.velo.ui
 
 /**
- * The order of every tab for a JVM test, which cannot load the core: the answers the test chose, never the rules
- * again (`native/src/rex/GlobalTabs.zig` and its tests hold them). It keeps the input of each [order] question.
+ * The order of every tab for a JVM test, which cannot load the core: the answers the test chose, never the order's
+ * rules again (`native/src/rex/GlobalTabs.zig` and its tests hold them). It keeps the input of each [order] question.
+ * [feels] defaults to what the core answers today; a test of the feel itself should set it.
  */
 class FakeGlobalTabRules(
     /** What [order] gives. */
