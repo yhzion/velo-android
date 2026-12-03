@@ -521,8 +521,8 @@ internal fun RailScrubber(
             }
             if (charge > 0f) {
                 // The ring that fills while the press becomes a long press.
-                val at = Offset(size.width / 2, pressY.coerceIn(ChargeRadius.toPx(), size.height - ChargeRadius.toPx()))
                 val r = ChargeRadius.toPx()
+                val at = Offset(size.width / 2, chargeCentre(pressY, size.height, r))
                 val a = (charge * 4f).coerceIn(0f, 1f)
                 drawCircle(colors.text.copy(alpha = 0.14f * a), r, at, style = Stroke(ChargeStroke.toPx()))
                 drawArc(colors.accent.copy(alpha = a), -90f, 360f * charge, false, Offset(at.x - r, at.y - r), Size(2 * r, 2 * r),

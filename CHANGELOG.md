@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+- Velo no longer closes when you long-press the rail in landscape.
+
 ## 2.24.0 - 2026-12-04
 
 ### Added

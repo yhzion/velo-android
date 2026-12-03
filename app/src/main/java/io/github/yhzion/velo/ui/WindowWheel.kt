@@ -64,6 +64,14 @@ internal fun wheelRubber(over: Float): Float = (1f - 1f / (over.coerceAtLeast(0f
 internal fun pressCharge(heldMs: Long, longPressMs: Long): Float =
     if (longPressMs <= ChargeDelayMs) 1f else ((heldMs - ChargeDelayMs).toFloat() / (longPressMs - ChargeDelayMs)).coerceIn(0f, 1f)
 
+/**
+ * Where the ring's middle stands on a strip [height] px tall, px: at the press ([pressY]), kept [radius] inside the strip;
+ * in the middle of a strip shorter than the ring. In landscape the rail's buttons can leave the strip no room at all, and
+ * a press beside the page counter still reaches it through its touch target (#534).
+ */
+internal fun chargeCentre(pressY: Float, height: Float, radius: Float): Float =
+    if (height < 2 * radius) height / 2 else pressY.coerceIn(radius, height - radius)
+
 /** What the strip makes of a finger that has not yet held long enough to turn the wheel. */
 internal enum class StripFinger {
     /** Still: it may become the wheel's. */

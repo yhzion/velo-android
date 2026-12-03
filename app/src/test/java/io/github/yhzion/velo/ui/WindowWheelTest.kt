@@ -137,6 +137,23 @@ class WindowWheelTest {
     }
 
     @Test
+    fun theRingStandsAtThePressKeptInsideTheStrip() {
+        assertEquals(100f, chargeCentre(100f, 400f, 60.5f), 0f)
+        assertEquals(60.5f, chargeCentre(10f, 400f, 60.5f), 0f)
+        assertEquals(339.5f, chargeCentre(395f, 400f, 60.5f), 0f)
+        // Just room for the ring: it stands in the middle.
+        assertEquals(60.5f, chargeCentre(10f, 121f, 60.5f), 0f)
+    }
+
+    @Test
+    fun theRingOnAStripWithNoRoomStandsInItsMiddle() {
+        // #534: in landscape the rail's buttons leave the strip 0 px tall, and a press beside the page counter reaches
+        // it through its touch target. The ring drew at an empty range and Velo closed.
+        assertEquals(0f, chargeCentre(30f, 0f, 60.5f), 0f)
+        assertEquals(50f, chargeCentre(30f, 100f, 60.5f), 0f)
+    }
+
+    @Test
     fun aFingerScrollsOncePastTheSlopAndIsGoneWhenLiftedOrJoined() {
         assertEquals(StripFinger.Holding, stripFinger(2f, 3f, slop = 8f, pressed = true, fingers = 1))
         assertEquals(StripFinger.Scrolls, stripFinger(0f, -9f, slop = 8f, pressed = true, fingers = 1))
