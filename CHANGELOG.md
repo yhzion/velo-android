@@ -4,6 +4,14 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Read live output from a minimized terminal on this device while the pane stays minimized on your other devices.
+- When a terminal disconnects, read the cause and reconnect above its scrollback.
+- If a remote added by QR code or address is unreachable, you can log in to Tailscale and continue connecting to the same remote.
+
+### Fixed
+- If no camera is available to scan a pairing code, Velo now offers address entry.
+
 ## 2.23.0 - 2026-12-03
 
 ### Added
