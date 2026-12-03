@@ -93,6 +93,25 @@ class GlobalTabsTest {
     }
 
     @Test
+    fun globalInputSendsAShownSessionWithoutATab() {
+        // The active remote shows an empty session: it goes with no tab, and the core gives its New Tab card (D5).
+        val empty = macState.copy(session = "session:e", window = null)
+        val shown = parse(globalInput(listOf(mac), { empty }, activeId = "r-mac", newTabs = true)).getValue("shown").jsonObject
+        assertEquals(listOf("r-mac", "session:e"), listOf(shown.str("remote"), shown.str("session")))
+        assertEquals(JsonNull, shown.getValue("tab"))
+    }
+
+    @Test
+    fun theActiveRemoteStaysConnectedWhileItReconnects() {
+        val states = mapOf(mac to macState.copy(status = "reconnecting"), off to offState)
+        val input = parse(globalInput(listOf(mac, off), { states[it] }, activeId = "r-mac", newTabs = false))
+        val connected = input.remotes().associate { it.str("remote") to it.getValue("connected").jsonPrimitive.boolean }
+        // The active one keeps its slots (D5); another reconnecting remote leaves the order.
+        assertEquals(mapOf("r-mac" to true, "r-off" to false), connected)
+        assertEquals(listOf("window:b2", "window:b1"), input.remotes()[0].sessions()[0].tabs())
+    }
+
+    @Test
     fun globalInputHasNoShownTabWithoutOne() {
         val states = mapOf(mac to macState)
         for (input in listOf(

@@ -16,6 +16,8 @@
 //! Remotes come in the given order (the sidebar's), sessions and tabs in theirs. A remote that is
 //! not connected, and a session whose tabs are not known yet (`tabs: null`), add no slots. With
 //! `newTabs` each session ends with its New Tab slot (`tab: null`); the wheel asks without them.
+//! `shown` is the shown tab's slot; a shown session with no shown tab (`tab: null`) is its New Tab
+//! slot, and so has none without `newTabs`.
 //! `group` numbers the sessions that have slots, from 0, across remotes: two slots of one group
 //! are tabs of one session, and passing between groups crosses a session (or remote) boundary.
 //! Groups compare only within one answer (with and without `newTabs` an empty session differs):
@@ -90,7 +92,10 @@ pub fn order(gpa: Allocator, input: []const u8) ![]u8 {
                 if (shown < 0 and isShown(in.shown, r.remote, s.session, t)) shown = @intCast(slots.items.len);
                 try slots.append(gpa, .{ .remote = r.remote, .session = s.session, .tab = t, .group = group });
             }
-            if (in.newTabs) try slots.append(gpa, .{ .remote = r.remote, .session = s.session, .tab = null, .group = group });
+            if (in.newTabs) {
+                if (shown < 0 and isShown(in.shown, r.remote, s.session, null)) shown = @intCast(slots.items.len);
+                try slots.append(gpa, .{ .remote = r.remote, .session = s.session, .tab = null, .group = group });
+            }
             group += 1;
         }
     }
@@ -98,10 +103,14 @@ pub fn order(gpa: Allocator, input: []const u8) ![]u8 {
     return std.json.Stringify.valueAlloc(gpa, .{ .slots = slots.items, .shown = shown }, .{});
 }
 
-fn isShown(shown: ?ShownIn, remote: []const u8, session: []const u8, tab: []const u8) bool {
+/// Whether the slot of `tab` (null: the New Tab slot) in `session` on `remote` is the shown place.
+/// A shown session without a shown tab is its New Tab slot (decision D5).
+fn isShown(shown: ?ShownIn, remote: []const u8, session: []const u8, tab: ?[]const u8) bool {
     const s = shown orelse return false;
-    const t = s.tab orelse return false;
-    return std.mem.eql(u8, s.remote, remote) and std.mem.eql(u8, s.session, session) and std.mem.eql(u8, t, tab);
+    if (!std.mem.eql(u8, s.remote, remote) or !std.mem.eql(u8, s.session, session)) return false;
+    const want = s.tab orelse return tab == null;
+    const have = tab orelse return false;
+    return std.mem.eql(u8, want, have);
 }
 
 // ---- tests ----
@@ -259,9 +268,9 @@ test "shown is the shown tab's slot, -1 without one" {
         \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":["window:1"]}]}],
         \\ "shown":{"remote":"mac","session":"session:a","tab":"window:9"},"newTabs":true}
         ,
-        // A shown session with no shown tab never lands on its New Tab slot.
+        // A shown session with no shown tab has no slot without New Tab slots (the wheel).
         \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":[]}]}],
-        \\ "shown":{"remote":"mac","session":"session:a","tab":null},"newTabs":true}
+        \\ "shown":{"remote":"mac","session":"session:a","tab":null},"newTabs":false}
         ,
         // The shown session's tabs are not known yet.
         \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":null}]}],
@@ -273,6 +282,38 @@ test "shown is the shown tab's slot, -1 without one" {
         defer none.deinit();
         try testing.expectEqual(@as(i64, -1), none.value.shown);
     }
+}
+
+test "a shown session with no shown tab is its New Tab slot when asked" {
+    const input =
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[
+        \\  {"session":"session:a","tabs":["window:1"]},
+        \\  {"session":"session:e","tabs":[]}]}],
+        \\ "shown":{"remote":"mac","session":"session:e","tab":null},"newTabs":true}
+    ;
+    const with = try orderOf(input);
+    defer with.deinit();
+    // session:a's tab and New Tab come first; session:e has only its New Tab slot.
+    try testing.expectEqual(@as(i64, 2), with.value.shown);
+    try expectSlot(with.value.slots[2], "mac", "session:e", null, 1);
+
+    // A session with tabs but none shown lands on its New Tab slot too, never on a tab.
+    const tabs = try orderOf(
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[{"session":"session:a","tabs":["window:1","window:2"]}]}],
+        \\ "shown":{"remote":"mac","session":"session:a","tab":null},"newTabs":true}
+    );
+    defer tabs.deinit();
+    try testing.expectEqual(@as(i64, 2), tabs.value.shown);
+
+    // Without New Tab slots (the wheel) it has none.
+    const wheel = try orderOf(
+        \\{"remotes":[{"remote":"mac","connected":true,"sessions":[
+        \\  {"session":"session:a","tabs":["window:1"]},
+        \\  {"session":"session:e","tabs":[]}]}],
+        \\ "shown":{"remote":"mac","session":"session:e","tab":null},"newTabs":false}
+    );
+    defer wheel.deinit();
+    try testing.expectEqual(@as(i64, -1), wheel.value.shown);
 }
 
 test "groups count sessions across remotes" {

@@ -71,25 +71,28 @@ internal fun readGlobalOrder(text: String?): GlobalOrder {
 
 /**
  * The core's input for the order of every tab of [rows] (the sidebar's remotes, in its order). [stateOf] gives a
- * remote's state, null for one with no connection; a remote is connected when its state's status is "connected".
+ * remote's state, null for one with no connection; a remote is connected when its state's status is "connected",
+ * and the active remote always is (decision D5: it stays while it reconnects).
  * Sessions come from the state's list, tabs from [sessionTabOrder]: what the sidebar folds or its filter hides
- * changes nothing. A session whose tabs are not known goes with `tabs: null`. The shown tab is the one the remote
- * [activeId] shows ([shownTabId]), none without it. [newTabs] asks for each session's New Tab card.
+ * changes nothing. A session whose tabs are not known goes with `tabs: null`. The shown place is the session and
+ * tab the remote [activeId] shows ([shownTabId]); a shown session with no tab goes with `tab: null`, which the core
+ * reads as its New Tab card (D5). None while that remote shows no session. [newTabs] asks for each session's New Tab card.
  */
 fun globalInput(rows: List<Remote>, stateOf: (Remote) -> UiState?, activeId: String?, newTabs: Boolean): String {
-    var shown: Triple<String, String, String>? = null
+    var shown: Triple<String, String, String?>? = null
     val input = buildJsonObject {
         putJsonArray("remotes") {
             for (row in rows) {
                 val state = stateOf(row)
                 if (row.id == activeId && state != null) {
+                    // A shown session with no shown tab still goes: the core gives its New Tab card (D5).
                     val session = state.session
-                    val tab = shownTabId(state)
-                    if (session != null && tab != null) shown = Triple(row.id, session, tab)
+                    if (session != null) shown = Triple(row.id, session, shownTabId(state))
                 }
                 addJsonObject {
                     put("remote", row.id)
-                    put("connected", state?.status == "connected")
+                    // The active remote stays in the order while it reconnects, as the session strip keeps it (D5).
+                    put("connected", state?.status == "connected" || row.id == activeId)
                     putJsonArray("sessions") {
                         if (state != null) for (s in state.sessions) addJsonObject {
                             put("session", s.id)
@@ -105,7 +108,7 @@ fun globalInput(rows: List<Remote>, stateOf: (Remote) -> UiState?, activeId: Str
         else putJsonObject("shown") {
             put("remote", at.first)
             put("session", at.second)
-            put("tab", at.third)
+            if (at.third == null) put("tab", JsonNull) else put("tab", at.third)
         }
         put("newTabs", newTabs)
     }
