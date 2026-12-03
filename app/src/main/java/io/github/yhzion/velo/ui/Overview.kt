@@ -628,6 +628,18 @@ internal class OverviewState(
     /** The session whose row the open overview waits for after a switch of remote (#236); null for any session's. */
     private var awaited: String? = null
     private var arrivalWait: Job? = null
+    /**
+     * The tab a row came to rest on, on another remote (#523): this remote was told to show it ([Arrival.tab]). Its card
+     * is in the middle from the first frame of the awaited session's row, and stays there until the server shows that
+     * tab, for [SELECT_WAIT_MS] at most; null once it does, or for a chip's session.
+     */
+    private var arrivedTab: String? = null
+    private var arrivedWait: Job? = null
+
+    private fun endArrived() {
+        arrivedTab = null
+        arrivedWait?.cancel()
+    }
     /** New Session was tapped and its session has not come yet: a second tap makes no second one. */
     private var newSessionWait: Job? = null
     /**
@@ -813,6 +825,7 @@ internal class OverviewState(
             rowHeld = false
             unfront()
             endLanding()
+            endArrived()
             // Closed: the next opening is the row's or the grid's again, unless the rail opens it as its wheel.
             if (goal == 0f) {
                 wheel = false
@@ -1120,6 +1133,7 @@ internal class OverviewState(
         // The session chosen on another remote's strip is not awaited any more: the row of the one asked for now drops in.
         awaited = null
         arrivalWait?.cancel()
+        endArrived()
         choose(null)
         askedFrom = conn.state.session
         stayOpen()
@@ -1129,6 +1143,7 @@ internal class OverviewState(
     private fun stopAwaiting() {
         awaited = null
         arrivalWait?.cancel()
+        endArrived()
         choose(null)
         if (awaitingRow && arrangedRow.isNotEmpty()) {
             awaitingRow = false
@@ -1542,6 +1557,16 @@ internal class OverviewState(
             shiftMotion.clear()
             shifts.clear()
             if (rowArrived(awaited, session, row)) {
+                // The row came to rest on one of these tabs, on another remote (#523): its card is in the middle as the
+                // row drops in, though the server shows that tab only after its session. A tab that went has none.
+                val landedOn = arrivedTab?.takeIf { session == awaited }?.let(row::indexOf)?.takeIf { it >= 0 }
+                if (landedOn != null) {
+                    scroll = cardScroll(landedOn, anchor, stage)
+                    arrivedWait = scope.launch {
+                        delay(SELECT_WAIT_MS)
+                        arrivedTab = null
+                    }
+                } else endArrived()
                 awaitingRow = false
                 awaited = null
                 arrivalWait?.cancel()
@@ -1773,10 +1798,16 @@ internal class OverviewState(
             close()
             return
         }
+        // The tab the row came to rest on, on another remote (#523): its card is in the middle already.
+        val landedOn = arrivedTab
+        if (id == landedOn) endArrived()
         if (id == anchor) return
         resetPage()
         val first = anchor == null
         rebase(id)
+        // Its session's own tab is shown first, the tab landed on after it: the row waits on that tab's card, where
+        // the rebase kept it.
+        if (landedOn != null && id != landedOn && !awaitingRow) return
         // Another device's selection does not move the row from under a dragged card.
         if (!first && progress > 0f && tabDrag == null && !wheel) throwRow(0f, to = 0f)
     }
@@ -1956,6 +1987,7 @@ internal class OverviewState(
             drop = 1f
             awaitingRow = true
             awaited = arrival.session
+            arrivedTab = arrival.tab
             chosen = arrival.session
             // A session that does not come (closed meanwhile) holds no row back: the row shown drops in.
             arrivalWait = scope.launch {

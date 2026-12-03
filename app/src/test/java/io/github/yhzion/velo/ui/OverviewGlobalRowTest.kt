@@ -128,8 +128,11 @@ class OverviewGlobalRowTest {
         compose.waitForIdle()
     }
 
-    /** The stage alone, open, over r1 with the order [order]. */
-    private fun stage(order: GlobalOrder, state: UiState = onA): HostConnection {
+    /**
+     * The stage alone, open, over r1 with the order [order]. With [arrival] r1 is the remote a row on another one came
+     * to rest on: its overview is open from the first frame and waits for the session landed on.
+     */
+    private fun stage(order: GlobalOrder, state: UiState = onA, arrival: Arrival? = null): HostConnection {
         live = order
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val source = GlobalSource(
@@ -146,7 +149,7 @@ class OverviewGlobalRowTest {
             view = LocalView.current
             val context = LocalContext.current
             val input = remember(context) { TerminalInputView(context) }
-            overview = rememberOverviewState(c, remember { OverviewCarry() }, source) {}
+            overview = rememberOverviewState(c, remember { OverviewCarry().also { it.next = arrival } }, source) {}
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules()) {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.fillMaxSize()) {
@@ -166,6 +169,12 @@ class OverviewGlobalRowTest {
                     }
                 }
             }
+        }
+        if (arrival != null) {
+            // The session landed on is awaited for a time: the test goes on within it.
+            compose.waitForIdle()
+            assertEquals("the overview is open", 1f, overview.progress, 0f)
+            return c
         }
         settle()
         compose.runOnIdle { overview.open() }
@@ -421,6 +430,49 @@ class OverviewGlobalRowTest {
         dragTo(4)
         assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
         assertEquals(GlobalSlot("r1", "a", "a2", 0), overview.front)
+    }
+
+    /**
+     * The remote a row on another one came to rest on (#523): the card landed on is in the middle from the first frame
+     * of its session's row, though the server shows that session with its own tab first and the tab landed on after it.
+     */
+    @Test fun landingFromAnotherRemoteStandsOnItsCardAtOnce() {
+        // r1 still shows the session a as its overview is made; the row came to rest on b's second tab.
+        val c = stage(orderOf(a, b, this.c, shown = 1), arrival = Arrival("b", 0, "b2"))
+        compose.mainClock.autoAdvance = false
+        // The server shows b, with the tab b showed last: the row drops in around b1, and b2's card is in the middle.
+        live = orderOf(a, b, this.c, shown = 3)
+        compose.runOnUiThread { c.publish(onB("b1")) }
+        var frames = 0
+        while (overview.tabs != listOf("b1", "b2") && frames++ < 10) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertEquals(listOf("b1", "b2"), overview.tabs)
+        assertTrue("the row has only begun to drop in: ${overview.drop}", overview.drop > 0.8f)
+        assertEquals("b2's card is in the middle on the row's first frame", 0f, away(1), 0.5f)
+        val left = box(1).left
+        // It stays there while the row drops in, and as the server shows the tab landed on.
+        repeat(10) {
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it of the drop", left, box(1).left, 0.5f)
+        }
+        compose.runOnUiThread { c.publish(onB("b2")) }
+        live = orderOf(a, b, this.c, shown = 4)
+        repeat(30) {
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("frame $it after the tab is shown", left, box(1).left, 0.5f)
+        }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(0f, overview.drop, 0f)
+        assertEquals("on b2's card", 0f, away(1), 0.5f)
+        assertEquals(GlobalSlot("r1", "b", "b2", 1), overview.front)
+        assertEquals("the row asked for nothing", emptyList<String>(), sent("selectWindow"))
+        // The server's later selections move the row as before.
+        compose.runOnIdle { c.publish(onB("b1")) }
+        settle()
+        assertEquals("the row follows the tab shown", 0f, away(0), 0.5f)
     }
 
     /** A touch the system took let nothing go (review of #508): the row lands on no card of another session. */
