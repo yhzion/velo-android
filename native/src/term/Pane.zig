@@ -636,6 +636,9 @@ pub const Pane = struct {
     pan_x: f32 = 0,
     /// Vertical view offset in px into a grid taller than the surface.
     pan_y: f32 = 0,
+    /// A READY screen can still have a desktop's taller grid. Frame its cursor once
+    /// when the phone surface has a height, without reflowing the server's lines.
+    reveal_ready_cursor: bool = false,
     /// Px the viewport is drawn below its row (positive: the bottom of an older row shows
     /// above it). Half a row at most, either way.
     scroll_off: f32 = 0,
@@ -722,18 +725,32 @@ pub const Pane = struct {
 
     // ---------------------------------------------------------------- stream
 
+    /// READY contains the renderable screen; history follows on the same stream.
+    pub fn restoreScreen(self: *Pane, bytes: []const u8) !void {
+        Trace.begin("Pane.restoreScreen");
+        defer Trace.end();
+        _ = try self.decodeSnapshot(bytes, .screen);
+    }
+
     /// Feed bytes that start with a Ghostty snapshot. Returns how many bytes the
     /// snapshot used, or error.NeedMoreData until the whole snapshot has arrived.
     /// Replaces any existing terminal state (a restarted data stream sends a new snapshot).
     pub fn restoreSnapshot(self: *Pane, bytes: []const u8) !usize {
         Trace.begin("Pane.restoreSnapshot");
         defer Trace.end();
+        return self.decodeSnapshot(bytes, .full);
+    }
+
+    fn decodeSnapshot(self: *Pane, bytes: []const u8, part: enum { screen, full }) !usize {
         var dec: c.GhosttySnapshotDecoder = null;
         if (c.ghostty_snapshot_decoder_new_buf(null, &dec, bytes.ptr, bytes.len) != c.GHOSTTY_SUCCESS)
             return error.OutOfMemory;
         defer c.ghostty_snapshot_decoder_free(dec);
         var term: c.GhosttyTerminal = null;
-        const r = c.ghostty_snapshot_decoder_decode(dec, &term);
+        const r = switch (part) {
+            .screen => c.ghostty_snapshot_decoder_ready(dec, &term),
+            .full => c.ghostty_snapshot_decoder_decode(dec, &term),
+        };
         switch (r) {
             c.GHOSTTY_SUCCESS => {},
             // Truncated input reports INVALID_VALUE (buffer ended before a marker).
@@ -755,6 +772,7 @@ pub const Pane = struct {
         self.wheel_rem = 0;
         c.ghostty_terminal_free(self.term);
         self.term = term;
+        self.reveal_ready_cursor = part == .screen;
         self.applyThemeLocked();
         self.bump();
         return used;
@@ -1290,6 +1308,10 @@ pub const Pane = struct {
 
     /// Keep the view offsets inside [0, content size − surface size]. Caller holds the lock.
     pub fn clampPanLocked(self: *Pane) void {
+        if (self.reveal_ready_cursor and self.surface_h != 0) {
+            self.reveal_ready_cursor = false;
+            self.pan_y = revealCell(self.pan_y, self.pad, self.termU16(c.GHOSTTY_TERMINAL_DATA_CURSOR_Y), self.cellSizeLocked().h, self.surface_h);
+        }
         const max_x = @max(self.contentWidthLocked() - @as(f32, @floatFromInt(self.surface_w)), 0);
         const max_y = @max(self.contentHeightLocked() - @as(f32, @floatFromInt(self.surface_h)), 0);
         self.pan_x = std.math.clamp(self.pan_x, 0, max_x);

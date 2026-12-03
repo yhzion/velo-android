@@ -419,10 +419,10 @@ Behaviour:
 - One `DataStream` (thread + WebSocket `/api/data`) per terminal block of the selected
   session's windows. Ticket from bootstrap `data_tickets` when present, else
   `data.connect`. HELLO → WELCOME; first stream bytes are the snapshot. `Framing` reads
-  its record headers as they arrive (format 1: a ten-byte envelope, then ten-byte headers
-  that carry the payload length, ending with FINISH) and `pane.restoreSnapshot` gets the
-  buffer once FINISH is in: once per snapshot, not per chunk, since the decoder parses from
-  the first byte. An envelope it does not know is tried on every chunk until the
+  its record headers as they arrive. In format 1, READY ends the screen and FINISH ends
+  the snapshot. If they arrive separately, `pane.restoreScreen` validates and shows the
+  READY prefix. At FINISH, `pane.restoreSnapshot` installs the terminal with its history.
+  Neither decode is repeated for each chunk. An unknown envelope is tried until the
   decoder stops returning `error.NeedMoreData`; a record that would end past 256 MiB ends
   the stream as too large. A new stream (HELLO) frees what the last one collected; a RESUME
   keeps it. Then `StreamFilter` → `pane.write` / `pane.resize` /
