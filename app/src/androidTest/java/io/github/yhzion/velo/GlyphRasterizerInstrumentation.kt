@@ -66,23 +66,26 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
     private fun draw(r: GlyphRasterizer, g: Glyph): ByteArray? = r.rasterize(g.text.toByteArray(), g.bold, g.italic, 18, 38, g.columns)
 
-    /** The bundled font files read so far in this process: every rasterizer shares them (#482). */
+    /**
+     * The bundled font files read so far in this process, each with the font its read made: every rasterizer shares
+     * them (#482).
+     */
     @Suppress("UNCHECKED_CAST")
-    private fun readFiles(): Set<String> {
+    private fun readFonts(): Map<String, Any> {
         // The compiler keeps a companion object's private property in the outer class or in the companion itself.
         val owner = GlyphRasterizer::class.java
         val companion = owner.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
         val field = owner.declaredFields.find { it.name == "files" } ?: companion.javaClass.declaredFields.single { it.name == "files" }
         field.isAccessible = true
-        return (field.get(companion) as Map<String, Lazy<*>>).filterValues { it.isInitialized() }.keys
+        return (field.get(companion) as Map<String, Lazy<*>>).filterValues { it.isInitialized() }.mapValues { it.value.value as Any }
     }
 
     private fun readsNothingUntilAsked() {
-        val before = readFiles()
+        val before = readFonts().keys
         val r = GlyphRasterizer(targetContext.assets)
-        check(readFiles() == before) { "Made, a rasterizer read ${readFiles() - before}" }
+        check(readFonts().keys == before) { "Made, a rasterizer read ${readFonts().keys - before}" }
         r.lineHeight
-        check(readFiles() == before + TerminalFont.JETBRAINS.assets.take(1)) { "The line height read ${readFiles() - before}" }
+        check(readFonts().keys == before + TerminalFont.JETBRAINS.assets.take(1)) { "The line height read ${readFonts().keys - before}" }
     }
 
     private fun reference(font: TerminalFont): Pair<Float, List<ByteArray?>> {
@@ -156,13 +159,18 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
         val bundled = TerminalFont.bundled.filter { it.assets.isNotEmpty() }
         for (font in bundled) reference(font)
-        val read = readFiles()
-        for (font in bundled) for (g in glyphs) draw(r.also { it.font = font }, g)
-        check(readFiles() == read) { "Drawing the bundled fonts again read ${readFiles() - read}" }
+        val read = readFonts()
         val other = GlyphRasterizer(targetContext.assets)
         for (font in bundled) {
-            check(r.regularFaceOf(font) === other.regularFaceOf(font)) { "Two rasterizers made two faces of ${font.id}" }
+            // As AppController.pushFont does: select the font, read its files ahead, then draw.
+            r.font = font
+            r.prefetch(font.assets)
+            for (g in glyphs) draw(r, g)
+            check(r.regularFace === other.regularFaceOf(font)) { "The terminal and a font list made two faces of ${font.id}" }
         }
+        val again = readFonts()
+        val reread = again.filter { (path, file) -> read[path] !== file }.keys
+        check(again.keys == read.keys && reread.isEmpty()) { "Drawing the bundled fonts again read $reread and ${again.keys - read.keys}" }
     }
 
     /**

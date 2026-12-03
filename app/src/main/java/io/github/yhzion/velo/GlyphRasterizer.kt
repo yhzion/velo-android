@@ -29,7 +29,7 @@ import java.util.Locale
  * the grapheme. Italic glyphs may widen past the cell so overhanging strokes are not clipped (#352).
  * The core distinguishes formats by pixel payload length.
  *
- * The bundled font files and the faces made from them are read and made once per process and shared by every
+ * The bundled font files and the faces of every selectable font are read and made once per process and shared by every
  * rasterizer, the terminal's and the font list's (#482). Android keeps a typeface that drew text in its own
  * caches after Velo drops it, so a file read again for a later selection only added a copy, and switching fonts
  * grew the heap until it ran out. What stays is bounded by the fonts on the list.
@@ -54,10 +54,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
     }
 
     /** A bundled font file, read once per process: [files] is shared by every rasterizer, and other callers wait for that read ([prefetch], #336). */
-    private fun file(path: String): Font = files.computeIfAbsent(path) { lazy { Font.Builder(assets, path).build() } }.value
-
-    /** Stock JetBrains Mono supplies basic Powerline symbols when the selected font lacks them. */
-    private val symbolFallback: Font get() = file(SYMBOL_FALLBACK)
+    private fun file(path: String): Font = file(assets, path)
 
     // Keep Hangul coverage stable across vendors. Select these faces only for Hangul,
     // since their Latin and symbol glyphs overlap with the user's preferred code font.
@@ -67,7 +64,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
 
     private var mono: Faces = faces(TerminalFont.JETBRAINS)
     private var monoDesigns = designs(TerminalFont.JETBRAINS)
-    // Drawn only for an emoji, on the render thread: made then, from the file [prefetch] read.
+    // Drawn only for an emoji, on the render thread: made then from the shared file, one typeface per rasterizer.
     private val emoji: Typeface by lazy {
         Typeface.CustomFallbackBuilder(FontFamily.Builder(file(EMOJI)).build()).setSystemFallback("sans-serif").build()
     }
@@ -112,32 +109,6 @@ class GlyphRasterizer(private val assets: AssetManager) {
         for (path in (fontAssets.take(1) + SYMBOL_FALLBACK + EMOJI + fontAssets.drop(1)).distinct()) runCatching { file(path) }
     }
 
-    /** [family] first, then stock JetBrains Mono, then the system's fonts. */
-    private fun withFallbacks(family: FontFamily, includeSymbolFallback: Boolean = true): Typeface =
-        Typeface.CustomFallbackBuilder(family)
-            .apply { if (includeSymbolFallback) addCustomFallback(FontFamily.Builder(symbolFallback).build()) }
-            .setSystemFallback("sans-serif").build()
-
-    private fun bundledFace(asset: String, font: Font = file(asset)): Typeface =
-        if (asset == SYMBOL_FALLBACK) withFallbacks(FontFamily.Builder(font).build(), includeSymbolFallback = false)
-        else withFallbacks(FontFamily.Builder(font).build())
-
-    /**
-     * The faces of a bundled [font] by style. A missing italic reuses the upright face of the same weight,
-     * and each asset is loaded once however many styles share it.
-     */
-    private fun bundledFaces(font: TerminalFont): Faces {
-        // Only [Faces.get] touches it, under the lock of its Faces.
-        val loaded = HashMap<String, Typeface>()
-        return Faces { style ->
-            val asset = font.assets[when (font.assets.size) {
-                4 -> style
-                2 -> style and Typeface.BOLD
-                else -> 0
-            }]
-            loaded.getOrPut(asset) { bundledFace(asset) }
-        }
-    }
 
     /** A bundled font has the styles it ships; an installed or imported one is completed by Typeface.create. */
     private fun designs(font: TerminalFont) = when {
@@ -152,13 +123,14 @@ class GlyphRasterizer(private val assets: AssetManager) {
      * its [TerminalFont.faces].
      */
     private fun faces(font: TerminalFont): Faces = faceSets.computeIfAbsent(font.id) {
+        // The set holds [assets], the application's, and not this rasterizer: it outlives the rasterizer that made it.
         when {
-            font.assets.isNotEmpty() -> bundledFaces(font)
+            font.assets.isNotEmpty() -> bundledFaces(assets, font)
             font == TerminalFont.SYSTEM -> {
                 val base by lazy {
                     // The font file itself: vendors replace what the "monospace" family name resolves to.
                     val file = SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" }
-                    if (file != null) withFallbacks(FontFamily.Builder(file).build()) else Typeface.MONOSPACE
+                    if (file != null) withFallbacks(assets, FontFamily.Builder(file).build()) else Typeface.MONOSPACE
                 }
                 Faces { base }
             }
@@ -167,7 +139,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
                     val members = font.faces.distinctBy { it.style }
                     val builder = FontFamily.Builder(members.first())
                     members.drop(1).forEach(builder::addFont)
-                    withFallbacks(builder.build())
+                    withFallbacks(assets, builder.build())
                 }
                 Faces { style -> Typeface.create(base, style) }
             }
