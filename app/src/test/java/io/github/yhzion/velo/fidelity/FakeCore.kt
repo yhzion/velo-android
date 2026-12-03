@@ -108,7 +108,13 @@ fun fakeConnection(context: Context, state: UiState, url: String = "https://${st
 }
 
 /** This connection shows [state] as if the core had published it: applied on the main thread's next turn. */
-fun HostConnection.publish(state: UiState) = onState(1, true, stateJson.encodeToString(UiState.serializer(), state))
+private val published = java.util.Collections.synchronizedMap(java.util.WeakHashMap<HostConnection, Long>())
+
+fun HostConnection.publish(state: UiState) {
+    val gen = (published[this] ?: 1L) + 1
+    published[this] = gen
+    onState(gen, true, stateJson.encodeToString(UiState.serializer(), state))
+}
 
 /** A [fakeConnection] for this composition, destroyed when it leaves. */
 @Composable
