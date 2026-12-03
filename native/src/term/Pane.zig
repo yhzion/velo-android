@@ -1460,6 +1460,65 @@ pub const Pane = struct {
         self.setSelectionLocked(if (word) |*sel| sel else null);
     }
 
+    /// Keyboard copy mode uses the terminal-owned, tracked selection. A plain move leaves
+    /// one highlighted cell; Shift keeps the logical anchor, even when moving backwards.
+    /// Key 0 enters at the first visible cell. No PTY input (including mouse wheel reports).
+    pub fn copyModeKey(self: *Pane, key: i32, extend: bool) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (key == Keys.KEYCODE_ESCAPE) {
+            self.setSelectionLocked(null);
+            self.scrollRestLocked();
+            _ = c.ghostty_terminal_scroll_viewport(self.term, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM });
+            self.reveal_ready_cursor = true;
+            self.clampPanLocked();
+            return true;
+        }
+        var sel: c.GhosttySelection = .{};
+        if (key == 0 or c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != c.GHOSTTY_SUCCESS) {
+            const hit = self.hitLocked(self.pad, self.pad, true) orelse return false;
+            const first = self.glyphEdge(hit, true) orelse return false;
+            sel.start = first;
+            sel.end = first;
+        }
+        if (key != 0) {
+            const adjust: c.GhosttySelectionAdjust = switch (key) {
+                Keys.KEYCODE_DPAD_LEFT => c.GHOSTTY_SELECTION_ADJUST_LEFT,
+                Keys.KEYCODE_DPAD_RIGHT => c.GHOSTTY_SELECTION_ADJUST_RIGHT,
+                Keys.KEYCODE_DPAD_UP => c.GHOSTTY_SELECTION_ADJUST_UP,
+                Keys.KEYCODE_DPAD_DOWN => c.GHOSTTY_SELECTION_ADJUST_DOWN,
+                Keys.KEYCODE_PAGE_UP => c.GHOSTTY_SELECTION_ADJUST_PAGE_UP,
+                Keys.KEYCODE_PAGE_DOWN => c.GHOSTTY_SELECTION_ADJUST_PAGE_DOWN,
+                else => return false,
+            };
+            if (c.ghostty_terminal_selection_adjust(self.term, &sel, adjust) != c.GHOSTTY_SUCCESS) return false;
+            sel.end = self.glyphEdge(sel.end, true) orelse return false;
+            if (!extend) sel.start = sel.end;
+        }
+        // Save the absolute endpoint before mutating the terminal; no borrowed grid ref survives a mutation.
+        const end = self.coordinate(&sel.end, c.GHOSTTY_POINT_TAG_SCREEN) orelse return false;
+        self.setSelectionLocked(&sel);
+        var bar: c.GhosttyTerminalScrollbar = .{};
+        if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar) != c.GHOSTTY_SUCCESS) return false;
+        // Page keys move the viewport a page as well as the endpoint, keeping its place on screen.
+        const desired = switch (key) {
+            Keys.KEYCODE_PAGE_UP => bar.offset -| bar.len,
+            Keys.KEYCODE_PAGE_DOWN => @min(bar.offset + bar.len, bar.total -| bar.len),
+            else => bar.offset,
+        };
+        const top = @min(end.y, @max(desired, (@as(u64, end.y) + 1) -| bar.len));
+        if (top != bar.offset) _ = c.ghostty_terminal_scroll_viewport(self.term, .{
+            .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
+            .value = .{ .row = @intCast(top) },
+        });
+        self.scrollRestLocked();
+        const cs = self.cellSizeLocked();
+        self.pan_x = revealCell(self.pan_x, self.pad, end.x, cs.w, self.surface_w);
+        self.pan_y = revealCell(self.pan_y, self.pad, @intCast(end.y - top), cs.h, self.surface_h);
+        self.clampPanBoundsLocked();
+        return true;
+    }
+
     /// Ghostty owns the tracked endpoints. Only borrow their current positions
     /// under the lock: output, reflow or a snapshot may move or remove them.
     fn orderedSelectionLocked(self: *Pane) ?c.GhosttySelection {

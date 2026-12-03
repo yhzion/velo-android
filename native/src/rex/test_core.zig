@@ -2381,6 +2381,31 @@ test "Core: a held TUI snapshot cannot send scroll input until the data stream i
     try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.blockEvent));
 }
 
+test "Core: copy mode selects history locally; normal Page Up and Shift+Right still write" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    entry.stream.?.live_snapshot.store(true, .release);
+    entry.pane.resize(12, 2, 1, 1);
+    entry.pane.write("\x1b[?1000holder\r\noutput\r\nlive");
+    try testing.expect(core.paneCopyModeKey(term_block, 0, false));
+    try testing.expect(core.paneCopyModeKey(term_block, 92, false)); // Page Up
+    try testing.expect(core.paneCopyModeKey(term_block, 22, true)); // Shift+Right
+    const copied = try core.paneSelectedText(testing.allocator, term_block);
+    defer testing.allocator.free(copied);
+    try testing.expectEqualStrings("ol", copied);
+    try testing.expect(core.paneCopyModeKey(term_block, 111, false)); // Escape
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    try testing.expectEqual(0, queued(core, protocol.methods.blockEvent));
+    core.key(term_block, 92, 0, 0, 0);
+    try expectQueued(core, protocol.methods.terminalWrite, "[5~");
+    core.key(term_block, 22, 1, 0, 0);
+    // The second write waits for the first one's ACK.
+    try testing.expectEqualStrings("\x1b[1;2C", entry.input.items);
+}
+
 test "composer accepts literal Unicode, separates a file, and frames LF/tab only in paste mode" {
     const gpa = testing.allocator;
     const plain = try protocol.composerInput(gpa, "look Ω", true, false);

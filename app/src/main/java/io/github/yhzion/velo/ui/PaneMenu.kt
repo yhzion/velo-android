@@ -53,6 +53,7 @@ private class PasteAsked(val title: String, val text: String)
 @Composable
 internal fun PaneMenu(
     window: WindowInfo, block: String, onDismiss: () -> Unit, conn: HostConnection,
+    onCopyMode: (String) -> Unit,
     onAutoSplit: (String) -> Unit, onFind: (String) -> Unit, onNotifications: (String) -> Unit, onClose: (String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
     keyboard: Boolean = false, expanded: Boolean = true, onMoveToTab: ((String) -> Unit)? = null, onMoveToNewTab: (String) -> Unit,
     beforePaste: () -> Boolean = { false },
@@ -137,6 +138,7 @@ internal fun PaneMenu(
         for (item in items.filter { it.action !is PaneSplit && it.action != PaneAction.Close }) {
             MenuItem(text = item.label, enabled = item.enabled, glyph = item.action.glyph(), note = item.note, onClick = { run(item.action) })
         }
+        MenuItem("Copy mode", { act { onCopyMode(block) } }, icon = Icons.Default.ContentCopy, enabled = connected)
         MenuItem("Find in Pane…", { act { onFind(block) } }, icon = Icons.Default.Search,
             enabled = connected)
         MenuItem("Pane notifications…", { onDismiss(); onNotifications(block) }, icon = Icons.Default.Notifications,

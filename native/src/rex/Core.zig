@@ -1775,6 +1775,13 @@ pub const Core = struct {
         if (self.entries.get(block)) |entry| entry.pane.selectWord(x, y);
     }
 
+    pub fn paneCopyModeKey(self: *Core, block: []const u8, key_code: i32, extend: bool) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const entry = self.entries.get(block) orelse return false;
+        return entry.pane.copyModeKey(key_code, extend);
+    }
+
     pub fn paneMoveSelectionHandle(self: *Core, block: []const u8, start: bool, x: f32, y: f32) ?[4]i32 {
         self.lock.lock();
         defer self.lock.unlock();

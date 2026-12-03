@@ -467,6 +467,8 @@ class HostConnection(
         if (!destroyed) VeloCore.panePan(core, block, dxPx, dyPx, xPx, yPx)
     }
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
+    fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
+        !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)
     fun find(block: String, needle: String, direction: Int = 0): Long =
         if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction)
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)

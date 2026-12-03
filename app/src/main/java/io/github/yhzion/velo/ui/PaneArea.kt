@@ -499,7 +499,7 @@ internal fun paneCopyText(text: String): String? = text.ifEmpty { null }
 /** The explicit pane-menu Copy may copy the screen; the floating toolbar may not. */
 internal fun copyPane(context: Context, conn: HostConnection, block: String) = copyToClipboard(context, conn.copy(block))
 
-private fun copyToClipboard(context: Context, value: String) {
+internal fun copyToClipboard(context: Context, value: String) {
     val text = paneCopyText(value) ?: return
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText("Velo", text))

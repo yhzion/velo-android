@@ -390,6 +390,7 @@ internal fun Workspace(
         if (window != null && block in tabBlocks(window)) alertTarget = PaneAddress(session, window.id, block)
     }
     var menuFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
+    var copyModeFor by remember(conn, state.session, window?.id) { mutableStateOf<String?>(null) }
     // The last pane move, kept until its notice is done; not keyed by the tab, because a move changes the active tab.
     var moveNotice by remember(conn, state.session) { mutableStateOf<MoveNotice?>(null) }
     // A pane move was sent while the tabs were [before]: from the overview or from the pane menu, it is told alike.
@@ -571,6 +572,11 @@ internal fun Workspace(
     }
     val activeSearch = searchFor?.takeIf { it == focused && it in keyboardPanes }
     if (searchFor != null && activeSearch == null) LaunchedEffect(searchFor) { searchFor = null }
+    copyModeFor?.let { block ->
+        if (block in keyboardPanes && !settingsOpen) key(conn, block) {
+            PaneCopyMode(conn, block, paneLabel(tabPanes, block) ?: "Pane") { copyModeFor = null }
+        } else LaunchedEffect(block) { copyModeFor = null }
+    }
     val requestedMenu = menuFor
     val openPaneMenu = requestedMenu?.takeIf { it in keyboardPanes }
     val railTarget = railMenuFor?.takeIf { it in visiblePanes }
@@ -584,6 +590,7 @@ internal fun Workspace(
     // the rail's) or the pane picker. Each is a window of its own over the panes, which takes the
     // keys and the soft keyboard. A pane being moved across the overview holds them back as well.
     val overlayOpen = pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
+        copyModeFor != null ||
         confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
         linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
@@ -997,6 +1004,7 @@ internal fun Workspace(
                     }
                     if (window != null) openPaneMenu?.let { b ->
                         PaneMenu(window, b, onDismiss = { menuFor = null }, conn = conn,
+                            onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                             onClose = ::askToCloseFromPaneMenu, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
                             beforePaste = input::finishCompositionBeforePaste)
@@ -1104,6 +1112,7 @@ internal fun Workspace(
             menu = {
                 if (window != null && focused != null) {
                     PaneMenu(window, railTarget ?: focused, onDismiss = { railMenuFor = null }, conn = conn,
+                        onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                         onClose = ::askToCloseFromPaneMenu, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
                         onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste)
