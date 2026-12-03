@@ -168,6 +168,8 @@ private val GridPad = 16.dp
 private val GridGap = 12.dp
 private val GridTop = 8.dp
 internal val GridLabelRoom = 36.dp
+/** Above each session's first line of cards in the grid of every tab (#509): the header that names its remote and session. */
+internal val GridHeaderHeight = 32.dp
 
 /** How long a tapped card waits for the server to select its tab before the row goes back. */
 private const val SELECT_WAIT_MS = 2000L
@@ -198,6 +200,9 @@ private const val PREVIEW_STIFFNESS = 1500f
 
 /** The new-tab card among the cards' drawn places and shifts: no tab has this ID. */
 private const val NEW_TAB_KEY = "\u0000new-tab"
+
+/** No group of the order: what is above the grid's first session ([OverviewState.lined]), so its header is felt as any header is. */
+private const val NO_GROUP = -1
 
 /** The new-tab card's mark, drawn at the card's full size: it is scaled with the card. */
 private val NewTabMark = 120.dp
@@ -1384,11 +1389,47 @@ internal class OverviewState(
         if (felt && index != null && was != null && index != was) {
             this.felt(if (global.rules.feel(groupAt(was), groupAt(index)) == PassFeel.Boundary) RowFeel.Boundary else RowFeel.Tick)
         }
+        lined(felt)
     }
 
     private fun unfront() {
         lastFront = null
+        lastLines = null
         if (frontSession != null) frontSession = null
+    }
+
+    /** How many of the open grid's lines had passed the strip's bottom edge as it was drawn or moved last ([gridLinesPast]); null without one. */
+    private var lastLines: Int? = null
+
+    /**
+     * The grid moved, or was drawn anew (#509): the lines that passed the strip's bottom edge under the user's hand are
+     * [felt], as the row feels a card that comes in front. A line of cards is a step within its session, felt lightly; a
+     * session's header the step into that session (or back out of it), felt distinctly ([GlobalTabRules.feel]). Several
+     * lines passed in one frame are felt once, distinctly when a header is among them.
+     */
+    private fun lined(felt: Boolean) {
+        val now = stage
+        val lines = if (now?.grid != null && progress > 0f && !wheel) gridLinesPast(rowAnchor(), scroll, now) else null
+        val was = lastLines
+        lastLines = lines
+        if (!felt || now == null || lines == null || was == null || lines == was) return
+        val passed = now.measures.grid!!.lines.subList(minOf(was, lines), maxOf(was, lines))
+        val boundary = passed.any { line ->
+            val from = when {
+                !line.header -> gridGroup(line.session)
+                line.session > 0 -> gridGroup(line.session - 1)
+                // The first session's header: no session is above it.
+                else -> NO_GROUP
+            }
+            global.rules.feel(from, gridGroup(line.session)) == PassFeel.Boundary
+        }
+        this.felt(if (boundary) RowFeel.Boundary else RowFeel.Tick)
+    }
+
+    /** The order's group ([GlobalSlot.group]) of the grid's session [session] ([GridMeasures.sessions]): the shown session's for its own. */
+    private fun gridGroup(session: Int): Int {
+        val cells = stage?.measures?.grid ?: return places.group
+        return groupAt(cells.sessionStart(session))
     }
 
     /** A card of another session the server was asked to show ([land]); with [close] the overview closes into it once it does. */
@@ -1921,10 +1962,18 @@ internal class OverviewState(
     fun scrollBy(dx: Float, pull: Boolean = false) {
         val now = stage ?: return
         // A card that is dragged is put down among its session's own places ([dropPlace]): the edge it is held at scrolls
-        // through those alone, and no further from them than the row already stands.
-        val own = if (tabDrag != null && now.row != null) scrollBounds(rowPlaces(tabs.size), rowAnchor(), now.copy(row = null)) else null
+        // through those alone, and no further from them than the row already stands. In the grid of every tab (#509),
+        // from the scroll that brings the session's first card to the middle to the one that brings its last.
+        val grid = now.grid
+        val own = when {
+            tabDrag == null -> null
+            now.row != null -> scrollBounds(rowPlaces(tabs.size), rowAnchor(), now.copy(row = null))
+            grid != null && grid.headed -> cardScroll(0, rowAnchor(), now)..cardScroll((rowPlaces(tabs.size) - 1).coerceAtLeast(0), rowAnchor(), now)
+            else -> null
+        }
         val bounds = own?.let { minOf(it.start, scroll)..maxOf(it.endInclusive, scroll) } ?: scrollBounds(rowPlaces(tabs.size), rowAnchor(), now)
-        if (pull && now.grid == null && now.drum == null) {
+        // The grid's pull past its top or bottom is felt as the row's is (#509).
+        if (pull && now.drum == null) {
             rowHeld = true
             endPull(scroll + dx, bounds)
         }
@@ -2250,9 +2299,10 @@ internal fun TabStage(
             .onGloballyPositioned { overview.stageBox = it },
     ) {
         // The row walks every tab of every session of every connected remote (#508): the cards of the other sessions stand
-        // beside the shown session's, in the sidebar's order. Not the grid (#509), the rail's wheel (#510) or a pane
-        // move's overview, which offers its own session's places alone. The order is read only while the row shows.
-        val walks = showing && !grid && !overview.wheel && !overview.forMove
+        // beside the shown session's, in the sidebar's order. The grid walks them too, each session from a new line under
+        // its header (#509). Not the rail's wheel (#510) or a pane move's overview, which offers its own session's places
+        // alone. The order is read only while the row or the grid shows.
+        val walks = showing && !overview.wheel && !overview.forMove
         val order = if (walks) overview.drawnOrder() else GlobalOrder.Empty
         // The rail's wheel walks every tab too (#510): its drum stands the tabs it turns, as they were when it opened, around
         // the shown session's own, with no New Tab card.
@@ -2264,13 +2314,16 @@ internal fun TabStage(
             if (overview.wheel) return@with Stage(width, constraints.maxHeight.toFloat(), CardGap.toPx(), CardGap.toPx(), 0f,
                 drum = drumSpec(width, constraints.maxHeight.toFloat(), DrumLabelMin.toPx(), DrumLabelMax.toPx(), DrumLabelGap.toPx(),
                     DrumMargin.toPx(), DrumEye.toPx(), railOnLeft))
-            // The grid's places are the row's: the tabs and the new-tab card. The strip's room is the row's too ([stripRoomFor]).
+            // The sessions beside the shown one, as many cards as each has: null for the shown session alone.
+            val groups = places.groups(SessionGap.toPx())
+            // The grid's places are the row's: the tabs and the new-tab card, and the other sessions' (#509), each session
+            // under its header. The strip's room is the row's too ([stripRoomFor]).
             val cells = if (grid) GridSpec(gridColumns(width, fontSize, GridPad.toPx(), GridGap.toPx()), GridPad.toPx(), GridGap.toPx(),
-                GridTop.toPx(), rowPlaces(row.size)) else null
+                GridTop.toPx(), rowPlaces(row.size), GridHeaderHeight.toPx(), groups?.before.orEmpty(), groups?.after.orEmpty()) else null
             Stage(width, constraints.maxHeight.toFloat(), CardGap.toPx(), CardGap.toPx(), (if (grid) GridLabelRoom else LabelRoom).toPx(),
                 stripRoomFor(constraints.maxHeight.toFloat(), LabelRoom.toPx(), StripRoom.toPx()),
                 noteRoom = noteRoom(sizes).toPx(), peek = RowPeek.toPx(), rowPad = RowPad.toPx(), grid = cells,
-                row = places.groups(SessionGap.toPx()))
+                row = if (grid) null else groups)
         }
         overview.stage = stage
         overview.tabs = shownRow
@@ -2282,8 +2335,8 @@ internal fun TabStage(
         val drums = remember(stage) { stage.drum?.let { DrumTransforms(stage, it) } }
         // Another pane area (the keyboard, a fold): the row rests on a card of the new size. The grid, whose columns may have
         // changed, rests with the anchor's card centred. A tab more or fewer is no other pane area.
-        // Nor is a card more or fewer in another session.
-        LaunchedEffect(stage.copy(grid = stage.grid?.copy(places = 0), row = null)) {
+        // Nor is a card more or fewer in another session, in the row or the grid.
+        LaunchedEffect(stage.copy(grid = stage.grid?.copy(places = 0, before = emptyList(), after = emptyList()), row = null)) {
             // The rail turns the wheel's drum: nothing else moves it.
             if (overview.progress > 0f && !overview.wheel) overview.throwRow(0f, to = if (stage.grid != null) 0f else null)
         }
@@ -2625,6 +2678,18 @@ internal fun TabStage(
                         turnAnchor)
                 }
             }
+            // Above each session's cards in the grid of every tab (#509): its header. Those scrolled up pass under the strip.
+            val headers = overview.decided(NearHeaders) { nearHeaders(anchor, overview.scroll, stage) }
+            DisposableEffect(overview) { onDispose { overview.forgetDecided(NearHeaders) } }
+            if (headers.isNotEmpty()) {
+                val named = gridSessionSlots(places, stage)
+                for (session in headers) {
+                    val slot = named.getOrNull(session) ?: continue
+                    key(slot.remote, slot.session) {
+                        GridHeader(overview, slot, session, anchor, stage, shown = slot.remote == places.remote && slot.session == places.session)
+                    }
+                }
+            }
         }
         // A pane being moved: its places, the New Tab card, its ghost and the capsule, over the cards. It hides the grid's
         // cards under the strip's room while the move goes on; the closing after the move keeps them hidden here.
@@ -2669,16 +2734,85 @@ internal fun nearDrum(places: OrderPlaces, anchor: Int, scroll: Float): List<Int
 
 /**
  * The places of the other sessions' cards that are in the pane area or within a card's width of it, in the open row
- * built around [anchor] at [scroll]: those the stage composes. Their cards come into view from there.
+ * built around [anchor] at [scroll]: those the stage composes. Their cards come into view from there. In the grid of
+ * every tab (#509), those within the pane area's height above or below it.
  */
 internal fun nearOthers(places: OrderPlaces, anchor: Int, scroll: Float, stage: Stage): List<Int> {
-    if (stage.row == null) return emptyList()
+    val grid = stage.grid
+    if (if (grid != null) !grid.headed else stage.row == null) return emptyList()
     return (places.first..places.last).filter { index ->
         if (index in 0 until places.own) return@filter false
         val box = cardBox(index, anchor, 1f, scroll, stage)
-        box.right > -stage.width && box.left < 2 * stage.width
+        if (grid != null) box.bottom > -stage.height && box.top < 2 * stage.height
+        else box.right > -stage.width && box.left < 2 * stage.width
     }
 }
+
+/** The stage's question of which sessions' headers are near the pane area ([OverviewState.decided]). */
+private object NearHeaders
+
+/**
+ * The grid's sessions ([GridMeasures.sessions]) whose headers are in the pane area or within its height above or below
+ * it, in the open grid built around [anchor] at [scroll] (#509): those the stage composes. None in a grid without headers.
+ */
+internal fun nearHeaders(anchor: Int, scroll: Float, stage: Stage): List<Int> {
+    val cells = stage.measures.grid ?: return emptyList()
+    return (0 until cells.sessions).filter { session ->
+        val top = gridHeaderTop(session, anchor, 1f, scroll, stage) ?: return@filter false
+        top + (stage.grid?.header ?: 0f) > -stage.height && top < 2 * stage.height
+    }
+}
+
+/** What the grid's header of a session says (#509): its remote, then its session, as the strip's chips name them. */
+internal fun gridHeaderText(remote: String, session: String): String = "$remote · $session"
+
+/**
+ * The slot that names each of the grid's sessions ([GridMeasures.sessions]), from its first: a place of that session in
+ * [places], the shown session's New Tab place for its own. Null for a session that has no place in [places].
+ */
+internal fun gridSessionSlots(places: OrderPlaces, stage: Stage): List<GlobalSlot?> {
+    val cells = stage.measures.grid ?: return emptyList()
+    return (0 until cells.sessions).map { session ->
+        val start = cells.sessionStart(session)
+        places.other(start)?.let { return@map it }
+        val remote = places.remote ?: return@map null
+        val id = places.session ?: return@map null
+        GlobalSlot(remote, id, null, places.group)
+    }
+}
+
+/**
+ * The header of the grid's session that [slot] names (#509): `<remote> · <session>` in the strip's caption type, a
+ * header's height ([GridSpec.header]) above the session's first card, from the grid's side padding. The [shown]
+ * session's in the text colour, the others' in the secondary one. A screen reader hears it as a heading.
+ */
+@Composable
+private fun GridHeader(overview: OverviewState, slot: GlobalSlot, session: Int, anchor: Int, stage: Stage, shown: Boolean) {
+    val grid = stage.grid ?: return
+    val card = overview.global.card(slot.copy(tab = null)) ?: return
+    val backdrop = VeloTheme.colors.backdrop
+    val text = gridHeaderText(card.remote, card.session)
+    Box(
+        // Placed while laying out, as the cards' names are: the header follows the grid without a recomposition.
+        Modifier.layout { measurable, constraints ->
+            val top = gridHeaderTop(session, anchor, overview.progress, overview.scroll, stage)
+            val width = (stage.width - 2 * grid.pad).roundToInt().coerceAtLeast(0)
+            val line = measurable.measure(Constraints.fixed(width, grid.header.roundToInt()))
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                if (top != null) line.place(grid.pad.roundToInt(), (top + overview.dropBy()).roundToInt())
+            }
+        }.graphicsLayer { alpha = overview.progress * (1f - overview.drop) }
+            .testTag("grid-header-${slot.remote}-${slot.session}")
+            .semantics(mergeDescendants = true) { heading() },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(text, color = gridHeaderColor(shown, backdrop.text, backdrop.secondary), style = VeloTheme.type.caption, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The colour of a grid header (#509): the [shown] session's in the backdrop's [text] colour, another's in its [secondary] one. */
+internal fun gridHeaderColor(shown: Boolean, text: Color, secondary: Color): Color = if (shown) text else secondary
 
 /** The new-tab card's mark, at the card's full size: a plus, or a spinner while its session's new tab is [waiting] for. */
 @Composable
