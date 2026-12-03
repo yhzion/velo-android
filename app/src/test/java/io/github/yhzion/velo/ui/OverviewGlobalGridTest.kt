@@ -121,8 +121,8 @@ class OverviewGlobalGridTest {
         compose.waitForIdle()
     }
 
-    /** The stage alone, open in the grid, over r1 with the order [order]. */
-    private fun stage(order: GlobalOrder, state: UiState = onA): HostConnection {
+    /** The stage alone, open in the grid, over r1 with the order [order]. [fontSize]: 9 sp makes a grid of one column. */
+    private fun stage(order: GlobalOrder, state: UiState = onA, fontSize: Float = 13f): HostConnection {
         live = order
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val source = GlobalSource(
@@ -158,7 +158,7 @@ class OverviewGlobalGridTest {
                         }
                         if (selected != null) TabStage(c, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
                             controls = true, haptics = haptics, handles = null, strip = strip, onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> },
-                            grid = true, fontSize = 13f)
+                            grid = true, fontSize = fontSize)
                     }
                 }
             }
@@ -527,6 +527,7 @@ class OverviewGlobalGridTest {
         compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset((stood.left + stood.right) / 2, (stood.top + stood.bottom) / 2)); up() }
         compose.waitForIdle()
         assertEquals(emptyList<String>(), sent("newWindow"))
+        assertTrue("a1 is picked: ${ShadowVeloCore.commands}", sent("selectWindow").single().contains("\"window\":\"a1\""))
     }
 
     @Test fun aGridAtRestKeepsTheShownSessionsCardWhenItShrinks() {
@@ -556,6 +557,60 @@ class OverviewGlobalGridTest {
         live = orderOf(c, a, shown = 3)
         settle()
         assertEquals("before it: a2 did not move", alone, box(1).top, 0.5f)
+    }
+
+    /**
+     * This overview's own New Tab in a grid of one column (fourth review of #509): the new tab stands where the New Tab
+     * card was tapped, not a line above it under the strip, with other sessions or alone.
+     */
+    @Test fun aNewTabInAGridOfOneColumnStandsWhereItWasTapped() = newTabInOneColumn(all)
+
+    @Test fun aNewTabInAGridOfOneColumnAloneStandsWhereItWasTapped() = newTabInOneColumn(orderOf(a, shown = 1))
+
+    private fun newTabInOneColumn(order: GlobalOrder) {
+        val c = stage(order, fontSize = 9f)
+        assertEquals("one column", 1, measures().grid!!.columns)
+        tapCard(2)
+        assertEquals(1, sent("newWindow").size)
+        val tapped = box(2).top
+        compose.mainClock.autoAdvance = false
+        val more = listOf("a1", "a2", "a3")
+        live = GlobalOrder(order.slots.flatMap { s -> if (s.session == "a" && s.tab == null) listOf(GlobalSlot("r1", "a", "a3", s.group), s) else listOf(s) }, order.shown)
+        compose.runOnIdle {
+            c.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = more.map { tab(it, shown = it == "a3") }), sessionB), windows = more.map(::window),
+                window = "a3", focused = "block:a3"))
+        }
+        // The frame the new tab comes in, and the next, as the overview closes on it.
+        repeat(3) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            if (overview.tabs.size == 3) assertEquals("a3 grows from where a+ was tapped", tapped, cardBox(2, overview.rowAnchor(), 1f, overview.scroll, measures()).top, 0.5f)
+        }
+        assertEquals("a3 came", 3, overview.tabs.size)
+        compose.mainClock.autoAdvance = true
+        settle(1_500)
+        assertEquals("the overview closed on a3", 0f, overview.progress, 0f)
+    }
+
+    /** A card the user closes in a grid of one column: the card below comes up into its place, and Undo brings it back there. */
+    @Test fun aCardClosedInAGridOfOneColumnLeavesItsPlaceToTheNext() {
+        val three = listOf("a1", "a2", "a3")
+        val state = onA.copy(sessions = listOf(sessionA.copy(tabs = three.map { tab(it, shown = it == "a1") }), sessionB), windows = three.map(::window),
+            window = "a1", focused = "block:a1")
+        stage(orderOf(Triple("r1", "a", three), shown = 0), state, fontSize = 9f)
+        assertEquals("one column", 1, measures().grid!!.columns)
+        compose.runOnIdle { overview.scrollBy(away(1)) }
+        settle()
+        val stood = box(1).top
+        val above = box(0).top
+        compose.runOnIdle { overview.dismiss("a2") { gone -> overview.closeLater(gone, "tab $gone") { true } } }
+        settle()
+        assertEquals("a3 came up into a2's place", stood, box(1).top, 0.5f)
+        assertEquals("a1 stays where it was", above, box(0).top, 0.5f)
+        compose.runOnIdle { overview.undoClose() }
+        settle()
+        assertEquals("a2 is back in its place", stood, box(1).top, 0.5f)
+        assertEquals(above, box(0).top, 0.5f)
     }
 
     /** An overview that opens draws the other sessions' cards for the first time: the tab shown stands where it should. */

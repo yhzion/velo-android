@@ -1642,8 +1642,10 @@ internal class OverviewState(
         // The same in the grid (#509): the card nearest the strip's bottom edge keeps its place on the screen, when the
         // grid was drawn before on the overview shown and stays open. An overview that opens draws the other sessions'
         // cards for the first time and centres the tab shown; one that closes goes to its page.
+        // Not when this overview changed the shown session's tabs itself: they slide as the user moved them ([arrange]),
+        // and a new tab stands where the New Tab card was tapped.
         val gridHeld = if (was?.grid != null && arrangedShown && stage.grid != null && arrangedSession == session &&
-            places != arrangedPlaces && isOpen && progress > 0f && !rowMoving) heldInGrid(was) else emptyList()
+            places != arrangedPlaces && isOpen && progress > 0f && !rowMoving && !changedHere(row)) heldInGrid(was) else emptyList()
         // Before the shown session's own cards slide to their new places ([arrange]), from where the held card leaves them.
         val gridKept = if (gridHeld.isEmpty()) null else holdInGrid(gridHeld, row, anchor, stage)
         arrange(tabs, row, anchor, stage, before, session)
@@ -1662,7 +1664,25 @@ internal class OverviewState(
         arrangedAnchor = anchor
         arrangedStage = stage
         arrangedShown = progress > 0f
+        arrangedClosing = closing.keys.toSet()
         fronted(felt = false)
+    }
+
+    /** The tabs this overview was closing when the cards were last arranged ([arranged]). */
+    private var arrangedClosing: Set<String> = emptySet()
+
+    /**
+     * Whether the shown session's tabs, [arrangedRow] then and [row] now, changed by this overview's own hand (#509): a
+     * card it closed or brought back ([closing]), or the new tab its New Tab waited for ([newTabFrom]).
+     */
+    private fun changedHere(row: List<String>): Boolean {
+        if (row == arrangedRow) return false
+        val came = row.filter { it !in arrangedRow }
+        val went = arrangedRow.filter { it !in row }
+        val from = newTabFrom
+        if (from != null && came.any { it !in from }) return true
+        val closingNow = closing.keys
+        return (came + went).any { it in closingNow || it in arrangedClosing }
     }
 
     /** Whether the overview was shown when the cards were last arranged ([arranged]): an overview that opens was not. */
