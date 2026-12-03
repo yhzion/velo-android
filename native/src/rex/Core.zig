@@ -2780,7 +2780,7 @@ pub const Core = struct {
         var http_status: u16 = 0;
         // Why an ssh connection failed, in the SSH pool's words (4 KiB, this thread's stack).
         var problem: SshProblem = .{};
-        const ws = WebSocket.connectStatus(self.gpa, self.io, locator, "/api/control", protocol.control_protocol, self.net, &http_status, &problem) catch |err| {
+        const ws = WebSocket.connectWithOptions(self.gpa, self.io, locator, "/api/control", protocol.control_protocol, self.net, .{ .status_out = &http_status, .problem_out = &problem }) catch |err| {
             if (problem.code().len > 0) {
                 // A failure that stops the core is noted even after a first connection:
                 // nothing would report it later.

@@ -1,4 +1,4 @@
-//! RFC 6455 WebSocket client over a `Conn`. No extensions/compression.
+//! RFC 6455 WebSocket client over a `Conn`. Terminal streams can negotiate stateless per-message DEFLATE.
 //!
 //! Threading: one thread calls `recv`; any thread may call `sendText`, `sendBinary`
 //! and `close`. `deinit` must not run concurrently with any other call.
@@ -45,6 +45,8 @@ pub const WebSocket = struct {
 
     /// Message being reassembled; owned by the recv thread.
     message: std.ArrayList(u8) = .empty,
+    deflate: bool = false,
+    inflated: std.ArrayList(u8) = .empty,
     recv_state: enum { open, closed, failed } = .open,
     reason_buffer: [max_control_len - 2]u8 = undefined,
 
@@ -67,26 +69,31 @@ pub const WebSocket = struct {
         subprotocol: []const u8,
         net: Net,
     ) !*WebSocket {
-        return connectStatus(gpa, io, locator, path, subprotocol, net, null, null);
+        return connectWithOptions(gpa, io, locator, path, subprotocol, net, .{});
     }
+
+    pub const Options = struct {
+        offer_deflate: bool = false,
+        status_out: ?*u16 = null,
+        problem_out: ?*SshProblem = null,
+    };
 
     /// `connect` that also reports the HTTP status of the upgrade response, which is
     /// the only way to read it when the upgrade is rejected (no `WebSocket` exists),
     /// and why an `ssh` connection failed (`Conn.openExplained`).
-    pub fn connectStatus(
+    pub fn connectWithOptions(
         gpa: std.mem.Allocator,
         io: std.Io,
         locator: []const u8,
         path: []const u8,
         subprotocol: []const u8,
         net: Net,
-        status_out: ?*u16,
-        problem_out: ?*SshProblem,
+        options: Options,
     ) !*WebSocket {
         const endpoint = endpoint_mod.parse(locator) catch return error.BadLocator;
         var host_buffer: [Endpoint.max_host_header]u8 = undefined;
         const host = endpoint.hostHeader(&host_buffer);
-        const conn = try Conn.openExplained(gpa, io, locator, net, problem_out);
+        const conn = try Conn.openExplained(gpa, io, locator, net, options.problem_out);
         errdefer conn.deinit();
 
         var nonce: [16]u8 = undefined;
@@ -94,16 +101,16 @@ pub const WebSocket = struct {
         var key_buffer: [24]u8 = undefined;
         const key = std.base64.standard.Encoder.encode(&key_buffer, &nonce);
 
-        writeUpgradeRequest(conn.writer(), host, path, key, subprotocol) catch return conn.writeError();
+        writeUpgradeRequest(conn.writer(), host, path, key, subprotocol, options.offer_deflate) catch return conn.writeError();
         try conn.flush();
 
         var accept: [28]u8 = undefined;
         acceptKey(key, &accept);
         var status: u16 = 0;
-        defer if (status_out) |out| {
+        defer if (options.status_out) |out| {
             out.* = status;
         };
-        readUpgradeResponse(conn.reader(), &accept, subprotocol, &status) catch |err| switch (err) {
+        const deflate = readUpgradeResponse(conn.reader(), &accept, subprotocol, &status, options.offer_deflate) catch |err| switch (err) {
             error.ReadFailed => return conn.readError(),
             else => |e| return e,
         };
@@ -116,6 +123,7 @@ pub const WebSocket = struct {
             .reader = conn.reader(),
             .writer = conn.writer(),
             .status_code = status,
+            .deflate = deflate,
         };
         return self;
     }
@@ -158,17 +166,22 @@ pub const WebSocket = struct {
         const r = self.reader;
         self.message.clearRetainingCapacity();
         if (self.message.capacity > 1024 * 1024) self.message.clearAndFree(self.gpa);
+        self.inflated.clearRetainingCapacity();
+        if (self.inflated.capacity > 1024 * 1024) self.inflated.clearAndFree(self.gpa);
+        var compressed = false;
         var message_opcode: ?Opcode = null;
 
         while (true) {
             const first = try r.peek(2);
-            // RSV1-3 are only set by extensions, and none was negotiated.
-            if (first[0] & 0x70 != 0) return error.ProtocolError;
+            const rsv1 = first[0] & 0x40 != 0;
+            if (first[0] & 0x30 != 0) return error.ProtocolError;
             const header_len = headerLen(first[1]);
             const header = decodeHeader(try r.peek(header_len)).?;
             r.toss(header_len);
-            // A server must not mask its frames.
-            if (header.masked) return error.ProtocolError;
+            // Only the first frame of a compressed data message carries RSV1.
+            if (rsv1 and (!self.deflate or (header.opcode != op_text and header.opcode != op_binary)))
+                return error.ProtocolError;
+            if (header.masked) return error.ProtocolError; // A server must not mask its frames.
 
             if (header.opcode >= 0x8) {
                 if (!header.fin or header.len > max_control_len) return error.ProtocolError;
@@ -191,6 +204,7 @@ pub const WebSocket = struct {
                 op_continuation => if (message_opcode == null) return error.ProtocolError,
                 op_text, op_binary => {
                     if (message_opcode != null) return error.ProtocolError;
+                    compressed = rsv1;
                     message_opcode = if (header.opcode == op_text) .text else .binary;
                 },
                 else => return error.ProtocolError,
@@ -203,11 +217,32 @@ pub const WebSocket = struct {
 
             if (header.fin) {
                 const opcode = message_opcode.?;
-                if (opcode == .text and !std.unicode.utf8ValidateSlice(self.message.items))
+                const data = if (compressed) try self.inflateMessage() else self.message.items;
+                if (opcode == .text and !std.unicode.utf8ValidateSlice(data))
                     return error.InvalidUtf8;
-                return .{ .opcode = opcode, .data = self.message.items };
+                return .{ .opcode = opcode, .data = data };
             }
         }
+    }
+
+    fn inflateMessage(self: *WebSocket) ![]const u8 {
+        // RFC 7692 removes the final four octets of a sync flush. Restore them
+        // and append an empty final block so the raw reader has an explicit EOF.
+        if (self.message.items.len == 0) return error.ProtocolError;
+        try self.message.appendSlice(self.gpa, "\x00\x00\xff\xff\x01\x00\x00\xff\xff");
+        var input: std.Io.Reader = .fixed(self.message.items);
+        while (input.bufferedLen() != 0) {
+            // A sender may also use BFINAL mid-message and start another raw
+            // stream on the next byte boundary (RFC 7692 section 7.2.1).
+            var decoder = std.compress.flate.Decompress.init(&input, .raw, &.{});
+            const left = self.max_message_len - self.inflated.items.len;
+            decoder.reader.appendRemaining(self.gpa, &self.inflated, .limited(left +| 1)) catch |err| switch (err) {
+                error.StreamTooLong => return error.MessageTooBig,
+                error.ReadFailed => return error.ProtocolError,
+                error.OutOfMemory => return error.OutOfMemory,
+            };
+        }
+        return self.inflated.items;
     }
 
     /// Record the peer's close frame and answer it, completing the close handshake.
@@ -307,6 +342,7 @@ pub const WebSocket = struct {
         if (self.conn) |conn| conn.deinit();
         self.out.deinit(gpa);
         self.message.deinit(gpa);
+        self.inflated.deinit(gpa);
         gpa.destroy(self);
     }
 };
@@ -318,6 +354,7 @@ fn writeUpgradeRequest(
     path: []const u8,
     key: []const u8,
     subprotocol: []const u8,
+    offer_deflate: bool,
 ) std.Io.Writer.Error!void {
     try w.print("GET {s} HTTP/1.1\r\n" ++
         "Host: {s}\r\n" ++
@@ -326,6 +363,7 @@ fn writeUpgradeRequest(
         "Sec-WebSocket-Key: {s}\r\n" ++
         "Sec-WebSocket-Version: 13\r\n", .{ path, host, key });
     if (subprotocol.len != 0) try w.print("Sec-WebSocket-Protocol: {s}\r\n", .{subprotocol});
+    if (offer_deflate) try w.writeAll("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; client_no_context_takeover\r\n");
     try w.writeAll("\r\n");
 }
 
@@ -342,13 +380,14 @@ pub const UpgradeError = error{
 
 /// Read and verify the HTTP response to an upgrade request, up to and including the
 /// blank line. `accept` is the expected `Sec-WebSocket-Accept`. `status` receives the
-/// HTTP status as soon as the status line is parsed.
+/// HTTP status as soon as the status line is parsed. Returns whether DEFLATE was agreed.
 pub fn readUpgradeResponse(
     r: *std.Io.Reader,
     accept: []const u8,
     subprotocol: []const u8,
     status: *u16,
-) UpgradeError!void {
+    offer_deflate: bool,
+) UpgradeError!bool {
     const max_lines = 100;
     var line_buffer: [max_line_len]u8 = undefined;
 
@@ -361,6 +400,7 @@ pub fn readUpgradeResponse(
     var upgrade = false;
     var connection = false;
     var accepted = false;
+    var deflate = false;
     var protocol_seen = false;
     var protocol_ok = false;
     for (0..max_lines) |_| {
@@ -369,7 +409,7 @@ pub fn readUpgradeResponse(
             if (!upgrade or !connection or !accepted) return error.BadHandshake;
             if (protocol_seen != (subprotocol.len != 0) or (protocol_seen and !protocol_ok))
                 return error.BadSubprotocol;
-            return;
+            return deflate;
         }
         const colon = std.mem.findScalar(u8, line, ':') orelse return error.BadHandshake;
         const name = line[0..colon];
@@ -388,11 +428,41 @@ pub fn readUpgradeResponse(
             protocol_seen = true;
             protocol_ok = std.mem.eql(u8, value, subprotocol);
         } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-extensions")) {
-            // None was offered, so the server may not select one.
-            return error.BadHandshake;
+            if (!offer_deflate or deflate or !acceptsStatelessDeflate(value)) return error.BadHandshake;
+            deflate = true;
         }
     }
     return error.BadHandshake;
+}
+
+/// RFC 7692 section 7.1. The offered mode requires a fresh server dictionary.
+fn acceptsStatelessDeflate(value: []const u8) bool {
+    var params = std.mem.splitScalar(u8, value, ';');
+    if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, params.next().?, " \t"), "permessage-deflate")) return false;
+    var server_reset = false;
+    var client_reset = false;
+    var window_seen = false;
+    while (params.next()) |raw| {
+        const param = std.mem.trim(u8, raw, " \t");
+        if (std.ascii.eqlIgnoreCase(param, "server_no_context_takeover") and !server_reset) {
+            server_reset = true;
+        } else if (std.ascii.eqlIgnoreCase(param, "client_no_context_takeover") and !client_reset) {
+            client_reset = true;
+        } else {
+            // The server may choose a smaller window without being asked. The
+            // decoder supports the full 32 KiB window, including all smaller ones.
+            const equal = std.mem.findScalar(u8, param, '=') orelse return false;
+            if (window_seen or !std.ascii.eqlIgnoreCase(std.mem.trimEnd(u8, param[0..equal], " \t"), "server_max_window_bits")) return false;
+            var bits = std.mem.trimStart(u8, param[equal + 1 ..], " \t");
+            if (bits.len >= 2 and bits[0] == '"' and bits[bits.len - 1] == '"') bits = bits[1 .. bits.len - 1];
+            if (bits.len == 0 or bits.len > 2 or bits[0] == '0') return false;
+            for (bits) |digit| if (!std.ascii.isDigit(digit)) return false;
+            const n = std.fmt.parseInt(u8, bits, 10) catch return false;
+            if (n < 8 or n > 15) return false;
+            window_seen = true;
+        }
+    }
+    return server_reset;
 }
 
 /// Longest accepted line of the upgrade response.

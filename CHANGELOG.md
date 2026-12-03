@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+- When you reopen a terminal that has large images in its history, new output and typed text appear sooner on connections to Rex servers that support compression.
+
 ## 2.23.0 - 2026-12-03
 
 ### Added

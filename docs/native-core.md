@@ -126,7 +126,7 @@ pub const Conn = struct {
 
 ## `net/WebSocket.zig` (Net)
 
-RFC 6455 client over a `Conn`. No extensions/compression.
+RFC 6455 client over a `Conn`. Terminal data sockets offer RFC 7692 `permessage-deflate` with a fresh compression context per message. A server that declines the extension sends plain frames. The message size limit applies to both wire and decoded bytes.
 
 ```zig
 pub const Opcode = enum { text, binary };
