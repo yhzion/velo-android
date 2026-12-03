@@ -238,16 +238,85 @@ test "readUpgradeResponse verifies status, accept key and subprotocol" {
     for (cases) |case| {
         var reader: std.Io.Reader = .fixed(case.response);
         var status: u16 = 0;
-        const result = ws.readUpgradeResponse(&reader, accept, case.subprotocol, &status);
-        if (case.err) |err| try testing.expectError(err, result) else try result;
+        const result = ws.readUpgradeResponse(&reader, accept, case.subprotocol, &status, false);
+        if (case.err) |err| try testing.expectError(err, result) else try testing.expect(!try result);
         try testing.expectEqual(case.status, status);
     }
 
     // Bytes after the blank line stay in the reader for the frame layer.
     var reader: std.Io.Reader = .fixed(cases[0].response);
     var status: u16 = 0;
-    try ws.readUpgradeResponse(&reader, accept, "rex.control.v1", &status);
+    try testing.expect(!try ws.readUpgradeResponse(&reader, accept, "rex.control.v1", &status, false));
     try testing.expectEqualSlices(u8, "\x81\x00", reader.buffered());
+}
+
+test "permessage-deflate accepts only the offered stateless server mode" {
+    const upgrade = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n";
+    const prefix = "Sec-WebSocket-Extensions: permessage-deflate";
+    const cases = [_]struct { headers: []const u8, expected: ?bool }{
+        .{ .headers = "", .expected = false },
+        .{ .headers = prefix ++ "; server_no_context_takeover\r\n", .expected = true },
+        .{ .headers = prefix ++ "; client_no_context_takeover; server_no_context_takeover\r\n", .expected = true },
+        .{ .headers = prefix ++ "; server_max_window_bits=\"10\"; server_no_context_takeover\r\n", .expected = true },
+        .{ .headers = prefix ++ "; server_no_context_takeover; server_max_window_bits=08\r\n", .expected = null },
+        .{ .headers = prefix ++ "; server_no_context_takeover; client_max_window_bits=10\r\n", .expected = null },
+        .{ .headers = prefix ++ "\r\n", .expected = null },
+        .{ .headers = prefix ++ "; server_no_context_takeover; server_no_context_takeover\r\n", .expected = null },
+        .{ .headers = prefix ++ "; server_no_context_takeover,other\r\n", .expected = null },
+        .{ .headers = prefix ++ "; server_no_context_takeover\r\n" ++ prefix ++ "; server_no_context_takeover\r\n", .expected = null },
+    };
+    for (cases) |case| {
+        var buf: [512]u8 = undefined;
+        var reader: std.Io.Reader = .fixed(try std.fmt.bufPrint(&buf, "{s}{s}\r\n", .{ upgrade, case.headers }));
+        var status: u16 = 0;
+        const result = ws.readUpgradeResponse(&reader, "test", "", &status, true);
+        if (case.expected) |enabled| try testing.expectEqual(enabled, try result) else try testing.expectError(error.BadHandshake, result);
+    }
+}
+
+test "permessage-deflate decodes fragmented messages and leaves plain messages intact" {
+    // RFC 7692 section 7.2.3 includes these encodings of Hello with and without BFINAL.
+    var reader: std.Io.Reader = .fixed("\x41\x03\xf2\x48\xcd\x89\x01p\x80\x04\xc9\xc9\x07\x00" ++
+        "\x82\x05plain\xc2\x08\xf3\x48\xcd\xc9\xc9\x07\x00\x00\xc2\x01\x00");
+    var sent: [16]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&sent);
+    const sock = try WebSocket.initStreams(gpa, testing.io, &reader, &writer);
+    defer sock.deinit();
+    sock.deflate = true;
+    for ([_][]const u8{ "Hello", "plain", "Hello", "" }) |want| {
+        const message = (try sock.recv()).?;
+        try testing.expectEqualStrings(want, message.data);
+    }
+    try testing.expectEqualStrings("p", (try clientFrame(writer.buffered())).payload);
+}
+
+test "permessage-deflate rejects invalid frames and bounds expanded bytes" {
+    // 256 repeated 'a' bytes, compressed with raw DEFLATE and a sync flush.
+    const run = "\xc2\x06\x4a\x4c\x1c\xd9\x00\x00";
+    const cases = [_]struct { bytes: []const u8, max: usize = 256, err: ?anyerror = error.ProtocolError }{
+        .{ .bytes = run, .err = null },
+        .{ .bytes = run, .max = 255, .err = error.MessageTooBig },
+        .{ .bytes = "\xc2\x01\xff" },
+        .{ .bytes = "\xc2\x00" },
+        .{ .bytes = "\x42\x01\x00\xc0\x00" },
+        .{ .bytes = "\xc9\x00" },
+        .{ .bytes = "\xe2\x00" },
+    };
+    for (cases) |case| {
+        var reader: std.Io.Reader = .fixed(case.bytes);
+        var sent: [16]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&sent);
+        const sock = try WebSocket.initStreams(gpa, testing.io, &reader, &writer);
+        defer sock.deinit();
+        sock.deflate = true;
+        sock.max_message_len = case.max;
+        if (case.err) |err| {
+            try testing.expectError(err, sock.recv());
+        } else {
+            const expected: [256]u8 = @splat('a');
+            try testing.expectEqualStrings(&expected, (try sock.recv()).?.data);
+        }
+    }
 }
 
 // ---- Live tests ----
@@ -425,7 +494,7 @@ test "live: upgrade is rejected on a path that is not a WebSocket" {
     var status: u16 = 0;
     try testing.expectError(
         error.UpgradeRejected,
-        WebSocket.connectStatus(gpa, testing.io, locator, "/api/nope", control_protocol, .{}, &status, null),
+        WebSocket.connectWithOptions(gpa, testing.io, locator, "/api/nope", control_protocol, .{}, .{ .status_out = &status }),
     );
     try testing.expectEqual(@as(u16, 404), status);
 }

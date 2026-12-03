@@ -425,7 +425,7 @@ pub const DataStream = struct {
             protocol.dataHello(ticket, handshake[0..17]) catch return .retry_backoff;
         }
 
-        const ws = WebSocket.connect(self.gpa, self.io, self.locator, "/api/data", protocol.terminal_subprotocol, self.net) catch
+        const ws = WebSocket.connectWithOptions(self.gpa, self.io, self.locator, "/api/data", protocol.terminal_subprotocol, self.net, .{ .offer_deflate = true }) catch
             return .retry_backoff;
         self.lock.lock();
         if (self.stopping.load(.acquire)) {

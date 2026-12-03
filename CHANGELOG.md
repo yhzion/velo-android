@@ -13,6 +13,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Use keyboard copy mode to browse terminal history and select text without sending keys to the remote program.
 - Choose separate faces for bold, italic, and bold italic terminal text, or leave each on Automatic.
 
+### Fixed
+- When you reopen a terminal that has large images in its history, new output and typed text appear sooner on connections to Rex servers that support compression.
+
 ## 2.22.0 - 2026-12-03
 
 ### Added
