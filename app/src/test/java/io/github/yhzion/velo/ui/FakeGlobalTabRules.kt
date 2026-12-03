@@ -17,10 +17,10 @@ class FakeGlobalTabRules(
         if (!wanted || !ready) CardFace.Tile else if (drawn) CardFace.Panes else CardFace.Covered
     },
     /** What [cardLook] gives; by default the core's own answer: ready 1, drawn 2, fresh 4. */
-    var looks: (was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) -> CardLook = { was, allReady, remade, advanced, shown ->
+    var looks: (was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean) -> CardLook = { was, allReady, remade, advanced ->
         when {
             !allReady -> CardLook.None
-            !was.ready || remade -> CardLook(1 or 4 or if (shown && !remade) 2 else 0)
+            !was.ready || remade -> CardLook(1 or 4)
             else -> CardLook(1 or if (was.drawn || advanced) 2 else 0)
         }
     },
@@ -39,5 +39,5 @@ class FakeGlobalTabRules(
 
     override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) = faces(wanted, ready, drawn)
 
-    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) = looks(was, allReady, remade, advanced, shown)
+    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean) = looks(was, allReady, remade, advanced)
 }

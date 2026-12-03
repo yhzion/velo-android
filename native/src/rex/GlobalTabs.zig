@@ -85,11 +85,10 @@ pub const CardLook = packed struct(u8) {
 /// its snapshot now (a card with no pane is never ready). `remade`: a pane's count of frames went
 /// back since the last look, so it is another pane of the same block, made since (its stream
 /// started over), and has no surface. `advanced`: each pane has put a frame on a surface since
-/// the panes became fresh. `shown`, said with a card's first look alone: the panes drew this
-/// screen for the card that stood here just before, and it counts as drawn.
-pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, advanced: bool, shown: bool) CardLook {
+/// the panes became fresh.
+pub fn cardLook(was: CardLook, all_ready: bool, remade: bool, advanced: bool) CardLook {
     if (!all_ready) return .{};
-    if (!was.ready or remade) return .{ .ready = true, .drawn = shown and !remade, .fresh = true };
+    if (!was.ready or remade) return .{ .ready = true, .fresh = true };
     return .{ .ready = true, .drawn = was.drawn or advanced };
 }
 
@@ -434,26 +433,22 @@ test "a card is its tile until every pane has drawn its latest screen" {
 test "a look at a card's panes: ready, then drawn, and fresh when they are other panes" {
     const none: CardLook = .{};
     // Asked for, and a pane has no screen yet.
-    try testing.expectEqual(none, cardLook(none, false, false, false, false));
+    try testing.expectEqual(none, cardLook(none, false, false, false));
     // Every snapshot is in: the panes are fresh, and none has drawn for this card.
-    const came = cardLook(none, true, false, false, false);
+    const came = cardLook(none, true, false, false);
     try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, came);
     // A look later one pane has not drawn: still covered, and no longer fresh.
-    const waits = cardLook(came, true, false, false, false);
+    const waits = cardLook(came, true, false, false);
     try testing.expectEqual(CardLook{ .ready = true }, waits);
     // Each has drawn: drawn, and it stays so while they are these panes.
-    const drew = cardLook(waits, true, false, true, false);
+    const drew = cardLook(waits, true, false, true);
     try testing.expectEqual(CardLook{ .ready = true, .drawn = true }, drew);
-    try testing.expectEqual(drew, cardLook(drew, true, false, false, false));
+    try testing.expectEqual(drew, cardLook(drew, true, false, false));
     // A pane was made anew between two looks: fresh again, nothing drawn.
-    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, true, true, true, false));
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(drew, true, true, true));
     // A pane lost its screen: nothing, and fresh when it is back.
-    try testing.expectEqual(none, cardLook(drew, false, false, true, false));
-    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(none, true, false, false, false));
-    // The card before this one drew this screen: drawn from the first look, unless a pane is another one.
-    try testing.expectEqual(CardLook{ .ready = true, .drawn = true, .fresh = true }, cardLook(none, true, false, false, true));
-    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(came, true, true, false, true));
-    try testing.expectEqual(none, cardLook(none, false, false, false, true));
+    try testing.expectEqual(none, cardLook(drew, false, false, true));
+    try testing.expectEqual(CardLook{ .ready = true, .fresh = true }, cardLook(none, true, false, false));
     // The bits that cross JNI.
     try testing.expectEqual(@as(u8, 1), @as(u8, @bitCast(CardLook{ .ready = true })));
     try testing.expectEqual(@as(u8, 2), @as(u8, @bitCast(CardLook{ .drawn = true })));

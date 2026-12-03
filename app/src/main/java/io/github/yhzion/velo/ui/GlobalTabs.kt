@@ -98,10 +98,9 @@ interface GlobalTabRules {
     /**
      * One look at that card's panes, after the look that found [was]. [allReady]: each pane holds its latest screen now.
      * [remade]: a pane's count of frames went back since the last look (another pane of the same block, made since).
-     * [advanced]: each pane has drawn a frame since the panes became fresh. [shown], with a card's first look alone: the
-     * panes drew this screen for the card that stood here just before.
+     * [advanced]: each pane has drawn a frame since the panes became fresh.
      */
-    fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean): CardLook
+    fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean): CardLook
 }
 
 /** The core's order ([io.github.yhzion.velo.GlobalTabsNative]). */
@@ -112,8 +111,8 @@ object NativeGlobalTabRules : GlobalTabRules {
         io.github.yhzion.velo.GlobalTabsNative.cardWants(onScreen, rested, wanted)
     override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) =
         CardFace.ofCode(io.github.yhzion.velo.GlobalTabsNative.cardFace(wanted, ready, drawn))
-    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean) =
-        CardLook(io.github.yhzion.velo.GlobalTabsNative.cardLook(was.bits, allReady, remade, advanced, shown))
+    override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean) =
+        CardLook(io.github.yhzion.velo.GlobalTabsNative.cardLook(was.bits, allReady, remade, advanced))
 }
 
 private val orderJson = Json { ignoreUnknownKeys = true }

@@ -367,6 +367,9 @@ class OtherCardStreamsTest {
     ), session = "b", windows = listOf(window("b1"), window("b2")), window = "b1", focused = "block:b1")
 
     @Test fun aCardBeforeTheShownSessionKeepsItsStreamsWhenTheFingerLetsGo() {
+        // What the card itself does when the row moves under it and lands on it. On a device the stage also composes
+        // the card anew there, which this server, selecting nothing, does not bring about:
+        // aCardComposedAnewKeepsItsStreams holds that.
         // a1 a2 a+ | b1 b2 b+ | c1 c+ around the session b: the places -3 -2 -1 | 0 1 2 | 3 4.
         val r1 = stage(orderOf(a, b, c, shown = 3), onB)
         val a2 = SessionBlock("a", "block:a2")
@@ -416,20 +419,59 @@ class OtherCardStreamsTest {
         compose.runOnUiThread { there = true; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
         compose.mainClock.advanceTimeByFrame()
         assertEquals(setOf(b1), compose.runOnUiThread<Set<SessionBlock>> { r1.wantedStreams })
-        assertTrue("its panes are drawn at once, under no tile", shows("other-card-panes-b1") && !shows("other-card-tile-b1"))
+        // Its views are new ones: the tile covers them until the panes have drawn there.
+        assertTrue(shows("other-card-tile-b1"))
         settle()
         assertEquals(setOf(b1), wanted(r1))
         assertEquals("nothing was let go, and nothing asked for again", emptyList<String>(), ShadowVeloCore.demands.toList())
+        assertTrue("the panes are under the tile", shows("other-card-tile-b1") && shows("other-card-panes-b1"))
+        compose.runOnIdle { ShadowVeloCore.swaps["block:b1"] = 3 }
+        settle(400)
+        assertFalse(shows("other-card-tile-b1"))
         // Gone for good: its streams go once the grace is over.
         compose.runOnUiThread { there = false }
         settle()
         assertEquals(emptySet<SessionBlock>(), wanted(r1))
         assertEquals("""{"blocks":[]}""", ShadowVeloCore.demands.last())
-        // A card that comes after that starts anew, on its tile.
-        compose.runOnUiThread { there = true }
+        // A card that comes after that starts anew: it asks for nothing until it has stood for its rest.
+        ShadowVeloCore.demands.clear()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { there = true; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        assertTrue(shows("other-card-tile-b1"))
+        assertFalse(shows("other-card-panes-b1"))
+        assertEquals(emptySet<SessionBlock>(), compose.runOnUiThread<Set<SessionBlock>> { r1.wantedStreams })
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
         settle()
         assertEquals(setOf(b1), wanted(r1))
-        assertTrue(shows("other-card-tile-b1") || shows("other-card-panes-b1"))
+    }
+
+    @Test fun aCardThatMovesByLessThanAPixelIsAtRest() {
+        // The end of the row's spring moves a card by a part of a pixel for most of a second: its streams do not wait
+        // for that. A card that moves by pixels is passing.
+        val r1 = fakeConnection(ApplicationProvider.getApplicationContext(), onA).also { one = it }
+        val source = GlobalSource(tabRules, order = { all }, active = { "r1" }, card = { null }, elsewhere = { _, _ -> true })
+        val card = OtherCard(checkNotNull(tabOf(onA, "b", "b1")), connected = true, ActivityReadState(), remote = "one", session = "beta", conn = r1)
+        var x by mutableStateOf(10.1f)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val context = LocalContext.current
+            val input = remember(context) { TerminalInputView(context) }
+            val sight = remember { CardSight(source, { CardBox(x, 0f, x + 100f, 100f) }, 8.dp, input) }
+            VeloTheme(UiSize.Medium) { OtherTabCard(card, 12.dp, sight = sight) }
+        }
+        fun frames(count: Int, step: Float) = repeat(count) {
+            compose.runOnUiThread { x += step; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+            compose.mainClock.advanceTimeByFrame()
+        }
+        // Twenty frames, 3 px each: never at rest.
+        frames(20, 3f)
+        assertEquals(emptySet<SessionBlock>(), compose.runOnUiThread<Set<SessionBlock>> { r1.wantedStreams })
+        // Twenty more, a hundredth of a pixel each: longer than the rest, and within one pixel.
+        compose.runOnUiThread { x = 100.1f; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeByFrame()
+        frames(20, 0.01f)
+        assertEquals(setOf(b1), compose.runOnUiThread<Set<SessionBlock>> { r1.wantedStreams })
     }
 
     @Test fun theCardShowsItsTileUntilTheFirstFrame() {

@@ -1869,7 +1869,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneReady(
     return @intFromBool(self.core.paneReady(block_text.bytes));
 }
 
-/// GlobalTabsNative.cardLook(was: Int, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean): Int
+/// GlobalTabsNative.cardLook(was: Int, allReady: Boolean, remade: Boolean, advanced: Boolean): Int
 /// One look at the panes of that card, as the bits of global_tabs.CardLook: ready 1, drawn 2, fresh 4 (#511).
 export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     _: Env,
@@ -1878,9 +1878,8 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     all_ready: c.jboolean,
     remade: c.jboolean,
     advanced: c.jboolean,
-    shown: c.jboolean,
 ) callconv(.c) c.jint {
     const before: global_tabs.CardLook = @bitCast(@as(u8, @truncate(@as(u32, @bitCast(was)) & 7)));
-    const look = global_tabs.cardLook(before, all_ready != 0, remade != 0, advanced != 0, shown != 0);
+    const look = global_tabs.cardLook(before, all_ready != 0, remade != 0, advanced != 0);
     return @as(u8, @bitCast(look));
 }

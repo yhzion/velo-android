@@ -1524,17 +1524,16 @@ state; the app builds the input from each remote's state. Its tests are in the f
   `Core.paneReady` of each); the tile over the panes until each has put a frame of it on its
   surface (`drawn`: `Core.paneSwaps` went on); then the panes. No remembered screen.
 - `CardLook` (`packed struct(u8)`): `ready` 1, `drawn` 2, `fresh` 4. `cardLook(was, all_ready,
-  remade, advanced, shown) CardLook`: one look at the card's panes. Not all ready: nothing. Ready
+  remade, advanced) CardLook`: one look at the card's panes. Not all ready: nothing. Ready
   for the first time, or a pane `remade` (its count of frames went back: another pane of the
   block, with no surface): `fresh`, so the card makes its views anew and counts frames from now.
-  Then `drawn` once each pane `advanced`. `shown`, with a card's first look alone: the panes drew
-  this screen for the card that stood here just before, and it counts as drawn.
+  Then `drawn` once each pane `advanced`.
 
 JNI (`GlobalTabsNative`, `io.github.yhzion.velo`, in `jni.zig`): `order(json: String): String?`
 (null for input of the wrong shape), `feel(fromGroup: Int, toGroup: Int): Int`,
 `cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean`,
 `cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int` and
-`cardLook(was: Int, allReady: Boolean, remade: Boolean, advanced: Boolean, shown: Boolean): Int`. The app
+`cardLook(was: Int, allReady: Boolean, remade: Boolean, advanced: Boolean): Int`. The app
 reaches them through `ui.GlobalTabRules` (`ui.NativeGlobalTabRules` in `ui/GlobalTabs.kt`;
 `GlobalSlot`, `GlobalOrder`, `PassFeel`, `CardFace`, `CardLook`); `globalInput(rows, stateOf, activeId, newTabs)` builds
 the input, sending the active remote as connected whatever its status. `passFeedback(feel, sdk)`
@@ -1542,7 +1541,8 @@ in `ui/WindowWheel.kt` turns a feel into the haptic constant. The card (`OtherTa
 `ui/GlobalCards.kt`) asks its remote's `HostConnection.wantStreams` by `cardWants`, looks at its
 panes by `cardLook` (`CardFrames` holds the counts between two looks) and draws by `cardFace`, its
 panes as previews: nothing is taken and no size is asked for. What it asked for is kept in a
-`CardHold`, which outlives the card's composition by two frames. A JVM test passes
+`CardHold`, which outlives the card's composition by the card's rest (120 ms): a card the stage
+composes anew keeps its streams, and shows its tile until its panes have drawn on its new views. A JVM test passes
 `FakeGlobalTabRules`.
 
 ## `jni.zig` (Build + JNI)
