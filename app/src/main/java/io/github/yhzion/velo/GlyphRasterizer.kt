@@ -157,6 +157,34 @@ class GlyphRasterizer(private val assets: AssetManager) {
 
         /** The faces of each font by [TerminalFont.id], made once per process and shared by every rasterizer (#482). */
         private val faceSets = ConcurrentHashMap<String, Faces>()
+
+        private fun file(assets: AssetManager, path: String): Font = files.computeIfAbsent(path) { lazy { Font.Builder(assets, path).build() } }.value
+
+        /** [family] first, then stock JetBrains Mono, then the system's fonts. */
+        private fun withFallbacks(assets: AssetManager, family: FontFamily, includeSymbolFallback: Boolean = true): Typeface =
+            Typeface.CustomFallbackBuilder(family)
+                .apply { if (includeSymbolFallback) addCustomFallback(FontFamily.Builder(file(assets, SYMBOL_FALLBACK)).build()) }
+                .setSystemFallback("sans-serif").build()
+
+        /**
+         * The faces of a bundled [font] by style. A missing italic reuses the upright face of the same weight,
+         * and each asset is loaded once however many styles share it.
+         */
+        private fun bundledFaces(assets: AssetManager, font: TerminalFont): Faces {
+            // Only [Faces.get] touches it, under the lock of its Faces.
+            val loaded = HashMap<String, Typeface>()
+            return Faces { style ->
+                val asset = font.assets[when (font.assets.size) {
+                    4 -> style
+                    2 -> style and Typeface.BOLD
+                    else -> 0
+                }]
+                loaded.getOrPut(asset) {
+                    val family = FontFamily.Builder(file(assets, asset)).build()
+                    if (asset == SYMBOL_FALLBACK) withFallbacks(assets, family, includeSymbolFallback = false) else withFallbacks(assets, family)
+                }
+            }
+        }
         /** 4-byte little-endian header: `u16 width`, `i16 offsetX` (#352). */
         const val HEADER_BYTES = 4
         /** Largest glyph width `Atlas.Plane.place` accepts (`page_size - 1`). */
