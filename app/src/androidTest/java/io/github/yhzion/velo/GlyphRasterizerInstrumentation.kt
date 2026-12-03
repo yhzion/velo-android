@@ -38,6 +38,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
             italicStrokesAreNotClipped()
             drawsAsOneThreadWould(TerminalFont.JETBRAINS)
             drawsAsOneThreadWould(TerminalFont.CASCADIA_CODE)
+            drawsAsOneThreadWould(TerminalFont.OPENMONO_NERD)
             followsAChangeOfFont()
             leavesNoFileOfAFontLeftDuringAPrefetch()
         }
@@ -119,7 +120,8 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
     private fun followsAChangeOfFont() {
         val r = GlyphRasterizer(targetContext.assets)
-        for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE)) {
+        for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE,
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
             r.font = font
             val (height, expected) = reference(font)
             for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "after a change to ${font.id}: $g differs" }
@@ -145,7 +147,8 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
      */
     private fun cellsKeepTheProportionsOfTheirFont() {
         val r = GlyphRasterizer(targetContext.assets)
-        for (font in listOf(TerminalFont.JETBRAINS, TerminalFont.FIRA_CODE, TerminalFont.CASCADIA_CODE, TerminalFont.D2CODING)) {
+        for (font in listOf(TerminalFont.JETBRAINS, TerminalFont.FIRA_CODE, TerminalFont.CASCADIA_CODE, TerminalFont.D2CODING,
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
             r.font = font
             r.rasterize("한".toByteArray(), false, false, 18, 38, 2) // Leaves a stretched paint behind.
             val paint = Paint().apply { typeface = r.regularFaceOf(font); textSize = 100f }

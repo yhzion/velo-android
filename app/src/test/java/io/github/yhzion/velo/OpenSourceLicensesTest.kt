@@ -61,6 +61,7 @@ class OpenSourceLicensesTest {
             "tailscale", "libtailscale", "go", "go-modules", "androidx", "kotlin-stdlib", "kotlinx-coroutines",
             "kotlinx-serialization", "camerax", "zxing", "dagger", "jakarta-inject", "checker-qual",
             "jetbrains-mono", "fira-code", "cascadia-code", "d2coding", "noto-emoji", "powerline",
+            "openmono", "openmono-nerd", "openmono-nerd-index", "openmono-nerd-codicons",
         )
         assertEquals(emptyList<String>(), required.filter { it !in ids })
     }

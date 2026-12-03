@@ -51,6 +51,10 @@ private fun goModule(path: String, version: String, license: String, patents: Bo
     ),
 )
 
+/** One icon set of OpenMono Nerd, with the license text as upstream's fonts/OpenMonoNerd/licenses/ has it. */
+private fun nerdIconSet(id: String, name: String, ref: String, license: String, url: String) =
+    LicenseComponent("openmono-nerd-$id", name, ref, license, LicenseGroup.Fonts, url, listOf(third("fonts/openmono-nerd/$id.txt")))
+
 private const val OFL = "OFL-1.1"
 
 object OpenSourceLicenses {
@@ -83,6 +87,33 @@ object OpenSourceLicenses {
         goModule("golang.org/x/text", "v0.42.0", "BSD-3-Clause", patents = true),
         goModule("golang.org/x/time", "v0.16.0", "BSD-3-Clause", patents = true),
         goModule("gvisor.dev/gvisor", "v0.0.0-20260915211658-a6f909f08a72", "Apache-2.0"),
+    )
+
+    /**
+     * The icon sets the Nerd Fonts patcher v3.5.1 added to OpenMono Nerd, each under its own license, as upstream's
+     * NERD-FONTS.md lists them. A set without a release tag gives the commit its license text is from.
+     */
+    private val openMonoNerdIcons = listOf(
+        LicenseComponent("openmono-nerd-index", "Nerd Fonts icons in OpenMono Nerd: the index", "v3.5.1", "", LicenseGroup.Fonts,
+            "https://github.com/anomalyco/openmono", listOf(third("fonts/openmono-nerd/NERD-FONTS.md"))),
+        nerdIconSet("codicons", "Codicons", "v0.0.45", "CC-BY-4.0", "https://github.com/microsoft/vscode-codicons"),
+        nerdIconSet("devicons", "Devicons", "v2.17.0", "MIT", "https://github.com/devicons/devicon"),
+        nerdIconSet("hack-extra-glyphs", "Hack extra glyphs (heavy angle brackets)", "v3.003", "MIT AND Bitstream-Vera",
+            "https://github.com/source-foundry/Hack"),
+        nerdIconSet("fira-code-progress", "Fira Code progress indicators", "6.2", OFL, "https://github.com/tonsky/FiraCode"),
+        nerdIconSet("font-awesome", "Font Awesome", "6.5.1", "$OFL AND CC-BY-4.0 AND MIT", "https://github.com/FortAwesome/Font-Awesome"),
+        nerdIconSet("font-awesome-extension", "Font Awesome Extension", "09d8024", "MIT", "https://github.com/AndreLZGava/font-awesome-extension"),
+        nerdIconSet("font-logos", "Font Logos", "v1.3.0", "Unlicense", "https://github.com/lukas-w/font-logos"),
+        nerdIconSet("material-design", "Material Design Icons", "d72e308", "Apache-2.0", "https://github.com/Templarian/MaterialDesign-Font"),
+        nerdIconSet("octicons", "Octicons", "v18.3.0", "MIT", "https://github.com/primer/octicons"),
+        nerdIconSet("seti-ui", "Seti-UI", "v0.8.1", "MIT", "https://github.com/jesseweed/seti-ui"),
+        nerdIconSet("pomicons", "Pomicons", "d044782", OFL, "https://github.com/gabrielelana/pomicons"),
+        nerdIconSet("powerline-extra", "Powerline Extra Symbols", "ae05de7", "MIT", "https://github.com/ryanoasis/powerline-extra-symbols"),
+        nerdIconSet("powerline-symbols", "Powerline Symbols", "1.0", "MIT", "https://github.com/powerline/powerline"),
+        nerdIconSet("power-symbols", "Power Symbols (IEC)", "805536f", "MIT", "https://github.com/jloughry/Unicode"),
+        nerdIconSet("weather-icons", "Weather Icons", "2.0.10", OFL, "https://github.com/erikflowers/weather-icons"),
+        nerdIconSet("nerd-fonts", "Nerd Fonts patcher: Braille patterns and the project's own icons", "v3.5.1", "MIT AND OFL-1.1",
+            "https://github.com/ryanoasis/nerd-fonts"),
     )
 
     val all: List<LicenseComponent> = listOf(
@@ -171,6 +202,11 @@ object OpenSourceLicenses {
             listOf(third("fonts/Noto-LICENSE.txt"))),
         LicenseComponent("powerline", "Powerline symbols", "1.000", "MIT", LicenseGroup.Fonts, "https://github.com/powerline/powerline",
             listOf(third("fonts/Powerline-MIT.txt"))),
+        LicenseComponent("openmono", "OpenMono", "1.001", OFL, LicenseGroup.Fonts, "https://github.com/anomalyco/openmono",
+            listOf(third("fonts/OpenMono-OFL.txt"))),
+        // The font is under the OFL; each Nerd Fonts icon set in it is under its own license.
+        LicenseComponent("openmono-nerd", "OpenMono Nerd", "1.001", "OFL-1.1, MIT, Apache-2.0, CC-BY-4.0 and others",
+            LicenseGroup.Fonts, "https://github.com/anomalyco/openmono", listOf(third("fonts/OpenMono-OFL.txt")), parts = openMonoNerdIcons),
 
         // The tab tiles' logos and the Tailscale logo: their licenses and the trademark note are the NOTICE's section on them.
         LicenseComponent("simple-icons", "Program and Tailscale logos (Simple Icons)", "16.38.1", "CC0-1.0, CC-BY-3.0, CC-BY-SA-3.0", LicenseGroup.Artwork,

@@ -62,7 +62,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - Pick an icon for each remote (**Change Icon…** in its `…` menu) or for This Device (**Sidebar icon** under Settings → Remotes → This Device → Tailscale).
 - With a hardware keyboard, the command palette moves focus or full screen to any pane.
 - A screen reader names each pane, key and tab state.
-- Import a Nerd Font to bring back prompt icons ([terminal fonts](docs/fonts.md)).
+- Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).
 
 ## Get started
 

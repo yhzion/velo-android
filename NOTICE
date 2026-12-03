@@ -55,6 +55,8 @@ following upstream faces carry the SIL Open Font License 1.1 notices below.
   Fira Code 6.2                 FiraCode-OFL.txt
   JetBrains Mono 2.304          JetBrainsMono-OFL.txt
   Noto Emoji COLRv1 2.051        Noto-LICENSE.txt
+  OpenMono 1.001                 OpenMono-OFL.txt
+  OpenMono Nerd 1.001            OpenMono-OFL.txt, openmono-nerd/NERD-FONTS.md
 
 Use these fonts under the OFL, not the app's MIT license. Bundling with Velo
 is allowed with the original copyright and license; do not sell the fonts
@@ -62,6 +64,16 @@ on their own or use reserved names for modified versions without permission.
 NAVER's D2Coding is based on Nanum Barun Gothic. See Powerline-MIT.txt
 for the basic Powerline symbols, originally drawn by Fabrizio Schiavi.
 Jetendard 0.1.0 is not redistributed. Its saved selection resolves to D2Coding.
+
+OpenMono is Anomaly's build of Iosevka: Copyright (c) 2015-2026 Renzhi Li (aka.
+Belleve Invis), Copyright (c) 2025 Ahmed Hatem and Copyright (c) 2026 Anomaly.
+It declares no Reserved Font Name. OpenMono Nerd adds the icon sets of Nerd
+Fonts v3.5.1, each under its own license (MIT, Apache-2.0, CC-BY-4.0, OFL-1.1
+and the Unlicense). openmono-nerd/NERD-FONTS.md is their index: it names each
+set's copyright line, source commit and license, and the sixteen files beside
+it hold the license texts. Velo ships both fonts as upstream published them.
+Some of the icons are the logos of their programs' owners, who keep their
+trademarks.
 
 Program logos (app/src/main/res/drawable/ic_brand_*.xml)
 --------------------------------------------------------
