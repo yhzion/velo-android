@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.22.0 - 2026-12-03
+
 ### Added
 - OpenMono and OpenMono Nerd are new bundled terminal fonts. OpenMono Nerd includes the Nerd Font icons for prompts and status lines.
 
