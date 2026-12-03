@@ -9,6 +9,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 - Switching between sessions on the same remote is quicker, because Velo now stays connected to all of them.
+- The sidebar now lists the tabs of every connected remote, including remotes beyond the four that show live screens at once.
 
 ## 2.23.0 - 2026-12-04
 
