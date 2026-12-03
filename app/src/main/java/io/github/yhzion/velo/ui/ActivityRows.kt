@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -88,6 +89,7 @@ internal fun ActivityRow(
     entry: ActivityEntry, motion: Float, modifier: Modifier = Modifier,
     onSelect: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
     onTransfer: (() -> Unit)? = null,
+    onMarkUnread: () -> Unit,
 ) {
     val c = VeloTheme.surface
     val type = VeloTheme.type
@@ -163,6 +165,7 @@ internal fun ActivityRow(
             // Reordering is meaningful only in the session list; transferring is meaningful here too.
             for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null)) {
                 val (icon, run) = when (item.action) {
+                    TabAction.MarkUnread -> Icons.Default.MarkEmailUnread to onMarkUnread
                     TabAction.Rename -> Icons.Default.Edit to onRename
                     TabAction.Transfer -> Icons.Default.DriveFileMove to (onTransfer ?: continue)
                     TabAction.Close -> Icons.Default.Close to onClose

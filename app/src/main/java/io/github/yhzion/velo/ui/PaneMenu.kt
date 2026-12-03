@@ -78,6 +78,10 @@ internal fun PaneMenu(
         PaneAction.MoveToNewTab -> act { onMoveToNewTab(block) }
         // The picker takes over from the menu, so the menu only closes; it is no layout command.
         PaneAction.MoveToTab -> { onDismiss(); onMoveToTab?.invoke(block) }
+        PaneAction.MarkUnread -> {
+            session?.let { conn.activityReadState.manual.mark(UnreadTarget(it, window.id, block)) }
+            onDismiss()
+        }
         PaneAction.Copy -> act { copyPane(context, conn, block) }
         // What the keyboard composes goes first ([TerminalInputView.finishCompositionBeforePaste]); a keyboard
         // paste that waits for its question keeps the pane, and the menu only closes.
@@ -203,6 +207,7 @@ private val PaneAction.icon
         PaneAction.Zoom -> Icons.Default.Fullscreen
         PaneAction.Restore -> Icons.Default.FullscreenExit
         PaneAction.Balance -> Icons.Default.GridView
+        PaneAction.MarkUnread -> Icons.Default.MarkEmailUnread
         PaneAction.Copy -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
         PaneAction.Compose -> Icons.Default.Edit

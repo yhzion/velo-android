@@ -47,6 +47,8 @@ data class TabRow(
     val others: List<String?> = emptyList(),
     /** How far its program says it is, 0 to 100; null when it did not say (#250). */
     val progress: Int? = null,
+    /** A pane-only row must not inherit a reminder on the enclosing tab. */
+    val pane: Boolean = false,
 ) {
     /** The shown tab's row carries an X; any other row shows Close after a left swipe. */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
@@ -100,7 +102,7 @@ enum class TabAgent(val label: String) {
 enum class TabIndicator(val description: String) {
     Working("Working"), CodexActive("Codex is active"), Waiting("Waiting for input"),
     Permission("Waiting for approval"), Question("Waiting for an answer"), Auth("Waiting for sign-in"),
-    Done("Completed"), Error("Error"), Idle("Idle"), Offline("Disconnected");
+    Done("Completed"), Error("Error"), Idle("Idle"), Offline("Disconnected"), Unread("Unread");
 
     val animates: Boolean get() = this == Working || this == CodexActive
 }
@@ -190,7 +192,7 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
         }
     }
     return TabRow(session, id, name, cwd, hint, program, panes, minimized, activity, own, shown,
-        since, mark, block, terminalBlocks, kind, others, progress)
+        since, mark, block, terminalBlocks, kind, others, progress, pane)
 }
 
 /** What names a pane's program: its [icon] hint, else its [program]'s file name; null when neither says. */

@@ -740,9 +740,9 @@ class HostConnection(
         main.post { if (!destroyed) apply(decoded) }
     }
 
-    internal val activityReadState = io.github.yhzion.velo.ui.ActivityReadState(env.store.activityReadReceipts(url)) {
-        env.store.saveActivityReadReceipts(url, it)
-    }
+    internal val activityReadState = io.github.yhzion.velo.ui.ActivityReadState(env.store.activityReadReceipts(url),
+        io.github.yhzion.velo.ui.ManualUnread(env.store.manualUnread(url)) { env.store.saveManualUnread(url, it) },
+    ) { env.store.saveActivityReadReceipts(url, it) }
     /** Notes which Activity group each tab is in now ([io.github.yhzion.velo.ui.observeActivity]): with every state and report. */
     internal fun noteActivity() = io.github.yhzion.velo.ui.observeActivity(state, activityReadState, System.currentTimeMillis())
 

@@ -540,6 +540,7 @@ class AppController(
             onForwardsChanged = ::updateBackground,
             updateActivityTargets = update@{ conn, state ->
                 val targets = activityTargets.update(state.sessions) ?: return@update
+                conn.activityReadState.manual.retain(state.sessions)
                 conn.activityReadState.retainTargets(targets)
                 conn.watchPanes(targets)
             },

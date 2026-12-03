@@ -468,6 +468,7 @@ internal fun Sidebar(
                             onReveal = { show -> if (show) revealed = id else if (revealed == id) revealed = null },
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
                             onRename = { actions.renameTab(remote, row) },
+                            onMarkUnread = { readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
                             onClose = { revealed = null; actions.closeTab(remote, row) })
                     }
@@ -746,12 +747,14 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
     for (group in groups) {
         item(key = "p:${group.priority}") { ActivityGroupHeader(group.priority, Modifier.activityItem(this, motion)) }
         for (entry in group.entries) item(key = "a:${entry.key}") {
-            val remote = byId.getValue(entry.host).remote
+            val host = byId.getValue(entry.host)
+            val row = entry.row
             ActivityRow(entry, motion, Modifier.zIndex(if (rememberLifted(entry.priority, motion)) 1f else 0f).activityItem(this, motion),
-                onSelect = { actions.selectTab(remote, entry.row) },
-                onTransfer = if (canTransferTab(byId.getValue(entry.host).state, entry.row.session, entry.row.tab)) ({ actions.transferTab(remote, entry.row) }) else null,
-                onRename = { actions.renameTab(remote, entry.row) },
-                onClose = { actions.closeTab(remote, entry.row) })
+                onSelect = { actions.selectTab(host.remote, row) },
+                onTransfer = if (canTransferTab(host.state, row.session, row.tab)) ({ actions.transferTab(host.remote, row) }) else null,
+                onRename = { actions.renameTab(host.remote, row) },
+                onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
+                onClose = { actions.closeTab(host.remote, row) })
         }
     }
     if (groups.isEmpty()) item(key = "e:activity") {
@@ -909,6 +912,7 @@ private fun TabRowView(
     forward: Boolean, backward: Boolean, onReveal: (Boolean) -> Unit,
     transfer: Boolean, onTransfer: () -> Unit,
     onSelect: () -> Unit, onRename: () -> Unit, onMove: (forward: Boolean) -> Unit, onClose: () -> Unit,
+    onMarkUnread: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val threshold = with(LocalDensity.current) { 40.dp.toPx() }
@@ -978,6 +982,7 @@ private fun TabRowView(
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
                     TabAction.Rename -> Icons.Default.Edit
+                    TabAction.MarkUnread -> Icons.Default.MarkEmailUnread
                     TabAction.MoveForward -> Icons.Default.ArrowDownward
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
@@ -987,6 +992,7 @@ private fun TabRowView(
                     menu = false
                     when (item.action) {
                         TabAction.Rename -> onRename()
+                        TabAction.MarkUnread -> onMarkUnread()
                         TabAction.MoveForward -> onMove(true)
                         TabAction.MoveBackward -> onMove(false)
                         TabAction.Transfer -> onTransfer()

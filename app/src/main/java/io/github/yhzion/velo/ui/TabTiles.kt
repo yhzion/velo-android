@@ -39,7 +39,8 @@ internal fun tabTile(row: TabRow, activity: TabActivity): TabTileLook {
  * finishes goes back to its logo and dot, as Rex for Mac's does (report 242, section 6), even with a progress.
  */
 internal fun tileProgress(row: TabRow, activity: TabActivity): Int? =
-    row.progress?.takeIf { row.activity == "working" && activity.indicator == TabIndicator.Working && activity.badge == null }
+    row.progress?.takeIf { row.activity == "working" && activity.indicator == TabIndicator.Working &&
+        (activity.badge == null || activity.badge == TabIndicator.Unread) }
 
 /**
  * The dot a report not yet seen ([TabActivity.badge]) puts at the tile's upper right: blue for a
@@ -47,11 +48,15 @@ internal fun tileProgress(row: TabRow, activity: TabActivity): Int? =
  * A program at work is no report to see: it has no dot.
  */
 internal fun tileDot(badge: TabIndicator?): TileDot? = when (badge) {
-    TabIndicator.Done -> TileDot.Unread
+    TabIndicator.Done, TabIndicator.Unread -> TileDot.Unread
     TabIndicator.Error -> TileDot.Failed
     TabIndicator.Waiting, TabIndicator.Permission, TabIndicator.Question, TabIndicator.Auth -> TileDot.Waiting
     else -> null
 }
+
+/** Manual reminders say only Unread, never the name of a report that didn't happen. */
+internal fun TabIndicator.unreadDescription(alreadySaid: TabIndicator? = null): String =
+    if (this == TabIndicator.Unread || this == alreadySaid) "Unread" else "Unread, $description"
 
 /** What a tab's row draws at its end: three dots while its program works, an orange dot while it waits, the offline mark. */
 enum class RowMark { Working, Waiting, Offline }
@@ -143,7 +148,7 @@ internal data class RowTileSpeech(val description: String, val state: String?, v
 internal fun tabRowTileSpeech(tile: TabTileLook, hint: String?, name: String, badge: TabIndicator?, mark: TabIndicator?): RowTileSpeech =
     RowTileSpeech(
         tabTileDescription(tile, hint),
-        badge?.let { if (it == mark) "Unread" else "Unread, ${it.description}" },
+        badge?.unreadDescription(mark),
         nameSaid = name.trim().let { n ->
             // A tab without a name of its own is named by its command, such as nvim for Neovim. Every
             // unknown name maps to Terminal, so a Terminal tile's name is compared as it is.

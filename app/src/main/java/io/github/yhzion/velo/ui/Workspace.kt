@@ -545,12 +545,16 @@ internal fun Workspace(
         if (activeRemote != null) PaneNotificationSettings(app, activeRemote, target) { alertTarget = null }
     }
 
-    val terminalPanes = if (connected && !overview.isOpen && !overviewVisible && !overview.pinching) {
-        visiblePanes
-    } else emptyList()
+    val viewingTerminals = connected && !overview.isOpen && !overviewVisible && !overview.pinching
+    val terminalPanes = if (viewingTerminals) visiblePanes else emptyList()
     val keyboardPanes = if (panesHidden) emptyList() else terminalPanes
     val owner = remember(conn) { Any() }
     val session = state.session
+    // A menu takes window focus, but dismissing it isn't a new visit. Only the automatic
+    // report receipts below depend on that focus or on changes to the report snapshots.
+    if (viewingTerminals && !panesHidden && composer == null && !settingsOpen && session != null && window != null) {
+        ManualUnreadVisits(conn.activityReadState.manual, session, window.id, visiblePanes)
+    }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val paneReports = if (session == null || window == null || !windowFocused || composer != null || settingsOpen) emptyMap() else keyboardPanes.associate { block ->
         PaneAddress(session, window.id, block) to state.blocks[block]
@@ -1365,6 +1369,22 @@ internal fun UploadToast(conn: HostConnection, heard: HeardNotices? = null, wait
         val key = UploadToastKey(it)
         val wait = if (waits) rememberNoticeWait(heard, key) else null
         ToastSurface(it, modifier.waitsIn(wait), icon = Icons.Default.Upload, live = liveNotice(heard, key, wait))
+    }
+}
+
+/** Entering a tab and revealing one of its panes are independent visits: changing splits
+ * doesn't revisit the tab or a sibling that stayed visible. Resuming the workspace does. */
+@Composable
+internal fun ManualUnreadVisits(manual: ManualUnread, session: String, tab: String, panes: List<String>) {
+    LifecycleResumeEffect(manual, session, tab) {
+        manual.visit(UnreadTarget(session, tab))
+        onPauseOrDispose { }
+    }
+    for (block in panes) key(block) {
+        LifecycleResumeEffect(manual, session, tab) {
+            manual.visit(UnreadTarget(session, tab, block))
+            onPauseOrDispose { }
+        }
     }
 }
 
