@@ -1191,12 +1191,15 @@ test "Core: an ssh failure retrying cannot fix is reported after a first connect
     // The first connection reaches a bootstrap, then the server hangs up; the next dial
     // (after 1 s) fails for good.
     core.connect("ssh://me@h", null);
-    try recorder.waitErrors(1, 8000);
+    try recorder.waitErrors(2, 8000);
     try testing.expect(recorder.sawStatus("connected"));
     try std.Io.sleep(testing.io, .fromMilliseconds(2500), .awake);
     try testing.expectEqual(@as(usize, 2), fake.dials());
-    try testing.expectEqual(@as(usize, 1), recorder.errorCount());
-    const got = try recorder.errorAt(arena.allocator(), 0);
+    try testing.expectEqual(@as(usize, 2), recorder.errorCount());
+    const drop = try recorder.errorAt(arena.allocator(), 0);
+    try testing.expectEqualStrings("link_interrupted", drop.code);
+    try testing.expect(drop.message.len > 0);
+    const got = try recorder.errorAt(arena.allocator(), 1);
     try testing.expectEqualStrings("host_key_changed", got.code);
     try testing.expectEqualStrings(changed, got.message);
     try testing.expectEqualStrings("ssh-keygen -lf \"$PREFIX\"/etc/ssh/ssh_host_ed25519_key.pub", got.fix);
@@ -8806,6 +8809,34 @@ test "Core: a minimized terminal of the selected session is asked what it runs, 
     }
     try testing.expectEqualStrings("vim", field(try blockOf(&recorder, a, "block:m"), "program"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: local viewing of a minimized terminal never takes, resizes, restores or writes to it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withStashed(&recorder, true);
+    defer core.destroy();
+
+    const block = "block:m";
+    core.minimizedPreview(block, &fake_window, 600, 400);
+    try testing.expect(core.entries.get(block).?.minimized_preview);
+    try stashedUpdate(core, 2, true);
+    core.paneSurface(block, null, 0, 0);
+    core.paneSuspend(block);
+    core.key(block, 66, 0, 0, 0);
+    core.command("{\"op\":\"fit\",\"block\":\"block:m\"}");
+    core.command("{\"op\":\"sendText\",\"block\":\"block:m\",\"text\":\"x\"}");
+    for ([_][]const u8{ own_block, resize, terminal_write, "session.set_layer_state" }) |method| {
+        try testing.expectEqual(@as(usize, 0), queued(core, method));
+    }
+
+    core.minimizedPreview(block, null, 0, 0);
+    try testing.expect(core.entries.get(block) == null);
+    try testing.expect(core.stashed.contains(block));
+    core.minimizedPreview(block, &fake_window, 600, 400);
+    try stashedUpdate(core, 3, false);
+    core.minimizedPreview(block, null, 0, 0);
+    try testing.expect(!core.entries.get(block).?.minimized_preview);
 }
 
 test "Core: a pane minimized and shown again keeps its program, and minimizing it asks nothing (#233)" {

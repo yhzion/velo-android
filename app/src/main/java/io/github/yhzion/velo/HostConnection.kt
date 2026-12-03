@@ -785,7 +785,13 @@ class HostConnection(
             // Already-connected panes keep their output. Keep the transport reason beside it
             // without raising a transient command error or stopping automatic retries.
             if (code == "link_interrupted") {
-                failure = ConnectionFailure(code, message)
+                val reason = when (message) {
+                    "", "ConnectionClosed" -> "The connection closed."
+                    "ConnectionResetByPeer" -> "The remote computer reset the connection."
+                    "ConnectionTimedOut", "Timeout", "TimedOut" -> "The connection timed out."
+                    else -> message
+                }
+                failure = ConnectionFailure(code, reason)
                 return@post
             }
             val text = errorText(code, message)

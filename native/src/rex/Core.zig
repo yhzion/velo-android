@@ -1674,6 +1674,7 @@ pub const Core = struct {
         self.lock.lock();
         defer self.lock.unlock();
         const entry = self.entries.get(block) orelse return;
+        if (entry.minimized_preview) return;
         entry.pane.detachSurface();
         self.sizeStep(entry, .suspended);
     }
@@ -1689,6 +1690,11 @@ pub const Core = struct {
             if (window) |win| if (pane.is_android) ANativeWindow_release(win);
             return;
         };
+        // The old workspace surface can disappear after the local viewer opened.
+        if (entry.minimized_preview) {
+            if (window) |win| if (pane.is_android) ANativeWindow_release(win);
+            return;
+        }
         if (window) |win| {
             // On failure the pane has released the window.
             entry.pane.attachSurface(win, w, h) catch {};

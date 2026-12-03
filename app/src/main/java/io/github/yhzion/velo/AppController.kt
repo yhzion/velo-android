@@ -654,18 +654,27 @@ class AppController(
     fun addRemote(label: String, url: String): String? = remotes.add(label, url)
 
     /** The remote just saved by an address form, while its first connection or login finishes. */
-    var pairingRemoteId by mutableStateOf<String?>(null)
+    var pairingRemoteId by mutableStateOf(prefs.getString("pairingRemoteId", null))
         private set
 
     fun pairRemote(label: String, url: String): String? {
         val existing = addRemote(label, url)
-        if (existing == null && (url.startsWith("https://") || url.startsWith("http://") || url.startsWith("ssh://"))) {
-            pairingRemoteId = remoteWithUrl(saved, url)?.id
+        if (existing == null && !url.startsWith("/")) {
+            setPairingRemote(remoteWithUrl(saved, url)?.id)
         }
         return existing
     }
 
-    fun finishPairing() { pairingRemoteId = null }
+    private fun setPairingRemote(id: String?) {
+        pairingRemoteId = id
+        prefs.edit().putString("pairingRemoteId", id).apply()
+    }
+
+    fun finishPairing() {
+        setPairingRemote(null)
+        tailnetLogin.done()
+        tailnetLogin.cancel()
+    }
 
     /** Rename the saved remote [id] on this phone; a blank [label] changes nothing. No server is told. */
     fun renameRemote(id: String, label: String) = remotes.rename(id, label)
@@ -678,6 +687,7 @@ class AppController(
      * and its connection is destroyed. No server is told.
      */
     fun removeRemote(id: String) {
+        if (pairingRemoteId == id) finishPairing()
         val url = saved.firstOrNull { it.id == id }?.url
         remotes.remove(id)
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)

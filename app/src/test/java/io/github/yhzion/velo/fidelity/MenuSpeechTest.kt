@@ -35,6 +35,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import io.github.yhzion.velo.ui.CameraUnavailableMessage
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
@@ -195,7 +196,14 @@ class MenuSpeechTest(private val width: ScanWidth) {
         val empty = opened.filter { it.options.isEmpty() && (it.scene to it.button) !in Covered }
         assertTrue("Opened nothing at $width (scene, button):\n" + empty.joinToString("\n"), empty.isEmpty())
         // A covered button is still drawn and still opens nothing, so the list names no button that is gone or opens a menu.
-        val stale = Covered.filter { (scene, button) -> opened.none { it.scene == scene && it.button == button && it.options.isEmpty() } }
+        val stale = Covered.filter { (scene, button) ->
+            opened.none { menu ->
+                // On the phone this tap lands on the dialog's scanner. A camera-less device announces its fallback.
+                val scanNotice = width == ScanWidth.Phone && button == "saved-remote-menu-build-server" &&
+                    menu.options == listOf(listOf(CameraUnavailableMessage))
+                menu.scene == scene && menu.button == button && (menu.options.isEmpty() || scanNotice)
+            }
+        }
         assertTrue("Covered but not drawn, or opens a menu, at $width (scene, button): $stale", stale.isEmpty())
         // Each kind of menu the issue names was opened, so the scan is not empty by a missed button.
         val openers = opened.filter { it.options.isNotEmpty() }.map { "${it.scene}, ${it.by}" }

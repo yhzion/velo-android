@@ -15,6 +15,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalUriHandler
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.ConnectionFailure
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -157,7 +159,7 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
 }
 
 /** Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. */
-internal fun pairingOffersLogin(failure: io.github.yhzion.velo.ConnectionFailure?, state: TailnetState): Boolean =
+internal fun pairingOffersLogin(failure: ConnectionFailure?, state: TailnetState): Boolean =
     state !is TailnetState.Running && failure != null && (failure.code == "unreachable" ||
         failure.code == "connect_failed" && !failure.text.contains("(HTTP "))
 
@@ -168,9 +170,14 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
     val login = rememberTailnetLogin(app)
     val uri = LocalUriHandler.current
     val failure = conn.failure
+    var loginRequested by rememberSaveable(conn.url) { mutableStateOf(false) }
     val done by rememberUpdatedState(onDone)
-    LaunchedEffect(conn.connected) { if (conn.connected) done() }
-    DisposableEffect(login) { onDispose { login.done(); login.cancel() } }
+    LaunchedEffect(conn, conn.connected) {
+        if (conn.connected) {
+            if (loginRequested) app.activate(conn.url)
+            done()
+        }
+    }
     val waiting = login.wanted || login.waitingFor != null
     val offerLogin = pairingOffersLogin(failure, state)
     Column(Modifier.fillMaxSize().background(VeloTheme.surface.surface).windowInsetsPadding(WindowInsets.safeDrawing)
@@ -182,7 +189,10 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
         if (offerLogin || waiting) {
             val page = loginPageAgain(state)
             VeloButton(if (login.waitingFor != null) "Open the login page again" else "Log in to Tailscale",
-                { if (page == null) login.start() else login.open(uri, page) }, enabled = !login.wanted, kind = ButtonKind.Primary)
+                {
+                    loginRequested = true
+                    if (page == null) login.start() else login.open(uri, page)
+                }, enabled = !login.wanted, kind = ButtonKind.Primary)
             login.unopened?.let { SelectionContainer { Text("Open in a browser: $it") } }
         }
         if (connectionPhase(conn.state.status, false).canReconnect && !waiting) {
