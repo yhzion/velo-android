@@ -109,7 +109,6 @@ class GlyphRasterizer(private val assets: AssetManager) {
         for (path in (fontAssets.take(1) + SYMBOL_FALLBACK + EMOJI + fontAssets.drop(1)).distinct()) runCatching { file(path) }
     }
 
-
     /** A bundled font has the styles it ships; an installed or imported one is completed by Typeface.create. */
     private fun designs(font: TerminalFont) = when {
         font.assets.isNotEmpty() -> Designs(bold = font.assets.size >= 2, italic = font.assets.size >= 4)
@@ -120,28 +119,16 @@ class GlyphRasterizer(private val assets: AssetManager) {
     /**
      * The faces of [font] by style, made once per process and shared by every rasterizer, whatever the font: a
      * bundled one from its files, the system's monospace from its own file, and an installed or imported one from
-     * its [TerminalFont.faces].
+     * its [TerminalFont.faces]. A set outlives the rasterizer that made it, so its builders are the companion's and
+     * take the application's [assets] alone: nothing a set keeps leads back to a rasterizer.
      */
-    private fun faces(font: TerminalFont): Faces = faceSets.computeIfAbsent(font.id) {
-        // The set holds [assets], the application's, and not this rasterizer: it outlives the rasterizer that made it.
-        when {
-            font.assets.isNotEmpty() -> bundledFaces(assets, font)
-            font == TerminalFont.SYSTEM -> {
-                val base by lazy {
-                    // The font file itself: vendors replace what the "monospace" family name resolves to.
-                    val file = SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" }
-                    if (file != null) withFallbacks(assets, FontFamily.Builder(file).build()) else Typeface.MONOSPACE
-                }
-                Faces { base }
-            }
-            else -> {
-                val base by lazy {
-                    val members = font.faces.distinctBy { it.style }
-                    val builder = FontFamily.Builder(members.first())
-                    members.drop(1).forEach(builder::addFont)
-                    withFallbacks(assets, builder.build())
-                }
-                Faces { style -> Typeface.create(base, style) }
+    private fun faces(font: TerminalFont): Faces {
+        val appAssets = assets
+        return faceSets.computeIfAbsent(font.id) {
+            when {
+                font.assets.isNotEmpty() -> bundledFaces(appAssets, font)
+                font == TerminalFont.SYSTEM -> systemFaces(appAssets)
+                else -> installedFaces(appAssets, font)
             }
         }
     }
@@ -185,6 +172,27 @@ class GlyphRasterizer(private val assets: AssetManager) {
                 }
             }
         }
+
+        /** The system's monospace from its own file: vendors replace what the "monospace" family name resolves to. */
+        private fun systemFaces(assets: AssetManager): Faces {
+            val base by lazy {
+                val file = SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" }
+                if (file != null) withFallbacks(assets, FontFamily.Builder(file).build()) else Typeface.MONOSPACE
+            }
+            return Faces { base }
+        }
+
+        /** An installed or imported font, whose files [Typeface.create] completes with the styles it lacks. */
+        private fun installedFaces(assets: AssetManager, font: TerminalFont): Faces {
+            val base by lazy {
+                val members = font.faces.distinctBy { it.style }
+                val builder = FontFamily.Builder(members.first())
+                members.drop(1).forEach(builder::addFont)
+                withFallbacks(assets, builder.build())
+            }
+            return Faces { style -> Typeface.create(base, style) }
+        }
+
         /** 4-byte little-endian header: `u16 width`, `i16 offsetX` (#352). */
         const val HEADER_BYTES = 4
         /** Largest glyph width `Atlas.Plane.place` accepts (`page_size - 1`). */

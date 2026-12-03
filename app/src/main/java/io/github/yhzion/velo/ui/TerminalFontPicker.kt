@@ -83,7 +83,8 @@ internal fun TerminalFontSettings(host: SettingsHost, modifier: Modifier = Modif
     val space = VeloTheme.space
     val c = VeloTheme.surface
     val scope = rememberCoroutineScope()
-    val assets = LocalContext.current.assets
+    // The application's: a shared face set keeps the manager it was made with, never the activity's.
+    val assets = LocalContext.current.applicationContext.assets
     var all by rememberSaveable { mutableStateOf(!settings.font.fixedPitch) }
     var query by rememberSaveable { mutableStateOf("") }
     var choices by remember { mutableStateOf(TerminalFont.bundled) }
