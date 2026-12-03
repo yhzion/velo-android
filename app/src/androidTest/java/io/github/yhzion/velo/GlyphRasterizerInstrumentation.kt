@@ -17,8 +17,10 @@ import kotlin.math.abs
  * - Made, it has read no file; its line height reads the regular face's file alone.
  * - Every glyph below, in every style, with the files read ahead on a thread of their own while three threads draw,
  *   comes out byte for byte as from a rasterizer that read everything on one thread, and so does the line height.
- * - After a change of font, and back, it draws as a rasterizer made for that font, and keeps no file of the fonts it
- *   left, also when the font changes while the files are read ahead.
+ * - After a change of font, and back, it draws as a rasterizer made for that font.
+ * - The files and faces of a font are made once per process and shared by every rasterizer (#482): drawing the bundled
+ *   fonts again reads nothing, two rasterizers show one face of one font, and a prefetch of a font left meanwhile
+ *   changes nothing.
  *
  * The reference is this same code on one thread: that it draws as before #336 rests on the same builders and fallback
  * chains, and on screens of the same terminal compared before and after.
@@ -34,13 +36,15 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
     override fun onStart() {
         val result = runCatching {
             readsNothingUntilAsked()
+            // The thread checks come first for the fonts whose faces they race to make: a font drawn before already has its faces.
+            drawsAsOneThreadWould(TerminalFont.CASCADIA_CODE)
+            drawsAsOneThreadWould(TerminalFont.OPENMONO_NERD)
+            drawsAsOneThreadWould(TerminalFont.JETBRAINS)
             cellsKeepTheProportionsOfTheirFont()
             italicStrokesAreNotClipped()
             wideGlyphsFitOneCell()
-            drawsAsOneThreadWould(TerminalFont.JETBRAINS)
-            drawsAsOneThreadWould(TerminalFont.CASCADIA_CODE)
             followsAChangeOfFont()
-            leavesNoFileOfAFontLeftDuringAPrefetch()
+            facesAreSharedBetweenRasterizers()
         }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
             putString("stream", result.exceptionOrNull()?.stackTraceToString() ?: "GlyphRasterizer regression passed\n")
@@ -62,17 +66,23 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
     private fun draw(r: GlyphRasterizer, g: Glyph): ByteArray? = r.rasterize(g.text.toByteArray(), g.bold, g.italic, 18, 38, g.columns)
 
+    /** The bundled font files read so far in this process: every rasterizer shares them (#482). */
     @Suppress("UNCHECKED_CAST")
-    private fun readFiles(r: GlyphRasterizer): Set<String> {
-        val field = GlyphRasterizer::class.java.getDeclaredField("files").apply { isAccessible = true }
-        return (field.get(r) as Map<String, Lazy<*>>).filterValues { it.isInitialized() }.keys
+    private fun readFiles(): Set<String> {
+        // The compiler keeps a companion object's private property in the outer class or in the companion itself.
+        val owner = GlyphRasterizer::class.java
+        val companion = owner.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
+        val field = owner.declaredFields.find { it.name == "files" } ?: companion.javaClass.declaredFields.single { it.name == "files" }
+        field.isAccessible = true
+        return (field.get(companion) as Map<String, Lazy<*>>).filterValues { it.isInitialized() }.keys
     }
 
     private fun readsNothingUntilAsked() {
+        val before = readFiles()
         val r = GlyphRasterizer(targetContext.assets)
-        check(readFiles(r).isEmpty()) { "Made, the rasterizer read ${readFiles(r)}" }
+        check(readFiles() == before) { "Made, a rasterizer read ${readFiles() - before}" }
         r.lineHeight
-        check(readFiles(r) == setOf(TerminalFont.JETBRAINS.assets[0])) { "The line height read ${readFiles(r)}" }
+        check(readFiles() == before + TerminalFont.JETBRAINS.assets.take(1)) { "The line height read ${readFiles() - before}" }
     }
 
     private fun reference(font: TerminalFont): Pair<Float, List<ByteArray?>> {
@@ -82,9 +92,12 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
     private fun same(a: ByteArray?, b: ByteArray?) = if (a == null || b == null) a == b else a.contentEquals(b)
 
+    /**
+     * Three threads draw while a fourth reads the files ahead, each thread in its own order, so that the faces of
+     * [font] are first asked for from different threads. The reference is taken afterwards: the faces are shared, so
+     * it is the settled state the threads raced to make.
+     */
     private fun drawsAsOneThreadWould(font: TerminalFont) {
-        val (height, expected) = reference(font)
-        check(expected.count { it != null } >= glyphs.size - 2) { "${font.id}: the reference drew too little: $expected" }
         val r = GlyphRasterizer(targetContext.assets).also { it.font = font }
         val go = CountDownLatch(1)
         val drawn = ConcurrentHashMap<Int, ByteArray>()
@@ -93,7 +106,6 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
             thread(name = "draw-$n") {
                 go.await()
                 try {
-                    // Each thread in its own order, so that styles are first asked for from different threads.
                     for (i in glyphs.indices.shuffled(kotlin.random.Random(n))) {
                         val out = draw(r, glyphs[i]) ?: ByteArray(0)
                         val before = drawn.putIfAbsent(i, out)
@@ -107,36 +119,50 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
         go.countDown()
         threads.forEach { it.join(TimeUnit.SECONDS.toMillis(60)) }
         failures.values.firstOrNull()?.let { throw it }
+        val (height, expected) = reference(font)
+        check(expected.count { it != null } >= glyphs.size - 2) { "${font.id}: the reference drew too little: $expected" }
         for ((i, g) in glyphs.withIndex()) {
             val got = drawn.getValue(i).takeIf { it.isNotEmpty() }
             check(same(got, expected[i])) { "${font.id}: $g differs from the one-thread rasterizer" }
         }
-        check(r.lineHeight == height) { "${font.id}: line height ${r.lineHeight}, one-thread ${height}" }
+        check(r.lineHeight == height) { "${font.id}: line height ${r.lineHeight}, one-thread $height" }
     }
-
-    /** The files a rasterizer of [font] may keep: its own, plus the Powerline, emoji and Hangul fallbacks. */
-    private fun keeps(font: TerminalFont) =
-        font.assets.toSet() + TerminalFont.JETBRAINS.assets[0] + "fonts/Noto-COLRv1.ttf" + TerminalFont.D2CODING.assets
 
     private fun followsAChangeOfFont() {
         val r = GlyphRasterizer(targetContext.assets)
-        for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE)) {
+        for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE,
+            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
             r.font = font
             val (height, expected) = reference(font)
             for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "after a change to ${font.id}: $g differs" }
             check(r.lineHeight == height) { "after a change to ${font.id}: line height differs" }
-            val extra = readFiles(r) - keeps(font)
-            check(extra.isEmpty()) { "after a change to ${font.id} the rasterizer keeps $extra" }
         }
     }
 
-    private fun leavesNoFileOfAFontLeftDuringAPrefetch() {
+    /**
+     * Every rasterizer shares the files and faces of a font (#482). A font drawn before is not read again, by this
+     * rasterizer or by a new one, and two rasterizers show one face of one font: Android keeps each typeface that drew
+     * text in its own caches, so a second face of one font would only stay there as a second copy. A prefetch of a
+     * font left meanwhile changes nothing.
+     */
+    private fun facesAreSharedBetweenRasterizers() {
         val r = GlyphRasterizer(targetContext.assets)
         val reading = thread(name = "prefetch") { r.prefetch(TerminalFont.JETBRAINS.assets) }
         r.font = TerminalFont.FIRA_CODE
         reading.join(TimeUnit.SECONDS.toMillis(60))
-        val extra = readFiles(r) - keeps(TerminalFont.FIRA_CODE)
-        check(extra.isEmpty()) { "a font left during a prefetch stays read: $extra" }
+        val (height, expected) = reference(TerminalFont.FIRA_CODE)
+        check(r.lineHeight == height) { "after a prefetch of a font left: line height differs" }
+        for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "after a prefetch of a font left: $g differs" }
+
+        val bundled = TerminalFont.bundled.filter { it.assets.isNotEmpty() }
+        for (font in bundled) reference(font)
+        val read = readFiles()
+        for (font in bundled) for (g in glyphs) draw(r.also { it.font = font }, g)
+        check(readFiles() == read) { "Drawing the bundled fonts again read ${readFiles() - read}" }
+        val other = GlyphRasterizer(targetContext.assets)
+        for (font in bundled) {
+            check(r.regularFaceOf(font) === other.regularFaceOf(font)) { "Two rasterizers made two faces of ${font.id}" }
+        }
     }
 
     /**

@@ -10,6 +10,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 - A terminal with a long history shows its current screen before the rest of its scrollback loads, including when you return from another session.
 
+### Fixed
+- Switching terminal fonts many times no longer makes Velo run out of memory.
+
 ## 2.21.1 - 2026-12-03
 
 ### Fixed

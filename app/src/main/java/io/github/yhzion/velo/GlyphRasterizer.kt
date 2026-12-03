@@ -29,6 +29,11 @@ import java.util.Locale
  * the grapheme. Italic glyphs may widen past the cell so overhanging strokes are not clipped (#352).
  * The core distinguishes formats by pixel payload length.
  *
+ * The bundled font files and the faces made from them are read and made once per process and shared by every
+ * rasterizer, the terminal's and the font list's (#482). Android keeps a typeface that drew text in its own
+ * caches after Velo drops it, so a file read again for a later selection only added a copy, and switching fonts
+ * grew the heap until it ran out. What stays is bounded by the fonts on the list.
+ *
  * Font size and baseline depend only on (cellW, cellH) and come from the terminal font's
  * regular face, so Latin, Hangul, symbols and emoji share one size and one baseline. A glyph
  * from a fallback face is centered in its cell and scaled down when it is wider than the cell.
@@ -48,16 +53,8 @@ class GlyphRasterizer(private val assets: AssetManager) {
         operator fun get(style: Int): Typeface = made[style] ?: make(style).also { made[style] = it }
     }
 
-    /**
-     * Each compressed font asset is read only once, by whichever thread asks first. Other callers wait for
-     * that read ([prefetch], #336).
-     */
-    private val files = ConcurrentHashMap<String, Lazy<Font>>()
-
+    /** A bundled font file, read once per process: [files] is shared by every rasterizer, and other callers wait for that read ([prefetch], #336). */
     private fun file(path: String): Font = files.computeIfAbsent(path) { lazy { Font.Builder(assets, path).build() } }.value
-
-    /** The files of the fonts the rasterizer left: a [prefetch] still under way does not read them, or keep them. */
-    private val left = ConcurrentHashMap.newKeySet<String>()
 
     /** Stock JetBrains Mono supplies basic Powerline symbols when the selected font lacks them. */
     private val symbolFallback: Font get() = file(SYMBOL_FALLBACK)
@@ -65,7 +62,7 @@ class GlyphRasterizer(private val assets: AssetManager) {
     // Keep Hangul coverage stable across vendors. Select these faces only for Hangul,
     // since their Latin and symbol glyphs overlap with the user's preferred code font.
     // Loaded on first use: the font list's own rasterizer may never draw Hangul.
-    private val korean: Faces = bundledFaces(TerminalFont.D2CODING)
+    private val korean: Faces get() = faces(TerminalFont.D2CODING)
     private val koreanDesigns = designs(TerminalFont.D2CODING)
 
     private var mono: Faces = faces(TerminalFont.JETBRAINS)
@@ -91,27 +88,16 @@ class GlyphRasterizer(private val assets: AssetManager) {
     var font: TerminalFont = TerminalFont.JETBRAINS
         @Synchronized set(value) {
             if (field == value) return
-            val old = field
             field = value
             mono = faces(value)
             monoDesigns = designs(value)
             metricsKey = -1L
-            // Keep the shared Powerline, emoji and Hangul fallbacks when switching fonts.
-            val gone = old.assets.toSet() - value.assets.toSet() - KEPT
-            left += gone
-            left -= value.assets.toSet()
-            files.keys.removeAll(gone)
         }
 
     val regularFace: Typeface get() = mono[Typeface.NORMAL]
 
     /** The regular face [font] would draw with, without making it the terminal's font: a font list shows each font in itself. */
-    fun regularFaceOf(font: TerminalFont): Typeface = when {
-        font == this.font -> regularFace
-        // Read anew and not kept: a font only looked at does not stay in memory.
-        font.assets.isNotEmpty() -> bundledFace(font.assets[0], files[font.assets[0]]?.value ?: Font.Builder(assets, font.assets[0]).build())
-        else -> faces(font)[Typeface.NORMAL]
-    }
+    fun regularFaceOf(font: TerminalFont): Typeface = faces(font)[Typeface.NORMAL]
 
     /** The cell height the core should use, in em of its font size: see [cellLineHeight]. */
     val lineHeight: Float
@@ -119,15 +105,11 @@ class GlyphRasterizer(private val assets: AssetManager) {
 
     /**
      * Reads ahead the selected regular face (needed for line height), then the Powerline and emoji fallbacks
-     * and the other styles. A face waits for any read in progress. Failed reads are left to fail at use time.
+     * and the other styles. A file already read, by this or another rasterizer, is not read again. Failed reads
+     * are left to fail at use time.
      */
     fun prefetch(fontAssets: List<String>) {
-        for (path in (fontAssets.take(1) + SYMBOL_FALLBACK + EMOJI + fontAssets.drop(1)).distinct()) {
-            if (path in left) continue
-            runCatching { file(path) }
-            // The font was left while its file was read.
-            if (path in left) files.remove(path)
-        }
+        for (path in (fontAssets.take(1) + SYMBOL_FALLBACK + EMOJI + fontAssets.drop(1)).distinct()) runCatching { file(path) }
     }
 
     /** [family] first, then stock JetBrains Mono, then the system's fonts. */
@@ -164,33 +146,45 @@ class GlyphRasterizer(private val assets: AssetManager) {
         else -> Designs(bold = false, italic = false)
     }
 
-    private fun faces(font: TerminalFont): Faces = when {
-        font == TerminalFont.D2CODING -> korean
-        font.assets.isNotEmpty() -> bundledFaces(font)
-        font == TerminalFont.SYSTEM -> {
-            val base by lazy {
-                // The font file itself: vendors replace what the "monospace" family name resolves to.
-                val file = SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" }
-                if (file != null) withFallbacks(FontFamily.Builder(file).build()) else Typeface.MONOSPACE
+    /**
+     * The faces of [font] by style, made once per process and shared by every rasterizer, whatever the font: a
+     * bundled one from its files, the system's monospace from its own file, and an installed or imported one from
+     * its [TerminalFont.faces].
+     */
+    private fun faces(font: TerminalFont): Faces = faceSets.computeIfAbsent(font.id) {
+        when {
+            font.assets.isNotEmpty() -> bundledFaces(font)
+            font == TerminalFont.SYSTEM -> {
+                val base by lazy {
+                    // The font file itself: vendors replace what the "monospace" family name resolves to.
+                    val file = SystemFonts.getAvailableFonts().firstOrNull { it.file?.name == "DroidSansMono.ttf" }
+                    if (file != null) withFallbacks(FontFamily.Builder(file).build()) else Typeface.MONOSPACE
+                }
+                Faces { base }
             }
-            Faces { base }
-        }
-        else -> {
-            val base by lazy {
-                val members = font.faces.distinctBy { it.style }
-                val builder = FontFamily.Builder(members.first())
-                members.drop(1).forEach(builder::addFont)
-                withFallbacks(builder.build())
+            else -> {
+                val base by lazy {
+                    val members = font.faces.distinctBy { it.style }
+                    val builder = FontFamily.Builder(members.first())
+                    members.drop(1).forEach(builder::addFont)
+                    withFallbacks(builder.build())
+                }
+                Faces { style -> Typeface.create(base, style) }
             }
-            Faces { style -> Typeface.create(base, style) }
         }
     }
 
     private companion object {
         val SYMBOL_FALLBACK = TerminalFont.JETBRAINS.assets[0]
         const val EMOJI = "fonts/Noto-COLRv1.ttf"
-        /** The shared Powerline, emoji and Hangul fallback files. */
-        val KEPT = setOf(SYMBOL_FALLBACK, EMOJI) + TerminalFont.D2CODING.assets
+        /**
+         * Each bundled font file, read once per process by whichever rasterizer asks first (#336, #482). It stays
+         * read: Android keeps a typeface that drew text in its own caches, so reading the file again adds a copy.
+         */
+        private val files = ConcurrentHashMap<String, Lazy<Font>>()
+
+        /** The faces of each font by [TerminalFont.id], made once per process and shared by every rasterizer (#482). */
+        private val faceSets = ConcurrentHashMap<String, Faces>()
         /** 4-byte little-endian header: `u16 width`, `i16 offsetX` (#352). */
         const val HEADER_BYTES = 4
         /** Largest glyph width `Atlas.Plane.place` accepts (`page_size - 1`). */
