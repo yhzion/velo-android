@@ -36,9 +36,9 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
             readsNothingUntilAsked()
             cellsKeepTheProportionsOfTheirFont()
             italicStrokesAreNotClipped()
+            wideGlyphsFitOneCell()
             drawsAsOneThreadWould(TerminalFont.JETBRAINS)
             drawsAsOneThreadWould(TerminalFont.CASCADIA_CODE)
-            drawsAsOneThreadWould(TerminalFont.OPENMONO_NERD)
             followsAChangeOfFont()
             leavesNoFileOfAFontLeftDuringAPrefetch()
         }
@@ -120,8 +120,7 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
 
     private fun followsAChangeOfFont() {
         val r = GlyphRasterizer(targetContext.assets)
-        for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE,
-            TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
+        for (font in listOf(TerminalFont.FIRA_CODE, TerminalFont.D2CODING, TerminalFont.JETBRAINS, TerminalFont.CASCADIA_CODE)) {
             r.font = font
             val (height, expected) = reference(font)
             for ((i, g) in glyphs.withIndex()) check(same(draw(r, g), expected[i])) { "after a change to ${font.id}: $g differs" }
@@ -156,6 +155,23 @@ class GlyphRasterizerInstrumentation : Instrumentation() {
             val face = (fm.descent - fm.ascent + fm.leading) / paint.measureText("M")
             val cell = r.lineHeight / 0.6f
             check(abs(cell - face) < 0.001f) { "${font.id}: a cell is $cell widths high, the face's line $face 'M' advances" }
+        }
+    }
+
+    /**
+     * OpenMono draws some symbols two cells wide (the arrows, the em dash, the ellipsis, the geometric shapes) and the
+     * core asks for one column, so the rasterizer shrinks the glyph to its cell: its bitmap is one cell wide, starts at
+     * the cell's left edge and has ink. OpenMono Nerd draws the same symbols one cell wide.
+     */
+    private fun wideGlyphsFitOneCell() {
+        val r = GlyphRasterizer(targetContext.assets)
+        for (font in listOf(TerminalFont.OPENMONO, TerminalFont.OPENMONO_NERD)) {
+            r.font = font
+            for (text in listOf("→", "—", "…", "▲", "┌")) for (bold in listOf(false, true)) {
+                val d = Decoded(checkNotNull(draw(r, Glyph(text, bold, false, 1))) { "${font.id}: $text drew nothing" }, 38)
+                check(d.width == 18 && d.offsetX == 0) { "${font.id}: $text covers ${d.offsetX}..${d.offsetX + d.width}, not its cell" }
+                check(d.pixels.any { it != 0.toByte() }) { "${font.id}: $text has no ink" }
+            }
         }
     }
 

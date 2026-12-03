@@ -51,9 +51,9 @@ private fun goModule(path: String, version: String, license: String, patents: Bo
     ),
 )
 
-/** One icon set of OpenMono Nerd, with the license text as upstream's fonts/OpenMonoNerd/licenses/ has it. */
+/** One icon set of OpenMono Nerd, with its license text as upstream ships it in fonts/OpenMonoNerd/licenses/. */
 private fun nerdIconSet(id: String, name: String, ref: String, license: String, url: String) =
-    LicenseComponent("openmono-nerd-$id", name, ref, license, LicenseGroup.Fonts, url, listOf(third("fonts/openmono-nerd/$id.txt")))
+    LicenseComponent("openmono-nerd-$id", name, ref, license, LicenseGroup.Fonts, url, listOf(third("fonts/openmono-nerd/licenses/$id.txt")))
 
 private const val OFL = "OFL-1.1"
 

@@ -22,9 +22,9 @@ FONT_FILES = {
     }.items()
     for style in styles
 } | {'Noto-COLRv1.ttf', 'JetBrainsMono-SemiBold.ttf'}  # SemiBold: the key bar's word legends
-# The Nerd Fonts icon sets of OpenMono Nerd: upstream's index and one license text per set.
-OPENMONO_NERD_NOTICES = {
-    'NERD-FONTS.md', 'codicons.txt', 'devicons.txt', 'fira-code-progress.txt', 'font-awesome-extension.txt',
+# The Nerd Fonts icon sets of OpenMono Nerd: upstream's index and, in the licenses folder beside it, one text per set.
+OPENMONO_NERD_ICON_LICENSES = {
+    'codicons.txt', 'devicons.txt', 'fira-code-progress.txt', 'font-awesome-extension.txt',
     'font-awesome.txt', 'font-logos.txt', 'hack-extra-glyphs.txt', 'material-design.txt', 'nerd-fonts.txt',
     'octicons.txt', 'pomicons.txt', 'power-symbols.txt', 'powerline-extra.txt', 'powerline-symbols.txt',
     'seti-ui.txt', 'weather-icons.txt',
@@ -32,7 +32,8 @@ OPENMONO_NERD_NOTICES = {
 FONT_NOTICES = {
     'JetBrainsMono-OFL.txt', 'CascadiaCode-OFL.txt', 'D2Coding-OFL.txt', 'Nanum-OFL.txt',
     'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt',
-} | {f'openmono-nerd/{name}' for name in OPENMONO_NERD_NOTICES}
+    'openmono-nerd/NERD-FONTS.md',
+} | {f'openmono-nerd/licenses/{name}' for name in OPENMONO_NERD_ICON_LICENSES}
 
 
 def verify_font_inventory(expected):

@@ -40,11 +40,13 @@ class VerifyApkNoticesTest(unittest.TestCase):
                        'FiraCode-OFL.txt', 'Noto-LICENSE.txt', 'Powerline-MIT.txt', 'OpenMono-OFL.txt'):
             self.add_font(notice)
             self.add_notice(notice)
-        # The Nerd Fonts icon notices of OpenMono Nerd: beside the faces and under the notices, as the others.
-        for name in ('NERD-FONTS.md', 'codicons.txt', 'devicons.txt', 'fira-code-progress.txt', 'font-awesome-extension.txt',
-                     'font-awesome.txt', 'font-logos.txt', 'hack-extra-glyphs.txt', 'material-design.txt', 'nerd-fonts.txt',
-                     'octicons.txt', 'pomicons.txt', 'power-symbols.txt', 'powerline-extra.txt', 'powerline-symbols.txt',
-                     'seti-ui.txt', 'weather-icons.txt'):
+        # The Nerd Fonts icon notices of OpenMono Nerd, in upstream's layout: beside the faces and under the notices.
+        for name in ('NERD-FONTS.md', 'licenses/codicons.txt', 'licenses/devicons.txt', 'licenses/fira-code-progress.txt',
+                     'licenses/font-awesome-extension.txt', 'licenses/font-awesome.txt', 'licenses/font-logos.txt',
+                     'licenses/hack-extra-glyphs.txt', 'licenses/material-design.txt', 'licenses/nerd-fonts.txt',
+                     'licenses/octicons.txt', 'licenses/pomicons.txt', 'licenses/power-symbols.txt',
+                     'licenses/powerline-extra.txt', 'licenses/powerline-symbols.txt', 'licenses/seti-ui.txt',
+                     'licenses/weather-icons.txt'):
             self.add_font(f'openmono-nerd/{name}')
             self.add_notice(f'openmono-nerd/{name}')
         self.assets['licenses/android/example.txt'] = 'assets/notices/third-party/android/example.txt'

@@ -68,11 +68,12 @@ Jetendard 0.1.0 is not redistributed. Its saved selection resolves to D2Coding.
 OpenMono is Anomaly's build of Iosevka: Copyright (c) 2015-2026 Renzhi Li (aka.
 Belleve Invis), Copyright (c) 2025 Ahmed Hatem and Copyright (c) 2026 Anomaly.
 It declares no Reserved Font Name. OpenMono Nerd adds the icon sets of Nerd
-Fonts v3.5.1, each under its own license (MIT, Apache-2.0, CC-BY-4.0, OFL-1.1
-and the Unlicense). openmono-nerd/NERD-FONTS.md is their index: it names each
-set's copyright line, source commit and license, and the sixteen files beside
-it hold the license texts. Velo ships both fonts as upstream published them.
-Some of the icons are the logos of their programs' owners, who keep their
+Fonts v3.5.1, each under its own license (MIT, Apache-2.0, CC-BY-4.0, OFL-1.1,
+Bitstream-Vera and the Unlicense; the Codicons text also keeps the Git logo's
+CC-BY-3.0 credit). openmono-nerd/NERD-FONTS.md is their index: it names each
+set's copyright line, source commit and license, and the licenses folder beside
+it holds the sixteen license texts. Velo ships both fonts as upstream published
+them. Some of the icons are the logos of their programs' owners, who keep their
 trademarks.
 
 Program logos (app/src/main/res/drawable/ic_brand_*.xml)

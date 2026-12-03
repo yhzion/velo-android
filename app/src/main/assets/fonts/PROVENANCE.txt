@@ -80,10 +80,10 @@ TTF SHA-256:
   db7576c05dccb72b11b5e450e8377edeb02ef6af93f5b86d248837b2732cfaaa  OpenMonoNerd-Italic.ttf
   f0e6aa10d644544f80bd0116ed6f3f4504486306252f8d4ff136de44d6ddde5e  OpenMonoNerd-BoldItalic.ttf
 The archive's OFL.txt is the same text as OpenMono's (SHA-256 1cd7104eb5b154ededc31554380a42d73aff422da1be1e726e3317581b6b4962), so OpenMono-OFL.txt serves both.
-The archive's NERD-FONTS.md and the sixteen files in its licenses folder are copied unmodified to licenses/fonts/openmono-nerd/
-and beside the faces here. The index names each icon set's code points, copyright line, source commit and license, and the
-files hold the license texts. The icons are the Nerd Fonts patcher's modified versions of each icon font, as NERD-FONTS.md
-says. Preserve all seventeen files.
+The archive's NERD-FONTS.md and its licenses folder (sixteen files) are copied unmodified, in the same layout, to
+licenses/fonts/openmono-nerd/ and beside the faces here, so the index's licenses/<set>.txt paths resolve in both. The index
+names each icon set's code points, copyright line, source commit and license, and the files hold the license texts. The
+icons are the Nerd Fonts patcher's modified versions of each icon font, as NERD-FONTS.md says. Preserve all seventeen files.
 
 Powerline Symbols 1.000 (2013), glyphs by Fabrizio Schiavi:
 https://github.com/powerline/powerline/tree/c1bf60dbcea9029be7e1eb492b570aaa248acf41/font
