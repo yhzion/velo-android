@@ -96,11 +96,15 @@ pub fn timedWait(l: *pane.Lock, ms: u32) void {
 pub const Framing = struct {
     /// Where the next record header starts; 0 until the envelope is in.
     next: usize = 0,
+    /// End of the first complete READY record (0 until then). An offset, not a pointer
+    /// into the collecting buffer: RESUME and reallocations preserve it.
+    ready_end: usize = 0,
     /// An envelope this does not know: only the decoder can tell where the snapshot ends.
     unknown: bool = false,
 
     const envelope_len = 10;
     const header_len = 10;
+    const ready_tag = 5;
     const finish_tag = 6;
 
     /// Whether `buf`, the snapshot so far from its first byte, may hold all of it: true once
@@ -124,7 +128,9 @@ pub const Framing = struct {
             if (end64 > max) return error.SnapshotTooLarge;
             const end: usize = @intCast(end64);
             if (buf.len < end) return false;
-            if (std.mem.readInt(u16, header[0..2], .little) == finish_tag) return true;
+            const tag = std.mem.readInt(u16, header[0..2], .little);
+            if (tag == finish_tag) return true;
+            if (tag == ready_tag and f.ready_end == 0) f.ready_end = end;
             f.next = end;
         }
         return false;
@@ -141,11 +147,9 @@ pub const Consumer = struct {
     /// Snapshot bytes received so far; empty once the snapshot is in the pane.
     snapshot: std.ArrayList(u8) = .empty,
     restored: bool = false,
-    /// Times the current snapshot was given to the decoder (observed by host tests).
+    /// Times the full snapshot was given to the decoder (observed by host tests).
     restore_tries: u32 = 0,
-    /// How far the current snapshot's framing has been read. The decoder parses a snapshot
-    /// from its first byte, so it gets the buffer once the framing says FINISH is in, not
-    /// for every chunk: a try per chunk made a long scrollback quadratic (#352).
+    /// Decode from the start only at complete checkpoints, not once per chunk (#352).
     framing: Framing = .{},
     filter: ?sf.StreamFilter = null,
 
@@ -162,6 +166,7 @@ pub const Consumer = struct {
     /// A RESUME does not call this: the server goes on from `consumed`, so what follows
     /// belongs to the snapshot collected so far.
     pub fn begin(self: *Consumer, nonce: u64) void {
+        self.pane.beginSnapshot();
         self.consumed = 0;
         // What a stream that ended before FINISH collected goes, with its memory.
         self.snapshot.clearAndFree(self.gpa);
@@ -184,9 +189,20 @@ pub const Consumer = struct {
         const sink: sf.Sink = .{ .ctx = self, .bytes = sinkBytes, .message = sinkMessage };
         if (self.restored) return filter.feed(data, sink);
 
+        const before = self.snapshot.items.len;
         try self.snapshot.appendSlice(self.gpa, data);
         if (self.snapshot.items.len > max_snapshot_bytes) return error.SnapshotTooLarge;
-        if (!try self.framing.complete(self.snapshot.items, max_snapshot_bytes)) return;
+        if (!try self.framing.complete(self.snapshot.items, max_snapshot_bytes)) {
+            // Only the feed that crossed READY, and only if FINISH is not already here.
+            // The decoder verifies the prefix, including CRCs. Keep every original byte
+            // for the full restore; this screen is neither a completed nor a live stream.
+            const end = self.framing.ready_end;
+            if (end > before) self.pane.restoreScreen(self.snapshot.items[0..end]) catch |e| switch (e) {
+                error.NeedMoreData => return error.InvalidSnapshot,
+                else => return e,
+            };
+            return;
+        }
         self.restore_tries += 1;
         const used = self.pane.restoreSnapshot(self.snapshot.items) catch |e| switch (e) {
             // With FINISH in by its framing, a decoder that still wants more met a broken

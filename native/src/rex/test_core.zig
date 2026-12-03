@@ -201,6 +201,9 @@ fn markedSnapshot(lines: usize, word: []const u8) ![]u8 {
     var term: vt.GhosttyTerminal = null;
     if (vt.ghostty_terminal_new(null, &term, 80, 24) != vt.GHOSTTY_SUCCESS) return error.OutOfMemory;
     defer vt.ghostty_terminal_free(term);
+    // Don't let Ghostty's default one-page scrollback budget evict the start of the fixture.
+    const max_bytes: usize = 8 * 1024 * 1024;
+    try testing.expectEqual(vt.GHOSTTY_SUCCESS, vt.ghostty_terminal_set(term, vt.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes));
     var buf: [96]u8 = undefined;
     for (0..lines) |i| {
         const line = try std.fmt.bufPrint(&buf, "{d:0>6} \x1b[3{d}m{s} line\x1b[0m of the snapshot test\r\n", .{ i, i % 7, word });
@@ -212,6 +215,139 @@ fn markedSnapshot(lines: usize, word: []const u8) ![]u8 {
     errdefer testing.allocator.free(out);
     if (vt.ghostty_snapshot_encode_buf(term, out.ptr, out.len, &len) != vt.GHOSTTY_SUCCESS) return error.Encode;
     return out[0..len];
+}
+
+/// Locate the two phases in a real encoded fixture; this is not used to decode the test result.
+fn snapshotReadyEnd(bytes: []const u8) !usize {
+    var f: ds.Framing = .{};
+    try testing.expect(try f.complete(bytes, bytes.len));
+    try testing.expect(f.ready_end > 0 and f.ready_end < bytes.len);
+    return f.ready_end;
+}
+
+test "READY cursor framing is not wheel input and FINISH respects a user pan" {
+    const snapshot = try bigSnapshot(48); // cursor is on the last of 24 rows
+    defer testing.allocator.free(snapshot);
+    const end = try snapshotReadyEnd(snapshot);
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    var c: ds.Consumer = .init(testing.allocator, p);
+    defer c.deinit();
+    c.begin(1);
+    const h = p.cellSizeLocked().h;
+    p.surface_h = 4 * h;
+    p.surface_w = 200;
+    try c.feed(snapshot[0..end]);
+    p.write("\x1b[?1000h"); // a stray vertical delta would become wheel input
+    try testing.expect(p.pan(-10, 0, 0, 0) == null);
+    try testing.expectEqual(@as(f32, 10), p.pan_x);
+    const framed: f32 = @floatFromInt(20 * h);
+    try testing.expectEqual(framed, p.pan_y);
+    const dy: f32 = @floatFromInt(2 * h);
+    try testing.expect(p.pan(0, dy, 0, 0) == null);
+    try c.feed(snapshot[end..]);
+    p.clampPanLocked();
+    try testing.expectEqual(framed - dy, p.pan_y);
+}
+
+test "pending READY cursor survives FINISH before layout but not a new HELLO" {
+    const snapshot = try bigSnapshot(48);
+    defer testing.allocator.free(snapshot);
+    const end = try snapshotReadyEnd(snapshot);
+    for ([_]bool{ false, true }) |new_stream| {
+        const p = try pane.Pane.create(testing.allocator, no_glyphs);
+        defer p.destroy();
+        var c: ds.Consumer = .init(testing.allocator, p);
+        defer c.deinit();
+        c.begin(1);
+        try c.feed(snapshot[0..end]);
+        if (new_stream) c.begin(2);
+        try c.feed(if (new_stream) snapshot else snapshot[end..]);
+        const h = p.cellSizeLocked().h;
+        p.surface_h = 4 * h;
+        p.clampPanLocked();
+        const expected: f32 = if (new_stream) 0 else @floatFromInt(20 * h);
+        try testing.expectEqual(expected, p.pan_y);
+    }
+}
+
+test "Consumer shows the current screen once at READY and keeps the whole history and live suffix at FINISH" {
+    const snapshot = try markedSnapshot(600, "numbered");
+    defer testing.allocator.free(snapshot);
+    const end = try snapshotReadyEnd(snapshot);
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    var c: ds.Consumer = .init(testing.allocator, p);
+    defer c.deinit();
+    c.begin(1);
+    const before = p.generation();
+    // The last byte of READY is in a different WebSocket message. A partial record
+    // changes nothing; when it completes, only the validated screen becomes visible.
+    try c.feed(snapshot[0 .. end - 1]);
+    try testing.expectEqual(before, p.generation());
+    try c.feed(snapshot[end - 1 .. end]);
+    const shown = p.generation();
+    try testing.expect(shown > before);
+    try testing.expect(!c.restored);
+    try testing.expectEqual(@as(u64, end), c.consumed);
+    const early = try p.copyText(testing.allocator);
+    defer testing.allocator.free(early);
+    try testing.expect(std.mem.find(u8, early, "000599 numbered line") != null);
+    try testing.expect(std.mem.find(u8, early, "000000 numbered line") == null);
+
+    // A RESUME continues exactly here without begin(). History arriving before FINISH
+    // is buffered, never replayed into the screen and never mistaken for live output.
+    var pos = end;
+    while (pos < snapshot.len - 1) {
+        const next = @min(pos + 512, snapshot.len - 1);
+        try c.feed(snapshot[pos..next]);
+        pos = next;
+    }
+    try testing.expectEqual(shown, p.generation());
+    try testing.expect(!c.restored);
+    const live = "live-after-finish\r\n";
+    const last = try std.mem.concat(testing.allocator, u8, &.{ snapshot[pos..], live });
+    defer testing.allocator.free(last);
+    try c.feed(last);
+    try testing.expect(c.restored);
+    try testing.expectEqual(@as(u64, snapshot.len + live.len), c.consumed);
+    const full = try p.copyText(testing.allocator);
+    defer testing.allocator.free(full);
+    try testing.expect(std.mem.find(u8, full, "000000 numbered line") != null);
+    try testing.expectEqual(@as(usize, 600), std.mem.count(u8, full, "numbered line"));
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, full, "live-after-finish"));
+}
+
+test "Consumer skips early decoding if FINISH is in the same message as READY" {
+    const snapshot = try markedSnapshot(200, "same-feed");
+    defer testing.allocator.free(snapshot);
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    var c: ds.Consumer = .init(testing.allocator, p);
+    defer c.deinit();
+    c.begin(1);
+    const before = p.generation();
+    try c.feed(snapshot);
+    try testing.expect(c.restored);
+    // No redundant screen replacement to wake the renderer before the full one.
+    try testing.expectEqual(before + 1, p.generation());
+}
+
+test "Consumer never publishes an early screen with a bad checksum" {
+    const snapshot = try markedSnapshot(200, "bad-prefix");
+    defer testing.allocator.free(snapshot);
+    const end = try snapshotReadyEnd(snapshot);
+    snapshot[end - 1] ^= 0xff; // Final CRC byte of the empty READY marker.
+    const p = try pane.Pane.create(testing.allocator, no_glyphs);
+    defer p.destroy();
+    var c: ds.Consumer = .init(testing.allocator, p);
+    defer c.deinit();
+    c.begin(1);
+    const before = p.generation();
+    try testing.expectError(error.InvalidSnapshot, c.feed(snapshot[0..end]));
+    try testing.expectEqual(before, p.generation());
+    try testing.expect(!c.restored);
+    try testing.expectEqual(@as(u32, 0), c.restore_tries);
 }
 
 test "Consumer decodes a large snapshot once, however many chunks it comes in (#352)" {
@@ -254,11 +390,11 @@ test "Consumer ends a snapshot whose record claims more than the limit, before b
     try testing.expectEqual(@as(u32, 0), consumer.restore_tries);
 }
 
-test "Consumer ends a damaged snapshot once its last record is in, without trying again (#352)" {
+test "Consumer refuses a damaged FINISH even after showing a valid READY" {
     const snapshot = try markedSnapshot(300, "damaged");
     defer testing.allocator.free(snapshot);
-    // One byte of the first record's payload changes: its CRC no longer matches.
-    snapshot[10 + 10 + 2] ^= 0xff;
+    // FINISH is an empty record; damage its CRC, not its framing.
+    snapshot[snapshot.len - 1] ^= 0xff;
     const p = try pane.Pane.create(testing.allocator, no_glyphs);
     defer p.destroy();
     var consumer: ds.Consumer = .init(testing.allocator, p);
@@ -272,6 +408,7 @@ test "Consumer ends a damaged snapshot once its last record is in, without tryin
     }
     // With FINISH in, a decoder that wants more has met a broken record: the stream starts over.
     try testing.expectError(error.InvalidSnapshot, result);
+    try testing.expect(!consumer.restored);
     try testing.expectEqual(@as(u32, 1), consumer.restore_tries);
 }
 
@@ -286,12 +423,22 @@ test "Consumer drops a half-received snapshot when a new stream begins (#352)" {
     defer consumer.deinit();
 
     consumer.begin(1);
-    try consumer.feed(first[0 .. first.len / 2]);
+    try consumer.feed(first[0..try snapshotReadyEnd(first)]);
+    const shownFirst = try p.copyText(testing.allocator);
+    defer testing.allocator.free(shownFirst);
+    try testing.expect(std.mem.find(u8, shownFirst, "000299 first line") != null);
     try testing.expect(!consumer.restored);
     // The connection dropped and could not be resumed: a new ticket, a new HELLO.
     consumer.begin(2);
     try testing.expectEqual(@as(usize, 0), consumer.snapshot.capacity);
-    var offset: usize = 0;
+    const secondReady = try snapshotReadyEnd(second);
+    try consumer.feed(second[0..secondReady]);
+    const shownSecond = try p.copyText(testing.allocator);
+    defer testing.allocator.free(shownSecond);
+    try testing.expect(std.mem.find(u8, shownSecond, "000299 second line") != null);
+    try testing.expect(std.mem.find(u8, shownSecond, "first line") == null);
+    try testing.expect(!consumer.restored);
+    var offset = secondReady;
     while (offset < second.len) {
         const end = @min(offset + 1024, second.len);
         try consumer.feed(second[offset..end]);
@@ -312,6 +459,7 @@ test "Framing leaves a snapshot it does not know to the decoder" {
     // Version 2 is not known here: every call says "try the decoder".
     try testing.expect(try framing.complete("GHOSTSNP\x02\x00", 1 << 20));
     try testing.expect(try framing.complete("GHOSTSNP\x02\x00more", 1 << 20));
+    try testing.expectEqual(@as(usize, 0), framing.ready_end);
 
     // Version 1: a record that is not FINISH, then FINISH with its payload split.
     var v1: ds.Framing = .{};
@@ -322,6 +470,7 @@ test "Framing leaves a snapshot it does not know to the decoder" {
     try testing.expect(!try v1.complete(envelope ++ terminal, 1 << 20));
     try testing.expect(!try v1.complete(whole[0 .. whole.len - 1], 1 << 20));
     try testing.expect(try v1.complete(whole, 1 << 20));
+    try testing.expectEqual(@as(usize, 0), v1.ready_end);
     // The same records against a limit they exceed.
     var small: ds.Framing = .{};
     try testing.expectError(error.SnapshotTooLarge, small.complete(whole, whole.len - 1));
