@@ -60,10 +60,14 @@ internal class StreamDemand(private val send: (String) -> Unit) {
     }
 }
 
-/** `{"blocks":[{"session":…,"block":…}]}`, the text `VeloCore.demandBlocks` takes. */
+/**
+ * `{"blocks":[{"session":…,"block":…}]}`, the text `VeloCore.demandBlocks` takes. The blocks are
+ * in the order of their session, then their id: the owners are held by identity, in no order
+ * that one run shares with the next, and one set reads the same each time it is sent.
+ */
 internal fun demandJson(blocks: Set<SessionBlock>): String = buildJsonObject {
     putJsonArray("blocks") {
-        for (b in blocks) addJsonObject {
+        for (b in blocks.sortedWith(compareBy({ it.session }, { it.block }))) addJsonObject {
             put("session", b.session)
             put("block", b.block)
         }

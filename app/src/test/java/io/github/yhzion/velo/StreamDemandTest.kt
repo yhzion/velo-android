@@ -22,6 +22,15 @@ class StreamDemandTest {
         assertEquals(setOf(q1, q2, r1), demand.sent)
     }
 
+    @Test fun aSetReadsTheSameWhateverOrderItsOwnersAreHeldIn() {
+        // Many owners, held by identity: the order they are walked in differs from run to run.
+        val owners = List(64) { Any() }
+        val blocks = listOf(r1, q2, q1)
+        for ((i, owner) in owners.withIndex()) demand.want(owner, setOf(blocks[i % 3], blocks[(i + 1) % 3]))
+        assertEquals(json(q1, q2, r1), sent.last())
+        assertEquals(json(q1, q2, r1), demandJson(linkedSetOf(r1, q2, q1)))
+    }
+
     @Test fun anOwnersNewSetReplacesItsOldOne() {
         val row = Any()
         demand.want(row, setOf(q1, q2))
