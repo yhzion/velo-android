@@ -51,7 +51,10 @@ class ShadowVeloCore {
         /** Each pane scale sent, as (block, scale, live), since a test last cleared it. */
         val paneScales = mutableListOf<Triple<String, Float, Boolean>>()
 
-        /** Scale, surface and fit of each block, in order, since a test last cleared it: `scale a`, `surface a`, `fit a`. */
+        /**
+         * Scale, surface and fit of each block, and each copy mode key and jump, in order, since a test last cleared it:
+         * `scale a`, `surface a`, `fit a`, `copy-mode a 92 false` (key code, Shift), `jump a 2` (`PaneJump`'s ordinal).
+         */
         val events = mutableListOf<String>()
 
         @JvmStatic @Implementation fun paneScale(core: Long, block: String, scale: Float, live: Boolean) {

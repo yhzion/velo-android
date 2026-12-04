@@ -322,7 +322,9 @@ class MenuModelTest {
     @Test
     fun theCapsuleCornerCommandsFollowThePaneMovesAndDisableTheShownCorner() {
         val items = paletteItems(full.copy(capsuleCorner = CapsuleCorner.TopRight))
-        val moves = items.indexOfLast { it.action is PaletteAction.MovePane }
+        // The jumps over the history stand between the two (#543).
+        assertTrue(items.indexOfLast { it.action is PaletteAction.MovePane } < items.indexOfFirst { it.action is PaletteAction.Jump })
+        val moves = items.indexOfLast { it.action is PaletteAction.Jump }
         assertEquals(
             CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label}", it != CapsuleCorner.TopRight) },
             items.subList(moves + 1, moves + 5),
@@ -359,6 +361,14 @@ class MenuModelTest {
         // are always enabled (#220). `Remove Remote` and the tab moves match "move" too; here they are disabled.
         val items = paletteItems(full.copy(removable = false, moves = setOf(PaneDirection.Down)))
         assertEquals(PaletteAction.MovePane(PaneDirection.Down), items.first { it.enabled && it.label.contains("move", true) }.action)
+    }
+
+    @Test
+    fun typingTopOrBottomRunsAScrollBeforeACornerMove() {
+        // The corner moves name a top and a bottom corner and are always enabled but one; the first match is the scroll (#543).
+        val items = paletteItems(full)
+        assertEquals(PaletteAction.Jump(PaneJump.Top), items.first { it.enabled && it.label.contains("top", true) }.action)
+        assertEquals(PaletteAction.Jump(PaneJump.Bottom), items.first { it.enabled && it.label.contains("bottom", true) }.action)
     }
 
     @Test

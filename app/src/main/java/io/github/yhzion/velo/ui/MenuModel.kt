@@ -377,10 +377,11 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         ),
         MenuItem(PaletteAction.MinimizeAll, MinimizeAllFloatingLabel, tab && u.floatingToggle != null),
         // The corner moves come after the pane moves: "move" and Enter runs the first enabled match, a pane move (#220).
+        // They come after the jumps too: "top" and "bottom" are the ends of the history before they are corners (#543).
     ).filterNotNull() + PaneDirection.entries.map { MenuItem<PaletteAction>(PaletteAction.MovePane(it), it.label, pane && it in u.moves) } +
+        PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
-    ).filterNotNull() + PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } + listOf<MenuItem<PaletteAction>?>(
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

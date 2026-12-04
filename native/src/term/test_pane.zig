@@ -187,23 +187,97 @@ test "jump: a prompt jump from between two prompts goes to the nearer one that w
     try std.testing.expectEqual(@as(u64, 8), scrollOffset(p));
 }
 
+/// A 12 x 10 grid of 6 x 12 px cells on a surface three rows tall: the pan goes from 0 to 84 px.
+fn tallGrid(p: *Pane) void {
+    p.resize(12, 10, 1, 1);
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = 72;
+    p.surface_h = 36;
+}
+
 test "jump: with no prompt marked, a prompt jump keeps the row, the pan and the scroll offset" {
     const p = try newPane();
     defer p.destroy();
-    p.setFontSizePx(10); // cell 6x12
-    p.surface_h = 288;
+    tallGrid(p);
     var i: usize = 0;
     while (i < 100) : (i += 1) p.write("$ line\r\n");
     _ = p.pan(0, 30, 0, 0); // 2.5 rows back
+    p.pan_y = 40;
     const row = scrollOffset(p);
+    try std.testing.expect(row != 0 and row != 91);
     const off = p.scrollOffsetPx();
     try std.testing.expect(off != 0);
-    const g = p.generation();
+    p.wake = false;
     try std.testing.expect(!p.jump(.prompt_previous));
     try std.testing.expect(!p.jump(.prompt_next));
     try std.testing.expectEqual(row, scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, 40), p.pan_y);
     try std.testing.expectEqual(off, p.scrollOffsetPx());
-    try std.testing.expectEqual(g, p.generation());
+    try std.testing.expect(!p.wake);
+}
+
+/// One marked prompt on a 12 x 3 grid, with `before` rows of output above it and `after` below.
+fn writeOnePrompt(p: *Pane, before: usize, after: usize) void {
+    p.resize(12, 3, 1, 1);
+    var i: usize = 0;
+    while (i < before) : (i += 1) p.write("out\r\n");
+    p.write("\x1b]133;A\x07$ \x1b]133;B\x07cmd");
+    i = 0;
+    while (i < after) : (i += 1) p.write("\r\nout");
+}
+
+test "jump: one prompt at the top of the history: previous goes to it and next back to the live screen" {
+    const p = try newPane();
+    defer p.destroy();
+    writeOnePrompt(p, 0, 10);
+    const live = scrollOffset(p);
+    try std.testing.expectEqual(@as(u64, 8), live);
+    try std.testing.expect(!p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expect(!p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    // No prompt below: the live screen is what comes next.
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+}
+
+test "jump: one prompt in the middle of the history is reached from either side" {
+    const p = try newPane();
+    defer p.destroy();
+    writeOnePrompt(p, 5, 5);
+    const live = scrollOffset(p);
+    try std.testing.expectEqual(@as(u64, 8), live);
+    try std.testing.expect(p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 5), scrollOffset(p));
+    try std.testing.expect(!p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 5), scrollOffset(p));
+    try std.testing.expect(p.jump(.top));
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(@as(u64, 5), scrollOffset(p));
+    // No prompt below: the live screen is what comes next.
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try std.testing.expect(!p.jump(.prompt_next));
+}
+
+test "jump: one prompt on the live screen is where the next jump returns to, and the output is followed" {
+    const p = try newPane();
+    defer p.destroy();
+    writeOnePrompt(p, 10, 0);
+    const live = scrollOffset(p);
+    try std.testing.expectEqual(@as(u64, 8), live);
+    try std.testing.expect(!p.jump(.prompt_previous));
+    try std.testing.expect(!p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try std.testing.expect(p.jump(.top));
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    // Neither a jump that went nowhere nor the one back to the live screen holds the viewport.
+    try std.testing.expect(!p.jump(.prompt_next));
+    p.write("\r\nout\r\nout");
+    try std.testing.expectEqual(live + 2, scrollOffset(p));
 }
 
 test "jump: top is the oldest row and bottom the live screen, each without a scroll offset" {
@@ -237,6 +311,72 @@ test "jump: the alternate screen has no history to move over" {
         try std.testing.expect(!p.jump(to));
         try std.testing.expectEqual(row, scrollOffset(p));
     }
+}
+
+test "jump: top with no history leaves the viewport following the output" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 3, 1, 1);
+    p.write("one\r\ntwo");
+    try std.testing.expect(!p.jump(.top));
+    p.write("\r\nthree\r\nfour\r\nfive\r\nsix");
+    // Six rows on a grid of three: the live screen starts at row 3.
+    try std.testing.expectEqual(@as(u64, 3), scrollOffset(p));
+}
+
+test "jump: a cursor reveal that was waiting does not undo a jump into the history" {
+    const p = try newPane();
+    defer p.destroy();
+    tallGrid(p);
+    var i: usize = 0;
+    while (i < 30) : (i += 1) p.write("line\r\n");
+    p.pan_y = 84;
+    p.reveal_ready_cursor = true; // a restored screen the render thread has not framed yet
+    try std.testing.expect(p.jump(.top));
+    try std.testing.expectEqual(@as(f32, 0), p.pan_y);
+    // The next frame.
+    p.lock.lock();
+    p.clampPanLocked();
+    p.lock.unlock();
+    try std.testing.expectEqual(@as(f32, 0), p.pan_y);
+}
+
+test "jump: on a grid taller than the surface, top and bottom go to its ends from the same row too" {
+    const p = try newPane();
+    defer p.destroy();
+    tallGrid(p);
+    // No history: the oldest row and the live screen are the same viewport.
+    p.write("first\x1b[10;1Hlast");
+    p.pan_y = 84;
+    p.wake = false;
+    try std.testing.expect(p.jump(.top));
+    try std.testing.expectEqual(@as(f32, 0), p.pan_y);
+    try std.testing.expect(p.wake);
+    p.wake = false;
+    try std.testing.expect(!p.jump(.top));
+    try std.testing.expect(!p.wake);
+    try std.testing.expect(p.jump(.bottom));
+    try std.testing.expectEqual(@as(f32, 84), p.pan_y);
+    try std.testing.expect(p.wake);
+    try std.testing.expect(!p.jump(.bottom));
+    // With a history: the live screen panned to its first rows, then drawn off its row.
+    var i: usize = 0;
+    while (i < 30) : (i += 1) p.write("\r\nline");
+    const live = scrollOffset(p);
+    p.pan_y = 0;
+    try std.testing.expect(p.jump(.bottom));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, 84), p.pan_y);
+    p.scroll_off = 4;
+    try std.testing.expect(p.jump(.bottom));
+    try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+    try std.testing.expectEqual(@as(f32, 84), p.pan_y);
+    // The oldest row, panned to the grid's last rows.
+    try std.testing.expect(p.jump(.top));
+    p.pan_y = 84;
+    try std.testing.expect(p.jump(.top));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, 0), p.pan_y);
 }
 
 test "copy mode: Home and End move to the ends of the history, and Shift extends the selection there" {
