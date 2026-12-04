@@ -1,5 +1,6 @@
 package io.github.yhzion.velo
 
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -82,6 +83,38 @@ internal class PaneNotificationLaunches {
         pending?.let { open(it, pendingShortcut) }
         pending = null
         pendingShortcut = false
+    }
+
+    /**
+     * What the activity's `onSaveInstanceState` keeps of the launches into [out]: the target shown, or the one waiting
+     * behind a draft, with its kind and the [generation], and the launch the activity's intent brought ([received]).
+     */
+    fun saveTo(out: Bundle, received: String?) {
+        val waiting = pending
+        out.putString(TOKEN, waiting ?: token)
+        out.putBoolean(SHORTCUT, if (waiting != null) pendingShortcut else shortcut)
+        out.putInt(GENERATION, generation)
+        out.putString(RECEIVED, received)
+    }
+
+    /**
+     * What the activity's `onCreate` shows: the launch its intent brings ([received], a shortcut's address when
+     * [receivedShortcut]), over what the activity before it kept ([saved], [saveTo]). A restored task may be launched
+     * by a new notification or shortcut, which opens; an intent the previous activity already took is not opened again,
+     * and what it left shows as it was. The generation is restored too: the screens are keyed by it, and a gate's saved
+     * state with them (#555).
+     */
+    fun restoreFrom(saved: Bundle?, received: String?, receivedShortcut: Boolean) {
+        val generation = saved?.getInt(GENERATION) ?: 0
+        if (received != null && received != saved?.getString(RECEIVED)) restore(received, receivedShortcut, generation + 1)
+        else restore(saved?.getString(TOKEN), saved?.getBoolean(SHORTCUT) == true, generation)
+    }
+
+    private companion object {
+        const val TOKEN = "paneNotification"
+        const val SHORTCUT = "paneNotificationShortcut"
+        const val GENERATION = "paneNotificationGeneration"
+        const val RECEIVED = "receivedPaneNotification"
     }
 }
 

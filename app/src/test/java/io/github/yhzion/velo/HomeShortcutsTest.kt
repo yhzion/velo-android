@@ -116,11 +116,34 @@ class HomeShortcutsTest {
             progress = retry, waitedMs = 0).let { it.failureDial to it.sinceDial }
         assertEquals(4L to 4L, failureDialOf(4))
         assertEquals(3L to 4L, failureDialOf(3))
-        // A choice is an attempt at its own target.
-        val chosen = retry.nextAttempt(now = 9_000, dials = 4, next = ShortcutTarget("remote:r1", "session:b"))
+        // A choice is an attempt at its own target. It asks for no dial, so it counts on from the attempt before it.
+        val chosen = retry.nextAttempt(now = 9_000, dials = null, next = ShortcutTarget("remote:r1", "session:b"))
         assertEquals(ShortcutTarget("remote:r1", "session:b"), chosen.target)
         assertEquals(2, chosen.attempt)
-        assertEquals(5L, chosen.sinceDial)
+        assertEquals(9_000L, chosen.startedAt)
+        assertEquals(4L, chosen.sinceDial)
+    }
+
+    @Test fun anAttemptThatAsksForNoDialStillTakesAFailureOfTheCoresOwnRedial() {
+        // A Try Again while the remote is connected (#555 recheck): the app sent 3 dials and sends none now. The link
+        // drops, and the core's own redial fails: its failure carries dial 3, the app's last.
+        val first = ShortcutProgress.start(ShortcutTarget("remote:r1", "session:a"), now = 100, process = "p")
+        val again = first.nextAttempt(now = 5_000, dials = null)
+        assertEquals(1, again.attempt)
+        assertEquals(0L, again.sinceDial)
+        // After a Try Again that dialed (dial 4), the next one that does not keeps counting from dial 4.
+        assertEquals(4L, first.nextAttempt(now = 5_000, dials = 3).nextAttempt(now = 9_000, dials = null).sinceDial)
+    }
+
+    @Test fun savedTextThatCannotBeReadRestoresTheOpeningsStart() {
+        // Text an older build wrote, whose fields this one does not read (#555 recheck): not a null in the gate's state.
+        val start = ShortcutProgress.start(ShortcutTarget("remote:r1", "session:a"), now = 100, process = ShortcutProcess.id)
+        val saver = shortcutProgressSaver { start }
+        assertEquals(start, saver.restore("{\"target\":7}"))
+        assertEquals(start, saver.restore("not json"))
+        // Text it can read goes on as it was, in this process.
+        val chosen = start.nextAttempt(now = 2_000, dials = 3, next = ShortcutTarget("remote:r1", "session:b"))
+        assertEquals(chosen, saver.restore(ShortcutProgress.encode(chosen)))
     }
 
     @Test fun aRecreatedActivityGoesOnWithTheChoiceAndTheTimeWaited() {

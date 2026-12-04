@@ -175,12 +175,13 @@ fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
         return .sessionGone;
     };
     const shown = eqlOpt(in.session, target.session);
-    const select: Step = if (target.tab == null) .selectSession else .selectTab;
 
     // The session's screen has not come: a shown one's is on its way (the core asks for it when it
     // shows a session); selecting one that is not shown asks for it, again at each attempt, also
-    // after its tab list failed to come. Until it comes the session may still turn out to be gone.
-    const tabs = session.tabs orelse return if (late) .stalled else if (shown) .wait else select;
+    // after its tab list failed to come. Until it comes the session may still turn out to be gone,
+    // and a tab shortcut's tab too: the session is selected first, and its tab only once its tabs
+    // are known, so a closed tab is offered the others without a `selectWindow` the server refuses.
+    const tabs = session.tabs orelse return if (late) .stalled else if (shown) .wait else .selectSession;
     const want = target.tab orelse return if (shown) .ready else if (late) .stalled else .selectSession;
     if (!contains(tabs, want)) {
         for (tabs) |t| try choices.append(gpa, .{ .session = session.session, .tab = t });
@@ -462,13 +463,40 @@ test "a session not shown whose tabs are not known is selected, which brings its
         \\{"target":{"remote":"remote:r","session":"session:b","tab":"window:b1"},"saved":["remote:r"],"connected":true,
         \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":null}],"session":"session:a"
     ;
-    try expectStep(.selectTab, tab ++ "}");
+    // A tab shortcut's session too: the session, not yet its tab (#555 recheck).
+    try expectStep(.selectSession, tab ++ "}");
     try expectStep(.stalled, tab ++ ",\"waited_ms\":20000}");
     const session =
         \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
         \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":null}],"session":"session:a"
     ;
     try expectStep(.selectSession, session ++ "}");
+}
+
+test "a tab shortcut selects its session before its tab, so a closed tab sends no selectWindow" {
+    // A cold start (#555 recheck): the session is not shown and its tabs are not known yet. A
+    // `selectWindow` now would name a tab that may be closed, which the server refuses with an
+    // error the app would show beside the notice: the session is selected, and nothing else.
+    const head =
+        \\{"target":{"remote":"remote:r","session":"session:b","tab":"window:gone"},"saved":["remote:r"],"connected":true,
+        \\ "session":"session:a","tab":"window:a1","sessions":[{"session":"session:a","tabs":["window:a1"]},
+    ;
+    try expectStep(.selectSession, head ++ "{\"session\":\"session:b\",\"tabs\":null}]}");
+    // Shown, its screen on its way: wait for it, still with no selectWindow.
+    const shown =
+        \\{"target":{"remote":"remote:r","session":"session:b","tab":"window:gone"},"saved":["remote:r"],"connected":true,
+        \\ "session":"session:b","sessions":[{"session":"session:a","tabs":["window:a1"]},
+    ;
+    try expectStep(.wait, shown ++ "{\"session\":\"session:b\",\"tabs\":null}]}");
+    // Its tabs came without the target's: the others are offered, and no tab was asked for.
+    const out = try openOf(shown ++ "{\"session\":\"session:b\",\"tabs\":[\"window:b1\"]}]}");
+    defer out.deinit();
+    try testing.expectEqualStrings("tabGone", out.value.step);
+    try testing.expectEqual(@as(usize, 1), out.value.choices.len);
+    try testing.expectEqualStrings("window:b1", out.value.choices[0].tab.?);
+    // A tab that is there is selected once its tabs are known, shown or not.
+    try expectStep(.selectTab, shown ++ "{\"session\":\"session:b\",\"tabs\":[\"window:b1\",\"window:gone\"]}]}");
+    try expectStep(.selectTab, head ++ "{\"session\":\"session:b\",\"tabs\":[\"window:gone\"]}]}");
 }
 
 test "only a failure of the attempt's own dial or a later one counts" {

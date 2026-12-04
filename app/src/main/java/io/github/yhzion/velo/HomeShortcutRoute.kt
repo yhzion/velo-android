@@ -39,9 +39,14 @@ import kotlinx.coroutines.delay
  * the time it has waited. An opening that ended is not kept ([leave] drops the address), so it does not open again.
  */
 @Composable
-internal fun homeShortcutGate(app: AppController, address: String, rules: ShortcutRules, leave: () -> Unit): PaneNotificationGate {
-    var progress by rememberSaveable(address, stateSaver = shortcutProgressSaver) {
-        mutableStateOf(ShortcutProgress.start(rules.parse(address), SystemClock.elapsedRealtime(), ShortcutProcess.id))
+internal fun homeShortcutGate(
+    app: AppController, address: String, rules: ShortcutRules, leave: () -> Unit,
+    /** Try Again's dial: the app's, as the workspace's Reconnect ([AppController.reconnect]); a test records it. */
+    reconnect: (HostConnection) -> Unit = app::reconnect,
+): PaneNotificationGate {
+    val first = { ShortcutProgress.start(rules.parse(address), SystemClock.elapsedRealtime(), ShortcutProcess.id) }
+    var progress by rememberSaveable(address, stateSaver = remember(address) { shortcutProgressSaver(first) }) {
+        mutableStateOf(first())
     }
     val shown = progress.target
     val remote = shown?.let { t -> app.saved.firstOrNull { it.id == t.remote } }
@@ -84,22 +89,28 @@ internal fun homeShortcutGate(app: AppController, address: String, rules: Shortc
         // Named with their titles, as the sidebar names them.
         HomeShortcutNotice(shown, opening, remote, conn?.state, conn?.failure?.text, leave = leave,
             onRetry = {
+                val dialing = conn?.takeIf { !it.connected }
                 // The attempt's start is set before the dial is asked for: a refusal that comes at once is its answer.
-                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), conn?.dials ?: 0)
+                // A connected remote is not dialed, and its attempt counts on as the one before it ([nextAttempt]).
+                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), dialing?.dials)
                 // As the workspace's Reconnect: an ssh login gets the keys the Keystore opens again first.
-                if (conn != null && !conn.connected) app.reconnect(conn)
+                dialing?.let(reconnect)
             },
             onChoose = { choice ->
                 val t = shown ?: return@HomeShortcutNotice
-                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), conn?.dials ?: 0, ShortcutTarget(t.remote, choice.session, choice.tab))
+                // A choice asks for no dial.
+                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), null, ShortcutTarget(t.remote, choice.session, choice.tab))
             })
     }
 }
 
-/** Saves a [ShortcutProgress] as its JSON; a restored one goes on as [ShortcutProgress.restoredIn] says. */
-internal val shortcutProgressSaver = Saver<ShortcutProgress, String>(
+/**
+ * Saves a [ShortcutProgress] as its JSON; a restored one goes on as [ShortcutProgress.restoredIn] says. Text it cannot
+ * read (one an older build wrote) restores [first], the opening's start, and not a null the gate would fail on.
+ */
+internal fun shortcutProgressSaver(first: () -> ShortcutProgress) = Saver<ShortcutProgress, String>(
     save = { ShortcutProgress.encode(it) },
-    restore = { text -> ShortcutProgress.decode(text)?.restoredIn(ShortcutProcess.id, SystemClock.elapsedRealtime()) },
+    restore = { text -> ShortcutProgress.decode(text)?.restoredIn(ShortcutProcess.id, SystemClock.elapsedRealtime()) ?: first() },
 )
 
 /** The words the notice says for [opening] of [target], naming it by what [state] calls it. */

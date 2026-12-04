@@ -95,14 +95,7 @@ class MainActivity : ComponentActivity() {
         receivedNotification = received?.value
         // A restored task may be launched by a new notification or shortcut. Consume a new target,
         // but do not replay an intent the previous activity already finished handling.
-        // The generation is restored too: the screens below are keyed by it, and a gate's saved state with them.
-        val generation = savedInstanceState?.getInt("paneNotificationGeneration") ?: 0
-        if (received != null && received.value != savedInstanceState?.getString("receivedPaneNotification")) {
-            notificationLaunches.restore(received.value, received.shortcut, generation + 1)
-        } else {
-            notificationLaunches.restore(savedInstanceState?.getString("paneNotification"),
-                savedInstanceState?.getBoolean("paneNotificationShortcut") == true, generation)
-        }
+        notificationLaunches.restoreFrom(savedInstanceState, received?.value, received?.shortcut == true)
         // Once per process, and not for a restored activity or a notification: those go straight to their screen.
         splash = showSplash(shownInProcess = SplashSeen.inProcess, restored = savedInstanceState != null,
             deepLink = receivedNotification != null || intent?.hasExtra(SshQuestionNotices.EXTRA_TARGET) == true)
@@ -348,11 +341,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val pending = notificationLaunches.pending
-        outState.putString("paneNotification", pending ?: notificationLaunches.token)
-        outState.putBoolean("paneNotificationShortcut", if (pending != null) notificationLaunches.pendingShortcut else notificationLaunches.shortcut)
-        outState.putInt("paneNotificationGeneration", notificationLaunches.generation)
-        outState.putString("receivedPaneNotification", receivedNotification)
+        notificationLaunches.saveTo(outState, receivedNotification)
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // PackageInstaller can deliver both a confirmation and a final result.

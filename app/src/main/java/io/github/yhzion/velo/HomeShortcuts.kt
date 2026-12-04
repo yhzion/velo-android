@@ -111,11 +111,13 @@ internal data class ShortcutProgress(
 
     /**
      * The next attempt, for [next] (a choice) or the same target (Try Again), made at [now] before anything is
-     * asked: with [dials] the connection's count then, a failure of the dial this attempt asks for counts, however
-     * soon it comes, and one of an earlier dial does not, however late it comes.
+     * asked. One that asks for a dial gives [dials], the connection's count then: a failure of that dial counts,
+     * however soon it comes, and one of an earlier dial does not, however late it comes. One that asks for none
+     * (null: a choice, or a Try Again while the remote is connected) counts what the attempt before it counted: a
+     * failure of the core's own redial, which carries the app's last dial, is still its answer (#555 recheck).
      */
-    fun nextAttempt(now: Long, dials: Long, next: ShortcutTarget? = target): ShortcutProgress =
-        copy(target = next, attempt = attempt + 1, startedAt = now, sinceDial = dials + 1)
+    fun nextAttempt(now: Long, dials: Long?, next: ShortcutTarget? = target): ShortcutProgress =
+        copy(target = next, attempt = attempt + 1, startedAt = now, sinceDial = dials?.let { it + 1 } ?: sinceDial)
 
     companion object {
         /** The first attempt at [target]: any failure the connection keeps counts, as the remote is down already. */

@@ -31,6 +31,17 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long = 1L
 
+        /**
+         * Runs inside each `connect`, on the dialing thread, as the core runs what it reports while it dials (#545):
+         * a refusal it hands over before the call returns. Null (the default) does nothing; a test that sets it
+         * clears it.
+         */
+        var onConnect: ((url: String) -> Unit)? = null
+
+        @JvmStatic @Implementation fun connect(core: Long, url: String, reconnectToken: String?) {
+            onConnect?.invoke(url)
+        }
+
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
         /** UI tests stop at JNI; test_pane exercises the same key codes on a real Ghostty history. */
