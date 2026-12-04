@@ -1450,6 +1450,15 @@ fun cardCentre(corner: Offset, progress: Float, stage: Stage): Offset {
 }
 
 /**
+ * How far a pane pans for a pointer's scroll of [axis] ([android.view.MotionEvent.AXIS_VSCROLL]: a wheel's notches, or
+ * the parts of one a trackpad gives), in px: [factor] px a notch, the platform's own
+ * ([android.view.ViewConfiguration.getScaledVerticalScrollFactor]). Positive is the wheel turned away from the user,
+ * which shows earlier rows as a finger dragging down does. Parts of a notch stay parts: the core keeps what is not a
+ * row yet. A value that is no number moves nothing.
+ */
+fun pointerScrollPx(axis: Float, factor: Float): Float = (axis * factor).takeIf { it.isFinite() } ?: 0f
+
+/**
  * What a pane holds back while the finger on it may still be the first of several: a finger
  * is the pane's once it has stayed alone for a moment or lifted alone. Fingers that were
  * joined by others leave nothing in the terminal.

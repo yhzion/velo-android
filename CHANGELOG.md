@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+- A mouse wheel, and a trackpad that Android reports as a mouse, now scroll the terminal pane under the pointer.
+
 ## 2.24.0 - 2026-12-04
 
 ### Added
