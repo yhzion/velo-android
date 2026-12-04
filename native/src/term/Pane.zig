@@ -1464,8 +1464,9 @@ pub const Pane = struct {
     pub const Jump = enum(i32) {
         /// The nearest shell prompt (OSC 133) above the viewport's first row.
         prompt_previous = 0,
-        /// The nearest shell prompt below it, or the live screen when that prompt is on it or
-        /// there is none.
+        /// The nearest shell prompt below it, or the live screen when the last prompt's rows reach
+        /// it (a shell that marks no output start with OSC 133;C). With the output marked, the last
+        /// prompt has nothing below it and the viewport stays there.
         prompt_next = 1,
         /// The oldest row of the local history.
         top = 2,
@@ -1475,9 +1476,10 @@ pub const Pane = struct {
 
     /// Moves the viewport over the local history and says whether anything moved. A prompt jump
     /// with nowhere to go (a shell that marks no prompt, the oldest one, the live screen) leaves
-    /// the viewport, the pan and the scroll offset as they are. The top and the bottom are also the ends of a
-    /// grid taller than the surface: they move the pan there when the row is already the right
-    /// one, as on the alternate screen, which has no history to move over.
+    /// the viewport, the pan and the scroll offset as they are. The top and the bottom are also
+    /// the ends of a grid taller than the surface: the top shows its first rows and the bottom the
+    /// cursor's row, moving the pan there when the row is already the right one, as on the
+    /// alternate screen, which has no history to move over.
     /// No PTY input: the program sees none of it.
     pub fn jump(self: *Pane, to: Jump) bool {
         self.lock.lock();
