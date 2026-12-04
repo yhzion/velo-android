@@ -56,4 +56,6 @@ test {
     _ = @import("input/KeyOnset.zig");
     // One order of every tab of every connected remote, and the feel between two places (#507).
     _ = @import("rex/GlobalTabs.zig");
+    // Which links a Rex user may open on the phone, and what each request is answered (#546).
+    _ = @import("rex/UrlOpen.zig");
 }

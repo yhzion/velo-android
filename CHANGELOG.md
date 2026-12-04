@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Turn on Open links from Rex in Settings → Remotes to let `rex open` on a remote open web links on your phone. Velo asks before it forwards a port for a localhost link.
+
 ## 2.24.0 - 2026-12-04
 
 ### Added

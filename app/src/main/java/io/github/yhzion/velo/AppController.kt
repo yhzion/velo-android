@@ -122,6 +122,13 @@ class Settings(
     var backgroundAsked by mutableStateOf(prefs.getBoolean("backgroundAsked", false))
         private set
     fun saveStayConnected(on: Boolean) { stayConnected = on; prefs.edit().putBoolean("stayConnected", on).apply() }
+    /**
+     * Rex users on a saved remote may open web links on this phone, as `rex open` does (Settings → Remotes →
+     * Remote Control, #546). Off until the person turns it on; each core hears it (`setting{remoteControl}`).
+     */
+    var remoteControl by mutableStateOf(prefs.getBoolean("remoteControl", false))
+        private set
+    fun saveRemoteControl(on: Boolean) { remoteControl = on; prefs.edit().putBoolean("remoteControl", on).apply() }
     fun saveBackgroundAsked() { backgroundAsked = true; prefs.edit().putBoolean("backgroundAsked", true).apply() }
 
     fun saveActivitySounds(on: Boolean) { activitySounds = on; prefs.edit().putBoolean("activitySounds", on).apply() }
@@ -420,6 +427,22 @@ class AppController(
             if (left) for (q in sshQuestions.waiting()) postSshNotice(q.target)
         }
 
+    /**
+     * Where a link a Rex user asked this phone to open goes (#546): the workspace on screen sets it and takes it
+     * back ([io.github.yhzion.velo.ui.UrlOpens]).
+     */
+    internal var urlOpenTaker: ((HostConnection, io.github.yhzion.velo.ui.UrlOpenRequest) -> Unit)? = null
+
+    /**
+     * A link for the phone to open, from [conn]'s core. Off screen nothing opens: Android lets no app behind
+     * another start a browser, and nobody would see the forward question.
+     */
+    private fun receiveUrlOpen(conn: HostConnection, request: io.github.yhzion.velo.ui.UrlOpenRequest) {
+        val taker = urlOpenTaker
+        if (resumedActivities == 0 || taker == null) conn.urlOpenLink.urlOpened(request.call, io.github.yhzion.velo.ui.UrlOpenOutcome.Away)
+        else taker(conn, request)
+    }
+
     /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
     internal fun updateBackground() =
         background.update(settings.stayConnected, resumedActivities > 0, saved.size, remotes.all.sumOf { it.state.forwards.size })
@@ -556,6 +579,7 @@ class AppController(
                 deliver(alerts, c)
             }
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
+            conn.receiveUrlOpen = ::receiveUrlOpen
         }
     }
 

@@ -54,6 +54,7 @@ import io.github.yhzion.velo.ui.theme.MenuDivider
 import io.github.yhzion.velo.ui.theme.MenuItem
 import io.github.yhzion.velo.ui.theme.RowIconButton
 import io.github.yhzion.velo.ui.theme.Status
+import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.VeloMenu
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
@@ -102,10 +103,17 @@ fun cardFingerprint(key: SshKey): String {
 internal fun remotesDotStatus(state: TailnetState, paused: Boolean): Status? =
     if (state == TailnetState.Off) null else tailnetChip(state, paused).status
 
+internal const val REMOTE_CONTROL_GROUP = "Remote Control"
+internal const val REMOTE_OPEN_LINKS = "Open links from Rex"
+/** What the switch lets a remote do, and what still asks: the forward question of a localhost link (#546). */
+internal const val REMOTE_OPEN_LINKS_LINE =
+    "The rex open command on a remote opens web links in this phone's browser. Velo asks before it forwards a port for a localhost link."
+
 /**
  * Remotes (canvas SetRemotes block): This Device's Tailscale node and the phone's SSH key, each a
  * row that opens its page, then the saved remotes with their menus and forwarded ports, and Add
- * Remote… as the group's last row (owner decision: a row, not a button).
+ * Remote… as the group's last row (owner decision: a row, not a button). Remote Control follows:
+ * the switch that lets Rex users open links on this phone (#546), off until the person turns it on.
  */
 @Composable
 internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshKey: () -> Unit) {
@@ -180,6 +188,15 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                 }
             }
             ActionRow(AddRemoteCommand, Icons.Default.Add, { adding = true }, tag = "remotes-add-remote-row")
+        }
+        // What Rex on a remote may do on this phone (#546): nothing until the person turns it on.
+        GroupHeader(REMOTE_CONTROL_GROUP, Modifier.testTag("remotes-control-header"))
+        GroupCard(Modifier.testTag("remotes-control-group")) {
+            SwitchRow(REMOTE_OPEN_LINKS, host.settings.remoteControl, { on ->
+                host.settings.saveRemoteControl(on)
+                // Every remote's core hears it: on, it declares the action; off, it answers each request itself.
+                host.pushSetting("remoteControl", on)
+            }, subtitle = REMOTE_OPEN_LINKS_LINE, tag = "remotes-open-links", paragraph = true)
         }
     }
     if (adding) {

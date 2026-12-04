@@ -136,27 +136,39 @@ internal fun hiddenFileText(path: String, remote: String): String =
 /**
  * A question about a link from a pane, waiting for the person: [title] and [text] as
  * [linkQuestionTitle] and its kin word them, and [open], which runs when the person takes
- * [confirm]. Dismissed, the tap did nothing.
+ * [confirm]. Dismissed, the tap did nothing; [dismissed] hears it, for a link a Rex user asked
+ * for ([UrlOpens]), whose request waits for the answer.
  */
-internal class LinkQuestion(val title: String, val text: String, val confirm: String = "Open", val open: () -> Unit)
+internal class LinkQuestion(val title: String, val text: String, val confirm: String = "Open", val dismissed: () -> Unit = {}, val open: () -> Unit)
+
+/** How a try to open a link in another app ended ([launchTerminalLink]). */
+internal enum class LinkLaunch { Opened, NoApp, Refused }
 
 /**
  * Opens [uri] in the app this phone uses for it, as a browser opens a link: only an app that takes
  * links from browsers (`CATEGORY_BROWSABLE`) gets it. A link no such app opens is told on [conn]'s notice.
  */
 internal fun openTerminalLink(context: Context, conn: HostConnection, uri: String) {
+    launchTerminalLink(context, conn, uri)
+}
+
+/** [openTerminalLink], and how it ended: a link a Rex user asked for answers with it ([UrlOpens]). */
+internal fun launchTerminalLink(context: Context, conn: HostConnection, uri: String): LinkLaunch {
     val scheme = uri.substringBefore(':').lowercase()
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE)
     if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(intent)
         Log.i("velo.link", "opened a $scheme link")
+        return LinkLaunch.Opened
     } catch (_: ActivityNotFoundException) {
         Log.i("velo.link", "no app opens $scheme links")
         conn.error = "No app on this phone opens $scheme links."
+        return LinkLaunch.NoApp
     } catch (e: SecurityException) {
         Log.w("velo.link", "the $scheme link was refused", e)
         conn.error = "This phone did not let Velo open the link."
+        return LinkLaunch.Refused
     }
 }
 

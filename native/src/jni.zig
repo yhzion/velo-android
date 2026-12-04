@@ -61,6 +61,7 @@ const Handle = struct {
     on_pane_report: c.jmethodID,
     on_pane_write: c.jmethodID,
     on_pane_screen: c.jmethodID,
+    on_url_open: c.jmethodID,
     on_reconnect_token: c.jmethodID,
     on_error: c.jmethodID,
     /// The glyph source of the core's panes, with the Handle's reference to it: a render thread
@@ -89,6 +90,7 @@ const Handle = struct {
             .on_pane_report = try jni.methodId(env, global, "onPaneReport", "(Ljava/lang/String;)V"),
             .on_pane_write = try jni.methodId(env, global, "onPaneWrite", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
+            .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)V"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;)V"),
             .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
@@ -100,6 +102,7 @@ const Handle = struct {
             .onPaneReport = onPaneReport,
             .onPaneWrite = onPaneWrite,
             .onPaneScreen = onPaneScreen,
+            .onUrlOpen = onUrlOpen,
             .onState = onState,
             .onReconnectToken = onReconnectToken,
             .onError = onError,
@@ -146,6 +149,11 @@ fn onPaneWrite(ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, m
 fn onPaneScreen(ctx: *anyopaque, tag: []const u8, text: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
     self.notify(self.on_pane_screen, &.{ tag, text });
+}
+
+fn onUrlOpen(ctx: *anyopaque, json: []const u8) void {
+    const self: *Handle = @ptrCast(@alignCast(ctx));
+    self.notify(self.on_url_open, &.{json});
 }
 
 fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void {

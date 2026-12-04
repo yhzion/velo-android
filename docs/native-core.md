@@ -1545,6 +1545,41 @@ panes as previews: nothing is taken and no size is asked for. What it asked for 
 composes anew keeps its streams, and shows its tile until its panes have drawn on its new views. A JVM test passes
 `FakeGlobalTabRules`.
 
+## `rex/UrlOpen.zig` (Open URL from Rex)
+
+The rules for `client.url.open` (#546): the action a Rex user performs to open a web link on
+the phone, as `rex open URL` does. Pure decisions, no I/O; its tests are in the file and in
+`rex/test_core.zig` (`zig build test -Dtest-filter=UrlOpen`, `-Dtest-filter="Core: "`).
+
+The server passes a `client.perform` request on from any of its clients as a
+`client_perform_requested` event (`call_id`, `action`, `args`, `session_id`, `block_id`), and
+waits for `client.reply`. It checks neither the session nor the block, and it asks a client
+that declared no action too. So `Core.performRequested` answers every request:
+
+- Off (the default), and for any other action: `not_supported`, at once. Nothing is declared.
+- On (setting `remoteControl`, Settings → Remotes → Remote Control): the core declares the
+  action with `client.keymap` once per connection (`keymap_payload`). The server keeps a
+  declared list until the client ends, and an empty list does not clear it; a request that
+  comes after the switch went off is answered `not_supported` by the core.
+- `read(url)`: only `http` and `https`. Refused, not guessed at: every other scheme
+  (`intent:`, `file:`, `content:`, `javascript:`, `mailto:` …), a user name before the host, a
+  backslash, a space or control character, a host with characters beyond ASCII letters,
+  digits, `-`, `.` and `_`, an address that is not four decimal numbers, an IPv6 address other
+  than `[::1]`, a port that is not 1 to 65535, more than 8192 bytes.
+- `Context`: a request that names a session this core does not list (another client's, or one
+  outside the debug fence), or a pane a current view of that session does not have, is refused.
+- A link to the remote's loopback (`localhost`, `*.localhost`, `127.*`, `0.0.0.0`, `[::1]`)
+  needs a pane of the remote on screen (`Core.forwardPane`): a parked core refuses it.
+
+A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
+and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web
+link in the browser, and puts a loopback link through the same forward question as a tap on
+one (`ui/UrlOpens.kt`, `forwardTap`); it answers with the intent `urlOpened{call,outcome,
+detail?}`, and `outcome` words the `client.reply` (`opened`; `declined`, `away`, `busy` →
+`refused`; `no_app`, `blocked`, `forward_failed` → `internal`). The core holds one call: a
+newer request takes its place, and a dropped link ends it, since the server answers for a
+client that went away.
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,

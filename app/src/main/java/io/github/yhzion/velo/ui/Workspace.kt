@@ -180,6 +180,21 @@ internal fun Workspace(
     // A link a pane printed that launches another app ([LinkTap.Ask]), one a program set under
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
+    // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
+    // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
+    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestion }, ask = { linkQuestion = it }) }
+    val urlContext = LocalContext.current
+    DisposableEffect(app, conn, urlOpens, urlContext) {
+        val taker: (HostConnection, UrlOpenRequest) -> Unit = { c, request ->
+            val remote = app.activeRemote?.label?.ifEmpty { null } ?: "the remote"
+            urlOpens.take(c.urlOpenLink, request, shown = c === conn, remote) { uri -> launchTerminalLink(urlContext, c, uri) }
+        }
+        app.urlOpenTaker = taker
+        onDispose { if (app.urlOpenTaker === taker) app.urlOpenTaker = null }
+    }
+    // The remote went away under a request's question: the server answered for it, and nothing can be forwarded.
+    val urlLinked = conn.connected
+    LaunchedEffect(urlLinked) { if (!urlLinked) urlOpens.linkLost(conn.urlOpenLink) }
     val fileContext = LocalContext.current
     val files = remember { RemoteFileOpener.of(fileContext) }
     DisposableEffect(fileContext) {
@@ -1400,7 +1415,7 @@ internal fun Workspace(
             onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
-        VeloDialog(q.title, { linkQuestion = null }, confirmText = q.confirm, focusCancel = true,
+        VeloDialog(q.title, { linkQuestion = null; q.dismissed() }, confirmText = q.confirm, focusCancel = true,
             text = q.text, onConfirm = {
                 linkQuestion = null
                 q.open()

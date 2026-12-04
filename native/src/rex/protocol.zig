@@ -70,6 +70,9 @@ pub const methods = struct {
     /// Takes no payload.
     pub const whoami = "server.whoami";
     pub const moveSession = "session.move";
+    /// Takes `UrlOpen.keymap_payload`: the actions this client performs itself (#546).
+    pub const clientKeymap = "client.keymap";
+    pub const clientReply = "client.reply";
 };
 
 // --- control messages -----------------------------------------------------------------
@@ -781,6 +784,27 @@ pub fn blockCall(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
     return b.finish();
 }
 
+pub const ReplyError = struct { code: []const u8, message: []const u8 };
+
+/// `client.reply` to the `client_perform_requested` event `call`: the action returned nothing
+/// (`"result":null`), or it was not performed, with the code (`not_supported`, `refused`,
+/// `internal`) and the reason the asking client reads.
+pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("call_id", call);
+    if (failure) |f| {
+        b.key("error");
+        b.begin();
+        b.field("code", f.code);
+        b.field("message", f.message);
+        b.end();
+    } else b.fieldValue("result", null);
+    b.end();
+    return b.finish();
+}
+
 /// `com.superlogical.terminal.format` of the terminal's text (screen and scrollback), spaces
 /// at the ends of lines removed. With more than `max_bytes` of it the answer holds its start
 /// and names the rest (`id`, `total`) for `terminalBlobRead`.
@@ -1033,6 +1057,8 @@ pub const Intent = union(enum) {
     fence: []const u8,
     /// Put `session` before session `before` in the server's order; null puts it at the end.
     move_session: struct { session: Id, before: ?Id },
+    /// The app's answer to the `client.url.open` request `call` (`UrlOpen.outcome`).
+    url_opened: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
     unknown,
 };
 
@@ -1062,7 +1088,7 @@ pub const UndoMove = union(enum) {
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
-/// moveSession{session,before?}.
+/// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1); a paste without `confirmed` is not confirmed. Everything returned
 /// lives in `arena`.
@@ -1073,7 +1099,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1222,6 +1248,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .moveSession => return .{ .move_session = .{
             .session = session orelse return .unknown,
             .before = model.str(model.get(root, "before")),
+        } },
+        .urlOpened => return .{ .url_opened = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
+            .detail = model.str(model.get(root, "detail")) orelse "",
         } },
     }
 }

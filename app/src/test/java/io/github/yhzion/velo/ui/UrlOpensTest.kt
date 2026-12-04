@@ -1,0 +1,240 @@
+package io.github.yhzion.velo.ui
+
+import io.github.yhzion.velo.core.ForwardInfo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The links Rex users ask the phone to open (`client.url.open`, #546), once the core's rules let a request through
+ * (`rex/UrlOpen.zig`, tested with `zig build test`): a web link opens at once, and a link to the remote's loopback
+ * goes through the forward question a tap on one gets. These check what the workspace does with the person's answer
+ * and what it tells the core: allow, decline, and the remote going away.
+ */
+class UrlOpensTest {
+    /** A remote that records what [UrlOpens] asks of it; [answer] is what its forward gives. */
+    private class Link(override var forwards: List<ForwardInfo> = emptyList(), var answer: ForwardAnswer? = ForwardAnswer("ok", 5173)) : UrlOpenLink {
+        val forwarded = mutableListOf<Pair<String, LoopbackLink>>()
+        val answers = mutableListOf<Triple<String, UrlOpenOutcome, String>>()
+        val notices = mutableListOf<String>()
+        /** The forward that waits for its answer, when [answer] is null. */
+        var pending: ((ForwardAnswer) -> Unit)? = null
+
+        override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) {
+            forwarded += block to link
+            answer?.let(done) ?: run { pending = done }
+        }
+        override fun urlOpened(call: String, outcome: UrlOpenOutcome, detail: String) { answers += Triple(call, outcome, detail) }
+        override fun notice(text: String) { notices += text }
+    }
+
+    private var question: LinkQuestion? = null
+    private val opens = UrlOpens(question = { question }, ask = { question = it })
+    private val launched = mutableListOf<String>()
+    private var launch = LinkLaunch.Opened
+    private val browser: (String) -> LinkLaunch = { uri -> launched += uri; launch }
+
+    private val local = UrlOpenRequest(
+        "7", "http://localhost:5173/cb?code=1", UrlOpenRequest.Loopback("http", "localhost", 5173, "/cb?code=1"), block = "block:t",
+    )
+
+    @Test
+    fun readsWhatTheCoreHandsOn() {
+        assertEquals(UrlOpenRequest("1", "https://example.com/a"), UrlOpenRequest.parse("""{"call":"1","url":"https://example.com/a"}"""))
+        assertNull(UrlOpenRequest.parse("""{"call":"1","url":"https://example.com/a"}""")!!.link)
+        val request = UrlOpenRequest.parse(
+            """{"call":"8","url":"HTTP://LocalHost:5173/x?y#z","loopback":{"scheme":"http","host":"localhost","port":5173,"rest":"/x?y#z"},"block":"block:a"}""",
+        )!!
+        assertEquals(LoopbackLink("http", "localhost", 5173, "/x?y#z"), request.link)
+        assertEquals("block:a", request.block)
+        // The parts are the core's: the link is not read again here.
+        assertEquals(loopbackLink("http://localhost:5173/x?y#z"), request.link)
+        assertNull(UrlOpenRequest.parse(null))
+        assertNull(UrlOpenRequest.parse("{"))
+        assertNull(UrlOpenRequest.parse("""{"url":"https://example.com/"}"""))
+    }
+
+    @Test
+    fun theOutcomesAreTheNamesTheCoresRulesKnow() {
+        assertEquals(
+            listOf("opened", "declined", "away", "busy", "no_app", "blocked", "forward_failed"),
+            UrlOpenOutcome.entries.map { it.wire },
+        )
+        assertEquals(UrlOpenOutcome.Opened, LinkLaunch.Opened.outcome())
+        assertEquals(UrlOpenOutcome.NoApp, LinkLaunch.NoApp.outcome())
+        assertEquals(UrlOpenOutcome.Blocked, LinkLaunch.Refused.outcome())
+    }
+
+    @Test
+    fun aWebLinkOpensAtOnceAndAnswers() {
+        val conn = Link()
+        opens.take(conn, UrlOpenRequest("1", "https://example.com/a?b=1"), shown = true, remote = "workstation", browser)
+        assertEquals(listOf("https://example.com/a?b=1"), launched)
+        assertEquals(listOf(Triple("1", UrlOpenOutcome.Opened, "")), conn.answers)
+        assertNull(question)
+        assertTrue(conn.forwarded.isEmpty())
+    }
+
+    @Test
+    fun aWebLinkOpensForARemoteThatIsNotOnScreenToo() {
+        val conn = Link()
+        opens.take(conn, UrlOpenRequest("1", "https://example.com/"), shown = false, remote = "workstation", browser)
+        assertEquals(listOf("https://example.com/"), launched)
+        assertEquals(UrlOpenOutcome.Opened, conn.answers.single().second)
+    }
+
+    @Test
+    fun aWebLinkThePhoneDoesNotOpenAnswersWhy() {
+        val conn = Link()
+        launch = LinkLaunch.NoApp
+        opens.take(conn, UrlOpenRequest("1", "https://example.com/"), shown = true, remote = "workstation", browser)
+        launch = LinkLaunch.Refused
+        opens.take(conn, UrlOpenRequest("2", "https://example.com/"), shown = true, remote = "workstation", browser)
+        assertEquals(listOf(Triple("1", UrlOpenOutcome.NoApp, ""), Triple("2", UrlOpenOutcome.Blocked, "")), conn.answers)
+    }
+
+    @Test
+    fun aLocalhostLinkAsksBeforeItForwardsAndAllowedItOpensOnThePhone() {
+        val conn = Link(answer = ForwardAnswer("ok", 41000))
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        assertEquals("Forward port 5173?", asked.title)
+        assertEquals("Forward", asked.confirm)
+        assertEquals(forwardQuestionText(local.link!!, "workstation", asked = true), asked.text)
+        assertTrue(asked.text.contains("Rex on workstation asked Velo to open this link."))
+        // Nothing is forwarded, opened or answered until the person answers.
+        assertTrue(conn.forwarded.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertTrue(conn.answers.isEmpty())
+
+        // Forward: through the pane the core named, then the phone's end of the forward opens.
+        question = null
+        asked.open()
+        assertEquals(listOf("block:t" to local.link!!), conn.forwarded)
+        assertEquals(listOf("http://localhost:41000/cb?code=1"), launched)
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Opened, "")), conn.answers)
+        assertTrue(conn.notices.isEmpty())
+    }
+
+    @Test
+    fun declinedNothingIsForwardedAndTheRequestHearsIt() {
+        val conn = Link()
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        question = null
+        asked.dismissed()
+        assertTrue(conn.forwarded.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Declined, "")), conn.answers)
+        // The request is over: the remote going away later takes no question off the screen.
+        val other = LinkQuestion("Open ssh link?", "ssh://me@host") {}
+        question = other
+        opens.linkLost(conn)
+        assertSame(other, question)
+    }
+
+    @Test
+    fun theRemoteGoingAwayTakesTheQuestionAndNothingIsForwardedOrAnswered() {
+        val conn = Link()
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        assertNotNull(question)
+        opens.linkLost(conn)
+        assertNull(question)
+        assertTrue(conn.forwarded.isEmpty())
+        assertTrue(launched.isEmpty())
+        // The server answered the asking client itself when the link dropped.
+        assertTrue(conn.answers.isEmpty())
+    }
+
+    @Test
+    fun anotherRemoteGoingAwayLeavesTheQuestion() {
+        val conn = Link()
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        val asked = question
+        opens.linkLost(Link())
+        assertSame(asked, question)
+    }
+
+    @Test
+    fun theRemoteGoingAwayAfterForwardWasTakenAnswersWhyNothingOpened() {
+        // The person took Forward as the link dropped: the core makes no forward.
+        val conn = Link(answer = ForwardAnswer(code = "NotConnected"))
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        question = null
+        asked.open()
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf("The remote is not connected."), conn.notices)
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.ForwardFailed, "The remote is not connected.")), conn.answers)
+    }
+
+    @Test
+    fun aForwardThatFailsAnswersWithTheCoresWords() {
+        val conn = Link(answer = ForwardAnswer("error", code = "listen_failed", message = "Velo could not listen on a port of this phone."))
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        question!!.open()
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.ForwardFailed, "Velo could not listen on a port of this phone.")), conn.answers)
+        assertEquals(listOf("Velo could not listen on a port of this phone."), conn.notices)
+    }
+
+    @Test
+    fun aForwardThatExistsOpensWithoutAQuestion() {
+        val conn = Link(forwards = listOf(ForwardInfo("block:f", "localhost", 5173, 5173, 0)), answer = ForwardAnswer("ok", 5173))
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        assertNull(question)
+        assertEquals(listOf("block:t" to local.link!!), conn.forwarded)
+        assertEquals(listOf("http://localhost:5173/cb?code=1"), launched)
+        assertEquals(UrlOpenOutcome.Opened, conn.answers.single().second)
+    }
+
+    @Test
+    fun aLocalhostLinkOfARemoteThatIsNotOnScreenIsNotForwarded() {
+        val conn = Link()
+        opens.take(conn, local, shown = false, remote = "workstation", browser)
+        assertNull(question)
+        assertTrue(conn.forwarded.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Away, "")), conn.answers)
+    }
+
+    @Test
+    fun aQuestionOnScreenIsNotReplaced() {
+        // The person tapped a link in the terminal, and its question waits.
+        val tapped = LinkQuestion("Open ssh link?", "ssh://me@host") {}
+        question = tapped
+        val conn = Link()
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        assertSame(tapped, question)
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Busy, "")), conn.answers)
+
+        // Nor is the question of an earlier request, whose caller gave up waiting.
+        question = null
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        val first = question
+        opens.take(conn, local.copy(call = "8", url = "http://localhost:22/", loopback = UrlOpenRequest.Loopback("http", "localhost", 22)), shown = true, remote = "workstation", browser)
+        assertSame(first, question)
+        assertEquals(Triple("8", UrlOpenOutcome.Busy, ""), conn.answers.last())
+        // A web link still opens: it takes no question.
+        opens.take(conn, UrlOpenRequest("9", "https://example.com/"), shown = true, remote = "workstation", browser)
+        assertEquals(listOf("https://example.com/"), launched)
+        assertSame(first, question)
+    }
+
+    @Test
+    fun theForwardsAnswerMayComeAfterTheQuestionIsGone() {
+        val conn = Link(answer = null)
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        val asked = question!!
+        question = null
+        asked.open()
+        assertTrue(conn.answers.isEmpty())
+        // The remote going away now takes nothing: the forward's own answer says what happened.
+        opens.linkLost(conn)
+        conn.pending!!(ForwardAnswer(code = "NotConnected"))
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.ForwardFailed, "The remote is not connected.")), conn.answers)
+    }
+}

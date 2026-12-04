@@ -20,7 +20,9 @@ const balance = @import("Balance.zig");
 const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
+const url_open = @import("UrlOpen.zig");
 const log = std.log.scoped(.forward);
+const action_log = std.log.scoped(.action);
 
 const json = std.json;
 const Allocator = std.mem.Allocator;
@@ -58,6 +60,9 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     /// The answer to the `paneScreen` intent `tag`: the last lines of the pane's text
     /// (`screenTail`), "" when they could not be read.
     onPaneScreen: ?*const fn (ctx: *anyopaque, tag: []const u8, text: []const u8) void = null,
+    /// A link a Rex user asked this client to open (`UrlOpen.handoff`). The host opens it or
+    /// asks the person, and answers with the intent `urlOpened`.
+    onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) void = null,
     onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
     /// `fix`: a one-line command that fixes the failure, for the user to copy (from the
     /// SSH pool); "" when there is none.
@@ -963,6 +968,8 @@ const Note = union(enum) {
     pane_screen: struct { text: []u8, tag_len: usize },
     token: []u8,
     err: struct { code: []u8, message: []u8, fix: []u8 },
+    /// `UrlOpen.handoff` of a request the host opens.
+    url_open: []u8,
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
@@ -1086,6 +1093,13 @@ pub const Core = struct {
     /// The fence (intent `fence`): with a prefix, a session exists for this core only
     /// when its label starts with it or this core created it. "" is no fence.
     fence_prefix: []u8 = &.{},
+    /// The person lets Rex users open links on this phone (setting `remoteControl`, #546).
+    /// Off, every `client_perform_requested` is answered `not_supported`.
+    remote_control: bool = false,
+    /// This connection declared the client's actions (`declareActions`).
+    actions_declared: bool = false,
+    /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
+    url_call: ?[]u8 = null,
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
     track_creations: bool = false,
@@ -1187,6 +1201,7 @@ pub const Core = struct {
         self.stashed.deinit(gpa);
         self.beside.deinit(gpa);
         gpa.free(self.fence_prefix);
+        if (self.url_call) |call| gpa.free(call);
         var made = self.made.keyIterator();
         while (made.next()) |id| gpa.free(id.*);
         self.made.deinit(gpa);
@@ -1483,6 +1498,7 @@ pub const Core = struct {
             // Any session, selected or not: the bootstrap's event scope lets this connection
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),
+            .url_opened => |o| self.urlOpened(o.call, o.outcome, o.detail),
         }
     }
 
@@ -2712,6 +2728,7 @@ pub const Core = struct {
             .pane_screen => |s| if (host.onPaneScreen) |callback| callback(host.ctx, s.text[0..s.tag_len], s.text[s.tag_len..]),
             .token => |t| host.onReconnectToken(host.ctx, t),
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
+            .url_open => |text| if (host.onUrlOpen) |callback| callback(host.ctx, text),
         };
         if (state) |snapshot| self.publishState(snapshot, seq, full_from);
     }
@@ -2795,6 +2812,7 @@ pub const Core = struct {
                 gpa.free(e.message);
                 gpa.free(e.fix);
             },
+            .url_open => |text| gpa.free(text),
         };
         notes.deinit(gpa);
         notes.* = .empty;
@@ -2865,6 +2883,11 @@ pub const Core = struct {
                 entry.*.pane.setFont(self.line_height);
                 self.sizeStep(entry.*, .fit);
             }
+        } else if (std.mem.eql(u8, name, "remoteControl")) {
+            // Off, nothing is declared again, and each request from here on is answered
+            // `not_supported`: the server keeps a declared list until the client ends.
+            self.remote_control = model.boolean(value) orelse return;
+            self.declareActions();
         }
     }
 
@@ -3262,6 +3285,9 @@ pub const Core = struct {
             freePending(gpa, p.*);
         }
         self.pending.clearRetainingCapacity();
+        // The server answers for a client whose link dropped: the request the host holds has no call to answer.
+        self.actions_declared = false;
+        self.dropUrlCall();
         self.clearDockTab();
         self.forgetMove();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
@@ -3977,6 +4003,7 @@ pub const Core = struct {
         if (fenced) if (self.selected) |s| if (!self.exists(s)) self.setSelected(null);
 
         _ = self.sendRequest(protocol.methods.whoami, &.{}, .whoami);
+        self.declareActions();
         if (self.pane_watches) |watches| for (watches.items) |*w| self.requestPaneBaseline(w);
 
         // `selected_session` when the server picked, `attached_sessions` when we named
@@ -4045,6 +4072,8 @@ pub const Core = struct {
     }
 
     fn handleEvent(self: *Core, event_session: ?[]const u8, kind_name: []const u8, payload: json.Value) void {
+        // Asked of this client, whatever it shows: answered before anything else is read.
+        if (std.mem.eql(u8, kind_name, "client_perform_requested")) return self.performRequested(payload);
         // Scope `all` also brings the client events and kinds a newer server adds: none of
         // them is a reason to ask the server anything.
         const Kind = enum {
@@ -4159,6 +4188,116 @@ pub const Core = struct {
         // Without a view the attach answer is on its way; `applyView` compares
         // it with `want_revision`.
         if (self.view) |v| if (revision > v.revision) self.requestView();
+    }
+
+    // ------------------------------------------------------- client actions (#546)
+
+    /// Declares the actions this client performs itself (`client.keymap`), once per connection
+    /// and only while the person has them on. The server keeps the list until the client
+    /// ends, and an empty list does not clear it: a request that comes after the person
+    /// turned them off is answered `not_supported` (`performRequested`).
+    fn declareActions(self: *Core) void {
+        if (!self.remote_control or self.actions_declared or !self.ready) return;
+        const payload = self.gpa.dupe(u8, url_open.keymap_payload) catch return;
+        self.actions_declared = self.sendRequest(protocol.methods.clientKeymap, payload, .silent);
+    }
+
+    /// A `client_perform_requested` event: another client of the server asks this one to
+    /// perform an action (`client.perform`, as `rex open` does). Every request is answered,
+    /// and at once unless the host opens a link: the server keeps the asking client waiting,
+    /// also for a client that declared no action. The rules are `UrlOpen.decide`.
+    fn performRequested(self: *Core, payload: json.Value) void {
+        const call = model.str(model.get(payload, "call_id")) orelse return;
+        const name = model.str(model.get(payload, "action")) orelse "";
+        const url = model.str(model.get(model.get(payload, "args") orelse .null, "url"));
+        const session = model.str(model.get(payload, "session_id"));
+        const block = model.str(model.get(payload, "block_id"));
+        const through = self.forwardPane(block);
+        switch (url_open.decide(name, url, .{
+            .enabled = self.remote_control,
+            .listening = self.host.onUrlOpen != null,
+            .context = self.callContext(session, block),
+            .pane = through != null,
+        })) {
+            .refuse => |refusal| self.replyPerformed(call, refusal),
+            // `decide` opens only a request with a link.
+            .open => |target| self.handUrlOpen(call, url.?, target, through) catch
+                self.replyPerformed(call, .{ .code = .internal, .message = "Velo could not open the link." }),
+        }
+    }
+
+    /// What this core knows of the session and the pane a request names. The server passes
+    /// both on unchecked. A pane is looked for only in a view that is current: a pane made
+    /// a moment ago is not in an older one.
+    fn callContext(self: *const Core, session: ?[]const u8, block: ?[]const u8) url_open.Context {
+        const s = session orelse return if (block == null) .unnamed else .unknown_pane;
+        if (!self.listed(s) and !self.made.contains(s)) return .unknown_session;
+        const b = block orelse return .known;
+        const view = self.viewOf(s) orelse return .known;
+        const current = if (self.isSelected(s))
+            !self.view_inflight and view.revision >= self.want_revision
+        else if (self.follows.get(s)) |follow|
+            !follow.inflight and view.revision >= follow.want_revision
+        else
+            false;
+        if (!current) return .known;
+        for (view.windows) |w| {
+            for (w.blocks) |known| if (std.mem.eql(u8, known.id, b)) return .known;
+            for (w.hidden) |known| if (std.mem.eql(u8, known.id, b)) return .known;
+            for (w.floating) |known| if (std.mem.eql(u8, known.block, b)) return .known;
+        }
+        return .unknown_pane;
+    }
+
+    /// The pane a forward for a request is made through (`forwardOpen` takes a pane of the
+    /// selected session): the one the request names when it is shown, else the focused one,
+    /// else any. Null while this remote shows no pane, as a parked core does.
+    fn forwardPane(self: *const Core, named: ?[]const u8) ?[]const u8 {
+        if (!self.ready or self.selected == null) return null;
+        if (named) |block| if (self.shownEntry(block) != null) return block;
+        if (focusedBlock(self.view)) |block| if (self.shownEntry(block) != null) return block;
+        var it = self.entries.iterator();
+        while (it.next()) |kv| if (!kv.value_ptr.*.watched) return kv.key_ptr.*;
+        return null;
+    }
+
+    /// Hands a request to the host and keeps its call for the host's answer (`urlOpened`).
+    /// A request the host still holds is one the server gave up on, since it sends one at
+    /// a time: the newer one takes its place.
+    fn handUrlOpen(self: *Core, call: []const u8, url: []const u8, target: url_open.Target, through: ?[]const u8) Allocator.Error!void {
+        const gpa = self.gpa;
+        const held = try gpa.dupe(u8, call);
+        errdefer gpa.free(held);
+        const text = try url_open.handoff(gpa, call, url, target, through);
+        errdefer gpa.free(text);
+        try self.notes.append(gpa, .{ .url_open = text });
+        self.dropUrlCall();
+        self.url_call = held;
+        // The link itself is not logged: it may carry a sign-in code.
+        action_log.info("{s} call {s}: handed to the app ({s})", .{ url_open.action, call, @tagName(target) });
+    }
+
+    fn dropUrlCall(self: *Core) void {
+        if (self.url_call) |call| self.gpa.free(call);
+        self.url_call = null;
+    }
+
+    /// The host's answer to the request it holds (intent `urlOpened`). An answer to another
+    /// call, such as one a newer request or a dropped link ended, goes nowhere.
+    fn urlOpened(self: *Core, call: []const u8, outcome: []const u8, detail: []const u8) void {
+        const held = self.url_call orelse return;
+        if (!std.mem.eql(u8, held, call)) return;
+        self.url_call = null;
+        defer self.gpa.free(held);
+        self.replyPerformed(held, url_open.outcome(outcome, detail));
+    }
+
+    /// `client.reply` for `call`: performed (null), or why not.
+    fn replyPerformed(self: *Core, call: []const u8, refusal: ?url_open.Refusal) void {
+        const failure: ?protocol.ReplyError = if (refusal) |r| .{ .code = @tagName(r.code), .message = r.message } else null;
+        action_log.info("call {s}: {s}", .{ call, if (refusal) |r| @tagName(r.code) else "performed" });
+        const payload = protocol.clientReply(self.gpa, call, failure) catch return;
+        _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
     }
 
     fn setPaneWatches(self: *Core, value: json.Value) void {
