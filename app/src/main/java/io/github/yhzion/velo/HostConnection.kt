@@ -206,6 +206,21 @@ class HostConnection(
         if (waiting) main.postDelayed({ dialIfWaiting() }, NODE_WAIT_MS) else dial()
     }
 
+    /**
+     * The dials sent to the core so far: each failure the core reports carries the count its
+     * callback read ([failureDial]), so a Try Again can tell its own dial's failure from one of an
+     * earlier dial that main learns of late (#545). Counted before `VeloCore.connect`: the core
+     * reports a failure of the new dial only after that call starts it (`Core.connect` moves its
+     * epoch). Written under [coreLock] by [dial]'s runner (main or the CA export's thread), read by
+     * the core's thread in [onError] and by main: volatile.
+     */
+    @Volatile var dials = 0L
+        private set
+
+    /** The [dials] count of the dial [failure] answers; meaningless while [failure] is null. Main thread. */
+    var failureDial by mutableLongStateOf(0L)
+        private set
+
     private fun dial() {
         if (destroyed) return
         waiting = false
@@ -220,7 +235,10 @@ class HostConnection(
             val waited = SystemClock.elapsedRealtime() - asked
             if (waited > 0) Log.i(CAS_LOG, "a dial waited $waited ms for the CA export")
             synchronized(coreLock) {
-                if (!destroyed) VeloCore.connect(core, url, env.store.token(url))
+                if (!destroyed) {
+                    dials++
+                    VeloCore.connect(core, url, env.store.token(url))
+                }
             }
         }
     }
@@ -812,6 +830,8 @@ class HostConnection(
     }
 
     override fun onError(code: String, message: String, fix: String) {
+        // Read on the core's thread, when the core hands the failure over: the dial it answers.
+        val dial = dials
         main.post {
             if (destroyed) return@post
             // Already-connected panes keep their output. Keep the transport reason beside it
@@ -824,13 +844,16 @@ class HostConnection(
                     else -> message
                 }
                 failure = ConnectionFailure(code, reason)
+                failureDial = dial
                 return@post
             }
             val text = errorText(code, message)
             errorNote.report(text)
             // The core reports a failed connect before the state that says so (`Core.release`
             // hands over the errors first), so the status here is still the attempt's own.
-            failure = keptFailure(failure, state.status, connectionFailure(code, message, fix))
+            val reported = connectionFailure(code, message, fix)
+            failure = keptFailure(failure, state.status, reported)
+            if (reported != null && failure === reported) failureDial = dial
             stoppedOn = stoppedAfter(stoppedOn, DialEvent.Failed(code))
             onStatusChanged(this)
         }

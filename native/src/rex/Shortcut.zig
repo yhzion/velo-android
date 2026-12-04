@@ -16,12 +16,15 @@
 //! Input of `open`:
 //!   {"target":{"remote":"remote:…","session":"session:…","tab":"window:…"|null},
 //!    "saved":["remote:…"],
-//!    "connected":true,"failed":false,"late":false,
+//!    "connected":true,"failure_dial":3|null,"since_dial":4,"waited_ms":1200,
 //!    "sessions":[{"session":"session:…","tabs":["window:…"]|null}],
 //!    "session":"session:…"|null,"tab":"window:…"|null}
-//! `saved` lists the remotes saved on the phone. `connected`, `failed`, `sessions` and the shown
-//! `session` and `tab` are the target remote's (`failed`: the connection reported why it is down);
-//! `late` is true once the opening has waited `late_ms`.
+//! `saved` lists the remotes saved on the phone. `connected`, `sessions` and the shown `session` and
+//! `tab` are the target remote's; a session's `tabs` are null until its screen has come.
+//! `failure_dial` is the dial of the failure the connection keeps (null: none), and `since_dial` the
+//! first dial of this attempt (0 takes any): a failure of an earlier dial that the app learns of late
+//! is no answer to a Try Again. `waited_ms` is how long this attempt has waited; at `late_ms` it is
+//! late.
 //! Output:
 //!   {"step":"<Step>","choices":[{"session":"session:…","tab":"window:…"|null}]}
 //! `choices` lists the other targets on the same remote a gone target offers, in the server's
@@ -137,8 +140,9 @@ const Input = struct {
     target: Target,
     saved: []const []const u8 = &.{},
     connected: bool = false,
-    failed: bool = false,
-    late: bool = false,
+    failure_dial: ?u64 = null,
+    since_dial: u64 = 0,
+    waited_ms: u64 = 0,
     sessions: []const SessionIn = &.{},
     session: ?[]const u8 = null,
     tab: ?[]const u8 = null,
@@ -161,7 +165,8 @@ fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
     const target = in.target;
     // Only a saved remote is opened: an address names no server, so nothing else could be.
     if (!contains(in.saved, target.remote)) return .remoteGone;
-    if (!in.connected) return if (in.failed or in.late) .offline else .wait;
+    const late = in.waited_ms >= late_ms;
+    if (!in.connected) return if (failedSince(in) or late) .offline else .wait;
 
     const session = for (in.sessions) |s| {
         if (std.mem.eql(u8, s.session, target.session)) break s;
@@ -170,16 +175,27 @@ fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
         return .sessionGone;
     };
     const shown = eqlOpt(in.session, target.session);
+    const select: Step = if (target.tab == null) .selectSession else .selectTab;
 
-    const want = target.tab orelse return if (shown) .ready else if (in.late) .stalled else .selectSession;
-    const tabs = session.tabs orelse return if (in.late) .stalled else .wait;
+    // The session's screen has not come: a shown one's is on its way (the core asks for it when it
+    // shows a session); selecting one that is not shown asks for it, again at each attempt, also
+    // after its tab list failed to come. Until it comes the session may still turn out to be gone.
+    const tabs = session.tabs orelse return if (late) .stalled else if (shown) .wait else select;
+    const want = target.tab orelse return if (shown) .ready else if (late) .stalled else .selectSession;
     if (!contains(tabs, want)) {
         for (tabs) |t| try choices.append(gpa, .{ .session = session.session, .tab = t });
         if (tabs.len == 0) try choices.append(gpa, .{ .session = session.session });
         return .tabGone;
     }
     if (shown and eqlOpt(in.tab, want)) return .ready;
-    return if (in.late) .stalled else .selectTab;
+    return if (late) .stalled else .selectTab;
+}
+
+/// Whether the remote reported why it is down for this attempt: a failure of the attempt's own dial
+/// or a later one. One of an earlier dial that came late is no answer to it.
+fn failedSince(in: Input) bool {
+    const dial = in.failure_dial orelse return false;
+    return dial >= in.since_dial;
 }
 
 fn contains(list: []const []const u8, item: []const u8) bool {
@@ -304,9 +320,9 @@ test "a remote that is not saved is gone, whatever its state" {
 
 test "a remote on its way waits, then offers to try again" {
     try expectStep(.wait, tabInput("\"connected\":false"));
-    try expectStep(.offline, tabInput("\"connected\":false,\"late\":true"));
+    try expectStep(.offline, tabInput("\"connected\":false,\"waited_ms\":20000"));
     // A failure it reported offers it at once; the core may still connect, and the opening goes on.
-    try expectStep(.offline, tabInput("\"connected\":false,\"failed\":true"));
+    try expectStep(.offline, tabInput("\"connected\":false,\"failure_dial\":1"));
 }
 
 test "a connected remote shows the tab, naming its session" {
@@ -318,18 +334,19 @@ test "a connected remote shows the tab, naming its session" {
 }
 
 test "a tab that does not show in time stalls" {
-    try expectStep(.stalled, tabInput("\"connected\":true,\"late\":true,\"session\":\"" ++ session_b ++ "\""));
+    try expectStep(.stalled, tabInput("\"connected\":true,\"waited_ms\":20000,\"session\":\"" ++ session_b ++ "\""));
     // Shown in the end, it is ready, late or not.
-    try expectStep(.ready, tabInput("\"connected\":true,\"late\":true,\"session\":\"" ++ session_a ++ "\",\"tab\":\"" ++ tab_a2 ++ "\""));
+    try expectStep(.ready, tabInput("\"connected\":true,\"waited_ms\":20000,\"session\":\"" ++ session_a ++ "\",\"tab\":\"" ++ tab_a2 ++ "\""));
 }
 
-test "a session whose tabs are not known yet waits for them" {
+test "a shown session whose tabs are not known yet waits for them" {
+    // Shown: the core already asks for its screen.
     const input =
         \\{"target":{"remote":"remote:r","session":"session:a","tab":"window:a1"},"saved":["remote:r"],
-        \\ "connected":true,"sessions":[{"session":"session:a","tabs":null}],"session":null
+        \\ "connected":true,"sessions":[{"session":"session:a","tabs":null}],"session":"session:a"
     ;
     try expectStep(.wait, input ++ "}");
-    try expectStep(.stalled, input ++ ",\"late\":true}");
+    try expectStep(.stalled, input ++ ",\"waited_ms\":20000}");
 }
 
 test "a gone tab offers the other tabs of its session" {
@@ -391,13 +408,13 @@ test "a gone session of a remote with none offers nothing" {
 test "a session shortcut shows its session, whichever tab it shows" {
     const head =
         \\{"target":{"remote":"remote:r","session":"session:a"},"saved":["remote:r"],"connected":true,
-        \\ "sessions":[{"session":"session:a","tabs":null},{"session":"session:b","tabs":["window:b1"]}]
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":["window:b1"]}]
     ;
     try expectStep(.selectSession, head ++ ",\"session\":\"session:b\",\"tab\":\"window:b1\"}");
     try expectStep(.selectSession, head ++ "}");
-    // Its tabs need not be known: the session is the target.
+    // Shown with its screen, whichever tab that shows.
     try expectStep(.ready, head ++ ",\"session\":\"session:a\"}");
-    try expectStep(.stalled, head ++ ",\"session\":\"session:b\",\"late\":true}");
+    try expectStep(.stalled, head ++ ",\"session\":\"session:b\",\"waited_ms\":20000}");
 }
 
 test "the choices of a step that is not gone are empty" {
@@ -409,4 +426,63 @@ test "the choices of a step that is not gone are empty" {
 test "input of another shape is an error" {
     try testing.expectError(error.SyntaxError, open(testing.allocator, "not json"));
     try testing.expectError(error.MissingField, open(testing.allocator, "{\"saved\":[]}"));
+}
+
+test "a session shortcut waits for its session's screen before it is ready" {
+    // The session shows, but its screen (its tabs) has not come: not ready yet (#555 review 1).
+    const head =
+        \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":null}],"session":"session:b"
+    ;
+    try expectStep(.wait, head ++ "}");
+    try expectStep(.stalled, head ++ ",\"waited_ms\":20000}");
+}
+
+test "a session shortcut whose session went before its screen came offers the others" {
+    const out = try openOf(
+        \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]}],"session":"session:a"}
+    );
+    defer out.deinit();
+    try testing.expectEqualStrings("sessionGone", out.value.step);
+    try testing.expectEqual(@as(usize, 1), out.value.choices.len);
+    try testing.expectEqualStrings("session:a", out.value.choices[0].session);
+}
+
+test "a session whose screen came with no tabs opens" {
+    try expectStep(.ready,
+        \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:b","tabs":[]}],"session":"session:b"}
+    );
+}
+
+test "a session not shown whose tabs are not known is selected, which brings its screen" {
+    // Its tab list failed to come (#555 review 2): selecting it asks for its screen again, at each attempt.
+    const tab =
+        \\{"target":{"remote":"remote:r","session":"session:b","tab":"window:b1"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":null}],"session":"session:a"
+    ;
+    try expectStep(.selectTab, tab ++ "}");
+    try expectStep(.stalled, tab ++ ",\"waited_ms\":20000}");
+    const session =
+        \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":null}],"session":"session:a"
+    ;
+    try expectStep(.selectSession, session ++ "}");
+}
+
+test "only a failure of the attempt's own dial or a later one counts" {
+    // The attempt started with dial 4: a failure of dial 3, which came late, is not its answer (#555 review 4).
+    try expectStep(.wait, tabInput("\"connected\":false,\"failure_dial\":3,\"since_dial\":4"));
+    // A refusal of dial 4 that came at once is.
+    try expectStep(.offline, tabInput("\"connected\":false,\"failure_dial\":4,\"since_dial\":4"));
+    try expectStep(.offline, tabInput("\"connected\":false,\"failure_dial\":5,\"since_dial\":4"));
+    // The first attempt takes the failure the remote already kept.
+    try expectStep(.offline, tabInput("\"connected\":false,\"failure_dial\":1"));
+    try expectStep(.wait, tabInput("\"connected\":false,\"failure_dial\":null"));
+}
+
+test "an opening is late once it has waited late_ms" {
+    try expectStep(.wait, tabInput("\"connected\":false,\"waited_ms\":19999"));
+    try expectStep(.offline, tabInput("\"connected\":false,\"waited_ms\":20000"));
 }

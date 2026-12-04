@@ -8,6 +8,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -60,23 +61,76 @@ internal data class ShortcutInput(
     /** The ids of the remotes saved on the phone. */
     val saved: List<String>,
     val connected: Boolean,
-    /** The connection said why it is down ([HostConnection.failure]). */
-    val failed: Boolean,
-    /** The opening has waited [ShortcutRules.lateMs]. */
-    val late: Boolean,
+    /** The dial whose failure the connection keeps ([HostConnection.failureDial]); null while it keeps none. */
+    @SerialName("failure_dial") val failureDial: Long?,
+    /** The first dial of this attempt ([ShortcutProgress.sinceDial]): a failure of an earlier one does not count. */
+    @SerialName("since_dial") val sinceDial: Long,
+    /** How long this attempt has waited; at [ShortcutRules.lateMs] it is late. */
+    @SerialName("waited_ms") val waitedMs: Long,
     val sessions: List<ShortcutSessionIn>,
     /** The session and the tab the remote shows. */
     val session: String?,
     val tab: String?,
 )
 
-/** [ShortcutInput] for [target] from the saved remotes and the target remote's [state] ([connected], [failed]). */
-internal fun shortcutInput(target: ShortcutTarget, saved: List<Remote>, state: UiState?, connected: Boolean, failed: Boolean, late: Boolean) =
-    ShortcutInput(
-        target = target, saved = saved.map { it.id }, connected = connected, failed = failed, late = late,
-        sessions = state?.sessions.orEmpty().map { s -> ShortcutSessionIn(s.id, s.tabs?.map { it.id }) },
-        session = state?.session, tab = state?.window,
-    )
+/**
+ * [ShortcutInput] for [target] from the saved remotes and the target remote's [state] ([connected], the dial of the
+ * failure it keeps, [failureDial]), at [progress] [waitedMs] into its attempt.
+ */
+internal fun shortcutInput(
+    target: ShortcutTarget, saved: List<Remote>, state: UiState?, connected: Boolean, failureDial: Long?,
+    progress: ShortcutProgress, waitedMs: Long,
+) = ShortcutInput(
+    target = target, saved = saved.map { it.id }, connected = connected, failureDial = failureDial,
+    sinceDial = progress.sinceDial, waitedMs = waitedMs.coerceAtLeast(0),
+    sessions = state?.sessions.orEmpty().map { s -> ShortcutSessionIn(s.id, s.tabs?.map { it.id }) },
+    session = state?.session, tab = state?.window,
+)
+
+/**
+ * Where an opening is (#545): the [target] it opens now (the shortcut's, or a choice the user made for a gone one),
+ * its [attempt] (each Try Again and each choice is one), when that attempt started ([startedAt], elapsed realtime),
+ * and the first dial it counts a failure of ([sinceDial], [HostConnection.dials]). Kept through a recreated
+ * activity ([restoredIn]), with the [process] it was made in.
+ */
+@Serializable
+internal data class ShortcutProgress(
+    val target: ShortcutTarget?,
+    val attempt: Int,
+    val startedAt: Long,
+    val sinceDial: Long,
+    val process: String,
+) {
+    /**
+     * This progress in [process] at [now]. In the same process it goes on as it was: its target, its attempt and the
+     * time it has waited. In a new one only the target and the attempt stay: a new connection dials, so its time
+     * starts again and each failure it reports is its own.
+     */
+    fun restoredIn(process: String, now: Long): ShortcutProgress =
+        if (process == this.process) this else copy(startedAt = now, sinceDial = 0, process = process)
+
+    /**
+     * The next attempt, for [next] (a choice) or the same target (Try Again), made at [now] before anything is
+     * asked: with [dials] the connection's count then, a failure of the dial this attempt asks for counts, however
+     * soon it comes, and one of an earlier dial does not, however late it comes.
+     */
+    fun nextAttempt(now: Long, dials: Long, next: ShortcutTarget? = target): ShortcutProgress =
+        copy(target = next, attempt = attempt + 1, startedAt = now, sinceDial = dials + 1)
+
+    companion object {
+        /** The first attempt at [target]: any failure the connection keeps counts, as the remote is down already. */
+        fun start(target: ShortcutTarget?, now: Long, process: String) = ShortcutProgress(target, 0, now, 0, process)
+
+        private val json = Json { ignoreUnknownKeys = true }
+        fun encode(progress: ShortcutProgress): String = json.encodeToString(serializer(), progress)
+        fun decode(text: String): ShortcutProgress? = runCatching { json.decodeFromString(serializer(), text) }.getOrNull()
+    }
+}
+
+/** This process, for [ShortcutProgress.process]: a new one each time the app's process starts. */
+internal object ShortcutProcess {
+    val id: String = java.util.UUID.randomUUID().toString()
+}
 
 /** A home-screen shortcut's rules. The app uses [NativeShortcutRules]; a JVM test, which cannot load the core, a fake. */
 internal interface ShortcutRules {

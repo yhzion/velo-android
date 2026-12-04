@@ -30,21 +30,48 @@ internal fun PaneAddress.openStep(state: UiState): OpenPaneStep {
     return if (state.focused == block) OpenPaneStep.Ready else OpenPaneStep.Focus
 }
 
-/** Keep the current workspace (including its document picker) until the composer closes. */
+/**
+ * Keep the current workspace (including its document picker) until the composer closes. A home-screen shortcut's
+ * address (#545) waits the same way; whether [token] is one ([shortcut]) is decided where the intent was read and
+ * kept with it, so a token is never taken for an address later.
+ */
 internal class PaneNotificationLaunches {
     var token by mutableStateOf<String?>(null)
+        private set
+    /** [token] is a home-screen shortcut's address, not a pane notification's token. */
+    var shortcut by mutableStateOf(false)
+        private set
     var generation by mutableIntStateOf(0)
         private set
     var pending by mutableStateOf<String?>(null)
         private set
+    /** [pending] is a home-screen shortcut's address. */
+    var pendingShortcut = false
+        private set
     private var composing = false
 
-    fun open(token: String) {
+    /**
+     * Shows [token] (a shortcut's address when [shortcut]) at once, as a restored activity does: no new workspace.
+     * A recreated activity gives the [generation] it saved too: the gate's saved state is found under it (#555).
+     */
+    fun restore(token: String?, shortcut: Boolean, generation: Int = this.generation) {
+        this.token = token
+        this.shortcut = token != null && shortcut
+        this.generation = generation
+    }
+
+    /** The opening is over: nothing to show. */
+    fun clear() {
+        token = null
+        shortcut = false
+    }
+
+    fun open(token: String, shortcut: Boolean = false) {
         if (composing) {
             pending = token
+            pendingShortcut = shortcut
         } else {
-            this.token = token
-            generation++
+            restore(token, shortcut, generation + 1)
         }
     }
 
@@ -52,8 +79,9 @@ internal class PaneNotificationLaunches {
 
     fun draftClosed() {
         composing = false
-        pending?.let(::open)
+        pending?.let { open(it, pendingShortcut) }
         pending = null
+        pendingShortcut = false
     }
 }
 

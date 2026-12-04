@@ -185,8 +185,13 @@ internal fun Workspace(
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
     val fileContext = LocalContext.current
-    // Whether the home screen app pins shortcuts (#545): asked once, as the launcher seldom changes under the app.
-    val homeScreen = remember(fileContext) { HomeShortcuts.supported(fileContext) }
+    // Whether the home screen app pins shortcuts (#545). The default home screen app changes only while Velo is in the
+    // background, so it is asked again each time Velo comes back: the menus never offer what the new one refuses.
+    var homeScreen by remember(fileContext) { mutableStateOf(HomeShortcuts.supported(fileContext)) }
+    LifecycleResumeEffect(fileContext) {
+        homeScreen = HomeShortcuts.supported(fileContext)
+        onPauseOrDispose { }
+    }
     val files = remember { RemoteFileOpener.of(fileContext) }
     DisposableEffect(fileContext) {
         val activity = fileContext as? android.app.Activity
@@ -1871,7 +1876,10 @@ private fun otherWheelWindow(app: AppController, slot: GlobalSlot): WheelWindow?
  * sidebar names them ([shortcutLabels]).
  */
 private fun pinHomeShortcut(context: android.content.Context, app: AppController, remote: Remote, session: String, row: TabRow?) {
-    val sessionName = app.connectionOf(remote)?.state?.sessions?.firstOrNull { it.id == session }?.label?.ifEmpty { null } ?: "Session"
+    val conn = app.connectionOf(remote)
+    val sessionName = conn?.state?.sessions?.firstOrNull { it.id == session }?.label?.ifEmpty { null } ?: "Session"
     val labels = shortcutLabels(remote.label.ifEmpty { "Remote" }, sessionName, row?.name)
-    HomeShortcuts.pin(context, NativeShortcutRules, ShortcutTarget(remote.id, session, row?.tab), labels)
+    if (HomeShortcuts.pin(context, NativeShortcutRules, ShortcutTarget(remote.id, session, row?.tab), labels)) return
+    // Nothing was asked: the home screen app that pins may have gone since the menu opened. Said as a menu's notice is.
+    conn?.error = if (HomeShortcuts.supported(context)) "The home screen did not take the shortcut." else "$NoHomeShortcutNote."
 }

@@ -1,11 +1,14 @@
 package io.github.yhzion.velo
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -31,39 +34,44 @@ import kotlinx.coroutines.delay
  * Until then its notice takes the workspace's place ([HomeShortcutNotice]). A remote that cannot be reached, or a
  * target that does not show in time, offers Try Again; a session or a tab that is gone offers the others of its remote
  * or session, and a choice is opened the same way. The shortcut itself is not changed.
+ *
+ * Where the opening is ([ShortcutProgress]) outlives a recreated activity: a choice the user made, the attempt and
+ * the time it has waited. An opening that ended is not kept ([leave] drops the address), so it does not open again.
  */
 @Composable
 internal fun homeShortcutGate(app: AppController, address: String, rules: ShortcutRules, leave: () -> Unit): PaneNotificationGate {
-    var target by remember(address) { mutableStateOf(rules.parse(address)) }
-    // Each Try Again and each choice is an attempt: its time starts again and its step is sent again.
-    var attempt by remember(address) { mutableIntStateOf(0) }
-    var late by remember(address) { mutableStateOf(false) }
-    val shown = target
+    var progress by rememberSaveable(address, stateSaver = shortcutProgressSaver) {
+        mutableStateOf(ShortcutProgress.start(rules.parse(address), SystemClock.elapsedRealtime(), ShortcutProcess.id))
+    }
+    val shown = progress.target
     val remote = shown?.let { t -> app.saved.firstOrNull { it.id == t.remote } }
     val conn = remote?.let(app::connectionOf)
-    // A failure kept from before a Try Again stays until the remote connects: only the one that answers the Try
-    // Again counts, which renews the connection's notice ([HostConnection.errorReports]).
-    val reportsBefore = remember(shown, attempt) { conn?.errorReports }
-    // Read through a derived state: the step changes far less often than the remote's state does. The remote's state
-    // without its titles ([HostConnection.steady]) holds every id the rule reads.
-    val opening by remember(shown, late, attempt) {
-        derivedStateOf {
-            val t = shown ?: return@derivedStateOf ShortcutOpening(ShortcutStep.RemoteGone)
-            val c = app.saved.firstOrNull { it.id == t.remote }?.let(app::connectionOf)
-            val failed = c?.failure != null && (attempt == 0 || c.errorReports != reportsBefore)
-            rules.open(shortcutInput(t, app.saved, c?.steady, connected = c?.connected == true, failed = failed, late = late))
-                ?: ShortcutOpening(ShortcutStep.RemoteGone)
+    // The clock the rule reads: set when an attempt starts and again when it is due to be late.
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(progress.attempt, progress.startedAt) {
+        now = SystemClock.elapsedRealtime()
+        val left = rules.lateMs - (now - progress.startedAt)
+        if (left > 0) {
+            delay(left)
+            now = SystemClock.elapsedRealtime()
         }
     }
-    LaunchedEffect(shown, attempt) {
-        late = false
-        delay(rules.lateMs)
-        late = true
+    // Read through a derived state: the step changes far less often than the remote's state does. The remote's state
+    // without its titles ([HostConnection.steady]) holds every id the rule reads.
+    val opening by remember(address) {
+        derivedStateOf {
+            val p = progress
+            val t = p.target ?: return@derivedStateOf ShortcutOpening(ShortcutStep.RemoteGone)
+            val c = app.saved.firstOrNull { it.id == t.remote }?.let(app::connectionOf)
+            val failureDial = c?.takeIf { it.failure != null }?.failureDial
+            rules.open(shortcutInput(t, app.saved, c?.steady, connected = c?.connected == true, failureDial = failureDial,
+                progress = p, waitedMs = now - p.startedAt)) ?: ShortcutOpening(ShortcutStep.RemoteGone)
+        }
     }
     // Once per target: the remote it names becomes the one the workspace draws.
     LaunchedEffect(shown, remote?.url) { remote?.let { app.activate(it.url) } }
     val step = opening.step
-    LaunchedEffect(shown, attempt, step) {
+    LaunchedEffect(shown, progress.attempt, step) {
         val t = shown ?: return@LaunchedEffect
         when (step) {
             ShortcutStep.SelectSession -> conn?.selectSession(t.session)
@@ -76,15 +84,23 @@ internal fun homeShortcutGate(app: AppController, address: String, rules: Shortc
         // Named with their titles, as the sidebar names them.
         HomeShortcutNotice(shown, opening, remote, conn?.state, conn?.failure?.text, leave = leave,
             onRetry = {
-                if (conn?.connected == false) conn.reconnect()
-                attempt++
+                // The attempt's start is set before the dial is asked for: a refusal that comes at once is its answer.
+                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), conn?.dials ?: 0)
+                // As the workspace's Reconnect: an ssh login gets the keys the Keystore opens again first.
+                if (conn != null && !conn.connected) app.reconnect(conn)
             },
             onChoose = { choice ->
-                shown?.let { target = ShortcutTarget(it.remote, choice.session, choice.tab) }
-                attempt++
+                val t = shown ?: return@HomeShortcutNotice
+                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), conn?.dials ?: 0, ShortcutTarget(t.remote, choice.session, choice.tab))
             })
     }
 }
+
+/** Saves a [ShortcutProgress] as its JSON; a restored one goes on as [ShortcutProgress.restoredIn] says. */
+internal val shortcutProgressSaver = Saver<ShortcutProgress, String>(
+    save = { ShortcutProgress.encode(it) },
+    restore = { text -> ShortcutProgress.decode(text)?.restoredIn(ShortcutProcess.id, SystemClock.elapsedRealtime()) },
+)
 
 /** The words the notice says for [opening] of [target], naming it by what [state] calls it. */
 internal fun shortcutNoticeText(target: ShortcutTarget?, opening: ShortcutOpening, remote: Remote?, state: UiState?): String {
@@ -101,7 +117,10 @@ internal fun shortcutNoticeText(target: ShortcutTarget?, opening: ShortcutOpenin
         ShortcutStep.RemoteGone -> "This shortcut's remote is no longer on this phone."
         ShortcutStep.SessionGone ->
             if (opening.choices.isEmpty()) "This shortcut's session is closed." else "This shortcut's session is closed. Choose another session on $remoteName."
-        ShortcutStep.TabGone -> "This shortcut's tab is closed. Choose another tab of ${sessionName ?: "its session"}."
+        ShortcutStep.TabGone ->
+            // A session with no tab left offers itself, not another tab.
+            if (opening.choices.all { it.tab == null }) "This shortcut's tab is closed, and ${sessionName ?: "its session"} has no other tab. Open the session instead."
+            else "This shortcut's tab is closed. Choose another tab of ${sessionName ?: "its session"}."
     }
 }
 
