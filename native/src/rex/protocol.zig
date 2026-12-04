@@ -69,6 +69,7 @@ pub const methods = struct {
     pub const terminalResize = "com.superlogical.terminal.resize";
     /// Takes no payload.
     pub const whoami = "server.whoami";
+    /// Takes no payload. The reply names the running server's version.
     pub const serverVersion = "server.version";
     pub const moveSession = "session.move";
 };

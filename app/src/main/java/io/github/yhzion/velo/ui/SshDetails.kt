@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.SshSecrets
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.core.usableUrl
@@ -63,8 +64,10 @@ import java.io.IOException
  * words are the Global Constraints'; the models are pure, so the JVM tests read them.
  */
 
-/** The panel's title, and the item of an ssh remote's menu that opens it. */
+/** The panel's title for an ssh remote, and the item of its menu that opens it. */
 internal const val SSH_DETAILS = "SSH details"
+
+/** The panel's title for any other remote, and the item of its menu that opens it. */
 internal const val REMOTE_DETAILS = "Details"
 
 /** The panel's one line when its first read threw: with it the panel is no empty box with a title. */
@@ -322,6 +325,7 @@ private fun dateAndTime(context: Context, seconds: Long): String =
  */
 private const val NOTICE_STEP_MS = 200L
 
+/** The details of [remote] from its menu: the running server's version and API revision, and for an ssh remote what the phone remembers for its login ([SshDetails]). */
 @Composable
 internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: () -> Unit) {
     val s = VeloTheme.sizes
@@ -335,8 +339,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 Text(if (ssh) SSH_DETAILS else REMOTE_DETAILS, Modifier.semantics { heading() }, style = VeloTheme.type.overlayTitle, color = c.text)
                 Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     style = VeloTheme.type.caption, color = c.secondary)
-                ServerDetail("Rex Server version", state?.serverVersion ?: NOT_KNOWN_YET)
-                ServerDetail("Control API revision", state?.controlApiRevision?.toString() ?: NOT_KNOWN_YET)
+                ServerDiagnostics(state)
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
             }
@@ -344,13 +347,21 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
     }
 }
 
+/** The panel's two lines about the running server: [NOT_KNOWN_YET] for what it has not said, or while [state] is null (no connection). */
+@Composable
+internal fun ServerDiagnostics(state: UiState?) {
+    ServerDetail("Rex Server version", state?.serverVersion ?: NOT_KNOWN_YET)
+    ServerDetail("Control API revision", state?.controlApiRevision?.toString() ?: NOT_KNOWN_YET)
+}
+
+/** One of [ServerDiagnostics]' lines: a name over its value, read as "name, value" like a [DetailRow], and centred in its height like one. */
 @Composable
 private fun ServerDetail(label: String, value: String) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
     GroupDivider()
     Column(Modifier.fillMaxWidth().heightIn(min = s.row).padding(vertical = s.cellInset)
-        .clearAndSetSemantics { contentDescription = "$label, $value" }) {
+        .clearAndSetSemantics { contentDescription = "$label, $value" }, verticalArrangement = Arrangement.Center) {
         Text(label, style = VeloTheme.type.bodyStrong, color = c.text)
         Text(value, style = VeloTheme.type.caption, color = c.secondary)
     }

@@ -40,6 +40,7 @@ const val ChangeIconCommand = "Change Icon…"
 private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAction>> =
     listOf(MenuItem(RemoteAction.MoveUp, MoveUpCommand, up), MenuItem(RemoteAction.MoveDown, MoveDownCommand, down))
 
+/** "Details" for any remote, named "SSH details" for an [ssh] one. */
 private fun remoteDetailsItem(ssh: Boolean) = MenuItem(RemoteAction.Details, if (ssh) SSH_DETAILS else REMOTE_DETAILS)
 
 enum class SessionAction { Rename, Close, MoveUp, MoveDown }

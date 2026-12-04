@@ -5,7 +5,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
-- Remote details show the running Rex Server version and the negotiated control API revision.
+- A remote's `…` menu opens Details, which shows the running Rex Server version and the negotiated control API revision.
 
 ## 2.24.0 - 2026-12-04
 

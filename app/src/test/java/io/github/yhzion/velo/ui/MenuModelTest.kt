@@ -84,10 +84,13 @@ class MenuModelTest {
         assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
             RemoteAction.Remove), saved.map { it.action })
         assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), saved.map { it.label })
-        assertEquals("Details", savedRemoteMenu(ssh = false).single { it.action == RemoteAction.Details }.label)
-        assertTrue((ssh + saved).all { it.enabled })
+        val savedOther = savedRemoteMenu(ssh = false, up = true, down = true)
+        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
+            RemoteAction.Remove), savedOther.map { it.action })
+        assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "Details", "Remove Remote…"), savedOther.map { it.label })
+        assertTrue((ssh + saved + savedOther).all { it.enabled })
         // No menu forgets anything itself any more.
-        assertTrue((ssh + saved).none { it.label.startsWith("Forget") })
+        assertTrue((ssh + saved + savedOther).none { it.label.startsWith("Forget") })
     }
 
     @Test

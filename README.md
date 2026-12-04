@@ -67,7 +67,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 
 ## Get started
 
-You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Rex for macOS includes a server. On Linux, FreeBSD or Windows, follow the [official installation guide](https://www.superlogical.com/rex/docs/installation) to install the standalone Rex server. Velo shows terminal blocks only.
+You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Velo connects to the server; it does not run one. Rex for macOS runs its own Rex server, so a Mac with Rex needs no separate server. On Linux, FreeBSD or Windows, follow the [official installation guide](https://www.superlogical.com/rex/docs/installation) to install the standalone Rex server. Velo shows terminal blocks only.
 
 1. Download `velo-<tag>-arm64-v8a.apk` from [GitHub Releases](https://github.com/yhzion/velo-android/releases/latest) and install it. The `.sha256` file beside it holds the APK's digest.
 2. In Rex for macOS, open **Settings → Server → Tailscale** and turn on **Serve over Tailscale**. On a standalone Rex server, run `rex server tailscale on` for the current run, or start the server with `--tailscale`. The tailnet needs MagicDNS and HTTPS certificates. In Velo, tap **Log in to Tailscale**, then **Connect** beside your server. You don't need a separate Tailscale app on the phone.

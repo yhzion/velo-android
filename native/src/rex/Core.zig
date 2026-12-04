@@ -540,6 +540,7 @@ const Pending = union(enum) {
     download,
     /// `server.whoami`: the account the server runs as.
     whoami,
+    /// `server.version`: the running server's version, for the details panel.
     server_version,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
@@ -996,7 +997,9 @@ pub const Core = struct {
     server: []u8 = &.{},
     token: ?[]u8 = null,
     status: model.Status = .idle,
+    /// The control API revision the welcome settled on; null until it names one.
     control_api_revision: ?i64 = null,
+    /// The running server's version from `server.version`; "" until it says.
     server_version: []u8 = &.{},
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
