@@ -4,6 +4,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+- Add a session or tab to your home screen from its menu, then open it straight from the shortcut. If the remote is unreachable you can try again, and if the tab is closed you can pick another.
+
 ## 2.24.0 - 2026-12-04
 
 ### Added
