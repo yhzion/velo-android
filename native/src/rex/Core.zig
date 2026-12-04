@@ -540,6 +540,7 @@ const Pending = union(enum) {
     download,
     /// `server.whoami`: the account the server runs as.
     whoami,
+    server_version,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
     /// Entry serial: `com.superlogical.terminal.process`, for the pane's composition.
@@ -995,7 +996,8 @@ pub const Core = struct {
     server: []u8 = &.{},
     token: ?[]u8 = null,
     status: model.Status = .idle,
-    can_transfer_window: bool = false,
+    control_api_revision: ?i64 = null,
+    server_version: []u8 = &.{},
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -2772,7 +2774,9 @@ pub const Core = struct {
             .status = self.status,
             .server = self.server,
             .account = self.account,
-            .can_transfer_window = self.ready and self.can_transfer_window,
+            .can_transfer_window = self.ready and self.canTransferWindow(),
+            .server_version = if (self.status == .connected and self.ready and self.server_version.len > 0) self.server_version else null,
+            .control_api_revision = if (self.status == .connected and self.ready) self.control_api_revision else null,
             .sessions = sessions,
             .session = self.selected,
             .view = if (self.view) |*v| v else null,
@@ -3262,6 +3266,9 @@ pub const Core = struct {
             freePending(gpa, p.*);
         }
         self.pending.clearRetainingCapacity();
+        self.gpa.free(self.server_version);
+        self.server_version = &.{};
+        self.control_api_revision = null;
         self.clearDockTab();
         self.forgetMove();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
@@ -3385,7 +3392,7 @@ pub const Core = struct {
 
     fn transferWindow(self: *Core, from: []const u8, window: []const u8, to: []const u8) Allocator.Error!void {
         if (!self.ready) return self.noteError("not_connected", "not connected to the server");
-        if (!self.can_transfer_window) return self.noteError("unsupported", "this server cannot move tabs between sessions");
+        if (!self.canTransferWindow()) return self.noteError("unsupported", "this server cannot move tabs between sessions");
         if (std.mem.eql(u8, from, to)) return self.noteError("bad_request", "choose a different session");
         // The list belongs to this host and already excludes sessions outside the fence.
         if (!self.listed(from) or !self.listed(to)) return self.noteError("session_not_found", "the source or destination session is no longer available");
@@ -3804,6 +3811,9 @@ pub const Core = struct {
                 if (err != null) return;
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
+            .server_version => {
+                if (err == null) self.setText(&self.server_version, protocol.serverVersion(payload orelse .null));
+            },
             .input_mode => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
                 const check = if (entry.preedit_ask) |*v| v else return;
@@ -4030,6 +4040,8 @@ pub const Core = struct {
             self.requestList();
             self.requestView();
         }
+        // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
+        _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
     }
 
     /// With no session selected, show the first one, unless the core is parked.
@@ -5491,14 +5503,21 @@ pub const Core = struct {
 
     /// Keep this client's id. Another id is another client to the server (the reconnect
     /// token was not accepted): it owns nothing yet.
-    fn setClient(self: *Core, id: []const u8, revision: i64) void {
-        self.can_transfer_window = revision >= protocol.transfer_revision;
+    fn setClient(self: *Core, id: []const u8, revision: ?i64) void {
+        if (self.control_api_revision != revision) {
+            self.control_api_revision = revision;
+            self.dirty = true;
+        }
         if (std.mem.eql(u8, self.client_id, id)) return;
         const copy = self.gpa.dupe(u8, id) catch return;
         self.gpa.free(self.client_id);
         self.client_id = copy;
         var it = self.entries.valueIterator();
         while (it.next()) |entry| entry.*.size.owned = false;
+    }
+
+    fn canTransferWindow(self: *const Core) bool {
+        return (self.control_api_revision orelse 0) >= protocol.transfer_revision;
     }
 
     fn isMe(self: *const Core, owner: ?[]const u8) bool {

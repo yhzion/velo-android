@@ -14,7 +14,7 @@ class StatePatchTest {
         assertEquals(1, requests)
     }
 
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"serverVersion":null,"controlApiRevision":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private val collections = """"sessions":[{"id":"s","tabs":[{"id":"w"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"old"}}"""
     private val full = "{$scalars,$collections}"
 
@@ -109,5 +109,24 @@ class StatePatchTest {
         assertEquals(listOf(ForwardInfo("block:f", "localhost", 5173, 41000, 2)), next.forwards)
         // A patch of another group keeps them.
         assertEquals(next.forwards, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state.forwards)
+    }
+
+    @Test fun serverDiagnosticsTravelWithTheScalarsAndCanClearIndependently() {
+        val stream = StateAccumulator { error("unexpected resync") }
+        checkNotNull(stream.accept(1, true, full))
+        val withVersion = scalars.replace(""""serverVersion":null""", """"serverVersion":"1.0.1"""")
+        val withBoth = withVersion.replace(""""controlApiRevision":null""", """"controlApiRevision":22""")
+        val connected = checkNotNull(stream.accept(2, false, "{$withBoth}")).state
+        assertEquals("1.0.1", connected.serverVersion)
+        assertEquals(22L, connected.controlApiRevision)
+        val unchanged = checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state
+        assertEquals(connected.serverVersion, unchanged.serverVersion)
+        assertEquals(connected.controlApiRevision, unchanged.controlApiRevision)
+        val versionOnly = checkNotNull(stream.accept(4, false, "{$withVersion}")).state
+        assertEquals("1.0.1", versionOnly.serverVersion)
+        assertNull(versionOnly.controlApiRevision)
+        val older = checkNotNull(stream.accept(5, false, "{$scalars}")).state
+        assertNull(older.serverVersion)
+        assertNull(older.controlApiRevision)
     }
 }

@@ -117,7 +117,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override fun removeRemote(id: String) {}
     override fun moveRemote(id: String, before: String?) {}
     override val reorderRules: ReorderRules = FakeReorderRules()
-    @Composable override fun SshDetails(remote: Remote, onDismiss: () -> Unit) {}
+    @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) {}
     override var tailnetState: TailnetState = TailnetState.Off
     override val tailnetPaused = false
     override val tailnetLogin = TailnetLogin(startNode = {})

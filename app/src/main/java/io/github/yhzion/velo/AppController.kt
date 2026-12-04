@@ -705,7 +705,7 @@ class AppController(
     }
 
     /**
-     * What the phone remembers for the login of the ssh remote [url] ([io.github.yhzion.velo.ui.SshDetailsPanel]): the
+     * What the phone remembers for the login of the ssh remote [url] ([io.github.yhzion.velo.ui.RemoteDetailsPanel]): the
      * host key trusted for its `host:port`, the pool's server socket and refusal, and whether a
      * password is saved. Null for a remote that is not an ssh login. Nothing is opened (no
      * Keystore work), but the pool is asked, or before it starts its file is read

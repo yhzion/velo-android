@@ -13,7 +13,7 @@ An unofficial Android client for the sessions on your Rex server.
 [![Download the APK](https://img.shields.io/github/v/release/yhzion/velo-android?style=for-the-badge&label=Download%20APK&color=387344)](https://github.com/yhzion/velo-android/releases/latest)\
 [Download the latest APK from Releases](https://github.com/yhzion/velo-android/releases/latest) · [Get&nbsp;started](#get-started)
 
-**No Rex yet?** Rex is in public testing and invites people from its mailing list: [sign up for a Rex invite](https://www.superlogical.com/updates/public-testing-beginning#mailing-list).
+**No Rex yet?** Rex for macOS and the standalone Rex server for Linux, FreeBSD and Windows are publicly available. [Install Rex](https://www.superlogical.com/rex/docs/installation).
 
 Velo opens the sessions, tabs and panes of your Rex server on the phone. Above, the left pane prints, line by line, the finished source of a maze game that Claude Code wrote in an earlier Rex session, and the right pane runs that same file. Spread two fingers fast on a pane to make it full screen, and pinch in fast to split the tab again. An outline shows where the pane goes before you lift; a slow pinch changes the text size instead.
 
@@ -67,7 +67,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 
 ## Get started
 
-You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Velo connects to the server; it does not run one. Rex for macOS runs its own Rex server, so a Mac with Rex needs no separate server; testers also get the Linux, FreeBSD and Windows server ([Rex installation](https://www.superlogical.com/rex/docs/installation)). Velo shows terminal blocks only. No Rex yet? [Sign up for a Rex invite](https://www.superlogical.com/updates/public-testing-beginning#mailing-list).
+You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Rex for macOS includes a server. On Linux, FreeBSD or Windows, follow the [official installation guide](https://www.superlogical.com/rex/docs/installation) to install the standalone Rex server. Velo shows terminal blocks only.
 
 1. Download `velo-<tag>-arm64-v8a.apk` from [GitHub Releases](https://github.com/yhzion/velo-android/releases/latest) and install it. The `.sha256` file beside it holds the APK's digest.
 2. In Rex for macOS, open **Settings → Server → Tailscale** and turn on **Serve over Tailscale**. On a standalone Rex server, run `rex server tailscale on` for the current run, or start the server with `--tailscale`. The tailnet needs MagicDNS and HTTPS certificates. In Velo, tap **Log in to Tailscale**, then **Connect** beside your server. You don't need a separate Tailscale app on the phone.

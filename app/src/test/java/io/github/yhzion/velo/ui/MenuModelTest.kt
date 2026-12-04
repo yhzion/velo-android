@@ -44,7 +44,7 @@ class MenuModelTest {
         val menu = remoteMenu("connected", removed = false, up = true, down = true)
 
         assertEquals(listOf(RemoteAction.NewSession, RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown,
-            RemoteAction.Remove), menu.map { it.action })
+            RemoteAction.Details, RemoteAction.Remove), menu.map { it.action })
         assertTrue(menu.all { it.enabled })
     }
 
@@ -54,7 +54,7 @@ class MenuModelTest {
             val menu = remoteMenu(status, removed = false, up = true, down = true).associate { it.action to it.enabled }
             // Its place is the phone's: it moves offline too (#317).
             assertEquals(status, mapOf(RemoteAction.NewSession to false, RemoteAction.Rename to true, RemoteAction.ChangeIcon to true,
-                RemoteAction.MoveUp to true, RemoteAction.MoveDown to true, RemoteAction.Remove to true), menu)
+                RemoteAction.MoveUp to true, RemoteAction.MoveDown to true, RemoteAction.Details to true, RemoteAction.Remove to true), menu)
         }
     }
 
@@ -67,23 +67,24 @@ class MenuModelTest {
 
     // "SSH details" takes the place of the separate Forget host key and Forget password items.
     @Test
-    fun onlyAnSshRemotesMenuOpensItsSshDetails() {
+    fun bothRemoteMenusOpenDetailsEvenWithoutAConnection() {
         val ssh = remoteMenu("connected", removed = false, ssh = true, up = true, down = true)
         assertEquals(listOf(RemoteAction.NewSession, RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown,
-            RemoteAction.SshDetails, RemoteAction.Remove), ssh.map { it.action })
+            RemoteAction.Details, RemoteAction.Remove), ssh.map { it.action })
         assertEquals(listOf("New Session", "Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), ssh.map { it.label })
-        // What the phone keeps is shown and forgotten without a connection.
         for (status in listOf("idle", "connecting", "reconnecting", "error")) {
-            assertEquals(status, true, remoteMenu(status, removed = false, ssh = true).single { it.action == RemoteAction.SshDetails }.enabled)
+            for (overSsh in listOf(false, true)) {
+                val details = remoteMenu(status, removed = false, ssh = overSsh).single { it.action == RemoteAction.Details }
+                assertTrue(status, details.enabled)
+                assertEquals(if (overSsh) "SSH details" else "Details", details.label)
+            }
         }
-        assertTrue(remoteMenu("connected", removed = false, ssh = false).none { it.action == RemoteAction.SshDetails })
         // The saved list in Settings: the same items but New Session.
         val saved = savedRemoteMenu(ssh = true, up = true, down = true)
-        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.SshDetails,
+        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
             RemoteAction.Remove), saved.map { it.action })
         assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), saved.map { it.label })
-        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Remove),
-            savedRemoteMenu(ssh = false).map { it.action })
+        assertEquals("Details", savedRemoteMenu(ssh = false).single { it.action == RemoteAction.Details }.label)
         assertTrue((ssh + saved).all { it.enabled })
         // No menu forgets anything itself any more.
         assertTrue((ssh + saved).none { it.label.startsWith("Forget") })
