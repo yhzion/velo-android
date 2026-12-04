@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
@@ -725,7 +726,7 @@ class MenuModelTest {
             PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
-        ) + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
+        ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
         // Connected: every command runs, but Reconnect, which is for a remote that is down. A tab with
         // a place on each side can move either way; `full` alone says nothing of its place. The stash
         // commands run only where the tab allows them (`canStash`, `floatingToggle`), and a pane
@@ -776,6 +777,21 @@ class MenuModelTest {
         for (off in listOf(PaneSplit.Right, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane, PaletteAction.NewTab)) {
             assertFalse(off.toString(), off in offline)
         }
+    }
+
+    @Test
+    fun thePaletteJumpsOverAShownPanesHistoryUnderRexsNamesWithoutTheConnection() {
+        val jumps = PaneJump.entries.map { PaletteAction.Jump(it) }
+        // Rex for macOS's titles, in its order: the two prompts, then the two ends of the scrollback.
+        assertEquals(
+            listOf("Jump to Previous Prompt", "Jump to Next Prompt", "Scroll to Top", "Scroll to Bottom"),
+            paletteItems(full).filter { it.action is PaletteAction.Jump }.map { it.label },
+        )
+        // The native core takes the ordinal (`Pane.Jump`).
+        assertEquals(listOf(0, 1, 2, 3), listOf(PaneJump.PromptPrevious, PaneJump.PromptNext, PaneJump.Top, PaneJump.Bottom).map { it.ordinal })
+        // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
+        assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
+        assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
     }
 
     @Test

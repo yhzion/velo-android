@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.CoreListener
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.StateAccumulator
 import io.github.yhzion.velo.core.StateDelivery
@@ -497,6 +498,8 @@ class HostConnection(
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
     fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
         !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)
+    /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
+    fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
     fun find(block: String, needle: String, direction: Int = 0): Long =
         if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction)
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)

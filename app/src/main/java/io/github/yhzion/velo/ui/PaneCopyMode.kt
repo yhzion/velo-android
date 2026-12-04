@@ -39,7 +39,7 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
             val key = it.nativeKeyEvent
             when (key.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END -> {
                     if (key.action == KeyEvent.ACTION_DOWN) conn.copyModeKey(block, key.keyCode, key.isShiftPressed)
                     true
                 }
@@ -55,7 +55,7 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
             }
         }.focusRequester(focus).focusable()) {
             Row(Modifier.padding(horizontal = VeloTheme.sizes.overlayPadding), verticalAlignment = Alignment.CenterVertically) {
-                Text("$label · Copy mode\nArrows or PgUp/PgDn to move. Shift+arrows to select. Ctrl+C to copy. Esc to exit.",
+                Text("$label · Copy mode\nArrows, PgUp/PgDn or Home/End to move. Hold Shift to select. Ctrl+C to copy. Esc to exit.",
                     Modifier.weight(1f), style = VeloTheme.type.caption, color = VeloTheme.surface.text)
                 RowIconButton(Icons.Default.ContentCopy, "Copy selection", ::copy)
                 RowIconButton(Icons.Default.Close, "Exit copy mode", close)

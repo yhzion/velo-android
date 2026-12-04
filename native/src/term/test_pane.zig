@@ -133,6 +133,143 @@ fn expectSelected(p: *Pane, expected: []const u8) !void {
     try std.testing.expectEqualStrings(expected, text);
 }
 
+/// Three commands of a shell that marks its prompts (OSC 133 A, B, C), four rows each, on a
+/// 12 x 3 grid: the prompts are rows 0, 4 and 8 of the history and the last one, row 12, is live.
+fn writeMarkedShell(p: *Pane) void {
+    p.resize(12, 3, 1, 1);
+    for ([_][]const u8{ "one", "two", "three" }) |cmd| {
+        p.write("\x1b]133;A\x07$ \x1b]133;B\x07");
+        p.write(cmd);
+        p.write("\r\n\x1b]133;C\x07out a\r\nout b\r\nout c\r\n");
+    }
+    p.write("\x1b]133;A\x07$ \x1b]133;B\x07");
+}
+
+test "jump: previous and next go from one marked prompt to the next, and stop at the ends" {
+    const p = try newPane();
+    defer p.destroy();
+    writeMarkedShell(p);
+    const live = scrollOffset(p);
+    try std.testing.expectEqual(@as(u64, 10), live);
+    try std.testing.expect(p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 8), scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    // No older prompt: the viewport stays on the first one.
+    try std.testing.expect(!p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(@as(u64, 8), scrollOffset(p));
+    // The newest prompt is on the live screen, which the viewport returns to.
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try std.testing.expect(!p.jump(.prompt_next));
+    try std.testing.expectEqual(live, scrollOffset(p));
+}
+
+test "jump: a prompt jump from between two prompts goes to the nearer one that way" {
+    const p = try newPane();
+    defer p.destroy();
+    writeMarkedShell(p);
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_h = 36;
+    _ = p.pan(0, 48, 0, 0); // four rows back: row 6, inside the second command's output
+    try std.testing.expectEqual(@as(u64, 6), scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_previous));
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    _ = p.pan(0, -24, 0, 0);
+    try std.testing.expectEqual(@as(u64, 6), scrollOffset(p));
+    try std.testing.expect(p.jump(.prompt_next));
+    try std.testing.expectEqual(@as(u64, 8), scrollOffset(p));
+}
+
+test "jump: with no prompt marked, a prompt jump keeps the row, the pan and the scroll offset" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_h = 288;
+    var i: usize = 0;
+    while (i < 100) : (i += 1) p.write("$ line\r\n");
+    _ = p.pan(0, 30, 0, 0); // 2.5 rows back
+    const row = scrollOffset(p);
+    const off = p.scrollOffsetPx();
+    try std.testing.expect(off != 0);
+    const g = p.generation();
+    try std.testing.expect(!p.jump(.prompt_previous));
+    try std.testing.expect(!p.jump(.prompt_next));
+    try std.testing.expectEqual(row, scrollOffset(p));
+    try std.testing.expectEqual(off, p.scrollOffsetPx());
+    try std.testing.expectEqual(g, p.generation());
+}
+
+test "jump: top is the oldest row and bottom the live screen, each without a scroll offset" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_h = 288;
+    var i: usize = 0;
+    while (i < 100) : (i += 1) p.write("line\r\n");
+    const live = scrollOffset(p);
+    _ = p.pan(0, 30, 0, 0); // 2.5 rows back
+    try std.testing.expect(p.jump(.top));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+    try std.testing.expect(!p.jump(.top));
+    _ = p.pan(0, -30, 0, 0);
+    try std.testing.expect(p.scrollOffsetPx() != 0);
+    try std.testing.expect(p.jump(.bottom));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+    try std.testing.expect(!p.jump(.bottom));
+}
+
+test "jump: the alternate screen has no history to move over" {
+    const p = try newPane();
+    defer p.destroy();
+    writeMarkedShell(p);
+    p.write("\x1b[?1049hfull screen");
+    const row = scrollOffset(p);
+    for ([_]Pane.Jump{ .prompt_previous, .prompt_next, .top, .bottom }) |to| {
+        try std.testing.expect(!p.jump(to));
+        try std.testing.expectEqual(row, scrollOffset(p));
+    }
+}
+
+test "copy mode: Home and End move to the ends of the history, and Shift extends the selection there" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 2, 1, 1);
+    p.setFontSizePx(10);
+    p.surface_w = 72;
+    p.surface_h = 24;
+    p.write("first\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth");
+    const live = scrollOffset(p);
+    try std.testing.expect(p.copyModeKey(0, false));
+    try expectSelected(p, "f"); // of "fifth", the first visible row
+    // A plain Home moves the cursor to the first cell of the oldest row, and the viewport with it.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_MOVE_HOME, false));
+    try expectSelected(p, "f");
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    // Shift+End keeps that anchor: everything to the end of the last row with text.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_MOVE_END, true));
+    try expectSelected(p, "first\nsecond\nthird\nfourth\nfifth\nsixth");
+    try std.testing.expectEqual(live, scrollOffset(p));
+    // From the middle, Shift+Home extends backwards to the first cell.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_UP, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_MOVE_HOME, true));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    const back = try p.selectedText(std.testing.allocator);
+    defer std.testing.allocator.free(back);
+    try std.testing.expect(std.mem.startsWith(u8, back, "first\nsecond\n"));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+    try std.testing.expectEqual(live, scrollOffset(p));
+    try expectSelected(p, "");
+}
+
 test "word and both handles follow wrapped cells in padded, panned surface pixels" {
     const p = try newPane();
     defer p.destroy();

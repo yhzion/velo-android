@@ -60,10 +60,13 @@ class PaneCopyModeTest {
         copy.performKeyInput {
             pressKey(Key.PageUp)
             withKeyDown(Key.ShiftLeft) { pressKey(Key.DirectionRight) }
+            pressKey(Key.MoveHome)
+            withKeyDown(Key.ShiftLeft) { pressKey(Key.MoveEnd) }
         }
         compose.runOnIdle {
             assertEquals(listOf("copy-mode $block 0 false", "copy-mode $block ${KeyEvent.KEYCODE_PAGE_UP} false",
-                "copy-mode $block ${KeyEvent.KEYCODE_DPAD_RIGHT} true"), ShadowVeloCore.events.filter { it.startsWith("copy-mode") })
+                "copy-mode $block ${KeyEvent.KEYCODE_DPAD_RIGHT} true", "copy-mode $block ${KeyEvent.KEYCODE_MOVE_HOME} false",
+                "copy-mode $block ${KeyEvent.KEYCODE_MOVE_END} true"), ShadowVeloCore.events.filter { it.startsWith("copy-mode") })
             copyToClipboard(context, "previous clip")
             ShadowVeloCore.selection = ""
         }

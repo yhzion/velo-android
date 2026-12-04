@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -311,6 +312,8 @@ sealed interface PaletteAction {
     /** Swap the focused pane with its neighbour on that side. */
     data class MovePane(val direction: PaneDirection) : PaletteAction
     data object ClosePane : PaletteAction
+    /** Move the focused pane's viewport over its local history; the program gets no key. */
+    data class Jump(val to: PaneJump) : PaletteAction
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
@@ -321,13 +324,21 @@ const val AddRemoteCommand = "Add Remote…"
 const val RemoveRemoteCommand = "Remove Remote…"
 const val RenameSessionCommand = "Rename Session…"
 const val RenameTabCommand = "Rename Tab…"
+/** Rex for macOS's names for the same commands (`client.prompt.previous`, `client.prompt.next`, `client.scroll.top`, `client.scroll.bottom`). */
+fun jumpLabel(to: PaneJump): String = when (to) {
+    PaneJump.PromptPrevious -> "Jump to Previous Prompt"
+    PaneJump.PromptNext -> "Jump to Next Prompt"
+    PaneJump.Top -> "Scroll to Top"
+    PaneJump.Bottom -> "Scroll to Bottom"
+}
 /** Rex for macOS's name for the same command (`pane.balance`). */
 const val BalanceSplitsCommand = "Balance Splits"
 
 /**
  * The palette's commands on the remotes and on the active remote's session, tab and pane.
  * A command whose unit is not there is disabled. A lone pane hides the command to enter full screen.
- * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection.
+ * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection. The jumps over
+ * a pane's history are local too.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -369,6 +380,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     ).filterNotNull() + PaneDirection.entries.map { MenuItem<PaletteAction>(PaletteAction.MovePane(it), it.label, pane && it in u.moves) } +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
+    ).filterNotNull() + PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } + listOf<MenuItem<PaletteAction>?>(
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

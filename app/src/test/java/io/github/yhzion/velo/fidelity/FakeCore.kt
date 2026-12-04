@@ -40,6 +40,11 @@ class ShadowVeloCore {
             return true
         }
 
+        @JvmStatic @Implementation fun paneJump(core: Long, block: String, to: Int): Boolean {
+            events += "jump $block $to"
+            return true
+        }
+
         var selection = ""
         @JvmStatic @Implementation fun paneSelectedText(core: Long, block: String): String = selection
 
