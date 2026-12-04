@@ -12,7 +12,7 @@ import org.junit.Test
  * The links Rex users ask the phone to open (`client.url.open`, #546), once the core's rules let a request through
  * (`rex/UrlOpen.zig`, tested with `zig build test`): a web link opens at once, and a link to the remote's loopback
  * goes through the forward question a tap on one gets. These check what the workspace does with the person's answer
- * and what it tells the core: allow, decline, and the remote going away.
+ * and what it tells the core: allow, decline, the remote going away, and the workspace leaving the screen.
  */
 class UrlOpensTest {
     /** A remote that records what [UrlOpens] asks of it; [answer] is what its forward gives. */
@@ -60,12 +60,29 @@ class UrlOpensTest {
     @Test
     fun theOutcomesAreTheNamesTheCoresRulesKnow() {
         assertEquals(
-            listOf("opened", "declined", "away", "busy", "no_app", "blocked", "forward_failed"),
+            listOf("opened", "declined", "away", "busy", "off", "no_app", "blocked", "forward_failed"),
             UrlOpenOutcome.entries.map { it.wire },
         )
         assertEquals(UrlOpenOutcome.Opened, LinkLaunch.Opened.outcome())
         assertEquals(UrlOpenOutcome.NoApp, LinkLaunch.NoApp.outcome())
         assertEquals(UrlOpenOutcome.Blocked, LinkLaunch.Refused.outcome())
+    }
+
+    @Test
+    fun theAppLooksAtTheSwitchOnceMoreBeforeAnyScreenTakesARequest() {
+        // The core lets nothing through with the switch off; a request that came all the same opens nothing.
+        assertEquals(UrlOpenOutcome.Off, urlOpenStop(enabled = false, onScreen = true))
+        assertEquals(UrlOpenOutcome.Off, urlOpenStop(enabled = false, onScreen = false))
+        assertEquals(UrlOpenOutcome.Away, urlOpenStop(enabled = true, onScreen = false))
+        assertNull(urlOpenStop(enabled = true, onScreen = true))
+    }
+
+    @Test
+    fun aHandoffThatCannotBeReadIsNotARequest() {
+        // The listener tells the core so (`CoreListener.onUrlOpen` returns false), and the core answers the caller.
+        assertNull(UrlOpenRequest.parse(""))
+        assertNull(UrlOpenRequest.parse("""{"call":7,"url":["https://example.com/"]}"""))
+        assertNull(UrlOpenRequest.parse("""{"call":"1","url":"http://localhost:1/","loopback":{"scheme":"http"}}"""))
     }
 
     @Test
@@ -146,6 +163,57 @@ class UrlOpensTest {
         assertTrue(conn.forwarded.isEmpty())
         assertTrue(launched.isEmpty())
         // The server answered the asking client itself when the link dropped.
+        assertTrue(conn.answers.isEmpty())
+    }
+
+    @Test
+    fun theWorkspaceLeavingTheScreenTakesTheQuestionAndAnswersTheRequest() {
+        val conn = Link()
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        assertNotNull(question)
+        // The phone turned to another remote: nobody can answer the question now, and the remote is still there.
+        opens.left()
+        assertNull(question)
+        assertTrue(conn.forwarded.isEmpty())
+        assertTrue(launched.isEmpty())
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Away, "")), conn.answers)
+        // One answer for the request.
+        opens.left()
+        opens.linkLost(conn)
+        assertEquals(1, conn.answers.size)
+    }
+
+    @Test
+    fun leavingTheScreenAnswersOnlyARequestThatStillWaits() {
+        val conn = Link(answer = null)
+        // No request at all, and a question the person raised with a tap.
+        opens.left()
+        val tapped = LinkQuestion("Open ssh link?", "ssh://me@host") {}
+        question = tapped
+        opens.left()
+        assertSame(tapped, question)
+        // A request the person declined.
+        question = null
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        question!!.also { question = null }.dismissed()
+        opens.left()
+        assertEquals(listOf(Triple("7", UrlOpenOutcome.Declined, "")), conn.answers)
+        // A request whose Forward the person took: the forward's own answer says how it ended.
+        opens.take(conn, local.copy(call = "8"), shown = true, remote = "workstation", browser)
+        question!!.also { question = null }.open()
+        opens.left()
+        assertEquals(1, conn.answers.size)
+        conn.pending!!(ForwardAnswer("ok", 41000))
+        assertEquals(Triple("8", UrlOpenOutcome.Opened, ""), conn.answers.last())
+    }
+
+    @Test
+    fun aRequestWhoseRemoteLostItsLinkIsNotAnsweredWhenTheWorkspaceLeaves() {
+        val conn = Link()
+        opens.take(conn, local, shown = true, remote = "workstation", browser)
+        // The server answered for the remote already.
+        opens.linkLost(conn)
+        opens.left()
         assertTrue(conn.answers.isEmpty())
     }
 

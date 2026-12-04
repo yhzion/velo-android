@@ -192,6 +192,8 @@ internal fun Workspace(
         app.urlOpenTaker = taker
         onDispose { if (app.urlOpenTaker === taker) app.urlOpenTaker = null }
     }
+    // Another remote took the screen, or the workspace left it, under a request's question: the request is answered.
+    DisposableEffect(urlOpens) { onDispose { urlOpens.left() } }
     // The remote went away under a request's question: the server answered for it, and nothing can be forwarded.
     val urlLinked = conn.connected
     LaunchedEffect(urlLinked) { if (!urlLinked) urlOpens.linkLost(conn.urlOpenLink) }

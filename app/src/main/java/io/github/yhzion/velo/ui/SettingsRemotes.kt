@@ -107,7 +107,7 @@ internal const val REMOTE_CONTROL_GROUP = "Remote Control"
 internal const val REMOTE_OPEN_LINKS = "Open links from Rex"
 /** What the switch lets a remote do, and what still asks: the forward question of a localhost link (#546). */
 internal const val REMOTE_OPEN_LINKS_LINE =
-    "The rex open command on a remote opens web links in this phone's browser. Velo asks before it forwards a port for a localhost link."
+    "The rex open command on a remote opens web links on this phone. Velo asks before it forwards a port for a localhost link."
 
 /**
  * Remotes (canvas SetRemotes block): This Device's Tailscale node and the phone's SSH key, each a

@@ -12,10 +12,17 @@
 //! - Only `http` and `https` links open. A link the browser could read in another way than
 //!   these rules do is refused, not guessed at: a user name before the host, a backslash, a
 //!   host with characters beyond ASCII letters, digits, `-`, `.` and `_`, an address that is
-//!   not four decimal numbers, an IPv6 address other than `[::1]`.
-//! - A request that names a session or a pane this core does not have is refused.
+//!   not four decimal numbers, an IPv6 address other than `[::1]`, a link-local address, a
+//!   character that turns the direction of text.
+//! - A request that names a session or a pane this core does not have is refused. One that
+//!   names neither passes: the check is one of consistency, and the switch is the gate.
 //! - A link to the remote's own loopback is forwarded first, as a tap on one is, so it needs
 //!   a pane of the remote on screen. The app asks the person before it makes a new forward.
+//! - One link opens in `quiet_ms`: a request that comes sooner is held back (`Pace`).
+//!
+//! What the rules do not see: they read the link and ask no name server. A private address
+//! (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`) opens as a web link, and so does a name
+//! that DNS resolves to the phone's own loopback (`127.0.0.1.nip.io`).
 
 const std = @import("std");
 const json = std.json;
@@ -28,7 +35,7 @@ pub const action = "client.url.open";
 /// `client.inspect`, and checks a request's `args` against the schema before it passes it on.
 pub const keymap_payload =
     \\{"actions":[{"name":"client.url.open","kind":"client","title":"Open URL",
-    \\"description":"Opens a web link in this phone's browser. A localhost link is forwarded first.",
+    \\"description":"Opens a web link on this phone. A localhost link is forwarded first.",
     \\"category":"App","keywords":"open url link web browser page address http https",
     \\"args":{"type":"object","properties":{"url":{"type":"string",
     \\"description":"The link to open, an http or https URL, such as https://example.com."}},
@@ -59,7 +66,7 @@ pub const Loopback = struct {
 };
 
 pub const Target = union(enum) {
-    /// A web link: the phone's browser opens it as written.
+    /// A web link: the phone opens it as written, in its browser or the app it uses for the link.
     web,
     /// The app forwards the port to the phone and opens the link there.
     loopback: Loopback,
@@ -74,6 +81,7 @@ pub const Read = union(enum) {
 const only_web = "Velo opens http and https links only.";
 const bad_host = "The link's host has a character Velo does not accept. Write an international name in its xn-- form.";
 const bad_port = "The link's port is not a number from 1 to 65535.";
+const link_local = "Velo opens no link-local address (169.254.x.x, fe80::).";
 
 /// What `url` is to the phone. Refuses every link the rules do not open.
 pub fn read(url: []const u8) Read {
@@ -84,6 +92,9 @@ pub fn read(url: []const u8) Read {
         // A browser reads a backslash as a slash, so the host it opens could be another.
         if (b == '\\') return .{ .refused = "The link has a backslash." };
     }
+    // A web link too: a link that means such a character writes it percent-encoded, and a raw
+    // one only changes how the link reads to a person, in the forward question or a browser.
+    if (hasDirectionMark(url)) return .{ .refused = "The link has a character that turns the direction of text." };
     const colon = std.mem.indexOfScalar(u8, url, ':') orelse return .{ .refused = only_web };
     const secure = if (std.ascii.eqlIgnoreCase(url[0..colon], "https"))
         true
@@ -109,6 +120,7 @@ pub fn read(url: []const u8) Read {
             if (tail[0] != ':') return .{ .refused = bad_host };
             port_text = tail[1..];
         }
+        if (linkLocal6(host)) return .{ .refused = link_local };
         // The phone's browser reads other spellings of the loopback too (`[0:0:0:0:0:0:0:1]`,
         // `[::ffff:127.0.0.1]`): none is told apart here, so none opens.
         if (!std.mem.eql(u8, host, "[::1]")) return .{ .refused = "Velo opens an IPv6 address only as [::1]." };
@@ -134,6 +146,10 @@ pub fn read(url: []const u8) Read {
     const last = host[label_start..];
     const numeric = std.ascii.isDigit(last[0]) and (allDigits(last) or std.ascii.startsWithIgnoreCase(last, "0x"));
     const quad: ?[4]u8 = if (numeric) dottedQuad(host) orelse return .{ .refused = "Write the link's address as four decimal numbers, such as 127.0.0.1." } else null;
+    // A link-local address reaches only a device on the network the phone stands on, such as
+    // a tethered machine or a metadata service (`169.254.169.254`): no page on the web is
+    // written with one. Private addresses open (see the top).
+    if (quad) |q| if (q[0] == 169 and q[1] == 254) return .{ .refused = link_local };
     const loopback = if (quad) |q|
         q[0] == 127 or std.mem.eql(u8, &q, &.{ 0, 0, 0, 0 })
     else
@@ -168,7 +184,57 @@ fn dottedQuad(host: []const u8) ?[4]u8 {
     return if (n == 4) out else null;
 }
 
-/// What the core knows of the session and the pane a request names.
+/// `[fe80::…]` to `[febf::…]`, the link-local addresses (fe80::/10), by their first group.
+fn linkLocal6(host: []const u8) bool {
+    if (host.len < 6 or !std.ascii.startsWithIgnoreCase(host, "[fe") or host[5] != ':') return false;
+    return std.mem.indexOfScalar(u8, "89abAB", host[3]) != null and std.ascii.isHex(host[4]);
+}
+
+/// Whether `text` (UTF-8) holds a character that sets the direction of the text around it:
+/// U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 (Unicode `Bidi_Control`).
+fn hasDirectionMark(text: []const u8) bool {
+    for (text, 0..) |b, i| switch (b) {
+        0xd8 => if (i + 1 < text.len and text[i + 1] == 0x9c) return true,
+        0xe2 => if (i + 2 < text.len) {
+            const last = text[i + 2];
+            switch (text[i + 1]) {
+                0x80 => if (last == 0x8e or last == 0x8f or (last >= 0xaa and last <= 0xae)) return true,
+                0x81 => if (last >= 0xa6 and last <= 0xa9) return true,
+                else => {},
+            }
+        },
+        else => {},
+    };
+    return false;
+}
+
+/// The quiet time after a link, in milliseconds: one link opens in it.
+pub const quiet_ms = 3000;
+
+/// The pace of the links one remote's requests open. A request that comes within `quiet_ms`
+/// of a link that opened is held back, and so is one that comes within `quiet_ms` of a
+/// request held back: a loop of requests opens one link, not one every few seconds. Velo
+/// beside another app in split screen stays on screen, so nothing else would stop the loop.
+pub const Pace = struct {
+    /// When the last link opened or the last request was held back, in milliseconds on a
+    /// clock that only goes forward.
+    last_ms: ?i64 = null,
+
+    /// A request at `now_ms` comes within the quiet time.
+    pub fn soon(self: Pace, now_ms: i64) bool {
+        const last = self.last_ms orelse return false;
+        return now_ms - last < quiet_ms;
+    }
+
+    /// A link opened at `now_ms`, or a request was held back then.
+    pub fn mark(self: *Pace, now_ms: i64) void {
+        self.last_ms = now_ms;
+    }
+};
+
+/// What the core knows of the session and the pane a request names. The check is one of
+/// consistency, not of who asks: the server passes both on unchecked, and a request that
+/// leaves both out passes.
 pub const Context = enum {
     /// The request names neither, as one from outside a Rex terminal.
     unnamed,
@@ -189,15 +255,24 @@ pub const Facts = struct {
     context: Context,
     /// A pane of this remote is on screen: a forward goes through its session.
     pane: bool,
+    /// The request comes within the quiet time (`Pace.soon`).
+    soon: bool = false,
 };
 
 pub const Verdict = union(enum) {
     /// The app opens the link (`handoff`), and its answer follows (`outcome`).
     open: Target,
     refuse: Refusal,
+    /// Refused for its pace alone: the quiet time starts anew (`Pace.mark`).
+    hold: Refusal,
 };
 
 const turned_off = "Opening links from Rex is turned off on this phone. Turn it on in Velo's Settings → Remotes.";
+const held_back = std.fmt.comptimePrint("Velo opens one link in {d} seconds. Wait that long, then ask again.", .{quiet_ms / 1000});
+
+/// The answer for a request the app did not take: the handoff did not reach it, or it could
+/// not read it.
+pub const untaken: Refusal = .{ .code = .internal, .message = "Velo could not open the link." };
 
 /// What the core does with a request to perform `name` on `url` (null: the request's `args`
 /// hold no `url` string).
@@ -216,6 +291,8 @@ pub fn decide(name: []const u8, url: ?[]const u8, facts: Facts) Verdict {
         .target => |target| {
             if (target == .loopback and !facts.pane)
                 return refuse(.refused, "Velo forwards a localhost link through the remote on its screen. Open this remote in Velo first.");
+            // Last: only a request that would open a link counts for the pace.
+            if (facts.soon) return .{ .hold = .{ .code = .refused, .message = held_back } };
             return .{ .open = target };
         },
     }
@@ -248,9 +325,12 @@ pub const Outcome = enum {
     /// The person answered the forward question with Cancel.
     declined,
     /// Velo is not on the phone's screen: Android lets no app behind another open a browser.
+    /// Or the remote left it under the forward question, which nobody can answer then.
     away,
     /// Another link question is on the phone's screen: it is not replaced under the person's finger.
     busy,
+    /// The app's own look at the switch found it off.
+    off,
     /// No app on the phone opens web links.
     no_app,
     /// Android refused the launch.
@@ -262,13 +342,13 @@ pub const Outcome = enum {
 /// The answer for the server: null when the link opened, else why not. `detail` is the app's
 /// own words for `forward_failed`. An outcome the rules do not know counts as a failure.
 pub fn outcome(name: []const u8, detail: []const u8) ?Refusal {
-    const how = std.meta.stringToEnum(Outcome, name) orelse
-        return .{ .code = .internal, .message = "Velo could not open the link." };
+    const how = std.meta.stringToEnum(Outcome, name) orelse return untaken;
     return switch (how) {
         .opened => null,
         .declined => .{ .code = .refused, .message = "The person at the phone declined to forward the port." },
-        .away => .{ .code = .refused, .message = "Velo is not on the phone's screen, so it cannot open a link." },
+        .away => .{ .code = .refused, .message = "Velo, or the remote the link is forwarded from, is not on the phone's screen, so the link did not open." },
         .busy => .{ .code = .refused, .message = "The phone is showing another question about a link. Answer it, then ask again." },
+        .off => .{ .code = .not_supported, .message = turned_off },
         .no_app => .{ .code = .internal, .message = "No app on the phone opens web links." },
         .blocked => .{ .code = .internal, .message = "The phone did not let Velo open the link." },
         .forward_failed => .{ .code = .internal, .message = if (detail.len > 0) detail else "Velo could not forward the port to the phone." },
@@ -320,6 +400,65 @@ test "UrlOpen: http and https links open as written" {
     try expectWeb("https://localhost.example.com/");
     try expectWeb("https://notlocalhost/");
     try expectWeb("https://127.example.com/");
+    // Beside the link-local addresses, and a name that only starts as one.
+    try expectWeb("http://169.253.0.1/");
+    try expectWeb("http://169.255.0.1/");
+    try expectWeb("http://169.254.example.com/");
+    try expectWeb("https://fe80.example.com/");
+}
+
+test "UrlOpen: a private address and a name that resolves to the loopback open as web links" {
+    // What the rules do not see (the top of the file): they read the link, not the network.
+    try expectWeb("http://10.0.2.2:8080/");
+    try expectWeb("http://172.16.0.1/");
+    try expectWeb("http://192.168.0.1/");
+    try expectWeb("http://127.0.0.1.nip.io:8080/");
+    try expectWeb("http://localtest.me/");
+}
+
+test "UrlOpen: a link-local address is refused" {
+    for ([_][]const u8{
+        "http://169.254.169.254/latest/meta-data/",
+        "http://169.254.0.1:8080/",
+        "https://169.254.255.255/",
+        "http://[fe80::1]/",
+        "http://[FE80::1]:8080/",
+        "http://[fe80::1%25wlan0]/",
+        "http://[fe9a::1]/",
+        "http://[feBF:1::2]/",
+    }) |url| try testing.expectEqualStrings(link_local, read(url).refused);
+    // Not link-local, and refused as every IPv6 address but [::1] is.
+    for ([_][]const u8{ "http://[fec0::1]/", "http://[fe7f::1]/", "http://[fe8::1]/", "http://[fe80]/" }) |url| {
+        try expectRefused(url);
+        try testing.expect(!std.mem.eql(u8, link_local, read(url).refused));
+    }
+}
+
+test "UrlOpen: a character that turns the direction of text is refused" {
+    // Each one of Bidi_Control, in a loopback link's path and in a web link's.
+    const marks = [_][]const u8{
+        "\u{061c}", "\u{200e}", "\u{200f}", "\u{202a}", "\u{202b}", "\u{202c}", "\u{202d}", "\u{202e}",
+        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}",
+    };
+    inline for (marks) |mark| {
+        try expectRefused("http://localhost:22/" ++ mark ++ "txt.exe");
+        try expectRefused("http://localhost:22/a?b=" ++ mark);
+        try expectRefused("http://localhost:22/#" ++ mark ++ "a");
+        try expectRefused("https://example.com/" ++ mark ++ "gpj.exe");
+        try expectRefused("http://[::1]:8000/" ++ mark);
+    }
+    try testing.expectEqualStrings("The link has a character that turns the direction of text.", read("http://localhost:22/\u{202e}").refused);
+    // Their neighbours, other text from right to left, and the percent-encoded mark pass.
+    try expectLoopback("http://localhost:22/\u{200d}", false, "localhost", 22, "/\u{200d}");
+    try expectLoopback("http://localhost:22/\u{2065}", false, "localhost", 22, "/\u{2065}");
+    try expectLoopback("http://localhost:22/\u{206a}", false, "localhost", 22, "/\u{206a}");
+    try expectLoopback("http://localhost:22/\u{202f}", false, "localhost", 22, "/\u{202f}");
+    try expectLoopback("http://localhost:22/\u{05e9}\u{0644}", false, "localhost", 22, "/\u{05e9}\u{0644}");
+    try expectLoopback("http://localhost:22/%E2%80%AE", false, "localhost", 22, "/%E2%80%AE");
+    try expectWeb("https://example.com/\u{d55c}\u{ae00}");
+    // A link that ends inside such a character holds none.
+    try expectWeb("https://example.com/\xe2\x80");
+    try expectWeb("https://example.com/\xd8");
 }
 
 test "UrlOpen: every other scheme is refused" {
@@ -440,6 +579,10 @@ fn on(context: Context, pane: bool) Facts {
     return .{ .enabled = true, .context = context, .pane = pane };
 }
 
+fn soon(context: Context, pane: bool) Facts {
+    return .{ .enabled = true, .context = context, .pane = pane, .soon = true };
+}
+
 fn expectRefusal(code: Code, got: Verdict) !void {
     try testing.expect(got == .refuse);
     try testing.expectEqual(code, got.refuse.code);
@@ -495,6 +638,51 @@ test "UrlOpen: a loopback link needs a pane of the remote on screen" {
     try testing.expect(decide(action, "http://localhost:5173/", on(.unnamed, true)) == .open);
 }
 
+test "UrlOpen: one link opens in the quiet time, and a request held back starts it anew" {
+    var pace: Pace = .{};
+    // Before any link.
+    try testing.expect(!pace.soon(0));
+    try testing.expect(!pace.soon(1_000_000));
+    pace.mark(10_000);
+    try testing.expect(pace.soon(10_000));
+    try testing.expect(pace.soon(10_000 + quiet_ms - 1));
+    try testing.expect(!pace.soon(10_000 + quiet_ms));
+
+    // Velo beside another app in split screen stays on screen, and a loop asks ten times a
+    // second for a minute: the first link opens, and every other request is held back.
+    pace = .{};
+    var opened: usize = 0;
+    var now: i64 = 500;
+    while (now < 60_500) : (now += 100) {
+        if (pace.soon(now)) pace.mark(now) else {
+            opened += 1;
+            pace.mark(now);
+        }
+    }
+    try testing.expectEqual(@as(usize, 1), opened);
+    // The loop ended: after the quiet time the next link opens.
+    try testing.expect(pace.soon(now + quiet_ms - 200));
+    try testing.expect(!pace.soon(now - 100 + quiet_ms));
+}
+
+test "UrlOpen: a request within the quiet time is held back, when it would open a link" {
+    const web = decide(action, "https://example.com/", soon(.known, true));
+    try testing.expect(web == .hold);
+    try testing.expectEqual(Code.refused, web.hold.code);
+    try testing.expectEqualStrings("Velo opens one link in 3 seconds. Wait that long, then ask again.", web.hold.message);
+    try testing.expect(decide(action, "http://localhost:5173/", soon(.known, true)) == .hold);
+    try testing.expect(decide(action, "https://example.com/", soon(.unnamed, false)) == .hold);
+
+    // A request that opens nothing does not count: its own reason answers it.
+    try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = false, .context = .known, .pane = true, .soon = true }));
+    try expectRefusal(.not_supported, decide("pane.split", null, soon(.known, true)));
+    try expectRefusal(.refused, decide(action, "https://example.com/", soon(.unknown_session, true)));
+    try expectRefusal(.refused, decide(action, "javascript:alert(1)", soon(.known, true)));
+    try expectRefusal(.refused, decide(action, "http://169.254.169.254/", soon(.known, true)));
+    try expectRefusal(.refused, decide(action, null, soon(.known, true)));
+    try expectRefusal(.refused, decide(action, "http://localhost:5173/", soon(.known, false)));
+}
+
 test "UrlOpen: the declared action is one the server can read" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -528,6 +716,9 @@ test "UrlOpen: each outcome has its answer for the server" {
     try testing.expectEqual(Code.refused, outcome("declined", "").?.code);
     try testing.expectEqual(Code.refused, outcome("away", "").?.code);
     try testing.expectEqual(Code.refused, outcome("busy", "").?.code);
+    // The app found the switch off: the answer of a request that came with it off.
+    try testing.expectEqual(Code.not_supported, outcome("off", "").?.code);
+    try testing.expectEqualStrings(turned_off, outcome("off", "").?.message);
     try testing.expectEqual(Code.internal, outcome("no_app", "").?.code);
     try testing.expectEqual(Code.internal, outcome("blocked", "").?.code);
     const failed = outcome("forward_failed", "The remote is not connected.").?;
@@ -537,4 +728,5 @@ test "UrlOpen: each outcome has its answer for the server" {
     // An outcome a newer app might send is never a success.
     try testing.expectEqual(Code.internal, outcome("opened_twice", "").?.code);
     try testing.expectEqual(Code.internal, outcome("", "").?.code);
+    try testing.expectEqual(untaken, outcome("", "").?);
 }

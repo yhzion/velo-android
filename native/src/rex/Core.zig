@@ -61,8 +61,9 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     /// (`screenTail`), "" when they could not be read.
     onPaneScreen: ?*const fn (ctx: *anyopaque, tag: []const u8, text: []const u8) void = null,
     /// A link a Rex user asked this client to open (`UrlOpen.handoff`). The host opens it or
-    /// asks the person, and answers with the intent `urlOpened`.
-    onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) void = null,
+    /// asks the person, and answers with the intent `urlOpened`. False: the host did not
+    /// take it, and the core answers the request itself.
+    onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
     onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
     /// `fix`: a one-line command that fixes the failure, for the user to copy (from the
     /// SSH pool); "" when there is none.
@@ -968,8 +969,8 @@ const Note = union(enum) {
     pane_screen: struct { text: []u8, tag_len: usize },
     token: []u8,
     err: struct { code: []u8, message: []u8, fix: []u8 },
-    /// `UrlOpen.handoff` of a request the host opens.
-    url_open: []u8,
+    /// The call of a request the host opens (the first `call_len` bytes), then its `UrlOpen.handoff`.
+    url_open: struct { text: []u8, call_len: usize },
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
@@ -1100,6 +1101,8 @@ pub const Core = struct {
     actions_declared: bool = false,
     /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
     url_call: ?[]u8 = null,
+    /// The pace of the links this remote's requests open: one in `UrlOpen.quiet_ms`.
+    url_pace: url_open.Pace = .{},
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
     track_creations: bool = false,
@@ -2719,6 +2722,9 @@ pub const Core = struct {
         defer self.freeNotes(&notes);
         if (!deliver or (state == null and notes.items.len == 0)) return;
 
+        // The call of a link the host did not take, answered once `host_lock` is free again.
+        var untaken: ?[]const u8 = null;
+        defer if (untaken) |call| self.urlUntaken(call);
         self.host_lock.lock();
         defer self.host_lock.unlock();
         const host = self.host;
@@ -2728,7 +2734,9 @@ pub const Core = struct {
             .pane_screen => |s| if (host.onPaneScreen) |callback| callback(host.ctx, s.text[0..s.tag_len], s.text[s.tag_len..]),
             .token => |t| host.onReconnectToken(host.ctx, t),
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
-            .url_open => |text| if (host.onUrlOpen) |callback| callback(host.ctx, text),
+            .url_open => |u| if (host.onUrlOpen) |callback| {
+                if (!callback(host.ctx, u.text[u.call_len..])) untaken = u.text[0..u.call_len];
+            },
         };
         if (state) |snapshot| self.publishState(snapshot, seq, full_from);
     }
@@ -2812,7 +2820,7 @@ pub const Core = struct {
                 gpa.free(e.message);
                 gpa.free(e.fix);
             },
-            .url_open => |text| gpa.free(text),
+            .url_open => |u| gpa.free(u.text),
         };
         notes.deinit(gpa);
         notes.* = .empty;
@@ -4213,16 +4221,21 @@ pub const Core = struct {
         const session = model.str(model.get(payload, "session_id"));
         const block = model.str(model.get(payload, "block_id"));
         const through = self.forwardPane(block);
+        const now = ds.nowMs(self.io);
         switch (url_open.decide(name, url, .{
             .enabled = self.remote_control,
             .listening = self.host.onUrlOpen != null,
             .context = self.callContext(session, block),
             .pane = through != null,
+            .soon = self.url_pace.soon(now),
         })) {
             .refuse => |refusal| self.replyPerformed(call, refusal),
+            .hold => |refusal| {
+                self.url_pace.mark(now);
+                self.replyPerformed(call, refusal);
+            },
             // `decide` opens only a request with a link.
-            .open => |target| self.handUrlOpen(call, url.?, target, through) catch
-                self.replyPerformed(call, .{ .code = .internal, .message = "Velo could not open the link." }),
+            .open => |target| self.handUrlOpen(call, url.?, target, through) catch self.replyPerformed(call, url_open.untaken),
         }
     }
 
@@ -4268,9 +4281,11 @@ pub const Core = struct {
         const gpa = self.gpa;
         const held = try gpa.dupe(u8, call);
         errdefer gpa.free(held);
-        const text = try url_open.handoff(gpa, call, url, target, through);
+        const handed = try url_open.handoff(gpa, call, url, target, through);
+        defer gpa.free(handed);
+        const text = try std.mem.concat(gpa, u8, &.{ call, handed });
         errdefer gpa.free(text);
-        try self.notes.append(gpa, .{ .url_open = text });
+        try self.notes.append(gpa, .{ .url_open = .{ .text = text, .call_len = call.len } });
         self.dropUrlCall();
         self.url_call = held;
         // The link itself is not logged: it may carry a sign-in code.
@@ -4285,11 +4300,27 @@ pub const Core = struct {
     /// The host's answer to the request it holds (intent `urlOpened`). An answer to another
     /// call, such as one a newer request or a dropped link ended, goes nowhere.
     fn urlOpened(self: *Core, call: []const u8, outcome: []const u8, detail: []const u8) void {
+        const refusal = url_open.outcome(outcome, detail);
+        // The quiet time starts with a link that opened, whichever call it answers.
+        if (refusal == null) self.url_pace.mark(ds.nowMs(self.io));
+        self.answerUrlCall(call, refusal);
+    }
+
+    /// The host did not take the handoff of `call` (`Host.onUrlOpen` said so): it did not
+    /// reach the app, or the app could not read it. The request is answered all the same,
+    /// since its caller would wait its ten seconds out. Called without `lock`.
+    fn urlUntaken(self: *Core, call: []const u8) void {
+        self.lock.lock();
+        defer self.release();
+        self.answerUrlCall(call, url_open.untaken);
+    }
+
+    fn answerUrlCall(self: *Core, call: []const u8, refusal: ?url_open.Refusal) void {
         const held = self.url_call orelse return;
         if (!std.mem.eql(u8, held, call)) return;
         self.url_call = null;
         defer self.gpa.free(held);
-        self.replyPerformed(held, url_open.outcome(outcome, detail));
+        self.replyPerformed(held, refusal);
     }
 
     /// `client.reply` for `call`: performed (null), or why not.

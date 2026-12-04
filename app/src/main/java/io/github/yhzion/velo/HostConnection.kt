@@ -623,9 +623,11 @@ class HostConnection(
         override fun notice(text: String) { error = text }
     }
 
-    override fun onUrlOpen(json: String) {
-        val request = UrlOpenRequest.parse(json) ?: return
+    // A handoff this build cannot read is not dropped: the core hears it and answers the asking client.
+    override fun onUrlOpen(json: String): Boolean {
+        val request = UrlOpenRequest.parse(json) ?: return false
         main.post { if (!destroyed) receiveUrlOpen(this, request) }
+        return true
     }
 
     /** Ends the forward of the tunnel block [block]: the phone stops listening, and the block closes. */

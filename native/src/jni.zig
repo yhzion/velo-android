@@ -90,7 +90,7 @@ const Handle = struct {
             .on_pane_report = try jni.methodId(env, global, "onPaneReport", "(Ljava/lang/String;)V"),
             .on_pane_write = try jni.methodId(env, global, "onPaneWrite", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
-            .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)V"),
+            .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;)V"),
             .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
@@ -151,9 +151,15 @@ fn onPaneScreen(ctx: *anyopaque, tag: []const u8, text: []const u8) void {
     self.notify(self.on_pane_screen, &.{ tag, text });
 }
 
-fn onUrlOpen(ctx: *anyopaque, json: []const u8) void {
+/// False when the app did not take the link: the handoff could not be passed on, or the app
+/// could not read it (`CoreListener.onUrlOpen`).
+fn onUrlOpen(ctx: *anyopaque, json: []const u8) bool {
     const self: *Handle = @ptrCast(@alignCast(ctx));
-    self.notify(self.on_url_open, &.{json});
+    const env = jni.attach() orelse return false;
+    if (!jni.pushFrame(env, 2)) return false;
+    defer jni.popFrame(env);
+    const text = jni.newString(gpa, env, json) orelse return false;
+    return jni.callBoolean(env, self.listener, self.on_url_open, &.{.{ .l = text }});
 }
 
 fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void {

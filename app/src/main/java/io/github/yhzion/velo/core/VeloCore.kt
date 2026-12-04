@@ -78,8 +78,11 @@ interface CoreListener {
     fun onPaneWrite(tag: String, result: String, message: String)
     /** The last lines of a pane's text for the `paneScreen` intent [tag]; "" when they could not be read. */
     fun onPaneScreen(tag: String, text: String)
-    /** A link a Rex user asked this phone to open (`UrlOpen.handoff`); the `urlOpened` op answers it (#546). */
-    fun onUrlOpen(json: String)
+    /**
+     * A link a Rex user asked this phone to open (`UrlOpen.handoff`); the `urlOpened` op answers it (#546).
+     * False when the listener cannot read [json]: the core answers the request itself then.
+     */
+    fun onUrlOpen(json: String): Boolean
     fun onReconnectToken(token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
     fun onError(code: String, message: String, fix: String)

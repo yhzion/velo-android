@@ -113,6 +113,13 @@ pub fn callVoid(env: Env, obj: c.jobject, method: c.jmethodID, args: []const c.j
     return !clearException(env);
 }
 
+/// Call a method that returns a boolean. False if it returned false or threw.
+pub fn callBoolean(env: Env, obj: c.jobject, method: c.jmethodID, args: []const c.jvalue) bool {
+    const result = env.*.*.CallBooleanMethodA.?(env, obj, method, args.ptr);
+    if (clearException(env)) return false;
+    return result != c.JNI_FALSE;
+}
+
 /// Call a method that returns an object. Null if it returned null or threw.
 pub fn callObject(env: Env, obj: c.jobject, method: c.jmethodID, args: []const c.jvalue) c.jobject {
     const result = env.*.*.CallObjectMethodA.?(env, obj, method, args.ptr);

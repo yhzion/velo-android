@@ -10502,16 +10502,21 @@ const keymap_method = protocol.methods.clientKeymap;
 /// What the core handed its host to open, in order. One test at a time uses it.
 const UrlTaker = struct {
     var handed: std.ArrayList([]u8) = .empty;
+    /// False: the host takes no link, as an app that cannot read the handoff.
+    var takes: bool = true;
 
-    fn take(_: *anyopaque, text: []const u8) void {
+    fn take(_: *anyopaque, text: []const u8) bool {
         const gpa = testing.allocator;
+        if (!takes) return false;
         handed.append(gpa, gpa.dupe(u8, text) catch @panic("out of memory")) catch @panic("out of memory");
+        return true;
     }
 
     fn reset() void {
         for (handed.items) |text| testing.allocator.free(text);
         handed.deinit(testing.allocator);
         handed = .empty;
+        takes = true;
     }
 
     fn last() ?[]const u8 {
@@ -10544,6 +10549,19 @@ const from_pane = "\"session_id\":\"session:a\",\"block_id\":\"" ++ term_block +
 
 fn openRequested(core: *Core, call: []const u8, comptime url: []const u8, context: []const u8) !void {
     try performRequested(core, call, url_open.action, "{\"url\":\"" ++ url ++ "\"}", context);
+}
+
+/// The quiet time after a link is over (`UrlOpen.quiet_ms`).
+fn quietPassed(core: *Core) void {
+    core.lock.lock();
+    defer core.lock.unlock();
+    if (core.url_pace.last_ms) |*last| last.* -= url_open.quiet_ms;
+}
+
+fn paceMark(core: *Core) ?i64 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.url_pace.last_ms;
 }
 
 /// The newest `client.reply` is the one for `call`, with `code` (null: performed).
@@ -10640,6 +10658,7 @@ test "Core: a web link goes to the app, and the app's answer to the server" {
     try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
 
     // From outside a Rex terminal: no session, no pane.
+    quietPassed(core);
     try openRequested(core, "2", "http://example.com:8080/", "");
     try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"http://example.com:8080/\"}", UrlTaker.last().?);
     core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"no_app\"}");
@@ -10647,7 +10666,8 @@ test "Core: a web link goes to the app, and the app's answer to the server" {
     core.command("{\"op\":\"urlOpened\",\"call\":\"3\",\"outcome\":\"opened\"}");
     try testing.expectEqual(@as(usize, 2), queued(core, reply_method));
 
-    // The phone shows another app.
+    // The phone shows another app. The answer for a call that is over still said a link opened.
+    quietPassed(core);
     try openRequested(core, "4", "https://example.com/", from_pane);
     core.command("{\"op\":\"urlOpened\",\"call\":\"4\",\"outcome\":\"away\"}");
     try expectReply(core, "4", "refused");
@@ -10756,6 +10776,7 @@ test "Core: a localhost link goes to the app with the pane its forward is made t
     try expectReply(core, "1", null);
 
     // The person declined it.
+    quietPassed(core);
     try openRequested(core, "2", "http://127.0.0.1:8000/", from_pane);
     core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"declined\"}");
     try expectReply(core, "2", "refused");
@@ -10841,4 +10862,126 @@ test "Core: a host that takes no links answers not_supported" {
     core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
     try openRequested(core, "1", "https://example.com/", from_pane);
     try expectReply(core, "1", "not_supported");
+}
+
+test "Core: a loop of requests opens one link, and the next opens after the quiet time" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Velo beside another app in split screen: it stays on screen, so the app opens each link it gets.
+    try testing.expect(paceMark(core) == null);
+    try openRequested(core, "1", "https://example.com/1", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"opened\"}");
+    try expectReply(core, "1", null);
+    try testing.expect(paceMark(core) != null);
+    inline for (.{ "2", "3", "4", "5", "6" }) |call| {
+        try openRequested(core, call, "https://example.com/" ++ call, from_pane);
+        try expectReply(core, call, "refused");
+        try expectQueued(core, reply_method, "Velo opens one link in 3 seconds.");
+    }
+    // A localhost link is held back before its question.
+    try openRequested(core, "7", "http://localhost:5173/", from_pane);
+    try expectReply(core, "7", "refused");
+    try expectQueued(core, reply_method, "Velo opens one link in 3 seconds.");
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 7), queued(core, reply_method));
+
+    // A request held back starts the quiet time anew: the loop gets no link while it goes on.
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.url_pace.last_ms.? -= url_open.quiet_ms - 1000;
+    }
+    const before = paceMark(core).?;
+    try openRequested(core, "8", "https://example.com/8", from_pane);
+    try expectReply(core, "8", "refused");
+    try testing.expect(paceMark(core).? >= before + url_open.quiet_ms - 1000);
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+
+    // The loop ended: the next link opens.
+    quietPassed(core);
+    try openRequested(core, "9", "https://example.com/9", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"9\",\"url\":\"https://example.com/9\"}", UrlTaker.last().?);
+    try testing.expectEqual(@as(usize, 2), UrlTaker.handed.items.len);
+}
+
+test "Core: only a link that opened starts the quiet time" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Declined, away, and a request refused for its link: the next request is not held back.
+    try openRequested(core, "1", "http://localhost:5173/", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"declined\"}");
+    try openRequested(core, "2", "https://example.com/", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"away\"}");
+    try openRequested(core, "3", "javascript:alert(1)", from_pane);
+    try expectReply(core, "3", "refused");
+    try testing.expect(paceMark(core) == null);
+    try openRequested(core, "4", "https://example.com/", from_pane);
+    try testing.expectEqual(@as(usize, 3), UrlTaker.handed.items.len);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"4\",\"outcome\":\"opened\"}");
+    const opened = paceMark(core).?;
+
+    // Within the quiet time a request that opens nothing gets its own answer and does not start it anew.
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.url_pace.last_ms.? -= 1000;
+    }
+    try openRequested(core, "5", "file:///etc/passwd", from_pane);
+    try expectQueued(core, reply_method, "Velo opens http and https links only.");
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    try openRequested(core, "6", "https://example.com/", from_pane);
+    try expectReply(core, "6", "not_supported");
+    try testing.expectEqual(opened - 1000, paceMark(core).?);
+
+    // The quiet time outlasts a new connection.
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try reconnect(core, me);
+    try testing.expectEqual(opened - 1000, paceMark(core).?);
+}
+
+test "Core: a link the app does not take is answered internal at once" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // The handoff did not reach the app, or the app could not read it.
+    UrlTaker.takes = false;
+    try openRequested(core, "1", "https://example.com/", from_pane);
+    try expectReply(core, "1", "internal");
+    try expectQueued(core, reply_method, "Velo could not open the link.");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    // The call is over, and no link opened: nothing is held back.
+    core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"declined\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    try testing.expect(paceMark(core) == null);
+
+    UrlTaker.takes = true;
+    try openRequested(core, "2", "http://localhost:5173/", from_pane);
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"opened\"}");
+    try expectReply(core, "2", null);
+}
+
+test "Core: the app's own look at the switch answers not_supported" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try openRequested(core, "1", "https://example.com/", from_pane);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"off\"}");
+    try expectReply(core, "1", "not_supported");
+    try expectQueued(core, reply_method, "turned off on this phone");
+    try testing.expect(paceMark(core) == null);
 }

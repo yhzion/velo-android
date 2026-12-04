@@ -1565,20 +1565,38 @@ that declared no action too. So `Core.performRequested` answers every request:
   (`intent:`, `file:`, `content:`, `javascript:`, `mailto:` …), a user name before the host, a
   backslash, a space or control character, a host with characters beyond ASCII letters,
   digits, `-`, `.` and `_`, an address that is not four decimal numbers, an IPv6 address other
-  than `[::1]`, a port that is not 1 to 65535, more than 8192 bytes.
+  than `[::1]`, a port that is not 1 to 65535, more than 8192 bytes. Also a link-local address
+  (`169.254.0.0/16`, and `fe80::/10` by its own reason), and a character that turns the
+  direction of text (Unicode `Bidi_Control`, raw in the link): a web link's too, since a link
+  that means one writes it percent-encoded.
+- What `read` does not see: it asks no name server. A private address (`10/8`, `172.16/12`,
+  `192.168/16`) opens as a web link, and so does a name that DNS resolves to the phone's own
+  loopback (`127.0.0.1.nip.io`), without the forward question.
 - `Context`: a request that names a session this core does not list (another client's, or one
   outside the debug fence), or a pane a current view of that session does not have, is refused.
+  A request that names neither passes (`unnamed`), also from a client outside the fence: the
+  check is one of consistency, not of who asks.
 - A link to the remote's loopback (`localhost`, `*.localhost`, `127.*`, `0.0.0.0`, `[::1]`)
   needs a pane of the remote on screen (`Core.forwardPane`): a parked core refuses it.
+- `Pace`: one link opens in `quiet_ms` (3 s) for a core, so for a remote. A request that
+  would open a link within the quiet time of a link that opened is answered `refused`
+  (`Verdict.hold`), and it starts the quiet time anew: a loop of requests opens one link, also
+  when Velo stays on screen beside another app in split screen. A request refused for another
+  reason does not count, and neither does one the person declined.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
 and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web
-link in the browser, and puts a loopback link through the same forward question as a tap on
-one (`ui/UrlOpens.kt`, `forwardTap`); it answers with the intent `urlOpened{call,outcome,
-detail?}`, and `outcome` words the `client.reply` (`opened`; `declined`, `away`, `busy` →
-`refused`; `no_app`, `blocked`, `forward_failed` → `internal`). The core holds one call: a
-newer request takes its place, and a dropped link ends it, since the server answers for a
-client that went away.
+link as a tap on one does, in the browser or the app the phone uses for it, and puts a
+loopback link through the same forward question as a tap on one (`ui/UrlOpens.kt`,
+`forwardTap`); it answers with the intent `urlOpened{call,outcome,detail?}`, and `outcome`
+words the `client.reply` (`opened`; `declined`, `away`, `busy` → `refused`; `off` →
+`not_supported`; `no_app`, `blocked`, `forward_failed` → `internal`). `away` is also the
+answer when the workspace leaves the screen under the question, as when the phone turns to
+another remote (`UrlOpens.left`), and `off` is the app's own look at the switch
+(`urlOpenStop`). `Host.onUrlOpen` returns false when the app did not take the handoff (it
+could not be passed on, or the app could not read it): the core answers `internal` at once
+(`untaken`). The core holds one call: a newer request takes its place, and a dropped link
+ends it, since the server answers for a client that went away.
 
 ## `jni.zig` (Build + JNI)
 

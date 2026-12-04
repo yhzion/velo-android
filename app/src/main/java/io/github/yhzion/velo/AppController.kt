@@ -435,11 +435,14 @@ class AppController(
 
     /**
      * A link for the phone to open, from [conn]'s core. Off screen nothing opens: Android lets no app behind
-     * another start a browser, and nobody would see the forward question.
+     * another start a browser, and nobody would see the forward question. Nor does anything open with the
+     * switch off ([io.github.yhzion.velo.ui.urlOpenStop]): the core answers such a request itself, and the
+     * app looks once more.
      */
     private fun receiveUrlOpen(conn: HostConnection, request: io.github.yhzion.velo.ui.UrlOpenRequest) {
         val taker = urlOpenTaker
-        if (resumedActivities == 0 || taker == null) conn.urlOpenLink.urlOpened(request.call, io.github.yhzion.velo.ui.UrlOpenOutcome.Away)
+        val stop = io.github.yhzion.velo.ui.urlOpenStop(enabled = settings.remoteControl, onScreen = resumedActivities > 0 && taker != null)
+        if (stop != null || taker == null) conn.urlOpenLink.urlOpened(request.call, stop ?: io.github.yhzion.velo.ui.UrlOpenOutcome.Away)
         else taker(conn, request)
     }
 
