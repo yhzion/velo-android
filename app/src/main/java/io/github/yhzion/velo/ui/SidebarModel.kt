@@ -260,6 +260,9 @@ internal fun TabInfo.displayName(session: String): String = derivedRow(session, 
 /** Also used by the command palette, which lists every window in the selected session. */
 fun tabTitle(state: UiState, w: WindowInfo): String = w.row(state, state.session.orEmpty(), w.id == state.window).name
 
+/** The name [tab] of [session], any session of [state], has in its sidebar row (a home-screen shortcut's notice, #545). */
+internal fun tabName(state: UiState, session: String, tab: TabInfo): String = tab.row(state, session, tab.active).name
+
 /** The illuminated dot advances at a fixed interval while the mark is animated. */
 internal const val DotIntervalMs = 220
 

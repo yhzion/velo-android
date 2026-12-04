@@ -1883,3 +1883,51 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     const look = global_tabs.cardLook(before, all_ready != 0, remade != 0, advanced != 0);
     return @as(u8, @bitCast(look));
 }
+
+// ---- io.github.yhzion.velo.ShortcutNative: a home-screen shortcut (rex/Shortcut.zig, #545) ----
+//
+// The address crosses as its text, the target it names and the opening's input and answer as JSON
+// (the shapes are in Shortcut.zig).
+
+const shortcut = @import("rex/Shortcut.zig");
+
+/// ShortcutNative.address(remote: String, session: String, tab: String?): String?  The address of
+/// that target (a null tab: the session); null when an id is not one an address may carry, or
+/// without memory.
+export fn Java_io_github_yhzion_velo_ShortcutNative_address(env: Env, _: c.jclass, remote: c.jstring, session: c.jstring, tab: c.jstring) callconv(.c) c.jstring {
+    const r = jni.stringToUtf8(gpa, env, remote) catch return null;
+    defer gpa.free(r);
+    const s = jni.stringToUtf8(gpa, env, session) catch return null;
+    defer gpa.free(s);
+    const t: ?[]u8 = if (tab == null) null else jni.stringToUtf8(gpa, env, tab) catch return null;
+    defer if (t) |text| gpa.free(text);
+    const out = shortcut.address(gpa, .{ .remote = r, .session = s, .tab = t }) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// ShortcutNative.parse(address: String): String?  The target the address names, as
+/// {"remote":…,"session":…,"tab":…|null}; null for text that is not such an address.
+export fn Java_io_github_yhzion_velo_ShortcutNative_parse(env: Env, _: c.jclass, address: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, address) catch return null;
+    defer gpa.free(text);
+    const target = shortcut.parse(text) orelse return null;
+    const out = std.json.Stringify.valueAlloc(gpa, target, .{}) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// ShortcutNative.open(input: String): String?  What opening a shortcut does next, and the targets
+/// a gone one offers; null for input that is not of its shape, or without memory.
+export fn Java_io_github_yhzion_velo_ShortcutNative_open(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = shortcut.open(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// ShortcutNative.lateMs(): Int  How long an opening waits before it offers to try again.
+export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) callconv(.c) c.jint {
+    return @intCast(shortcut.late_ms);
+}

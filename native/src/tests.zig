@@ -56,4 +56,6 @@ test {
     _ = @import("input/KeyOnset.zig");
     // One order of every tab of every connected remote, and the feel between two places (#507).
     _ = @import("rex/GlobalTabs.zig");
+    // A home-screen shortcut's address and what opening it does next (#545).
+    _ = @import("rex/Shortcut.zig");
 }

@@ -704,6 +704,30 @@ class MenuModelTest {
     }
 
     @Test
+    fun aSessionsAndATabsMenuAddThemToTheHomeScreenWhereTheirCallerOffersIt() {
+        // Just before Close, enabled offline too: a shortcut names its target by ids alone (#545).
+        val tab = tabMenu(false, true, true, homeScreen = true)
+        assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.MoveForward, TabAction.MoveBackward, TabAction.AddToHomeScreen,
+            TabAction.Close), tab.map { it.action })
+        val session = sessionMenu(connected = false, up = true, down = true, homeScreen = true)
+        assertEquals(listOf(SessionAction.Rename, SessionAction.MoveUp, SessionAction.MoveDown, SessionAction.AddToHomeScreen, SessionAction.Close),
+            session.map { it.action })
+        for (item in listOf(tab.single { it.action == TabAction.AddToHomeScreen }, session.single { it.action == SessionAction.AddToHomeScreen })) {
+            assertEquals(AddToHomeScreenCommand, item.label)
+            assertTrue(item.enabled)
+            assertNull(item.note)
+        }
+        // A home screen that pins nothing greys it out and says why.
+        val greyed = tabMenu(true, true, true, homeScreen = false).single { it.action == TabAction.AddToHomeScreen }
+        assertFalse(greyed.enabled)
+        assertEquals(NoHomeShortcutNote, greyed.note)
+        assertEquals(NoHomeShortcutNote, sessionMenu(homeScreen = false).single { it.action == SessionAction.AddToHomeScreen }.note)
+        // The overview's session chips, and any other caller that does not offer it, leave it out.
+        assertTrue(sessionMenu(true).none { it.action == SessionAction.AddToHomeScreen })
+        assertTrue(tabMenu(true, true, true).none { it.action == TabAction.AddToHomeScreen })
+    }
+
+    @Test
     fun noMenuOfARemoteASessionATabOrAPaneNamesSettings() {
         val labels = remoteMenu("connected", false, ssh = true).map { it.label } + sessionMenu().map { it.label } + tabMenu(true, true, true).map { it.label } +
             paneMenu(false, false, 2).map { it.label }

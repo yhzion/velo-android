@@ -62,6 +62,8 @@ internal class PaneNotificationGate(
     val opening: Boolean,
     private val targetIsOpen: () -> Boolean,
     val leave: () -> Unit,
+    /** What the notice shows in place of the pane's words: a home-screen shortcut's ([homeShortcutGate], #545). */
+    val notice: (@Composable () -> Unit)? = null,
 ) {
     fun canUsePane() = opened && targetIsOpen()
 }
@@ -104,6 +106,7 @@ internal fun paneNotificationGate(app: AppController, token: String, leave: () -
 
 @Composable
 internal fun PaneNotificationNotice(gate: PaneNotificationGate) {
+    gate.notice?.let { it(); return }
     BackHandler(onBack = gate.leave)
     // Spaced as a dialog's words and buttons are.
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.screenSafeDrawing).padding(VeloTheme.sizes.overlayPadding),

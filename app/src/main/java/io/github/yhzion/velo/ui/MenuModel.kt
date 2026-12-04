@@ -44,24 +44,39 @@ private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAct
 private fun sshDetailsItems(ssh: Boolean): List<MenuItem<RemoteAction>> =
     if (ssh) listOf(MenuItem(RemoteAction.SshDetails, SSH_DETAILS)) else emptyList()
 
-enum class SessionAction { Rename, Close, MoveUp, MoveDown }
+enum class SessionAction { Rename, Close, MoveUp, MoveDown, AddToHomeScreen }
 
 const val MoveUpCommand = "Move Up"
 const val MoveDownCommand = "Move Down"
 
+/** The session and tab menus' item that pins a shortcut to the unit on the home screen (#545). */
+const val AddToHomeScreenCommand = "Add to Home Screen"
+/** Why [AddToHomeScreenCommand] is greyed out: the home screen app pins no shortcut. */
+const val NoHomeShortcutNote = "The home screen takes no shortcuts"
+
 /**
- * A session header's `…` menu. Every item asks the remote, so it needs its connection. The sidebar's header also moves
- * its session one place up or down in the server's order: [up] and [down] say whether there is a place on that side
- * ([sessionStep]), and an item at an end is greyed out. Without them (the overview's chips) the menu has no move.
+ * [AddToHomeScreenCommand] for a menu whose caller offers it: [homeScreen] says whether the home screen app can pin a
+ * shortcut (greyed out with [NoHomeShortcutNote] where it cannot), null leaves it out. It needs no connection: a
+ * shortcut names its target by ids alone.
  */
-fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? = null): List<MenuItem<SessionAction>> = listOfNotNull(
+private fun <A> homeScreenItem(action: A, homeScreen: Boolean?): MenuItem<A>? =
+    homeScreen?.let { MenuItem(action, AddToHomeScreenCommand, it, note = if (it) null else NoHomeShortcutNote) }
+
+/**
+ * A session header's `…` menu. Every item but Add to Home Screen asks the remote, so it needs its connection. The
+ * sidebar's header also moves its session one place up or down in the server's order: [up] and [down] say whether
+ * there is a place on that side ([sessionStep]), and an item at an end is greyed out. Without them (the overview's
+ * chips) the menu has no move. [homeScreen] lists Add to Home Screen ([homeScreenItem]); the overview's chips leave it out.
+ */
+fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? = null, homeScreen: Boolean? = null): List<MenuItem<SessionAction>> = listOfNotNull(
     MenuItem(SessionAction.Rename, "Rename…", connected),
     up?.let { MenuItem(SessionAction.MoveUp, MoveUpCommand, connected && it) },
     down?.let { MenuItem(SessionAction.MoveDown, MoveDownCommand, connected && it) },
+    homeScreenItem(SessionAction.AddToHomeScreen, homeScreen),
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MoveForward, MoveBackward, Transfer, Close }
+enum class TabAction { Rename, MarkUnread, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
 
 internal const val MarkUnreadCommand = "Mark as Unread"
 
@@ -71,14 +86,16 @@ const val MoveTabBackwardCommand = "Move Tab Backward"
 /**
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
- * ([tabStep]); each caller says, as no default fits all of them.
+ * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
+ * Home Screen ([homeScreenItem]).
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
     MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(TabAction.MoveForward, MoveTabForwardCommand, connected && forward),
     MenuItem(TabAction.MoveBackward, MoveTabBackwardCommand, connected && backward),
     if (transfer && connected) MenuItem(TabAction.Transfer, "Move to Session…", true) else null,
+    homeScreenItem(TabAction.AddToHomeScreen, homeScreen),
     MenuItem(TabAction.Close, "Close Tab", connected),
 )
 

@@ -30,4 +30,8 @@
     <instrumentation
         android:name="io.github.yhzion.velo.KeySoundWireInstrumentation"
         android:targetPackage="io.github.yhzion.velo" />
+    <!-- adb shell am instrument -w io.github.yhzion.velo.test/io.github.yhzion.velo.HomeShortcutInstrumentation -->
+    <instrumentation
+        android:name="io.github.yhzion.velo.HomeShortcutInstrumentation"
+        android:targetPackage="io.github.yhzion.velo" />
 </manifest>

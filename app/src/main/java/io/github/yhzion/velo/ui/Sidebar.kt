@@ -16,6 +16,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AddToPhotos
 import androidx.compose.material.icons.outlined.Key
@@ -180,6 +181,13 @@ class SidebarActions(
     /** Remote: Move Up, Move Down or a drop of its row (#317): the phone's order of the saved remotes. */
     val moveRemote: (Remote, RemoteMove) -> Unit = { _, _ -> },
     val transferTab: (Remote, TabRow) -> Unit = { _, _ -> },
+    /**
+     * Whether the session and tab menus offer Add to Home Screen (#545): null leaves it out, false greys it out (the
+     * home screen app pins no shortcut, [NoHomeShortcutNote]).
+     */
+    val homeScreen: Boolean? = null,
+    /** Session or tab: "Add to Home Screen" pins a shortcut to the tab [TabRow], or to the session when it is null. */
+    val addToHomeScreen: (Remote, session: String, TabRow?) -> Unit = { _, _, _ -> },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -465,6 +473,7 @@ internal fun Sidebar(
                         TabRowView(row, connected, readState.activity(row, connected), tabMessage(state, row), revealed == id,
                             forward = tabStep(order, row.tab, true) != null, backward = tabStep(order, row.tab, false) != null,
                             transfer = canTransferTab(state, row.session, row.tab), onTransfer = { actions.transferTab(remote, row) },
+                            homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, row.session, row) },
                             onReveal = { show -> if (show) revealed = id else if (revealed == id) revealed = null },
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
                             onRename = { actions.renameTab(remote, row) },
@@ -507,6 +516,7 @@ internal fun Sidebar(
                                     onNewTab = { actions.newTab(remote, group.id) },
                                     onRename = { actions.renameSession(remote, group) },
                                     onClose = { actions.closeSession(remote, group) },
+                                    homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, group.id, null) },
                                     onMoveUp = up?.let { { sendMove(host, shown, it, group.label) } },
                                     onMoveDown = down?.let { { sendMove(host, shown, it, group.label) } },
                                     menu = kept.sessionMenu == key to group.id, onMenu = { open -> kept.sessionMenu = if (open) key to group.id else null },
@@ -754,7 +764,8 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
                 onTransfer = if (canTransferTab(host.state, row.session, row.tab)) ({ actions.transferTab(host.remote, row) }) else null,
                 onRename = { actions.renameTab(host.remote, row) },
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
-                onClose = { actions.closeTab(host.remote, row) })
+                onClose = { actions.closeTab(host.remote, row) },
+                homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(host.remote, row.session, row) })
         }
     }
     if (groups.isEmpty()) item(key = "e:activity") {
@@ -845,6 +856,8 @@ private fun ActivityGroupHeader(priority: ActivityPriority, modifier: Modifier =
 private fun SessionHeader(
     group: SessionGroup, connected: Boolean, onTap: () -> Unit, onNewTab: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
     onMoveUp: (() -> Unit)? = null, onMoveDown: (() -> Unit)? = null,
+    /** Add to Home Screen ([sessionMenu]'s homeScreen) and what it does. */
+    homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
     /** Whether its `…` menu is open ([SidebarState.sessionMenu]), and how to open and shut it. */
     menu: Boolean, onMenu: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
@@ -876,7 +889,7 @@ private fun SessionHeader(
             RowIconButton(Icons.Default.MoreHoriz, sessionMenuDescription(label), { onMenu(true) }, button.testTag("session-menu-$label")
                 .then(if (menu) Modifier.background(VeloTheme.surface.glass, rounded(20.bd)) else Modifier))
             VeloMenu(menu, onDismissRequest = { onMenu(false) }) {
-                for (item in sessionMenu(connected, up = onMoveUp != null, down = onMoveDown != null)) {
+                for (item in sessionMenu(connected, up = onMoveUp != null, down = onMoveDown != null, homeScreen = homeScreen)) {
                     val close = item.action == SessionAction.Close
                     VeloMenuItem(item.label, {
                         onMenu(false)
@@ -884,14 +897,16 @@ private fun SessionHeader(
                             SessionAction.Rename -> onRename()
                             SessionAction.MoveUp -> onMoveUp?.invoke()
                             SessionAction.MoveDown -> onMoveDown?.invoke()
+                            SessionAction.AddToHomeScreen -> onAddToHomeScreen()
                             SessionAction.Close -> onClose()
                         }
                     }, icon = when (item.action) {
                         SessionAction.Rename -> Icons.Default.Edit
                         SessionAction.MoveUp -> Icons.Default.ArrowUpward
                         SessionAction.MoveDown -> Icons.Default.ArrowDownward
+                        SessionAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
                         SessionAction.Close -> Icons.Default.Close
-                    }, enabled = item.enabled, destructive = close)
+                    }, enabled = item.enabled, destructive = close, note = item.note)
                 }
             }
         }
@@ -913,6 +928,8 @@ private fun TabRowView(
     transfer: Boolean, onTransfer: () -> Unit,
     onSelect: () -> Unit, onRename: () -> Unit, onMove: (forward: Boolean) -> Unit, onClose: () -> Unit,
     onMarkUnread: () -> Unit,
+    /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
+    homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
     val threshold = with(LocalDensity.current) { 40.dp.toPx() }
@@ -977,7 +994,7 @@ private fun TabRowView(
                 }
             })
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer)) {
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen)) {
                 val close = item.action == TabAction.Close
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
@@ -986,6 +1003,7 @@ private fun TabRowView(
                     TabAction.MoveForward -> Icons.Default.ArrowDownward
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
+                    TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
                     TabAction.Close -> Icons.Default.Close
                 }
                 VeloMenuItem(item.label, {
@@ -996,9 +1014,10 @@ private fun TabRowView(
                         TabAction.MoveForward -> onMove(true)
                         TabAction.MoveBackward -> onMove(false)
                         TabAction.Transfer -> onTransfer()
+                        TabAction.AddToHomeScreen -> onAddToHomeScreen()
                         TabAction.Close -> onClose()
                     }
-                }, icon = icon, enabled = item.enabled, destructive = close)
+                }, icon = icon, enabled = item.enabled, destructive = close, note = item.note)
             }
         }
     }

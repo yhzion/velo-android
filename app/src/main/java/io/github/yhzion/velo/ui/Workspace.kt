@@ -49,7 +49,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.HomeShortcuts
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.NativeShortcutRules
+import io.github.yhzion.velo.ShortcutTarget
+import io.github.yhzion.velo.shortcutLabels
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SessionInfo
@@ -181,6 +185,8 @@ internal fun Workspace(
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
     val fileContext = LocalContext.current
+    // Whether the home screen app pins shortcuts (#545): asked once, as the launcher seldom changes under the app.
+    val homeScreen = remember(fileContext) { HomeShortcuts.supported(fileContext) }
     val files = remember { RemoteFileOpener.of(fileContext) }
     DisposableEffect(fileContext) {
         val activity = fileContext as? android.app.Activity
@@ -881,6 +887,9 @@ internal fun Workspace(
                 // Any session of the remote, selected or not: the server's order changes for every client (#316).
                 moveSession = { remote, move -> app.connectionOf(remote)?.moveSession(move) },
                 moveRemote = { remote, move -> app.moveRemote(remote.id, move.before) },
+                // The launcher's own dialog pins it, or not (#545); the shortcut names the target by ids alone.
+                homeScreen = homeScreen,
+                addToHomeScreen = { remote, session, row -> pinHomeShortcut(fileContext, app, remote, session, row) },
             ), settingsBadge = updateDot(), docked = dockSwitch(dockable, s.sidebarDocked),
                 // Without the panes there is no pane area to hold the notices: the sidebar that covers them does, under
                 // its Filter field, so that they lie over neither the field nor the rail (#165). With the keyboard
@@ -1855,4 +1864,14 @@ private fun otherWheelWindow(app: AppController, slot: GlobalSlot): WheelWindow?
     val row = tabOf(now, slot.session, tab) ?: return null
     return WheelWindow(tab, row.name, c.activityReadState.activity(row, c.connected).icon, remote.id, slot.session, slot.group,
         session.label.ifEmpty { "Session" }, remote.label.ifEmpty { "Remote" })
+}
+
+/**
+ * Asks the home screen app to pin a shortcut to [session] of [remote], or to its tab [row] (#545), named as the
+ * sidebar names them ([shortcutLabels]).
+ */
+private fun pinHomeShortcut(context: android.content.Context, app: AppController, remote: Remote, session: String, row: TabRow?) {
+    val sessionName = app.connectionOf(remote)?.state?.sessions?.firstOrNull { it.id == session }?.label?.ifEmpty { null } ?: "Session"
+    val labels = shortcutLabels(remote.label.ifEmpty { "Remote" }, sessionName, row?.name)
+    HomeShortcuts.pin(context, NativeShortcutRules, ShortcutTarget(remote.id, session, row?.tab), labels)
 }

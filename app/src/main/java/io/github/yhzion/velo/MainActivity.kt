@@ -73,8 +73,11 @@ class MainActivity : ComponentActivity() {
     /** Ctrl+Shift+P, which opens the palette, is followed like the pane picker's F10, by a tracker of its own. */
     private val paletteShortcut = PaneMenuShortcut()
     private val movePaneShortcut = PaneMenuShortcut()
+    /** A pane notification's token, or a home-screen shortcut's address (#545): both open their target the same way. */
     private val notificationLaunches = PaneNotificationLaunches()
     private var receivedNotification: String? = null
+    /** A home-screen shortcut's rules (#545): the core's. */
+    private val shortcuts: ShortcutRules = NativeShortcutRules
     /** The cold start's splash is playing over the screens ([showSplash]). */
     private var splash by mutableStateOf(false)
 
@@ -88,8 +91,8 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         input = TerminalInputView(this)
-        receivedNotification = PaneNotifications.token(intent)
-        // A restored task may be launched by a new notification. Consume a new target,
+        receivedNotification = launchTarget(intent)
+        // A restored task may be launched by a new notification or shortcut. Consume a new target,
         // but do not replay an intent the previous activity already finished handling.
         notificationLaunches.token = if (receivedNotification != null &&
             receivedNotification != savedInstanceState?.getString("receivedPaneNotification")) receivedNotification
@@ -118,7 +121,12 @@ class MainActivity : ComponentActivity() {
                         // The Haptic feedback setting, for the library's own haptics too (#309).
                         ProvideHaptics(app.settings.haptics) {
                             key(notificationLaunches.generation) {
-                                val gate = notificationLaunches.token?.let { paneNotificationGate(app, it) { notificationLaunches.token = null } }
+                                val gate = notificationLaunches.token?.let { token ->
+                                    val leave = { notificationLaunches.token = null }
+                                    // A shortcut's address names its target itself; a notification's token is looked up.
+                                    val shortcut = remember(token) { shortcuts.parse(token) != null }
+                                    if (shortcut) homeShortcutGate(app, token, shortcuts, leave) else paneNotificationGate(app, token, leave)
+                                }
                                 Screens(gate)
                             }
                             // Over the screens, which start under it: the start screen or the workspace is ready when it goes.
@@ -348,7 +356,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        PaneNotifications.token(intent)?.let {
+        launchTarget(intent)?.let {
             receivedNotification = it
             input.disconnectInput()
             notificationLaunches.open(it)
@@ -356,6 +364,9 @@ class MainActivity : ComponentActivity() {
         sshQuestionIntent(intent)
         debugIntent(intent)
     }
+
+    /** What [intent] asks to open: a pane notification's token, or a home-screen shortcut's address (#545); null for neither. */
+    private fun launchTarget(intent: Intent?): String? = PaneNotifications.token(intent) ?: HomeShortcuts.address(intent, shortcuts)
 
     /** "REMOTE needs your answer to connect" was tapped: its remote is shown, with the question if it still waits. */
     private fun sshQuestionIntent(intent: Intent?) {
