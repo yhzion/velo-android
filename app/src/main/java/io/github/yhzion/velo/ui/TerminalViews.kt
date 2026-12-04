@@ -599,20 +599,25 @@ class PaneSurfaceView(
     }
 
     /**
-     * A pointer's vertical scroll over the pane (a mouse's wheel, a trackpad's two fingers where the platform reports
-     * them as one, #542): the pane pans as under a finger dragged that far, at the pointer's place, so the core's own
+     * A pointer's vertical scroll over the pane (a mouse's wheel, or a trackpad where the platform reports the trackpad
+     * as a mouse, #542): the pane pans as under a finger dragged that far, at the pointer's place, so the core's own
      * rules say what the scroll is (history, a wheel report to a program that takes the mouse, cursor keys on the
      * alternate screen). The pane under the pointer scrolls; which pane takes the keys does not change, and nothing
-     * tells the server this device is the one in use ([HostConnection.touched]).
+     * tells the server this device is the one in use ([HostConnection.touched]). As a finger's drag, it stops a fling,
+     * closes the text tools and ends a run of taps unsent: the program has moved before a waiting single would click.
+     * While a long press or a grip is choosing text the wheel moves nothing: the range keeps the rows it was chosen on.
      */
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER))
             return super.onGenericMotionEvent(event)
         if (preview || block.isEmpty() || !attached) return false
-        val dy = pointerScrollPx(event.getAxisValue(MotionEvent.AXIS_VSCROLL), ViewConfiguration.get(context).scaledVerticalScrollFactor)
+        val dy = pointerScrollPx(event.getAxisValue(MotionEvent.AXIS_VSCROLL),
+            ViewConfiguration.get(context).scaledVerticalScrollFactor, height.toFloat())
         if (dy == 0f) return false
+        if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip) return true
         stopFling()
         selection.close()
+        taps?.cancel()
         conn.pan(block, 0f, dy, event.x, event.y)
         return true
     }
