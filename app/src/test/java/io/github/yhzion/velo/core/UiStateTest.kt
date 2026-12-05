@@ -52,6 +52,16 @@ class UiStateTest {
         assertNull(without.box)
     }
 
+    /** A floating layer with a split has its layout (#572); a state without it, an older core's or one with no such layer, has none. */
+    @Test fun aFloatingLayersLayoutDecodes() {
+        val with = text.replace(""""floating":[{"block":"block:w","x":0.125,"y":0.25,"w":0.5,"h":0.5}]""",
+            """"floating":[{"block":"block:w","x":0.125,"y":0.25,"w":0.5,"h":0.5}],""" +
+                """"floatingLayouts":[{"layer":"layer:s","layout":{"dir":"row","ratio":0.3,"first":{"block":"block:w"},"second":{"block":"block:v"}}}]""")
+        assertEquals(listOf(FloatingLayout("layer:s", LayoutNode(dir = "row", ratio = 0.3f, first = LayoutNode(block = "block:w"), second = LayoutNode(block = "block:v")))),
+            UiState.decode(with).sessions[1].tabs!![0].floatingLayouts)
+        assertEquals(emptyList<FloatingLayout>(), UiState.decode(text).sessions[1].tabs!![0].floatingLayouts)
+    }
+
     @Test fun aTabWithoutPanesAndATabOfTheShownSessionHaveNone() {
         val state = UiState.decode(text)
         for (tab in listOf(state.sessions[1].tabs!![1], state.sessions[0].tabs!![0])) {

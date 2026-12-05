@@ -240,14 +240,15 @@ data class TabInfo(
      */
     val others: List<String?> = emptyList(),
     /**
-     * How the tab places its panes, as [WindowInfo.layout], [WindowInfo.zoomed] and
-     * [WindowInfo.floating] say it for a tab of the shown session. The core writes them for the
+     * How the tab places its panes, as [WindowInfo.layout], [WindowInfo.zoomed],
+     * [WindowInfo.floating] and [WindowInfo.floatingLayouts] say it for a tab of the shown session. The core writes them for the
      * tabs of the other sessions only (#506): a tab of the shown session is read from
      * [UiState.windows].
      */
     val layout: LayoutNode? = null,
     val zoomed: String? = null,
     val floating: List<FloatingLayer> = emptyList(),
+    val floatingLayouts: List<FloatingLayout> = emptyList(),
 )
 
 @Serializable
@@ -263,6 +264,8 @@ data class WindowInfo(
     val minimizedBlocks: List<String> = emptyList(),
     /** [minimizedBlocks] grouped by minimized layer, in layer stack order; one entry per stashed layer. */
     val minimizedLayers: List<List<String>> = emptyList(),
+    /** The floating layers of [floating] that hold a split, with their layout (#572); a layer of one pane has none. */
+    val floatingLayouts: List<FloatingLayout> = emptyList(),
 )
 
 /** Either a leaf (`block`) or a binary split (`dir` row|column, `ratio` = share of `first`). */
@@ -288,6 +291,10 @@ data class FloatingLayer(
     val block: String, val x: Float = 0.1f, val y: Float = 0.1f, val w: Float = 0.5f, val h: Float = 0.5f,
     val layer: String = "", val box: List<Float>? = null,
 )
+
+/** A floating layer with a split (#572): its [layer] id and its [layout], as [WindowInfo.layout] is the tiled one's. */
+@Serializable
+data class FloatingLayout(val layer: String, val layout: LayoutNode)
 
 /**
  * `program` and `cwd` describe the terminal's foreground process ("" when unknown).

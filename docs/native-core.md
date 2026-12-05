@@ -170,10 +170,13 @@ pub const Layout = union(enum) {
 /// `bounds`: the layer's own box as the server gave it, in the server's precision (a move
 /// of the layer keeps its size); null when the server gave the layer none.
 pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32, bounds: ?[4]f64 = null };
+/// A floating layer with a split (#572): its id and its layout, as the tiled layout is.
+pub const FloatingLayout = struct { layer: Id, layout: *Layout };
 pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null };
 /// `blocks`: those of the layers that are drawn. `minimized`: at least one block sits in a
-/// minimized layer, which is not drawn and not in `blocks`.
-pub const Window = struct { id: Id, label: []const u8, focused: ?Id, zoomed: ?Id, layout: ?*Layout, floating: []Floating, blocks: []Block, minimized: bool = false };
+/// minimized layer, which is not drawn and not in `blocks`. `floating_layouts`: the floating
+/// layers with an id and a split, in layer order; a layer of one pane has none.
+pub const Window = struct { id: Id, label: []const u8, focused: ?Id, zoomed: ?Id, layout: ?*Layout, floating: []Floating, floating_layouts: []const FloatingLayout = &.{}, blocks: []Block, minimized: bool = false };
 pub const View = struct { session: Id, label: []const u8, revision: i64, active_window: ?Id, windows: []Window };
 /// `view`: what the core knows of the session's windows; null until the first answer.
 pub const Session = struct { id: Id, label: []const u8, view: ?*const View = null };
@@ -183,7 +186,8 @@ pub const Session = struct { id: Id, label: []const u8, view: ?*const View = nul
 /// "floating" layers have `bounds` [x,y,w,h]; skip state "minimized"); layout node is
 /// `{rect, block_id}` or `{rect, split:{direction:"horizontal"|"vertical", ratio, before, after}}`.
 /// A floating layer with a split layout yields one Floating per leaf using the leaf `rect`
-/// (a fraction of the window, like `bounds`); each carries the layer's `bounds`.
+/// (a fraction of the window, like `bounds`); each carries the layer's `bounds`, and the
+/// layer's tree goes to `floating_layouts` (#572).
 /// `terminal` = creator_name == "com.superlogical.terminal".
 pub fn parseView(arena: std.mem.Allocator, value: std.json.Value) !View;
 
@@ -213,10 +217,13 @@ pub fn leadBlock(w: *const Window) ?*const Block;
 ///  sessions:[{id,label,tabs:[{id,label,panes,active,minimized,block,title,program,cwd,
 ///  activity,attention}]}], session, windows:[{id,label,icon,
 ///  layout, zoomed, minimized, minimizedBlocks:[id], minimizedLayers:[[id]],
-///  floating:[{block,x,y,w,h,layer?,box?}]}], window, focused,
+///  floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
 ///  blocks:{id:{title,program,cwd,activity,attention}}}
 /// A floating pane's `layer` is its layer's id (left out when the server gave none); `box` is
 /// that layer's own [x,y,w,h], left out when it is the pane's (a layer of one pane) (#567).
+/// `floatingLayouts` has the layout of each floating layer with a split, in the shape of
+/// `layout`, so that its dividers are drawn and dragged as a tiled split's (`resizePane`);
+/// left out when no layer has one (#572). A tab of another session carries it too.
 /// `tabs`: the session's windows in the session's order. Left out while the core does not
 /// know them: before the session's view arrived, when its `session.view` failed, and for
 /// every session of a core without a selected session. `[]` is a session that has no
@@ -557,7 +564,9 @@ Behaviour:
   raises the revision, even when nothing changed, and the server has no batch call.
   - `{"op":"resizePane","before":A,"after":B,"direction":"horizontal"|"vertical","ratio":R}`
     is the drag handle's request, sent as it is. Another `direction`, or R outside (0, 1),
-    parses as `unknown` and sends nothing.
+    parses as `unknown` and sends nothing. A split of a floating layer takes it the same
+    way (#572, measured on Rex 1.0.1): the layer keeps its bounds, its leaves' `rect`s
+    follow the ratio. Two blocks of different layers are refused ("not in the same layer").
   - `{"op":"balanceSplits","window":W}` (Balance Splits, rule in `rex/Balance.zig`) aims
     every tiled pane of tab W at the same area. Each split's target is
     `leaves(first) / (leaves(first) + leaves(second))`, counting every tiled pane under a

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import io.github.yhzion.velo.core.FloatingLayer
+import io.github.yhzion.velo.core.FloatingLayout
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -335,6 +336,41 @@ class PaneFloatResizeTest {
         grip(3).performTouchInput { up() }
         compose.waitForIdle()
         assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:s","w":0.4,"h":0.6}"""), layerOps())
+    }
+
+    /** Where the state gives the layer's tree (#572), its panes are laid out in the layer's own box, and the grip is that box's. */
+    @Test fun aLayerDrawnByItsTreeHasItsGripAtTheEndCornerOfItsBox() {
+        val layer = listOf(0.1f, 0.2f, 0.8f, 0.4f)
+        val tree = LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "x"), second = LayoutNode(block = "y"))
+        focused = "x"
+        show(WindowInfo("w", layout = tiled, floating = listOf(
+            FloatingLayer("x", 0.1f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = layer),
+            FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = layer),
+        ), floatingLayouts = listOf(FloatingLayout("layer:s", tree))))
+        // The box is 320 by 240 px at (40, 120), and its panes are a tiled split's: (320 - 4) / 2 px each side of the 4 px gap.
+        assertEquals(listOf(40.dp, 120.dp, 158.dp, 240.dp), box(2))
+        assertEquals(listOf(202.dp, 120.dp, 158.dp, 240.dp), box(3))
+        assertEquals(1, grips())
+        val target = grip(3).getUnclippedBoundsInRoot()
+        assertEquals(listOf(312.dp, 312.dp, 360.dp, 360.dp), listOf(target.left, target.top, target.right, target.bottom))
+        dragsTo(0.4f, 0.6f)
+        grip(3).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatResizeRules.Drag(0.1f, 0.8f, -40f, 400f, 12f, 0.4f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatResizeRules.Drag(0.2f, 0.4f, 40f, 600f, 12f, 0.2f, false), fake.drags.last())
+        // The box is 160 by 360 px now, and the tree lays its panes out in it again.
+        assertEquals(listOf(40.dp, 120.dp, 78.dp, 360.dp), box(2))
+        assertEquals(listOf(122.dp, 120.dp, 78.dp, 360.dp), box(3))
+        grip(3).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:s","w":0.4,"h":0.6}"""), layerOps())
+        // The layer has no grip while a pane outside it takes the keys.
+        compose.runOnIdle { focused = "a" }
+        compose.waitForIdle()
+        assertEquals(0, grips())
     }
 
     @Test fun rightToLeftTheGripIsAtTheLeftAndTheWayAcrossIsMirrored() {
