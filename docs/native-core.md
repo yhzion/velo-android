@@ -643,7 +643,9 @@ Behaviour:
   and a failed view request of a followed session. Any other error of the attach of the
   session shown is reported, and then no session is selected and none is shown in its
   place. A refused attach of a session that is not shown is not reported and not asked
-  again on that connection, unless the user selects the session.
+  again on that connection, unless the user selects the session. An attach whose answer
+  is lost (#602, below) is told as a lost view request is: `no_answer` for the shown
+  session, which stays selected, and nothing for one that is not shown.
 
 ### Sessions and tabs
 
@@ -661,6 +663,24 @@ lists each session's tabs.
   - Every session of the list that the connection is not attached to is asked for with
     one `session.attach`, once per connection: after the bootstrap answer, after each
     list answer, and at a `session_created`.
+  - An attach on its way (`asked`) is timed as the shown session's view request is
+    (`Awaited`, #600, #602): it is lost once `Awaited.lost_ms` (15 s) went by and the server
+    answered a request sent after it `Awaited.after_ms` (2 s) ago. At its time, with no
+    such answer, the writer sends one `session.list`; that list counts for every request
+    on its way, so attaches asked together ask one list, not one each. A lost attach is
+    given up as a refused one: its entry is `refused`, its answer, should it come later,
+    is dropped, nothing asks for it again by itself (a list answer neither), and selecting
+    the session asks again. The shown session is told `no_answer` and stays selected, as
+    when its view request is lost: the server did not refuse it. One not shown says
+    nothing. Only the writer gives an attach up, and it wakes for one only while one is
+    on its way.
+  - The server holds an attachment as a mark, not a count (measured on
+    1.0.0-snapshot.2913): a second `session.attach` on a connection attached already
+    answers as the first, with the same client id and the current view; a change still
+    brings each event once; one `session.detach` ends it. So a dropped answer leaves the
+    server attached while the core holds `refused`: that session's events still come and
+    are read as a session's that is not attached, and with a fence a session that leaves it
+    then is forgotten without a `session.detach`, its events coming until the link drops.
   - A session that is destroyed, or leaves the list, is forgotten. No `session.detach`
     is sent for it. The only `session.detach` left is for a session that goes on
     existing outside a fence.
@@ -737,8 +757,8 @@ lists each session's tabs.
   it, for what a follow does not keep: `block_owner_changed` of a session that is not
   shown is not read, so a pane made from a followed view counts as not owned until that
   answer, and its first surface takes it. A session whose attach is still on its way
-  (`asked`) is shown when that answer brings its view; one that was refused, or is not
-  attached, is asked for again.
+  (`asked`) is shown when that answer brings its view; one that was refused, whose attach
+  answer was lost, or is not attached, is asked for again.
 - A `session.view` of the shown session can fail (an error answer is reported, except
   `session_not_found`) and leave it without its tabs. Selecting the shown session again
   while the core holds no view of it goes the way a newly selected session goes: attached,
@@ -765,9 +785,9 @@ lists each session's tabs.
     while one is on its way (at its time, and once the server read it); with the view
     held nothing is timed. 15 s and 2 s are under a home-screen shortcut's wait (20 s),
     so the Try Again it offers then asks again. It is not sent again by itself: a server
-    that loses answers on a live link would be asked over and over. A lost
-    `session.attach` answer is not timed: the session waits for it until the link drops
-    (#602).
+    that loses answers on a live link would be asked over and over. The rule is
+    `Awaited`'s (`view_lost_ms` and `view_after_ms` are its times), and a lost
+    `session.attach` answer is timed by it too (#602, Attachments above).
   - A follow's view of the shown session that comes while the core holds none of its
     own (its own request failed, or is on its way) is its own view at once, as when a
     session is selected with it (`adopt`), and one `session.view` is sent unless one is

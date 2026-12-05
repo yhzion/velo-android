@@ -563,13 +563,13 @@ const Picked = struct {
 };
 
 /// Where the attachment of one session stands on this control connection.
-const Attachment = enum {
-    /// `session.attach` is on its way.
-    asked,
+const Attachment = union(enum) {
+    /// `session.attach` is on its way, until its answer is lost (#602).
+    asked: Awaited,
     /// The bootstrap or a `session.attach` answered with it.
     attached,
-    /// The server refused it: not asked again on this connection unless the user selects
-    /// the session.
+    /// The server refused it, or its answer was lost (`Core.loseAttaches`): not asked again
+    /// on this connection unless the user selects the session.
     refused,
 };
 
@@ -1217,7 +1217,7 @@ pub const Core = struct {
     auto_pick: bool = true,
     /// The sessions this control connection is attached to, by session id (owned keys):
     /// every session that exists for this core, shown or not, as Rex for Mac keeps them
-    /// (#505). `asked` until the `session.attach` answers. Selecting a session never
+    /// (#505). `asked` until the `session.attach` answers or is lost. Selecting a session never
     /// detaches one; a destroyed session is forgotten. Empty while the link is down: the
     /// next bootstrap attaches them all again (`bootstrapAttach`).
     attached: std.StringHashMapUnmanaged(Attachment) = .empty,
@@ -1523,14 +1523,26 @@ pub const Core = struct {
     }
 
     /// A control message came: the link is alive, and the message is handled. An answer to
-    /// a request sent after the selected session's view request tells that the server read
-    /// that one (`view_after_ms`, #600); past its time the writer is woken to time the rest:
-    /// the writer alone gives a view request up (`watchLink`).
+    /// a request sent after the selected session's view request, or after an attach on its
+    /// way, tells that the server read that one (`Awaited.after_ms`, #600, #602); past its
+    /// time the writer is woken to time the rest: the writer alone gives a request up
+    /// (`watchLink`).
     fn heard(self: *Core, incoming: protocol.Incoming) void {
         const now = ds.nowMs(self.io);
         self.last_rx_ms = now;
         self.probed = false;
-        if (incoming == .response and self.view_inflight and self.view_wait.heard(incoming.response.id, now)) self.lock.signal();
+        if (incoming == .response) {
+            const id = incoming.response.id;
+            var wake = self.view_inflight and self.view_wait.heard(id, now);
+            var it = self.attached.valueIterator();
+            while (it.next()) |state| switch (state.*) {
+                .asked => |*wait| if (wait.heard(id, now)) {
+                    wake = true;
+                },
+                else => {},
+            };
+            if (wake) self.lock.signal();
+        }
         self.handleIncoming(incoming);
     }
 
@@ -3736,8 +3748,8 @@ pub const Core = struct {
     }
 
     /// The writer's turn with nothing to send at `now`, under `lock`: drop a link that went
-    /// silent, ask a quiet one for the list, give up a view request whose answer is lost, or
-    /// say how long to wait.
+    /// silent, ask a quiet one for the list, give up the view request and the attaches whose
+    /// answers are lost, or say how long to wait.
     pub fn watchLink(self: *Core, now: i64) Watch {
         const quiet = now - self.last_rx_ms;
         if (quiet >= link_dead_ms) return .drop;
@@ -3746,11 +3758,14 @@ pub const Core = struct {
             self.requestList();
             return .sent;
         }
-        if (self.loseView(now)) return .deliver;
-        if (self.probeView(now)) return .sent;
+        const view_lost = self.loseView(now);
+        const attach_lost = self.loseAttaches(now);
+        if (view_lost or attach_lost) return .deliver;
+        if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
-        // Only while a view request is on its way: at its time, and once the server read it.
+        // Only while a request is awaited: at its time, and once the server read it.
         if (self.viewLostIn(now)) |left| next = @min(next, left);
+        if (self.attachLostIn(now)) |left| next = @min(next, left);
         return .{ .wait = next };
     }
 
@@ -4292,7 +4307,7 @@ pub const Core = struct {
                 // failed, or is on its way): the followed one is its own now, as when a session
                 // is selected with it (`adopt`), and the follow ends (#600).
                 if (follow.view != null and self.isSelected(session) and self.view == null and
-                    self.attached.get(session) == .attached) return self.adopt();
+                    self.isAttached(session)) return self.adopt();
                 // Read again only for a change the answer does not hold.
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else false;
                 const again = follow.again;
@@ -4724,7 +4739,7 @@ pub const Core = struct {
         if (revision > self.want_revision) self.want_revision = revision;
         if (self.view) |v| {
             if (revision > v.revision) self.requestView();
-        } else if (self.attached.get(session) == .attached) {
+        } else if (self.isAttached(session)) {
             // Attached without a view (its view request failed): read it now, unless a
             // request is on its way (#600). With the attach answer on its way that answer
             // brings the view, and `installView` compares it with `want_revision`.
@@ -5271,9 +5286,9 @@ pub const Core = struct {
         const state = self.attached.get(session) orelse return self.requestAttach(session);
         switch (state) {
             .attached => self.adopt(),
-            // Its answer shows it (`Pending.attach`).
+            // Its answer shows it (`Pending.attach`), or it is given up (`loseAttaches`).
             .asked => {},
-            // The user asks for it now: ask the server once more.
+            // Refused, or its answer lost: the user asks for it now, so ask the server once more.
             .refused => {
                 self.forgetAttachment(session);
                 self.requestAttach(session);
@@ -5375,7 +5390,8 @@ pub const Core = struct {
 
     /// `data.connect` and `session.own_block` of `session` work on this connection.
     fn isAttached(self: *const Core, session: []const u8) bool {
-        return self.attached.get(session) == .attached;
+        const state = self.attached.get(session) orelse return false;
+        return state == .attached;
     }
 
     /// Ask the server to attach `session`, once per connection: nothing is sent for one
@@ -5386,7 +5402,7 @@ pub const Core = struct {
         const owned = gpa.dupe(u8, session) catch return;
         const payload = protocol.sessionView(gpa, owned) catch return gpa.free(owned);
         if (!self.sendRequest(protocol.methods.attach, payload, .{ .attach = owned })) return gpa.free(owned);
-        self.noteAttachment(session, .asked);
+        self.noteAttachment(session, .{ .asked = .{ .id = self.next_id - 1, .sent_ms = ds.nowMs(self.io) } });
     }
 
     /// `session` is none of this connection's any more: it was destroyed, or detached.
@@ -5471,14 +5487,76 @@ pub const Core = struct {
         return self.view_wait.lostIn(now);
     }
 
-    /// At its time, a view request the server is not known to have read is followed by a
-    /// `session.list`, once: its answer tells that the server read the view request
-    /// (`view_after_ms`). Whether it was sent. A link that stays silent is the link watch's.
-    fn probeView(self: *Core, now: i64) bool {
-        if (!self.view_inflight or !self.view_wait.unread(now) or !self.ready) return false;
-        self.view_wait.probed = true;
+    /// At its time, a request the server is not known to have read (`Awaited.unread`) is
+    /// followed by a `session.list`: its answer tells that the server read every request
+    /// sent before it (`Awaited.after_ms`). So one list counts for every request on its way,
+    /// also one whose time has not come: many attaches asked together ask one list, not one
+    /// each (#602). A request sent after it asks its own at its time. Whether it was sent. A
+    /// link that stays silent is the link watch's.
+    fn probeAwaited(self: *Core, now: i64) bool {
+        if (!self.ready) return false;
+        if (!(self.view_inflight and self.view_wait.unread(now)) and !self.attachUnread(now)) return false;
+        if (self.view_inflight) self.view_wait.probed = true;
+        var it = self.attached.valueIterator();
+        while (it.next()) |state| switch (state.*) {
+            .asked => |*wait| wait.probed = true,
+            else => {},
+        };
         self.requestList();
         return true;
+    }
+
+    /// Whether an attach on its way is at its time, and the server is not known to have
+    /// read it (`Awaited.unread`).
+    fn attachUnread(self: *const Core, now: i64) bool {
+        var it = self.attached.valueIterator();
+        while (it.next()) |state| switch (state.*) {
+            .asked => |wait| if (wait.unread(now)) return true,
+            else => {},
+        };
+        return false;
+    }
+
+    /// How long from `now` until the writer looks at the attaches on their way again: the
+    /// soonest of them (`Awaited.lostIn`). Null with none timed: none on its way, or each
+    /// past its time and not known to be read.
+    fn attachLostIn(self: *const Core, now: i64) ?i64 {
+        var soonest: ?i64 = null;
+        var it = self.attached.valueIterator();
+        while (it.next()) |state| switch (state.*) {
+            .asked => |wait| if (wait.lostIn(now)) |left| {
+                soonest = if (soonest) |s| @min(s, left) else left;
+            },
+            else => {},
+        };
+        return soonest;
+    }
+
+    /// Give up every attach whose answer is lost (`Awaited.lost`), as one the server
+    /// refused (#602): its entry is refused, so that nothing asks for it again by itself, a
+    /// list answer neither, and selecting the session asks again (`showSelected`). Its
+    /// answer, should it come later, is dropped: its pending entry goes. The server holds the
+    /// attachment then, which a second attach answers as a first. The shown session is told
+    /// as a lost view request is, and stays selected: the server did not refuse it. One not
+    /// shown says nothing, as its refusal does. Whether one was given up.
+    fn loseAttaches(self: *Core, now: i64) bool {
+        var lost = false;
+        var it = self.attached.iterator();
+        while (it.next()) |kv| {
+            const wait = switch (kv.value_ptr.*) {
+                .asked => |wait| wait,
+                else => continue,
+            };
+            if (!wait.lost(now)) continue;
+            if (self.pending.get(wait.id)) |p| if (p == .attach) {
+                const held = self.pending.fetchRemove(wait.id).?;
+                freePending(self.gpa, held.value);
+            };
+            kv.value_ptr.* = .refused;
+            if (self.isSelected(kv.key_ptr.*)) self.noteError("no_answer", "the server did not send the session's screen");
+            lost = true;
+        }
+        return lost;
     }
 
     /// Give up the view request whose answer is lost (`viewLost`), as one that failed:
