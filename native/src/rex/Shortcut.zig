@@ -176,12 +176,13 @@ fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
     };
     const shown = eqlOpt(in.session, target.session);
 
-    // The session's screen has not come: a shown one's is on its way (the core asks for it when it
-    // shows a session); selecting one that is not shown asks for it, again at each attempt, also
-    // after its tab list failed to come. Until it comes the session may still turn out to be gone,
-    // and a tab shortcut's tab too: the session is selected first, and its tab only once its tabs
-    // are known, so a closed tab is offered the others without a `selectWindow` the server refuses.
-    const tabs = session.tabs orelse return if (late) .stalled else if (shown) .wait else .selectSession;
+    // The session's screen has not come: selecting the session asks for it, at each attempt, also
+    // after its tab list failed to come. Selecting the shown one asks again only when its screen is
+    // not on its way (#558): the core asks for it when it shows a session. Until it comes the session
+    // may still turn out to be gone, and a tab shortcut's tab too: the session is selected first, and
+    // its tab only once its tabs are known, so a closed tab is offered the others without a
+    // `selectWindow` the server refuses.
+    const tabs = session.tabs orelse return if (late) .stalled else .selectSession;
     const want = target.tab orelse return if (shown) .ready else if (late) .stalled else .selectSession;
     if (!contains(tabs, want)) {
         for (tabs) |t| try choices.append(gpa, .{ .session = session.session, .tab = t });
@@ -340,13 +341,14 @@ test "a tab that does not show in time stalls" {
     try expectStep(.ready, tabInput("\"connected\":true,\"waited_ms\":20000,\"session\":\"" ++ session_a ++ "\",\"tab\":\"" ++ tab_a2 ++ "\""));
 }
 
-test "a shown session whose tabs are not known yet waits for them" {
-    // Shown: the core already asks for its screen.
+test "a shown session whose tabs are not known is selected again, which asks for its screen" {
+    // Shown, its screen on its way or failed: selecting it again asks the core for its screen, which
+    // asks the server only when none is on its way (#558). Each attempt sends it once.
     const input =
         \\{"target":{"remote":"remote:r","session":"session:a","tab":"window:a1"},"saved":["remote:r"],
         \\ "connected":true,"sessions":[{"session":"session:a","tabs":null}],"session":"session:a"
     ;
-    try expectStep(.wait, input ++ "}");
+    try expectStep(.selectSession, input ++ "}");
     try expectStep(.stalled, input ++ ",\"waited_ms\":20000}");
 }
 
@@ -430,12 +432,13 @@ test "input of another shape is an error" {
 }
 
 test "a session shortcut waits for its session's screen before it is ready" {
-    // The session shows, but its screen (its tabs) has not come: not ready yet (#555 review 1).
+    // The session shows, but its screen (its tabs) has not come: not ready yet (#555 review 1). It is
+    // selected again, which asks for its screen if it failed to come (#558).
     const head =
         \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
         \\ "sessions":[{"session":"session:a","tabs":["window:a1"]},{"session":"session:b","tabs":null}],"session":"session:b"
     ;
-    try expectStep(.wait, head ++ "}");
+    try expectStep(.selectSession, head ++ "}");
     try expectStep(.stalled, head ++ ",\"waited_ms\":20000}");
 }
 
@@ -482,12 +485,12 @@ test "a tab shortcut selects its session before its tab, so a closed tab sends n
         \\ "session":"session:a","tab":"window:a1","sessions":[{"session":"session:a","tabs":["window:a1"]},
     ;
     try expectStep(.selectSession, head ++ "{\"session\":\"session:b\",\"tabs\":null}]}");
-    // Shown, its screen on its way: wait for it, still with no selectWindow.
+    // Shown, its screen on its way or failed: the session again (#558), still with no selectWindow.
     const shown =
         \\{"target":{"remote":"remote:r","session":"session:b","tab":"window:gone"},"saved":["remote:r"],"connected":true,
         \\ "session":"session:b","sessions":[{"session":"session:a","tabs":["window:a1"]},
     ;
-    try expectStep(.wait, shown ++ "{\"session\":\"session:b\",\"tabs\":null}]}");
+    try expectStep(.selectSession, shown ++ "{\"session\":\"session:b\",\"tabs\":null}]}");
     // Its tabs came without the target's: the others are offered, and no tab was asked for.
     const out = try openOf(shown ++ "{\"session\":\"session:b\",\"tabs\":[\"window:b1\"]}]}");
     defer out.deinit();

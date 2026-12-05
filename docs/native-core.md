@@ -731,6 +731,12 @@ lists each session's tabs.
   answer, and its first surface takes it. A session whose attach is still on its way
   (`asked`) is shown when that answer brings its view; one that was refused, or is not
   attached, is asked for again.
+- A `session.view` of the shown session can fail (an error answer is reported, except
+  `session_not_found`) and leave it without its tabs. Selecting the shown session again
+  asks for its view once more while the core holds none and none is on its way; it sends
+  nothing otherwise, so taps cost no requests (#558). A home-screen shortcut's Try Again
+  and a tap on a session header without tabs are such selections. A dropped link needs
+  none: the next bootstrap brings the shown session's view.
 - Intents that name a session:
   - `{"op":"newWindow","session":S}` and `{"op":"selectWindow","session":S,"window":W}`:
     when S is not the selected session, S is shown first as a selection shows it (no

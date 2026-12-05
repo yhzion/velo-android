@@ -58,8 +58,9 @@ class HomeShortcutInstrumentation : Instrumentation() {
         // A Try Again that started with dial 4 takes its own dial's failure, not an earlier one's (#555 review).
         check(step(false, saved, null, null, failureDial = 3, sinceDial = 4)?.step == ShortcutStep.Wait)
         check(step(false, saved, null, null, failureDial = 4, sinceDial = 4)?.step == ShortcutStep.Offline)
-        // A session shown before its screen came is not open yet; with its screen, and no tab, it is.
-        check(step(true, saved, tab.session, null, tabs = null, target = session)?.step == ShortcutStep.Wait)
+        // A session shown before its screen came is not open yet: it is selected again, which asks for its screen when
+        // none is on its way (#558). With its screen, and no tab, it is open.
+        check(step(true, saved, tab.session, null, tabs = null, target = session)?.step == ShortcutStep.SelectSession)
         check(step(true, saved, tab.session, null, tabs = emptyList(), target = session)?.step == ShortcutStep.Ready)
         // A session not shown whose tabs did not come is selected again, which asks for its screen.
         check(step(true, saved, null, null, tabs = null)?.step == ShortcutStep.SelectTab)
