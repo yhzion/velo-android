@@ -251,9 +251,11 @@ internal fun Modifier.tornGive(tears: FloatTears, block: String): Modifier = lay
 }
 
 /**
- * What a tiled pane's card does for its tear-off, over its terminal [view]: it copies the terminal as a pull begins,
- * for the picture drawn once the pane is off ([TornPanes]), and while the pane is off it dims its tiled place with
- * the scrim that lies under a floating pane (#566). The place stays the pane's, and the panes beside it stay as they are.
+ * What a tiled pane's card does for its tear-off, over all of it, the terminal [view] and the handle: it copies the
+ * terminal as a pull begins, for the picture drawn once the pane is off ([TornPanes]), and while the pane is off it
+ * dims its tiled place with the scrim that lies under a floating pane (#566). The place stays the pane's, and the panes
+ * beside it stay as they are. Dimmed, it takes the touches that begin on it: the finger that holds the pane went down
+ * before and keeps its handle, and until the state answers the tear sent no second one, no menu and no key starts here.
  */
 @Composable
 internal fun BoxScope.TornFrom(tears: FloatTears, block: String, view: PaneSurfaceView?) {
@@ -262,7 +264,7 @@ internal fun BoxScope.TornFrom(tears: FloatTears, block: String, view: PaneSurfa
         // A copy that fails (no frame yet, the surface went) leaves the picture empty: the pane's frame alone.
         snapshotFlow { tears.of(block) }.collectLatest { tear -> if (tear != null && tear.still == null) tear.still = v.still(1f)?.asImageBitmap() }
     }
-    if (tears.of(block)?.off == true) Box(Modifier.matchParentSize().background(VeloTheme.colors.scrim).testTag("torn-from"))
+    if (tears.of(block)?.off == true) Box(Modifier.matchParentSize().background(VeloTheme.colors.scrim).testTag("torn-from").pointerInput(Unit) {})
 }
 
 /** A torn-off pane's box in the pane area: [FloatTear.size] of it each way, starting at [FloatTear.at], kept on the area to the px as a floating pane's is ([floatBox]). */
@@ -286,6 +288,8 @@ private fun Modifier.tornBox(tear: FloatTear): Modifier = layout { measurable, c
  * own scale from the top corner (the text keeps its size, and what does not fit is cut, as the floating pane will cut
  * it), and the handle's pill where the finger holds it. It takes the touches on it, so that none falls through to the
  * panes under it, and it is nothing a screen reader finds: the pane is still its tiled one until the state says so.
+ * It has no handle and no grip of its own: the floating layer has no name before the state has it, so nothing moves
+ * or resizes the pane between the tear sent and its answer.
  */
 @Composable
 internal fun TornPanes(tears: FloatTears, focused: String?, radius: Dp, focusMark: () -> Float) {

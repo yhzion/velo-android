@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import android.view.View
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -102,7 +103,7 @@ class PaneTearOffTest {
 
     private fun show(
         shown: WindowInfo, direction: LayoutDirection = LayoutDirection.Ltr, controls: Boolean = true, preview: Boolean = false, haptics: Boolean = false,
-        focused: String? = "a", width: Dp = 400.dp, height: Dp = 600.dp,
+        focused: String? = "a", width: Dp = 400.dp, height: Dp = 600.dp, inset: Dp = 0.dp,
     ) {
         window = shown
         linked = controls
@@ -114,7 +115,8 @@ class PaneTearOffTest {
             view = LocalView.current
             CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalFloatResizeRules provides sizing, LocalLayoutDirection provides direction) {
                 VeloTheme {
-                    Box(Modifier.size(width, height)) {
+                    // The pane area starts [inset] from the left and twice that from the top of the window.
+                    Box(Modifier.padding(start = inset, top = inset * 2).size(width, height)) {
                         WindowPanes(conn, window, focus, 4.dp, 4.dp, input, preview = preview, controls = linked, haptics = haptics,
                             handles = if (handled) PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}) else null,
                             returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
@@ -330,14 +332,57 @@ class PaneTearOffTest {
         assertEquals(0, torn())
     }
 
-    @Test fun aSecondTearOfThePaneIsNotEndedByTheFirstOnesWait() {
+    @Test fun untilTheTearSentIsAnsweredThePanesPlaceAndItsPictureTakeNoTouch() {
+        show(row)
+        // The picture is put over pane 2's handle: its box is 200..400 by 0..300 px.
+        tearsTo(0.5f, 0f)
+        tearOffAndLetGo()
+        assertEquals(1, floats().size)
+        assertEquals(listOf(200.dp, 0.dp, 200.dp, 300.dp), tornBox())
+        // The request is on the way. A second pull of the pane's handle, at its dimmed place, tears nothing off again:
+        // the server would refuse a pane that floats already.
+        tearOffAndLetGo()
+        assertEquals(1, floats().size)
+        assertEquals(listOf(200.dp, 0.dp, 200.dp, 300.dp), tornBox())
+        // Nor does a tap or a long press of it open anything.
+        handle(1).performTouchInput { click() }
+        handle(1).performTouchInput { longClick() }
+        compose.waitForIdle()
+        // And the picture is no pane yet: it has no handle to move it by, and what it covers is not touched through it.
+        handle(2).performTouchInput { click() }
+        compose.onNodeWithTag("torn-pane").performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.5,"y":0.0}"""), sent())
+        // The server refused it: the pane is at its tiled place alone, and its handle is its own again.
+        outwait()
+        assertEquals(0, torn())
+        handle(2).performTouchInput { click() }
+        handle(1).performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("b", "a"), taps)
+        tearOffAndLetGo()
+        assertEquals(2, floats().size)
+    }
+
+    @Test fun aLaterTearOfThePaneIsNotEndedByAnEarlierOnesWait() {
         show(row)
         tearsTo(0.25f, 0.3f)
         tearOffAndLetGo()
-        // Most of the first wait passes, and the pane is torn off again, to another place.
-        compose.mainClock.advanceTimeBy(FloatMoveWaitMs - 200)
+        // The state has the pane floating, and at once another client puts it back beside pane b: the first tear was
+        // answered, well within its wait.
+        compose.mainClock.advanceTimeBy(200)
+        compose.runOnIdle { window = floated(0.25f, 0.3f) }
         compose.waitForIdle()
-        assertEquals(1, torn())
+        compose.runOnIdle { window = row }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        // The pane is torn off again, to another place, and held while the first wait runs out.
         tearsTo(0.5f, 0.5f)
         handle(1).performTouchInput {
             down(center)
@@ -346,9 +391,9 @@ class PaneTearOffTest {
         }
         compose.waitForIdle()
         assertEquals(listOf(200.dp, 300.dp, 200.dp, 300.dp), tornBox())
-        // The first wait ends while the finger holds the pane: the picture is the second pull's, and stays.
-        compose.mainClock.advanceTimeBy(400)
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
         compose.waitForIdle()
+        // The picture is the second pull's, and stays.
         assertEquals(listOf(200.dp, 300.dp, 200.dp, 300.dp), tornBox())
         handle(1).performTouchInput { up() }
         compose.waitForIdle()
@@ -615,6 +660,24 @@ class PaneTearOffTest {
         assertEquals(false, fake.drags.last().mirrored)
         // The box starts 0.25 from the right: 400 - 100 - 200.
         assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        handle(1).performTouchInput { up() }
+    }
+
+    @Test fun theFingersPlaceIsCountedInThePaneAreaNotInTheWindow() {
+        // The pane area starts at (10, 20) of the window, as it does beside the rail and under the status bar.
+        show(row, inset = 10.dp, width = 380.dp, height = 560.dp)
+        tearsTo(0.25f, 0.25f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        // Pane 1 is 188 px wide: its handle's middle is 94 px into the area, and 32 px down, wherever the area is.
+        assertEquals(FakeFloatMoveRules.Under(94f, 380f, 0.5f, 0.5f, 0f, false), fake.unders[fake.unders.size - 2])
+        assertEquals(FakeFloatMoveRules.Under(32f, 560f, 0.5f, 0f, 32f, false), fake.unders.last())
+        // The box is a share of the area, drawn in it: 95 and 140 px into it, 190 by 280.
+        assertEquals(listOf(105.dp, 160.dp, 190.dp, 280.dp), tornBox())
         handle(1).performTouchInput { up() }
     }
 

@@ -589,15 +589,15 @@ private fun PaneCard(
             modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f },
         )
         if (card != null) PaneStillOver(paneView, preview, card)
-        // Under the handle: the pane's tiled place is dimmed while the pane is off it (#573).
-        if (tear != null) TornFrom(tear.tears, block, paneView)
-        // The last child, so that it lies above the terminal view and takes its touches. A preview draws none.
+        // After the terminal view, so that it lies above it and takes its touches. A preview draws none.
         if (handles != null && !preview) {
             PaneHandle(paneLabel(tabBlocks(window), block) ?: "Pane", haptics, onTap = { handles.onTap(block) }, onLongPress = { handles.onLongPress(block, it) },
                 onMoveToTab = handles.onMoveToTab?.let { toTab -> { toTab(block) } }, move = move, tear = tear?.handle)
             // After the handle: where a pane is so small that the two meet, the grip takes the touch, and makes the pane larger.
             if (resize != null) PaneGrip(paneLabel(tabBlocks(window), block) ?: "Pane", radius, resize)
         }
+        // Over the handle too: while the pane is off its layout its tiled place is dimmed and takes no touch (#573).
+        if (tear != null) TornFrom(tear.tears, block, paneView)
     }
 }
 
