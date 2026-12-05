@@ -1718,7 +1718,9 @@ pub const Core = struct {
     //     is still waited for: on its way it is, whatever the view.
     //   - The link: everything. Its answers come no more, and nothing is asked again.
     //   - An answer that is lost (`AskedBox.lost`): everything of the layer, when its next
-    //     move or resize finds it so.
+    //     move or resize finds it so. Should the answer come that late before either does,
+    //     the box that waits is dropped and not asked: the screen went back to the server's
+    //     box long ago, and a size let go a minute before would be the layer's out of nowhere.
 
     /// What is kept of `layer`, unless the answer it waits for is lost.
     fn askedOf(self: *Core, layer: []const u8) ?*AskedBox {
@@ -1774,7 +1776,8 @@ pub const Core = struct {
 
     /// The answer to the `session.resize_layer` with id `request`: `payload`, which a
     /// refusal has none of. The layer has no request on its way now, so the box that waited
-    /// is asked.
+    /// is asked, unless the answer was waited for no more (`AskedBox.lost`): that box is
+    /// dropped then, and the answer is otherwise taken as any.
     /// With none waiting, a refusal ends the box that was asked. So does an answer without
     /// a revision, and one the held view is as new as already: the server took a box it
     /// had, and no view comes of it. Else the box waits for that view (`settleAsked`). Of
@@ -1785,6 +1788,7 @@ pub const Core = struct {
             const kept = kv.value_ptr;
             if (kept.request != request) continue;
             const layer = kv.key_ptr.*;
+            if (kept.lost(ds.nowMs(self.io))) kept.next = null;
             kept.request = null;
             const view = if (self.view) |*v| v else return self.forgetAsked(layer);
             if (!floatsWithBounds(view, layer)) return self.forgetAsked(layer);

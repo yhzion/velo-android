@@ -7561,6 +7561,46 @@ test "an answer that has not come while a silent link would have been dropped is
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
+test "an answer that comes after all, when it was waited for no more, sends no box that waited (#571)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    core.command(resize_f);
+    try testing.expectEqual(1, queued(core, resize_layer));
+    // The move's answer is 60 s late, and no move or resize of the layer came meanwhile.
+    ageBoxF(core, core_mod.link_dead_ms + 10_000);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    // The resize let go a minute ago is not asked now: the screen has shown the server's box since.
+    try testing.expectEqual(1, queued(core, resize_layer));
+    // The answer itself is taken as any: the move is the layer's box, and the next request builds on it, not on the
+    // view that is older, and not on the size that was dropped.
+    try testing.expectEqual(1, askedBoxes(core));
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.6,\"h\":0.7}");
+    try expectBoxF(core, "0.05,0.25,0.6,0.7");
+    try testing.expectEqual(2, queued(core, resize_layer));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "the request a box that waited goes out as is timed from when it went, not from the request before it (#571)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    core.command(resize_f);
+    // The move's answer comes late, but while it is waited for: the resize goes now.
+    ageBoxF(core, core_mod.link_dead_ms - 1_000);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    // Two seconds on, the resize is not lost: a move waits behind it.
+    ageBoxF(core, 2_000);
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.2,\"y\":0.2}");
+    try testing.expectEqual(2, queued(core, resize_layer));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "a box is not kept past the link it was asked on (#571)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
