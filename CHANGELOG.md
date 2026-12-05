@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Drag a floating pane's handle to move it inside its tab. It snaps to the edges and the middle, and every device on the session shows the move. A screen reader moves it a place at a time.
+- A floating window split into several panes now has a divider between them. Drag it, or use a screen reader, to change their sizes as in a tiled split.
 
 ### Fixed
 
