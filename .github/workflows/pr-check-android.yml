@@ -1,9 +1,10 @@
 name: Pull request check (Android)
 
 # The Android unit tests of release.yml, on the pull request instead of after the tag (#379).
-# Only when app/ or the Gradle build files change; pr-check-native.yml covers native/. The
-# repository is on GitHub Free, so draft pull requests and other paths start no job: the release
-# workflow runs the same tests on the tag. No secrets, no signing, no artifacts.
+# Only when app/, the Gradle build files or a file the tests read outside app/ change;
+# pr-check-native.yml covers native/. The repository is on GitHub Free, so draft pull requests and
+# other paths start no job: the release workflow runs the same tests on the tag. No secrets, no
+# signing, no artifacts.
 #
 # A push to main runs the same tests to fill the dependency cache that pull requests start from
 # (#257). GitHub lets a pull request read the caches of its base branch, and main never reads a
@@ -19,9 +20,25 @@ on:
       - 'gradle/**'
       # ChangeNotesTest compares its max_item_length with MAX_CHANGE_LENGTH.
       - '.github/scripts/changelog.sh'
-      # The SSH question poll's JVM tests read the stand-in rows and the JNI exports (#585).
-      - 'native/src/rex/SshQuestionPoll.zig'
+      # Files outside app/ that the unit tests or app/build.gradle.kts read; UnitTestReadsOnPathsTest
+      # fails when one is missing (#588). Files by name, so a change to native code no test reads
+      # does not run these minutes of tests; a folder where a test builds the name (KeyFeelTest:
+      # native/src/input/$file) or reads every file (licenses/).
+      - 'native/build.zig'
       - 'native/src/jni.zig'
+      - 'native/src/jni_rail.zig'
+      - 'native/src/rex/FloatMove.zig'
+      - 'native/src/rex/Shortcut.zig'
+      - 'native/src/rex/SshQuestionPoll.zig'
+      - 'native/src/input/**'
+      - 'native/src/audio/KeyGate.zig'
+      - 'native/src/audio/KeyMixer.zig'
+      - 'native/src/audio/KeyStream.zig'
+      - 'native/src/audio/KeySynth.zig'
+      - 'VERSION'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'licenses/**'
       - '.github/scripts/gradle-retry.sh'
       - '.github/workflows/pr-check-android.yml'
   pull_request:
