@@ -123,11 +123,14 @@ pub fn snap(origin: f64, size: f64, least_size: f64, reach: f64) f64 {
 /// its end (the x axis in a right-to-left layout), where the grip is at the left and the
 /// finger's way to the right makes the box smaller.
 ///
-/// The axis the finger has not gone along keeps `size`, to the bit: a drag across is not a
-/// change of the height, whatever the least and the stops are. And a box that was smaller
-/// than the least (another client's, or the area got short: with the keyboard up the least
-/// may be all the room) is not brought up to it at a touch. It follows the finger from the
-/// size it was, gets no smaller, and is a box like any other from the least on.
+/// The axis the finger has not gone along at all keeps `size`, to the bit: a drag across is
+/// not a change of the height, whatever the least and the stops are. That is a travel of
+/// exactly 0. From one px on, either way, the edge is snapped as on any drag, and one that
+/// began within reach of a stop is on it, as a move's box is on a place it began near
+/// (`FloatMove.drag`). And a box that was smaller than the least (another client's, or the
+/// area got short: with the keyboard up the least may be all the room) is not brought up
+/// to it at a touch. It follows the finger from the size it was, gets no smaller, and is a
+/// box like any other from the least on.
 pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, least_size: f64, mirrored: bool) f64 {
     if (!(extent > 0) or !std.math.isFinite(travel)) return fit(origin, size, least_size);
     if (travel == 0 and size > 0 and size <= most(origin)) return size;
@@ -332,9 +335,13 @@ test "drag: the axis the finger has not gone along keeps its size, and a box bel
     try expectNear(0.2, drag(0.15, 0.05, 300, 2000, 31.5, lo, false));
     try testing.expectEqual(at(.middle, 0.15, lo).?, drag(0.15, 0.05, 590, 2000, 31.5, lo, false));
     try testing.expectEqual(most(0.15), drag(0.15, 0.05, 9000, 2000, 31.5, lo, false));
-    // A box in its range near a stop: the stop takes it when the finger goes that way, not while it does not.
+    // A box in its range that begins within reach of a stop and off it (another client's size): it stays so only
+    // while the finger has not gone along the axis at all. A travel of one px puts its edge on the stop, whichever
+    // way the px went, as a move's place takes a box that begins within its reach (`FloatMove.drag`). A finger that
+    // goes across wavers, so such a box ends on the stop.
     try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, 0, 1000, 30, 0.2, false));
     try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.34, 1, 1000, 30, 0.2, false));
+    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.34, -1, 1000, 30, 0.2, false));
     // A size that is none is fitted, as before.
     try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0, 0, 1000, 30, 0.2, false));
     try testing.expectEqual(@as(f64, 0.2), drag(0.15, std.math.nan(f64), 0, 1000, 30, 0.2, false));
