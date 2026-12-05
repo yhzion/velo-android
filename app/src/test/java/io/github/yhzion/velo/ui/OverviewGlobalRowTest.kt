@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -132,7 +133,7 @@ class OverviewGlobalRowTest {
      * The stage alone, open, over r1 with the order [order]. With [arrival] r1 is the remote a row on another one came
      * to rest on: its overview is open from the first frame and waits for the session landed on.
      */
-    private fun stage(order: GlobalOrder, state: UiState = onA, arrival: Arrival? = null): HostConnection {
+    private fun stage(order: GlobalOrder, state: UiState = onA, arrival: Arrival? = null, open: Boolean = true): HostConnection {
         live = order
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val source = GlobalSource(
@@ -144,6 +145,7 @@ class OverviewGlobalRowTest {
                 OtherCard(row, connected = true, ActivityReadState(), remote = if (slot.remote == "r1") "one" else "two", session = session.label)
             },
             elsewhere = { slot, arrival -> elsewhere += slot to arrival; true },
+            pageOrder = { live.copy(slots = live.slots.filter { it.tab != null }) },
         )
         compose.setContent {
             view = LocalView.current
@@ -154,7 +156,7 @@ class OverviewGlobalRowTest {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.fillMaxSize()) {
                         val now = c.state
-                        val selected = now.windows.firstOrNull { it.id == now.window }
+                        val selected = shownWindow(now)
                         val strip = remember {
                             StripSource(remotes = {
                                 stripRemotes(listOf(
@@ -177,6 +179,7 @@ class OverviewGlobalRowTest {
             return c
         }
         settle()
+        if (!open) return c
         compose.runOnIdle { overview.open() }
         settle()
         assertEquals("the overview is open", 1f, overview.progress, 0f)
@@ -653,9 +656,8 @@ class OverviewGlobalRowTest {
         assertEquals(NoHaptic, step(3))
     }
 
-    @Test fun landingOnAnotherRemoteActivatesIt() {
+    private fun workspaceWithTwoRemotes(rules: FakeGlobalTabRules, pages: Boolean): AppController {
         // The workspace over two remotes, with the order the test chose.
-        val rules = FakeGlobalTabRules()
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), rules)
             .also { this.app = it }
         app.addRemote("one", "https://one.example.ts.net")
@@ -668,6 +670,7 @@ class OverviewGlobalRowTest {
         two.publish(other)
         // a1 a2 a+ | c1 c+: the other remote's tab is the fourth card.
         rules.order = orderOf(Triple(first.id, "a", listOf("a1", "a2")), Triple(second.id, "c", listOf("c1")), shown = 1)
+        if (pages) rules.order = rules.order.copy(slots = rules.order.slots.filter { it.tab != null })
         compose.setContent {
             view = LocalView.current
             val active = checkNotNull(app.active)
@@ -681,6 +684,14 @@ class OverviewGlobalRowTest {
         }
         settle()
         assertSame(one, app.active)
+        return app
+    }
+
+    @Test fun landingOnAnotherRemoteActivatesIt() {
+        val rules = FakeGlobalTabRules()
+        val app = workspaceWithTwoRemotes(rules, pages = false)
+        val (first, second) = app.rows
+        val two = app.connectionOf(second)
         compose.onNodeWithTag("rail-overview").performClick()
         settle()
         // The workspace asked the rules for the order of every remote's tabs, with the New Tab cards.
@@ -702,6 +713,111 @@ class OverviewGlobalRowTest {
         compose.onNodeWithContentDescription("Session gamma, 1 tab").assert(isSelected())
         compose.onNodeWithContentDescription("New Tab in session alpha on one").assertExists()
         assertEquals("nothing more was sent", 1, sent("selectWindow").size)
+    }
+
+    /** Three separate contacts on the closed terminal stage, moving together, then lifting or being cancelled by Android. */
+    private fun page(left: Boolean, cancel: Boolean = false, released: () -> Unit = {}, held: () -> Unit = {}) {
+        val node = compose.onNodeWithTag("overview-stage")
+        node.performTouchInput {
+            val from = width * if (left) 0.82f else 0.18f
+            val dx = width * if (left) -0.64f else 0.64f
+            fun position(id: Int, step: Int) = Offset(from + dx * step / 8, height * (0.4f + id * 0.1f))
+            for (id in 0..2) down(id, position(id, 0))
+            for (step in 1..8) {
+                for (id in 0..2) updatePointerTo(id, position(id, step))
+                move()
+            }
+        }
+        compose.waitForIdle()
+        held()
+        compose.mainClock.autoAdvance = false
+        node.performTouchInput {
+            if (cancel) cancel() else for (id in 2 downTo 0) up(id)
+        }
+        compose.runOnUiThread { released() }
+        compose.mainClock.autoAdvance = true
+        settle()
+    }
+
+    @Test fun workspaceSwipesCrossSessionsInBothDirections() {
+        val c = stage(all, open = false)
+        page(left = true) {
+            compose.onNodeWithTag("other-card-tile-b1", useUnmergedTree = true).assertIsDisplayed()
+            assertTrue(sent("selectWindow").isEmpty())
+        }
+        assertEquals(listOf("""{"op":"selectWindow","session":"b","window":"b1"}"""), sent("selectWindow"))
+        compose.runOnIdle { c.publish(onB("b1")) }
+        settle()
+        page(left = false)
+        assertEquals("""{"op":"selectWindow","session":"a","window":"a2"}""", sent("selectWindow").last())
+        assertEquals(2, sent("selectWindow").size)
+        assertFalse(overview.isOpen)
+    }
+
+    @Test fun workspacePageCancelsAndNeverSubstitutesANewNeighbor() {
+        val connection = stage(all, open = false)
+        page(left = true, cancel = true)
+        page(left = true) { compose.runOnIdle { live = orderOf(a, c) } }
+        assertTrue(sent("selectWindow").isEmpty())
+        assertTrue(elsewhere.isEmpty())
+        compose.runOnIdle { live = all }
+        page(left = true, released = { live = orderOf(a, c) })
+        assertTrue(sent("selectWindow").isEmpty())
+        assertTrue(elsewhere.isEmpty())
+        compose.runOnIdle { live = all }
+        page(left = true) { compose.runOnIdle { connection.publish(onA.copy(status = "disconnected")) } }
+        assertTrue(sent("selectWindow").isEmpty())
+        assertFalse(overview.isOpen)
+    }
+
+    @Test fun workspaceWithoutGlobalTabsKeepsLocalPagingAndStopsAtBothEnds() {
+        val c = stage(GlobalOrder.Empty, open = false)
+        page(left = true)
+        assertTrue(sent("selectWindow").isEmpty())
+        page(left = false)
+        assertEquals(listOf("""{"op":"selectWindow","session":"a","window":"a1"}"""), sent("selectWindow"))
+        compose.runOnIdle { c.publish(onA.copy(window = "a1", focused = "block:a1")) }
+        settle()
+        page(left = false)
+        assertEquals(1, sent("selectWindow").size)
+    }
+
+    @Test fun workspaceStartsAtTheDrawnWindowWhileServerSelectionIsMissing() {
+        // The session list remembers a2. The actual workspace falls back to its first window, a1.
+        stage(all, state = onA.copy(window = null), open = false)
+        page(left = true)
+        assertEquals(listOf("""{"op":"selectWindow","session":"a","window":"a2"}"""), sent("selectWindow"))
+    }
+
+    @Test fun workspaceSwipeActivatesTheDestinationRemoteOnlyOnRelease() {
+        val rules = FakeGlobalTabRules()
+        val app = workspaceWithTwoRemotes(rules, pages = true)
+        val (one, two) = app.rows.map { app.connectionOf(it) }
+        ShadowVeloCore.commands.clear()
+        page(left = true) {
+            assertSame(one, app.active)
+            assertTrue(sent("selectWindow").isEmpty())
+            assertTrue(rules.inputs.any { "\"newTabs\":false" in it })
+        }
+        assertSame(two, app.active)
+        assertEquals(listOf("""{"op":"selectWindow","session":"c","window":"c1"}"""), sent("selectWindow"))
+        compose.onNodeWithContentDescription("Session gamma, 1 tab").assertDoesNotExist()
+        page(left = true)
+        assertEquals(1, sent("selectWindow").size)
+        page(left = false)
+        assertSame(one, app.active)
+        assertEquals("""{"op":"selectWindow","session":"a","window":"a2"}""", sent("selectWindow").last())
+        assertEquals(2, sent("selectWindow").size)
+    }
+
+    @Test fun workspaceStaysOnItsRemoteWhenTheDestinationDisconnects() {
+        val app = workspaceWithTwoRemotes(FakeGlobalTabRules(), pages = true)
+        val (one, two) = app.rows.map { checkNotNull(app.connectionOf(it)) }
+        ShadowVeloCore.commands.clear()
+        // The fake order still names the remote. The final activation must check its live connection.
+        page(left = true, released = { two.publish(other.copy(status = "disconnected")) })
+        assertSame(one, app.active)
+        assertTrue(sent("selectWindow").isEmpty())
     }
 
     private companion object {

@@ -137,6 +137,20 @@ class GlobalTabsTest {
     }
 
     @Test
+    fun workspaceNeighborsUseTheDisplayedOrderAndScopeRepeatedIdsToTheirRemote() {
+        val left = GlobalSlot("left", "session", "tab", 0)
+        val first = GlobalSlot("current", "session", "first", 1)
+        val last = GlobalSlot("current", "session", "tab", 1)
+        val right = GlobalSlot("right", "session", "tab", 2)
+        val order = GlobalOrder(listOf(left, first, last, right), 1)
+        // A local reorder is already displayed while the server still reports its previous order.
+        val displayed = listOf("tab", "first")
+        assertEquals(PageNeighbors(last, left, first), pageNeighbors(order, "current", "session", displayed, "tab"))
+        assertEquals(PageNeighbors(first, last, right), pageNeighbors(order, "current", "session", displayed, "first"))
+        assertEquals(null, pageNeighbors(order, "current", "session", displayed, "gone"))
+    }
+
+    @Test
     fun theCoresAnswerReadsBack() {
         val order = readGlobalOrder(
             """{"slots":[{"remote":"r-mac","session":"session:b","tab":"window:b2","group":0},""" +

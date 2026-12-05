@@ -175,6 +175,28 @@ internal fun GlobalSlot.isAt(other: GlobalSlot): Boolean = remote == other.remot
 /** The place of the card [slot] names in this order; null when the order has no such card (its remote went, its tab or session closed). */
 internal fun GlobalOrder.find(slot: GlobalSlot): GlobalSlot? = slots.firstOrNull { it.isAt(slot) }
 
+/** The two pages a horizontal workspace gesture can reveal, fixed until the fingers lift. */
+internal data class PageNeighbors(val origin: GlobalSlot, val previous: GlobalSlot?, val next: GlobalSlot?) {
+    fun toward(step: Int): GlobalSlot? = when (step) {
+        -1 -> previous
+        1 -> next
+        else -> null
+    }
+
+    fun isLocal(slot: GlobalSlot) = slot.remote == origin.remote && slot.session == origin.session
+}
+
+/** Use the workspace's displayed tabs inside its session and the wheel's tab-only order at its ends. */
+internal fun pageNeighbors(order: GlobalOrder, remote: String?, session: String?, tabs: List<String>, anchor: String?): PageNeighbors? {
+    val at = tabs.indexOf(anchor)
+    if (session == null || at < 0) return null
+    val places = orderPlaces(order, remote, session, tabs.size)
+    fun local(tab: String) = GlobalSlot(remote.orEmpty(), session, tab, places.group)
+    return PageNeighbors(local(tabs[at]),
+        tabs.getOrNull(at - 1)?.let(::local) ?: places.before.lastOrNull(),
+        tabs.getOrNull(at + 1)?.let(::local) ?: places.after.firstOrNull())
+}
+
 /**
  * The overview's row of every tab (#508), around the shown session's own places: the session [session] on the remote
  * [remote], whose tabs and New Tab card the row draws itself, as it did, at the places 0 until [own]. The cards of the
