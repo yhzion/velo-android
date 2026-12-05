@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Drag a floating pane's handle to move it inside its tab. It snaps to the edges and the middle, and every device on the session shows the move. A screen reader moves it a place at a time.
+- Drag the arc at the corner of the selected floating pane to resize it. Its edge snaps to the tab's edge and middle, and every device on the session shows it. A screen reader resizes it by steps.
 
 ### Fixed
 
