@@ -34,6 +34,7 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.SceneLayer
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.rememberFakeConnection
 import io.github.yhzion.velo.ui.theme.Feel
@@ -562,6 +563,26 @@ class PaneFloatMoveTest {
         val card = compose.onNodeWithTag("pane-2").getUnclippedBoundsInRoot()
         assertEquals(399.dp to 605.dp, card.right to card.bottom)
         assertEquals(199.dp to 302.dp, card.left to card.top)
+    }
+
+    @Test fun aSceneReadsAFloatingPanesPlaceByRulesOfItsOwn() {
+        // The scenes cannot load the core: their layer gives the rules, so that a floating pane with a layer id is read without it.
+        compose.setContent {
+            val conn = rememberFakeConnection(UiState())
+            val context = LocalContext.current
+            val input = remember { TerminalInputView(context) }
+            SceneLayer {
+                VeloTheme {
+                    Box(Modifier.size(400.dp, 600.dp)) {
+                        WindowPanes(conn, one, "f", 4.dp, 4.dp, input, preview = false, controls = true, haptics = false,
+                            handles = PaneHandles(onTap = {}, onLongPress = { _, _ -> }, onMoveToTab = {}),
+                            returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertNull(handle(2).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
     }
 
     @Test fun aPaneBetweenPlacesSaysNoPlace() {
