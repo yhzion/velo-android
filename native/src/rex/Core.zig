@@ -50,12 +50,29 @@ const ticket_wait_ms = 10_000;
 /// with no message at all by `link_dead_ms` it drops the connection and reconnects.
 const link_probe_ms = 30_000;
 pub const link_dead_ms = 50_000;
-/// A `session.view` of the selected session not answered this long after it went out,
-/// while the link brought other messages, is lost (#600): it is given up as a failed one
-/// is. An answer takes well under a second. Shorter than a home-screen shortcut's wait
-/// (`Shortcut.late_ms`, 20 s), so that the Try Again it then offers asks again. A link that
-/// brought nothing since is the link watch's to judge.
+/// A `session.view` of the selected session not answered this long after it went out is
+/// lost (#600) once the server is known to have read it, and given up as a failed one is.
+/// An answer takes well under a second. Shorter than a home-screen shortcut's wait
+/// (`Shortcut.late_ms`, 20 s), with `view_after_ms` and the list's way there and back, so
+/// that the Try Again it then offers asks again.
 pub const view_lost_ms = 15_000;
+/// The server read a view request once it answered one sent after it on the same link:
+/// a link keeps the order of what it carries, however long it stalled. The view's own
+/// answer may still be a moment behind, since the server answers requests side by side;
+/// past this it is lost. It does not wait on the network, only on the server.
+pub const view_after_ms = 2_000;
+
+/// What the writer does when it has nothing to send (`Core.watchLink`).
+pub const Watch = union(enum) {
+    /// The link went silent: drop it.
+    drop,
+    /// A request was queued: send it.
+    sent,
+    /// Something came of the watch: deliver it.
+    deliver,
+    /// Wait this long, or until woken.
+    wait: i64,
+};
 
 const pane_events = @import("PaneEvents.zig");
 
@@ -1168,6 +1185,13 @@ pub const Core = struct {
     /// When the selected session's `session.view` on its way was sent (`ds.nowMs`), for
     /// `view_lost_ms`.
     view_sent_ms: i64 = 0,
+    /// Its request id.
+    view_id: u64 = 0,
+    /// When an answer to a request sent after it first came: the server read it. Null
+    /// before (`view_after_ms`).
+    view_passed_ms: ?i64 = null,
+    /// A `session.list` went after it at its time, to learn whether the server read it.
+    view_probed: bool = false,
     /// The sessions the core does not show, by session id: every listed session but the
     /// selected one, also for a parked core, which shows none (#518).
     follows: std.StringHashMapUnmanaged(*Follow) = .empty,
@@ -1448,13 +1472,18 @@ pub const Core = struct {
         self.heard(incoming);
     }
 
-    /// A control message came: the link is alive, and the message is handled. Then a view
-    /// request whose answer did not come in its time is lost (`loseView`): on a link that
-    /// was quiet, the first thing it brings tells so (#600).
+    /// A control message came: the link is alive, and the message is handled. An answer to
+    /// a request sent after the selected session's view request tells that the server read
+    /// that one (`view_after_ms`); past its time the writer is woken to time the rest. Then a
+    /// view request whose answer is lost is given up (`loseView`, #600).
     fn heard(self: *Core, incoming: protocol.Incoming) void {
         const now = ds.nowMs(self.io);
         self.last_rx_ms = now;
         self.probed = false;
+        if (incoming == .response and self.view_inflight and self.view_passed_ms == null and incoming.response.id > self.view_id) {
+            self.view_passed_ms = now;
+            if (now - self.view_sent_ms >= view_lost_ms) self.lock.signal();
+        }
         self.handleIncoming(incoming);
         _ = self.loseView(now);
     }
@@ -3622,28 +3651,20 @@ pub const Core = struct {
                     self.lock.lock();
                     continue;
                 }
-                const now = ds.nowMs(self.io);
-                const quiet = now - self.last_rx_ms;
-                if (quiet >= link_dead_ms) {
-                    self.lock.unlock();
-                    dropLink(ws);
-                    return;
+                switch (self.watchLink(ds.nowMs(self.io))) {
+                    .drop => {
+                        self.lock.unlock();
+                        dropLink(ws);
+                        return;
+                    },
+                    .sent => continue,
+                    .deliver => {
+                        // As a core call does; then look again.
+                        self.release();
+                        self.lock.lock();
+                    },
+                    .wait => |next| ds.timedWait(&self.lock, @intCast(next)),
                 }
-                if (quiet >= link_probe_ms and self.ready and !self.probed) {
-                    self.probed = true;
-                    self.requestList();
-                    continue;
-                }
-                if (self.loseView(now)) {
-                    // Deliver the failure as a core call does, then wait again.
-                    self.release();
-                    self.lock.lock();
-                    continue;
-                }
-                var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
-                // Only while a view request is on its way: one wake more for it at most.
-                if (self.viewLostIn(now)) |left| next = @min(next, left);
-                ds.timedWait(&self.lock, @intCast(next));
             }
             if (!self.link_up) {
                 self.lock.unlock();
@@ -3666,6 +3687,25 @@ pub const Core = struct {
                 return;
             }
         }
+    }
+
+    /// The writer's turn with nothing to send at `now`, under `lock`: drop a link that went
+    /// silent, ask a quiet one for the list, give up a view request whose answer is lost, or
+    /// say how long to wait.
+    pub fn watchLink(self: *Core, now: i64) Watch {
+        const quiet = now - self.last_rx_ms;
+        if (quiet >= link_dead_ms) return .drop;
+        if (quiet >= link_probe_ms and self.ready and !self.probed) {
+            self.probed = true;
+            self.requestList();
+            return .sent;
+        }
+        if (self.loseView(now)) return .deliver;
+        if (self.probeView(now)) return .sent;
+        var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
+        // Only while a view request is on its way: at its time, and once the server read it.
+        if (self.viewLostIn(now)) |left| next = @min(next, left);
+        return .{ .wait = next };
     }
 
     /// Make the control thread's recv fail, which tears the link down. No close
@@ -5366,28 +5406,50 @@ pub const Core = struct {
             self.view_inflight = true;
             self.view_again = false;
             self.view_sent_ms = ds.nowMs(self.io);
+            self.view_id = self.next_id - 1;
+            self.view_passed_ms = null;
+            self.view_probed = false;
         }
     }
 
     /// Whether the answer of the selected session's view request on its way is lost at
-    /// `now`: `view_lost_ms` went by, and the link brought something since it was sent.
+    /// `now`: `view_lost_ms` went by since it was sent, and `view_after_ms` since the server
+    /// answered one sent after it.
     fn viewLost(self: *const Core, now: i64) bool {
-        return self.view_inflight and now - self.view_sent_ms >= view_lost_ms and self.last_rx_ms > self.view_sent_ms;
+        if (!self.view_inflight or now - self.view_sent_ms < view_lost_ms) return false;
+        const passed = self.view_passed_ms orelse return false;
+        return now - passed >= view_after_ms;
     }
 
-    /// How long from `now` until the view request on its way counts as lost, for the
-    /// writer's wait; null with none on its way, or on a link that brought nothing since it
-    /// was sent (the link watch decides then). With the view held nothing is timed.
+    /// How long from `now` until the writer looks at the view request on its way again: its
+    /// time (`view_lost_ms`), then `view_after_ms` after the server read it. Null with none on
+    /// its way, and past its time until the server is known to have read it: the answer that
+    /// tells so wakes the writer (`heard`). With the view held nothing is timed.
     pub fn viewLostIn(self: *const Core, now: i64) ?i64 {
         if (!self.view_inflight) return null;
-        const left = self.view_sent_ms + view_lost_ms - now;
+        const due = self.view_sent_ms + view_lost_ms;
+        if (now < due) return due - now;
+        const passed = self.view_passed_ms orelse return null;
+        const left = passed + view_after_ms - now;
         return if (left > 0) left else null;
     }
 
-    /// Give up the view request whose answer is lost (`viewLost`), as one that failed: it is
-    /// reported and nothing waits for it, so selecting the session again asks again. Its
-    /// answer, should it come later, is dropped: its pending entry goes (#600). Whether it
-    /// was given up.
+    /// At its time, a view request the server is not known to have read is followed by a
+    /// `session.list`, once: its answer tells that the server read the view request
+    /// (`view_after_ms`). Whether it was sent. A link that stays silent is the link watch's.
+    fn probeView(self: *Core, now: i64) bool {
+        if (!self.view_inflight or self.view_probed or self.view_passed_ms != null) return false;
+        if (now - self.view_sent_ms < view_lost_ms or !self.ready) return false;
+        self.view_probed = true;
+        self.requestList();
+        return true;
+    }
+
+    /// Give up the view request whose answer is lost (`viewLost`), as one that failed:
+    /// nothing waits for it, so selecting the session again asks again, and with no view
+    /// held it is reported. With a view held the screen is there and nothing is said; the
+    /// next `session_view_changed` asks again. Its answer, should it come later, is dropped:
+    /// its pending entry goes (#600). Whether it was given up.
     pub fn loseView(self: *Core, now: i64) bool {
         if (!self.viewLost(now)) return false;
         var it = self.pending.iterator();
@@ -5397,7 +5459,7 @@ pub const Core = struct {
         } else null;
         if (lost) |id| _ = self.pending.remove(id);
         self.view_inflight = false;
-        self.noteError("no_answer", "the server did not send the session's screen");
+        if (self.view == null) self.noteError("no_answer", "the server did not send the session's screen");
         return true;
     }
 

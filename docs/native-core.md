@@ -749,17 +749,23 @@ lists each session's tabs.
   tap on a session header without tabs are such selections. A dropped link needs none: the
   next bootstrap brings the shown session's view.
 - The shown session is not left without its tabs in three more ways (#600):
-  - A `session.view` of the shown session not answered for `view_lost_ms` (15 s) while
-    the link brings other messages is lost: it is given up as a failed one (`no_answer`
-    is reported, and selecting the session asks again), and its answer, should it come
-    later, is dropped. On a link that brought nothing since it was sent, the link watch
-    decides (`link_probe_ms`, `link_dead_ms`), and the first message the link then brings
-    gives the request up. The writer wakes for it only while one is on its way, once at
-    most; with the view held nothing is timed. 15 s is under a home-screen shortcut's
-    wait (20 s), so the Try Again it offers then asks again. It is not sent again by
-    itself: a server that loses answers on a live link would be asked over and over. A
-    lost `session.attach` answer is not timed: the session waits for it until the link
-    drops.
+  - A `session.view` of the shown session not answered for `view_lost_ms` (15 s) is lost
+    once the server is known to have read it: it answered a request sent after it on the
+    same link, which keeps the order of what it carries however long it stalled, and
+    `view_after_ms` (2 s) went by since, for the server answers requests side by side. So
+    a link back from a stall, which brings the events made meanwhile before the answer,
+    does not lose it. At its time, with no such answer yet, the writer sends one
+    `session.list` to learn it; a link that stays silent is the link watch's
+    (`link_probe_ms`, `link_dead_ms`). A lost request is given up as a failed one: its
+    answer, should it come later, is dropped, and selecting the session asks again.
+    Without a view `no_answer` is reported; with one the screen is there, nothing is
+    said, and the next `session_view_changed` asks again. The writer wakes for it only
+    while one is on its way (at its time, and once the server read it); with the view
+    held nothing is timed. 15 s and 2 s are under a home-screen shortcut's wait (20 s),
+    so the Try Again it offers then asks again. It is not sent again by itself: a server
+    that loses answers on a live link would be asked over and over. A lost
+    `session.attach` answer is not timed: the session waits for it until the link drops
+    (#602).
   - A follow's view of the shown session that comes while the core holds none of its
     own (its own request failed, or is on its way) is its own view at once, as when a
     session is selected with it (`adopt`), and one `session.view` is sent unless one is
