@@ -682,7 +682,8 @@ const Pending = union(enum) {
     /// A `view` given up without a word while the view was held (`Core.giveUp`, #613): its
     /// answer, should it come after all, is taken as an update. It is no longer timed.
     late_view: u64,
-    /// A `follow_view` given up so (its id). Owned.
+    /// A `follow_view` given up (its id): given up without a word, with a view held or
+    /// none. Owned.
     late_follow: []u8,
     /// `session.move_window` of a tab reorder, with the session it moved a tab in. Owned.
     window_moved: []u8,
@@ -4410,10 +4411,13 @@ pub const Core = struct {
                 self.applyView(payload, null, .update);
                 if (self.view_inflight) self.view_again = again;
             },
+            // With a view or none: a follow's loss is told to nobody. Taken as its answer
+            // would have been, the view of the selected session too.
             .late_follow => |session| {
                 const follow = self.follows.get(session) orelse return;
-                if (follow.view == null or err != null) return;
+                if (err != null) return;
                 self.applyFollowView(follow, payload orelse .null);
+                if (self.adoptsFollowed(follow)) self.adopt();
             },
             .window_transferred => |m| {
                 if (err) |e| return self.noteResponseError(e);
@@ -4442,11 +4446,7 @@ pub const Core = struct {
                 // A failure is nothing the user did; a destroyed session is reported by
                 // its own event.
                 if (err == null) self.applyFollowView(follow, payload orelse .null);
-                // The selected session, attached, holds no view of its own (its own request
-                // failed, or is on its way): the followed one is its own now, as when a session
-                // is selected with it (`adopt`), and the follow ends (#600).
-                if (follow.view != null and self.isSelected(session) and self.view == null and
-                    self.isAttached(session)) return self.adopt();
+                if (self.adoptsFollowed(follow)) return self.adopt();
                 // Read again only for a change the answer does not hold.
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else false;
                 const again = follow.again;
@@ -5460,6 +5460,14 @@ pub const Core = struct {
     /// the server, and read the view once for what a follow does not keep (the owner of
     /// each block: until that answer a pane counts as not owned, see `installView`).
     /// Without a followed view that answer is the first one.
+    /// The selected session, attached, holds no view of its own (its own request failed,
+    /// or is on its way) and its follow holds one: the followed view is its own now, as
+    /// when a session is selected with it (`adopt`), and the follow ends (#600).
+    fn adoptsFollowed(self: *const Core, follow: *const Follow) bool {
+        return follow.view != null and self.isSelected(follow.session) and self.view == null and
+            self.isAttached(follow.session);
+    }
+
     fn adopt(self: *Core) void {
         const session = self.selected orelse return;
         if (self.follows.get(session)) |follow| if (follow.view) |view| {
@@ -5721,8 +5729,8 @@ pub const Core = struct {
     ///   next change. Nothing is said.
     /// - A followed session's view request, so too: read again if a change came meanwhile
     ///   (`Follow.again`) or a newer revision than the view held is known, else nothing is
-    ///   asked until the next change. With a view held its late answer is taken
-    ///   (`late_follow`).
+    ///   asked until the next change or list. Its late answer is taken (`late_follow`),
+    ///   with a view held or none: nothing was said of it.
     ///
     /// `said`: the shown session was told of a loss in this turn. Returns what to keep under
     /// the request's id for its late answer (`keepLate`), which owns what `p` owned; with
@@ -5772,11 +5780,13 @@ pub const Core = struct {
                 const follow = self.follows.get(session) orelse return null;
                 if (!follow.inflight) return null;
                 follow.inflight = false;
+                // Not read on this connection after all: the next list asks again.
+                follow.asked = false;
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else follow.want_revision >= 0;
                 const again = follow.again;
                 follow.again = false;
                 if (again or behind) self.requestFollowView(follow);
-                return if (follow.view != null) .{ .late_follow = session } else null;
+                return .{ .late_follow = session };
             },
             else => {},
         }

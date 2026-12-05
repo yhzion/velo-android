@@ -840,15 +840,18 @@ lists each session's tabs.
   - A tab's `process`, `program_status` or `title` read (`Lead.Refresh`) and a followed
     session's `session.view` (`Follow.inflight`): read again if something changed
     meanwhile (for a follow also when a newer revision than its view is known), else at
-    the next change.
+    the next change. A follow's view counts as not asked on the connection then
+    (`Follow.asked`): the next list asks for it again.
   - Their late answers are dropped, except a view request's that was given up without a
-    word: the shown session's with a view held, a followed session's with a view. Its
-    answer is taken as an update (`Pending.late_view`, `late_follow`), an older view than
-    the one held dropped, and it clears no mark: a request sent after it waits for its
-    own answer. One is kept per view, and it is forgotten when the answer to a request
-    sent after it comes, when the view goes (another session shown, the follow ended or
-    taken by `adopt`) and when the link drops. A request given up with `no_answer` drops
-    its late answer, so that what was said and what is shown agree.
+    word: the shown session's with a view held, a followed session's with a view or none.
+    Its answer is taken as an update (`Pending.late_view`, `late_follow`), an older view
+    than the one held dropped, and it clears no mark: a request sent after it waits for
+    its own answer. A followed view taken so is the selected session's when its answer
+    would have been (`adopt`, #600). One is kept per view, and it is forgotten when the
+    answer to a request sent after it comes, when the view goes (another session shown,
+    the follow ended or taken by `adopt`) and when the link drops. A request given up
+    with `no_answer` drops its late answer, so that what was said and what is shown
+    agree.
   - The writer wakes for them only while one is on its way: with none it waits as it did
     before.
 - Intents that name a session:
