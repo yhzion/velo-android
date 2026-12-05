@@ -238,6 +238,38 @@ class PaneFloatMoveTest {
         assertEquals(60.dp to 90.dp, paneAt(2))
     }
 
+    @Test fun aSentPlaceIsOverAsSoonAsTheStateMovesItsLayer() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The state shows the move, and at once, well within the wait, another client puts the layer back.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        // The box this device's move left is the state's again, but the place it sent is not: it was answered.
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        // The same when the layer was drawn no more meanwhile (minimized by another client, and shown again).
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        compose.runOnIdle { window = one.copy(floating = emptyList()) }
+        compose.waitForIdle()
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
     @Test fun aHandleThatLosesItsMoveMidDragSendsNothingAndKeepsNoPlace() {
         show(one)
         dragsTo(0.05f, 0.25f)

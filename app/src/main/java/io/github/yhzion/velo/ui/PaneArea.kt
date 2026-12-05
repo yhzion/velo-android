@@ -223,6 +223,8 @@ internal fun WindowPanes(
             LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.fillMaxSize())
         }
         val floats = drawnFloating(window)
+        // A place that was sent is over once the state has its layer elsewhere, or draws it no more (#567).
+        SideEffect { moves.seen(floats) }
         if (floats.isNotEmpty()) {
             if (dimsDocked(floats, focused)) Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.scrim).testTag("floating-scrim"))
             BoxWithConstraints(Modifier.fillMaxSize()) {

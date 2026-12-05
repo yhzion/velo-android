@@ -82,7 +82,8 @@ internal val FloatingLayer.layerBox: LayerBox
 
 /**
  * A place of a layer that is not the server's: [at], where its box starts. [from] is null while a finger holds it;
- * once sent it is the box the state had then, and the place holds while the state still has that box.
+ * once sent it is the box the state had then, and the place holds while the state still has that box
+ * ([FloatMoves.seen]) and its wait is not over ([FloatMoves.outwait]).
  */
 internal class FloatPlace(val at: Offset, val from: LayerBox?)
 
@@ -125,6 +126,18 @@ internal class FloatMoves {
             forget(layer, place)
         }
         awaitCancellation()
+    }
+
+    /**
+     * The state draws [layers] now. A sent place whose layer is not at the box it left any more is over at once, before
+     * its wait: the state answered it, or another client moved the layer, and when that box is the state's again later
+     * it is not this place's. A place a finger holds stays.
+     */
+    fun seen(layers: List<FloatingLayer>) {
+        if (places.isEmpty()) return
+        for ((layer, place) in places.toMap()) {
+            if (place.from != null && layers.none { it.layer == layer && it.layerBox == place.from }) places.remove(layer)
+        }
     }
 
     /** [layer] is drawn at the server's place again; with [place], only if that is still its own. */

@@ -40,6 +40,35 @@ class FloatMovesTest {
         assertEquals(there, moves.at("layer:f", server))
     }
 
+    @Test fun aSentPlaceIsOverOnceTheStateHasItsLayerAtAnotherBox() {
+        fun drawn(box: LayerBox, layer: String = "layer:f") = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = layer))
+        val moves = FloatMoves()
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        // The state still has the box the place left: the place holds.
+        moves.seen(drawn(server))
+        assertEquals(Offset(0f, 0.3f), moves.at("layer:f", server))
+        // The state moved the layer. When that box is the state's again, the place is not drawn again.
+        moves.seen(drawn(server.copy(x = 0f, y = 0.3f)))
+        assertEquals(there, moves.at("layer:f", server))
+        // So for a layer that is drawn no more, and for one whose box is another layer's now.
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        moves.seen(emptyList())
+        assertEquals(there, moves.at("layer:f", server))
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        moves.seen(drawn(server, layer = "layer:g"))
+        assertEquals(there, moves.at("layer:f", server))
+        // A layer of two panes is at its box in each of them.
+        val box = listOf(0.1f, 0.2f, 0.8f, 0.4f)
+        val two = listOf(FloatingLayer("x", 0.1f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = box), FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = box))
+        moves.sent("layer:s", Offset(0.2f, 0.5f), two[0].layerBox)
+        moves.seen(two)
+        assertEquals(Offset(0.2f, 0.5f), moves.at("layer:s", two[1].layerBox))
+        // A place a finger holds is the finger's, whatever the state draws.
+        moves.follow("layer:f", Offset(0.2f, 0.1f))
+        moves.seen(emptyList())
+        assertEquals(Offset(0.2f, 0.1f), moves.at("layer:f", server))
+    }
+
     @Test fun aLayersBoxIsItsOwnOrThePanesForALayerOfOnePane() {
         assertEquals(server, FloatingLayer("f", 0.15f, 0.15f, 0.7f, 0.7f, layer = "layer:f").layerBox)
         val half = FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = listOf(0.1f, 0.2f, 0.8f, 0.4f))
