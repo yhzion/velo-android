@@ -1762,6 +1762,54 @@ fn receiveFmt(core: *Core, comptime fmt: []const u8, args: anytype) !void {
     const text = try std.fmt.allocPrint(testing.allocator, fmt, args);
     defer testing.allocator.free(text);
     core.receive(text);
+    try expectAwaitedHeld(core);
+}
+
+/// The requests the core times (`Core.awaited`) are its marks' (#613): each is on its way
+/// (`Core.pending`) for a mark that stands, and each mark that stands has its one. A time
+/// that outlived its mark would wake the writer, ask for the list and give up a request
+/// nothing waits for; a mark without one would wait for a lost answer for ever. Checked
+/// after every message a test hands the core (`receiveFmt`) and every writer's turn
+/// (`watchAt`).
+fn expectAwaitedHeld(core: *Core) !void {
+    if (awaitedBroken(core)) |why| {
+        std.debug.print("awaited: {s}\n", .{why});
+        return error.AwaitedNotHeld;
+    }
+}
+
+/// What breaks `expectAwaitedHeld`, if anything.
+fn awaitedBroken(core: *Core) ?[]const u8 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    var views: usize = 0;
+    for (core.awaited.keys(), core.awaited.values()) |id, wait| {
+        if (wait.id != id) return "a time under another request's id";
+        const p = core.pending.get(id) orelse return "a time of a request not on its way";
+        switch (p) {
+            .view => |gen| {
+                if (gen != core.select_gen or !core.view_inflight) return "a time of a view request nothing waits for";
+                views += 1;
+            },
+            .attach => |session| {
+                const state = core.attached.get(session) orelse return "a time of an attach of a session forgotten";
+                if (state != .asked) return "a time of an attach answered or given up";
+            },
+            else => return "a time of a request the core does not time",
+        }
+    }
+    if (core.view_inflight and views != 1) return "a view request on its way without its one time";
+    var it = core.attached.iterator();
+    while (it.next()) |kv| {
+        if (kv.value_ptr.* != .asked) continue;
+        var n: usize = 0;
+        for (core.awaited.keys()) |id| {
+            const p = core.pending.get(id).?;
+            if (p == .attach and std.mem.eql(u8, p.attach, kv.key_ptr.*)) n += 1;
+        }
+        if (n != 1) return "an attach on its way without its one time";
+    }
+    return null;
 }
 
 /// Id of the one pending request of kind `tag`; null when there is none.
@@ -5547,10 +5595,31 @@ fn ageView(core: *Core, ms: i64, passed: ?i64) i64 {
     core.lock.lock();
     defer core.lock.unlock();
     const now = ds.nowMs(core.io);
-    core.view_wait.sent_ms = now - ms;
-    core.view_wait.passed_ms = if (passed) |p| now - p else null;
+    const wait = awaitedView(core) orelse unreachable;
+    wait.sent_ms = now - ms;
+    wait.passed_ms = if (passed) |p| now - p else null;
     core.last_rx_ms = now;
     return now;
+}
+
+/// The time of the selected session's view request on its way (`Core.awaited`), under the
+/// core's lock; null with none.
+fn awaitedView(core: *Core) ?*core_mod.Awaited {
+    for (core.awaited.keys(), core.awaited.values()) |id, *wait| {
+        const p = core.pending.get(id) orelse continue;
+        if (p == .view and p.view == core.select_gen) return wait;
+    }
+    return null;
+}
+
+/// The time of the attach of `session` on its way (`Core.awaited`), under the core's lock;
+/// null with none.
+fn awaitedAttach(core: *Core, session: []const u8) ?*core_mod.Awaited {
+    for (core.awaited.keys(), core.awaited.values()) |id, *wait| {
+        const p = core.pending.get(id) orelse continue;
+        if (p == .attach and std.mem.eql(u8, p.attach, session)) return wait;
+    }
+    return null;
 }
 
 /// One turn of the writer with nothing to send at `now` (`writerMain`), then the delivery
@@ -5560,6 +5629,7 @@ fn watchAt(core: *Core, now: i64) core_mod.Watch {
     const step = core.watchLink(now);
     core.lock.unlock();
     core.requestState();
+    if (awaitedBroken(core)) |why| std.debug.panic("awaited after the writer's turn: {s}", .{why});
     return step;
 }
 
@@ -5589,7 +5659,9 @@ const Waiter = struct {
 fn viewLostIn(core: *Core, now: i64) ?i64 {
     core.lock.lock();
     defer core.lock.unlock();
-    return core.viewLostIn(now);
+    if (!core.view_inflight) return null;
+    const wait = awaitedView(core) orelse return null;
+    return wait.lostIn(now);
 }
 
 /// The revision of the view of the selected session the core holds; null without one.
@@ -6080,14 +6152,11 @@ fn ageAttach(core: *Core, session: []const u8, ms: i64, passed: ?i64) !i64 {
     core.lock.lock();
     defer core.lock.unlock();
     const now = ds.nowMs(core.io);
-    const state = core.attached.getPtr(session) orelse return error.NotAsked;
-    switch (state.*) {
-        .asked => |*wait| {
-            wait.sent_ms = now - ms;
-            wait.passed_ms = if (passed) |p| now - p else null;
-        },
-        else => return error.NotAsked,
-    }
+    const state = core.attached.get(session) orelse return error.NotAsked;
+    if (state != .asked) return error.NotAsked;
+    const wait = awaitedAttach(core, session) orelse return error.NotAsked;
+    wait.sent_ms = now - ms;
+    wait.passed_ms = if (passed) |p| now - p else null;
     core.last_rx_ms = now;
     return now;
 }
