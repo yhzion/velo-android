@@ -1003,8 +1003,8 @@ where `drag` puts its box, feels each place it comes onto (`Feel.Step`), and on 
 sends `moveLayer`. The place sent is the one where the finger lifted (#596): the lift is
 the drag's last step, for a move, a tear-off and a resize alike. The system's last move
 event need not be there. Measured on the emulator, a quick drag's last move was a place
-the system predicted 8 ms ahead of the finger (22 px past the lift), and a short
-`input swipe`'s was up to 80 px short of it; the lift carried the finger's own place
+the system predicted 8 ms ahead of the finger (28 px past the lift), and a short
+`input swipe`'s was up to 102 px short of it; the lift carried the finger's own place
 each time. No speed is added to it. The box moved is as large as it is drawn: a resize on its way has changed
 how far it may go. The place stays drawn until the state has the layer elsewhere, or for
 1500 ms when the server refused it, as a split's ratio does. The wait is `WindowPanes`'s

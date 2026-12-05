@@ -196,7 +196,7 @@ internal fun BoxScope.HandleMark() {
  *
  * The pane is let go where the finger lifted (#596): the lift is the drag's last step. The system's last move event
  * need not be there. It may be a place the system predicted for the frame, up to 8 ms ahead of the finger (measured:
- * 22 px past the lift on a quick drag), or one the finger had left behind before it lifted. The lift carries the
+ * 28 px past the lift on a quick drag), or one the finger had left behind before it lifted. The lift carries the
  * finger's own place, and no speed is added to it: a pane flung is where the finger left it.
  */
 private suspend fun PointerInputScope.detectHandleGestures(
