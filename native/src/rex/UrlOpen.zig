@@ -251,6 +251,7 @@ pub const Pace = struct {
 /// - While Velo is off the screen, as the app says, a request is refused (`there`).
 /// - When Velo comes to the screen over a link that is up, the core sends a mark (`screen`).
 ///   A request read before the mark's answer may have been asked while Velo was away: refused.
+///   A mark that could not be sent is sent again when the next request is read (`again`).
 /// - A request that would open a link stays with the core, which sends a mark after it
 ///   (`check`). The server says when a request ends (`client_performed`, to a connection with
 ///   the event scope `all`), and it sends the next request only then. If neither comes before
@@ -263,6 +264,8 @@ pub const Gate = struct {
     settling: ?u64 = null,
     /// The mark sent after the request the core keeps, until the server answers it.
     checking: ?u64 = null,
+    /// The mark of Velo coming to the screen could not be sent: another is to be sent (`again`).
+    owed: bool = false,
     /// The last mark given out. Marks only count up, also across links.
     last: u64 = 0,
 
@@ -280,6 +283,7 @@ pub const Gate = struct {
     pub fn screen(self: *Gate, shown: bool, link: bool) ?u64 {
         if (shown == self.shown) return null;
         self.shown = shown;
+        self.owed = false;
         self.settling = if (shown and link) self.next() else null;
         return self.settling;
     }
@@ -315,15 +319,27 @@ pub const Gate = struct {
         self.checking = null;
     }
 
-    /// The mark sent when Velo came to the screen could not be sent: nothing is waited for.
+    /// The mark of Velo coming to the screen could not be sent. What the server sent while
+    /// Velo was away may still be on its way, so Velo stays not there until another mark is
+    /// answered (`again`).
     pub fn unsent(self: *Gate, mark: u64) void {
-        if (self.settling == mark) self.settling = null;
+        if (self.settling == mark) self.owed = true;
+    }
+
+    /// The mark to send in place of one that could not be sent, if one is owed. The core asks
+    /// when it reads a request: that request is read before this mark's answer, so it is refused.
+    pub fn again(self: *Gate) ?u64 {
+        if (!self.owed) return null;
+        self.owed = false;
+        self.settling = self.next();
+        return self.settling;
     }
 
     /// The link dropped: its marks get no answer, and the server answered for this client.
     pub fn linkLost(self: *Gate) void {
         self.settling = null;
         self.checking = null;
+        self.owed = false;
     }
 
     fn next(self: *Gate) u64 {
@@ -868,12 +884,36 @@ test "UrlOpen: a dropped link ends what the gate waits for" {
     try testing.expect(gate.there());
     try testing.expectEqual(Gate.Answer.none, gate.answered(mark));
     try testing.expectEqual(Gate.Answer.none, gate.answered(kept));
+}
 
-    // A mark that could not be sent is not waited for.
-    _ = gate.screen(false, true);
+test "UrlOpen: a mark that could not be sent leaves Velo not there until another is answered" {
+    var gate: Gate = .{};
+    try testing.expectEqual(@as(?u64, null), gate.again());
     const unsent = gate.screen(true, true).?;
     gate.unsent(unsent);
+    // What the server sent while Velo was away may still be on its way: nothing opens.
+    try testing.expect(!gate.there());
+    const again = gate.again().?;
+    try testing.expect(again != unsent);
+    try testing.expectEqual(@as(?u64, null), gate.again());
+    try testing.expect(!gate.there());
+    try testing.expectEqual(Gate.Answer.none, gate.answered(unsent));
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(again));
     try testing.expect(gate.there());
+
+    // Velo left meanwhile, or the link dropped: no mark is owed.
+    gate.unsent(gate.screen(false, true) orelse 0);
+    gate.unsent(gate.screen(true, true).?);
+    _ = gate.screen(false, true);
+    try testing.expectEqual(@as(?u64, null), gate.again());
+    gate.unsent(gate.screen(true, true).?);
+    gate.linkLost();
+    try testing.expectEqual(@as(?u64, null), gate.again());
+    try testing.expect(gate.there());
+    // A mark that is no longer the one waited for.
+    const first = gate.check();
+    gate.unsent(first);
+    try testing.expectEqual(@as(?u64, null), gate.again());
 }
 
 test "UrlOpen: a kept request goes to the app when the server answers its mark, unless it is over" {

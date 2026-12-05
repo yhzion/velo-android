@@ -2944,9 +2944,7 @@ pub const Core = struct {
             // up, the core sends a mark: what the server sent while Velo was away is read before
             // the mark's answer, and a request among it is refused (`UrlOpen.Gate`).
             const shown = model.boolean(value) orelse return;
-            if (self.url_gate.screen(shown, self.ready)) |mark| {
-                if (!self.sendUrlMark(mark)) self.url_gate.unsent(mark);
-            }
+            if (self.url_gate.screen(shown, self.ready)) |mark| self.sendScreenMark(mark);
         }
     }
 
@@ -4286,6 +4284,9 @@ pub const Core = struct {
         const call = model.str(model.get(payload, "call_id")) orelse return;
         // The server sends a client one request at a time: the one kept here is over.
         self.dropUrlKept();
+        // A mark of Velo coming to the screen that could not be sent: this request is read
+        // before the answer of the one sent now.
+        if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
         const name = model.str(model.get(payload, "action")) orelse "";
         const url = model.str(model.get(model.get(payload, "args") orelse .null, "url"));
         const session = model.str(model.get(payload, "session_id"));
@@ -4327,6 +4328,12 @@ pub const Core = struct {
             return error.OutOfMemory;
         }
         self.url_kept = .{ .text = text, .call_len = call.len, .requester = from, .kind = @tagName(target) };
+    }
+
+    /// The mark of Velo coming to the screen. One that cannot be sent leaves Velo not there, and
+    /// the core tries again when it reads a request (`UrlOpen.Gate.again`).
+    fn sendScreenMark(self: *Core, mark: u64) void {
+        if (!self.sendUrlMark(mark)) self.url_gate.unsent(mark);
     }
 
     /// A mark is a `server.whoami` sent for its answer's place alone: the answer comes after

@@ -1595,7 +1595,9 @@ that declared no action too. So `Core.performRequested` answers every request:
     `AppController.resumedActivities`). Off screen, a request that would open a link is
     answered `refused` at once (`was_away`). A host that never said so opens nothing.
   - When Velo comes to the screen over a link that is up, the core sends a mark. A request
-    read before its answer may have been asked while Velo was away: `refused` as well.
+    read before its answer may have been asked while Velo was away: `refused` as well. A
+    mark that could not be sent leaves Velo not there, and the core sends another when it
+    reads the next request (`Gate.again`).
   - A request that would open a link stays with the core (`Core.keepUrlOpen`), which sends a
     mark after it. The server says when a request ends with a `client_performed` event (the
     event scope `all` brings it; it names the client, the action and the requester, and no

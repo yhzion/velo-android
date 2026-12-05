@@ -11144,6 +11144,36 @@ test "Core: a request the server sent while Velo was away is refused when it is 
     try testing.expectEqualStrings("{\"call\":\"21\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
 }
 
+test "Core: a mark that could not be sent keeps a late request from opening (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try onScreen(core, false);
+    // Velo comes forward, and the core could not send its mark (out of memory).
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.url_gate.unsent(core.url_gate.screen(true, true).?);
+    }
+    try testing.expectEqual(@as(?u64, null), try pendingId(core, .url_mark));
+    // What waited on the way while Velo was away is refused, and the core sends the mark now.
+    try openRead(core, "19", "https://example.com/late", from_pane);
+    try expectReply(core, "19", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    const mark = (try pendingId(core, .url_mark)).?;
+    try openRead(core, "20", "https://example.com/late-too", from_pane);
+    try expectReply(core, "20", "refused");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try testing.expect((try pendingId(core, .url_mark)).? == mark);
+
+    try answer(core, mark, "{}");
+    try openRequested(core, "21", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"21\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
 test "Core: a request whose caller stopped waiting before the phone read it opens nothing (#559)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
