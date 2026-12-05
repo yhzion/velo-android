@@ -1433,16 +1433,23 @@ pub const Core = struct {
     /// Show `session` (a `session:<uuid>` id). The session shown until now stays attached:
     /// its panes and their streams go, nothing is detached. The shown session selected
     /// again asks for its view once more when the core holds none, as after a `session.view`
-    /// that failed, and none is on its way (#558).
+    /// that failed, and none is on its way (#558). Its attach whose answer was lost is asked
+    /// again also with a view held (#602).
     pub fn selectSession(self: *Core, session: []const u8) void {
         self.lock.lock();
         defer self.release();
         if (self.quit or session.len == 0) return;
         if (self.isSelected(session)) {
             if (self.view) |v| {
-                // A newer revision is known and nothing is on its way: its update was lost
-                // or refused. The user asks for it now (#600).
-                if (v.revision < self.want_revision and !self.view_inflight) self.requestView();
+                if (self.isRefused(session)) {
+                    // The panes of the last connection wait for an attach answer that was
+                    // lost (a fenced core, `resume_pending`): the user asks for it now.
+                    self.showSelected();
+                } else if (v.revision < self.want_revision and !self.view_inflight) {
+                    // A newer revision is known and nothing is on its way: its update was
+                    // lost or refused. The user asks for it now (#600).
+                    self.requestView();
+                }
             } else self.showSelected();
             return;
         }
@@ -3759,7 +3766,8 @@ pub const Core = struct {
             return .sent;
         }
         const view_lost = self.loseView(now);
-        const attach_lost = self.loseAttaches(now);
+        // A view request lost without a view held was told: one notice a turn.
+        const attach_lost = self.loseAttaches(now, view_lost and self.view == null);
         if (view_lost or attach_lost) return .deliver;
         if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
@@ -5289,6 +5297,7 @@ pub const Core = struct {
             // Its answer shows it (`Pending.attach`), or it is given up (`loseAttaches`).
             .asked => {},
             // Refused, or its answer lost: the user asks for it now, so ask the server once more.
+            // A fenced core's panes that wait for it (`resume_pending`) resume on its answer.
             .refused => {
                 self.forgetAttachment(session);
                 self.requestAttach(session);
@@ -5392,6 +5401,13 @@ pub const Core = struct {
     fn isAttached(self: *const Core, session: []const u8) bool {
         const state = self.attached.get(session) orelse return false;
         return state == .attached;
+    }
+
+    /// Whether the server refused `session`'s attach on this connection, or its answer was
+    /// lost (`loseAttaches`).
+    fn isRefused(self: *const Core, session: []const u8) bool {
+        const state = self.attached.get(session) orelse return false;
+        return state == .refused;
     }
 
     /// Ask the server to attach `session`, once per connection: nothing is sent for one
@@ -5536,11 +5552,16 @@ pub const Core = struct {
     /// refused (#602): its entry is refused, so that nothing asks for it again by itself, a
     /// list answer neither, and selecting the session asks again (`showSelected`). Its
     /// answer, should it come later, is dropped: its pending entry goes. The server holds the
-    /// attachment then, which a second attach answers as a first. The shown session is told
-    /// as a lost view request is, and stays selected: the server did not refuse it. One not
-    /// shown says nothing, as its refusal does. Whether one was given up.
-    fn loseAttaches(self: *Core, now: i64) bool {
+    /// attachment then, which a second attach answers as a first. The shown session stays
+    /// selected: the server did not refuse it. It is told as a lost view request is: only
+    /// with no view held, and not when `told` (a lost view request was, in this turn). With
+    /// a view held, a fenced core's panes of the last connection stay and keep waiting for
+    /// an attach answer (`resume_pending`): the one selecting the session asks for resumes
+    /// them (`installView`), which a cleared mark would not. One not shown says nothing, as
+    /// its refusal does. Whether one was given up.
+    fn loseAttaches(self: *Core, now: i64, told: bool) bool {
         var lost = false;
+        var said = told;
         var it = self.attached.iterator();
         while (it.next()) |kv| {
             const wait = switch (kv.value_ptr.*) {
@@ -5553,7 +5574,10 @@ pub const Core = struct {
                 freePending(self.gpa, held.value);
             };
             kv.value_ptr.* = .refused;
-            if (self.isSelected(kv.key_ptr.*)) self.noteError("no_answer", "the server did not send the session's screen");
+            if (self.isSelected(kv.key_ptr.*) and self.view == null and !said) {
+                self.noteError("no_answer", "the server did not send the session's screen");
+                said = true;
+            }
             lost = true;
         }
         return lost;

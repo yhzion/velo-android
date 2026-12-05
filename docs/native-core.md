@@ -645,7 +645,8 @@ Behaviour:
   place. A refused attach of a session that is not shown is not reported and not asked
   again on that connection, unless the user selects the session. An attach whose answer
   is lost (#602, below) is told as a lost view request is: `no_answer` for the shown
-  session, which stays selected, and nothing for one that is not shown.
+  session while no view is held, and it stays selected; nothing for one that is not shown.
+  One notice at most a turn: an attach and a view request lost at once say it once.
 
 ### Sessions and tabs
 
@@ -670,17 +671,23 @@ lists each session's tabs.
     on its way, so attaches asked together ask one list, not one each. A lost attach is
     given up as a refused one: its entry is `refused`, its answer, should it come later,
     is dropped, nothing asks for it again by itself (a list answer neither), and selecting
-    the session asks again. The shown session is told `no_answer` and stays selected, as
-    when its view request is lost: the server did not refuse it. One not shown says
-    nothing. Only the writer gives an attach up, and it wakes for one only while one is
-    on its way.
+    the session asks again. The shown session stays selected, as when its view request is
+    lost: the server did not refuse it. It is told `no_answer` while no view is held, once
+    a turn. With a view held (a fenced core's panes of the last connection,
+    `resume_pending`) nothing is said: the panes keep waiting for an attach answer, and
+    selecting the session asks again also with that view, its answer resuming them. One
+    not shown says nothing; its watched blocks keep waiting for their stream tickets
+    (`retry`) until it is selected. Only the writer gives an attach up, and it wakes for
+    one only while one is on its way.
   - The server holds an attachment as a mark, not a count (measured on
     1.0.0-snapshot.2913): a second `session.attach` on a connection attached already
     answers as the first, with the same client id and the current view; a change still
     brings each event once; one `session.detach` ends it. So a dropped answer leaves the
     server attached while the core holds `refused`: that session's events still come and
-    are read as a session's that is not attached, and with a fence a session that leaves it
-    then is forgotten without a `session.detach`, its events coming until the link drops.
+    are read as a session's that is not attached. With a fence, one that leaves the list
+    then is forgotten without a `session.detach` (`syncAttachments` detaches only an
+    attached one), its events coming until the link drops; one that leaves the fence by
+    a new name or a new prefix is detached as any other (`unlist`, `setFence`).
   - A session that is destroyed, or leaves the list, is forgotten. No `session.detach`
     is sent for it. The only `session.detach` left is for a session that goes on
     existing outside a fence.
