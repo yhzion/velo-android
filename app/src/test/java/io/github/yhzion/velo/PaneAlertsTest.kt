@@ -375,7 +375,8 @@ class PaneAlertsTest {
         assertEquals(OpenPaneStep.Wait, target.openStep(ready.copy(status = "connecting")))
         assertEquals(OpenPaneStep.Gone, target.openStep(ready.copy(sessions = emptyList())))
         assertEquals(OpenPaneStep.SelectSession, target.openStep(ready.copy(session = "elsewhere")))
-        assertEquals(OpenPaneStep.Wait, target.openStep(ready.copy(windows = emptyList())))
+        // The shown session without its tabs is selected again, which asks for them (#600).
+        assertEquals(OpenPaneStep.SelectSession, target.openStep(ready.copy(windows = emptyList())))
         assertEquals(OpenPaneStep.SelectWindow, target.openStep(ready.copy(window = "other")))
         assertEquals(OpenPaneStep.Unzoom, target.openStep(ready.copy(windows = listOf(tab.copy(zoomed = "left")))))
         val minimized = tab.copy(floating = emptyList(), minimizedBlocks = listOf("right"))

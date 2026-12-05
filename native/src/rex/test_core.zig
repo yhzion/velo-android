@@ -5381,6 +5381,488 @@ test "Core: the shown session selected again while a fenced reconnect resumes it
     try testing.expectEqual(@as(usize, 0), tapped_recorder.errors.items.len);
 }
 
+// ------------------------------------------ a shown session left without its screen (#600)
+//
+// The rest of the ways a shown session could stay without its view: a follow's view that
+// comes after the session's own request failed, a change event while the core holds no
+// view, and a view request whose answer never comes.
+
+/// Whether the core holds a view of the selected session of its own (not a follow's).
+fn holdsView(core: *Core) bool {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.view != null;
+}
+
+/// `bootstrapped`, `session:a` shown, then `session:b` selected while the view its follow
+/// asked for is still on its way. Returns the follow's request; the selection's own is the
+/// newest `session.view` of `session:b`.
+fn selectedBeforeItsFollow(recorder: *Recorder, a: std.mem.Allocator, core: *Core) !u64 {
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try answerAttach(core, try screenOfB(a, 7));
+    const follow = try requestId(core, view_method, "\"session:b\"");
+    core.selectSession("session:b");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expect(!holdsView(core));
+    try testing.expect(follow != try requestId(core, view_method, "\"session:b\""));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    return follow;
+}
+
+test "Core: a follow's view that comes after the shown session's own request failed becomes its view (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const follow = try selectedBeforeItsFollow(&recorder, a, core);
+
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+    try testing.expect(!holdsView(core));
+    // The follow's answer comes: its view is the session's own now, as when a session is
+    // selected with a followed view, and the view is read once for its owners.
+    try answer(core, follow, try screenOfB(a, 7));
+    try testing.expect(holdsView(core));
+    try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "Core: a follow's view that comes while the shown session's own request is on its way is its view at once (#600)" {
+    for ([_]bool{ false, true }) |own_fails| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+        const follow = try selectedBeforeItsFollow(&recorder, a, core);
+        const own = try requestId(core, view_method, "\"session:b\"");
+
+        // Installed, and no second request: the own one is still on its way.
+        try answer(core, follow, try screenOfB(a, 8));
+        try testing.expect(holdsView(core));
+        try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+
+        if (own_fails) {
+            // Its failure is reported, and the view stays.
+            try answerError(core, own, "internal");
+            try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+        } else {
+            // An own answer older than the installed view is dropped as any older update
+            // is (`applyView`): nothing is installed under the floating layers' memory
+            // that is older than what it was settled against.
+            try answer(core, own, try tabsView(a, "session:b", 7, "window:b2", &.{
+                .{ .window = "window:b1", .blocks = &.{"block:b1"}, .focused = "block:b1" },
+                .{ .window = "window:b2", .blocks = &.{"block:b2"} },
+            }, false));
+            try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+        }
+        try testing.expect(holdsView(core));
+        try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+        try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+        try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    }
+}
+
+test "Core: a follow's view that comes while the shown session's attach is on its way waits for that answer (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    const follow = try requestId(core, view_method, "\"session:b\"");
+    const views = queuedFor(core, view_method, "session:b");
+    core.selectSession("session:b");
+    try testing.expect(!attachedTo(core, "session:b"));
+
+    // The attach answer brings the view: the follow's is not taken, and nothing is asked.
+    try answer(core, follow, try screenOfB(a, 7));
+    try testing.expect(!holdsView(core));
+    try testing.expectEqual(views, queuedFor(core, view_method, "session:b"));
+    try answerAttach(core, try screenOfB(a, 7));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(views, queuedFor(core, view_method, "session:b"));
+}
+
+test "Core: a change event of the shown session asks for its view when the core holds none and its attach was answered (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+    try testing.expect(!holdsView(core));
+
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    // Another change while that request is on its way asks nothing now.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":10}");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 10));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    // One request at a time: at most the one the change during the request asks for.
+    try testing.expect(queuedFor(core, view_method, "session:b") <= 4);
+}
+
+test "Core: a change event of the shown session whose attach is on its way waits for that answer (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    const follow_views = queuedFor(core, view_method, "session:b");
+    core.selectSession("session:b");
+    try testing.expect(!attachedTo(core, "session:b"));
+
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(follow_views, queuedFor(core, view_method, "session:b"));
+    // The attach answer is older than the change: its view is read once more.
+    try answerAttach(core, try screenOfB(a, 7));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(follow_views + 1, queuedFor(core, view_method, "session:b"));
+}
+
+/// The selected session's view request has been on its way for `ms`. `passed`: an answer to
+/// a request sent after it came that long ago, so the server read the view request; null:
+/// none came. The link brought a message just now, so it is not quiet. Returns now.
+fn ageView(core: *Core, ms: i64, passed: ?i64) i64 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    const now = ds.nowMs(core.io);
+    core.view_sent_ms = now - ms;
+    core.view_passed_ms = if (passed) |p| now - p else null;
+    core.last_rx_ms = now;
+    return now;
+}
+
+/// One turn of the writer with nothing to send at `now` (`writerMain`), then the delivery
+/// of what came of it, as the writer releases the lock.
+fn watchAt(core: *Core, now: i64) core_mod.Watch {
+    core.lock.lock();
+    const step = core.watchLink(now);
+    core.lock.unlock();
+    core.requestState();
+    return step;
+}
+
+/// Whether the writer, at `now`, only waits for the link: no time of a view request.
+fn waitsForLinkOnly(core: *Core, now: i64) bool {
+    const step = watchAt(core, now);
+    return step == .wait and step.wait > core_mod.view_lost_ms;
+}
+
+/// A thread that waits on the core's lock as the writer does, and tells how long it waited.
+const Waiter = struct {
+    const limit_ms = 20_000;
+    ready: bool = false,
+    waited: i64 = limit_ms,
+
+    fn wait(self: *Waiter, core: *Core) void {
+        core.lock.lock();
+        defer core.lock.unlock();
+        self.ready = true;
+        const start = ds.nowMs(core.io);
+        ds.timedWait(&core.lock, limit_ms);
+        self.waited = ds.nowMs(core.io) - start;
+    }
+};
+
+/// How long the writer waits for the view request at `now`, as it adds to its wait.
+fn viewLostIn(core: *Core, now: i64) ?i64 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.viewLostIn(now);
+}
+
+/// The revision of the view of the selected session the core holds; null without one.
+fn heldRevision(core: *Core) ?i64 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return if (core.view) |v| v.revision else null;
+}
+
+/// A message this client does not read: the link talks, nothing else.
+fn chatter(core: *Core) !void {
+    try receiveFmt(core, "{{\"type\":\"nothing_this_client_reads\"}}", .{});
+}
+
+const list_of_a_and_b =
+    \\{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"}]}
+;
+
+/// `showingWithoutScreen`, then `session:b`'s view at revision 7 comes, and a change to
+/// revision 9 asks for it again: that request is left unanswered.
+fn showingAnUpdate(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try showingWithoutScreen(recorder, a);
+    errdefer core.destroy();
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(@as(?i64, 7), heldRevision(core));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    return core;
+}
+
+test "Core: a shown session's view request the server read but did not answer is given up after its time, as a failed one (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    const old = try requestId(core, view_method, "\"session:b\"");
+
+    // A moment before its time it is waited for, the writer waking at its time, and a tap
+    // asks nothing.
+    var now = ageView(core, core_mod.view_lost_ms - 1, 10_000);
+    try testing.expectEqual(core_mod.Watch{ .wait = 1 }, watchAt(core, now));
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+
+    // At its time, with the server's answer to a later request a moment old, the view's
+    // own may still be behind it: nothing is asked, and the writer wakes when it is not.
+    now = ageView(core, core_mod.view_lost_ms, 500);
+    try testing.expectEqual(core_mod.Watch{ .wait = core_mod.view_after_ms - 500 }, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // At its time, that answer long gone by, it is given up as a failed one is: reported,
+    // and nothing waits for it.
+    now = ageView(core, core_mod.view_lost_ms, 10_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("no_answer", recorder.errors.items[0]);
+    try testing.expect(waitsForLinkOnly(core, now));
+    try testing.expect(!holdsView(core));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+
+    // Its answer, should it come now, is dropped.
+    try answer(core, old, try screenOfB(a, 8));
+    try testing.expect(!holdsView(core));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    // Selected again (the shortcut's Try Again, a tap on its header): asked again, and
+    // that answer is taken.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    // With the view held nothing is timed.
+    try testing.expect(waitsForLinkOnly(core, ds.nowMs(core.io)));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "Core: a view request the server is not known to have read asks for the list at its time, and is given up only a while after that answer (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    const lists = queuedFor(core, "session.list", "id");
+    const own = try requestId(core, view_method, "\"session:b\"");
+
+    // A moment before its time nothing is asked: the writer wakes at it.
+    var now = ageView(core, core_mod.view_lost_ms - 1, null);
+    try testing.expectEqual(core_mod.Watch{ .wait = 1 }, watchAt(core, now));
+    try testing.expectEqual(lists, queuedFor(core, "session.list", "id"));
+
+    // At its time no answer to a later request came, only one to a request sent before
+    // it: the server may not have read it yet (a stalled link). The list is asked, once.
+    try answerError(core, own - 1, "not_found");
+    now += 1;
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(lists + 1, queuedFor(core, "session.list", "id"));
+    try testing.expect(waitsForLinkOnly(core, now + 10_000));
+    try testing.expectEqual(lists + 1, queuedFor(core, "session.list", "id"));
+    try chatter(core);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // Its answer: the server read the view request too. That answer may still be a moment
+    // behind it. It wakes the writer, which waits for nothing else then.
+    var waiter: Waiter = .{};
+    {
+        const t = try std.Thread.spawn(.{}, Waiter.wait, .{ &waiter, core });
+        defer t.join();
+        while (true) {
+            core.lock.lock();
+            const ready = waiter.ready;
+            core.lock.unlock();
+            if (ready) break;
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        }
+        try answer(core, try requestId(core, "session.list", "\"id\""), list_of_a_and_b);
+    }
+    try testing.expect(waiter.waited < Waiter.limit_ms / 2);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    now = ds.nowMs(core.io);
+    const left = viewLostIn(core, now) orelse return error.TestExpectedTimed;
+    try testing.expect(left > core_mod.view_after_ms - 1_000 and left <= core_mod.view_after_ms);
+    try testing.expectEqual(core_mod.Watch{ .wait = left }, watchAt(core, now));
+    // That while gone: given up, and a tap asks again.
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + left));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("no_answer", recorder.errors.items[0]);
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    // That request is timed afresh: at its time the list is asked again.
+    now = ageView(core, core_mod.view_lost_ms, null);
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(lists + 2, queuedFor(core, "session.list", "id"));
+}
+
+test "Core: a link back from a stall brings the events made meanwhile before the view's answer, and the answer is taken (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    const own = try requestId(core, view_method, "\"session:b\"");
+
+    const now = ageView(core, 20_000, null);
+    try chatter(core);
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+    // The writer's turn: the list is asked, nothing given up.
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try answer(core, own, try screenOfB(a, 8));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a link back from a stall brings the events made meanwhile before an update's answer, and the update is taken (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+    const update = try requestId(core, view_method, "\"session:b\"");
+
+    const now = ageView(core, 20_000, null);
+    try chatter(core);
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try answer(core, update, try screenOfB(a, 9));
+    try testing.expectEqual(@as(?i64, 9), heldRevision(core));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a lost update of a held view is reported nowhere, and the next change asks again (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+
+    // The screen is there: given up without a word, and nothing is timed any more.
+    const now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try testing.expectEqual(@as(?i64, 7), heldRevision(core));
+    try testing.expect(waitsForLinkOnly(core, now));
+    // The next change asks again, though the revision it knew of is still ahead of the view.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":10}");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 10));
+    try testing.expectEqual(@as(?i64, 10), heldRevision(core));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a held view whose update was lost is asked for again when its session is selected again, once (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+    // While the update is on its way a tap asks nothing.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+
+    // Lost: revision 9 is known, the view is at 7. A tap (the shortcut's Try Again, the
+    // session in the sidebar) asks for it again, once.
+    const now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expectEqual(@as(?i64, 9), heldRevision(core));
+    // The view is what the server last said: a tap asks nothing.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a message that comes before a view request's time leaves it waited for (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+
+    _ = ageView(core, core_mod.view_lost_ms - 2_000, 5_000);
+    try chatter(core);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    // The answer comes in its time: taken, and nothing is timed any more.
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(?i64, null), viewLostIn(core, ds.nowMs(core.io)));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a session left before its view request's time keeps no time of it (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    _ = ageView(core, 10_000, 5_000);
+
+    // `session:a` is shown again: its own request is timed from now, and nothing the
+    // server answered before it counts for it.
+    core.selectSession("session:a");
+    const now = ds.nowMs(core.io);
+    const left = viewLostIn(core, now) orelse return error.TestExpectedTimed;
+    try testing.expect(left > core_mod.view_lost_ms - 5_000 and left <= core_mod.view_lost_ms);
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now + core_mod.view_lost_ms));
+    try answer(core, try requestId(core, view_method, "\"session:a\""), try tabsView(a, "session:a", 2, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try testing.expectEqual(@as(?i64, null), viewLostIn(core, now));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: a session that left the list without a destroy event is no longer followed" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

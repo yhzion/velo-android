@@ -20,8 +20,10 @@ internal fun PaneAddress.openStep(state: UiState): OpenPaneStep {
     if (state.status != "connected") return OpenPaneStep.Wait
     if (state.sessions.none { it.id == session }) return OpenPaneStep.Gone
     if (state.session != session) return OpenPaneStep.SelectSession
-    // The selected session is published before its attach response supplies the view.
-    if (state.windows.isEmpty()) return OpenPaneStep.Wait
+    // The shown session without its tabs is selected again, as a home-screen shortcut's Try Again does: the core
+    // asks for them unless they are on their way (its attach answer, a view request, a reconnect's), and asks
+    // nothing then (#558, #600). The step stays the same while they come, so it is taken once.
+    if (state.windows.isEmpty()) return OpenPaneStep.SelectSession
     val tab = state.windows.firstOrNull { it.id == window } ?: return OpenPaneStep.Gone
     if (block in tab.minimizedBlocks) return OpenPaneStep.Restore
     if (!isPresent(state)) return OpenPaneStep.Gone
