@@ -1152,38 +1152,42 @@ export fn Java_io_github_yhzion_velo_SshNative_forget(env: Env, _: c.jclass, loc
 
 const ssh_poll = @import("rex/SshQuestionPoll.zig");
 
-/// How many remotes questionPollMs reads from the arrays at a time, onto the stack: the timer
-/// asks every 300 ms while a login dials, and the rule needs no list of them.
-const ssh_poll_piece = 16;
-
 /// questionPollMs(remotes: IntArray, reconnectingSince: LongArray, asking: Boolean, now: Long): Long
 /// How long until the next read of the SSH pool's questions, in ms; 0 for no read. One remote
-/// for each place both arrays hold.
+/// for each place both arrays hold, read a piece at a time (`SshQuestionPoll.wire.pollOver`).
 export fn Java_io_github_yhzion_velo_core_VeloCore_questionPollMs(env: Env, _: c.jclass, remotes: c.jintArray, reconnecting_since: c.jlongArray, asking: c.jboolean, now: c.jlong) callconv(.c) c.jlong {
     const n_remotes: usize = if (remotes == null) 0 else @intCast(env.*.*.GetArrayLength.?(env, remotes));
     const n_since: usize = if (reconnecting_since == null) 0 else @intCast(env.*.*.GetArrayLength.?(env, reconnecting_since));
-    const n = @min(n_remotes, n_since);
-    var poll: ssh_poll.Poll = .{};
-    var bits: [ssh_poll_piece]c.jint = undefined;
-    var since: [ssh_poll_piece]c.jlong = undefined;
-    var at: usize = 0;
-    while (at < n) {
-        const k = @min(ssh_poll_piece, n - at);
-        env.*.*.GetIntArrayRegion.?(env, remotes, @intCast(at), @intCast(k), bits[0..k].ptr);
-        env.*.*.GetLongArrayRegion.?(env, reconnecting_since, @intCast(at), @intCast(k), since[0..k].ptr);
-        for (bits[0..k], since[0..k]) |b, s| poll.add(ssh_poll.wire.remote(b, s), now);
-        at += k;
-    }
-    return ssh_poll.wire.pollCode(poll.ms(asking != 0));
+    const arrays: SshPollArrays = .{ .env = env, .remotes = remotes, .since = reconnecting_since };
+    return ssh_poll.wire.pollOver(arrays, n_remotes, n_since, asking != 0, now);
 }
 
-/// firstDialWaits(ssh: Boolean, nodeStarting: Boolean, sshReady: Boolean): Boolean
+/// questionPollMs's two arrays, read as `SshQuestionPoll.wire.pollOver` asks: a region at a time.
+const SshPollArrays = struct {
+    env: Env,
+    remotes: c.jintArray,
+    since: c.jlongArray,
+
+    comptime {
+        if (c.jint != i32 or c.jlong != i64) @compileError("SshQuestionPoll.wire reads jint as i32 and jlong as i64");
+    }
+
+    pub fn bits(a: SshPollArrays, at: usize, out: []i32) void {
+        a.env.*.*.GetIntArrayRegion.?(a.env, a.remotes, @intCast(at), @intCast(out.len), out.ptr);
+    }
+
+    pub fn times(a: SshPollArrays, at: usize, out: []i64) void {
+        a.env.*.*.GetLongArrayRegion.?(a.env, a.since, @intCast(at), @intCast(out.len), out.ptr);
+    }
+};
+
+/// firstDialWaits(sshLogin: Boolean, nodeStarting: Boolean, sshReady: Boolean): Boolean
 /// Whether a remote's first dial waits for the starting node, or an SSH login's for the pool.
 export fn Java_io_github_yhzion_velo_core_VeloCore_firstDialWaits(_: Env, _: c.jclass, ssh_login: c.jboolean, node_starting: c.jboolean, ssh_ready: c.jboolean) callconv(.c) c.jboolean {
     return if (ssh_poll.firstDialWaits(ssh_login != 0, node_starting != 0, ssh_ready != 0)) c.JNI_TRUE else c.JNI_FALSE;
 }
 
-/// dialsWhenSshReady(ssh: Boolean, nodeStarting: Boolean): Boolean
+/// dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
 /// Whether the SSH pool, now running, lets a waiting remote dial.
 export fn Java_io_github_yhzion_velo_core_VeloCore_dialsWhenSshReady(_: Env, _: c.jclass, ssh_login: c.jboolean, node_starting: c.jboolean) callconv(.c) c.jboolean {
     return if (ssh_poll.dialsWhenSshReady(ssh_login != 0, node_starting != 0)) c.JNI_TRUE else c.JNI_FALSE;
