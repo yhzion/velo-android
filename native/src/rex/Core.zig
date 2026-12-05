@@ -614,6 +614,9 @@ const Pending = union(enum) {
     /// `session.resize_layer` of a floating layer's move or resize: its answer says from
     /// which revision on a view shows the box (`Core.asked`).
     layer_box,
+    /// `session.float_block` of intent `float`, with the block it floats (`Core.floating`).
+    /// Owned.
+    float_sent: []u8,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
     /// none. Owned.
@@ -1088,6 +1091,11 @@ pub const Core = struct {
     /// held view may not show yet, by layer id (owned keys): what the layer's next move or
     /// resize builds on (#571, `layerBase`).
     asked: std.StringHashMapUnmanaged(AskedBox) = .empty,
+    /// The panes of the selected session this device asked to float (intent `float`) that
+    /// the held view may still tile, by block id (owned keys), each with the revision its
+    /// answer named, null before the answer: a second `float` of one sends nothing (#573,
+    /// `floatPane`).
+    floating: std.StringHashMapUnmanaged(?i64) = .empty,
     /// Numbers the pane moves. Answers of an older move, or of an Undo (serial 0), leave
     /// `undo_revision` alone.
     move_serial: u64 = 0,
@@ -1261,6 +1269,8 @@ pub const Core = struct {
         self.attached.deinit(gpa);
         self.dropPicked();
         self.asked.deinit(gpa);
+        self.forgetAllFloating();
+        self.floating.deinit(gpa);
         self.follows.deinit(gpa);
         self.leads.deinit(gpa);
         self.stashed.deinit(gpa);
@@ -1480,10 +1490,7 @@ pub const Core = struct {
                 self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction)),
             // With a place, the pane was torn off its layout by its handle (#573): its box starts
             // there, fitted as a move's is (`FloatMove.tornTo`). Without, the usual place.
-            .float => |f| if (self.sessionForCommand()) |session| {
-                const bounds = if (f.at) |at| float_move.tornTo(at[0], at[1]) else float_move.floated;
-                self.sendCommand(protocol.methods.floatBlock, protocol.floatBlock(gpa, session, f.block, bounds));
-            },
+            .float => |f| if (self.sessionForCommand()) |session| self.floatPane(session, f.block, f.at),
             .dock => |block| if (self.sessionForCommand()) |session| {
                 const anchor = if (self.view) |*v| dockAnchor(v, block) else null;
                 if (anchor) |a| {
@@ -1581,6 +1588,67 @@ pub const Core = struct {
     // server's refusal to hide a tab's last panes on screen is never provoked.
 
     const last_on_screen = "the tab's last pane on screen stays";
+
+    /// Intent `float`: one `session.float_block` for `block`, at the usual place or with
+    /// its box starting at `at`, where a finger let go of the pane (#573). A pane this
+    /// device already asked to float, while no view is as new as that answer and the held
+    /// one still tiles it, is asked for no second time: the app shows it tiled until then,
+    /// its menu still offers `Float`, and the server would refuse the pane it floated.
+    fn floatPane(self: *Core, session: []const u8, block: []const u8, at: ?[2]f64) void {
+        const gpa = self.gpa;
+        if (self.floating.contains(block)) return;
+        const bounds = if (at) |place| float_move.tornTo(place[0], place[1]) else float_move.floated;
+        const payload = protocol.floatBlock(gpa, session, block, bounds) catch return;
+        const owned = gpa.dupe(u8, block) catch return gpa.free(payload);
+        if (!self.sendRequest(protocol.methods.floatBlock, payload, .{ .float_sent = owned })) return gpa.free(owned);
+        // Without the note a second request could go out, which is what the server refuses: no harm more.
+        const noted = gpa.dupe(u8, block) catch return;
+        self.floating.put(gpa, noted, null) catch gpa.free(noted);
+    }
+
+    /// The server answered the `float` of `block`: refused, the pane may be asked again.
+    /// Taken, its answer names the revision from which a view shows the pane floating.
+    fn floatAnswered(self: *Core, block: []const u8, payload: ?json.Value, refused: bool) void {
+        const kept = self.floating.getPtr(block) orelse return;
+        const revision = if (refused) null else model.int(model.get(payload orelse .null, "revision"));
+        kept.* = revision;
+        const held: i64 = if (self.view) |v| v.revision else -1;
+        if (revision == null or held >= revision.?) self.forgetFloating(block);
+    }
+
+    /// The held view changed: a pane asked to float is noted no longer when the view is as
+    /// new as its answer, or tiles the pane no more.
+    fn settleFloating(self: *Core) void {
+        const view = self.view orelse return self.forgetAllFloating();
+        again: while (true) {
+            var kept = self.floating.iterator();
+            while (kept.next()) |kv| {
+                const shown = if (kv.value_ptr.*) |revision| view.revision >= revision else false;
+                if (!shown and tiles(&view, kv.key_ptr.*)) continue;
+                self.forgetFloating(kv.key_ptr.*);
+                continue :again;
+            }
+            return;
+        }
+    }
+
+    fn tiles(view: *const model.View, block: []const u8) bool {
+        for (view.windows) |w| if (w.layout) |l| {
+            if (layoutHas(l, block)) return true;
+        };
+        return false;
+    }
+
+    fn forgetFloating(self: *Core, block: []const u8) void {
+        if (self.floating.fetchRemove(block)) |kv| self.gpa.free(kv.key);
+    }
+
+    /// No pane is noted as asked to float: the view or the link they were asked with is gone.
+    fn forgetAllFloating(self: *Core) void {
+        var blocks = self.floating.keyIterator();
+        while (blocks.next()) |block| self.gpa.free(block.*);
+        self.floating.clearRetainingCapacity();
+    }
 
     /// Intent `minimizePane`: minimize the floating layer of `block`, or float a tiled
     /// `block` first and minimize the layer the answer names (`.stash_floated`).
@@ -3519,6 +3587,7 @@ pub const Core = struct {
         self.gpa.free(self.server_version);
         self.server_version = &.{};
         self.control_api_revision = null;
+        self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
         // Their answers come no more, and the server may never have had them.
@@ -3566,6 +3635,7 @@ pub const Core = struct {
                 gpa.free(question.cwd);
             },
             .attach, .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
+            .float_sent => |block| gpa.free(block),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -4200,6 +4270,10 @@ pub const Core = struct {
             .command => if (err) |e| self.noteResponseError(e),
             .layer_box => {
                 self.layerBoxAnswered(request_id, payload, err != null);
+                if (err) |e| self.noteResponseError(e);
+            },
+            .float_sent => |block| {
+                self.floatAnswered(block, payload, err != null);
                 if (err) |e| self.noteResponseError(e);
             },
             .focus_picked => |serial| {
@@ -4941,6 +5015,7 @@ pub const Core = struct {
         self.view_inflight = false;
         self.view_again = false;
         self.dropPicked();
+        self.forgetAllFloating();
         // The last move was in this view: no Undo for another session.
         self.forgetMove();
         // Nor a box asked of its layers.
@@ -5197,6 +5272,7 @@ pub const Core = struct {
         if (self.view_arena) |old| old.deinit();
         self.view_arena = arena;
         self.dirty = true;
+        self.settleFloating();
         self.settleAsked();
         // A new view: its active tab is the server's word, until a pick is written over it.
         if (self.picked) |*p| {

@@ -1398,6 +1398,9 @@ test "parseIntent: every op Kotlin sends" {
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":0.25}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"y\":0.25}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":\"left\",\"y\":0}") == .unknown);
+    // A place that is no number of the window: JSON has no such literal, and a number too large for a double reads as one.
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":1e999,\"y\":0}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":0,\"y\":-1e999}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"x\":0.25,\"y\":0}") == .unknown);
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"dock\",\"block\":\"block:a\"}")).dock);
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"zoom\",\"block\":\"block:a\"}")).zoom);
