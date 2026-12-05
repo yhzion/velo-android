@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.getValue
@@ -70,7 +71,7 @@ private val GripArm = 4.dp
  * shows as strong as the handle, and at full strength while a finger is on it, as a split's divider does. The arc is
  * small to stay out of the terminal's way, and the touch target around it is larger. A tap of it does nothing. It is
  * drawn after the handle, the last child of the pane or of its layer's box, so that it lies above the terminal view
- * and takes its touches. [label] is the pane's name. A screen reader, which cannot drag, is offered an action for each
+ * and takes its touches, and the system's back gesture leaves its target alone. [label] is the pane's name. A screen reader, which cannot drag, is offered an action for each
  * way, and hears the pane's size.
  */
 @Composable
@@ -80,6 +81,9 @@ internal fun BoxScope.PaneGrip(label: String, radius: Dp, resize: PaneGripResize
     val ink = VeloTheme.colors.backdrop.text
     Box(
         Modifier.align(Alignment.BottomEnd).size(GripTarget).testTag("pane-grip")
+            // A pane that ends at the tab's end edge has its grip in the reach of the system's back gesture where the
+            // rail is at the other side, and the system takes a drag from there while its bars show (the keyboard up).
+            .systemGestureExclusion()
             .pointerInput(Unit) { detectGripGestures(onHeld = { held = it }) { resizing } }
             .semantics {
                 contentDescription = "Resize $label"

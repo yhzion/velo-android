@@ -135,6 +135,17 @@ class PaneFloatResizeTest {
 
     private val whole = listOf(60.dp, 90.dp, 280.dp, 420.dp)
 
+    /** The pane's end corner may lie in the reach of the system's back gesture, which takes a drag from there unless the grip's target is kept from it. */
+    @Test fun theSystemsBackGestureLeavesTheGripsTargetAlone() {
+        show(one)
+        val kept = compose.runOnIdle { view.systemGestureExclusionRects.map { listOf(it.left, it.top, it.right, it.bottom) } }
+        assertEquals(listOf(listOf(292, 462, 340, 510)), kept)
+
+        focused = "a"
+        compose.waitForIdle()
+        assertEquals(emptyList<List<Int>>(), compose.runOnIdle { view.systemGestureExclusionRects.map { listOf(it.left, it.top, it.right, it.bottom) } })
+    }
+
     @Test fun theGripIsAtTheEndCornerInsideThePane() {
         show(one)
         val pane = card(2)
