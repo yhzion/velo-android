@@ -14020,6 +14020,39 @@ test "Core: a pane given up while its block is demanded is taken and sized again
     try testing.expectEqual(@as(usize, 2), queuedFor(core, resize, "block:q1"));
 }
 
+test "Core: the answer to a take of a pane that went on watched is not the answer to the take of its show again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+    // q2 is a pane of the shown session, its take on its way; the app draws it as a card.
+    core.selectSession("session:s2");
+    core.paneSurface("block:q2", &fake_window, 1000, 600);
+    const old = try requestId(core, own_block, "\"block:q2\"");
+    demand(core, "{\"session\":\"session:s2\",\"block\":\"block:q2\"}");
+
+    // Another session is shown, then s2 again: q2 is taken again, as a pane made now.
+    core.selectSession("session:s1");
+    try testing.expect(watched(core, "block:q2"));
+    core.selectSession("session:s2");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, own_block, "block:q2"));
+    const new = try requestId(core, own_block, "\"block:q2\"");
+    try testing.expect(new != old);
+
+    // The first take's answer comes: it answers nothing the pane waits for now.
+    try answer(core, old, "{\"blocks\":[{\"block_id\":\"block:q2\",\"owner\":\"client:other\"}]}");
+    try testing.expect(takeState(core, "block:q2").taking);
+    try expectAwaitedHeld(core);
+    // The second's decides.
+    try answer(core, new, "{}");
+    try testing.expect(!takeState(core, "block:q2").taking);
+    try testing.expect(takeState(core, "block:q2").owned);
+    try expectAwaitedHeld(core);
+}
+
 /// A newer view of `session` arrives, whether the core shows or follows it.
 fn viewOfChanged(core: *Core, a: std.mem.Allocator, comptime session: []const u8, revision: i64, active: []const u8, tabs: []const Tab) !void {
     try receiveFmt(core,

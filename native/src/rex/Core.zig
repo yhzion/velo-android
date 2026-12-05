@@ -6532,6 +6532,13 @@ pub const Core = struct {
         // Its block was given up with the session's other panes (`disownPanes`): shown
         // again, it is taken and sized as a pane made then.
         entry.size.givenUp();
+        // Its take on the way counts for nothing: its answer is no answer to the take of a
+        // show again.
+        var it = self.pending.iterator();
+        while (it.next()) |kv| if (kv.value_ptr.* == .take and kv.value_ptr.take == entry.serial) {
+            self.pending.removeByPtr(kv.key_ptr);
+            break;
+        };
         self.unawait(.{ .take = entry.serial });
         _ = self.blocks.remove(entry.id);
         entry.input.clearRetainingCapacity();
