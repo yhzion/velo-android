@@ -24,7 +24,8 @@ defaults:
 
 jobs:
   scripts:
-    runs-on: ubuntu-24.04
+    # Runs on the yhzion workstation's self-hosted runner (velo-ws).
+    runs-on: [self-hosted, linux]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
