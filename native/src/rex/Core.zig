@@ -17,6 +17,7 @@ const protocol = @import("protocol.zig");
 const ds = @import("DataStream.zig");
 const size_rules = @import("SizeRules.zig");
 const balance = @import("Balance.zig");
+const float_move = @import("FloatMove.zig");
 const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
@@ -1410,6 +1411,7 @@ pub const Core = struct {
             },
             .minimize_pane => |block| if (self.sessionForCommand()) |session| self.minimizePane(session, block),
             .minimize_floating => |m| if (self.sessionForCommand()) |session| self.minimizeFloating(session, m.window, m.minimize),
+            .move_layer => |m| if (self.sessionForCommand()) |session| self.moveLayer(session, m.layer, m.x, m.y),
             .pane_watches => |value| self.setPaneWatches(value),
             .setting => |s| self.applySetting(s.key, s.value),
             .park => {
@@ -1575,6 +1577,23 @@ pub const Core = struct {
             const owned = gpa.dupe(u8, session) catch return;
             return self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block), .{ .stash_floated = owned });
         }
+    }
+
+    /// Intent `moveLayer`: `session.resize_layer` that puts the floating layer `layer` at
+    /// (`x`, `y`) with the size the server gave it (#567). The place is fitted first
+    /// (`FloatMove.moved`): the server refuses bounds that leave the window, and every client
+    /// of the session shares them. Nothing is sent for a layer the held view does not draw,
+    /// one without bounds, or a place the layer is at already.
+    fn moveLayer(self: *Core, session: []const u8, layer: []const u8, x: f64, y: f64) void {
+        if (layer.len == 0) return;
+        const view = self.view orelse return;
+        for (view.windows) |w| for (w.floating) |f| {
+            if (!std.mem.eql(u8, f.layer, layer)) continue;
+            const bounds = f.bounds orelse return;
+            const to = float_move.moved(bounds, x, y);
+            if (to[0] == bounds[0] and to[1] == bounds[1]) return;
+            return self.sendCommand(protocol.methods.resizeLayer, protocol.resizeLayer(self.gpa, session, layer, to));
+        };
     }
 
     /// Intent `balanceSplits`: one `session.resize_pane` per split of tab `window`'s tiled

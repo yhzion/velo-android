@@ -119,6 +119,8 @@ test "parseView: view_floating.json yields one Floating with the layer bounds" {
     try testing.expectApproxEqAbs(@as(f32, 0.15), f.y, 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 0.5), f.w, 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 0.6), f.h, 1e-6);
+    // The layer's box as the server gave it, not as a Float holds it: a move keeps this size.
+    try testing.expectEqual([4]f64{ 0.2, 0.15, 0.5, 0.6 }, f.bounds.?);
 
     // The tiled layer holds the other three blocks; the floating one is not in the layout.
     try testing.expectEqual(@as(usize, 3), leafCount(w.layout));
@@ -170,6 +172,8 @@ test "parseView: minimized layers, split floating layers, owners, unknown values
     try testing.expectApproxEqAbs(@as(f32, 0.4), w.floating[0].w, 1e-6);
     try testing.expectEqualStrings("block:y", w.floating[1].block);
     try testing.expectApproxEqAbs(@as(f32, 0.5), w.floating[1].x, 1e-6);
+    // Both panes of the split carry their layer's box, not their own.
+    for (w.floating) |f| try testing.expectEqual([4]f64{ 0.1, 0.1, 0.8, 0.4 }, f.bounds.?);
 
     try testing.expectEqual(@as(usize, 4), w.blocks.len);
     try testing.expect(w.blocks[0].terminal);
@@ -499,8 +503,10 @@ test "stateJson: view_floating.json emits the floating entry and blocks map" {
 
     const floating = model.items(model.get(w, "floating"));
     try testing.expectEqual(@as(usize, 1), floating.len);
-    try expectFields(floating[0], &.{ "block", "x", "y", "w", "h" });
+    // Its layer, and no `box`: the layer's box is this pane's.
+    try expectFields(floating[0], &.{ "block", "x", "y", "w", "h", "layer" });
     try expectStr(floating[0], "block", block_d);
+    try expectStr(floating[0], "layer", "layer:00000000-0000-4000-8000-0000000000f1");
     try expectNum(model.get(floating[0], "x"), 0.2);
     try expectNum(model.get(floating[0], "y"), 0.15);
     try expectNum(model.get(floating[0], "w"), 0.5);
@@ -1116,6 +1122,15 @@ test "payload builders: documented field names" {
         for (bounds, [_]f64{ 0.15, 0.15, 0.7, 0.7 }) |got, want| try expectNum(got, want);
     }
     {
+        const text = try protocol.resizeLayer(a, session_id, "layer:f", .{ 0.1, 0.30000000000000004, 1.0 / 3.0, 0.7 });
+        // Each number is the shortest decimal that reads back as the same double.
+        try testing.expect(std.mem.endsWith(u8, text, "\"bounds\":[0.1,0.30000000000000004,0.3333333333333333,0.7]}"));
+        const p = try parseValue(a, text);
+        try expectFields(p, &.{ "session_id", "layer_id", "bounds" });
+        try expectStr(p, "session_id", session_id);
+        try expectStr(p, "layer_id", "layer:f");
+    }
+    {
         const p = try parseValue(a, try protocol.moveBlock(a, session_id, block_a, block_b));
         try expectFields(p, &.{ "session_id", "block_id", "anchor_block_id", "direction", "side" });
         try expectStr(p, "block_id", block_a);
@@ -1238,6 +1253,7 @@ test "payload builders: documented field names" {
     try testing.expectEqualStrings("data.connect", protocol.methods.dataConnect);
     try testing.expectEqualStrings("session.new_split", protocol.methods.newSplit);
     try testing.expectEqualStrings("session.float_block", protocol.methods.floatBlock);
+    try testing.expectEqualStrings("session.resize_layer", protocol.methods.resizeLayer);
     try testing.expectEqualStrings("session.move_block", protocol.methods.moveBlock);
     try testing.expectEqualStrings("session.zoom_block", protocol.methods.zoomBlock);
     try testing.expectEqualStrings("block.close", protocol.methods.closeBlock);
@@ -1363,6 +1379,13 @@ test "parseIntent: every op Kotlin sends" {
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"fit\",\"block\":\"block:a\"}")).fit);
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"touch\",\"block\":\"block:a\"}")).touch);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"fit\"}") == .unknown);
+    const layer_move = (try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.25,\"y\":0}")).move_layer;
+    try testing.expectEqualStrings("layer:f", layer_move.layer);
+    try testing.expectEqual(@as(f64, 0.25), layer_move.x);
+    try testing.expectEqual(@as(f64, 0), layer_move.y);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.25}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"x\":0.25,\"y\":0}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":\"left\",\"y\":0}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"touch\"}") == .unknown);
     // Without `session` the tab ops act on the selected session, as before.
     const tab_new = try protocol.parseIntent(a, "{\"op\":\"newWindow\"}");

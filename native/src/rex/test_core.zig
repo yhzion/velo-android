@@ -6948,6 +6948,86 @@ test "minimizeFloating minimizes nothing without a tiled pane" {
     try testing.expectEqual(before, sent(core));
 }
 
+test "moveLayer sends the layer's new place with the size the server gave it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    const before = sent(core);
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.1,\"y\":0.2}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.1,0.2,0.7,0.7]}");
+    try testing.expectEqual(before + 1, sent(core));
+    // The app holds a place as a Float: its tail is not asked of the server.
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.15000000596046448,\"y\":0.05000000074505806}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.15,0.05,0.7,0.7]}");
+    try testing.expectEqual(before + 2, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "moveLayer brings a place outside the window inside it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    // The end of the room is 1 - 0.7 as a double holds it: the box then ends at 1, not past it.
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":-1,\"y\":2}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0,0.30000000000000004,0.7,0.7]}");
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.31,\"y\":0}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.30000000000000004,0,0.7,0.7]}");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "moveLayer sends nothing for the place the layer is at, or a layer the view does not float" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b ++
+        ",{\"kind\":\"floating\",\"layer_id\":\"layer:m\",\"state\":\"minimized\",\"bounds\":[0,0,0.5,0.5],\"layout\":{\"block_id\":\"m\"},\"blocks\":[{\"block_id\":\"m\"}]}" ++
+        ",{\"kind\":\"floating\",\"layer_id\":\"layer:n\",\"layout\":{\"block_id\":\"n\"},\"blocks\":[{\"block_id\":\"n\"}]}");
+    defer core.destroy();
+    const before = sent(core);
+    // Where it is, also as the Float the app holds of it.
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.15,\"y\":0.15}");
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.15000000596046448,\"y\":0.15000000596046448}");
+    // The tiled layer, a minimized one, one the server gave no box, one that is gone, and no layer.
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:t\",\"x\":0,\"y\":0}");
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:m\",\"x\":0.2,\"y\":0.2}");
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:n\",\"x\":0.2,\"y\":0.2}");
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:gone\",\"x\":0,\"y\":0}");
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"\",\"x\":0,\"y\":0}");
+    try testing.expectEqual(before, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "moveLayer moves a layer with a split as one box, and the state names each pane's layer and box" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b ++
+        ",{\"kind\":\"floating\",\"layer_id\":\"layer:s\",\"bounds\":[0.1,0.2,0.8,0.4]," ++
+        "\"layout\":{\"rect\":[0.1,0.2,0.8,0.4],\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5," ++
+        "\"before\":{\"rect\":[0.1,0.2,0.4,0.4],\"block_id\":\"x\"},\"after\":{\"rect\":[0.5,0.2,0.4,0.4],\"block_id\":\"y\"}}}," ++
+        "\"blocks\":[{\"block_id\":\"x\"},{\"block_id\":\"y\"}]}");
+    defer core.destroy();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const windows = model.items(try recorder.lastValue(arena.allocator(), "windows"));
+    const floating = model.items(model.get(windows[0], "floating"));
+    try testing.expectEqual(3, floating.len);
+    // A layer of one pane: the pane's box is the layer's, and is not said twice.
+    try testing.expectEqualStrings("layer:f", model.str(model.get(floating[0], "layer")).?);
+    try testing.expect(model.get(floating[0], "box") == null);
+    for (floating[1..], [_]f64{ 0.1, 0.5 }) |half, x| {
+        try testing.expectEqualStrings("layer:s", model.str(model.get(half, "layer")).?);
+        try testing.expectApproxEqAbs(x, model.num(model.get(half, "x")).?, 1e-6);
+        const box = model.items(model.get(half, "box"));
+        try testing.expectEqual(4, box.len);
+        for (box, [_]f64{ 0.1, 0.2, 0.8, 0.4 }) |got, want| try testing.expectApproxEqAbs(want, model.num(got).?, 1e-6);
+    }
+    // The move is the layer's: its own size, and its own room (1 - 0.8 as a double holds it).
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:s\",\"x\":0.5,\"y\":0}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:s\",\"bounds\":[0.19999999999999996,0,0.8,0.4]}");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "restoring a floating-only pane creates one tab, moves the pane, and cleans only the temporary anchor" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
