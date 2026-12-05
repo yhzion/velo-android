@@ -6313,6 +6313,120 @@ test "Core: a change of the shown session whose attach was given up asks for not
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
 }
 
+// ------------------------------------- a tab of the shown session picked (#600, #602)
+//
+// The sidebar's tab row of the shown session sends `selectWindow`, not `selectSession`. It
+// asks again for what the shown session lacks as selecting the session does: its view
+// request lost or failed, an update of its view lost, its attach lost or refused. With
+// nothing lost, or a request on its way, it asks for nothing but the tab.
+
+const focus_method = protocol.methods.focusWindow;
+
+/// The tab row of `session:b`'s tab `window:b1` tapped in the sidebar.
+fn pickTabOfB(core: *Core) void {
+    core.command("{\"op\":\"selectWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+}
+
+test "Core: a tab of the shown session picked after its view request was lost asks for the view again, once (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    const now = ageView(core, core_mod.view_lost_ms, 10_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expect(!holdsView(core));
+
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, focus_method, "window:b1"));
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, focus_method, "window:b1"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expect(holdsView(core));
+}
+
+test "Core: a tab of the shown session picked after an update of its view was lost asks for it again, once (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+    // While the update is on its way: the tab only.
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, focus_method, "window:b1"));
+
+    const now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expectEqual(@as(?i64, 9), heldRevision(core));
+    // The view is what the server last said: the tab only.
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, focus_method, "window:b1"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a tab of the shown session picked after its attach was lost asks for the attach again, once (#602)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachUnanswered(&recorder, a, true);
+    defer core.destroy();
+    core.selectSession("session:b");
+    // While the attach is on its way: the tab only.
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, focus_method, "window:b1"));
+
+    const now = try ageAttach(core, "session:b", lost_ms, after_ms);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:b"));
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:b"));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, focus_method, "window:b1"));
+    try answerAttach(core, try screenOfB(a, 8));
+    try testing.expect(attachedTo(core, "session:b"));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "Core: a tab of the shown session picked while nothing was lost asks for the tab only (#600, #602)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Its view request on its way.
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:b"));
+    // Its view held and current.
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try testing.expectEqual(@as(?i64, 7), heldRevision(core));
+    pickTabOfB(core);
+    pickTabOfB(core);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:b"));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, focus_method, "window:b1"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: a session that left the list without a destroy event is no longer followed" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

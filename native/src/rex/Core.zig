@@ -1432,27 +1432,12 @@ pub const Core = struct {
 
     /// Show `session` (a `session:<uuid>` id). The session shown until now stays attached:
     /// its panes and their streams go, nothing is detached. The shown session selected
-    /// again asks for its view once more when the core holds none, as after a `session.view`
-    /// that failed, and none is on its way (#558). Its attach whose answer was lost is asked
-    /// again also with a view held (#602).
+    /// again asks for what it lacks (`askShownAgain`).
     pub fn selectSession(self: *Core, session: []const u8) void {
         self.lock.lock();
         defer self.release();
         if (self.quit or session.len == 0) return;
-        if (self.isSelected(session)) {
-            if (self.view) |v| {
-                if (self.isRefused(session)) {
-                    // The panes of the last connection wait for an attach answer that was
-                    // lost (a fenced core, `resume_pending`): the user asks for it now.
-                    self.showSelected();
-                } else if (v.revision < self.want_revision and !self.view_inflight) {
-                    // A newer revision is known and nothing is on its way: its update was
-                    // lost or refused. The user asks for it now (#600).
-                    self.requestView();
-                }
-            } else self.showSelected();
-            return;
-        }
+        if (self.isSelected(session)) return self.askShownAgain();
         // Before the list is known this is a wish; the bootstrap answer decides.
         if (self.ready and !self.exists(session)) return;
         self.auto_pick = true;
@@ -1684,7 +1669,12 @@ pub const Core = struct {
                 // Another session's tab, or one picked while the last such pick is not
                 // settled: the state names it at once.
                 const pick = self.picked != null or (if (s.session) |named| self.ready and !self.isSelected(named) else false);
+                // A tab of the session shown already asks for what that session lacks, as
+                // selecting it does (the sidebar's tab row, #600, #602). Another session's
+                // is shown first (`sessionFor`), which asks for its screen.
+                const shown = if (s.session) |named| self.isSelected(named) else true;
                 const session = self.sessionFor(s.session) orelse return;
+                if (shown) self.askShownAgain();
                 const call = protocol.focusWindow(gpa, session, s.window) catch return;
                 if (!pick) return self.sendCommand(protocol.methods.focusWindow, call);
                 self.picked_serial += 1;
@@ -5271,6 +5261,22 @@ pub const Core = struct {
         self.freeSessions();
         self.ever_connected = false;
         self.dirty = true;
+    }
+
+    /// The user picked the shown session again, or one of its tabs: ask for what it lacks,
+    /// a request whose answer failed or was lost, unless one is on its way. With no view
+    /// held its view, as after a `session.view` that failed (#558, #600). With a view held,
+    /// an update known of and not asked for, its own lost or refused (#600). Its attach
+    /// refused or lost, also with a view held: a fenced core's panes of the last connection
+    /// wait for it (`resume_pending`, #602). Else nothing.
+    fn askShownAgain(self: *Core) void {
+        const session = self.selected orelse return;
+        const v = self.view orelse return self.showSelected();
+        if (self.isRefused(session)) {
+            self.showSelected();
+        } else if (v.revision < self.want_revision and !self.view_inflight) {
+            self.requestView();
+        }
     }
 
     /// Select `session` and show it. Not connected: the next bootstrap attaches it first.

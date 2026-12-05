@@ -675,7 +675,8 @@ lists each session's tabs.
     lost: the server did not refuse it. It is told `no_answer` while no view is held, once
     a turn. With a view held (a fenced core's panes of the last connection,
     `resume_pending`) nothing is said: the panes keep waiting for an attach answer, and
-    selecting the session asks again also with that view, its answer resuming them. One
+    selecting the session or one of its tabs asks again also with that view, its answer
+    resuming them. One
     not shown says nothing; its watched blocks keep waiting for their stream tickets
     (`retry`) until it is selected. Only the writer gives an attach up, and it wakes for
     one only while one is on its way.
@@ -773,8 +774,12 @@ lists each session's tabs.
   on its way; with its attach on its way it waits for that answer; refused or not attached,
   it sends `session.attach`. With a view held, as while a fenced reconnect resumes it, it
   sends nothing, so taps cost no requests (#558). A home-screen shortcut's Try Again and a
-  tap on a session header without tabs are such selections. A dropped link needs none: the
-  next bootstrap brings the shown session's view.
+  tap on a session header without tabs are such selections, and so is a tab of the shown
+  session picked (`selectWindow`: the sidebar's tab row, an overview card), which also
+  sends its `session.focus_window`. The rule is `askShownAgain`, which #600 and #602
+  extend (below). A dropped link needs none: the next bootstrap brings the shown
+  session's view. A tap on a header with tabs folds them and selects nothing, and the
+  overview's chip of the shown session sends nothing: neither asks again.
 - The shown session is not left without its tabs in three more ways (#600):
   - A `session.view` of the shown session not answered for `view_lost_ms` (15 s) is lost
     once the server is known to have read it: it answered a request sent after it on the
@@ -787,8 +792,8 @@ lists each session's tabs.
     answer, should it come later, is dropped, and selecting the session asks again.
     Without a view `no_answer` is reported; with one the screen is there, nothing is
     said, and the next `session_view_changed` asks again. So does selecting the session
-    again while a newer revision than the view's is known and no request is on its way
-    (an update lost or refused). The writer wakes for it only
+    again, or picking one of its tabs, while a newer revision than the view's is known
+    and no request is on its way (an update lost or refused). The writer wakes for it only
     while one is on its way (at its time, and once the server read it); with the view
     held nothing is timed. 15 s and 2 s are under a home-screen shortcut's wait (20 s),
     so the Try Again it offers then asks again. It is not sent again by itself: a server
