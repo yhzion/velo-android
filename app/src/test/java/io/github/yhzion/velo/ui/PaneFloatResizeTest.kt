@@ -740,6 +740,60 @@ class PaneFloatResizeTest {
         assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
     }
 
+    /**
+     * The core asks the server one box of a layer at a time: a size let go while a move is on its way goes out with the
+     * move's answer. The state's move therefore starts the size's wait over, and the size outlives a wait counted from the
+     * finger. It ends a whole wait after that answer when the server refused it.
+     */
+    @Test fun aSizeLetGoBehindAMoveWaitsFromTheStatesAnswerToTheMove() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        resizeTo(0.5f, 0.4f)
+        // Most of the wait goes by before the state has the move.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs - 300)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        // The wait counted from the finger is over now: the size is still drawn.
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        // The state says nothing more of the layer: the size was refused, and the state's is back.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 280.dp, 420.dp), box(2))
+    }
+
+    /** The other way round: a place let go while a resize is on its way waits from the state's answer to the resize. */
+    @Test fun aPlaceLetGoBehindAResizeWaitsFromTheStatesAnswerToTheResize() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        moveTo(0.05f, 0.25f)
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs - 300)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.15f, 0.15f, 0.5f, 0.4f))) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+    }
+
+    /** A state that shows the layer as it was does not start a wait over: only a change of its box does. */
+    @Test fun aStateThatLeavesTheLayerAsItWasDoesNotStartTheWaitOver() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs - 300)
+        // The pane area is composed again with the layer where it was: another pane takes the keys.
+        compose.runOnIdle { focused = "a" }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+    }
+
     /** Two sizes let go one after the other: the state's answer to the first is on the way to the second, and does not end its wait. */
     @Test fun theStatesAnswerToAnEarlierSizeKeepsALaterOne() {
         show(one)
@@ -813,6 +867,34 @@ class PaneFloatResizeTest {
         assertEquals(0.5f, moving.steps.last().size)
         assertEquals(0.4f, moving.settles.last().second)
         assertTrue(moving.places.takeLast(2).map { it.second }.containsAll(listOf(0.5f, 0.4f)))
+    }
+
+    /** So for a layer drawn by its tree (#572): each of its handles moves the box as large as it is drawn. */
+    @Test fun aMoveOfALayerDrawnByItsTreeStartsFromTheSizeItIsDrawnAt() {
+        val layer = listOf(0.1f, 0.2f, 0.8f, 0.4f)
+        val tree = LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "x"), second = LayoutNode(block = "y"))
+        focused = "x"
+        show(WindowInfo("w", layout = tiled, floating = listOf(
+            FloatingLayer("x", 0.1f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = layer),
+            FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = layer),
+        ), floatingLayouts = listOf(FloatingLayout("layer:s", tree))))
+        dragsTo(0.4f, 0.6f)
+        grip(3).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        moving.dragTo = { if (it.extent == 400f) 0.3f else 0.1f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0.4f, moving.drags[moving.drags.size - 2].size)
+        assertEquals(0.6f, moving.drags.last().size)
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:s","w":0.4,"h":0.6}""", """{"op":"moveLayer","layer":"layer:s","x":0.3,"y":0.1}"""), layerOps())
     }
 
     /** A move is on its way: a screen reader's step of the size is judged from where the pane is drawn, as a drag is. */
