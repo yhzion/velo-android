@@ -823,6 +823,7 @@ pub const Pane = struct {
         self.server_cell_w = cell_w_px;
         self.server_cell_h = cell_h_px;
         _ = c.ghostty_terminal_resize(self.term, cols, rows, @max(cell_w_px, 1), @max(cell_h_px, 1));
+        self.pointer_off = null; // the lines are divided anew: the rows are others now
         self.bump();
     }
 
@@ -1160,7 +1161,9 @@ pub const Pane = struct {
     /// nearer row; a wheel is never let go, and the parts of a slow turn may each be under half
     /// a row and further apart than the settle waits. So what a pointer's scroll leaves off the
     /// row stays counted while the picture settles, and its next scroll goes on from there
-    /// (`pointer_off`, #554).
+    /// (`pointer_off`, #554). The picture settles as it did, but each part is drawn from the
+    /// kept place, so it moves by what was kept and the part together, and a turn the other
+    /// way first takes the kept part back.
     pub fn pointerScroll(self: *Pane, dy: f32, x: f32, y: f32) ?ScrollInput {
         return self.panFrom(.pointer, 0, dy, x, y);
     }
@@ -1206,7 +1209,10 @@ pub const Pane = struct {
             rows = @intFromFloat(std.math.clamp(@trunc(self.wheel_rem / ch), -10_000, 10_000));
             self.wheel_rem -= @as(f32, @floatFromInt(rows)) * ch;
         } else {
-            // A scroll the grid's own pan took whole leaves the history's place as it is.
+            // A scroll the grid's own pan took whole leaves the history's place as it is. A
+            // pointer's goes on from the place it kept, not the picture's: after the picture has
+            // settled the next part draws kept + part, and the first part the other way draws
+            // from the kept place back, not from the rows.
             if (source == .pointer and left != 0) self.scroll_off = kept orelse self.scroll_off;
             self.scroll_off += left;
             rows = scrollRows(self.scroll_off, ch);
@@ -1719,6 +1725,7 @@ pub const Pane = struct {
         const selected = c.ghostty_search_get(self.search, c.GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == c.GHOSTTY_SUCCESS;
         const navigate = count > 0 and (direction != 0 or !selected);
         if (navigate) {
+            self.pointer_off = null; // the select moves the viewport: the rows are others now
             const result = if (direction < 0) c.ghostty_search_select_prev(self.search) else c.ghostty_search_select_next(self.search);
             if (result != c.GHOSTTY_SUCCESS and result != c.GHOSTTY_NO_VALUE) return error.SearchUnavailable;
         }

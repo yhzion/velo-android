@@ -153,6 +153,22 @@ class PanePointerScrollTest {
         }
     }
 
+    @Test fun aFingersDragPansAndIsNoPointerScroll() {
+        val (_, b) = panes()
+        compose.runOnIdle {
+            val t = SystemClock.uptimeMillis()
+            b.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN, 30f, 40f, t, 0))
+            for (i in 1..4) b.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, 30f, 40f + 60f * i, t, 10L * i))
+            // Let go after a rest, so no fling coasts: what reaches the core is the drag itself. A pointer's
+            // scroll would keep the parts of a row that a finger lets go of (#554).
+            idle(500)
+            b.dispatchTouchEvent(touch(MotionEvent.ACTION_UP, 30f, 280f, t, 540))
+            idle(500)
+            assertTrue("the drag pans", ShadowVeloCore.pans.isNotEmpty())
+            assertEquals(emptyList<String>(), ShadowVeloCore.pointerScrolls)
+        }
+    }
+
     @Test fun aWheelStopsAFlingThePaneLetGo() {
         val (_, b) = panes()
         compose.runOnIdle {

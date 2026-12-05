@@ -12,7 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 - A mouse wheel, and a trackpad that Android reports as a mouse, now scroll the terminal pane under the pointer.
-- A high-resolution mouse wheel turned slowly now scrolls shell history, instead of moving the screen slightly and returning.
+- A high-resolution mouse wheel turned slowly now scrolls shell history, instead of only nudging the screen.
 
 ## 2.24.0 - 2026-12-04
 

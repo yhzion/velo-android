@@ -1223,8 +1223,16 @@ test "pointer scroll: a jump, a copy mode key, other cells and a restored snapsh
 
     try std.testing.expect(p.copyModeKey(0, false));
     try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+    // In copy mode a wheel goes on, and Esc is the end of it: it leaves no part behind.
+    _ = p.pointerScroll(5, 0, 0);
+    try std.testing.expect(p.pointer_off != null);
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
 
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    p.resize(40, 20, 6, 12); // the server divides the lines anew
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
     _ = p.pointerScroll(5, 0, 0);
     try settle(p);
     p.setFontSizePx(11); // cell 7x14: 10 px would be a row
@@ -1243,6 +1251,26 @@ test "pointer scroll: a jump, a copy mode key, other cells and a restored snapsh
     try settle(p);
     _ = try p.restoreSnapshot(stream);
     try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+}
+
+test "pointer scroll: a find that moves the viewport drops what it left" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_h = 288;
+    var buf: [32]u8 = undefined;
+    var i: usize = 0;
+    while (i < 100) : (i += 1) p.write(try std.fmt.bufPrint(&buf, "row {d}\r\n", .{i}));
+    _ = p.pointerScroll(5, 0, 0); // at the newest line, 5 px towards older rows: kept
+    try settle(p);
+    try std.testing.expectEqual(@as(?f32, 5), p.pointer_off);
+    const before = scrollOffset(p);
+    _ = try p.find("row 7", -1);
+    try std.testing.expect(scrollOffset(p) != before); // the match is far off the screen
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+    const found = scrollOffset(p);
+    _ = p.pointerScroll(2, 0, 0); // 2 px alone are no row
+    try std.testing.expectEqual(found, scrollOffset(p));
 }
 
 test "pointer scroll: a program that takes the mouse and the alternate screen get whole rows, and the history's part does not outlast them" {

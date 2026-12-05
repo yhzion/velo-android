@@ -603,9 +603,10 @@ class PaneSurfaceView(
      * as a mouse, #542): the pane pans as under a finger dragged that far, at the pointer's place, so the core's own
      * rules say what the scroll is (history, a wheel report to a program that takes the mouse, cursor keys on the
      * alternate screen). It goes to the core as a pointer's ([HostConnection.pointerScroll]), which keeps what is not
-     * a row yet for the next one however late it comes (#554). The pane under the pointer scrolls; which pane takes the keys does not change, and nothing
-     * tells the server this device is the one in use ([HostConnection.touched]). As a finger's drag, it stops a fling,
-     * closes the text tools and ends a run of taps unsent: the program has moved before a waiting single would click.
+     * a row yet for the next one however late it comes (#554). The pane under the pointer scrolls; which pane takes
+     * the keys does not change, and nothing tells the server this device is the one in use ([HostConnection.touched]).
+     * As a finger's drag, it stops a fling, closes the text tools and ends a run of taps unsent: the program has moved
+     * before a waiting single would click.
      * While a long press or a grip is choosing text the wheel moves nothing: the range keeps the rows it was chosen on.
      */
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {

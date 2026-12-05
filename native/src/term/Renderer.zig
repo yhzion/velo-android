@@ -939,6 +939,7 @@ fn takeSurfaceSize(r: *R, w: u32, h: u32) void {
         p.surface_w = w;
         p.surface_h = h;
         p.scroll_off = 0; // a surface of another size, or an attach-settle run out: the offset is no fraction of a row
+        p.pointer_off = null; // nor is what a pointer's scroll kept
         // The take that ends an attach-settle spends it here, once, whether or not this frame
         // builds: a frame that fails must not leave the next one to take again, and rest the
         // offset a pan wrote in between.
@@ -2985,10 +2986,13 @@ test "renderer: a size is taken once, and a pending attach-settle takes it once 
     defer t.deinit();
 
     // A changed size is taken, and the offset rests with it, once.
+    _ = p.pointerScroll(1, 0, 0); // a wheel's part is kept besides the offset
+    try std.testing.expect(p.pointer_off != null);
     takeSurfaceSize(&t.r, 800, 500);
     try std.testing.expectEqual(@as(u32, 800), p.surface_w);
     try std.testing.expectEqual(@as(u32, 800), t.r.view_w);
     try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off); // and goes with it
 
     // The same answer again: kept, not taken again.
     _ = p.pan(0, 4, 0, 0); // an offset again
