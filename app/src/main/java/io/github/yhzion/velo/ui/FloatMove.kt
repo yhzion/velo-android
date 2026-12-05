@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -20,6 +21,7 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.feel
+import kotlin.math.abs
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -81,69 +83,124 @@ internal val FloatingLayer.layerBox: LayerBox
     get() = box?.takeIf { it.size == 4 }?.let { LayerBox(it[0], it[1], it[2], it[3]) } ?: LayerBox(x, y, w, h)
 
 /**
- * A place of a layer that is not the server's: [at], where its box starts. [from] is null while a finger holds it;
- * once sent it is the box the state had then, and the place holds while the state still has that box
- * ([FloatMoves.seen]) and its wait is not over ([FloatMoves.outwait]).
+ * Two fractions of the pane area no farther apart than this are one, as the core's rules have it (`near`,
+ * `native/src/rex/FloatMove.zig`). The core tidies and fits what the app sends, so the state gives a place or a size
+ * back a little off the one that was sent.
  */
-internal class FloatPlace(val at: Offset, val from: LayerBox?)
+internal const val FloatNear = 1e-4f
+
+private fun near(a: Float, b: Float) = abs(a - b) <= FloatNear
 
 /**
- * Where the floating layers of one tab are drawn while that is not where the state puts them (#567): one a finger
- * drags, or one sent and not yet back from the core, as a split's ratio is kept ([WindowPanes]). By layer id.
+ * A place or a size of a layer that is not the state's: [value]. [held]: a finger holds it. Once sent it stays while the
+ * state shows one of [before]: what the state had when the first of the layer's values still on their way was sent,
+ * and each one sent since, in order. The state passes them one by one as the server answers.
+ */
+internal class FloatKept<T>(val value: T, val held: Boolean, val before: List<T>)
+
+/**
+ * One part of the box of each floating layer of a tab, its place ([FloatMoves], #567) or its size ([FloatSizes], #571),
+ * while that is not what the state says: one a finger holds, or one sent and not yet back from the core, as a split's
+ * ratio is kept ([WindowPanes]). By layer id. [part] reads the part off a box, and that part alone is compared: a place
+ * does not wait on a size nor a size on a place, so a move and a resize let go one after the other each stay until the
+ * state has its own (#571). [same]: the state's part is the one that was sent ([FloatNear]).
  */
 @Stable
-internal class FloatMoves {
-    private val places = mutableStateMapOf<String, FloatPlace>()
-    /** The places sent, in order, for [outwait] to time. */
-    private val waits = Channel<Pair<String, FloatPlace>>(Channel.UNLIMITED)
+internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private val same: (T, T) -> Boolean) {
+    private val kept = mutableStateMapOf<String, FloatKept<T>>()
+    /** The values sent, in order, for [outwait] to time. */
+    private val waits = Channel<Pair<String, FloatKept<T>>>(Channel.UNLIMITED)
 
-    /** Where [layer]'s box starts now: its own place while it has one, else the [server]'s. Read while the panes are placed. */
-    fun at(layer: String, server: LayerBox): Offset {
-        val place = places[layer]
-        return if (place != null && (place.from == null || place.from == server)) place.at else Offset(server.x, server.y)
+    /** The part [layer]'s box is drawn with now: its own while it has one, else the [server]'s. Read while the panes are laid out. */
+    protected fun drawn(layer: String, server: LayerBox): T {
+        val own = kept[layer] ?: return part(server)
+        val state = part(server)
+        return if (own.held || own.before.any { same(it, state) }) own.value else state
     }
 
-    /** A finger holds [layer] at [at]. */
-    fun follow(layer: String, at: Offset) {
-        places[layer] = FloatPlace(at, null)
+    /** What the state may show before it shows what [layer] has now: the values of [own] and before it that were sent. */
+    private fun sentUpTo(own: FloatKept<T>?): List<T> = when {
+        own == null -> emptyList()
+        own.held -> own.before
+        else -> own.before + own.value
     }
 
-    /** [layer] was let go at [at] and that was sent: it stays there while the state has the [server] box, and no longer than its wait ([outwait]). */
-    fun sent(layer: String, at: Offset, server: LayerBox): FloatPlace = FloatPlace(at, server).also {
-        places[layer] = it
-        waits.trySend(layer to it)
+    /** A finger holds [layer] at [value]. What was sent before and is still on its way stays so ([awaited]). */
+    fun follow(layer: String, value: T) {
+        kept[layer] = FloatKept(value, held = true, before = sentUpTo(kept[layer]))
     }
 
     /**
-     * Ends each sent place when its wait is over ([FloatMoveWaitMs]): no state showed the move, so the server refused it
-     * or never had it, and the server's place is drawn again. It never returns, and times the places for as long as its
-     * caller runs. That is the pane area ([WindowPanes]) and not the handle that sent the place: a handle goes when the
-     * connection is down or the overview opens, and a wait that went with it would leave a place only this device has.
+     * [layer] was let go at [value] and that was sent: it stays while the state has the [server] box's part, or one sent
+     * before it that the state has not passed yet, and no longer than its wait ([outwait]). An earlier value's answer
+     * therefore does not end a later one's wait.
+     */
+    fun sent(layer: String, value: T, server: LayerBox): FloatKept<T> {
+        val state = part(server)
+        val before = sentUpTo(kept[layer])
+        val at = before.indexOfLast { same(it, state) }
+        return FloatKept(value, held = false, before = if (at >= 0) before.drop(at) else listOf(state)).also {
+            kept[layer] = it
+            waits.trySend(layer to it)
+        }
+    }
+
+    /**
+     * Whether a value of [layer] that was sent is still on its way: the state, which has the [server] box, shows neither
+     * it nor anything after it. Letting go then is a request whatever the value: the same as the state's is a way back
+     * from what the server is about to have.
+     */
+    fun awaited(layer: String, server: LayerBox): Boolean {
+        val before = sentUpTo(kept[layer])
+        val state = part(server)
+        val at = before.indexOfLast { same(it, state) }
+        return at >= 0 && at < before.lastIndex
+    }
+
+    /**
+     * Ends each sent value when its wait is over ([FloatMoveWaitMs]): no state showed it, so the server refused it or
+     * never had it, and the server's is drawn again. It never returns, and times the values for as long as its caller
+     * runs. That is the pane area ([WindowPanes]) and not the handle or the grip that sent the value: those go when the
+     * connection is down or the overview opens, and a wait that went with them would leave a box only this device has.
      */
     suspend fun outwait(): Nothing = coroutineScope {
-        for ((layer, place) in waits) launch {
+        for ((layer, own) in waits) launch {
             delay(FloatMoveWaitMs)
-            forget(layer, place)
+            forget(layer, own)
         }
         awaitCancellation()
     }
 
     /**
-     * The state draws [layers] now. A sent place whose layer is not at the box it left any more is over at once, before
-     * its wait: the state answered it, or another client moved the layer, and when that box is the state's again later
-     * it is not this place's. A place a finger holds stays.
+     * The state draws [layers] now. A sent value whose layer shows none of what it waits through any more is over at
+     * once, before its wait: the state answered it, or another client changed the layer, and when that part is the
+     * state's again later it is not this value's. A value a finger holds stays.
      */
     fun seen(layers: List<FloatingLayer>) {
-        if (places.isEmpty()) return
-        for ((layer, place) in places.toMap()) {
-            if (place.from != null && layers.none { it.layer == layer && it.layerBox == place.from }) places.remove(layer)
+        if (kept.isEmpty()) return
+        for ((layer, own) in kept.toMap()) {
+            if (!own.held && layers.none { it.layer == layer && part(it.layerBox).let { state -> own.before.any { b -> same(b, state) } } }) kept.remove(layer)
         }
     }
 
-    /** [layer] is drawn at the server's place again; with [place], only if that is still its own. */
-    fun forget(layer: String, place: FloatPlace? = null) {
-        if (place == null || places[layer] === place) places.remove(layer)
+    /** [layer] is drawn as the server has it again; with [own], only if that is still its own. */
+    fun forget(layer: String, own: FloatKept<T>? = null) {
+        if (own == null || kept[layer] === own) kept.remove(layer)
     }
+}
+
+/** Where the floating layers of one tab are drawn while that is not where the state puts them (#567): [FloatKeeps] of a box's place. */
+@Stable
+internal class FloatMoves : FloatKeeps<Offset>({ Offset(it.x, it.y) }, { a, b -> near(a.x, b.x) && near(a.y, b.y) }) {
+    /** Where [layer]'s box starts now: its own place while it has one, else the [server]'s. Read while the panes are placed. */
+    fun at(layer: String, server: LayerBox): Offset = drawn(layer, server)
+}
+
+/** How large the floating layers of one tab are drawn while that is not what the state says (#571): [FloatKeeps] of a box's size. */
+@Stable
+internal class FloatSizes : FloatKeeps<Size>({ Size(it.w, it.h) }, { a, b -> near(a.width, b.width) && near(a.height, b.height) }) {
+    /** How large [layer]'s box is now: its own size while it has one, else the [server]'s. Read while the panes are measured. */
+    fun of(layer: String, server: LayerBox): Size = drawn(layer, server)
 }
 
 /** What a screen reader hears of where a floating pane is: the name of its place among the nine ([column], [row]); null between places. */
@@ -167,21 +224,23 @@ private class MoveFrame(val server: LayerBox, val area: IntSize, val rtl: Boolea
  * [area] px. A drag follows the finger by the rules, feels each place it comes onto ([Feel.Step], a stop passed, as a
  * slider's), and on release sends the place it is at. A step (a screen reader's action) sends the next place that
  * way, the other axis on its nearest place, so that the pane is on one of the nine. A second finger anywhere in the
- * tab ([fingers]) ends a drag with nothing sent.
+ * tab ([fingers]) ends a drag with nothing sent. The box moved is as large as it is drawn ([sizes], #571): a resize
+ * that is on its way has changed how far the box may go and where its places are. Without [sizes] it is the state's size.
  */
 @Composable
 internal fun rememberFloatMove(
-    conn: HostConnection, moves: FloatMoves, layer: String, server: LayerBox, area: IntSize, fingers: IntState, haptics: Boolean,
+    conn: HostConnection, moves: FloatMoves, layer: String, server: LayerBox, area: IntSize, fingers: IntState, haptics: Boolean, sizes: FloatSizes? = null,
 ): PaneHandleMove {
     val rules = LocalFloatMoveRules.current
     val view = LocalView.current
     val reach = with(LocalDensity.current) { SnapReach.toPx() }
     val frame by rememberUpdatedState(MoveFrame(server, area, LocalLayoutDirection.current == LayoutDirection.Rtl, reach, haptics))
-    return remember(conn, moves, layer, rules, view, fingers) {
+    return remember(conn, moves, sizes, layer, rules, view, fingers) {
         var origin = Offset.Zero
         var column: Int? = null
         var row: Int? = null
-        fun places(at: Offset, f: MoveFrame) = rules.place(at.x, f.server.w, f.rtl) to rules.place(at.y, f.server.h, false)
+        fun size(f: MoveFrame) = sizes?.of(layer, f.server) ?: Size(f.server.w, f.server.h)
+        fun places(at: Offset, f: MoveFrame) = size(f).let { rules.place(at.x, it.width, f.rtl) to rules.place(at.y, it.height, false) }
         // The place goes to the core, and stays drawn until the state has it or its wait is over (the server refused it).
         // The wait is the pane area's ([FloatMoves.outwait]): it goes on when this handle is gone.
         fun send(at: Offset, f: MoveFrame) {
@@ -196,9 +255,10 @@ internal fun rememberFloatMove(
             },
             onDrag = { travel ->
                 val f = frame
+                val size = size(f)
                 val at = Offset(
-                    rules.drag(origin.x, f.server.w, travel.x, f.area.width.toFloat(), f.reach, f.rtl),
-                    rules.drag(origin.y, f.server.h, travel.y, f.area.height.toFloat(), f.reach, false),
+                    rules.drag(origin.x, size.width, travel.x, f.area.width.toFloat(), f.reach, f.rtl),
+                    rules.drag(origin.y, size.height, travel.y, f.area.height.toFloat(), f.reach, false),
                 )
                 moves.follow(layer, at)
                 val (c, r) = places(at, f)
@@ -209,16 +269,18 @@ internal fun rememberFloatMove(
             onEnd = { dropped ->
                 val f = frame
                 val at = moves.at(layer, f.server)
-                if (dropped && at != Offset(f.server.x, f.server.y)) send(at, f) else moves.forget(layer)
+                // Where the state has the layer is no move, unless another place is on its way to the server: then it is the way back.
+                if (dropped && (at != Offset(f.server.x, f.server.y) || moves.awaited(layer, f.server))) send(at, f) else moves.forget(layer)
             },
             onStep = { step ->
                 val f = frame
                 val from = moves.at(layer, f.server)
+                val size = size(f)
                 val far = step == PaneStep.Right || step == PaneStep.Down
                 val to = if (step == PaneStep.Left || step == PaneStep.Right) {
-                    Offset(rules.step(from.x, f.server.w, far, f.rtl), rules.settle(from.y, f.server.h))
+                    Offset(rules.step(from.x, size.width, far, f.rtl), rules.settle(from.y, size.height))
                 } else {
-                    Offset(rules.settle(from.x, f.server.w), rules.step(from.y, f.server.h, far, false))
+                    Offset(rules.settle(from.x, size.width), rules.step(from.y, size.height, far, false))
                 }
                 // The same place among the nine is no move: the pane is at that end already.
                 if (places(to, f) == places(from, f)) false else {

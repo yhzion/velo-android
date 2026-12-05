@@ -69,6 +69,45 @@ class FloatSizesTest {
         assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
     }
 
+    @Test fun aSentSizeWaitsOnTheSizeAloneAndNotOnThePlace() {
+        fun drawn(box: LayerBox) = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = "layer:f"))
+        val sizes = FloatSizes()
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        // The state moved the layer as large as it was (this device's move, answered first): the size is still on its way.
+        val moved = server.copy(x = 0.05f, y = 0.25f)
+        sizes.seen(drawn(moved))
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", moved))
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
+    }
+
+    @Test fun anEarlierSizesAnswerIsOnTheWayToALaterOne() {
+        fun drawn(box: LayerBox) = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = "layer:f"))
+        val sizes = FloatSizes()
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        sizes.sent("layer:f", Size(0.6f, 0.5f), server)
+        // The state shows the first, as the core tidied it: the second stays.
+        val first = server.copy(w = 0.50004f, h = 0.39996f)
+        sizes.seen(drawn(first))
+        assertEquals(Size(0.6f, 0.5f), sizes.of("layer:f", first))
+        // A size that is none of them ends the wait at once.
+        val other = server.copy(w = 0.5f + 2 * FloatNear, h = 0.4f)
+        assertEquals(Size(other.w, other.h), sizes.of("layer:f", other))
+        sizes.seen(drawn(other))
+        assertEquals(its, sizes.of("layer:f", server))
+    }
+
+    @Test fun aSizeIsAwaitedWhileTheStateHasNotShownIt() {
+        val sizes = FloatSizes()
+        assertFalse(sizes.awaited("layer:f", server))
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        assertTrue(sizes.awaited("layer:f", server))
+        sizes.follow("layer:f", Size(0.7f, 0.7f))
+        assertTrue(sizes.awaited("layer:f", server))
+        assertFalse(sizes.awaited("layer:f", server.copy(w = 0.5f, h = 0.4f)))
+        sizes.forget("layer:f")
+        assertFalse(sizes.awaited("layer:f", server))
+    }
+
     @Test fun theGripIsOnTheLastPaneOfTheLayerThatHasThePaneThatTakesTheKeys() {
         val f = FloatingLayer("f", 0.15f, 0.15f, 0.7f, 0.7f, layer = "layer:f")
         val box = listOf(0.1f, 0.2f, 0.8f, 0.4f)

@@ -270,7 +270,7 @@ internal fun WindowPanes(
                             // or its move is on the way (#567). Read while placing, so a drag composes nothing again.
                             val box = f.layerBox
                             // No move while the panes draw no controls: it is a command to a core that is down. Nor for a layer without an id.
-                            val move = if (!preview && controls && handles != null && f.layer.isNotEmpty()) rememberFloatMove(conn, moves, f.layer, box, area, multiTouch, haptics) else null
+                            val move = if (!preview && controls && handles != null && f.layer.isNotEmpty()) rememberFloatMove(conn, moves, f.layer, box, area, multiTouch, haptics, sizes) else null
                             // The corner grip resizes the layer (#571): on the layer that has the pane that takes the keys, where a move is.
                             val resize = if (move != null && carriesGrip(floats, f, focused)) rememberFloatResize(conn, moves, sizes, f.layer, box, area, multiTouch, haptics) else null
                             PaneCard(conn, window, f.block, f.block == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = true,
@@ -280,7 +280,7 @@ internal fun WindowPanes(
                             // The layer's own box (#572): its panes are laid out in it by its tree, with a tiled split's dividers between them,
                             // and the box moves as one (#567). Every handle of the layer moves it.
                             val box = d.box
-                            val move = if (!preview && controls && handles != null) rememberFloatMove(conn, moves, d.layer, box, area, multiTouch, haptics) else null
+                            val move = if (!preview && controls && handles != null) rememberFloatMove(conn, moves, d.layer, box, area, multiTouch, haptics, sizes) else null
                             // The layer has one grip (#571), at its box's end corner over its panes, named after its last pane.
                             val last = floats.last { it.layer == d.layer }
                             val resize = if (move != null && carriesGrip(floats, last, focused)) rememberFloatResize(conn, moves, sizes, d.layer, box, area, multiTouch, haptics) else null
