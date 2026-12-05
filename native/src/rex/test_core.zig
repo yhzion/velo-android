@@ -1799,6 +1799,10 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const entry = entryWithSerial(core, serial) orelse return "a time of a write of a pane gone";
                 if (!entry.write_inflight) return "a time of a write answered or given up";
             },
+            .take => |serial| {
+                const entry = entryWithSerial(core, serial) orelse return "a time of a take of a pane gone";
+                if (!entry.size.take_inflight) return "a time of a take answered, given up or counted for nothing";
+            },
             else => return "a time of a request the core does not time",
         }
     }
@@ -1816,6 +1820,7 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
     var entries = core.entries.valueIterator();
     while (entries.next()) |e| {
         if (e.*.write_inflight and timesOf(core, .write, e.*.serial) != 1) return "a write on its way without its one time";
+        if (e.*.size.take_inflight and timesOf(core, .take, e.*.serial) != 1) return "a take on its way without its one time";
     }
     return null;
 }
@@ -6700,6 +6705,81 @@ test "Core: a core that turns to another server times nothing of the last one (#
     core.connect("ftp://not-a-server", null);
     try testing.expectEqual(@as(usize, 0), timedCount(core));
     try expectAwaitedHeld(core);
+}
+
+const touch_term = "{\"op\":\"touch\",\"block\":\"" ++ term_block ++ "\"}";
+
+/// Whether the pane of `block` is this client's and its take on its way.
+fn takeState(core: *Core, block: []const u8) struct { owned: bool, taking: bool } {
+    core.lock.lock();
+    defer core.lock.unlock();
+    const entry = core.entries.get(block).?;
+    return .{ .owned = entry.size.owned, .taking = entry.size.take_inflight };
+}
+
+test "Core: a take the server read but did not answer is given up as a refused one: nothing takes again by itself, and a touch takes (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, other);
+    defer core.destroy();
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+    const first = (try pendingId(core, .take)) orelse return error.NoTakeRequest;
+    // A use while it is on its way takes nothing more.
+    core.command(touch_term);
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + after_ms));
+    // As refused: nothing is sent by itself, and nothing is said.
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try testing.expect(!takeState(core, term_block).taking);
+
+    // The next use takes again: a touch, as a finger on the pane sends.
+    core.command(touch_term);
+    try testing.expectEqual(@as(usize, 2), queued(core, own_block));
+    // The lost answer, should it come now, is dropped: the new take is still on its way,
+    // and the pane is not this client's until its answer.
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"blocks\":[{{\"block_id\":\"" ++ term_block ++ "\",\"owner\":\"" ++ me ++ "\"}}]}}}}", .{first});
+    try testing.expect(!takeState(core, term_block).owned);
+    try testing.expect(takeState(core, term_block).taking);
+    try answerTake(core, me);
+    try testing.expect(takeState(core, term_block).owned);
+    try testing.expectEqual(@as(usize, 2), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a take on its way of a pane that goes on watched is timed no more, and its write still is (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, other);
+    defer core.destroy();
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    try testing.expect(core.sendText(term_block, "ls"));
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
+    try testing.expectEqual(@as(usize, 2), timedCount(core));
+
+    // The app keeps the block streamed, and another session is shown: the pane is only
+    // looked at from here on. Its take counts for nothing (`givenUp`); its write is still on
+    // its way.
+    demand(core, "{\"session\":\"session:a\",\"block\":\"" ++ term_block ++ "\"}");
+    core.selectSession("session:b");
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
+    try testing.expect(watched(core, term_block));
+    try testing.expectEqual(@as(usize, 1), timedCount(core));
+    try expectAwaitedHeld(core);
+    try answer(core, try requestId(core, terminal_write, writes_ls), "{\"bytes_written\":2}");
+    try testing.expectEqual(@as(usize, 0), timedCount(core));
 }
 
 test "Core: a session that left the list without a destroy event is no longer followed" {

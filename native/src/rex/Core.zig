@@ -3970,6 +3970,8 @@ pub const Core = struct {
         attaches,
         /// The requests of the pane with this serial.
         serial: u64,
+        /// The take of the pane with this serial.
+        take: u64,
 
         fn names(of: Awaits, p: Pending) bool {
             return switch (of) {
@@ -3977,9 +3979,10 @@ pub const Core = struct {
                 .attach => |session| p == .attach and std.mem.eql(u8, p.attach, session),
                 .attaches => p == .attach,
                 .serial => |serial| switch (p) {
-                    .write => |of_entry| of_entry == serial,
+                    .write, .take => |of_entry| of_entry == serial,
                     else => false,
                 },
+                .take => |serial| p == .take and p.take == serial,
             };
         }
     };
@@ -5669,6 +5672,9 @@ pub const Core = struct {
     ///   answer was lost and not the bytes. It is not written again, which could run a command
     ///   twice; what was typed meanwhile, never sent, is written now. Nothing is said: the
     ///   pane's screen, which its stream brings, shows what the terminal got.
+    /// - A take, as one the server refused (#613): nothing takes the block again by itself,
+    ///   the next use or show of the pane does. Nothing is said, as for a refusal. Should the
+    ///   server have made this client the owner, its `block_owner_changed` says so.
     ///
     /// `said`: the shown session was told of a loss in this turn.
     fn giveUp(self: *Core, p: Pending, said: *bool) void {
@@ -5689,6 +5695,12 @@ pub const Core = struct {
                 if (!entry.write_inflight) return;
                 entry.write_inflight = false;
                 self.flushInput(entry);
+            },
+            .take => |serial| {
+                const entry = self.entryBySerial(serial) orelse return;
+                if (!entry.size.take_inflight) return;
+                entry.size.take_inflight = false;
+                self.sizeStep(entry, .refused);
             },
             else => {},
         }
@@ -6386,6 +6398,7 @@ pub const Core = struct {
         // Its block was given up with the session's other panes (`disownPanes`): shown
         // again, it is taken and sized as a pane made then.
         entry.size.givenUp();
+        self.unawait(.{ .take = entry.serial });
         _ = self.blocks.remove(entry.id);
         entry.input.clearRetainingCapacity();
         entry.preedit_ask = null;
@@ -6597,7 +6610,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         if (actions.take) {
             const sent = if (protocol.ownBlock(gpa, to, entry.id)) |payload|
-                self.sendRequest(protocol.methods.ownBlock, payload, .{ .take = entry.serial })
+                self.sendAwaited(protocol.methods.ownBlock, payload, .{ .take = entry.serial })
             else |_|
                 false;
             if (!sent) entry.size.take_inflight = false;
