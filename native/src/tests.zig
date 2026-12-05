@@ -16,6 +16,8 @@ test {
     _ = @import("rex/Balance.zig");
     // Its pure part only: the rest needs the Android library.
     _ = @import("sys/ssh.zig");
+    // When the SSH pool's questions are read, and when a first dial waits (#580).
+    _ = @import("rex/SshQuestionPoll.zig");
     // Its pure part only: the node needs the Android library.
     _ = @import("sys/tailnet.zig");
     _ = @import("rex/Tunnel.zig");

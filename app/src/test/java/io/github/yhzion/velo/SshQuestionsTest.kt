@@ -910,17 +910,8 @@ class SshQuestionsTest {
         assertEquals(setOf("fontSize"), app.all.keys)
     }
 
-    @Test
-    fun anSshRemoteDialsOnceThePoolRunsAndTheNodeDoesNotHoldIt() {
-        assertFalse(firstDialWaits("https://workstation.example.net", nodeStarting = false, sshReady = false))
-        assertTrue(firstDialWaits("https://workstation.example.net", nodeStarting = true, sshReady = true))
-        assertTrue(firstDialWaits(target, nodeStarting = false, sshReady = false))
-        assertFalse(firstDialWaits(target, nodeStarting = false, sshReady = true))
-        // The pool is ready: an ssh remote dials, unless it also waits for the node, whose start dials it.
-        assertTrue(dialsWhenSshReady(target, nodeStarting = false))
-        assertFalse(dialsWhenSshReady(target, nodeStarting = true))
-        assertFalse(dialsWhenSshReady("https://workstation.example.net", nodeStarting = false))
-    }
+    // When the questions are read and when a first dial waits are the core's rules (#580): their cases are in
+    // native/src/rex/SshQuestionPoll.zig, and the Kotlin side's in SshQuestionPollWrapperTest.
 
     @Test
     fun aPoolSetupThatThrowsFailsWithoutTakingTheAppDown() {
@@ -1408,55 +1399,6 @@ class SshQuestionsTest {
         g.reconnect(target) { dials += "again" }
         main.run()
         assertEquals("again", dials.last())
-    }
-
-    @Test
-    fun theQueueIsReadOftenOnlyWhileAnSshRemoteDialsOrAQuestionWaits() {
-        val fast = SshQuestions.POLL_MS
-        val slow = SshQuestions.SLOW_POLL_MS
-        val https = SshDialState("https://workstation.example.net", status = "connecting", stoppedOn = null)
-        val dialing = SshDialState(target, status = "connecting", stoppedOn = null)
-        assertNull(questionPollMs(emptyList(), asking = false))
-        assertNull(questionPollMs(listOf(https), asking = false))
-        assertEquals(fast, questionPollMs(listOf(https, dialing), asking = false))
-        assertEquals(fast, questionPollMs(listOf(dialing.copy(status = "idle")), asking = false))
-        // Between the core's retries (it keeps "error" or "reconnecting" through the next dial): a saved answer still goes in time.
-        assertEquals(slow, questionPollMs(listOf(dialing.copy(status = "error")), asking = false))
-        assertEquals(slow, questionPollMs(listOf(dialing.copy(status = "reconnecting")), asking = false))
-        assertEquals(fast, questionPollMs(listOf(dialing.copy(status = "error"), dialing), asking = false))
-        assertNull(questionPollMs(listOf(dialing.copy(status = "connected")), asking = false))
-        assertNull(questionPollMs(listOf(dialing.copy(status = "error", stoppedOn = "declined")), asking = false))
-        // Waiting for the pool or the node to start: nothing dials yet.
-        assertNull(questionPollMs(listOf(dialing.copy(waiting = true)), asking = false))
-        // A question on screen is followed until the pool drops it.
-        assertEquals(fast, questionPollMs(listOf(dialing.copy(status = "error", stoppedOn = "declined")), asking = true))
-    }
-
-    @Test
-    fun aRemoteThatLostItsLinkIsReadOftenWhileItLogsInAgain() {
-        val fast = SshQuestions.POLL_MS
-        val slow = SshQuestions.SLOW_POLL_MS
-        val window = SshQuestions.RELOGIN_POLL_MS
-        assertEquals(30_000L, window)
-        // Each new login asks about the host key, and a saved password may answer it: read
-        // every 300 ms for the first 30 s after the link dropped, so neither waits 5 s.
-        val dropped = SshDialState(target, status = "reconnecting", stoppedOn = null, reconnectingSince = 1_000L)
-        assertEquals(fast, questionPollMs(listOf(dropped), asking = false, now = 1_000L))
-        assertEquals(fast, questionPollMs(listOf(dropped), asking = false, now = 1_000L + window - 1))
-        assertEquals(slow, questionPollMs(listOf(dropped), asking = false, now = 1_000L + window))
-        assertEquals(slow, questionPollMs(listOf(dropped.copy(reconnectingSince = null)), asking = false, now = 1_000L))
-        // Only while it is still reconnecting, and not when it stopped for good.
-        assertEquals(slow, questionPollMs(listOf(dropped.copy(status = "error")), asking = false, now = 1_000L))
-        assertNull(questionPollMs(listOf(dropped.copy(stoppedOn = "declined")), asking = false, now = 1_000L))
-        // A pending question is read often whenever.
-        assertEquals(fast, questionPollMs(listOf(dropped), asking = true, now = 1_000L + 10 * window))
-
-        // The time a remote entered reconnecting: kept while it stays there, gone when it leaves.
-        assertNull(reconnectingSince(null, "connected", now = 5L))
-        assertEquals(5L, reconnectingSince(null, "reconnecting", now = 5L))
-        assertEquals(5L, reconnectingSince(5L, "reconnecting", now = 9_000L))
-        assertNull(reconnectingSince(5L, "connected", now = 9_000L))
-        assertNull(reconnectingSince(5L, "error", now = 9_000L))
     }
 
     @Test

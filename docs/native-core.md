@@ -1685,6 +1685,8 @@ and `__android_log_write` are declared `extern`.
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
+(`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
@@ -1779,6 +1781,29 @@ fake JNIEnv in `sys/test_jni.zig`). Copies of keys, passphrases and passwords ar
 after use: `CText` for the arguments, `newSecretString` for the private keys handed back
 (`generateKey`, `decryptKey`), whose UTF-16 copy is never reallocated and is zeroed before
 it is freed.
+
+## `rex/SshQuestionPoll.zig` (when the SSH pool's questions are read)
+
+The rules for reading the pool's question queue (#580), and for a remote's first dial that
+waits for the app's node or the pool. Pure decisions, no I/O and no clock; tests in the file
+(`zig build test -Dtest-filter=SshQuestionPoll`). Kotlin keeps the timer and the calls
+(`AppController.pollSshQuestions`, the thin wrappers in `SshQuestions.kt`).
+
+- `pollMs(remotes, asking, now)`: 300 ms while the user is asking or an SSH login dials for
+  the first time (`idle`, `connecting`), and for 30 s after one entered `reconnecting`; 5 s
+  while SSH logins only fail and retry; no read when every SSH login is connected, stopped
+  until Reconnect, or waiting to start. The app asks again when a first dial's wait ends
+  (#569, `HostConnection.dial`).
+- `firstDialWaits(ssh, node_starting, ssh_ready)`, `dialsWhenSshReady(ssh, node_starting)`,
+  `reconnectingSince(previous, status, now)`.
+
+JNI (`VeloCore`, `wire`): a remote crosses as one Int (its status's code in the low three
+bits: other 0, idle 1, connecting 2, connected 3, reconnecting 4; then ssh 8, stopped 16,
+waiting 32) and the Long time it entered `reconnecting`. A time below 0 is none; the poll
+comes back 0 for no read. `questionPollMs` reads the arrays 16 remotes at a time onto the
+stack (`Poll.add`), with no allocation: the timer asks every 300 ms while a login dials.
+Kotlin's side of the values (`SshPollWire`) is held to this file by
+`SshQuestionPollSignatureTest`.
 
 ## `sys/tailnet.zig` (the app's Tailscale node)
 

@@ -42,6 +42,24 @@ class ShadowVeloCore {
             onConnect?.invoke(url)
         }
 
+        /**
+         * What the core's SSH question poll rules answer (`rex/SshQuestionPoll.zig`, #580), which a JVM test cannot run:
+         * by default as for a test with no ssh login ([SshRulesStandIn.None]). A test that sets it puts it back.
+         */
+        var sshRules: SshRulesStandIn = SshRulesStandIn.None
+
+        @JvmStatic @Implementation fun questionPollMs(remotes: IntArray, reconnectingSince: LongArray, asking: Boolean, now: Long): Long =
+            sshRules.questionPollMs(remotes, reconnectingSince, asking, now)
+
+        @JvmStatic @Implementation fun firstDialWaits(sshLogin: Boolean, nodeStarting: Boolean, sshReady: Boolean): Boolean =
+            sshRules.firstDialWaits(sshLogin, nodeStarting, sshReady)
+
+        @JvmStatic @Implementation fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean =
+            sshRules.dialsWhenSshReady(sshLogin, nodeStarting)
+
+        @JvmStatic @Implementation fun reconnectingSince(previous: Long, status: Int, now: Long): Long =
+            sshRules.reconnectingSince(previous, status, now)
+
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
         /** UI tests stop at JNI; test_pane exercises the same key codes on a real Ghostty history. */
