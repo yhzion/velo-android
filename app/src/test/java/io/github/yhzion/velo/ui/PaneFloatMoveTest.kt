@@ -86,6 +86,7 @@ class PaneFloatMoveTest {
 
     private fun show(
         shown: WindowInfo, direction: LayoutDirection = LayoutDirection.Ltr, controls: Boolean = true, preview: Boolean = false, haptics: Boolean = false,
+        width: Dp = 400.dp, height: Dp = 600.dp,
     ) {
         window = shown
         compose.setContent {
@@ -95,7 +96,7 @@ class PaneFloatMoveTest {
             view = LocalView.current
             CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalLayoutDirection provides direction) {
                 VeloTheme {
-                    Box(Modifier.size(400.dp, 600.dp)) {
+                    Box(Modifier.size(width, height)) {
                         WindowPanes(conn, window, "f", 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = haptics,
                             handles = PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}),
                             returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
@@ -413,6 +414,14 @@ class PaneFloatMoveTest {
         assertTrue(fake.places.any { !it.third })
         compose.waitForIdle()
         assertEquals("Right", handle(2).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test fun aPaneAtTheFarEndStaysOnTheAreaToThePx() {
+        // Half of an odd extent rounds up twice, the place and the size: 200 + 200 px of 399, 303 + 303 of 605.
+        show(one.copy(floating = listOf(FloatingLayer("f", 0.5f, 0.5f, 0.5f, 0.5f, layer = "layer:f"))), width = 399.dp, height = 605.dp)
+        val card = compose.onNodeWithTag("pane-2").getUnclippedBoundsInRoot()
+        assertEquals(399.dp to 605.dp, card.right to card.bottom)
+        assertEquals(199.dp to 302.dp, card.left to card.top)
     }
 
     @Test fun aPaneBetweenPlacesSaysNoPlace() {

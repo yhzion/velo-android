@@ -234,7 +234,11 @@ internal fun WindowPanes(
                     PaneCard(conn, window, f.block, f.block == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = true,
                         Modifier.offset {
                             val at = moves.at(f.layer, box)
-                            IntOffset(((f.x + at.x - box.x) * area.width).roundToInt(), ((f.y + at.y - box.y) * area.height).roundToInt())
+                            // Kept on the area to the px: at the far end the place and the size may each round up.
+                            IntOffset(
+                                ((f.x + at.x - box.x) * area.width).roundToInt().coerceIn(0, (area.width - (maxWidth * f.w).roundToPx()).coerceAtLeast(0)),
+                                ((f.y + at.y - box.y) * area.height).roundToInt().coerceIn(0, (area.height - (maxHeight * f.h).roundToPx()).coerceAtLeast(0)),
+                            )
                         }.size(maxWidth * f.w, maxHeight * f.h), move)
                 }
             }
