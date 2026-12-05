@@ -87,6 +87,7 @@ internal class GlobalSource(
     val active: () -> String?,
     val card: (GlobalSlot) -> OtherCard?,
     val elsewhere: (slot: GlobalSlot, arrival: Arrival?) -> Boolean,
+    val pageOrder: () -> GlobalOrder = { GlobalOrder.Empty },
 ) {
     /** What the cards of the other sessions' tabs hold of their remotes ([CardHold], #511). */
     val holds = CardHolds()

@@ -143,6 +143,7 @@ internal fun Workspace(
                 OtherCard(row, c.connected, c.activityReadState, remote.label.ifEmpty { "Remote" }, session.label.ifEmpty { "Session" }, conn = c)
             },
             elsewhere = { slot, arrival -> elsewhereNow.run(slot, arrival) },
+            pageOrder = { wheelOrder.value },
         )
     }
     val overview = rememberOverviewState(conn, overviewCarry, global) { id -> if (id != conn.state.window) notification?.leave?.invoke() }
@@ -631,7 +632,7 @@ internal fun Workspace(
     }
 
     // A tab that stays on screen during a reconnect is still the same manual unread visit.
-    val viewingTerminals = !overview.isOpen && !overviewVisible && !overview.pinching
+    val viewingTerminals = !overview.isOpen && !overviewVisible && !overview.pinching && !overview.awaitingPage
     val terminalPanes = if (connected && viewingTerminals) visiblePanes else emptyList()
     val keyboardPanes = if (panesHidden) emptyList() else terminalPanes
     val owner = remember(conn) { Any() }
@@ -715,7 +716,7 @@ internal fun Workspace(
             val live = conn.state
             val tab = live.windows.firstOrNull { it.id == live.window }
             val pane = focused?.takeIf { block ->
-                notification?.canUsePane() != false && app.active === conn && live.session == state.session && live.window == state.window &&
+                !overview.awaitingPage && notification?.canUsePane() != false && app.active === conn && live.session == state.session && live.window == state.window &&
                     live.focused == state.focused && tab != null && block in tabBlocks(tab)
             }
             // No key goes to a pane the sidebar covers, nor to one whose connection is down. The
