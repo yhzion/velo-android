@@ -303,7 +303,7 @@ pub fn parseDataHandshake(bytes: []const u8) union(enum) { welcome: DataWelcome,
 
 /// User intent from Kotlin (`VeloCore.command` JSON).
 pub const Intent = union(enum) {
-    split: struct { block: Id, below: bool }, float: Id, dock: Id, zoom: Id, unzoom: Id,
+    split: struct { block: Id, below: bool }, float: struct { block: Id, at: ?[2]f64 }, dock: Id, zoom: Id, unzoom: Id,
     move_pane: struct { block: Id, anchor: Id, direction: SplitDirection }, // server structure, not screen
     swap_panes: struct { block: Id, other: Id },
     move_to_new_tab: Id,                                 // also op restoreInNewTab
@@ -327,7 +327,7 @@ pub const Intent = union(enum) {
     hosts_put: struct { id: []const u8, label: []const u8, url: []const u8 }, hosts_remove: []const u8,
     park, fence: []const u8, unknown,
 };
-/// ops: split{block,dir:"right"|"below"}, float, dock, zoom, unzoom, close, focus, fit,
+/// ops: split{block,dir:"right"|"below"}, float{block,x?,y?}, dock, zoom, unzoom, close, focus, fit,
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
@@ -470,7 +470,12 @@ Behaviour:
   `pane.encodeKey` and sends `com.superlogical.terminal.write`. Touch actions from
   Android `MotionEvent`: 0 down, 1 up, 2 move, 3 cancel → Pane expects 0 down, 1 move,
   2 up: map 0→0, 2→1, 1/3→2.
-- Intents: split → `session.new_split`; float → `session.float_block`; dock →
+- Intents: split → `session.new_split`; float → `session.float_block` with bounds: the
+  usual ones (`FloatMove.floated`, `[0.15, 0.15, 0.7, 0.7]`), or with `x` and `y` (a pane
+  torn off its layout, #573) a box of that size starting there, fitted into the window
+  (`FloatMove.tornTo`). An op with one of the two, or with one that is no finite number,
+  is `unknown`. A pane already asked to float is asked for no second time before a view is
+  as new as that answer (`Core.floating`, #573); dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
   zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
@@ -534,7 +539,7 @@ Behaviour:
     finite number above 0 parses as `unknown`. The core holds no least size: that is in px of the pane
     area, and the rules the app asks apply it (`least`, `drag`, `step`). A layer with a
     split is resized as one box: the server grows and shrinks its panes with it, each by
-    its share (measured against Rex 1.0.1).
+    its share (measured against the workstation's Rex, 1.0.0-snapshot.2913).
   - The box last asked (`Core.asked`, #571). A move keeps the size and a resize keeps the
     place, and the request takes both, while the held view is older than a request by its
     way to the server and back. A resize let go right after a move would send the place
@@ -568,8 +573,11 @@ Behaviour:
     again on the next one. An answer that has not come for `link_dead_ms` (50 s, after
     which a silent link is dropped; this one still talks, and the server answers every
     request): the layer's next `moveLayer` or `resizeLayer` finds it lost, keeps nothing
-    of the layer, builds on the view and is sent at once. Nothing of this reaches the
-    state.
+    of the layer, builds on the view and is sent at once. Should the answer come that
+    late before either does, it is taken as any answer, but the box that waited is
+    dropped and not asked: the screen went back to the server's box long ago, and a size
+    let go a minute before would be the layer's out of nowhere. Nothing of this reaches
+    the state.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it
@@ -997,12 +1005,70 @@ of the two while the state has it. A
 screen reader's actions on the handle (Move Pane Up, Down, Left, Right) send `step` on
 their axis and `settle` on the other, so the pane lands on one of the nine.
 
+#### Tearing a tiled pane off its layout (#573)
+
+The same file holds what a drag of a tiled pane's handle needs before it becomes that move.
+Measured against the workstation's Rex (1.0.0-snapshot.2913): `session.float_block` takes `bounds` and puts the new floating
+layer there (`[0.3, 0.021804, 0.7, 0.7]` came back the same in `session.view`), judges them
+as a move's (a sum 1e-8 above 1 and a negative start are `bad_request`), answers
+`{layer_id, revision}`, refuses a block that floats already, floats a tab's last tiled
+block too, and leaves the focus where it was.
+
+- `floated`: the bounds a pane floats at when no place is asked for, `[0.15, 0.15, 0.7,
+  0.7]`. `floated_size`: that size, the same each way.
+- `tear_dp` (24) and `torn(was, dx, dy, density) bool`: the pane is off once the finger is
+  more than `tear_dp` from where it went down, and then stays off (`was`) wherever the
+  finger goes.
+- `give(along, across, limit)`: how far the pane is drawn from its place on one axis
+  before it is off: the finger's way with the overview card's resistance (0.55), never as
+  far as `limit`. The app gives the gap between panes as the limit, so no pane's surface
+  is drawn over another's.
+- `under(finger, extent, size, along, inset, mirrored)`: where the box starts so that the
+  point `along` of its length (the handle's middle across, 0 down) and `inset` px from it
+  is under the finger. Not fitted: `drag` fits it, and the finger's way back brings the
+  handle under the finger again.
+- `tornTo(x, y) [4]f64`: what `Core` sends for a `float` with a place: `moved(floated, x, y)`.
+
+JNI (`FloatMoveNative`): `floated(): Float` (the size), `torn(was: Boolean, dx: Float, dy:
+Float, density: Float): Boolean`, `give(along: Float, across: Float, limit: Float): Float`
+and `under(finger: Float, extent: Float, size: Float, along: Float, inset: Float, mirrored:
+Boolean): Float`, behind the same `ui.FloatMoveRules`. A tiled pane's handle reports the
+finger as a floating one's does (`ui/PaneHandle.kt`, `PaneHandleTear`), where the pane's
+menu offers Float (`offersTearOff`, `ui/FloatTear.kt`). Before the pane is off its card is
+drawn `give` from its place, and a finger that lifts there sends nothing. Off
+(`Feel.ThresholdOn`, once), a picture of its terminal is drawn in a box of `floated` size
+where `drag` puts it from `under`, over the tiled layout, which stays as it is: no terminal
+is resized for a gesture that may be cut short. It feels each place (`Feel.Step`) and on
+release sends `float` with x and y, once. The picture stays until the state lays the pane
+out no more, or for the move's 1500 ms when the server refused it; the wait is
+`WindowPanes`'s own (`FloatTears.outwait`). A second finger ends it with nothing sent
+(`Feel.ThresholdOff` when the pane was off and the state still lays it out: a pane another
+client floated or closed meanwhile goes back nowhere, and is not felt). While the pane is
+off, its dimmed tiled place and its picture take the touches that begin on them, and the
+picture has no handle and no grip: the new layer has no id before the state has it, so no
+`moveLayer` and no `resizeLayer` can follow the tear before a view shows the layer. The core
+keeps no asked box for it either (`Core.asked` is by layer id, and only for a layer the held
+view floats): the layer's first move or resize builds on the view that first shows it.
+
+Until that view the state still tiles the pane, so three ways to a second request stay
+open, and each is closed where the request would be made, since the server refuses it
+(400): the rail's menu and the palette still offer `Float`, a screen reader still reaches
+the handle's menu under the dimmed place, and a divider's touch band reaches over that
+place. The core sends no second `session.float_block` for a pane it asked to float
+(`Core.floating`, by block id, for every `float` and not the tear's alone): the note ends
+when a view is as new as the answer or tiles the pane no more, with a refusal, with the
+link, and with the session shown. And a divider beside a pane that is off its layout is
+not drawn and takes no drag (`LayoutTree`): the server refuses a resize of two panes of
+different layers. Any other command on the pane (close, zoom, split, a move to a tab) goes
+out as for a tiled pane, and the server judges it by the layout it has.
+
 ### Resizing a floating layer (`rex/FloatResize.zig`)
 
 Pure rules, no I/O and no state (#571), beside the move's. A resize by the corner grip keeps
 x and y, the corner opposite the grip, and changes w and h. Each axis is judged alone: a box
 that starts at `origin` is from the least size to `most(origin)` long. The server has no
-least size of its own: measured against Rex 1.0.1, `[0.15, 0.15, 1e-12, 1e-12]` is taken,
+least size of its own: measured against the workstation's Rex (1.0.0-snapshot.2913),
+`[0.15, 0.15, 1e-12, 1e-12]` is taken,
 and only a size of 0 or below is refused. It answers the bounds a layer has already with
 the same revision.
 
@@ -1032,8 +1098,9 @@ the same revision.
   along the axis; `mirrored` is the x axis of a right-to-left layout, where the grip is
   at the left and the finger's way to the right makes the box smaller. A travel of
   nothing gives `size` itself, to the bit: a drag across is no change of the height,
-  whatever the least and the stops are. That is a travel of exactly 0: from one px on,
-  either way, the edge is snapped as on any drag, so a box that began within reach of a
+  whatever the least and the stops are. That is a travel of exactly 0: any travel but 0,
+  either way and however short (the app's px are fractions), has the edge snapped as on
+  any drag, so a box that began within reach of a
   stop and off it ends on the stop when the finger wavers, as a move's box ends on a
   place it began near. A box that was smaller than the least (another
   client's, or the area got short: with the keyboard up on a phone held sideways the

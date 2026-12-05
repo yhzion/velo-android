@@ -5,6 +5,7 @@ const json = std.json;
 const testing = std.testing;
 const model = @import("model.zig");
 const protocol = @import("protocol.zig");
+const float_move = @import("FloatMove.zig");
 const StreamFilter = @import("StreamFilter.zig");
 
 const welcome_json = @embedFile("testdata/welcome.json");
@@ -1124,12 +1125,19 @@ test "payload builders: documented field names" {
         try expectStr(block, "flavor", "com.superlogical.terminal.shell");
     }
     {
-        const p = try parseValue(a, try protocol.floatBlock(a, session_id, block_a));
+        const p = try parseValue(a, try protocol.floatBlock(a, session_id, block_a, float_move.floated));
         try expectFields(p, &.{ "session_id", "block_id", "bounds" });
         try expectStr(p, "block_id", block_a);
         const bounds = model.items(model.get(p, "bounds"));
         try testing.expectEqual(@as(usize, 4), bounds.len);
         for (bounds, [_]f64{ 0.15, 0.15, 0.7, 0.7 }) |got, want| try expectNum(got, want);
+    }
+    {
+        // A pane torn off to a place (#573): the bounds as given, each the shortest decimal of its double.
+        const text = try protocol.floatBlock(a, session_id, block_a, .{ 0.3, 0.021804, 0.7, 0.7 });
+        try testing.expect(std.mem.indexOf(u8, text, "\"bounds\":[0.3,0.021804,0.7,0.7]") != null);
+        const end = try protocol.floatBlock(a, session_id, block_a, float_move.tornTo(1, 0));
+        try testing.expect(std.mem.indexOf(u8, end, "\"bounds\":[0.30000000000000004,0,0.7,0.7]") != null);
     }
     {
         const text = try protocol.resizeLayer(a, session_id, "layer:f", .{ 0.1, 0.30000000000000004, 1.0 / 3.0, 0.7 });
@@ -1380,7 +1388,20 @@ test "parseIntent: every op Kotlin sends" {
     const fallback = try protocol.parseIntent(a, "{\"op\":\"split\",\"block\":\"block:a\"}");
     try testing.expectEqual(protocol.SplitDirection.right, fallback.split.direction);
 
-    try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\"}")).float);
+    const floated = (try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\"}")).float;
+    try testing.expectEqualStrings("block:a", floated.block);
+    try testing.expectEqual(@as(?[2]f64, null), floated.at);
+    // With the place a finger let go of it at (#573).
+    const torn = (try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":0.25,\"y\":0}")).float;
+    try testing.expectEqualStrings("block:a", torn.block);
+    try testing.expectEqual([2]f64{ 0.25, 0 }, torn.at.?);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":0.25}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"y\":0.25}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":\"left\",\"y\":0}") == .unknown);
+    // A place that is no number of the window: JSON has no such literal, and a number too large for a double reads as one.
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":1e999,\"y\":0}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"block\":\"block:a\",\"x\":0,\"y\":-1e999}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"float\",\"x\":0.25,\"y\":0}") == .unknown);
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"dock\",\"block\":\"block:a\"}")).dock);
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"zoom\",\"block\":\"block:a\"}")).zoom);
     try testing.expectEqualStrings("block:a", (try protocol.parseIntent(a, "{\"op\":\"unzoom\",\"block\":\"block:a\"}")).unzoom);

@@ -125,9 +125,9 @@ pub fn snap(origin: f64, size: f64, least_size: f64, reach: f64) f64 {
 ///
 /// The axis the finger has not gone along at all keeps `size`, to the bit: a drag across is
 /// not a change of the height, whatever the least and the stops are. That is a travel of
-/// exactly 0. From one px on, either way, the edge is snapped as on any drag, and one that
-/// began within reach of a stop is on it, as a move's box is on a place it began near
-/// (`FloatMove.drag`). And a box that was smaller than the least (another client's, or the
+/// exactly 0. Any travel but 0, either way and however short (the app's px are fractions),
+/// has the edge snapped as on any drag, and one that began within reach of a stop is on it,
+/// as a move's box is on a place it began near (`FloatMove.drag`). And a box that was smaller than the least (another client's, or the
 /// area got short: with the keyboard up the least may be all the room) is not brought up
 /// to it at a touch. It follows the finger from the size it was, gets no smaller, and is a
 /// box like any other from the least on.

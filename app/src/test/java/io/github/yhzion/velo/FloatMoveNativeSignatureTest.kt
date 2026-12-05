@@ -33,7 +33,7 @@ class FloatMoveNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(setOf("drag", "place", "step", "settle"), kotlin.keys)
+        assertEquals(setOf("drag", "place", "step", "settle", "floated", "torn", "give", "under"), kotlin.keys)
         assertEquals(listOf("origin", "size", "travel", "extent", "reach", "mirrored"), kotlin.getValue("drag").names)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
@@ -47,18 +47,42 @@ class FloatMoveNativeSignatureTest {
         assertTrue(zig.contains("float_move.stepOnScreen(position, size, to_far != 0, mirrored != 0)"))
         assertTrue(zig.contains("float_move.settle(position, size)"))
         assertTrue(zig.contains("const no_place: c.jint = ${FloatMoveNative.NO_PLACE};"))
+        // The tear-off's (#573).
+        assertTrue(zig.contains("@floatCast(float_move.floated_size)"))
+        assertTrue(zig.contains("float_move.torn(was != 0, dx, dy, density)"))
+        assertTrue(zig.contains("float_move.give(along, across, limit)"))
+        assertTrue(zig.contains("float_move.under(finger, extent, size, along, inset, mirrored != 0)"))
         val rule = source("../native/src/rex/FloatMove.zig", "native/src/rex/FloatMove.zig")
         // The rules take them in the same order, and a place's code is what the app names it by (floatPlaceSaid).
         assertTrue(rule.contains("pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, mirrored: bool) f64"))
         assertTrue(rule.contains("pub fn placeOnScreen(position: f64, size: f64, mirrored: bool) ?Place"))
         assertTrue(rule.contains("pub fn stepOnScreen(position: f64, size: f64, to_far: bool, mirrored: bool) f64"))
         assertTrue(rule.contains("pub fn settle(position: f64, size: f64) f64"))
+        assertTrue(rule.contains("pub fn torn(was: bool, dx: f64, dy: f64, density: f64) bool"))
+        assertTrue(rule.contains("pub fn give(along: f64, across: f64, limit: f64) f64"))
+        assertTrue(rule.contains("pub fn under(finger: f64, extent: f64, size: f64, along: f64, inset: f64, mirrored: bool) f64"))
+        assertTrue(rule.contains("pub const floated_size: f64 = floated[2];"))
         assertTrue(rule.contains("    start = 0,\n    centre = 1,\n    end = 2,"))
         // The library exports this class's functions, and R8 keeps their names.
         val build = source("../native/build.zig", "native/build.zig")
         assertTrue(build.contains("Java_io_github_yhzion_velo_FloatMoveNative_*;"))
         val keep = source("proguard-rules.pro", "app/proguard-rules.pro")
         assertTrue(keep.contains("class io.github.yhzion.velo.FloatMoveNative {\n    native <methods>;"))
+    }
+
+    @Test fun aPulledPaneResistsAsACardOfTheOverviewDoes() {
+        // The give of a pane that has not come off (#573) is the rule's (`FloatMove.give`), and a card of the overview
+        // held back is the app's (`resisted`, OverviewMotion.kt): one feel, written twice. A change of either alone
+        // would part them with no error.
+        val rule = source("../native/src/rex/FloatMove.zig", "native/src/rex/FloatMove.zig")
+        val motion = source("src/main/java/io/github/yhzion/velo/ui/OverviewMotion.kt", "app/src/main/java/io/github/yhzion/velo/ui/OverviewMotion.kt")
+        val zig = Regex("""pub const resistance: f64 = ([0-9.]+);""").findAll(rule).map { it.groupValues[1] }.toList()
+        val kotlin = Regex("""private const val RESISTANCE = ([0-9.]+)f\n""").findAll(motion).map { it.groupValues[1] }.toList()
+        assertEquals("the rule's share, declared once", 1, zig.size)
+        assertEquals("the same share of the pull at first", kotlin, zig)
+        // The same curve: less and less, and never the limit.
+        assertTrue(rule.contains("const way = limit * (1 - 1 / (pull * resistance / limit + 1));"))
+        assertTrue(motion.contains("limit * (1f - 1f / (pull * RESISTANCE / limit + 1f))"))
     }
 
     private fun kotlinExternals(): Map<String, Signature> {

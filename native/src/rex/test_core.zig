@@ -7120,6 +7120,38 @@ test "minimizeFloating minimizes nothing without a tiled pane" {
     try testing.expectEqual(before, sent(core));
 }
 
+test "float asks for the usual place, and for the place a torn-off pane was let go at" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, "{\"kind\":\"tiled\",\"layer_id\":\"layer:t\",\"layout\":{\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5,\"before\":{\"block_id\":\"a\"},\"after\":{\"block_id\":\"b\"}}},\"blocks\":[{\"block_id\":\"a\"},{\"block_id\":\"b\"}]}");
+    defer core.destroy();
+    const before = sent(core);
+    // The menu's Float says no place.
+    core.command("{\"op\":\"float\",\"block\":\"b\"}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.15,0.15,0.7,0.7]}");
+    try testing.expectEqual(before + 1, sent(core));
+    // Each is answered before the next: a pane's second float is not sent while its first is on the way.
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\"}");
+    // A pane torn off by its handle (#573) says where its box starts: one request, with the usual size there.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.3,\"y\":0.021804}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.3,0.021804,0.7,0.7]}");
+    try testing.expectEqual(before + 2, sent(core));
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\"}");
+    // The app holds the place as a Float: its tail is not asked of the server.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.15000000596046448,\"y\":0.05000000074505806}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.15,0.05,0.7,0.7]}");
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\"}");
+    // A place outside the window comes inside it: the server refuses a box that ends past 1.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":-1,\"y\":2}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0,0.30000000000000004,0.7,0.7]}");
+    try testing.expectEqual(before + 4, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+    // Half a place is no command.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.2}");
+    try testing.expectEqual(before + 4, sent(core));
+    try testing.expectEqual(1, recorder.errors.items.len);
+}
+
 test "moveLayer sends the layer's new place with the size the server gave it" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -7701,6 +7733,46 @@ test "an answer that has not come while a silent link would have been dropped is
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
+test "an answer that comes after all, when it was waited for no more, sends no box that waited (#571)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    core.command(resize_f);
+    try testing.expectEqual(1, queued(core, resize_layer));
+    // The move's answer is 60 s late, and no move or resize of the layer came meanwhile.
+    ageBoxF(core, core_mod.link_dead_ms + 10_000);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    // The resize let go a minute ago is not asked now: the screen has shown the server's box since.
+    try testing.expectEqual(1, queued(core, resize_layer));
+    // The answer itself is taken as any: the move is the layer's box, and the next request builds on it, not on the
+    // view that is older, and not on the size that was dropped.
+    try testing.expectEqual(1, askedBoxes(core));
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.6,\"h\":0.7}");
+    try expectBoxF(core, "0.05,0.25,0.6,0.7");
+    try testing.expectEqual(2, queued(core, resize_layer));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "the request a box that waited goes out as is timed from when it went, not from the request before it (#571)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    core.command(resize_f);
+    // The move's answer comes late, but while it is waited for: the resize goes now.
+    ageBoxF(core, core_mod.link_dead_ms - 1_000);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    // Two seconds on, the resize is not lost: a move waits behind it.
+    ageBoxF(core, 2_000);
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.2,\"y\":0.2}");
+    try testing.expectEqual(2, queued(core, resize_layer));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "a box is not kept past the link it was asked on (#571)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -7715,6 +7787,146 @@ test "a box is not kept past the link it was asked on (#571)" {
     core.linkEnded();
     core.lock.unlock();
     try testing.expectEqual(0, askedBoxes(core));
+}
+
+test "a pane floated at a place keeps no box: its layer is moved and resized from the view that first shows it (#573)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.3,\"y\":0.021804}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.3,0.021804,0.7,0.7]}");
+    // The new layer has no id before the server names it: no box is kept for it, under any name.
+    try testing.expectEqual(0, askedBoxes(core));
+    const before = sent(core);
+    // Nor can it be moved or resized yet, whatever the app says: the held view floats no such layer.
+    core.command(move_f);
+    core.command(resize_f);
+    try testing.expectEqual(before, sent(core));
+    // The answer names the layer, and the view is still the old one: nothing changes.
+    try answer(core, try requestId(core, "session.float_block", "[0.3,0.021804,0.7,0.7]"), "{\"layer_id\":\"layer:f\",\"revision\":2}");
+    try testing.expectEqual(0, askedBoxes(core));
+    core.command(move_f);
+    core.command(resize_f);
+    try testing.expectEqual(before, sent(core));
+    // The view shows the layer where the pane was let go: its first resize keeps that place, its first move its size.
+    try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
+    const shown = sent(core);
+    core.command(resize_f);
+    try expectRequest(core, resize_layer, "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.3,0.021804,0.5,0.4]}");
+    // And from there it is a layer as any other: the server took the size, the view is still the older one, and the
+    // move then builds on the size asked (#571).
+    try answer(core, try requestId(core, resize_layer, "[0.3,0.021804,0.5,0.4]"), "{\"revision\":3}");
+    core.command(move_f);
+    try expectRequest(core, resize_layer, "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.05,0.25,0.5,0.4]}");
+    try testing.expectEqual(shown + 2, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+/// How many panes the core notes as asked to float and not yet shown so.
+fn floatingNoted(core: *Core) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.floating.count();
+}
+
+const float_b = "{\"op\":\"float\",\"block\":\"b\"}";
+const float_b_at = "{\"op\":\"float\",\"block\":\"b\",\"x\":0.3,\"y\":0.021804}";
+const float_block = "session.float_block";
+const floated_b = "{\"layer_id\":\"layer:f\",\"revision\":2}";
+
+test "a pane asked to float is asked for no second time until a view is as new as the answer (#573)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command(float_b_at);
+    const once = sent(core);
+    // The app has the pane tiled still and its menu offers Float: neither way sends a request the server refuses.
+    core.command(float_b);
+    core.command(float_b_at);
+    try testing.expectEqual(once, sent(core));
+    // Another pane's float is its own.
+    core.command("{\"op\":\"float\",\"block\":\"a\"}");
+    try expectRequest(core, float_block, "{\"session_id\":\"session:a\",\"block_id\":\"a\",\"bounds\":[0.15,0.15,0.7,0.7]}");
+    try testing.expectEqual(once + 1, sent(core));
+    // The server took it, and the view is the older one still.
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), floated_b);
+    core.command(float_b);
+    try testing.expectEqual(once + 1, sent(core));
+    try testing.expectEqual(2, floatingNoted(core));
+    // The view floats the pane: nothing is noted of it. The other pane's answer is still to come.
+    try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
+    try testing.expectEqual(1, floatingNoted(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a pane is asked to float again once its first float is over another way (#573)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    // Refused: the error is told, and the pane may be asked again.
+    core.command(float_b_at);
+    try answerError(core, try requestId(core, float_block, "\"block_id\":\"b\""), "bad_request");
+    try testing.expectEqual(0, floatingNoted(core));
+    try testing.expectEqual(1, recorder.errors.items.len);
+    var before = sent(core);
+    core.command(float_b);
+    try testing.expectEqual(before + 1, sent(core));
+    // Taken, and a view as new as the answer tiles the pane all the same (another client docked it back).
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), floated_b);
+    try testing.expectEqual(1, floatingNoted(core));
+    try floatViewAt(core, "2", stash_tiled_ab);
+    try testing.expectEqual(0, floatingNoted(core));
+    before = sent(core);
+    core.command(float_b);
+    try testing.expectEqual(before + 1, sent(core));
+    // An answer that names no revision tells of no view to wait for.
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\"}");
+    try testing.expectEqual(0, floatingNoted(core));
+}
+
+test "a pane asked to float is noted no longer than its view and its link (#573)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    // A view of something else comes before the answer: the pane is tiled in it, and stays noted.
+    core.command(float_b_at);
+    try floatViewAt(core, "3", stash_tiled_ab);
+    try testing.expectEqual(1, floatingNoted(core));
+    // The answer is older than the held view, which tiles the pane: no view to come shows it floating.
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), floated_b);
+    try testing.expectEqual(0, floatingNoted(core));
+    // The view floats the pane before the answer comes.
+    core.command(float_b_at);
+    try testing.expectEqual(1, floatingNoted(core));
+    const late = try requestId(core, float_block, "\"block_id\":\"b\"");
+    try floatViewAt(core, "4", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
+    try testing.expectEqual(0, floatingNoted(core));
+    try answer(core, late, "{\"layer_id\":\"layer:f\",\"revision\":4}");
+    try testing.expectEqual(0, floatingNoted(core));
+    // The link drops: the answer comes no more.
+    try floatViewAt(core, "5", stash_tiled_ab);
+    core.command(float_b_at);
+    try testing.expectEqual(1, floatingNoted(core));
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(0, floatingNoted(core));
+}
+
+test "a pane asked to float is noted for no session the core shows no more (#573)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command(float_b_at);
+    try testing.expectEqual(1, floatingNoted(core));
+    // The app shows no session any more: the note was of that session's view.
+    core.command("{\"op\":\"park\"}");
+    try testing.expectEqual(0, floatingNoted(core));
 }
 
 test "restoring a floating-only pane creates one tab, moves the pane, and cleans only the temporary anchor" {

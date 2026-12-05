@@ -54,6 +54,26 @@ interface FloatMoveRules {
     fun step(position: Float, size: Float, toFar: Boolean, mirrored: Boolean): Float
     /** The place nearest to [position], as where the box starts there. */
     fun settle(position: Float, size: Float): Float
+
+    // A tiled pane's way off its layout into this move (#573, FloatTear.kt).
+
+    /** The usual floating size, the same each way: what a pane torn off its layout is drawn at and asked for. */
+    fun floated(): Float
+    /**
+     * Whether a pane pulled by its handle is off its layout: it [was] (it stays off until the finger lifts), or the
+     * finger is past the threshold, ([dx], [dy]) px from where it went down on a screen of [density] px a dp.
+     */
+    fun torn(was: Boolean, dx: Float, dy: Float, density: Float): Boolean
+    /**
+     * How far a pane that has not come off moves with the finger along one axis, in px: the finger is [along] px away
+     * on it and [across] px on the other, and the pane never moves [limit] px or more.
+     */
+    fun give(along: Float, across: Float, limit: Float): Float
+    /**
+     * Where a box [size] long starts when a finger holds it, for [drag] to fit as its origin: the finger is at
+     * [finger] px on an axis [extent] px long, [along] of the box's length from its start and [inset] px farther.
+     */
+    fun under(finger: Float, extent: Float, size: Float, along: Float, inset: Float, mirrored: Boolean): Float
 }
 
 /** The core's rules ([FloatMoveNative]). */
@@ -64,6 +84,11 @@ object NativeFloatMoveRules : FloatMoveRules {
         FloatMoveNative.place(position, size, mirrored).takeIf { it != FloatMoveNative.NO_PLACE }
     override fun step(position: Float, size: Float, toFar: Boolean, mirrored: Boolean) = FloatMoveNative.step(position, size, toFar, mirrored)
     override fun settle(position: Float, size: Float) = FloatMoveNative.settle(position, size)
+    override fun floated() = FloatMoveNative.floated()
+    override fun torn(was: Boolean, dx: Float, dy: Float, density: Float) = FloatMoveNative.torn(was, dx, dy, density)
+    override fun give(along: Float, across: Float, limit: Float) = FloatMoveNative.give(along, across, limit)
+    override fun under(finger: Float, extent: Float, size: Float, along: Float, inset: Float, mirrored: Boolean) =
+        FloatMoveNative.under(finger, extent, size, along, inset, mirrored)
 }
 
 /** The rules the pane area moves a floating pane by. */

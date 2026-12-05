@@ -60,7 +60,7 @@ import org.robolectric.util.ReflectionHelpers
 /**
  * A floating pane is moved by its handle (#567): a drag follows the finger where the rules put it and sends the place
  * on release, the place stays until the state has it, and a screen reader moves it a place at a time. A tap and a long
- * press of the handle are as before, and a tiled pane's handle has no drag. The rules are the test's own answers
+ * press of the handle are as before, and a tiled pane's handle moves no layer. The rules are the test's own answers
  * ([FakeFloatMoveRules]): `zig build test` holds the real ones (`native/src/rex/FloatMove.zig`).
  * The pane area is 400 by 600 px (a dp is a px here), so a fraction of it is read off at once.
  */
@@ -590,7 +590,8 @@ class PaneFloatMoveTest {
         assertEquals(60.dp to 90.dp, paneAt(2))
     }
 
-    @Test fun aTiledPanesHandleHasNoDrag() {
+    /** A drag of a tiled pane's handle is its tear-off's (#573, [PaneTearOffTest]): it asks nothing of a move, and here its rules never tear the pane off. */
+    @Test fun aTiledPanesHandleMovesNoLayer() {
         show(WindowInfo("w", layout = LayoutNode(dir = "row", first = tiled, second = LayoutNode(block = "b"))))
         val before = paneAt(1)
         handle(1).performTouchInput {
