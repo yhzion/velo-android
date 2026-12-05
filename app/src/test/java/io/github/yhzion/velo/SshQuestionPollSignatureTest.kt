@@ -37,18 +37,31 @@ class SshQuestionPollSignatureTest {
     @Test fun eachExportHandsItsArgumentsOnInTheOrderTheRuleTakesThem() {
         // The exports are thin: what they pass on is read here, since a JVM test cannot call them.
         val zig = jniSource()
-        assertTrue(zig.contains("poll.add(ssh_poll.wire.remote(b, s), now);"))
-        assertTrue(zig.contains("return ssh_poll.wire.pollCode(poll.ms(asking != 0));"))
+        // The piecewise read of the arrays is the rule's (`wire.pollOver`, tested in `zig build test`); the export hands
+        // it both arrays' lengths and a reader of their regions.
+        assertTrue(zig.contains("return ssh_poll.wire.pollOver(arrays, n_remotes, n_since, asking != 0, now);"))
+        assertTrue(zig.contains("const arrays: SshPollArrays = .{ .env = env, .remotes = remotes, .since = reconnecting_since };"))
         assertTrue(zig.contains("ssh_poll.firstDialWaits(ssh_login != 0, node_starting != 0, ssh_ready != 0)"))
         assertTrue(zig.contains("ssh_poll.dialsWhenSshReady(ssh_login != 0, node_starting != 0)"))
         assertTrue(zig.contains("ssh_poll.wire.timeCode(ssh_poll.reconnectingSince(ssh_poll.wire.time(previous), ssh_poll.wire.status(status), now))"))
         // Each remote of the arrays is read, the bits from the first and the time from the second.
-        assertTrue(zig.contains("GetIntArrayRegion.?(env, remotes, @intCast(at), @intCast(k), bits[0..k].ptr);"))
-        assertTrue(zig.contains("GetLongArrayRegion.?(env, reconnecting_since, @intCast(at), @intCast(k), since[0..k].ptr);"))
+        assertTrue(zig.contains("a.env.*.*.GetIntArrayRegion.?(a.env, a.remotes, @intCast(at), @intCast(out.len), out.ptr);"))
+        assertTrue(zig.contains("a.env.*.*.GetLongArrayRegion.?(a.env, a.since, @intCast(at), @intCast(out.len), out.ptr);"))
         // The library exports VeloCore's functions, and R8 keeps them.
         assertTrue(source("../native/build.zig", "native/build.zig").contains("Java_io_github_yhzion_velo_core_VeloCore_*;"))
         assertTrue(source("proguard-rules.pro", "app/proguard-rules.pro")
             .contains("-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.core.VeloCore {\n    native <methods>;\n}"))
+    }
+
+    @Test fun eachExportsCommentNamesTheParametersAsKotlinDoes() {
+        // jni.zig writes each export's Kotlin declaration in the comment above it; a name there that Kotlin does not use
+        // misleads the next reader of the boundary.
+        val comments = Regex("""^/// (\w+)\(([^)]*)\): (\w+)$""", RegexOption.MULTILINE).findAll(sshBlock())
+            .filter { it.groupValues[1] in RULES }.associate { it.groupValues[1] to "(${it.groupValues[2]}): ${it.groupValues[3]}" }
+        val declared = Regex("""external fun (\w+)(\([^)]*\): \w+)""").findAll(veloCoreSource())
+            .filter { it.groupValues[1] in RULES }.associate { it.groupValues[1] to it.groupValues[2] }
+        assertEquals(RULES.sorted(), comments.keys.sorted())
+        assertEquals(declared, comments)
     }
 
     @Test fun aRemoteCrossesWithTheBitsTheRuleReads() {
@@ -74,7 +87,7 @@ class SshQuestionPollSignatureTest {
     }
 
     private fun kotlinExternals(): Map<String, Signature> {
-        val text = source("src/main/java/io/github/yhzion/velo/core/VeloCore.kt", "app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt")
+        val text = veloCoreSource()
         val names = Regex("""external fun (\w+)\(([^)]*)\)""").findAll(text).filter { it.groupValues[1] in RULES }.associate { m ->
             m.groupValues[1] to m.groupValues[2].split(',').map(String::trim).filter(String::isNotEmpty).map { it.substringBefore(':').trim() }
         }
@@ -110,6 +123,13 @@ class SshQuestionPollSignatureTest {
     private fun snakeCase(name: String) = name.replace(Regex("(?<=[a-z0-9])(?=[A-Z])"), "_").lowercase()
 
     private fun jniSource() = source("../native/src/jni.zig", "native/src/jni.zig")
+
+    /** jni.zig's block of the SSH question poll's exports. */
+    private fun sshBlock() = jniSource().substringAfter("// ---- io.github.yhzion.velo.core.VeloCore: when the SSH pool's questions are read")
+        .substringBefore("\n// ---- ")
+
+    private fun veloCoreSource() =
+        source("src/main/java/io/github/yhzion/velo/core/VeloCore.kt", "app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt")
 
     private fun ruleSource() = source("../native/src/rex/SshQuestionPoll.zig", "native/src/rex/SshQuestionPoll.zig")
 
