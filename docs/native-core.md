@@ -539,7 +539,7 @@ Behaviour:
     finite number above 0 parses as `unknown`. The core holds no least size: that is in px of the pane
     area, and the rules the app asks apply it (`least`, `drag`, `step`). A layer with a
     split is resized as one box: the server grows and shrinks its panes with it, each by
-    its share (measured against Rex 1.0.1).
+    its share (measured against the workstation's Rex, 1.0.0-snapshot.2913).
   - The box last asked (`Core.asked`, #571). A move keeps the size and a resize keeps the
     place, and the request takes both, while the held view is older than a request by its
     way to the server and back. A resize let go right after a move would send the place
@@ -573,8 +573,11 @@ Behaviour:
     again on the next one. An answer that has not come for `link_dead_ms` (50 s, after
     which a silent link is dropped; this one still talks, and the server answers every
     request): the layer's next `moveLayer` or `resizeLayer` finds it lost, keeps nothing
-    of the layer, builds on the view and is sent at once. Nothing of this reaches the
-    state.
+    of the layer, builds on the view and is sent at once. Should the answer come that
+    late before either does, it is taken as any answer, but the box that waited is
+    dropped and not asked: the screen went back to the server's box long ago, and a size
+    let go a minute before would be the layer's out of nowhere. Nothing of this reaches
+    the state.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it
@@ -999,7 +1002,7 @@ their axis and `settle` on the other, so the pane lands on one of the nine.
 #### Tearing a tiled pane off its layout (#573)
 
 The same file holds what a drag of a tiled pane's handle needs before it becomes that move.
-Measured against Rex 1.0.1: `session.float_block` takes `bounds` and puts the new floating
+Measured against the workstation's Rex (1.0.0-snapshot.2913): `session.float_block` takes `bounds` and puts the new floating
 layer there (`[0.3, 0.021804, 0.7, 0.7]` came back the same in `session.view`), judges them
 as a move's (a sum 1e-8 above 1 and a negative start are `bad_request`), answers
 `{layer_id, revision}`, refuses a block that floats already, floats a tab's last tiled
@@ -1058,7 +1061,8 @@ out as for a tiled pane, and the server judges it by the layout it has.
 Pure rules, no I/O and no state (#571), beside the move's. A resize by the corner grip keeps
 x and y, the corner opposite the grip, and changes w and h. Each axis is judged alone: a box
 that starts at `origin` is from the least size to `most(origin)` long. The server has no
-least size of its own: measured against Rex 1.0.1, `[0.15, 0.15, 1e-12, 1e-12]` is taken,
+least size of its own: measured against the workstation's Rex (1.0.0-snapshot.2913),
+`[0.15, 0.15, 1e-12, 1e-12]` is taken,
 and only a size of 0 or below is refused. It answers the bounds a layer has already with
 the same revision.
 
@@ -1088,8 +1092,9 @@ the same revision.
   along the axis; `mirrored` is the x axis of a right-to-left layout, where the grip is
   at the left and the finger's way to the right makes the box smaller. A travel of
   nothing gives `size` itself, to the bit: a drag across is no change of the height,
-  whatever the least and the stops are. That is a travel of exactly 0: from one px on,
-  either way, the edge is snapped as on any drag, so a box that began within reach of a
+  whatever the least and the stops are. That is a travel of exactly 0: any travel but 0,
+  either way and however short (the app's px are fractions), has the edge snapped as on
+  any drag, so a box that began within reach of a
   stop and off it ends on the stop when the finger wavers, as a move's box ends on a
   place it began near. A box that was smaller than the least (another
   client's, or the area got short: with the keyboard up on a phone held sideways the
