@@ -146,7 +146,7 @@ val fidelityOut = providers.gradleProperty("velo.fidelity.out").orNull
 val readOutsideApp = listOf(
     ".github/scripts/changelog.sh", ".github/scripts/gradle-retry.sh", ".github/workflows/pr-check-android.yml",
     "native/build.zig", "native/src/jni.zig", "native/src/jni_rail.zig", "native/src/input/**",
-    "native/src/rex/FloatMove.zig", "native/src/rex/Shortcut.zig", "native/src/rex/SshQuestionPoll.zig",
+    "native/src/rex/FloatMove.zig", "native/src/rex/FloatResize.zig", "native/src/rex/Shortcut.zig", "native/src/rex/SshQuestionPoll.zig",
     "native/src/audio/KeyGate.zig", "native/src/audio/KeyMixer.zig", "native/src/audio/KeyStream.zig", "native/src/audio/KeySynth.zig",
     "VERSION", "LICENSE", "NOTICE", "licenses/**",
 )
