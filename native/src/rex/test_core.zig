@@ -1803,6 +1803,15 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const entry = entryWithSerial(core, serial) orelse return "a time of a take of a pane gone";
                 if (!entry.size.take_inflight) return "a time of a take answered, given up or counted for nothing";
             },
+            .lead_process, .lead_status => |serial| {
+                const lead = leadWithSerial(core, serial) orelse return "a time of a read of a lead gone";
+                const r = if (p == .lead_process) lead.process else lead.status;
+                if (!r.inflight) return "a time of a lead's read answered or given up";
+            },
+            .lead_title => |q| {
+                const lead = leadWithSerial(core, q.serial) orelse return "a time of a title read of a lead gone";
+                if (!lead.title_refresh.inflight) return "a time of a lead's title read answered or given up";
+            },
             else => return "a time of a request the core does not time",
         }
     }
@@ -1822,6 +1831,24 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
         if (e.*.write_inflight and timesOf(core, .write, e.*.serial) != 1) return "a write on its way without its one time";
         if (e.*.size.take_inflight and timesOf(core, .take, e.*.serial) != 1) return "a take on its way without its one time";
     }
+    for ([_]*@TypeOf(core.leads){ &core.leads, &core.stashed, &core.beside }) |map| {
+        var leads = map.valueIterator();
+        while (leads.next()) |l| {
+            const lead = l.*;
+            if (lead.process.inflight and timesOf(core, .lead_process, lead.serial) != 1) return "a lead's process read without its one time";
+            if (lead.status.inflight and timesOf(core, .lead_status, lead.serial) != 1) return "a lead's status read without its one time";
+            if (lead.title_refresh.inflight and timesOf(core, .lead_title, lead.serial) != 1) return "a lead's title read without its one time";
+        }
+    }
+    return null;
+}
+
+/// The lead block with `serial` (`Core.leads`, `stashed` or `beside`), under the core's lock.
+fn leadWithSerial(core: *Core, serial: u64) ?@TypeOf(core.leads.get("").?) {
+    for ([_]*@TypeOf(core.leads){ &core.leads, &core.stashed, &core.beside }) |map| {
+        var it = map.valueIterator();
+        while (it.next()) |l| if (l.*.serial == serial) return l.*;
+    }
     return null;
 }
 
@@ -1837,7 +1864,9 @@ fn timesOf(core: *Core, comptime tag: anytype, serial: u64) usize {
     var n: usize = 0;
     for (core.awaited.keys()) |id| {
         const p = core.pending.get(id) orelse continue;
-        if (p == tag and @field(p, @tagName(tag)) == serial) n += 1;
+        if (p != tag) continue;
+        const of = @field(p, @tagName(tag));
+        if ((if (@TypeOf(of) == u64) of else of.serial) == serial) n += 1;
     }
     return n;
 }
@@ -6580,6 +6609,19 @@ fn timedCount(core: *Core) usize {
     return core.awaited.count();
 }
 
+/// How many requests of kind `tag` (a `Pending` tag) the core times.
+fn timedOf(core: *Core, tag: anytype) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    var n: usize = 0;
+    for (core.awaited.keys()) |id| {
+        if (core.pending.get(id)) |p| if (std.meta.activeTag(p) == tag) {
+            n += 1;
+        };
+    }
+    return n;
+}
+
 const writes_ls = "\"data\":\"ls\"";
 
 test "Core: a pane's write the server read but did not answer is given up as sent: what was typed meanwhile goes on, and nothing is said (#613)" {
@@ -6658,15 +6700,13 @@ test "Core: a write on its way of a pane that goes is timed no more (#613)" {
     try testing.expect(core.sendText(term_block, "ls"));
     try testing.expectEqual(@as(usize, 1), timedCount(core));
 
-    // Another session is shown: the pane goes, and its write's time with it.
+    // Another session is shown: the pane goes, and its write's time with it. (Its tab's
+    // lead block is read now, timed as such.)
     core.selectSession("session:b");
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
     try testing.expect(!hasPane(core, term_block));
-    try testing.expectEqual(@as(usize, 0), timedCount(core));
+    try testing.expectEqual(@as(usize, 0), timedOf(core, .write));
     try expectAwaitedHeld(core);
-    const later = ds.nowMs(core.io) + lost_ms;
-    talkedAt(core, later);
-    try testing.expect(waitsForLinkOnly(core, later));
 }
 
 test "Core: the requests on their way when the link drops are timed no more (#613)" {
@@ -6776,10 +6816,113 @@ test "Core: a take on its way of a pane that goes on watched is timed no more, a
     core.selectSession("session:b");
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
     try testing.expect(watched(core, term_block));
-    try testing.expectEqual(@as(usize, 1), timedCount(core));
+    try testing.expectEqual(@as(usize, 0), timedOf(core, .take));
+    try testing.expectEqual(@as(usize, 1), timedOf(core, .write));
     try expectAwaitedHeld(core);
     try answer(core, try requestId(core, terminal_write, writes_ls), "{\"bytes_written\":2}");
+    try testing.expectEqual(@as(usize, 0), timedOf(core, .write));
+}
+
+const read_status = protocol.methods.terminalProgramStatus;
+const read_title = protocol.methods.terminalTitle;
+
+/// `quietTerminal` owned by this client, then `session:b`'s view changes to one tab led by
+/// the terminal `block:b1`: its process, status and title are asked, and left unanswered.
+fn followedLead(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try quietTerminal(recorder, a, me);
+    errdefer core.destroy();
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 8, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"}, .focused = "block:b1" },
+    }, true));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, process_method, "block:b1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, read_status, "block:b1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, read_title, "block:b1"));
+    return core;
+}
+
+const b1 = "\"block_id\":\"block:b1\"";
+const runs_vim = "{\"last_exit\":null,\"foreground\":{\"name\":\"vim\",\"cwd\":\"/home/alice\"},\"home\":\"/home/alice\"}";
+const runs_zsh = "{\"last_exit\":null,\"foreground\":{\"name\":\"zsh\",\"cwd\":\"/home/alice\"},\"home\":\"/home/alice\"}";
+
+test "Core: a tab's refresh whose answer is lost is given up, and read again for a change that came meanwhile (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followedLead(&recorder, a);
+    defer core.destroy();
+    const first = try requestId(core, process_method, b1);
+    // The reads sent after it are answered: the server read it too.
+    try answer(core, try requestId(core, read_status, b1), "{\"programs\":[]}");
+    try answer(core, try requestId(core, read_title, b1), "{\"title\":\"shell\"}");
+    // What it runs changes while the read is on its way: marked, not asked.
+    try blockEvent(core, "session:b", "block:b1", "process_changed", "{\"generation\":2}");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, process_method, "block:b1"));
+
+    // A moment before its time it is waited for; at its time it is given up, no list asked.
+    const lists = queuedFor(core, "session.list", "id");
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expect(watchAt(core, now - 1_000) == .wait);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(lists, queuedFor(core, "session.list", "id"));
+    // Given up: read again, once, for the change; nothing is said.
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, process_method, "block:b1"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // The lost answer, should it come now, is dropped: the tab does not take it, and a change
+    // marks the read on its way.
+    try answer(core, first, runs_vim);
+    try testing.expect(!std.mem.eql(u8, "vim", field((try tabsOf(&recorder, a, "session:b"))[0], "program")));
+    try blockEvent(core, "session:b", "block:b1", "process_changed", "{\"generation\":3}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, process_method, "block:b1"));
+    try answer(core, try requestId(core, process_method, b1), runs_zsh);
+    try testing.expectEqualStrings("zsh", field((try tabsOf(&recorder, a, "session:b"))[0], "program"));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, process_method, "block:b1"));
+}
+
+test "Core: a tab's refresh lost with nothing changed meanwhile asks nothing, and the next change asks (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followedLead(&recorder, a);
+    defer core.destroy();
+    try answer(core, try requestId(core, process_method, b1), runs_zsh);
+    try answer(core, try requestId(core, read_title, b1), "{\"title\":\"shell\"}");
+
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, read_status, "block:b1"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    // Nothing is timed now.
+    talkedAt(core, now);
+    try testing.expect(waitsForLinkOnly(core, now));
+    // The next change asks, as for a read that was answered.
+    try blockEvent(core, "session:b", "block:b1", "program_status_changed", "{}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, read_status, "block:b1"));
+}
+
+test "Core: the refreshes on their way of a tab that closes are timed no more (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followedLead(&recorder, a);
+    defer core.destroy();
+    try testing.expectEqual(@as(usize, 3), timedCount(core));
+
+    // The tab closes: its lead goes, and the times of its reads with it.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
     try testing.expectEqual(@as(usize, 0), timedCount(core));
+    try expectAwaitedHeld(core);
+    const later = ds.nowMs(core.io) + lost_ms;
+    talkedAt(core, later);
+    try testing.expect(waitsForLinkOnly(core, later));
 }
 
 test "Core: a session that left the list without a destroy event is no longer followed" {

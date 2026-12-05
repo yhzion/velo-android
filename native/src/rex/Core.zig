@@ -544,7 +544,18 @@ const Lead = struct {
     status: Refresh = .{},
     title_refresh: Refresh = .{},
 
-    const Refresh = struct { inflight: bool = false, again: bool = false };
+    const Refresh = struct {
+        inflight: bool = false,
+        again: bool = false,
+
+        /// Its read on the way was lost (`Core.giveUp`, #613): whether to read again, for a
+        /// change that came meanwhile.
+        fn giveUp(r: *Refresh) bool {
+            if (!r.inflight) return false;
+            r.inflight = false;
+            return r.again;
+        }
+    };
 };
 
 /// A tab picked in a session as it was shown (`Core.picked`): the view the session was
@@ -3968,7 +3979,7 @@ pub const Core = struct {
         attach: []const u8,
         /// Every attach.
         attaches,
-        /// The requests of the pane with this serial.
+        /// The requests of the pane or the lead with this serial.
         serial: u64,
         /// The take of the pane with this serial.
         take: u64,
@@ -3979,7 +3990,8 @@ pub const Core = struct {
                 .attach => |session| p == .attach and std.mem.eql(u8, p.attach, session),
                 .attaches => p == .attach,
                 .serial => |serial| switch (p) {
-                    .write, .take => |of_entry| of_entry == serial,
+                    .write, .take, .lead_process, .lead_status => |named| named == serial,
+                    .lead_title => |q| q.serial == serial,
                     else => false,
                 },
                 .take => |serial| p == .take and p.take == serial,
@@ -5675,6 +5687,9 @@ pub const Core = struct {
     /// - A take, as one the server refused (#613): nothing takes the block again by itself,
     ///   the next use or show of the pane does. Nothing is said, as for a refusal. Should the
     ///   server have made this client the owner, its `block_owner_changed` says so.
+    /// - A tab's read of what its lead block runs, reports or is titled (#613): read again if
+    ///   something changed meanwhile (`Lead.Refresh.again`), else nothing is asked until the
+    ///   next change. Nothing is said.
     ///
     /// `said`: the shown session was told of a loss in this turn.
     fn giveUp(self: *Core, p: Pending, said: *bool) void {
@@ -5701,6 +5716,18 @@ pub const Core = struct {
                 if (!entry.size.take_inflight) return;
                 entry.size.take_inflight = false;
                 self.sizeStep(entry, .refused);
+            },
+            .lead_process => |serial| {
+                const lead = self.leadBySerial(serial) orelse return;
+                if (lead.process.giveUp()) self.requestLeadProcess(lead);
+            },
+            .lead_status => |serial| {
+                const lead = self.leadBySerial(serial) orelse return;
+                if (lead.status.giveUp()) self.requestLeadStatus(lead);
+            },
+            .lead_title => |q| {
+                const lead = self.leadBySerial(q.serial) orelse return;
+                if (lead.title_refresh.giveUp()) self.requestLeadTitle(lead);
             },
             else => {},
         }
@@ -6117,6 +6144,7 @@ pub const Core = struct {
 
     fn destroyLead(self: *Core, map: *std.StringHashMapUnmanaged(*Lead), lead: *Lead) void {
         const gpa = self.gpa;
+        self.unawait(.{ .serial = lead.serial });
         _ = map.remove(lead.id);
         gpa.free(lead.session);
         lead.tab_report.deinit(gpa);
@@ -6159,7 +6187,7 @@ pub const Core = struct {
         }
         lead.title_refresh.again = false;
         const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
-        lead.title_refresh.inflight = self.sendRequest(protocol.methods.terminalTitle, payload, .{ .lead_title = .{ .serial = lead.serial, .revision = lead.title_revision } });
+        lead.title_refresh.inflight = self.sendAwaited(protocol.methods.terminalTitle, payload, .{ .lead_title = .{ .serial = lead.serial, .revision = lead.title_revision } });
     }
 
     fn requestLeadProcess(self: *Core, lead: *Lead) void {
@@ -6169,7 +6197,7 @@ pub const Core = struct {
         }
         lead.process.again = false;
         const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
-        lead.process.inflight = self.sendRequest(protocol.methods.terminalProcess, payload, .{ .lead_process = lead.serial });
+        lead.process.inflight = self.sendAwaited(protocol.methods.terminalProcess, payload, .{ .lead_process = lead.serial });
     }
 
     fn requestLeadStatus(self: *Core, lead: *Lead) void {
@@ -6179,7 +6207,7 @@ pub const Core = struct {
         }
         lead.status.again = false;
         const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
-        lead.status.inflight = self.sendRequest(protocol.methods.terminalProgramStatus, payload, .{ .lead_status = lead.serial });
+        lead.status.inflight = self.sendAwaited(protocol.methods.terminalProgramStatus, payload, .{ .lead_status = lead.serial });
     }
 
     /// A block of a session that is not selected sent an event: its lead's events are
