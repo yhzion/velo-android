@@ -92,6 +92,7 @@ class SshQuestionPollPathTest {
         // The pool runs, and the node still holds the dial: it waits, and nothing is read.
         assertTrue(login.waitingToDial)
         assertEquals(0L, login.dials)
+        await("the reader's rest") { readerIdle() }
         assertEquals(0, ShadowSshNative.reads.get())
         assertEquals(listOf(WAITS_IN_ROW), rules.polls.distinct())
     }

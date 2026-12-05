@@ -372,20 +372,20 @@ test "no read crosses JNI as 0, an interval as its ms" {
 }
 
 /// Arrays as JNI hands them to `wire.pollOver`, from slices: each piece read is kept, and a read
-/// past an array's end fails the test (the VM would throw).
+/// past an array's end stops the test in any build mode (the VM would throw).
 const TestArrays = struct {
     bits_of: []const i32,
     since_of: []const i64,
     reads: *std.ArrayList([2]usize),
 
     pub fn bits(a: TestArrays, at: usize, out: []i32) void {
-        std.debug.assert(at + out.len <= a.bits_of.len);
+        if (at + out.len > a.bits_of.len) @panic("a read past the end of the bits");
         a.reads.append(testing.allocator, .{ at, out.len }) catch @panic("out of memory");
         @memcpy(out, a.bits_of[at..][0..out.len]);
     }
 
     pub fn times(a: TestArrays, at: usize, out: []i64) void {
-        std.debug.assert(at + out.len <= a.since_of.len);
+        if (at + out.len > a.since_of.len) @panic("a read past the end of the times");
         @memcpy(out, a.since_of[at..][0..out.len]);
     }
 };

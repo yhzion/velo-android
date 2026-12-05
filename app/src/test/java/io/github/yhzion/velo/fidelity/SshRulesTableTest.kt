@@ -29,10 +29,11 @@ class SshRulesTableTest {
     }
 
     @Test fun eachRowOfTheZigTableIsRead() {
-        // Rows counted apart from the parser: a row it skipped would leave a stand-in short of an answer the rule has.
-        val source = SshRulesTable.source()
-        fun rows(table: String) = source.substringAfter("const $table = [_]").substringAfter("{\n").substringBefore("\n    };")
-            .lines().count { it.trimStart().startsWith(".{") }
+        // Rows counted another way than the reader finds them (it reads the lines that start with ".{"): here, by the
+        // "}," that ends each. A row it skipped, or two rows of one input, would leave a stand-in short of an answer.
+        val source = SshRulesTable.source().substringAfter("const stand_in = struct {")
+        fun rows(table: String) = Regex("""\},$""", RegexOption.MULTILINE)
+            .findAll(source.substringAfter("const $table = [_]").substringBefore("\n    };")).count()
         assertEquals(rows("polls"), SshRulesTable.polls.size)
         assertEquals(rows("first_dial_waits"), SshRulesTable.firstDialWaits.size)
         assertEquals(rows("dials_when_ssh_ready"), SshRulesTable.dialsWhenSshReady.size)
