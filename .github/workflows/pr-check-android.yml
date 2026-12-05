@@ -23,7 +23,8 @@ on:
       # Files outside app/ that the unit tests or app/build.gradle.kts read; UnitTestReadsOnPathsTest
       # fails when one is missing (#588). Files by name, so a change to native code no test reads
       # does not run these minutes of tests; a folder where a test builds the name (KeyFeelTest:
-      # native/src/input/$file) or reads every file (licenses/).
+      # native/src/input/$file) or reads every file (licenses/). Each one is also in readOutsideApp of
+      # app/build.gradle.kts, which makes it an input of the unit tests for local runs.
       - 'native/build.zig'
       - 'native/src/jni.zig'
       - 'native/src/jni_rail.zig'

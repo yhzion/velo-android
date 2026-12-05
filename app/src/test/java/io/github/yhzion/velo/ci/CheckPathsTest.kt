@@ -161,17 +161,23 @@ class CheckPathsTest {
         assertEquals(emptySet<String>(), CheckPaths.sharedNames(paths, setOf("BarTest.kt")))
     }
 
-    @Test fun theBuildScriptsInputListIsTheStringsOfItsListOf() {
-        val script = """
-            val readOutsideApp = listOf(
-                ".github/scripts/changelog.sh", "NOTICE", // why
-                "licenses/**",
-            )
-            tasks.withType<Test>().configureEach { inputs.files(readOutsideApp.map { rootProject.file(it) }) }
-        """.trimIndent()
-        assertEquals(listOf(".github/scripts/changelog.sh", "NOTICE", "licenses/**"), CheckPaths.buildInputs(script))
-        assertThrows(IllegalArgumentException::class.java) { CheckPaths.buildInputs("val other = listOf(\"a\")") }
-        assertThrows(IllegalArgumentException::class.java) { CheckPaths.buildInputs("val readOutsideApp = listOf(\"a\")") }
+    @Test fun theDeclaredInputsAreTheCommaSeparatedEntriesOfTheProperty() {
+        assertEquals(listOf("NOTICE", "licenses/**", ".github/scripts/changelog.sh"), CheckPaths.declaredInputs("NOTICE,licenses/**,.github/scripts/changelog.sh"))
+    }
+
+    @Test fun noPropertyIsAnErrorThatSaysWhatIsMissing() {
+        // Run from an IDE, the tests get no list from Gradle: they must fail, not pass unchecked.
+        for (value in listOf(null, "", "  ")) {
+            val error = assertThrows(IllegalArgumentException::class.java) { CheckPaths.declaredInputs(value) }
+            assertTrue(error.message, "velo.readOutsideApp" in error.message.orEmpty())
+        }
+    }
+
+    @Test fun aStarOtherThanAFinalFolderGlobIsRefusedAsAnInput() {
+        // The build script turns "dir/**" into a folder and takes every other entry as one file: "docs/*.md" would name none.
+        for (entry in listOf("docs/*.md", "**/jni.zig", "native/*/jni.zig", "licenses/**/x")) {
+            assertThrows(entry, IllegalArgumentException::class.java) { CheckPaths.declaredInputs("NOTICE,$entry") }
+        }
     }
 
     @Test fun aReadBecomesTheFilesItCovers() {

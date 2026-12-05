@@ -140,9 +140,9 @@ val robolectricSdkDir = tasks.register<Sync>("robolectricSdkDir") {
 // The fidelity capture (FidelityCaptureTest) draws every app scene at each redesign board's size,
 // which takes minutes, so it runs only when asked: -Pvelo.fidelity.out=<dir> (tools/fidelity/fidelity.py).
 val fidelityOut = providers.gradleProperty("velo.fidelity.out").orNull
-val changelogScript = rootProject.layout.projectDirectory.file(".github/scripts/changelog.sh")
-// What the tests read outside app/, and the workflow that runs them: the paths of pr-check-android.yml beyond app/ and
-// the Gradle files, as written there (a folder as `dir/**`). UnitTestReadsOnPathsTest fails when the two lists differ (#590).
+// What the tests read outside app/ (ChangeNotesTest reads changelog.sh), and the workflow that runs them: the paths of
+// pr-check-android.yml beyond app/ and the Gradle files, as written there (a folder as `dir/**`, every other entry one
+// file). The tests get the list as a system property, and UnitTestReadsOnPathsTest fails when it differs from the paths (#590).
 val readOutsideApp = listOf(
     ".github/scripts/changelog.sh", ".github/scripts/gradle-retry.sh", ".github/workflows/pr-check-android.yml",
     "native/build.zig", "native/src/jni.zig", "native/src/jni_rail.zig", "native/src/input/**",
@@ -156,14 +156,16 @@ tasks.withType<Test>().configureEach {
         .withPathSensitivity(PathSensitivity.NAME_ONLY)
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricSdkPath.get().asFile.path)
-    // ChangeNotesTest reads max_item_length from changelog.sh, so editing the script alone must rerun tests.
-    inputs.file(changelogScript)
-        .withPropertyName("changelogScript")
-        .withPathSensitivity(PathSensitivity.NONE)
-    // Editing one of them alone, say the workflow or a native signature the tests read, must rerun the tests.
+    // Editing one of them alone, say the workflow, a native signature the tests read or the max_item_length of
+    // changelog.sh, must rerun the tests.
     inputs.files(readOutsideApp.map { rootProject.file(it.removeSuffix("/**")) })
         .withPropertyName("readOutsideApp")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The list above and the root files this script names (rootProject.file(...)) are read from this script.
+    inputs.file(buildFile)
+        .withPropertyName("buildScript")
+        .withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("velo.readOutsideApp", readOutsideApp.joinToString(","))
     if (fidelityOut == null) {
         exclude("**/fidelity/FidelityCaptureTest*")
     } else {

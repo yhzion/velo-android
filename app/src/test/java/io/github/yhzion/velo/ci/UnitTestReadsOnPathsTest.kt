@@ -99,7 +99,7 @@ class UnitTestReadsOnPathsTest {
         assertEquals(
             "The JVM unit tests read these files, but they are not on the paths of ${CheckPaths.WORKFLOW}, so a pull " +
                 "request that changes only one of them skips the tests. Add each to the paths (a file, or its folder " +
-                "when a test builds the name):\n" + missing.entries.joinToString("\n") { (file, by) -> "  $file  (read by ${by.joinToString()})" },
+                "when a test builds the name) and to readOutsideApp in app/build.gradle.kts:\n" + missing.entries.joinToString("\n") { (file, by) -> "  $file  (read by ${by.joinToString()})" },
             emptyMap<String, Set<String>>(), missing,
         )
     }
@@ -130,12 +130,12 @@ class UnitTestReadsOnPathsTest {
         }
     }
 
-    /** What app/build.gradle.kts or the root Gradle files already track as inputs, so readOutsideApp need not list it. */
+    /** Paths no unit test reads outside Gradle's own work: app/ is the build, and so are the Gradle files, so readOutsideApp leaves them out. */
     private val gradleTracked = setOf("app/**", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/**")
 
     @Test fun theBuildScriptDeclaresTheFilesOnThePathsOutsideAppAsInputsOfTheUnitTests() {
         // Without them a local run after a change to only one of these files is UP-TO-DATE and skips the tests (#590).
-        val declared = CheckPaths.buildInputs(File(root, "app/build.gradle.kts").readText()).toSet()
+        val declared = CheckPaths.declaredInputs(System.getProperty(CheckPaths.INPUTS_PROPERTY)).toSet()
         val expected = paths().getValue("pull_request").filter { it !in gradleTracked }.toSet()
         assertEquals(
             "readOutsideApp in app/build.gradle.kts and the paths of ${CheckPaths.WORKFLOW} outside app/ must be the same list. " +
