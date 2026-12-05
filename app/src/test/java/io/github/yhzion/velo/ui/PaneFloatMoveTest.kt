@@ -1061,6 +1061,17 @@ class PaneFloatMoveTest {
         assertEquals(Triple(false, 16f, 16f), fake.gones.last())
         assertFalse(fake.drags.last().went)
         handle(2).performTouchInput { up() }
+        compose.waitForIdle()
+        // The way across is forgotten as the way down is. Each drag above went across; this one goes down and sags
+        // across as far as the slop.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(16f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple(false, 16f, 16f), Triple(false, 40f, 16f)), fake.gones.takeLast(2))
+        assertEquals(listOf(false, true), fake.drags.takeLast(2).map { it.went })
+        handle(2).performTouchInput { up() }
     }
 
     /**

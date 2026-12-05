@@ -1024,10 +1024,14 @@ keeps the size. Each axis is judged alone.
   snaps as on any drag. So the box jumps there, once: by the slop (8 dp), and by up to
   the slop and the reach together (20 dp) when a place takes it from there. It does not
   go back when the finger comes back within the slop, so a finger that wavers around the
-  slop does not shake the box, and a place it came onto is felt once. A box that began on
-  a place leaves it at the reach as before, since the reach (12 dp) is past the slop
-  (8 dp); where the room is under eight slops the reach is the shorter and the box leaves
-  at the slop. A mouse and a touchpad drag by the same slop as a finger.
+  slop does not shake the box, and a place it came onto is felt once. One case is left: a
+  box that began the slop and the reach together (20 dp) short of a place has the slop's
+  edge on the reach's edge, and a finger that wavers there goes onto the place and off it,
+  with a step each time it comes on, as since #567. The memory is of the slop, not of the
+  reach. A box that began on a place leaves it at the reach as before, since the reach
+  (12 dp) is past the slop (8 dp); where the room is under eight slops the reach is the
+  shorter and the box leaves at the slop. A mouse and a touchpad drag by the same slop as
+  a finger.
 - `step(position, size, forward)`: the next place toward the end or the start, the last
   one that way when none is farther. `settle(position, size)`: the nearest place.
 - `placeOnScreen` and `stepOnScreen`: the same by the screen's left and right, for a

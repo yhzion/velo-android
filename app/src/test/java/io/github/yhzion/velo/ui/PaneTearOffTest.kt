@@ -1305,6 +1305,17 @@ class PaneTearOffTest {
         }
         compose.waitForIdle()
         assertEquals(0, torn())
+        // The way across is forgotten as the way down is. The pull cut short went across; this one strays across as
+        // far as the slop, and is let go before the pane is off.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(16f, 17f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple(false, 16f, 16f), Triple(false, 17f, 16f)), fake.gones.takeLast(2))
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), sent())
         // And the one after that begins with none gone as well.
         handle(1).performTouchInput {
             down(center)

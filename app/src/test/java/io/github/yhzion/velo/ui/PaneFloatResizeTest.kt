@@ -1330,6 +1330,17 @@ class PaneFloatResizeTest {
         assertEquals(Triple(false, -16f, 16f), moving.gones.last())
         assertFalse(fake.drags.last().went)
         grip(2).performTouchInput { up() }
+        compose.waitForIdle()
+        // The way across is forgotten as the way down is. Each resize above went across; this one goes up and strays
+        // across as far as the slop.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-16f, -40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple(false, -16f, 16f), Triple(false, -40f, 16f)), moving.gones.takeLast(2))
+        assertEquals(listOf(false, true), fake.drags.takeLast(2).map { it.went })
+        grip(2).performTouchInput { up() }
     }
 
     /**
