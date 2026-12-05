@@ -781,9 +781,9 @@ lists each session's tabs.
   on its way; with its attach on its way it waits for that answer; refused or not attached,
   it sends `session.attach`. With a view held, as while a fenced reconnect resumes it, it
   sends nothing, so taps cost no requests (#558). A home-screen shortcut's Try Again and a
-  tap on a session header without tabs are such selections, and so is a tab of the shown
-  session picked (`selectWindow`: the sidebar's tab row, an overview card), which also
-  sends its `session.focus_window`. The rule is `askShownAgain`, which #600 and #602
+  tap on a session header without tabs are such selections, and so is anything that
+  selects one of the shown session's tabs (`selectWindow`, with or without the session:
+  the sidebar's tab row first), which also sends its `session.focus_window`. The rule is `askShownAgain`, which #600 and #602
   extend (below). A dropped link needs none: the next bootstrap brings the shown
   session's view. A tap on a header with tabs folds them and selects nothing, and the
   overview's chip of the shown session sends nothing: neither asks again.

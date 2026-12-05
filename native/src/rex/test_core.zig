@@ -6195,8 +6195,11 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes and thei
     try answerFencedBootstrap(core, a, &.{ "m1", "x1" });
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:m1"));
-    // Typed while the resuming attach is on its way: kept on the pane.
+    // Typed while the resuming attach is on its way: kept on the pane. A change meanwhile
+    // waits for that answer too (`view_again`), so no view request is on its way.
     core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"first\"}");
+    try sessionEvent(core, "session:m1", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:m1"));
 
     // The resuming attach is lost. The last connection's view and panes stay, waiting for
     // an attach answer; the screen shows, so nothing is said, as for a view request (#600).
@@ -6213,9 +6216,11 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes and thei
     try testing.expectEqual(@as(usize, 0), queued(core, own_block));
     try testing.expectEqual(@as(u32, 0), streamRestarts(core, term_block));
 
-    // Selected again: asked once more, with the view held.
+    // Selected again: asked once more, with the view held. The attach comes first, though a
+    // newer revision is known: a view request would only wait for it (`view_again`).
     core.selectSession("session:m1");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:m1"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:m1"));
     core.selectSession("session:m1");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:m1"));
     // Its answer resumes the panes, as the first one's would have: the stream starts again
@@ -6227,6 +6232,8 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes and thei
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
     try expectRequest(core, terminal_write, "{\"session_id\":\"session:m1\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"first\\r\"}}");
+    // The change it waited for is read now, once.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:m1"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
@@ -6404,6 +6411,25 @@ test "Core: a tab of the shown session picked after its attach was lost asks for
     try testing.expect(attachedTo(core, "session:b"));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "Core: a tab of the shown session picked by its id alone asks again as well (#602)" {
+    // An overview card and the palette's Go to Tab name the tab only.
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachUnanswered(&recorder, a, true);
+    defer core.destroy();
+    core.selectSession("session:b");
+    const now = try ageAttach(core, "session:b", lost_ms, after_ms);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    core.command("{\"op\":\"selectWindow\",\"window\":\"window:b1\"}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, focus_method, "window:b1"));
+    try answerAttach(core, try screenOfB(a, 8));
+    try testing.expect(holdsView(core));
 }
 
 test "Core: a tab of the shown session picked while nothing was lost asks for the tab only (#600, #602)" {
