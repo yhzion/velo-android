@@ -203,8 +203,12 @@ internal fun WindowPanes(
     val local = remember { mutableStateMapOf<Split, Float>() }
     // The place of each floating layer while it differs from the state's (#567); a preview draws the state's alone.
     val moves = remember(conn, window.id, preview) { FloatMoves() }
-    // And its size while that differs (#571).
-    val sizes = rememberFloatSizes(conn, window.id, preview)
+    // A place that was sent waits here for the state, as a split's ratio waits in the split: the handle that sent it is
+    // gone while the connection is down or the overview is open, and the wait must still end.
+    LaunchedEffect(moves) { moves.outwait() }
+    // And the size of each while that differs (#571), which waits here too.
+    val sizes = remember(conn, window.id, preview) { FloatSizes() }
+    LaunchedEffect(sizes) { sizes.outwait() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -220,6 +224,10 @@ internal fun WindowPanes(
             LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.fillMaxSize())
         }
         val floats = drawnFloating(window)
+        // A place that was sent is over once the state has its layer elsewhere, or draws it no more (#567).
+        SideEffect { moves.seen(floats) }
+        // So for a size that was sent (#571).
+        SideEffect { sizes.seen(floats) }
         if (floats.isNotEmpty()) {
             if (dimsDocked(floats, focused)) Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.scrim).testTag("floating-scrim"))
             BoxWithConstraints(Modifier.fillMaxSize()) {

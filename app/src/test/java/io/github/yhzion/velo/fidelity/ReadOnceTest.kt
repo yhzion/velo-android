@@ -7,7 +7,11 @@ import io.github.yhzion.velo.ui.FakeKeyLayoutRules
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
+import io.github.yhzion.velo.ui.FakeFloatMoveRules
+import io.github.yhzion.velo.ui.FakeFloatResizeRules
 import io.github.yhzion.velo.ui.FakeReorderRules
+import io.github.yhzion.velo.ui.LocalFloatMoveRules
+import io.github.yhzion.velo.ui.LocalFloatResizeRules
 import io.github.yhzion.velo.ui.LocalReorderRules
 import android.app.Application
 import android.view.View
@@ -103,6 +107,8 @@ class ReadOnceTest {
         CompositionLocalProvider(
             LocalTypingFeelRules provides FakeTypingFeelRules(), LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
+            LocalFloatMoveRules provides FakeFloatMoveRules(),
+            LocalFloatResizeRules provides FakeFloatResizeRules(),
             LocalKeyLayoutRules provides FakeKeyLayoutRules(),
         ) {
             content()

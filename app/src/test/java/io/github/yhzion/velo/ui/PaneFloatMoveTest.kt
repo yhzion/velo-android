@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -34,6 +36,7 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.SceneLayer
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.rememberFakeConnection
 import io.github.yhzion.velo.ui.theme.Feel
@@ -74,6 +77,11 @@ class PaneFloatMoveTest {
     private val presses = mutableListOf<String>()
     private lateinit var view: View
     private var window by mutableStateOf(WindowInfo("w"))
+    /** As the workspace passes them: no controls while the connection is down, no handles then or while the overview is open. */
+    private var linked by mutableStateOf(true)
+    private var handled by mutableStateOf(true)
+    /** Something above the panes takes each touch before the handle has it, as a gesture of the screen around them does. */
+    private var taken = false
 
     private val tiled = LayoutNode(block = "a")
     private fun floating(x: Float = 0.15f, y: Float = 0.15f) = FloatingLayer("f", x, y, 0.7f, 0.7f, layer = "layer:f")
@@ -89,6 +97,7 @@ class PaneFloatMoveTest {
         width: Dp = 400.dp, height: Dp = 600.dp,
     ) {
         window = shown
+        linked = controls
         compose.setContent {
             val conn = rememberFakeConnection(UiState())
             val context = LocalContext.current
@@ -96,9 +105,16 @@ class PaneFloatMoveTest {
             view = LocalView.current
             CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalLayoutDirection provides direction) {
                 VeloTheme {
-                    Box(Modifier.size(width, height)) {
-                        WindowPanes(conn, window, "f", 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = haptics,
-                            handles = PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}),
+                    Box(Modifier.size(width, height).pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (taken) event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }) {
+                        WindowPanes(conn, window, "f", 4.dp, 4.dp, input, preview = preview, controls = linked, haptics = haptics,
+                            handles = if (handled) PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}) else null,
                             returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
                     }
                 }
@@ -177,6 +193,126 @@ class PaneFloatMoveTest {
         assertEquals(40.dp to 120.dp, paneAt(2))
     }
 
+    /** The handles go, as when the connection is down (not [up]: the controls too) or the overview is open, and come back. */
+    private fun handlesGoAndComeBack(up: Boolean, between: () -> Unit) {
+        compose.runOnIdle {
+            linked = up
+            handled = false
+        }
+        compose.waitForIdle()
+        between()
+        compose.runOnIdle {
+            linked = true
+            handled = true
+        }
+        compose.waitForIdle()
+    }
+
+    private fun outwait() {
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+    }
+
+    @Test fun aPlaceSentAsTheConnectionWentDownIsNotKeptByThisDeviceAlone() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, moves().size)
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        // The request was lost: the connection went down within the wait, and is back with the layer where it was.
+        handlesGoAndComeBack(up = false) { outwait() }
+        // The wait ran out though the handle that sent the place was gone: the pane is where every client draws it.
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    @Test fun aPlaceSentBeforeTheOverviewOpenedDoesNotComeBackWhenAnotherClientPutsTheLayerBack() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The move was taken, and the overview opened within the wait.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        handlesGoAndComeBack(up = true) { outwait() }
+        // Long after, another client moves the layer back to the box this device's move left.
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    @Test fun aSentPlaceIsOverAsSoonAsTheStateMovesItsLayer() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The state shows the move, and at once, well within the wait, another client puts the layer back.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        // The box this device's move left is the state's again, but the place it sent is not: it was answered.
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        // The same when the layer was drawn no more meanwhile (minimized by another client, and shown again).
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        compose.runOnIdle { window = one.copy(floating = emptyList()) }
+        compose.waitForIdle()
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    @Test fun aHandleThatLosesItsMoveMidDragSendsNothingAndKeepsNoPlace() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        handlesGoAndComeBack(up = false) {}
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    @Test fun aLayerThatLeavesTheTabMidDragComesBackAtTheStatesPlace() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        // Minimized or closed from another client while the finger holds it, and shown again.
+        compose.runOnIdle { window = one.copy(floating = emptyList()) }
+        compose.waitForIdle()
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
     @Test fun aDragBackToWhereThePaneIsSendsNothing() {
         show(one)
         handle(2).performTouchInput {
@@ -226,6 +362,60 @@ class PaneFloatMoveTest {
         assertEquals(listOf("f"), presses)
         assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
         assertEquals(emptyList<String>(), moves())
+    }
+
+    @Test fun aFingerThatLeavesTheHandleWithinTheSlopIsNoTapAndNoDrag() {
+        show(one)
+        handle(2).performTouchInput {
+            assertTrue(viewConfiguration.touchSlop > 4f)
+            // Down at the handle's left edge, and off it by less than the slop: as the library's tap, it is over.
+            down(Offset(1f, centerY))
+            moveBy(Offset(-4f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
+        assertEquals(emptyList<String>(), moves())
+        // The next touch is a touch of its own.
+        handle(2).performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("f"), taps)
+    }
+
+    @Test fun aTouchTakenFromTheHandleIsNoTapAndEndsADragWithNothingSent() {
+        show(one)
+        // Before the slop: the finger's lift is not the handle's tap.
+        handle(2).performTouchInput { down(center) }
+        taken = true
+        handle(2).performTouchInput {
+            moveBy(Offset(2f, 1f))
+            up()
+        }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        // Mid-drag: the drag is over, nothing is sent and the pane is back where the state has it.
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        taken = true
+        handle(2).performTouchInput { moveBy(Offset(5f, 5f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        handle(2).performTouchInput { up() }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(60.dp to 90.dp, paneAt(2))
     }
 
     @Test fun aTiledPanesHandleHasNoDrag() {
@@ -438,6 +628,26 @@ class PaneFloatMoveTest {
         val card = compose.onNodeWithTag("pane-2").getUnclippedBoundsInRoot()
         assertEquals(399.dp to 605.dp, card.right to card.bottom)
         assertEquals(199.dp to 302.dp, card.left to card.top)
+    }
+
+    @Test fun aSceneReadsAFloatingPanesPlaceByRulesOfItsOwn() {
+        // The scenes cannot load the core: their layer gives the rules, so that a floating pane with a layer id is read without it.
+        compose.setContent {
+            val conn = rememberFakeConnection(UiState())
+            val context = LocalContext.current
+            val input = remember { TerminalInputView(context) }
+            SceneLayer {
+                VeloTheme {
+                    Box(Modifier.size(400.dp, 600.dp)) {
+                        WindowPanes(conn, one, "f", 4.dp, 4.dp, input, preview = false, controls = true, haptics = false,
+                            handles = PaneHandles(onTap = {}, onLongPress = { _, _ -> }, onMoveToTab = {}),
+                            returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertNull(handle(2).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
     }
 
     @Test fun aPaneBetweenPlacesSaysNoPlace() {

@@ -3,7 +3,11 @@ package io.github.yhzion.velo.fidelity
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.yhzion.velo.ui.BoardKeyRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
+import io.github.yhzion.velo.ui.FakeFloatMoveRules
+import io.github.yhzion.velo.ui.FakeFloatResizeRules
 import io.github.yhzion.velo.ui.FakeReorderRules
+import io.github.yhzion.velo.ui.LocalFloatMoveRules
+import io.github.yhzion.velo.ui.LocalFloatResizeRules
 import io.github.yhzion.velo.ui.LocalReorderRules
 import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.UneditedKeyLayoutRules
@@ -247,6 +251,8 @@ internal fun SceneLayer(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
         LocalReorderRules provides FakeReorderRules(),
+        LocalFloatMoveRules provides FakeFloatMoveRules(),
+        LocalFloatResizeRules provides FakeFloatResizeRules(),
         LocalRemoteTapRules provides SceneRemoteTaps,
     ) {
         OverlayLayerBox(layer, Modifier.fillMaxSize()) { content() }
@@ -338,6 +344,8 @@ internal fun WorkspaceFrame(
                 LocalRemoteTapRules provides SceneRemoteTaps,
                 LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalReorderRules provides FakeReorderRules(),
+                LocalFloatMoveRules provides FakeFloatMoveRules(),
+                LocalFloatResizeRules provides FakeFloatResizeRules(),
             ) {
                 Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(sidebar), NoActions,
                     // Only the docked board's window can dock: its pin is on (WsOpenDocked).
@@ -610,6 +618,8 @@ internal fun RowCasesSidebar() {
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
+            LocalFloatMoveRules provides FakeFloatMoveRules(),
+            LocalFloatResizeRules provides FakeFloatResizeRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(live, offline), sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -636,6 +646,8 @@ internal fun ProgressSidebar() {
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
+            LocalFloatMoveRules provides FakeFloatMoveRules(),
+            LocalFloatResizeRules provides FakeFloatResizeRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), listOf(host), sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -657,6 +669,8 @@ internal fun RemoteStatesSidebar() {
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
+            LocalFloatMoveRules provides FakeFloatMoveRules(),
+            LocalFloatResizeRules provides FakeFloatResizeRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-phone.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-phone"), hosts, sidebarSlot(SidebarPlace.Covers), NoActions)
         }
@@ -729,6 +743,8 @@ internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
             LocalRemoteTapRules provides SceneRemoteTaps,
             LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
             LocalReorderRules provides FakeReorderRules(),
+            LocalFloatMoveRules provides FakeFloatMoveRules(),
+            LocalFloatResizeRules provides FakeFloatResizeRules(),
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),
                 hosts, sidebarSlot(SidebarPlace.Covers), BoardActions,

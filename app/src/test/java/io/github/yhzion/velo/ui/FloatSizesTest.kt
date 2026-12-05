@@ -38,14 +38,35 @@ class FloatSizesTest {
         assertEquals(its, sizes.of("layer:f", server))
     }
 
-    @Test fun aSentSizeIsOverOnceTheStateHasHadAnotherBox() {
+    @Test fun aSentSizeIsOverOnceTheStateHasItsLayerAtAnotherBox() {
+        fun drawn(box: LayerBox, layer: String = "layer:f") = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = layer))
         val sizes = FloatSizes()
         sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        // The state still has the box the size left: the size holds.
+        sizes.seen(drawn(server))
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
         // The state resized the layer, to what the core fitted or to what another client gave it: that is drawn.
-        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server.copy(w = 0.5f, h = 0.4f)))
         assertEquals(Size(0.6f, 0.3f), sizes.of("layer:f", server.copy(w = 0.6f, h = 0.3f)))
-        // Another client puts the layer back as it was: the size this device once sent does not come back.
+        // And when the box it left is the state's again, another client's doing, the size is not drawn again.
+        sizes.seen(drawn(server.copy(w = 0.6f, h = 0.3f)))
         assertEquals(its, sizes.of("layer:f", server))
+        // So for a layer that is drawn no more, and for one whose box is another layer's now.
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        sizes.seen(emptyList())
+        assertEquals(its, sizes.of("layer:f", server))
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        sizes.seen(drawn(server, layer = "layer:g"))
+        assertEquals(its, sizes.of("layer:f", server))
+        // A layer of two panes is at its box in each of them.
+        val box = listOf(0.1f, 0.2f, 0.8f, 0.4f)
+        val two = listOf(FloatingLayer("x", 0.1f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = box), FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = box))
+        sizes.sent("layer:s", Size(0.6f, 0.7f), two[0].layerBox)
+        sizes.seen(two)
+        assertEquals(Size(0.6f, 0.7f), sizes.of("layer:s", two[1].layerBox))
+        // A size a finger holds is the finger's, whatever the state draws.
+        sizes.follow("layer:f", Size(0.5f, 0.4f))
+        sizes.seen(emptyList())
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
     }
 
     @Test fun theGripIsOnTheLastPaneOfTheLayerThatHasThePaneThatTakesTheKeys() {
