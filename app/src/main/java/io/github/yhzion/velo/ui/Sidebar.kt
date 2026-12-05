@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AddToPhotos
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.PushPin as PushPinOutline
@@ -149,8 +150,8 @@ class SidebarActions(
     val renameRemote: (Remote) -> Unit,
     /** "Remove Remote…": ask, then forget it on the phone. */
     val removeRemote: (Remote) -> Unit,
-    /** "SSH details" of an ssh remote: what the phone remembers for its login, each with a Forget ([SshDetailsPanel]). */
-    val sshDetails: (Remote) -> Unit,
+    /** Server diagnostics and, for SSH, what the phone remembers for its login. */
+    val remoteDetails: (Remote) -> Unit,
     /** "Add Remote…": the dialog with a label, a URL and the QR scanner. */
     val addRemote: () -> Unit,
     /** Rex servers on the tailnet that are not saved yet ("Found on tailnet"). */
@@ -1116,13 +1117,13 @@ private fun RemoteHeader(
                     when (item.action) {
                         RemoteAction.NewSession -> actions.newSession(remote)
                         RemoteAction.Rename -> actions.renameRemote(remote)
-                        RemoteAction.SshDetails -> actions.sshDetails(remote)
+                        RemoteAction.Details -> actions.remoteDetails(remote)
                         RemoteAction.Remove -> actions.removeRemote(remote)
                         RemoteAction.ChangeIcon -> choosingIcon = true
                         RemoteAction.MoveUp -> onMoveUp?.invoke()
                         RemoteAction.MoveDown -> onMoveDown?.invoke()
                     }
-                }, glyph = remoteActionGlyph(item.action, remote.icon), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
+                }, glyph = remoteActionGlyph(item.action, remote), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
             }
         }
     }
@@ -1152,20 +1153,20 @@ private fun NewSessionButton(remote: String, onClick: () -> Unit) {
 }
 
 /** The icon of a remote menu's item; the Saved list in Settings gives its items the same. Change Icon… draws the remote's own ([remoteActionGlyph]). */
-internal fun remoteActionIcon(action: RemoteAction) = when (action) {
+private fun remoteActionIcon(action: RemoteAction, remote: Remote) = when (action) {
     RemoteAction.NewSession -> Icons.Outlined.AddToPhotos
     RemoteAction.Rename -> Icons.Default.Edit
-    RemoteAction.SshDetails -> Icons.Outlined.Key
+    RemoteAction.Details -> if (isSshLocator(remote.url)) Icons.Outlined.Key else Icons.Outlined.Info
     RemoteAction.Remove -> Icons.Default.Delete
     RemoteAction.ChangeIcon -> Icons.Outlined.LaptopMac
     RemoteAction.MoveUp -> Icons.Default.ArrowUpward
     RemoteAction.MoveDown -> Icons.Default.ArrowDownward
 }
 
-/** The glyph of a remote menu's item ([remoteActionIcon]): Change Icon… shows the remote's current icon [icon] (#318). */
+/** The glyph of a remote menu's item: Change Icon… shows [remote]'s current icon (#318). */
 @Composable
-internal fun remoteActionGlyph(action: RemoteAction, icon: String): Painter =
-    if (action == RemoteAction.ChangeIcon) painterResource(remoteIconDrawable(icon, forDevice = false)) else rememberVectorPainter(remoteActionIcon(action))
+internal fun remoteActionGlyph(action: RemoteAction, remote: Remote): Painter =
+    if (action == RemoteAction.ChangeIcon) painterResource(remoteIconDrawable(remote.icon, forDevice = false)) else rememberVectorPainter(remoteActionIcon(action, remote))
 
 /**
  * The connection's mark as a dot ([connectionMark]): the colour of its level and its words, the

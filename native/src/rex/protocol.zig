@@ -69,6 +69,8 @@ pub const methods = struct {
     pub const terminalResize = "com.superlogical.terminal.resize";
     /// Takes no payload.
     pub const whoami = "server.whoami";
+    /// Takes no payload. The reply names the running server's version.
+    pub const serverVersion = "server.version";
     pub const moveSession = "session.move";
     /// Takes `UrlOpen.keymap_payload`: the actions this client performs itself (#546).
     pub const clientKeymap = "client.keymap";
@@ -120,7 +122,7 @@ pub fn request(gpa: Allocator, id: u64, method: []const u8, payload_json: []cons
 }
 
 pub const Incoming = union(enum) {
-    welcome: struct { client_id: []const u8, reconnect_token: []const u8, api_revision: i64 },
+    welcome: struct { client_id: []const u8, reconnect_token: []const u8, api_revision: ?i64 },
     response: struct { id: u64, seq: i64, payload: ?json.Value, err: ?ResponseError },
     event: struct { seq: i64, session: ?Id, kind: []const u8, payload: json.Value }, // session_event is unwrapped: kind = inner type
     other,
@@ -138,10 +140,11 @@ pub fn parse(arena: Allocator, text: []const u8) !Incoming {
         const protocol = model.str(model.get(root, "protocol")) orelse return error.UnsupportedProtocol;
         if (!std.mem.eql(u8, protocol, control_protocol)) return error.UnsupportedProtocol;
         const client = model.get(root, "client") orelse json.Value.null;
+        const revision = model.int(model.get(root, "api_revision")) orelse 0;
         return .{ .welcome = .{
             .client_id = model.str(model.get(client, "id")) orelse "",
             .reconnect_token = model.str(model.get(client, "reconnect_token")) orelse "",
-            .api_revision = model.int(model.get(root, "api_revision")) orelse 0,
+            .api_revision = if (revision > 0) revision else null,
         } };
     }
 
@@ -185,6 +188,12 @@ pub fn parse(arena: Allocator, text: []const u8) !Incoming {
     }
 
     return .other;
+}
+
+/// The running server's version. Older replies may omit it.
+pub fn serverVersion(payload: json.Value) []const u8 {
+    const version = model.str(model.get(payload, "rex_version")) orelse return "";
+    return std.mem.trim(u8, version, " \t\r\n");
 }
 
 // --- payload builders (JSON object text; caller frees) --------------------------------

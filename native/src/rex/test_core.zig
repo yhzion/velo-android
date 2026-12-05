@@ -1718,6 +1718,45 @@ fn registerBootstrap(core: *Core) u64 {
     return id;
 }
 
+test "server diagnostics follow the current welcome and never require a version reply to connect" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    const bootstrap = "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}}";
+    core.receive(
+        \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:me"},"api_revision":22,"api_server_revision":31}
+    );
+    try answer(core, registerBootstrap(core), bootstrap);
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expectEqual(@as(i64, 22), (try recorder.lastValue(a, "controlApiRevision")).integer);
+    try testing.expect(try recorder.lastValue(a, "serverVersion") == .null);
+    try answer(core, try requestId(core, protocol.methods.serverVersion, ""),
+        \\{"rex_version":"1.0.1","api_revision":31}
+    );
+    try testing.expectEqualStrings("1.0.1", try recorder.lastString(a, "serverVersion"));
+    try testing.expectEqual(@as(i64, 22), (try recorder.lastValue(a, "controlApiRevision")).integer);
+
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    core.receive(
+        \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:me"},"api_server_revision":18}
+    );
+    try answer(core, registerBootstrap(core), bootstrap);
+    const version_request = try requestId(core, protocol.methods.serverVersion, "");
+    try answerError(core, version_request, "method_not_found");
+    try testing.expect(try recorder.lastValue(a, "serverVersion") == .null);
+    try testing.expect(try recorder.lastValue(a, "controlApiRevision") == .null);
+    try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
 fn receiveFmt(core: *Core, comptime fmt: []const u8, args: anytype) !void {
     const text = try std.fmt.allocPrint(testing.allocator, fmt, args);
     defer testing.allocator.free(text);
@@ -2441,6 +2480,38 @@ test "Core: copy mode selects history locally; normal Page Up and Shift+Right st
     core.key(term_block, 22, 1, 0, 0);
     // The second write waits for the first one's ACK.
     try testing.expectEqualStrings("\x1b[1;2C", entry.input.items);
+}
+
+test "Core: a jump moves the local viewport and writes nothing; Home and Shift+End still write" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    entry.stream.?.live_snapshot.store(true, .release);
+    entry.pane.resize(12, 2, 1, 1);
+    // Mouse reporting would turn a touch scroll into remote input.
+    entry.pane.write("\x1b[?1000h\x1b]133;A\x07$ older\r\noutput\r\n\x1b]133;A\x07$ newer\r\noutput\r\nlive");
+    try testing.expect(core.paneJump(term_block, 0)); // previous prompt
+    try testing.expect(core.paneJump(term_block, 2)); // top
+    try testing.expect(!core.paneJump(term_block, 2)); // already there
+    try testing.expect(core.paneJump(term_block, 1)); // next prompt
+    try testing.expect(core.paneJump(term_block, 3)); // bottom
+    try testing.expect(!core.paneJump(term_block, 4)); // no such jump
+    try testing.expect(!core.paneJump("block:none", 3));
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    try testing.expectEqual(0, queued(core, protocol.methods.blockEvent));
+    // Copy mode's Home and End are its own: outside it they are the program's keys.
+    try testing.expect(core.paneCopyModeKey(term_block, 0, false));
+    try testing.expect(core.paneCopyModeKey(term_block, 122, false)); // Home
+    try testing.expect(core.paneCopyModeKey(term_block, 123, true)); // Shift+End
+    try testing.expect(core.paneCopyModeKey(term_block, 111, false)); // Escape
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    core.key(term_block, 122, 0, 0, 0);
+    try expectQueued(core, protocol.methods.terminalWrite, "[H");
+    core.key(term_block, 123, 1, 0, 0);
+    // The second write waits for the first one's ACK.
+    try testing.expectEqualStrings("\x1b[1;2F", entry.input.items);
 }
 
 test "composer accepts literal Unicode, separates a file, and frames LF/tab only in paste mode" {

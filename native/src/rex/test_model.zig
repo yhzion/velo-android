@@ -208,7 +208,7 @@ test "stateSnapshot: whole changed groups reconstruct the next state" {
     // Each bit independently changes one group. Include disjoint groups to exercise
     // joining fragments whose original neighbours are not in the patch.
     const groups = [_][]const []const u8{
-        &.{ "status", "server", "account", "canTransferWindow", "session", "window", "focused", "forwards" },
+        &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "session", "window", "focused", "forwards" },
         &.{"sessions"},
         &.{"windows"},
         &.{"blocks"},
@@ -280,7 +280,7 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     defer testing.allocator.free(text);
 
     const root = try parseValue(a, text);
-    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
+    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
     try expectStr(root, "status", "connected");
     try expectStr(root, "server", "rex.test.example");
     try expectStr(root, "account", "alice");
@@ -863,7 +863,7 @@ test "parse: welcome.json" {
     const msg = try protocol.parse(arena.allocator(), welcome_json);
     try testing.expectEqualStrings("client:00000000-0000-7000-b000-00000000000c", msg.welcome.client_id);
     try testing.expectEqualStrings("REDACTED", msg.welcome.reconnect_token);
-    try testing.expectEqual(@as(i64, 18), msg.welcome.api_revision);
+    try testing.expectEqual(@as(?i64, 18), msg.welcome.api_revision);
 }
 
 test "parse: bootstrap.json response with the attached session view and data tickets" {

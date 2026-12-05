@@ -219,8 +219,8 @@ internal fun Workspace(
     }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Remote?>(null) }
-    // The remote whose SSH details are open ([SshDetailsPanel]).
-    var sshDetailsFor by remember { mutableStateOf<Remote?>(null) }
+    // The remote whose details are open ([RemoteDetailsPanel]).
+    var remoteDetailsFor by remember { mutableStateOf<Remote?>(null) }
     // Opening the sidebar sweeps the tailnet for Rex servers (at most every few seconds).
     LaunchedEffect(sidebar) { if (sidebar) Tailnet.sweepSoon() }
     val config = LocalConfiguration.current
@@ -869,7 +869,7 @@ internal fun Workspace(
                 newSession = { remote -> showing { on(remote) { it.op("newSession") } }() },
                 renameRemote = { rename(conn, RenameTarget.OfRemote(it.id)) },
                 removeRemote = { removing = it },
-                sshDetails = { sshDetailsFor = it },
+                remoteDetails = { remoteDetailsFor = it },
                 addRemote = { adding = true },
                 found = notYetRows(Tailnet.discovered, app.saved),
                 // One tap saves it on the phone and connects; its row appears above.
@@ -1345,6 +1345,7 @@ internal fun Workspace(
                 is PaletteAction.MoveCapsules -> s.saveCapsuleCorner(action.corner)
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
+                is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
@@ -1474,10 +1475,10 @@ internal fun Workspace(
         RemoveRemoteDialog(remote, remove = remove, onDismiss = { removing = null })
     }
     // Over the sidebar that opened it; a remote removed meanwhile takes its panel with it.
-    sshDetailsFor?.let { asked ->
+    remoteDetailsFor?.let { asked ->
         val remote = app.saved.firstOrNull { it.id == asked.id }
-        if (remote != null) SshDetailsPanel(app, remote, onDismiss = { sshDetailsFor = null })
-        else LaunchedEffect(asked) { sshDetailsFor = null }
+        if (remote != null) RemoteDetailsPanel(app, remote, onDismiss = { remoteDetailsFor = null })
+        else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
 }

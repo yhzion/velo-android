@@ -410,6 +410,10 @@ pub const UiState = struct {
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     can_transfer_window: bool = false,
+    /// The running server's version; null until the server says, and while not connected.
+    server_version: ?[]const u8 = null,
+    /// The control API revision negotiated with the server; null until known, and while not connected.
+    control_api_revision: ?i64 = null,
     pane_watches: []const PaneAddress = &.{},
     sessions: []const Session,
     session: ?Id,
@@ -521,6 +525,10 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.account);
     try jw.objectField("canTransferWindow");
     try jw.write(state.can_transfer_window);
+    try jw.objectField("serverVersion");
+    try writeOptString(jw, state.server_version);
+    try jw.objectField("controlApiRevision");
+    try jw.write(state.control_api_revision);
 
     try jw.objectField("session");
     try writeOptString(jw, state.session);

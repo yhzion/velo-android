@@ -1460,8 +1460,67 @@ pub const Pane = struct {
         self.setSelectionLocked(if (word) |*sel| sel else null);
     }
 
+    /// Where `jump` takes the viewport. The values are the ones the JNI caller sends.
+    pub const Jump = enum(i32) {
+        /// The nearest shell prompt (OSC 133) above the viewport's first row.
+        prompt_previous = 0,
+        /// The nearest shell prompt below it, or the live screen when the last prompt's rows reach
+        /// it (a shell that marks no output start with OSC 133;C). With the output marked, the last
+        /// prompt has nothing below it and the viewport stays there.
+        prompt_next = 1,
+        /// The oldest row of the local history.
+        top = 2,
+        /// The live screen: the latest output.
+        bottom = 3,
+    };
+
+    /// Moves the viewport over the local history and says whether anything moved. A prompt jump
+    /// with nowhere to go (a shell that marks no prompt, the oldest one, the live screen) leaves
+    /// the viewport, the pan and the scroll offset as they are. The top and the bottom are also
+    /// the ends of a grid taller than the surface: the top shows its first rows and the bottom the
+    /// cursor's row, moving the pan there when the row is already the right one, as on the
+    /// alternate screen, which has no history to move over.
+    /// No PTY input: the program sees none of it.
+    pub fn jump(self: *Pane, to: Jump) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        var before: c.GhosttyTerminalScrollbar = .{};
+        if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &before) != c.GHOSTTY_SUCCESS) return false;
+        // With no history the oldest row is on the live screen. Scrolling to the top would pin
+        // the viewport to it all the same, and the output that follows would leave it behind.
+        if (to != .top or before.total > before.len) _ = c.ghostty_terminal_scroll_viewport(self.term, switch (to) {
+            .prompt_previous => .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, .value = .{ .delta_prompt = -1 } },
+            .prompt_next => .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, .value = .{ .delta_prompt = 1 } },
+            .top => .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP },
+            .bottom => .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM },
+        });
+        var after: c.GhosttyTerminalScrollbar = .{};
+        if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after) != c.GHOSTTY_SUCCESS) return false;
+        const row_moved = after.offset != before.offset;
+        if (!row_moved and to != .top and to != .bottom) return false;
+        const pan_y = self.pan_y;
+        const scroll_off = self.scroll_off;
+        self.scrollRestLocked();
+        if (to != .top and after.offset + after.len >= after.total) {
+            // Back on the live screen: where the cursor is, as after copy mode.
+            self.reveal_ready_cursor = true;
+            self.clampPanLocked();
+        } else {
+            // The row the jump went to is the viewport's first: a grid taller than the surface
+            // shows its top, and a cursor still to be framed does not take the pan back.
+            self.reveal_ready_cursor = false;
+            if (self.surface_h != 0) self.pan_y = revealCell(self.pan_y, self.pad, 0, self.cellSizeLocked().h, self.surface_h);
+            self.clampPanBoundsLocked();
+        }
+        if (!row_moved and self.pan_y == pan_y and self.scroll_off == scroll_off) return false;
+        self.wake = true;
+        self.lock.signal();
+        return true;
+    }
+
     /// Keyboard copy mode uses the terminal-owned, tracked selection. A plain move leaves
     /// one highlighted cell; Shift keeps the logical anchor, even when moving backwards.
+    /// Home and End go to the two ends of the local history.
     /// Key 0 enters at the first visible cell. No PTY input (including mouse wheel reports).
     pub fn copyModeKey(self: *Pane, key: i32, extend: bool) bool {
         self.lock.lock();
@@ -1489,6 +1548,10 @@ pub const Pane = struct {
                 Keys.KEYCODE_DPAD_DOWN => c.GHOSTTY_SELECTION_ADJUST_DOWN,
                 Keys.KEYCODE_PAGE_UP => c.GHOSTTY_SELECTION_ADJUST_PAGE_UP,
                 Keys.KEYCODE_PAGE_DOWN => c.GHOSTTY_SELECTION_ADJUST_PAGE_DOWN,
+                // The two ends of the local history, not of the line: the first cell of its oldest
+                // row and the end of its last row with text.
+                Keys.KEYCODE_MOVE_HOME => c.GHOSTTY_SELECTION_ADJUST_HOME,
+                Keys.KEYCODE_MOVE_END => c.GHOSTTY_SELECTION_ADJUST_END,
                 else => return false,
             };
             if (c.ghostty_terminal_selection_adjust(self.term, &sel, adjust) != c.GHOSTTY_SUCCESS) return false;

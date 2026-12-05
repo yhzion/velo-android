@@ -163,7 +163,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                         onMove = { move -> host.moveRemote(move.remote, move.before) }) { action ->
                         when (action) {
                             RemoteAction.Rename -> renamingId = remote.id
-                            RemoteAction.SshDetails -> detailsId = remote.id
+                            RemoteAction.Details -> detailsId = remote.id
                             RemoteAction.Remove -> removingId = remote.id
                             RemoteAction.NewSession, RemoteAction.MoveUp, RemoteAction.MoveDown -> Unit
                             RemoteAction.ChangeIcon -> iconId = remote.id
@@ -218,7 +218,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
     }
     // A remote removed meanwhile takes its panel with it.
     host.saved.firstOrNull { it.id == detailsId }?.let { remote ->
-        host.SshDetails(remote, onDismiss = { detailsId = null })
+        host.RemoteDetails(remote, onDismiss = { detailsId = null })
     }
 }
 
@@ -278,7 +278,7 @@ private fun SavedRemoteRow(
         Box {
             RowIconButton(Icons.Default.MoreHoriz, "Actions for $name", { menu = true }, Modifier.testTag("saved-remote-menu-$name"))
             VeloMenu(menu, { menu = false }, Modifier.testTag("remote-menu")) {
-                // An ssh remote shows its SSH details, as in the sidebar's menu; Remove stands apart.
+                // The details item matches the sidebar's menu; Remove stands apart.
                 val up = steps(true)
                 val down = steps(false)
                 for (item in savedRemoteMenu(isSshLocator(remote.url), up = up != null, down = down != null)) {
@@ -290,7 +290,7 @@ private fun SavedRemoteRow(
                             RemoteAction.MoveDown -> down?.let(onMove)
                             else -> onAction(item.action)
                         }
-                    }, glyph = remoteActionGlyph(item.action, remote.icon), Modifier.testTag("remote-menu-${remoteActionTag(item.action)}"), enabled = item.enabled,
+                    }, glyph = remoteActionGlyph(item.action, remote), Modifier.testTag("remote-menu-${remoteActionTag(item.action)}"), enabled = item.enabled,
                         destructive = item.action == RemoteAction.Remove)
                 }
             }
@@ -302,7 +302,7 @@ private fun SavedRemoteRow(
 /** A remote menu item's name in test tags, as the boards name it. */
 private fun remoteActionTag(action: RemoteAction) = when (action) {
     RemoteAction.Rename -> "rename"
-    RemoteAction.SshDetails -> "ssh-details"
+    RemoteAction.Details -> "details"
     RemoteAction.Remove -> "remove"
     RemoteAction.NewSession -> "new-session"
     RemoteAction.ChangeIcon -> "change-icon"

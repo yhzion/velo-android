@@ -365,7 +365,7 @@ class RemoteReorderTest {
 
     private fun actions() = SidebarActions(
         toggleSidebar = {}, openSettings = {}, openPalette = {}, openDevice = {},
-        selectRemote = { selected += it }, newSession = {}, renameRemote = {}, removeRemote = {}, sshDetails = {}, addRemote = {},
+        selectRemote = { selected += it }, newSession = {}, renameRemote = {}, removeRemote = {}, remoteDetails = {}, addRemote = {},
         found = emptyList(), addFound = {},
         selectSession = { _, _ -> }, newTab = { _, _ -> }, renameSession = { _, _ -> }, closeSession = { _, _ -> },
         selectTab = { _, _ -> }, renameTab = { _, _ -> }, moveTab = { _, _, _ -> }, closeTab = { _, _ -> },
