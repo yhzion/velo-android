@@ -303,7 +303,7 @@ pub fn parseDataHandshake(bytes: []const u8) union(enum) { welcome: DataWelcome,
 
 /// User intent from Kotlin (`VeloCore.command` JSON).
 pub const Intent = union(enum) {
-    split: struct { block: Id, below: bool }, float: Id, dock: Id, zoom: Id, unzoom: Id,
+    split: struct { block: Id, below: bool }, float: struct { block: Id, at: ?[2]f64 }, dock: Id, zoom: Id, unzoom: Id,
     move_pane: struct { block: Id, anchor: Id, direction: SplitDirection }, // server structure, not screen
     swap_panes: struct { block: Id, other: Id },
     move_to_new_tab: Id,                                 // also op restoreInNewTab
@@ -327,7 +327,7 @@ pub const Intent = union(enum) {
     hosts_put: struct { id: []const u8, label: []const u8, url: []const u8 }, hosts_remove: []const u8,
     park, fence: []const u8, unknown,
 };
-/// ops: split{block,dir:"right"|"below"}, float, dock, zoom, unzoom, close, focus, fit,
+/// ops: split{block,dir:"right"|"below"}, float{block,x?,y?}, dock, zoom, unzoom, close, focus, fit,
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
@@ -470,7 +470,11 @@ Behaviour:
   `pane.encodeKey` and sends `com.superlogical.terminal.write`. Touch actions from
   Android `MotionEvent`: 0 down, 1 up, 2 move, 3 cancel → Pane expects 0 down, 1 move,
   2 up: map 0→0, 2→1, 1/3→2.
-- Intents: split → `session.new_split`; float → `session.float_block`; dock →
+- Intents: split → `session.new_split`; float → `session.float_block` with bounds: the
+  usual ones (`FloatMove.floated`, `[0.15, 0.15, 0.7, 0.7]`), or with `x` and `y` (a pane
+  torn off its layout, #573) a box of that size starting there, fitted into the window
+  (`FloatMove.tornTo`). An op with one of the two, or with one that is no finite number,
+  is `unknown`; dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
   zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
@@ -939,6 +943,45 @@ sends `moveLayer`. The place stays drawn until the state has the layer elsewhere
 own, so it ends when the handle is gone too (the connection down, the overview open). A
 screen reader's actions on the handle (Move Pane Up, Down, Left, Right) send `step` on
 their axis and `settle` on the other, so the pane lands on one of the nine.
+
+#### Tearing a tiled pane off its layout (#573)
+
+The same file holds what a drag of a tiled pane's handle needs before it becomes that move.
+Measured against Rex 1.0.1: `session.float_block` takes `bounds` and puts the new floating
+layer there (`[0.3, 0.021804, 0.7, 0.7]` came back the same in `session.view`), judges them
+as a move's (a sum 1e-8 above 1 and a negative start are `bad_request`), answers
+`{layer_id, revision}`, refuses a block that floats already, floats a tab's last tiled
+block too, and leaves the focus where it was.
+
+- `floated`: the bounds a pane floats at when no place is asked for, `[0.15, 0.15, 0.7,
+  0.7]`. `floated_size`: that size, the same each way.
+- `tear_dp` (24) and `torn(was, dx, dy, density) bool`: the pane is off once the finger is
+  more than `tear_dp` from where it went down, and then stays off (`was`) wherever the
+  finger goes.
+- `give(along, across, limit)`: how far the pane is drawn from its place on one axis
+  before it is off: the finger's way with the overview card's resistance (0.55), never as
+  far as `limit`. The app gives the gap between panes as the limit, so no pane's surface
+  is drawn over another's.
+- `under(finger, extent, size, along, inset, mirrored)`: where the box starts so that the
+  point `along` of its length (the handle's middle across, 0 down) and `inset` px from it
+  is under the finger. Not fitted: `drag` fits it, and the finger's way back brings the
+  handle under the finger again.
+- `tornTo(x, y) [4]f64`: what `Core` sends for a `float` with a place: `moved(floated, x, y)`.
+
+JNI (`FloatMoveNative`): `floated(): Float` (the size), `torn(was: Boolean, dx: Float, dy:
+Float, density: Float): Boolean`, `give(along: Float, across: Float, limit: Float): Float`
+and `under(finger: Float, extent: Float, size: Float, along: Float, inset: Float, mirrored:
+Boolean): Float`, behind the same `ui.FloatMoveRules`. A tiled pane's handle reports the
+finger as a floating one's does (`ui/PaneHandle.kt`, `PaneHandleTear`), where the pane's
+menu offers Float (`offersTearOff`, `ui/FloatTear.kt`). Before the pane is off its card is
+drawn `give` from its place, and a finger that lifts there sends nothing. Off
+(`Feel.ThresholdOn`, once), a picture of its terminal is drawn in a box of `floated` size
+where `drag` puts it from `under`, over the tiled layout, which stays as it is: no terminal
+is resized for a gesture that may be cut short. It feels each place (`Feel.Step`) and on
+release sends `float` with x and y, once. The picture stays until the state lays the pane
+out no more, or for the move's 1500 ms when the server refused it; the wait is
+`WindowPanes`'s own (`FloatTears.outwait`). A second finger ends it with nothing sent
+(`Feel.ThresholdOff` when the pane was off).
 
 ### Resizing a floating layer (`rex/FloatResize.zig`)
 

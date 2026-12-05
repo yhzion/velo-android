@@ -1,0 +1,796 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import android.os.Build
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import io.github.yhzion.velo.core.FloatingLayer
+import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.fidelity.rememberFakeConnection
+import io.github.yhzion.velo.ui.theme.Feel
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.feelConstant
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+
+/**
+ * A tiled pane is torn off its layout by a drag of its handle (#573): before the rules say it is off it only gives
+ * with the finger, and a finger that lifts there sends nothing; once off, its picture is drawn at the floating size
+ * where the rules of a floating pane's move put it, and on release one `float` with that place is sent. The picture
+ * stays until the state has the pane floating, or until the move's wait is over. A tap, a long press, a divider's drag,
+ * a floating pane's move (#567) and its resize (#571) are as before. The rules are the test's own answers
+ * ([FakeFloatMoveRules]): `zig build test` holds the real ones (`native/src/rex/FloatMove.zig`).
+ * The pane area is 400 by 600 px (a dp is a px here) and the panes are 4 px apart.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-mdpi",
+    shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+class PaneTearOffTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    private val fake = FakeFloatMoveRules()
+    private val sizing = FakeFloatResizeRules()
+    private val taps = mutableListOf<String>()
+    private val presses = mutableListOf<String>()
+    private lateinit var view: View
+    private var window by mutableStateOf(WindowInfo("w"))
+    private var focus by mutableStateOf<String?>("a")
+    /** As the workspace passes them: no controls while the connection is down, no handles then or while the overview is open. */
+    private var linked by mutableStateOf(true)
+    private var handled by mutableStateOf(true)
+
+    private val a = LayoutNode(block = "a")
+    private val b = LayoutNode(block = "b")
+    /** Pane 1 (a) left of pane 2 (b): 198 px each, the gap from 198 to 202. Pane 1's handle is at (75..123, 16..48). */
+    private val row = WindowInfo("w", layout = LayoutNode(dir = "row", ratio = 0.5f, first = a, second = b))
+    /** Pane 1 (a) above pane 2 (b): 298 px each, the gap from 298 to 302. Pane 2's handle is at (176..224, 318..350). */
+    private val column = WindowInfo("w", layout = LayoutNode(dir = "column", ratio = 0.5f, first = a, second = b))
+    private fun floating(block: String, x: Float, y: Float) = FloatingLayer(block, x, y, 0.7f, 0.7f, layer = "layer:$block")
+    /** What the state is once the server floated pane a at (x, y): b alone is tiled. */
+    private fun floated(x: Float, y: Float) = WindowInfo("w", layout = b, floating = listOf(floating("a", x, y)))
+
+    @Before fun forget() {
+        ShadowVeloCore.commands.clear()
+    }
+
+    private fun show(
+        shown: WindowInfo, direction: LayoutDirection = LayoutDirection.Ltr, controls: Boolean = true, preview: Boolean = false, haptics: Boolean = false,
+        focused: String? = "a", width: Dp = 400.dp, height: Dp = 600.dp,
+    ) {
+        window = shown
+        linked = controls
+        focus = focused
+        compose.setContent {
+            val conn = rememberFakeConnection(UiState())
+            val context = LocalContext.current
+            val input = remember { TerminalInputView(context) }
+            view = LocalView.current
+            CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalFloatResizeRules provides sizing, LocalLayoutDirection provides direction) {
+                VeloTheme {
+                    Box(Modifier.size(width, height)) {
+                        WindowPanes(conn, window, focus, 4.dp, 4.dp, input, preview = preview, controls = linked, haptics = haptics,
+                            handles = if (handled) PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}) else null,
+                            returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Move Pane $pane")
+    private fun ops(op: String) = ShadowVeloCore.commands.filter { "\"op\":\"$op\"" in it }
+    /** Every command sent but the settings a connection tells its core as it starts. */
+    private fun sent() = ShadowVeloCore.commands.filter { "\"op\":\"setting\"" !in it }
+    private fun floats() = ops("float")
+    /** Where a pane's card starts, in px of the pane area. */
+    private fun paneAt(pane: Int): Pair<Dp, Dp> = compose.onNodeWithTag("pane-$pane").getUnclippedBoundsInRoot().let { it.left to it.top }
+    /** How many pictures of torn-off panes are drawn, and how many tiled places are dimmed under one. */
+    private fun torn() = compose.onAllNodesWithTag("torn-pane").fetchSemanticsNodes().size
+    private fun dimmed() = compose.onAllNodesWithTag("torn-from", useUnmergedTree = true).fetchSemanticsNodes().size
+    /** The picture's box as its left, top, width and height, in px of the pane area. */
+    private fun tornBox(): List<Dp> = compose.onNodeWithTag("torn-pane").getUnclippedBoundsInRoot().let { listOf(it.left, it.top, it.width, it.height) }
+
+    /** The rules: a pane is off once the finger is more than 40 px away, floats at half the area each way, and is put at (x, y) whatever the finger does. */
+    private fun tearsTo(x: Float, y: Float) {
+        fake.tornAt = { dx, dy -> Offset(dx, dy).getDistance() > 40f }
+        fake.floatedSize = 0.5f
+        fake.dragTo = { if (it.extent == 400f) x else y }
+    }
+
+    private fun outwait() {
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+    }
+
+    /** Pane 1's handle is pulled past the threshold and let go. */
+    private fun tearOffAndLetGo() {
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun beforeTheThresholdThePaneGivesWithTheFingerAndLettingGoSendsNothing() {
+        show(row)
+        fake.giveOf = { it / 4 }
+        assertEquals(0.dp to 0.dp, paneAt(1))
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(4f, 8f))
+        }
+        compose.waitForIdle()
+        // The rules were asked whether the pane is off, with how far the finger is and the screen's density, and then how
+        // far it gives on each axis: the finger's way on that axis, on the other, and the gap as the most.
+        assertEquals(listOf<Any>(false, 28f, 8f, 1f), fake.torns.last())
+        assertEquals(listOf(Triple(28f, 8f, 4f), Triple(8f, 28f, 4f)), fake.gives.takeLast(2))
+        // The pane's card is drawn that far from its place, at its own size: nothing of the layout changed.
+        assertEquals(7.dp to 2.dp, paneAt(1))
+        assertEquals(198.dp, compose.onNodeWithTag("pane-1").getUnclippedBoundsInRoot().width)
+        assertEquals(202.dp to 0.dp, paneAt(2))
+        assertEquals(0, torn())
+        assertEquals(0, dimmed())
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        // Let go there: the pane is back, and nothing came of it. No tap and no long press either.
+        assertEquals(0.dp to 0.dp, paneAt(1))
+        assertEquals(emptyList<String>(), sent())
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        // A move's rules were not asked: the pane never came off.
+        assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
+        outwait()
+        assertEquals(0.dp to 0.dp, paneAt(1))
+    }
+
+    @Test fun pastTheThresholdThePaneIsDrawnAtTheFloatingSizeWhereTheMovesRulesPutItAndOneFloatIsSentOnRelease() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        fake.giveOf = { it / 4 }
+        fake.underOf = { if (it.extent == 400f) 0.1f else 0.2f }
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(6.dp to 0.dp, paneAt(1))
+        handle(1).performTouchInput { moveBy(Offset(18f, 20f)) }
+        compose.waitForIdle()
+        // Where the box starts under the finger: the finger went down at the middle of the handle, which is (99, 32) in
+        // the pane area. The box is held at the middle of its width, and 32 px below its top (the handle's 16 and the 16
+        // down to its middle).
+        assertEquals(FakeFloatMoveRules.Under(99f, 400f, 0.5f, 0.5f, 0f, false), fake.unders[fake.unders.size - 2])
+        assertEquals(FakeFloatMoveRules.Under(32f, 600f, 0.5f, 0f, 32f, false), fake.unders.last())
+        // From there it is a floating pane's move: its rules, with that origin, the floating size, the finger's whole way,
+        // the pane area and the move's reach.
+        assertEquals(FakeFloatMoveRules.Drag(0.1f, 0.5f, 42f, 400f, 12f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.2f, 0.5f, 20f, 600f, 12f, false), fake.drags.last())
+        // The picture is drawn at the floating size where they put it, over the layout, which is as it was: the pane's
+        // place is dimmed and no longer gives, and the pane beside it has not grown.
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        assertEquals(1, dimmed())
+        assertEquals(0.dp to 0.dp, paneAt(1))
+        assertEquals(198.dp, compose.onNodeWithTag("pane-1").getUnclippedBoundsInRoot().width)
+        assertEquals(202.dp to 0.dp, paneAt(2))
+        // Nothing is sent while the finger is down.
+        assertEquals(emptyList<String>(), sent())
+        // It follows on as the rules say, back under the threshold too: once off, the pane stays off.
+        fake.dragTo = { if (it.extent == 400f) 0.5f else 0.5f }
+        handle(1).performTouchInput { moveBy(Offset(-25f, -18f)) }
+        compose.waitForIdle()
+        assertEquals(listOf<Any>(true, 17f, 2f, 1f), fake.torns.last())
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 300.dp), tornBox())
+        fake.dragTo = { if (it.extent == 400f) 0.25f else 0.3f }
+        handle(1).performTouchInput {
+            moveBy(Offset(1f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        // One request, with the place. Neither a tap nor a long press came of it.
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.25,"y":0.3}"""), sent())
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        // The picture stays there while the state still has the pane tiled.
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        assertEquals(1, dimmed())
+    }
+
+    @Test fun thePictureStaysUntilTheStateHasThePaneFloatingAndThePaneGoesBackWhenTheServerRefused() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        tearOffAndLetGo()
+        assertEquals(1, floats().size)
+        assertEquals(1, torn())
+        // No state came: the server refused it, and the pane is at its tiled place alone again.
+        outwait()
+        assertEquals(0, torn())
+        assertEquals(0, dimmed())
+        assertEquals(0.dp to 0.dp, paneAt(1))
+
+        // Again, and now the state has the pane floating (where the core fitted it): the state's pane is drawn, and at
+        // once, well within the wait, the picture is gone.
+        tearOffAndLetGo()
+        assertEquals(2, floats().size)
+        assertEquals(1, torn())
+        compose.runOnIdle { window = floated(0.25f, 0.3f) }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        // Pane b is pane 1 now, the tab's whole layout, and the floating pane a is pane 2, at the state's box.
+        assertEquals(0.dp to 0.dp, paneAt(1))
+        assertEquals(100.dp to 180.dp, paneAt(2))
+        outwait()
+        assertEquals(100.dp to 180.dp, paneAt(2))
+        assertEquals(2, floats().size)
+    }
+
+    /** The handles go, as when the connection is down (not [up]: the controls too) or the overview is open, and come back. */
+    private fun handlesGoAndComeBack(up: Boolean, between: () -> Unit) {
+        compose.runOnIdle {
+            linked = up
+            handled = false
+        }
+        compose.waitForIdle()
+        between()
+        compose.runOnIdle {
+            linked = true
+            handled = true
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun aTearSentAsTheConnectionWentDownIsNotKeptByThisDeviceAlone() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        tearOffAndLetGo()
+        assertEquals(1, torn())
+        // The request was lost: the connection went down within the wait. The picture is still drawn, with no handle.
+        handlesGoAndComeBack(up = false) {
+            assertEquals(1, torn())
+            outwait()
+            // The wait ran out though the handle that sent the tear was gone.
+            assertEquals(0, torn())
+        }
+        assertEquals(0, torn())
+        assertEquals(0, dimmed())
+    }
+
+    @Test fun aTearSentBeforeTheOverviewOpenedEndsWithItsWaitToo() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        tearOffAndLetGo()
+        handlesGoAndComeBack(up = true) { outwait() }
+        assertEquals(0, torn())
+        assertEquals(0, dimmed())
+    }
+
+    /** The wait is of the tears it times: the tears of another tab are other ones, and they are timed too. */
+    @Test fun aTearSentOnAnotherTabOfTheSameAreaStillWaitsOut() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        tearOffAndLetGo()
+        assertEquals(1, torn())
+        // Another tab is shown in the same pane area: the first tab's picture is not this tab's.
+        compose.runOnIdle { window = row.copy(id = "w2") }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        tearOffAndLetGo()
+        assertEquals(1, torn())
+        outwait()
+        assertEquals(0, torn())
+    }
+
+    @Test fun aSecondTearOfThePaneIsNotEndedByTheFirstOnesWait() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        tearOffAndLetGo()
+        // Most of the first wait passes, and the pane is torn off again, to another place.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs - 200)
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        tearsTo(0.5f, 0.5f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 300.dp), tornBox())
+        // The first wait ends while the finger holds the pane: the picture is the second pull's, and stays.
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 300.dp), tornBox())
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(2, floats().size)
+        // And the second has its own whole wait.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs - 200)
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertEquals(0, torn())
+    }
+
+    @Test fun aPaneThatLeavesTheLayoutMidPullIsNotTornAndNothingIsSent() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        // Another client floats the pane meanwhile: the state's floating pane is drawn, and the pull is over.
+        compose.runOnIdle { window = floated(0.15f, 0.15f) }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        assertEquals(emptyList<String>(), floats())
+    }
+
+    @Test fun aHandleThatGoesMidPullSendsNothingAndKeepsNoPicture() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        handlesGoAndComeBack(up = false) {}
+        assertEquals(0, torn())
+        assertEquals(0, dimmed())
+        assertEquals(emptyList<String>(), floats())
+    }
+
+    @Test fun aSecondFingerEndsThePullWithNothingSent() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        fake.giveOf = { it / 4 }
+        // Before the pane is off.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(6.dp to 0.dp, paneAt(1))
+        handle(1).performTouchInput {
+            // On the pane beside it, far from the handle.
+            down(1, Offset(200f, 300f))
+            moveBy(0, Offset(5f, 5f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(0.dp to 0.dp, paneAt(1))
+        assertEquals(emptyList<String>(), floats())
+        // And once it is off.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        handle(1).performTouchInput {
+            down(1, Offset(200f, 300f))
+            moveBy(0, Offset(5f, 5f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        assertEquals(0, dimmed())
+        assertEquals(emptyList<String>(), floats())
+    }
+
+    @Test fun aTapAndALongPressOfTheHandleAreAsBefore() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("a"), taps)
+        assertEquals(emptyList<String>(), presses)
+        handle(2).performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertEquals(listOf("a"), taps)
+        assertEquals(listOf("b"), presses)
+        // A finger that moves after the long press is the caller's (the move to another tab): it tears nothing off.
+        handle(1).performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            moveBy(Offset(60f, 60f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("b", "a"), presses)
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+        assertEquals(0, torn())
+        assertEquals(emptyList<String>(), floats())
+        // And a screen reader has the menu's Float as before: the handle offers it no action more, and says no place.
+        val actions = handle(1).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+        assertEquals(listOf("Move Pane to Tab…"), actions.map { it.label })
+        assertNull(handle(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+    }
+
+    @Test fun aDragOfADividerResizesItsSplitAndTearsNothingOff() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        // The divider of the two panes is at 198..202; its touch band reaches 14 px into each.
+        compose.onNodeWithTag("pane-1").performTouchInput {
+            down(Offset(200f, 300f))
+            moveBy(Offset(-30f, 0f))
+            moveBy(Offset(-30f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, ops("resizePane").size)
+        assertEquals(emptyList<String>(), floats())
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+        assertEquals(0, torn())
+    }
+
+    @Test fun theHandleUnderADividerTearsItsPaneOffAndTheDividerAboveItKeepsItsDrag() {
+        show(column)
+        tearsTo(0.25f, 0.3f)
+        // Pane 2's handle starts 16 px under its top edge (302), and the divider's band ends at 316: no touch is shared.
+        // A pull of the handle up across the divider tears the pane off and resizes nothing.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -24f))
+            moveBy(Offset(0f, -30f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"float","block":"b","x":0.25,"y":0.3}"""), sent())
+        outwait()
+        ShadowVeloCore.commands.clear()
+        fake.torns.clear()
+        // A drag from the divider's band down over the handle resizes the split and tears nothing off.
+        compose.onNodeWithTag("pane-2").performTouchInput {
+            down(Offset(200f, 12f))
+            moveBy(Offset(0f, 15f))
+            moveBy(Offset(0f, 25f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, ops("resizePane").size)
+        assertEquals(emptyList<String>(), floats())
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+    }
+
+    @Test fun aFloatingPanesMoveAndResizeAreAsBeforeBesideATiledPaneThatTearsOff() {
+        // Pane 2 (f) floats over the two tiled panes and takes the keys: its handle moves it and its grip resizes it.
+        show(row.copy(floating = listOf(floating("f", 0.15f, 0.15f))), focused = "f")
+        tearsTo(0.05f, 0.25f)
+        handle(3).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.05,"y":0.25}"""), sent())
+        // The move asked nothing of the tear-off's rules, and drew no picture.
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+        assertEquals(emptyList<FakeFloatMoveRules.Under>(), fake.unders)
+        assertEquals(0, torn())
+        compose.runOnIdle { window = row.copy(floating = listOf(floating("f", 0.05f, 0.25f))) }
+        compose.waitForIdle()
+        ShadowVeloCore.commands.clear()
+        sizing.dragTo = { 0.5f }
+        compose.onNodeWithContentDescription("Resize Pane 3").performTouchInput {
+            down(center)
+            moveBy(Offset(-30f, -30f))
+            moveBy(Offset(-30f, -30f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.5}"""), sent())
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+        assertEquals(0, torn())
+    }
+
+    @Test fun theTearOffIsOfferedWhereTheMenuOffersFloat() {
+        // The rule beside the menu's: a pane that is not floating, while the connection takes commands.
+        for (floating in listOf(false, true)) for (connected in listOf(false, true)) {
+            val menu = paneMenu(floating, zoomed = false, paneCount = 2, connected = connected).firstOrNull { it.action == PaneAction.Float }
+            assertEquals("floating $floating, connected $connected", menu?.enabled == true, offersTearOff(floating, zoomed = false, preview = false, controls = connected))
+        }
+        // And never on a zoomed pane or a preview, which the menu's rule does not say.
+        assertTrue(!offersTearOff(floating = false, zoomed = true, preview = false, controls = true))
+        assertTrue(!offersTearOff(floating = false, zoomed = false, preview = true, controls = true))
+    }
+
+    /** A drag of a pane's handle, past where the rules tear a pane off. */
+    private fun pull(pane: Int) {
+        handle(pane).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun noTearOffOfAZoomedPaneOrWhileTheConnectionIsDown() {
+        tearsTo(0.25f, 0.3f)
+        fake.giveOf = { it / 4 }
+        // A zoomed pane fills the tab: its handle has its tap and its long press, and a drag of it means nothing.
+        show(row.copy(zoomed = "a"))
+        pull(1)
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+        assertEquals(emptyList<String>(), sent())
+        assertEquals(0, torn())
+    }
+
+    @Test fun noTearOffWhileThePanesDrawNoControls() {
+        tearsTo(0.25f, 0.3f)
+        // The connection is down: a float is a command to a core that is down. The workspace still passes the handles here.
+        show(row, controls = false)
+        pull(1)
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+        assertEquals(emptyList<String>(), sent())
+        assertEquals(0, torn())
+        // With the controls back, the same drag tears the pane off.
+        compose.runOnIdle { linked = true }
+        compose.waitForIdle()
+        pull(1)
+        assertEquals(1, floats().size)
+    }
+
+    @Test fun aPreviewDrawsNoPictureAndTearsNothingOff() {
+        tearsTo(0.25f, 0.3f)
+        show(row, preview = true)
+        assertEquals(0, compose.onAllNodesWithTag("pane-1").fetchSemanticsNodes().size)
+        assertEquals(0, torn())
+        assertEquals(emptyList<List<Any>>(), fake.torns)
+    }
+
+    @Test fun rightToLeftMirrorsTheWayAcrossAndNotTheWayDown() {
+        // Right to left, pane 1 is at the right: its handle's middle is at 301 px from the left.
+        show(row, direction = LayoutDirection.Rtl)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatMoveRules.Under(301f, 400f, 0.5f, 0.5f, 0f, true), fake.unders[fake.unders.size - 2])
+        assertEquals(FakeFloatMoveRules.Under(32f, 600f, 0.5f, 0f, 32f, false), fake.unders.last())
+        assertEquals(true, fake.drags[fake.drags.size - 2].mirrored)
+        assertEquals(false, fake.drags.last().mirrored)
+        // The box starts 0.25 from the right: 400 - 100 - 200.
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        handle(1).performTouchInput { up() }
+    }
+
+    @Test fun aBoxAtTheFarEndIsKeptOnTheAreaToThePx() {
+        // 399 by 601 px: half of each rounds up, for the box's size and for its start alike.
+        show(row, width = 399.dp, height = 601.dp)
+        tearsTo(0.5f, 0.5f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(199.dp, 300.dp, 200.dp, 301.dp), tornBox())
+        handle(1).performTouchInput { up() }
+    }
+
+    private val none = -1
+    private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+    private fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+
+    @Test fun comingOffIsFeltOnceAsAThresholdAndAPlaceAsAStepAsAMovesIs() {
+        show(row, haptics = true)
+        tearsTo(0.2f, 0.3f)
+        // 0.25 is a place (the middle of the way across) and 0.2 is none.
+        fake.placeOf = { if (it == 0.25f) 1 else null }
+        forgetHaptic()
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+        }
+        compose.waitForIdle()
+        // A pull that has not torn the pane off is not felt.
+        assertEquals(none, lastHaptic())
+        handle(1).performTouchInput { moveBy(Offset(18f, 20f)) }
+        compose.waitForIdle()
+        assertEquals(feelConstant(Feel.ThresholdOn, Build.VERSION.SDK_INT), lastHaptic())
+        // Once: the pane stays off, and where it is now is no place.
+        forgetHaptic()
+        handle(1).performTouchInput { moveBy(Offset(3f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        // Onto a place: a step, as a floating pane's move feels it, and once.
+        fake.dragTo = { if (it.extent == 400f) 0.25f else 0.3f }
+        handle(1).performTouchInput { moveBy(Offset(3f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(feelConstant(Feel.Step, Build.VERSION.SDK_INT), lastHaptic())
+        forgetHaptic()
+        handle(1).performTouchInput { moveBy(Offset(3f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        // Let go: the request is not felt, as a move's is not.
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        assertEquals(1, floats().size)
+    }
+
+    @Test fun aPaneThatComesOffOnAPlaceIsFeltAsTheThresholdAlone() {
+        show(row, haptics = true)
+        tearsTo(0.25f, 0.3f)
+        fake.placeOf = { if (it == 0.25f) 1 else null }
+        forgetHaptic()
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(feelConstant(Feel.ThresholdOn, Build.VERSION.SDK_INT), lastHaptic())
+        // It is on that place still: nothing more to feel.
+        forgetHaptic()
+        handle(1).performTouchInput { moveBy(Offset(3f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        handle(1).performTouchInput { up() }
+    }
+
+    @Test fun aTornPaneCutShortIsFeltGoingBackAndAPullCutShortIsNot() {
+        show(row, haptics = true)
+        tearsTo(0.25f, 0.3f)
+        // Not off yet: a second finger ends the pull, and nothing was crossed either way.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+        }
+        compose.waitForIdle()
+        forgetHaptic()
+        handle(1).performTouchInput {
+            down(1, Offset(200f, 300f))
+            moveBy(0, Offset(2f, 2f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        // Off, and cut short: the pane goes back across the threshold.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        forgetHaptic()
+        handle(1).performTouchInput {
+            down(1, Offset(200f, 300f))
+            moveBy(0, Offset(2f, 2f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(feelConstant(Feel.ThresholdOff, Build.VERSION.SDK_INT), lastHaptic())
+    }
+
+    @Test fun hapticsOffFeelsNothing() {
+        show(row, haptics = false)
+        tearsTo(0.25f, 0.3f)
+        fake.placeOf = { 1 }
+        forgetHaptic()
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+            moveBy(Offset(3f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        assertEquals(none, lastHaptic())
+        handle(1).performTouchInput {
+            down(1, Offset(200f, 300f))
+            moveBy(0, Offset(2f, 2f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+    }
+
+    @Test fun theKeyboardComingUpMidPullKeepsThePaneOnTheAreaByTheAreaAsItIsThen() {
+        var height by mutableStateOf(600.dp)
+        window = row
+        compose.setContent {
+            val conn = rememberFakeConnection(UiState())
+            val context = LocalContext.current
+            val input = remember { TerminalInputView(context) }
+            view = LocalView.current
+            CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalFloatResizeRules provides sizing) {
+                VeloTheme {
+                    Box(Modifier.size(400.dp, height)) {
+                        WindowPanes(conn, window, "a", 4.dp, 4.dp, input, preview = false, controls = true, haptics = false,
+                            handles = PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}),
+                            returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        // The keyboard comes up: the pane area is 300 px high now, and the box is its share of that at once.
+        compose.runOnIdle { height = 300.dp }
+        compose.waitForIdle()
+        assertEquals(listOf(100.dp, 90.dp, 200.dp, 150.dp), tornBox())
+        // The next move asks the rules with the area as it is now.
+        handle(1).performTouchInput { moveBy(Offset(1f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(300f, fake.drags.last().extent)
+        assertEquals(FakeFloatMoveRules.Under(32f, 300f, 0.5f, 0f, 32f, false), fake.unders.last())
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(1, floats().size)
+    }
+}
