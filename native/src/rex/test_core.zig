@@ -5587,6 +5587,7 @@ test "Core: a follow's view that comes after the shown session's own request fai
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
     try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a follow's view that comes while the shown session's own request is on its way is its view at once (#600)" {
@@ -5625,6 +5626,7 @@ test "Core: a follow's view that comes while the shown session's own request is 
         try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
         try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
         try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+        try expectAwaitedHeld(core);
     }
 }
 
@@ -5650,6 +5652,7 @@ test "Core: a follow's view that comes while the shown session's attach is on it
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(views, queuedFor(core, view_method, "session:b"));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a change event of the shown session asks for its view when the core holds none and its attach was answered (#600)" {
@@ -5673,6 +5676,7 @@ test "Core: a change event of the shown session asks for its view when the core 
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     // One request at a time: at most the one the change during the request asks for.
     try testing.expect(queuedFor(core, view_method, "session:b") <= 4);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a change event of the shown session whose attach is on its way waits for that answer (#600)" {
@@ -5694,6 +5698,7 @@ test "Core: a change event of the shown session whose attach is on its way waits
     try answerAttach(core, try screenOfB(a, 7));
     try testing.expect(holdsView(core));
     try testing.expectEqual(follow_views + 1, queuedFor(core, view_method, "session:b"));
+    try expectAwaitedHeld(core);
 }
 
 /// The selected session's view request has been on its way for `ms`. `passed`: an answer to
@@ -5847,6 +5852,7 @@ test "Core: a shown session's view request the server read but did not answer is
     // With the view held nothing is timed.
     try testing.expect(waitsForLinkOnly(core, ds.nowMs(core.io)));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a view request the server is not known to have read asks for the list at its time, and is given up only a while after that answer (#600)" {
@@ -5907,6 +5913,7 @@ test "Core: a view request the server is not known to have read asks for the lis
     now = ageView(core, core_mod.view_lost_ms, null);
     try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
     try testing.expectEqual(lists + 2, queuedFor(core, "session.list", "id"));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a link back from a stall brings the events made meanwhile before the view's answer, and the answer is taken (#600)" {
@@ -5929,6 +5936,7 @@ test "Core: a link back from a stall brings the events made meanwhile before the
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a link back from a stall brings the events made meanwhile before an update's answer, and the update is taken (#600)" {
@@ -5948,6 +5956,7 @@ test "Core: a link back from a stall brings the events made meanwhile before an 
     try answer(core, update, try screenOfB(a, 9));
     try testing.expectEqual(@as(?i64, 9), heldRevision(core));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a lost update of a held view is reported nowhere, and the next change asks again (#600)" {
@@ -5971,6 +5980,7 @@ test "Core: a lost update of a held view is reported nowhere, and the next chang
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 10));
     try testing.expectEqual(@as(?i64, 10), heldRevision(core));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a held view whose update was lost is asked for again when its session is selected again, once (#600)" {
@@ -5999,6 +6009,7 @@ test "Core: a held view whose update was lost is asked for again when its sessio
     core.selectSession("session:b");
     try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a message that comes before a view request's time leaves it waited for (#600)" {
@@ -6019,6 +6030,7 @@ test "Core: a message that comes before a view request's time leaves it waited f
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(?i64, null), viewLostIn(core, ds.nowMs(core.io)));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a session left before its view request's time keeps no time of it (#600)" {
@@ -6041,6 +6053,7 @@ test "Core: a session left before its view request's time keeps no time of it (#
     try answer(core, try requestId(core, view_method, "\"session:a\""), try tabsView(a, "session:a", 2, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
     try testing.expectEqual(@as(?i64, null), viewLostIn(core, now));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 // ----------------------------------------------- an attach whose answer is lost (#602)
@@ -6130,6 +6143,7 @@ test "Core: a shown session's attach the server read but did not answer is given
     talkedAt(core, now);
     try testing.expect(waitsForLinkOnly(core, now));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: an attach of a session not shown that was lost is given up without a word, is not asked again by a list, and is asked when the session is selected (#602)" {
@@ -6162,6 +6176,7 @@ test "Core: an attach of a session not shown that was lost is given up without a
     try testing.expect(attachedTo(core, "session:b"));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: attaches the server is not known to have read ask for one list at their time, all of them, and are given up after its answer (#602)" {
@@ -6197,6 +6212,7 @@ test "Core: attaches the server is not known to have read ask for one list at th
     talkedAt(core, now + 1_000 + after_ms);
     try testing.expect(waitsForLinkOnly(core, now + 1_000 + after_ms));
     try testing.expectEqual(@as(usize, 4), queued(core, attach_method));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a request that comes due after a list went out after it asks no list of its own (#602)" {
@@ -6230,6 +6246,7 @@ test "Core: a request that comes due after a list went out after it asks no list
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     try testing.expect(!attachedTo(core, "session:b"));
     try testing.expectEqual(@as(?i64, 1), heldRevision(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a link back from a stall brings the events made meanwhile before the attach's answer, and the answer is taken (#602)" {
@@ -6254,6 +6271,7 @@ test "Core: a link back from a stall brings the events made meanwhile before the
     try testing.expect(attachedTo(core, "session:b"));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 /// The attach of `session` on its way has been for `ms`. `passed`: an answer to a request
@@ -6294,6 +6312,7 @@ test "Core: an attach the server read a moment ago is waited for a while more, t
     try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
     try testing.expect(!attachedTo(core, "session:b"));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the server's answer that tells, past an attach's time, that it read the attach wakes the writer (#602)" {
@@ -6331,6 +6350,7 @@ test "Core: the server's answer that tells, past an attach's time, that it read 
     try testing.expect(step == .wait and step.wait > after_ms - 1_000 and step.wait <= after_ms);
     try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + step.wait));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a list asked at one attach's time counts for the attaches sent before it whose time has not come (#602)" {
@@ -6353,6 +6373,7 @@ test "Core: a list asked at one attach's time counts for the attaches sent befor
     try testing.expect(watchAt(core, now + 5_000) != .sent);
     try testing.expectEqual(lists + 1, queuedFor(core, "session.list", "id"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a fenced core whose resuming attach is lost keeps its panes and their input waiting without a word, and selecting the session again resumes them (#602)" {
@@ -6415,6 +6436,7 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes and thei
     // The change it waited for is read now, once.
     try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:m1"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: an attach and a view request of the shown session lost at one time are told once (#602)" {
@@ -6444,6 +6466,7 @@ test "Core: an attach and a view request of the shown session lost at one time a
     try answerAttach(core, try screenOfB(a, 8));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a session left while its attach is on its way is given up without a word, and asked again when selected (#602)" {
@@ -6473,6 +6496,7 @@ test "Core: a session left while its attach is on its way is given up without a 
     try testing.expect(attachedTo(core, "session:b"));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a change of the shown session whose attach was given up asks for nothing, and the attach asked again reads it (#602)" {
@@ -6500,6 +6524,7 @@ test "Core: a change of the shown session whose attach was given up asks for not
     try testing.expect(holdsView(core));
     try testing.expectEqual(views + 1, queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 // ------------------------------------- a tab of the shown session picked (#600, #602)
@@ -6536,6 +6561,7 @@ test "Core: a tab of the shown session picked after its view request was lost as
     try testing.expectEqual(@as(usize, 2), queuedFor(core, focus_method, "window:b1"));
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
     try testing.expect(holdsView(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a tab of the shown session picked after an update of its view was lost asks for it again, once (#600)" {
@@ -6564,6 +6590,7 @@ test "Core: a tab of the shown session picked after an update of its view was lo
     try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 4), queuedFor(core, focus_method, "window:b1"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a tab of the shown session picked after its attach was lost asks for the attach again, once (#602)" {
@@ -6591,6 +6618,7 @@ test "Core: a tab of the shown session picked after its attach was lost asks for
     try testing.expect(attachedTo(core, "session:b"));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a tab of the shown session picked by its id alone asks again as well (#602)" {
@@ -6610,6 +6638,7 @@ test "Core: a tab of the shown session picked by its id alone asks again as well
     try testing.expectEqual(@as(usize, 1), queuedFor(core, focus_method, "window:b1"));
     try answerAttach(core, try screenOfB(a, 8));
     try testing.expect(holdsView(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a tab of the shown session picked while nothing was lost asks for the tab only (#600, #602)" {
@@ -6633,6 +6662,7 @@ test "Core: a tab of the shown session picked while nothing was lost asks for th
     try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:b"));
     try testing.expectEqual(@as(usize, 3), queuedFor(core, focus_method, "window:b1"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 // ------------------------------- a pane write, a take or a refresh whose answer is lost (#613)
@@ -6713,6 +6743,7 @@ test "Core: a pane's write the server read but did not answer is given up as sen
     try answer(core, try requestId(core, terminal_write, "\"data\":\" -l\""), "{\"bytes_written\":3}");
     try testing.expectEqual(@as(usize, 3), queued(core, terminal_write));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a link back from a stall brings the events made meanwhile before a write's answer, and the answer is taken (#613)" {
@@ -6739,6 +6770,7 @@ test "Core: a link back from a stall brings the events made meanwhile before a w
     try answer(core, first, "{\"bytes_written\":2}");
     try testing.expectEqual(@as(usize, 2), queued(core, terminal_write));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a write on its way of a pane that goes is timed no more (#613)" {
@@ -6781,6 +6813,7 @@ test "Core: the requests on their way when the link drops are timed no more (#61
     try testing.expectEqual(@as(usize, 0), timedCount(core));
     try expectAwaitedHeld(core);
     try testing.expect(waitsForLinkOnly(core, ds.nowMs(core.io)));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a core that turns to another server times nothing of the last one (#613)" {
@@ -6845,6 +6878,7 @@ test "Core: a take the server read but did not answer is given up as a refused o
     try testing.expect(takeState(core, term_block).owned);
     try testing.expectEqual(@as(usize, 2), queued(core, own_block));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a take on its way of a pane that goes on watched is timed no more, and its write still is (#613)" {
@@ -6873,6 +6907,7 @@ test "Core: a take on its way of a pane that goes on watched is timed no more, a
     try expectAwaitedHeld(core);
     try answer(core, try requestId(core, terminal_write, writes_ls), "{\"bytes_written\":2}");
     try testing.expectEqual(@as(usize, 0), timedOf(core, .write));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a take lost while its pane was shown again owes nothing once given up: a fit takes nothing, a touch does (#613)" {
@@ -6899,6 +6934,7 @@ test "Core: a take lost while its pane was shown again owes nothing once given u
     try testing.expectEqual(@as(usize, 1), queued(core, own_block));
     core.command(touch_term);
     try testing.expectEqual(@as(usize, 2), queued(core, own_block));
+    try expectAwaitedHeld(core);
 }
 
 const read_status = protocol.methods.terminalProgramStatus;
@@ -6958,6 +6994,7 @@ test "Core: a tab's refresh whose answer is lost is given up, and read again for
     try answer(core, try requestId(core, process_method, b1), runs_zsh);
     try testing.expectEqualStrings("zsh", field((try tabsOf(&recorder, a, "session:b"))[0], "program"));
     try testing.expectEqual(@as(usize, 3), queuedFor(core, process_method, "block:b1"));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a tab's refresh lost with nothing changed meanwhile asks nothing, and the next change asks (#613)" {
@@ -6981,6 +7018,7 @@ test "Core: a tab's refresh lost with nothing changed meanwhile asks nothing, an
     // The next change asks, as for a read that was answered.
     try blockEvent(core, "session:b", "block:b1", "program_status_changed", "{}");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, read_status, "block:b1"));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the refreshes on their way of a tab that closes are timed no more (#613)" {
@@ -7001,6 +7039,7 @@ test "Core: the refreshes on their way of a tab that closes are timed no more (#
     const later = ds.nowMs(core.io) + lost_ms;
     talkedAt(core, later);
     try testing.expect(waitsForLinkOnly(core, later));
+    try expectAwaitedHeld(core);
 }
 
 /// `bootstrapped` with `session:a` shown and both attaches answered: the view `session:b` is
@@ -7043,6 +7082,7 @@ test "Core: a followed session's view request whose answer is lost is given up, 
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a followed session's view request lost with nothing changed meanwhile asks nothing, and the next change asks (#613)" {
@@ -7066,6 +7106,7 @@ test "Core: a followed session's view request lost with nothing changed meanwhil
     try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a followed session's view request on its way is timed no more when the session goes (#613)" {
@@ -7126,6 +7167,7 @@ test "Core: the late answer to a held view's update given up without a word is t
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     talkedAt(core, now);
     try testing.expect(waitsForLinkOnly(core, now));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the late answer to a view request given up leaves the one sent after it on its way (#613)" {
@@ -7156,6 +7198,7 @@ test "Core: the late answer to a view request given up leaves the one sent after
     try testing.expectEqual(@as(usize, 0), timedOf(core, .view));
     try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the late answer to the view request a session shown from its follow sent is taken (#613)" {
@@ -7183,6 +7226,7 @@ test "Core: the late answer to the view request a session shown from its follow 
     try testing.expectEqual(@as(?i64, 9), heldRevision(core));
     try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the late answer to a followed session's view request given up is taken (#613)" {
@@ -7216,6 +7260,7 @@ test "Core: the late answer to a followed session's view request given up is tak
     }, true));
     try testing.expectEqual(@as(usize, 0), timedOf(core, .follow_view));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the answer to a request sent after a view request given up forgets the late answer (#613)" {
@@ -7235,6 +7280,7 @@ test "Core: the answer to a request sent after a view request given up forgets t
     // The old answer, newer still (the server read it last), is dropped all the same.
     try answer(core, old, try screenOfB(a, 11));
     try testing.expectEqual(@as(?i64, 10), heldRevision(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a late answer older than the view held changes nothing (#613)" {
@@ -7252,6 +7298,7 @@ test "Core: a late answer older than the view held changes nothing (#613)" {
     try testing.expectEqual(@as(?i64, 7), heldRevision(core));
     try testing.expectEqual(@as(usize, 0), lateKept(core));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: the late answer of a link that dropped is not taken (#613)" {
@@ -7276,6 +7323,7 @@ test "Core: the late answer of a link that dropped is not taken (#613)" {
     const held = heldRevision(core);
     try answer(core, old, try screenOfB(a, 9));
     try testing.expectEqual(held, heldRevision(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: another session shown forgets the late answer of the one shown before (#613)" {
@@ -7355,6 +7403,7 @@ test "Core: the answer to a followed session's view request sent after one given
         .{ .window = "window:b2", .blocks = &.{"block:b2"} },
     }, true));
     try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:b")).len);
+    try expectAwaitedHeld(core);
 }
 
 test "Core: of two view requests given up in a row only the later one's late answer is taken (#613)" {
@@ -7379,6 +7428,7 @@ test "Core: of two view requests given up in a row only the later one's late ans
     try answer(core, second, try screenOfB(a, 10));
     try testing.expectEqual(@as(?i64, 10), heldRevision(core));
     try testing.expectEqual(@as(usize, 0), lateKept(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a session that left the list without a destroy event is no longer followed" {
