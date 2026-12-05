@@ -4,6 +4,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Keys you type now keep reaching the terminal, a tap in a program that uses the mouse works again, and the sidebar's tabs keep updating when the remote drops a reply while connected.
+- A session's tabs that missed an update because the remote's reply came very late now catch up when that reply arrives.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed

@@ -55,8 +55,9 @@ pub const link_dead_ms = 50_000;
 pub const view_lost_ms = Awaited.lost_ms;
 pub const view_after_ms = Awaited.after_ms;
 
-/// A request whose answer the core waits for, and gives up as a failed one when that answer
-/// is lost on a link that lives (#600). The writer alone gives it up (`Core.watchLink`).
+/// A request whose answer the core waits for, timed by its id (`Core.awaited`), and given up
+/// by its rule when that answer is lost on a link that lives (#600, `Core.giveUp`). The
+/// writer alone gives it up (`Core.watchLink`).
 pub const Awaited = struct {
     /// Not answered this long after it went out, the request is lost once the server is
     /// known to have read it. An answer takes well under a second. Shorter than a
@@ -100,7 +101,7 @@ pub const Awaited = struct {
     /// How long from `now` until the writer looks at it again: its time (`lost_ms`), then
     /// `after_ms` after the server read it. Null past its time until the server is known to
     /// have read it: the answer that tells so wakes the writer (`Core.heard`).
-    fn lostIn(self: Awaited, now: i64) ?i64 {
+    pub fn lostIn(self: Awaited, now: i64) ?i64 {
         const due = self.sent_ms + lost_ms;
         if (now < due) return due - now;
         const passed = self.passed_ms orelse return null;
@@ -543,7 +544,18 @@ const Lead = struct {
     status: Refresh = .{},
     title_refresh: Refresh = .{},
 
-    const Refresh = struct { inflight: bool = false, again: bool = false };
+    const Refresh = struct {
+        inflight: bool = false,
+        again: bool = false,
+
+        /// Its read on the way was lost (`Core.giveUp`, #613): whether to read again, for a
+        /// change that came meanwhile.
+        fn giveUp(r: *Refresh) bool {
+            if (!r.inflight) return false;
+            r.inflight = false;
+            return r.again;
+        }
+    };
 };
 
 /// A tab picked in a session as it was shown (`Core.picked`): the view the session was
@@ -564,11 +576,12 @@ const Picked = struct {
 
 /// Where the attachment of one session stands on this control connection.
 const Attachment = union(enum) {
-    /// `session.attach` is on its way, until its answer is lost (#602).
-    asked: Awaited,
+    /// `session.attach` is on its way, until its answer is lost (#602): timed in
+    /// `Core.awaited`.
+    asked,
     /// The bootstrap or a `session.attach` answered with it.
     attached,
-    /// The server refused it, or its answer was lost (`Core.loseAttaches`): not asked again
+    /// The server refused it, or its answer was lost (`Core.giveUp`): not asked again
     /// on this connection unless the user selects the session.
     refused,
 };
@@ -666,6 +679,12 @@ const Pending = union(enum) {
     view: u64,
     /// `session.view` of a followed session (its id).
     follow_view: []u8,
+    /// A `view` given up without a word while the view was held (`Core.giveUp`, #613): its
+    /// answer, should it come after all, is taken as an update. It is no longer timed.
+    late_view: u64,
+    /// A `follow_view` given up (its id): given up without a word, with a view held or
+    /// none. Owned.
+    late_follow: []u8,
     /// `session.move_window` of a tab reorder, with the session it moved a tab in. Owned.
     window_moved: []u8,
     window_transferred: struct { from: []u8, to: []u8 },
@@ -1177,6 +1196,12 @@ pub const Core = struct {
     drop_reason: []const u8 = "",
     outbox: std.ArrayList([]u8) = .empty,
     pending: std.AutoHashMapUnmanaged(u64, Pending) = .empty,
+    /// The requests on their way whose answers the core times (`Awaited`), by request id
+    /// (#613). What one waits for is its entry in `pending`; its mark stays where it is
+    /// (`view_inflight`, an `asked` attachment). An answer reads this alone (`heard`), and
+    /// the writer gives a lost one up by its rule (`loseAwaited`). An entry goes with its
+    /// answer, its giving up, the link, and the mark it timed (`unawait`): none outlives it.
+    awaited: std.AutoArrayHashMapUnmanaged(u64, Awaited) = .empty,
     /// The `downloadBegin` waiting for its answer, if any.
     download: ?*DownloadOp = null,
     /// Bumped by `downloadCancel`: a running `downloadFetch` ends.
@@ -1244,9 +1269,6 @@ pub const Core = struct {
     want_revision: i64 = -1,
     view_inflight: bool = false,
     view_again: bool = false,
-    /// The selected session's `session.view` on its way, while `view_inflight`: until its
-    /// answer is lost (`view_lost_ms`).
-    view_wait: Awaited = .{},
     /// The sessions the core does not show, by session id: every listed session but the
     /// selected one, also for a parked core, which shows none (#518).
     follows: std.StringHashMapUnmanaged(*Follow) = .empty,
@@ -1369,6 +1391,7 @@ pub const Core = struct {
         self.clearLink();
         self.outbox.deinit(gpa);
         self.pending.deinit(gpa);
+        self.awaited.deinit(gpa);
         self.sessions.deinit(gpa);
         self.entries.deinit(gpa);
         self.demanded.deinit(gpa);
@@ -1523,25 +1546,22 @@ pub const Core = struct {
         self.heard(incoming);
     }
 
-    /// A control message came: the link is alive, and the message is handled. An answer to
-    /// a request sent after the selected session's view request, or after an attach on its
-    /// way, tells that the server read that one (`Awaited.after_ms`, #600, #602); past its
-    /// time the writer is woken to time the rest: the writer alone gives a request up
-    /// (`watchLink`).
+    /// A control message came: the link is alive, and the message is handled. An answer is
+    /// one request timed no more, and tells that the server read each timed request sent
+    /// before it (`Awaited.after_ms`, #600, #602); past its time the writer is woken to time
+    /// the rest: the writer alone gives a request up (`watchLink`). Only the requests on
+    /// their way are looked at (`awaited`, #613).
     fn heard(self: *Core, incoming: protocol.Incoming) void {
         const now = ds.nowMs(self.io);
         self.last_rx_ms = now;
         self.probed = false;
         if (incoming == .response) {
             const id = incoming.response.id;
-            var wake = self.view_inflight and self.view_wait.heard(id, now);
-            var it = self.attached.valueIterator();
-            while (it.next()) |state| switch (state.*) {
-                .asked => |*wait| if (wait.heard(id, now)) {
-                    wake = true;
-                },
-                else => {},
-            };
+            _ = self.awaited.swapRemove(id);
+            var wake = false;
+            for (self.awaited.values()) |*wait| {
+                if (wait.heard(id, now)) wake = true;
+            }
             if (wake) self.lock.signal();
         }
         self.handleIncoming(incoming);
@@ -3798,8 +3818,8 @@ pub const Core = struct {
     }
 
     /// The writer's turn with nothing to send at `now`, under `lock`: drop a link that went
-    /// silent, ask a quiet one for the list, give up the view request and the attaches whose
-    /// answers are lost, or say how long to wait.
+    /// silent, ask a quiet one for the list, give up the requests whose answers are lost, or
+    /// say how long to wait.
     pub fn watchLink(self: *Core, now: i64) Watch {
         const quiet = now - self.last_rx_ms;
         if (quiet >= link_dead_ms) return .drop;
@@ -3808,15 +3828,11 @@ pub const Core = struct {
             self.requestList();
             return .sent;
         }
-        const view_lost = self.loseView(now);
-        // A view request lost without a view held was told: one notice a turn.
-        const attach_lost = self.loseAttaches(now, view_lost and self.view == null);
-        if (view_lost or attach_lost) return .deliver;
+        if (self.loseAwaited(now)) return .deliver;
         if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
         // Only while a request is awaited: at its time, and once the server read it.
-        if (self.viewLostIn(now)) |left| next = @min(next, left);
-        if (self.attachLostIn(now)) |left| next = @min(next, left);
+        if (self.awaitedLostIn(now)) |left| next = @min(next, left);
         return .{ .wait = next };
     }
 
@@ -3859,6 +3875,7 @@ pub const Core = struct {
         self.forgetMove();
         // Their answers come no more, and the server may never have had them.
         self.forgetAllAsked();
+        self.awaited.clearRetainingCapacity();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
         self.view_again = false;
@@ -3901,7 +3918,7 @@ pub const Core = struct {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
             },
-            .attach, .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
+            .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -3937,6 +3954,59 @@ pub const Core = struct {
         self.lock.signal();
         return true;
     }
+
+    /// Queue a request whose answer the core times (`awaited`): given up by its rule when
+    /// lost (`loseAwaited`). Without room for its time it goes untimed, as before #600: its
+    /// answer or the link's end clears its mark. Whether it was sent.
+    fn sendAwaited(self: *Core, method: []const u8, payload: []const u8, pending: Pending) bool {
+        if (!self.sendRequest(method, payload, pending)) return false;
+        const id = self.next_id - 1;
+        self.awaited.put(self.gpa, id, .{ .id = id, .sent_ms = ds.nowMs(self.io) }) catch {};
+        return true;
+    }
+
+    /// Time no more the requests on their way whose pending entries `of` names: the mark
+    /// that waited for their answers is gone, and an answer, should it come, is read as
+    /// before (#613). Called wherever such a mark goes without its answer, so that no time
+    /// outlives its mark.
+    fn unawait(self: *Core, of: Awaits) void {
+        var i: usize = 0;
+        while (i < self.awaited.count()) {
+            const p = self.pending.get(self.awaited.keys()[i]);
+            if (p == null or of.names(p.?)) self.awaited.swapRemoveAt(i) else i += 1;
+        }
+    }
+
+    /// What `unawait` lets go.
+    const Awaits = union(enum) {
+        /// The selected session's view request.
+        view,
+        /// The attach of this session.
+        attach: []const u8,
+        /// Every attach.
+        attaches,
+        /// The requests of the pane or the lead with this serial.
+        serial: u64,
+        /// The take of the pane with this serial.
+        take: u64,
+        /// The view request of this followed session.
+        follow: []const u8,
+
+        fn names(of: Awaits, p: Pending) bool {
+            return switch (of) {
+                .view => p == .view,
+                .attach => |session| p == .attach and std.mem.eql(u8, p.attach, session),
+                .attaches => p == .attach,
+                .serial => |serial| switch (p) {
+                    .write, .take, .lead_process, .lead_status => |named| named == serial,
+                    .lead_title => |q| q.serial == serial,
+                    else => false,
+                },
+                .take => |serial| p == .take and p.take == serial,
+                .follow => |session| p == .follow_view and std.mem.eql(u8, p.follow_view, session),
+            };
+        }
+    };
 
     /// The selected session when a user command can be sent now; else reports why not.
     fn sessionForCommand(self: *Core) ?[]const u8 {
@@ -4320,6 +4390,8 @@ pub const Core = struct {
                 // Of a session shown before: the flag is the newer request's (`clearView`).
                 if (gen != self.select_gen) return;
                 self.view_inflight = false;
+                // A later answer than a late one it would bring (#613).
+                self.forgetLate(.view);
                 if (err) |e| {
                     // A destroyed session is reported by its own event.
                     if (!std.mem.eql(u8, e.code, "session_not_found")) self.noteResponseError(e);
@@ -4327,6 +4399,25 @@ pub const Core = struct {
                 }
                 self.applyView(payload, null, .update);
                 if (self.view_again) self.requestView();
+            },
+            // The answer to a view request given up without a word (`giveUp`, #613): taken as
+            // any update, an older view than the one held dropped. It clears no mark: a
+            // request on its way now is another one, which waits for its own answer.
+            .late_view => |gen| {
+                if (gen != self.select_gen or self.view == null or err != null) return;
+                // A request on its way was sent for the revisions known then: the view this
+                // installs asks it for nothing more (`installView`), a change after it does.
+                const again = self.view_again;
+                self.applyView(payload, null, .update);
+                if (self.view_inflight) self.view_again = again;
+            },
+            // With a view or none: a follow's loss is told to nobody. Taken as its answer
+            // would have been, the view of the selected session too.
+            .late_follow => |session| {
+                const follow = self.follows.get(session) orelse return;
+                if (err != null) return;
+                self.applyFollowView(follow, payload orelse .null);
+                if (self.adoptsFollowed(follow)) self.adopt();
             },
             .window_transferred => |m| {
                 if (err) |e| return self.noteResponseError(e);
@@ -4351,14 +4442,11 @@ pub const Core = struct {
             .follow_view => |session| {
                 const follow = self.follows.get(session) orelse return;
                 follow.inflight = false;
+                self.forgetLate(.{ .follow = session });
                 // A failure is nothing the user did; a destroyed session is reported by
                 // its own event.
                 if (err == null) self.applyFollowView(follow, payload orelse .null);
-                // The selected session, attached, holds no view of its own (its own request
-                // failed, or is on its way): the followed one is its own now, as when a session
-                // is selected with it (`adopt`), and the follow ends (#600).
-                if (follow.view != null and self.isSelected(session) and self.view == null and
-                    self.isAttached(session)) return self.adopt();
+                if (self.adoptsFollowed(follow)) return self.adopt();
                 // Read again only for a change the answer does not hold.
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else false;
                 const again = follow.again;
@@ -5290,6 +5378,8 @@ pub const Core = struct {
         self.view_arena = null;
         self.want_revision = -1;
         self.view_inflight = false;
+        self.unawait(.view);
+        self.forgetLate(.view);
         self.view_again = false;
         self.dropPicked();
         // Nor a pane that waits for a view of its float: one whose request is on its way stays noted.
@@ -5354,7 +5444,7 @@ pub const Core = struct {
         const state = self.attached.get(session) orelse return self.requestAttach(session);
         switch (state) {
             .attached => self.adopt(),
-            // Its answer shows it (`Pending.attach`), or it is given up (`loseAttaches`).
+            // Its answer shows it (`Pending.attach`), or it is given up (`giveUp`).
             .asked => {},
             // Refused, or its answer lost: the user asks for it now, so ask the server once more.
             // A fenced core's panes that wait for it (`resume_pending`) resume on its answer.
@@ -5370,6 +5460,14 @@ pub const Core = struct {
     /// the server, and read the view once for what a follow does not keep (the owner of
     /// each block: until that answer a pane counts as not owned, see `installView`).
     /// Without a followed view that answer is the first one.
+    /// The selected session, attached, holds no view of its own (its own request failed,
+    /// or is on its way) and its follow holds one: the followed view is its own now, as
+    /// when a session is selected with it (`adopt`), and the follow ends (#600).
+    fn adoptsFollowed(self: *const Core, follow: *const Follow) bool {
+        return follow.view != null and self.isSelected(follow.session) and self.view == null and
+            self.isAttached(follow.session);
+    }
+
     fn adopt(self: *Core) void {
         const session = self.selected orelse return;
         if (self.follows.get(session)) |follow| if (follow.view) |view| {
@@ -5446,10 +5544,13 @@ pub const Core = struct {
         self.picked = null;
     }
 
-    /// The state of the attachment of `session` on this connection, in place.
+    /// The state of the attachment of `session` on this connection, in place. An attach on
+    /// its way that this settles (a forward attached the session itself) is timed no more:
+    /// its answer, should it come, is taken as any.
     fn noteAttachment(self: *Core, session: []const u8, state: Attachment) void {
         const gpa = self.gpa;
         if (self.attached.getPtr(session)) |held| {
+            if (held.* == .asked and state != .asked) self.unawait(.{ .attach = session });
             held.* = state;
             return;
         }
@@ -5464,7 +5565,7 @@ pub const Core = struct {
     }
 
     /// Whether the server refused `session`'s attach on this connection, or its answer was
-    /// lost (`loseAttaches`).
+    /// lost (`giveUp`).
     fn isRefused(self: *const Core, session: []const u8) bool {
         const state = self.attached.get(session) orelse return false;
         return state == .refused;
@@ -5477,17 +5578,20 @@ pub const Core = struct {
         if (!self.ready or self.attached.contains(session)) return;
         const owned = gpa.dupe(u8, session) catch return;
         const payload = protocol.sessionView(gpa, owned) catch return gpa.free(owned);
-        if (!self.sendRequest(protocol.methods.attach, payload, .{ .attach = owned })) return gpa.free(owned);
-        self.noteAttachment(session, .{ .asked = .{ .id = self.next_id - 1, .sent_ms = ds.nowMs(self.io) } });
+        if (!self.sendAwaited(protocol.methods.attach, payload, .{ .attach = owned })) return gpa.free(owned);
+        self.noteAttachment(session, .asked);
     }
 
     /// `session` is none of this connection's any more: it was destroyed, or detached.
     fn forgetAttachment(self: *Core, session: []const u8) void {
+        // First: `session` may be the key this frees.
+        self.unawait(.{ .attach = session });
         const held = self.attached.fetchRemove(session) orelse return;
         self.gpa.free(held.key);
     }
 
     fn clearAttachments(self: *Core) void {
+        self.unawait(.attaches);
         var it = self.attached.keyIterator();
         while (it.next()) |id| self.gpa.free(id.*);
         self.attached.clearRetainingCapacity();
@@ -5540,27 +5644,10 @@ pub const Core = struct {
             return;
         }
         const payload = protocol.sessionView(self.gpa, session) catch return;
-        if (self.sendRequest(protocol.methods.sessionView, payload, .{ .view = self.select_gen })) {
+        if (self.sendAwaited(protocol.methods.sessionView, payload, .{ .view = self.select_gen })) {
             self.view_inflight = true;
             self.view_again = false;
-            self.view_wait = .{ .id = self.next_id - 1, .sent_ms = ds.nowMs(self.io) };
         }
-    }
-
-    /// Whether the answer of the selected session's view request on its way is lost at
-    /// `now`: `view_lost_ms` went by since it was sent, and `view_after_ms` since the server
-    /// answered one sent after it.
-    fn viewLost(self: *const Core, now: i64) bool {
-        return self.view_inflight and self.view_wait.lost(now);
-    }
-
-    /// How long from `now` until the writer looks at the view request on its way again: its
-    /// time (`view_lost_ms`), then `view_after_ms` after the server read it. Null with none on
-    /// its way, and past its time until the server is known to have read it: the answer that
-    /// tells so wakes the writer (`heard`). With the view held nothing is timed.
-    pub fn viewLostIn(self: *const Core, now: i64) ?i64 {
-        if (!self.view_inflight) return null;
-        return self.view_wait.lostIn(now);
     }
 
     /// At its time, a request the server is not known to have read (`Awaited.unread`) is
@@ -5571,94 +5658,190 @@ pub const Core = struct {
     /// link that stays silent is the link watch's.
     fn probeAwaited(self: *Core, now: i64) bool {
         if (!self.ready) return false;
-        if (!(self.view_inflight and self.view_wait.unread(now)) and !self.attachUnread(now)) return false;
-        if (self.view_inflight) self.view_wait.probed = true;
-        var it = self.attached.valueIterator();
-        while (it.next()) |state| switch (state.*) {
-            .asked => |*wait| wait.probed = true,
-            else => {},
-        };
+        const waits = self.awaited.values();
+        for (waits) |wait| {
+            if (wait.unread(now)) break;
+        } else return false;
+        for (waits) |*wait| wait.probed = true;
         self.requestList();
         return true;
     }
 
-    /// Whether an attach on its way is at its time, and the server is not known to have
-    /// read it (`Awaited.unread`).
-    fn attachUnread(self: *const Core, now: i64) bool {
-        var it = self.attached.valueIterator();
-        while (it.next()) |state| switch (state.*) {
-            .asked => |wait| if (wait.unread(now)) return true,
-            else => {},
-        };
-        return false;
-    }
-
-    /// How long from `now` until the writer looks at the attaches on their way again: the
+    /// How long from `now` until the writer looks at the requests on their way again: the
     /// soonest of them (`Awaited.lostIn`). Null with none timed: none on its way, or each
     /// past its time and not known to be read.
-    fn attachLostIn(self: *const Core, now: i64) ?i64 {
+    fn awaitedLostIn(self: *const Core, now: i64) ?i64 {
         var soonest: ?i64 = null;
-        var it = self.attached.valueIterator();
-        while (it.next()) |state| switch (state.*) {
-            .asked => |wait| if (wait.lostIn(now)) |left| {
-                soonest = if (soonest) |s| @min(s, left) else left;
-            },
-            else => {},
+        for (self.awaited.values()) |wait| if (wait.lostIn(now)) |left| {
+            soonest = if (soonest) |s| @min(s, left) else left;
         };
         return soonest;
     }
 
-    /// Give up every attach whose answer is lost (`Awaited.lost`), as one the server
-    /// refused (#602): its entry is refused, so that nothing asks for it again by itself, a
-    /// list answer neither, and selecting the session asks again (`showSelected`). Its
-    /// answer, should it come later, is dropped: its pending entry goes. The server holds the
-    /// attachment then, which a second attach answers as a first. The shown session stays
-    /// selected: the server did not refuse it. It is told as a lost view request is: only
-    /// with no view held, and not when `told` (a lost view request was, in this turn). With
-    /// a view held, a fenced core's panes of the last connection stay and keep waiting for
-    /// an attach answer (`resume_pending`): the one selecting the session asks for resumes
-    /// them (`installView`), which a cleared mark would not. One not shown says nothing, as
-    /// its refusal does. Whether one was given up.
-    fn loseAttaches(self: *Core, now: i64, told: bool) bool {
+    /// Give up every request whose answer is lost (`Awaited.lost`), each by its rule
+    /// (`giveUp`). Its answer, should it come later, is dropped: its pending entry goes. A
+    /// shown session left without its view is told once a turn, whichever of its requests
+    /// were lost. Whether one was given up.
+    fn loseAwaited(self: *Core, now: i64) bool {
         var lost = false;
-        var said = told;
-        var it = self.attached.iterator();
-        while (it.next()) |kv| {
-            const wait = switch (kv.value_ptr.*) {
-                .asked => |wait| wait,
-                else => continue,
-            };
-            if (!wait.lost(now)) continue;
-            if (self.pending.get(wait.id)) |p| if (p == .attach) {
-                const held = self.pending.fetchRemove(wait.id).?;
-                freePending(self.gpa, held.value);
-            };
-            kv.value_ptr.* = .refused;
-            if (self.isSelected(kv.key_ptr.*) and self.view == null and !said) {
-                self.noteError("no_answer", "the server did not send the session's screen");
-                said = true;
+        var said = false;
+        var i: usize = 0;
+        while (i < self.awaited.count()) {
+            const wait = self.awaited.values()[i];
+            if (!wait.lost(now)) {
+                i += 1;
+                continue;
             }
+            // The last entry moves here: it is looked at next. What giving up sends is new,
+            // and lost at none of its times.
+            self.awaited.swapRemoveAt(i);
             lost = true;
+            const held = self.pending.fetchRemove(wait.id) orelse continue;
+            if (self.giveUp(held.value, &said)) |late| self.keepLate(wait.id, late) else freePending(self.gpa, held.value);
         }
         return lost;
     }
 
-    /// Give up the view request whose answer is lost (`viewLost`), as one that failed:
-    /// nothing waits for it, so selecting the session again asks again, and with no view
-    /// held it is reported. With a view held the screen is there and nothing is said; the
-    /// next `session_view_changed` asks again. Its answer, should it come later, is dropped:
-    /// its pending entry goes (#600). Whether it was given up.
-    pub fn loseView(self: *Core, now: i64) bool {
-        if (!self.viewLost(now)) return false;
-        var it = self.pending.iterator();
-        const lost: ?u64 = while (it.next()) |p| switch (p.value_ptr.*) {
-            .view => |gen| if (gen == self.select_gen) break p.key_ptr.*,
+    /// The request `p` was lost: what waited for its answer goes on.
+    ///
+    /// - The selected session's view request, as one that failed: nothing waits for it, so
+    ///   selecting the session again asks again, and with no view held it is reported. With
+    ///   a view held the screen is there and nothing is said; the next
+    ///   `session_view_changed` asks again (#600). Then its answer, should it come after
+    ///   all, is taken as an update (`late_view`, #613): nothing was said that it could
+    ///   belie, and an older view than the one held is dropped. Reported, it is dropped.
+    /// - An attach, as one the server refused (#602): its entry is refused, so that nothing
+    ///   asks for it again by itself, a list answer neither, and selecting the session asks
+    ///   again (`showSelected`). The server holds the attachment then, which a second attach
+    ///   answers as a first. The shown session stays selected: the server did not refuse it.
+    ///   It is told as a lost view request is: only with no view held. With a view held, a
+    ///   fenced core's panes of the last connection stay and keep waiting for an attach
+    ///   answer (`resume_pending`): the one selecting the session asks for resumes them
+    ///   (`installView`), which a cleared mark would not. One not shown says nothing, as its
+    ///   refusal does.
+    /// - A pane's write, as sent (#613): the server read it, and answers a write as soon as it
+    ///   holds it, whether the terminal reads or not (measured on 1.0.0-snapshot.2913), so the
+    ///   answer was lost and not the bytes. It is not written again, which could run a command
+    ///   twice; what was typed meanwhile, never sent, is written now. Nothing is said: the
+    ///   pane's screen, which its stream brings, shows what the terminal got.
+    /// - A take, as one the server refused (#613): nothing takes the block again by itself,
+    ///   the next use or show of the pane does. Nothing is said, as for a refusal. Should the
+    ///   server have made this client the owner, its `block_owner_changed` says so.
+    /// - A tab's read of what its lead block runs, reports or is titled (#613): read again if
+    ///   something changed meanwhile (`Lead.Refresh.again`), else nothing is asked until the
+    ///   next change. Nothing is said.
+    /// - A followed session's view request, so too: read again if a change came meanwhile
+    ///   (`Follow.again`) or a newer revision than the view held is known, else nothing is
+    ///   asked until the next change or list. Its late answer is taken (`late_follow`),
+    ///   with a view held or none: nothing was said of it.
+    ///
+    /// `said`: the shown session was told of a loss in this turn. Returns what to keep under
+    /// the request's id for its late answer (`keepLate`), which owns what `p` owned; with
+    /// null `p` is freed.
+    fn giveUp(self: *Core, p: Pending, said: *bool) ?Pending {
+        switch (p) {
+            .view => |gen| {
+                if (gen != self.select_gen) return null;
+                self.view_inflight = false;
+                // A change it was to ask for once more is the next change's to ask (#600),
+                // or its late answer's: nothing of it waits for the next request's answer.
+                self.view_again = false;
+                if (self.view == null) {
+                    self.noteNoAnswer(said);
+                    return null;
+                }
+                return .{ .late_view = gen };
+            },
+            .attach => |session| {
+                const state = self.attached.getPtr(session) orelse return null;
+                if (state.* != .asked) return null;
+                state.* = .refused;
+                if (self.isSelected(session) and self.view == null) self.noteNoAnswer(said);
+            },
+            .write => |serial| {
+                const entry = self.entryBySerial(serial) orelse return null;
+                if (!entry.write_inflight) return null;
+                entry.write_inflight = false;
+                self.flushInput(entry);
+            },
+            .take => |serial| {
+                const entry = self.entryBySerial(serial) orelse return null;
+                if (!entry.size.take_inflight) return null;
+                entry.size.take_inflight = false;
+                self.sizeStep(entry, .refused);
+            },
+            .lead_process => |serial| {
+                const lead = self.leadBySerial(serial) orelse return null;
+                if (lead.process.giveUp()) self.requestLeadProcess(lead);
+            },
+            .lead_status => |serial| {
+                const lead = self.leadBySerial(serial) orelse return null;
+                if (lead.status.giveUp()) self.requestLeadStatus(lead);
+            },
+            .lead_title => |q| {
+                const lead = self.leadBySerial(q.serial) orelse return null;
+                if (lead.title_refresh.giveUp()) self.requestLeadTitle(lead);
+            },
+            .follow_view => |session| {
+                const follow = self.follows.get(session) orelse return null;
+                if (!follow.inflight) return null;
+                follow.inflight = false;
+                // Not read on this connection after all: the next list asks again.
+                follow.asked = false;
+                const behind = if (follow.view) |v| follow.want_revision > v.revision else follow.want_revision >= 0;
+                const again = follow.again;
+                follow.again = false;
+                if (again or behind) self.requestFollowView(follow);
+                return .{ .late_follow = session };
+            },
             else => {},
-        } else null;
-        if (lost) |id| _ = self.pending.remove(id);
-        self.view_inflight = false;
-        if (self.view == null) self.noteError("no_answer", "the server did not send the session's screen");
-        return true;
+        }
+        return null;
+    }
+
+    /// What a request given up without a word leaves: whose late answer is taken.
+    const Late = union(enum) {
+        view,
+        /// Of this followed session.
+        follow: []const u8,
+    };
+
+    /// Keep `late` (`Pending.late_view` or `late_follow`) under the id of the request given
+    /// up: its answer, should it come after all, is taken. Of one view only the newest is
+    /// kept.
+    fn keepLate(self: *Core, id: u64, late: Pending) void {
+        self.forgetLate(switch (late) {
+            .late_view => .view,
+            .late_follow => |session| .{ .follow = session },
+            else => unreachable,
+        });
+        self.pending.put(self.gpa, id, late) catch freePending(self.gpa, late);
+    }
+
+    /// A late answer of `of` is taken no more: the answer to a request sent after it came,
+    /// or the view it would update went. The link that drops forgets it with every pending
+    /// request (`clearLink`).
+    fn forgetLate(self: *Core, of: Late) void {
+        var it = self.pending.iterator();
+        while (it.next()) |kv| {
+            const kept = switch (kv.value_ptr.*) {
+                .late_view => of == .view,
+                .late_follow => |session| of == .follow and std.mem.eql(u8, session, of.follow),
+                else => false,
+            };
+            if (!kept) continue;
+            const p = kv.value_ptr.*;
+            self.pending.removeByPtr(kv.key_ptr);
+            freePending(self.gpa, p);
+            return;
+        }
+    }
+
+    /// The shown session is left without its view by a lost request: told once a turn.
+    fn noteNoAnswer(self: *Core, said: *bool) void {
+        if (said.*) return;
+        self.noteError("no_answer", "the server did not send the session's screen");
+        said.* = true;
     }
 
     /// Bootstrap and attach answers supply the authoritative view of an attachment.
@@ -5890,6 +6073,8 @@ pub const Core = struct {
     /// Stop following `session`: its view and the lead blocks of its tabs go.
     fn dropFollow(self: *Core, session: []const u8) void {
         const follow = self.follows.get(session) orelse return;
+        self.unawait(.{ .follow = follow.session });
+        self.forgetLate(.{ .follow = follow.session });
         follow.view = null;
         self.syncLeads(follow);
         _ = self.follows.remove(follow.session);
@@ -5937,7 +6122,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         const session = gpa.dupe(u8, follow.session) catch return;
         const payload = protocol.sessionView(gpa, session) catch return gpa.free(session);
-        if (!self.sendRequest(protocol.methods.sessionView, payload, .{ .follow_view = session })) return gpa.free(session);
+        if (!self.sendAwaited(protocol.methods.sessionView, payload, .{ .follow_view = session })) return gpa.free(session);
         follow.inflight = true;
         follow.again = false;
         follow.asked = true;
@@ -6065,6 +6250,7 @@ pub const Core = struct {
 
     fn destroyLead(self: *Core, map: *std.StringHashMapUnmanaged(*Lead), lead: *Lead) void {
         const gpa = self.gpa;
+        self.unawait(.{ .serial = lead.serial });
         _ = map.remove(lead.id);
         gpa.free(lead.session);
         lead.tab_report.deinit(gpa);
@@ -6107,7 +6293,7 @@ pub const Core = struct {
         }
         lead.title_refresh.again = false;
         const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
-        lead.title_refresh.inflight = self.sendRequest(protocol.methods.terminalTitle, payload, .{ .lead_title = .{ .serial = lead.serial, .revision = lead.title_revision } });
+        lead.title_refresh.inflight = self.sendAwaited(protocol.methods.terminalTitle, payload, .{ .lead_title = .{ .serial = lead.serial, .revision = lead.title_revision } });
     }
 
     fn requestLeadProcess(self: *Core, lead: *Lead) void {
@@ -6117,7 +6303,7 @@ pub const Core = struct {
         }
         lead.process.again = false;
         const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
-        lead.process.inflight = self.sendRequest(protocol.methods.terminalProcess, payload, .{ .lead_process = lead.serial });
+        lead.process.inflight = self.sendAwaited(protocol.methods.terminalProcess, payload, .{ .lead_process = lead.serial });
     }
 
     fn requestLeadStatus(self: *Core, lead: *Lead) void {
@@ -6127,7 +6313,7 @@ pub const Core = struct {
         }
         lead.status.again = false;
         const payload = protocol.blockCall(self.gpa, lead.session, lead.id) catch return;
-        lead.status.inflight = self.sendRequest(protocol.methods.terminalProgramStatus, payload, .{ .lead_status = lead.serial });
+        lead.status.inflight = self.sendAwaited(protocol.methods.terminalProgramStatus, payload, .{ .lead_status = lead.serial });
     }
 
     /// A block of a session that is not selected sent an event: its lead's events are
@@ -6346,6 +6532,14 @@ pub const Core = struct {
         // Its block was given up with the session's other panes (`disownPanes`): shown
         // again, it is taken and sized as a pane made then.
         entry.size.givenUp();
+        // Its take on the way counts for nothing: its answer is no answer to the take of a
+        // show again.
+        var it = self.pending.iterator();
+        while (it.next()) |kv| if (kv.value_ptr.* == .take and kv.value_ptr.take == entry.serial) {
+            self.pending.removeByPtr(kv.key_ptr);
+            break;
+        };
+        self.unawait(.{ .take = entry.serial });
         _ = self.blocks.remove(entry.id);
         entry.input.clearRetainingCapacity();
         entry.preedit_ask = null;
@@ -6437,6 +6631,7 @@ pub const Core = struct {
 
     /// The block is gone: stop its stream. The pane goes with the stream's thread.
     fn removeEntry(self: *Core, entry: *Entry) void {
+        self.unawait(.{ .serial = entry.serial });
         _ = self.entries.remove(entry.id);
         _ = self.blocks.remove(entry.id);
         entry.removed = true;
@@ -6488,7 +6683,7 @@ pub const Core = struct {
         const session = self.selected orelse return;
         const n = writeChunkLen(entry.input.items, max_write_bytes);
         const payload = protocol.terminalWrite(self.gpa, session, entry.id, entry.input.items[0..n]) catch return;
-        if (!self.sendRequest(protocol.methods.terminalWrite, payload, .{ .write = entry.serial })) return;
+        if (!self.sendAwaited(protocol.methods.terminalWrite, payload, .{ .write = entry.serial })) return;
         entry.write_inflight = true;
         entry.input.replaceRangeAssumeCapacity(0, n, &.{});
     }
@@ -6556,7 +6751,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         if (actions.take) {
             const sent = if (protocol.ownBlock(gpa, to, entry.id)) |payload|
-                self.sendRequest(protocol.methods.ownBlock, payload, .{ .take = entry.serial })
+                self.sendAwaited(protocol.methods.ownBlock, payload, .{ .take = entry.serial })
             else |_|
                 false;
             if (!sent) entry.size.take_inflight = false;
