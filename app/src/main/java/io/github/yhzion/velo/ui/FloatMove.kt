@@ -301,10 +301,11 @@ private class MoveFrame(val server: LayerBox, val area: IntSize, val rtl: Boolea
  * The move of the floating layer [layer] by a pane's handle (#567), its box [server] in the state, in a pane area of
  * [area] px. A drag follows the finger by the rules along each axis it has gone farther than the touch slop, from the
  * moment it has and for the rest of the drag (#592, [DragAxes]), feels each place it comes onto ([Feel.Step], a stop
- * passed, as a slider's), and on release sends the place it is at. A step (a screen reader's action) sends the next place that way, the other axis on its nearest place, so that
- * the pane is on one of the nine. A second finger anywhere in the tab ([fingers]) ends a drag with nothing sent. The
- * box moved is as large as it is drawn ([sizes], #571): a resize that is on its way has changed how far the box may
- * go and where its places are. Without [sizes] it is the state's size.
+ * passed, as a slider's), and on release sends the place it is at. A step (a screen reader's action) sends the next
+ * place that way, the other axis on its nearest place, so that the pane is on one of the nine. A second finger
+ * anywhere in the tab ([fingers]) ends a drag with nothing sent. The box moved is as large as it is drawn ([sizes],
+ * #571): a resize that is on its way has changed how far the box may go and where its places are. Without [sizes] it
+ * is the state's size.
  */
 @Composable
 internal fun rememberFloatMove(

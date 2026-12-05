@@ -171,11 +171,11 @@ private class TearFrame(val rtl: Boolean, val reach: Float, val slop: Float, val
  * same rules put the box, of the usual floating size, with the held point of its handle under the finger, it feels each
  * place it comes onto ([Feel.Step]), and on release its place is sent. The axes the finger has gone along are those of
  * the whole pull ([DragAxes], #592): its travel is from where it went down, so an axis it went along before the pane
- * came off is gone when it does, and the box is under the finger there from its first frame. A finger that lifts before the pane is off
- * sends nothing. A second finger anywhere in the tab ([fingers]) ends the pull with nothing sent, and a pane that was
- * off goes back ([Feel.ThresholdOff], as a lifted row put back); one that left the layout meanwhile, floated or closed
- * by another client, goes back nowhere and is not felt. The tear sent stays drawn until the state has the pane
- * floating, or for [FloatMoveWaitMs] when the server refused it ([FloatTears]).
+ * came off is gone when it does, and the box is under the finger there from its first frame. A finger that lifts
+ * before the pane is off sends nothing. A second finger anywhere in the tab ([fingers]) ends the pull with nothing
+ * sent, and a pane that was off goes back ([Feel.ThresholdOff], as a lifted row put back); one that left the layout
+ * meanwhile, floated or closed by another client, goes back nowhere and is not felt. The tear sent stays drawn until
+ * the state has the pane floating, or for [FloatMoveWaitMs] when the server refused it ([FloatTears]).
  */
 @Composable
 internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: String, gap: Dp, fingers: IntState, haptics: Boolean): PaneTear {
