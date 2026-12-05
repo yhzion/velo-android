@@ -278,9 +278,16 @@ data class LayoutNode(
         if (block != null) listOf(block) else (first?.blocks().orEmpty() + second?.blocks().orEmpty())
 }
 
-/** Fractions of the pane area. */
+/**
+ * A floating pane: fractions of the pane area. [layer] is the id of its layer, "" when the server gave none: the panes
+ * of one layer move together (#567). [box] is that layer's own `[x, y, w, h]`; null when it is this pane's box (a layer
+ * of one pane).
+ */
 @Serializable
-data class FloatingLayer(val block: String, val x: Float = 0.1f, val y: Float = 0.1f, val w: Float = 0.5f, val h: Float = 0.5f)
+data class FloatingLayer(
+    val block: String, val x: Float = 0.1f, val y: Float = 0.1f, val w: Float = 0.5f, val h: Float = 0.5f,
+    val layer: String = "", val box: List<Float>? = null,
+)
 
 /**
  * `program` and `cwd` describe the terminal's foreground process ("" when unknown).
