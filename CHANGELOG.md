@@ -10,6 +10,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A floating window split into several panes now has a divider between them. Drag it, or use a screen reader, to change their sizes as in a tiled split.
 - Drag the arc at the corner of the selected floating pane to resize it. Its edge snaps to the tab's edge and middle, and every device on the session shows it. A screen reader resizes it by steps.
 
+### Changed
+
+- Swipe left or right with three fingers in the terminal to move one tab in sidebar order, across sessions and connected remotes.
+
 ### Fixed
 
 - A tab with a floating pane now dims its tiled panes only while the floating pane takes the keys. A tiled pane you select, and its edge, stay at full strength.
