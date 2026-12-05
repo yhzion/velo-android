@@ -103,6 +103,9 @@ internal class FloatTears {
     /** The pull or tear of [block], if it has one. */
     fun of(block: String): FloatTear? = tears[block]
 
+    /** Whether [block] is off its layout: held there by a finger, or let go with its `float` on the way. */
+    fun isOff(block: String?): Boolean = block != null && tears[block]?.off == true
+
     /** The panes that are off their layout, each drawn over the tab ([TornPanes]). */
     fun off(): List<Pair<String, FloatTear>> = tears.entries.filter { it.value.off }.map { it.key to it.value }
 
@@ -167,8 +170,9 @@ private class TearFrame(val rtl: Boolean, val reach: Float, val gap: Float, val 
  * same rules put the box, of the usual floating size, with the held point of its handle under the finger, it feels each
  * place it comes onto ([Feel.Step]), and on release its place is sent. A finger that lifts before the pane is off
  * sends nothing. A second finger anywhere in the tab ([fingers]) ends the pull with nothing sent, and a pane that was
- * off goes back ([Feel.ThresholdOff], as a lifted row put back). The tear sent stays drawn until the state has the
- * pane floating, or for [FloatMoveWaitMs] when the server refused it ([FloatTears]).
+ * off goes back ([Feel.ThresholdOff], as a lifted row put back); one that left the layout meanwhile, floated or closed
+ * by another client, goes back nowhere and is not felt. The tear sent stays drawn until the state has the pane
+ * floating, or for [FloatMoveWaitMs] when the server refused it ([FloatTears]).
  */
 @Composable
 internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: String, gap: Dp, fingers: IntState, haptics: Boolean): PaneTear {
@@ -229,7 +233,9 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
                     tears.sent(block, t)
                     conn.op("float", "block" to block, "x" to t.at.x, "y" to t.at.y)
                 } else {
-                    if (t != null && t.off && frame.haptics) view.feel(Feel.ThresholdOff)
+                    // Cut short, the pane goes back, and that is felt only where it has a place to go back to: a pane the
+                    // state lays out no longer (another client floated or closed it) has no tear by now ([FloatTears.seen]).
+                    if (t != null && t.off && tears.of(block) === t && frame.haptics) view.feel(Feel.ThresholdOff)
                     tears.forget(block, t)
                 }
             },

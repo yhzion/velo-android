@@ -25,9 +25,11 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -695,6 +697,126 @@ class PaneTearOffTest {
         handle(1).performTouchInput { up() }
     }
 
+    @Test fun aZoomByAnotherClientWhileTheTearWaitsEndsThePictureAtOnce() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        tearOffAndLetGo()
+        assertEquals(1, torn())
+        // A zoomed tab lays no tiled pane out: the picture does not stay over it for the wait, taking its touches.
+        compose.runOnIdle { window = row.copy(zoomed = "b") }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+    }
+
+    @Test fun rightToLeftThePaneGivesTheWayTheFingerGoesOnTheScreen() {
+        show(row, direction = LayoutDirection.Rtl)
+        fake.giveOf = { it / 4 }
+        val start = paneAt(1)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(4f, 8f))
+        }
+        compose.waitForIdle()
+        // 28 px to the right and 8 px down: a quarter of each, to the right as the finger went and not mirrored.
+        assertEquals(start.first + 7.dp to start.second + 2.dp, paneAt(1))
+        handle(1).performTouchInput { up() }
+    }
+
+    @Test fun thePictureLiesOverAFloatingPaneAndATouchOnItDoesNotReachThatPanesHandle() {
+        show(row.copy(floating = listOf(floating("f", 0.15f, 0.15f))))
+        // The floating pane's box is 60..340 by 90..510: its handle's middle is at (200, 122), and a tap there is its own.
+        compose.onRoot().performTouchInput { click(Offset(200f, 122f)) }
+        compose.waitForIdle()
+        assertEquals(listOf("f"), taps)
+        taps.clear()
+        tearsTo(0.25f, 0.1f)
+        tearOffAndLetGo()
+        // The picture's box is 100..300 by 60..360, over that handle.
+        assertEquals(listOf(100.dp, 60.dp, 200.dp, 300.dp), tornBox())
+        compose.onRoot().performTouchInput { click(Offset(200f, 122f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), taps)
+    }
+
+    @Test fun aDividerBesideAPaneWhoseTearWaitsTakesNoDragUntilTheWaitIsOver() {
+        show(row)
+        tearsTo(0.5f, 0.5f)
+        fun dividers() = compose.onAllNodesWithContentDescription("Resize panes left and right").fetchSemanticsNodes().size
+        // The divider's band is 184..216: at (190, 500) it lies over pane 1, left of the picture's box (200..400 by 300..600).
+        fun dragTheDivider() {
+            compose.onRoot().performTouchInput {
+                down(Offset(190f, 500f))
+                moveBy(Offset(-30f, 0f))
+                moveBy(Offset(-30f, 0f))
+                up()
+            }
+            compose.waitForIdle()
+        }
+        assertEquals(1, dividers())
+        tearOffAndLetGo()
+        assertEquals(1, torn())
+        // The server may have floated the pane by now, and refuses a resize of two panes of different layers: none is sent,
+        // by a finger or by a screen reader.
+        assertEquals(0, dividers())
+        dragTheDivider()
+        assertEquals(emptyList<String>(), ops("resizePane"))
+        assertEquals(1, floats().size)
+        // Refused or never answered, the pane is tiled as it was: its divider drags again.
+        outwait()
+        assertEquals(0, torn())
+        assertEquals(1, dividers())
+        dragTheDivider()
+        assertEquals(1, ops("resizePane").size)
+    }
+
+    @Test fun theDividerBeforeAPaneWhoseTearWaitsTakesNoDragEither() {
+        show(row)
+        tearsTo(0.5f, 0.5f)
+        // Pane 2, after the divider, is let go off its layout.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, floats().size)
+        assertEquals(0, compose.onAllNodesWithContentDescription("Resize panes left and right").fetchSemanticsNodes().size)
+        // Its band at (190, 100) lies over pane 1, which is as it was, clear of the picture's box (200..400 by 300..600).
+        compose.onRoot().performTouchInput {
+            down(Offset(190f, 100f))
+            moveBy(Offset(-30f, 0f))
+            moveBy(Offset(-30f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), ops("resizePane"))
+    }
+
+    /** On a screen of 2 px a dp the rules are asked in its px: the pane area is 800 by 1200 px. */
+    @Config(qualifiers = "w400dp-h800dp-xhdpi")
+    @Test fun theRulesAreAskedInThePxOfTheScreen() {
+        show(row)
+        fake.tornAt = { dx, dy -> Offset(dx, dy).getDistance() > 60f }
+        fake.floatedSize = 0.5f
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 0f))
+        }
+        compose.waitForIdle()
+        // Not off yet: the density is 2, and the panes' gap of 4 dp is 8 px.
+        assertEquals(listOf<Any>(false, 40f, 0f, 2f), fake.torns.last())
+        assertEquals(8f, fake.gives.last().third)
+        handle(1).performTouchInput { moveBy(Offset(30f, 20f)) }
+        compose.waitForIdle()
+        // Off: the handle's middle is 64 px under the pane's top (16 dp and half of 32 dp), and a place's reach of 12 dp is 24 px.
+        assertEquals(64f, fake.unders.last().finger)
+        assertEquals(64f, fake.unders.last().inset)
+        assertEquals(24f, fake.drags.last().reach)
+        handle(1).performTouchInput { up() }
+    }
+
     private val none = -1
     private fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
     private fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
@@ -790,6 +912,37 @@ class PaneTearOffTest {
         }
         compose.waitForIdle()
         assertEquals(feelConstant(Feel.ThresholdOff, Build.VERSION.SDK_INT), lastHaptic())
+    }
+
+    /** Pane 1 is off its layout with the finger still on it, and what was felt so far is forgotten. */
+    private fun tornAndHeld() {
+        show(row, haptics = true)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        forgetHaptic()
+    }
+
+    @Test fun aTornPaneAnotherClientFloatsMidPullIsNotFeltGoingBack() {
+        tornAndHeld()
+        // It goes back nowhere: it floats where the state has it.
+        compose.runOnIdle { window = floated(0.15f, 0.15f) }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        assertEquals(none, lastHaptic())
+    }
+
+    @Test fun aTornPaneAnotherClientClosesMidPullIsNotFeltGoingBack() {
+        tornAndHeld()
+        compose.runOnIdle { window = WindowInfo("w", layout = b) }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        assertEquals(none, lastHaptic())
     }
 
     @Test fun hapticsOffFeelsNothing() {

@@ -253,6 +253,11 @@ internal fun WindowPanes(
     }) {
         val zoomed = window.zoomed
         // Keyed like the panes of the tree: a view is bound to one block for its whole life.
+        // A tear is over once the state lays its pane out no more: it floats now, or went another way (#573). Told while
+        // this is composed, ahead of the panes that read it and before a pane that left is taken away with its handle:
+        // the pull that ends with the handle then has no tear, and is not felt as a pane going back. What it does
+        // follows from the state composed here alone, so composing again does the same.
+        tears.seen(if (zoomed == null) window.layout?.blocks().orEmpty() else emptyList())
         if (zoomed != null) key(zoomed) { PaneCard(conn, window, zoomed, zoomed == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = false, Modifier.fillMaxSize()) }
         else window.layout?.let {
             // A tiled pane's handle tears it off where its menu offers Float (#573); never in a zoomed tab, which draws no tree.
@@ -260,9 +265,6 @@ internal fun WindowPanes(
             LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.fillMaxSize(),
                 tears = tearing)
         }
-        // A tear is over once the state lays its pane out no more: it floats now, or went another way (#573).
-        val tiled = if (zoomed == null) window.layout?.blocks().orEmpty() else emptyList()
-        SideEffect { tears.seen(tiled) }
         val floats = drawnFloating(window)
         // A place that was sent is over once the state has its layer elsewhere, or draws it no more (#567).
         SideEffect { moves.seen(floats) }
@@ -337,6 +339,8 @@ private fun LayoutTree(
     }
     val before = a.lastBlock()
     val after = b.firstBlock()
+    // Read in a derived state: a pull changes its pane's tear at each step, and this split is composed again only as the answer changes.
+    val beside by remember(tears, before, after) { derivedStateOf { tears != null && (tears.isOff(before) || tears.isOff(after)) } }
     val column = node.dir == "column"
     val serverRatio = node.ratio.coerceIn(0.05f, 0.95f)
     var dragged by remember(conn, before, after, column, preview) { mutableStateOf<Float?>(null) }
@@ -368,8 +372,10 @@ private fun LayoutTree(
             Spacer(Modifier.width(gap))
             LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxHeight().semantics { traversalIndex = 2f }, floating, move, tears)
         }
-        // No handle while the panes draw no controls: a drag is a command to a core that is down.
-        if (!preview && controls && before != null && after != null) {
+        // No handle while the panes draw no controls: a drag is a command to a core that is down. Nor beside a pane that
+        // is off its layout (#573): once it is let go the server may have floated it, and refuses a resize of two panes
+        // of different layers. Its band, which reaches over the pane's dimmed place, takes no touch then.
+        if (!preview && controls && before != null && after != null && !beside) {
             val axis = if (column) maxHeight else maxWidth
             val space = (axis - gap).coerceAtLeast(0.dp)
             val hit = 32.dp.coerceAtMost(axis)

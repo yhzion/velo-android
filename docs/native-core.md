@@ -474,7 +474,8 @@ Behaviour:
   usual ones (`FloatMove.floated`, `[0.15, 0.15, 0.7, 0.7]`), or with `x` and `y` (a pane
   torn off its layout, #573) a box of that size starting there, fitted into the window
   (`FloatMove.tornTo`). An op with one of the two, or with one that is no finite number,
-  is `unknown`; dock →
+  is `unknown`. A pane already asked to float is asked for no second time before a view is
+  as new as that answer (`Core.floating`, #573); dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
   zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
@@ -1003,12 +1004,25 @@ is resized for a gesture that may be cut short. It feels each place (`Feel.Step`
 release sends `float` with x and y, once. The picture stays until the state lays the pane
 out no more, or for the move's 1500 ms when the server refused it; the wait is
 `WindowPanes`'s own (`FloatTears.outwait`). A second finger ends it with nothing sent
-(`Feel.ThresholdOff` when the pane was off). While the pane is off, its dimmed tiled place
-and its picture take the touches that begin on them, and the picture has no handle and no
-grip: the new layer has no id before the state has it, so no second `float`, no
-`moveLayer` and no `resizeLayer` can follow the tear before its answer. The core keeps no
-asked box for it either (`Core.asked` is by layer id, and only for a layer the held view
-floats): the layer's first move or resize builds on the view that first shows it.
+(`Feel.ThresholdOff` when the pane was off and the state still lays it out: a pane another
+client floated or closed meanwhile goes back nowhere, and is not felt). While the pane is
+off, its dimmed tiled place and its picture take the touches that begin on them, and the
+picture has no handle and no grip: the new layer has no id before the state has it, so no
+`moveLayer` and no `resizeLayer` can follow the tear before a view shows the layer. The core
+keeps no asked box for it either (`Core.asked` is by layer id, and only for a layer the held
+view floats): the layer's first move or resize builds on the view that first shows it.
+
+Until that view the state still tiles the pane, so three ways to a second request stay
+open, and each is closed where the request would be made, since the server refuses it
+(400): the rail's menu and the palette still offer `Float`, a screen reader still reaches
+the handle's menu under the dimmed place, and a divider's touch band reaches over that
+place. The core sends no second `session.float_block` for a pane it asked to float
+(`Core.floating`, by block id, for every `float` and not the tear's alone): the note ends
+when a view is as new as the answer or tiles the pane no more, with a refusal, with the
+link, and with the session shown. And a divider beside a pane that is off its layout is
+not drawn and takes no drag (`LayoutTree`): the server refuses a resize of two panes of
+different layers. Any other command on the pane (close, zoom, split, a move to a tab) goes
+out as for a tiled pane, and the server judges it by the layout it has.
 
 ### Resizing a floating layer (`rex/FloatResize.zig`)
 

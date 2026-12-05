@@ -70,6 +70,21 @@ class FloatMoveNativeSignatureTest {
         assertTrue(keep.contains("class io.github.yhzion.velo.FloatMoveNative {\n    native <methods>;"))
     }
 
+    @Test fun aPulledPaneResistsAsACardOfTheOverviewDoes() {
+        // The give of a pane that has not come off (#573) is the rule's (`FloatMove.give`), and a card of the overview
+        // held back is the app's (`resisted`, OverviewMotion.kt): one feel, written twice. A change of either alone
+        // would part them with no error.
+        val rule = source("../native/src/rex/FloatMove.zig", "native/src/rex/FloatMove.zig")
+        val motion = source("src/main/java/io/github/yhzion/velo/ui/OverviewMotion.kt", "app/src/main/java/io/github/yhzion/velo/ui/OverviewMotion.kt")
+        val zig = Regex("""pub const resistance: f64 = ([0-9.]+);""").findAll(rule).map { it.groupValues[1] }.toList()
+        val kotlin = Regex("""private const val RESISTANCE = ([0-9.]+)f\n""").findAll(motion).map { it.groupValues[1] }.toList()
+        assertEquals("the rule's share, declared once", 1, zig.size)
+        assertEquals("the same share of the pull at first", kotlin, zig)
+        // The same curve: less and less, and never the limit.
+        assertTrue(rule.contains("const way = limit * (1 - 1 / (pull * resistance / limit + 1));"))
+        assertTrue(motion.contains("limit * (1f - 1f / (pull * RESISTANCE / limit + 1f))"))
+    }
+
     private fun kotlinExternals(): Map<String, Signature> {
         val text = source("src/main/java/io/github/yhzion/velo/FloatMoveNative.kt", "app/src/main/java/io/github/yhzion/velo/FloatMoveNative.kt")
         val names = Regex("""external fun (\w+)\(([^)]*)\)""").findAll(text).associate { m ->
