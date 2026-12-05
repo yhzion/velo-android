@@ -981,7 +981,10 @@ is resized for a gesture that may be cut short. It feels each place (`Feel.Step`
 release sends `float` with x and y, once. The picture stays until the state lays the pane
 out no more, or for the move's 1500 ms when the server refused it; the wait is
 `WindowPanes`'s own (`FloatTears.outwait`). A second finger ends it with nothing sent
-(`Feel.ThresholdOff` when the pane was off).
+(`Feel.ThresholdOff` when the pane was off). While the pane is off, its dimmed tiled place
+and its picture take the touches that begin on them, and the picture has no handle and no
+grip: the new layer has no id before the state has it, so no second `float`, no
+`moveLayer` and no `resizeLayer` can follow the tear before its answer.
 
 ### Resizing a floating layer (`rex/FloatResize.zig`)
 
