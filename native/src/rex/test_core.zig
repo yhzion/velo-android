@@ -6175,15 +6175,7 @@ test "Core: a list asked at one attach's time counts for the attaches sent befor
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
-/// Whether a fenced core's panes that outlived the last connection still wait for the
-/// selected session's attach answer.
-fn resumePending(core: *Core) bool {
-    core.lock.lock();
-    defer core.lock.unlock();
-    return core.resume_pending;
-}
-
-test "Core: a fenced core whose resuming attach is lost keeps its panes waiting without a word, and selecting the session asks again (#602)" {
+test "Core: a fenced core whose resuming attach is lost keeps its panes and their input waiting without a word, and selecting the session again resumes them (#602)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -6201,9 +6193,10 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes waiting 
         core.linkEnded();
     }
     try answerFencedBootstrap(core, a, &.{ "m1", "x1" });
-    try testing.expect(resumePending(core));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:m1"));
+    // Typed while the resuming attach is on its way: kept on the pane.
+    core.command("{\"op\":\"sendText\",\"block\":\"" ++ term_block ++ "\",\"text\":\"first\"}");
 
     // The resuming attach is lost. The last connection's view and panes stay, waiting for
     // an attach answer; the screen shows, so nothing is said, as for a view request (#600).
@@ -6211,20 +6204,29 @@ test "Core: a fenced core whose resuming attach is lost keeps its panes waiting 
     try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     try testing.expect(!attachedTo(core, "session:m1"));
-    try testing.expect(resumePending(core));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    // What is typed now waits too: nothing is written, nor a stream started, for a session
+    // the core does not know to be attached.
+    core.key(term_block, 66, 0, 0, 0); // KEYCODE_ENTER
+    try testing.expectEqual(@as(usize, 0), queued(core, terminal_write));
+    try testing.expectEqual(@as(usize, 0), queued(core, own_block));
+    try testing.expectEqual(@as(u32, 0), streamRestarts(core, term_block));
 
     // Selected again: asked once more, with the view held.
     core.selectSession("session:m1");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:m1"));
     core.selectSession("session:m1");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:m1"));
-    // Its answer resumes the panes, as the first one's would have.
+    // Its answer resumes the panes, as the first one's would have: the stream starts again
+    // once, and what was typed meanwhile is written, after the pane is taken.
     try answerAttach(core, try std.mem.replaceOwned(u8, a, try sizeView(&buf, 2, other), "session:a", "session:m1"));
     try testing.expect(attachedTo(core, "session:m1"));
-    try testing.expect(!resumePending(core));
     try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expectEqual(@as(u32, 1), streamRestarts(core, term_block));
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+    try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
+    try expectRequest(core, terminal_write, "{\"session_id\":\"session:m1\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\"first\\r\"}}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
