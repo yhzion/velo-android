@@ -1588,27 +1588,50 @@ that declared no action too. So `Core.performRequested` answers every request:
   when its caller's wait runs out (ten seconds for `rex open`), and the phone may read one
   long after it was sent: Android holds back the network of an app behind another one, the
   server's TCP sends the request again, and it arrives when Velo is in front. So the time
-  the core read a request says nothing, and the gate leans on the order the server writes
-  in. A mark is a `server.whoami` sent for its answer alone (`Core.sendUrlMark`): the answer
-  comes after everything the server sent this client before it read the mark.
+  the core read a request says nothing. The gate leans on the count the server keeps of the
+  events it sends a connection (`seq`, without gaps): an answer carries the count of the
+  moment the server made it. A mark is a `server.whoami` sent for that count alone
+  (`Core.sendUrlMark`): the server made the events up to the count before it read the mark.
+  The order of arrival says less. Measured against a server (1.0.0-snapshot.2913): it works
+  on the requests of one connection side by side, so an answer may come before an older one.
   - The app tells each core whether Velo is on screen (`setting{onScreen}`, from
     `AppController.resumedActivities`). Off screen, a request that would open a link is
     answered `refused` at once (`was_away`). A host that never said so opens nothing.
-  - When Velo comes to the screen over a link that is up, the core sends a mark. A request
-    read before its answer may have been asked while Velo was away: `refused` as well. A
-    mark that could not be sent leaves Velo not there, and the core sends another when it
-    reads the next request (`Gate.again`).
+  - When Velo comes to the screen, the core sends a mark; over a link that is not ready yet,
+    once it is (`Core.applyBootstrap`): the server may know the client before that and have
+    sent it a request. Until the mark's answer every request is `refused`, and after it each
+    one the server made up to the answer's count (`Gate.there`). A mark that could not be
+    sent leaves Velo not there, and the core sends another after the next request it reads
+    (`Gate.again`).
+  - Requests to one client wait in a line at the server, which makes the next one when the
+    one before ends. So after a request read while Velo was not there the gate stays shut
+    (`Gate.refused`) until the server said that request ended (`client_performed`,
+    `Gate.ended`) and answered a mark the core sends then: the request behind it was asked
+    while Velo was away too. Measured: a mark sent together with the refusal is answered
+    before the server makes the next request, one sent at `client_performed` after it. The
+    line is empty, and the gate opens, when such a mark is answered with no request since.
+    A server that sends the next request without a `client_performed` does not tell
+    (`Gate.told`): with it the mark follows each such request at once.
   - A request that would open a link stays with the core (`Core.keepUrlOpen`), which sends a
     mark after it. The server says when a request ends with a `client_performed` event (the
     event scope `all` brings it; it names the client, the action and the requester, and no
-    call). One for this client, this action and the kept request's requester before the
-    mark's answer means the request is over (`Core.performEnded`): nothing opens, and it is
-    answered `refused` (`too_late`) all the same, which the server drops for a call that
-    ended. So does the next request, since the server sends a client one at a time. Else
-    the mark's answer hands the request to the app (`Core.urlMarked`). Every link costs one
-    round trip to the server more.
+    call). One for this client, this action and the kept request's requester means the
+    request is over (`Core.performEnded`): nothing opens, and it is answered `refused`
+    (`too_late`) all the same, which the server drops for a call that ended. So does the
+    next request, since the server sends a client one at a time. Else the app gets the
+    request (`Core.urlPassed`) once the mark is answered and the events up to the answer's
+    count are read (`Gate.answered`, `Gate.caught`): an answer that came before an event
+    made earlier waits for it. Every link costs one round trip to the server more.
   - A dropped link ends the kept request and the marks: the server answers for a client
-    that went away, and a new link carries nothing from before.
+    that went away, and a new link counts its events anew.
+  - What this leans on, and which way it fails. The server documents the events' order and
+    count, and that an event with a higher count than an answer may come before the answer.
+    That an answer's count covers every event made before the server read the request is
+    measured, not documented; an answer without a count reads as 0, and then the order of
+    arrival decides, as it would for a server that wrote a count too low: a late request
+    could open. A server without `client_performed` (none known: 1.0.0-preview.2, 1.0.1 and
+    the snapshot document it) would leave the caller's timeout unseen: a request read late
+    with Velo on screen the whole time could open.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
 and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web

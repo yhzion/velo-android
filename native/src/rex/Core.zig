@@ -1133,6 +1133,9 @@ pub const Core = struct {
     url_pace: url_open.Pace = .{},
     /// Whether a request read now is one its caller still waits for, asked with Velo on screen (#559).
     url_gate: url_open.Gate = .{},
+    /// The count (`seq`) of the last event read over this link. An answer carries the count of
+    /// the moment the server made it, and `url_gate` compares the two.
+    event_seq: i64 = 0,
     /// The request the core read and keeps until the server answers the mark sent after it.
     url_kept: ?UrlKept = null,
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
@@ -3347,6 +3350,7 @@ pub const Core = struct {
         self.dropUrlCall();
         self.dropUrlKept();
         self.url_gate.linkLost();
+        self.event_seq = 0;
         self.gpa.free(self.server_version);
         self.server_version = &.{};
         self.control_api_revision = null;
@@ -3674,8 +3678,17 @@ pub const Core = struct {
             // `serve` reads the welcome itself; this is the one a test feeds in.
             .welcome => |w| self.setClient(w.client_id, w.api_revision),
             .other => {},
-            .response => |r| if (self.pending.fetchRemove(r.id)) |kv| self.handleResponse(r.id, kv.value, r.payload, r.err),
-            .event => |e| self.handleEvent(e.session, e.kind, e.payload),
+            .response => |r| if (self.pending.fetchRemove(r.id)) |kv| switch (kv.value) {
+                // An error answers a mark as well: its count is what the mark was sent for.
+                .url_mark => |mark| self.urlMarked(mark, r.seq),
+                else => self.handleResponse(r.id, kv.value, r.payload, r.err),
+            },
+            .event => |e| {
+                self.event_seq = e.seq;
+                self.handleEvent(e.session, e.kind, e.payload);
+                // The events the server made before it answered the kept request's mark are read.
+                if (self.url_gate.caught(e.seq)) self.urlPassed();
+            },
         }
     }
 
@@ -4045,8 +4058,8 @@ pub const Core = struct {
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
             },
-            // An error is an answer too: only its place among what the server wrote counts.
-            .url_mark => |mark| self.urlMarked(mark),
+            // `handleIncoming` takes a mark's answer: it knows the answer's count.
+            .url_mark => {},
             .silent => {},
         }
     }
@@ -4061,6 +4074,9 @@ pub const Core = struct {
     fn applyBootstrap(self: *Core, payload: json.Value) void {
         self.setSessions(model.get(model.get(payload, "attach_all") orelse .null, "sessions"));
         self.ready = true;
+        // Velo came to the screen while this link was not ready: the server may have sent a
+        // request before that, and the mark the core could not send then goes out now (#559).
+        if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
         self.ever_connected = true;
         self.status = .connected;
         self.dirty = true;
@@ -4282,11 +4298,18 @@ pub const Core = struct {
     /// phone may read it long after its caller gave up (#559).
     fn performRequested(self: *Core, payload: json.Value) void {
         const call = model.str(model.get(payload, "call_id")) orelse return;
-        // The server sends a client one request at a time: the one kept here is over.
-        self.dropUrlKept();
-        // A mark of Velo coming to the screen that could not be sent: this request is read
-        // before the answer of the one sent now.
-        if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
+        // The server sends a client one request at a time: the one kept here is over. It is
+        // answered all the same, as one the server said ended.
+        self.lateUrlKept();
+        self.url_gate.read();
+        const there = self.url_gate.there(self.event_seq);
+        // Read while Velo was not there: the request behind it in the server's line was asked
+        // while Velo was away too, so the gate stays shut until that line is empty
+        // (`UrlOpen.Gate.refused`). A mark that is owed goes out after this request's answer.
+        defer {
+            if (!there) self.url_gate.refused();
+            if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
+        }
         const name = model.str(model.get(payload, "action")) orelse "";
         const url = model.str(model.get(model.get(payload, "args") orelse .null, "url"));
         const session = model.str(model.get(payload, "session_id"));
@@ -4300,7 +4323,7 @@ pub const Core = struct {
             .context = self.callContext(session, block),
             .pane = through != null,
             .soon = self.url_pace.soon(now),
-            .there = self.url_gate.there(),
+            .there = there,
         })) {
             .refuse => |refusal| self.replyPerformed(call, refusal),
             .hold => |refusal| {
@@ -4330,27 +4353,31 @@ pub const Core = struct {
         self.url_kept = .{ .text = text, .call_len = call.len, .requester = from, .kind = @tagName(target) };
     }
 
-    /// The mark of Velo coming to the screen. One that cannot be sent leaves Velo not there, and
+    /// A mark of Velo being on the screen. One that cannot be sent leaves Velo not there, and
     /// the core tries again when it reads a request (`UrlOpen.Gate.again`).
     fn sendScreenMark(self: *Core, mark: u64) void {
         if (!self.sendUrlMark(mark)) self.url_gate.unsent(mark);
     }
 
-    /// A mark is a `server.whoami` sent for its answer's place alone: the answer comes after
-    /// everything the server sent this client before it read the mark.
+    /// A mark is a `server.whoami` sent for its answer's count alone (`seq`): the server made
+    /// the events up to that count before it read the mark.
     fn sendUrlMark(self: *Core, mark: u64) bool {
         return self.sendRequest(protocol.methods.whoami, &.{}, .{ .url_mark = mark });
     }
 
-    /// The server answered a mark (`UrlOpen.Gate.answered`). For the mark of the request kept
-    /// here: the server has not said that the request ended, so its caller still waited when
-    /// the server read the mark, and the app gets the request.
-    fn urlMarked(self: *Core, mark: u64) void {
-        if (self.url_gate.answered(mark) != .checked) return;
+    /// The server answered a mark with the count `seq` (`UrlOpen.Gate.answered`). For the mark of
+    /// the request kept here: once the events up to that count are read and none said that the
+    /// request ended, its caller still waited when the server read the mark.
+    fn urlMarked(self: *Core, mark: u64, seq: i64) void {
+        if (self.url_gate.answered(mark, seq, self.event_seq) == .checked) self.urlPassed();
+    }
+
+    /// The request kept here was not over when the server read its mark: the app gets it.
+    fn urlPassed(self: *Core) void {
         const kept = self.url_kept orelse return;
         self.url_kept = null;
         // Velo left the screen meanwhile.
-        if (!self.url_gate.there()) {
+        if (!self.url_gate.open()) {
             defer kept.free(self.gpa);
             return self.replyPerformed(kept.call(), url_open.was_away);
         }
@@ -4358,24 +4385,34 @@ pub const Core = struct {
     }
 
     /// A `client_performed` event: a `client.perform` request of some client ended. The event
-    /// scope `all` brings every client's. One of this client, for this action and from the
-    /// requester of the request kept here, says that request is over: its caller's wait ran
+    /// scope `all` brings every client's. One of this client says that the server's line of
+    /// requests to it moves on (`UrlOpen.Gate.ended`). One for this action and from the
+    /// requester of the request kept here says that request is over: its caller's wait ran
     /// out before this phone read it. The event names no call, and requests of one requester
     /// that wait in line could be told apart by nothing else. So the request is answered all
     /// the same: the server drops an answer to a call that is over (`not_found`), and a caller
     /// that waits after all hears why nothing opened.
     fn performEnded(self: *Core, payload: json.Value) void {
-        const kept = self.url_kept orelse return;
         if (!self.isMe(model.str(model.get(payload, "client_id")))) return;
+        if (self.url_gate.ended()) |mark| self.sendScreenMark(mark);
+        const kept = self.url_kept orelse return;
         if (!std.mem.eql(u8, model.str(model.get(payload, "action")) orelse "", url_open.action)) return;
         const requester = model.str(model.get(model.get(payload, "requester") orelse .null, "client_id")) orelse "";
         if (!std.mem.eql(u8, requester, kept.requester)) return;
+        self.lateUrlKept();
+    }
+
+    /// The request kept here is over. It is answered: the server drops an answer to a call
+    /// that ended, and a caller that waits after all hears why nothing opened.
+    fn lateUrlKept(self: *Core) void {
+        const kept = self.url_kept orelse return;
         self.url_kept = null;
         defer kept.free(self.gpa);
         self.url_gate.over();
         self.replyPerformed(kept.call(), url_open.too_late);
     }
 
+    /// The link dropped: the request kept here has no call to answer.
     fn dropUrlKept(self: *Core) void {
         if (self.url_kept) |kept| kept.free(self.gpa);
         self.url_kept = null;
