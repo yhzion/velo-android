@@ -49,12 +49,15 @@ class RuleWrapperOrderTest {
             compared++
             val owner = types.filter { it.file == call.file && d.at in it.body }.minByOrNull { it.body.last - it.body.first }
             if (owner == null) { problems += "${call.file}: override fun $name is in no class or object"; continue }
-            val inherited = inheritedFunctions(owner, name, problems)
+            val unread = mutableListOf<String>()
+            val inherited = inheritedFunctions(owner, name, unread)
             if (inherited.none { it == d.params }) {
                 problems += "${call.file}: ${owner.name}.$name(${d.params.joinToString()}) is not the order of its supertypes ${owner.supers}, which have ${inherited.ifEmpty { "no $name" }}"
+                // A supertype that is in none of the sources (AutoCloseable) matters only when the function was not found without it.
+                problems += unread
             }
         }
-        assertTrue("the wrappers are found ($compared overrides compared)", compared >= 52)
+        assertEquals("overrides compared: a wrapper was added or removed, so change OVERRIDES to the new number", OVERRIDES, compared)
         assertEquals("an override names its parameters in another order than the interface it implements:\n" + problems.joinToString("\n"), emptyList<String>(), problems)
     }
 
@@ -72,12 +75,12 @@ class RuleWrapperOrderTest {
                 if (violations(swapped).isEmpty()) missed += "${call.file}: ${call.key}: ${params[i].name} and ${params[j].name}"
             }
         }
-        assertTrue("the calls are found ($swaps swaps tried)", swaps >= SWAPS)
+        assertEquals("swaps tried: a call was added or removed, so change SWAPS to the new number", SWAPS, swaps)
         assertEquals("a swap no check notices:\n" + missed.joinToString("\n"), emptyList<String>(), missed)
     }
 
     @Test fun everyFunctionWithTwoParametersOfOneTypeIsCalledAndRead() {
-        assertTrue("the calls are found (${checkedCalls().size})", checkedCalls().size >= CALLS)
+        assertEquals("calls read: a call was added or removed, so change CALLS to the new number", CALLS, checkedCalls().size)
         val read = checkedCalls().map { it.key }.toSet()
         val wanted = externals.filter { (key, params) -> key !in NOT_WRAPPED && params.groupBy { it.type }.any { it.value.size > 1 } }.keys
         assertEquals("a function the wrappers hand arguments to, with none read", emptySet<String>(), wanted - read)
@@ -88,7 +91,7 @@ class RuleWrapperOrderTest {
     @Test fun everyPlaceThatNamesANativeObjectIsAParsedCallOrADeclaration() {
         val places = sources.flatMap { (file, text) -> unaccounted(file, text) }
         assertEquals("a place that names an object of external funs in a form this test does not read:\n" + places.joinToString("\n"), emptyList<String>(), places)
-        assertTrue("the objects are found (${externals.keys.map { it.substringBefore('.') }.toSet().size})", externals.keys.map { it.substringBefore('.') }.toSet().size >= OBJECTS)
+        assertEquals("objects of external funs: one was added or removed, so change OBJECTS to the new number", OBJECTS, owners.size)
     }
 
     @Test fun theFormsTheParsersDoNotReadAreCaught() {
@@ -100,8 +103,11 @@ class RuleWrapperOrderTest {
             import io.github.yhzion.velo.FloatMoveNative as Native
             fun c() = FloatMoveNative::gone
             fun d() = x.FloatMoveNative.gone(was, slop, travel)
+            import io.github.yhzion.velo.FloatMoveNative.gone
+            import io.github.yhzion.velo.FloatMoveNative.*
+            fun e() = gone(was, slop, travel)
         """.trimIndent()
-        assertEquals(listOf(1, 2, 4, 5, 6), unaccounted("sample.kt", unread).map { it.substringAfter("sample.kt:").substringBefore(':').toInt() })
+        assertEquals(listOf(1, 2, 4, 5, 6, 7, 8), unaccounted("sample.kt", unread).map { it.substringAfter("sample.kt:").substringBefore(':').toInt() })
         val read = """
             package a
             import io.github.yhzion.velo.FloatMoveNative
@@ -223,11 +229,14 @@ class RuleWrapperOrderTest {
         if (m.range.first >= 2 && text.startsWith("::", m.range.first - 2)) return@mapNotNull null // `Foo::class`
         var i = m.range.last + 1
         var depth = 0
+        var angle = 0
         var colon = -1
         while (i < text.length) {
             val c = text[i]
             if (c == '(') depth++ else if (c == ')') depth--
-            if (depth == 0 && c == ':' && colon < 0 && !text.startsWith("::", i)) colon = i
+            // `class X<T : B> : I`: the colon inside the brackets is the bound's.
+            if (depth == 0 && c == '<') angle++ else if (depth == 0 && c == '>' && text[i - 1] != '-' && angle > 0) angle--
+            if (depth == 0 && angle == 0 && c == ':' && colon < 0 && !text.startsWith("::", i)) colon = i
             if (depth == 0 && c == '{') break
             if (depth == 0 && c == '\n') {
                 val before = text.substring(0, i).trimEnd().lastOrNull()
@@ -304,7 +313,8 @@ class RuleWrapperOrderTest {
             val rest = text.substring(m.range.last + 1)
             val ok = at in parsed ||
                 Regex("""^\s*object\s+$name\b""").containsMatchIn(line) ||
-                (line.trimStart().startsWith("import ") && !Regex("""\bas\b""").containsMatchIn(line)) ||
+                // An import that ends with the object: `import a.b.Owner.member` leaves a call with no object in it, and `as` renames it.
+                Regex("""^\s*import\s+[\w.]*\b$name\s*$""").containsMatchIn(line) ||
                 Regex("""^\.[A-Z][A-Z0-9_]*\b(?!\()""").containsMatchIn(rest)
             if (!ok) places += "$file:${text.substring(0, at).count { it == '\n' } + 1}: ${line.trim()}"
         }
@@ -413,10 +423,14 @@ class RuleWrapperOrderTest {
         /** `Object.function(`, not after a dot, with the app's package before it or not. */
         val CALL = Regex("""(?<![\w.])(?:io\.github\.yhzion\.velo\.(?:core\.)?)?(\w+)\.(\w+)\(""")
 
-        /** What there is now, as a floor: fewer means the files are no longer read as they were. */
+        /**
+         * What there is now, exactly: a number that differs means the files are no longer read as they were, or a call,
+         * a wrapper or an object was added or removed, and then the one who did changes the number with it.
+         */
         const val CALLS = 85
         const val SWAPS = 298
         const val OBJECTS = 17
+        const val OVERRIDES = 52
 
         /**
          * Where a wrapper hands on a value under another name than the parameter's: what the argument is, as written (a
