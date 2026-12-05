@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Dragging a floating pane, its corner, or a pane you pull off its layout along one side no longer snaps the other side into place when your finger wavers.
 - A floating pane's place or size that the remote did not take now goes back even while the pane keeps changing. A touch between the panes of a split floating pane no longer reaches the pane below.
 - A session no longer stays blank when the remote never answers the request to join it. Velo tells you after about 17 seconds, and selecting the session or one of its tabs asks again.
+- A home screen shortcut to a session whose join the remote never answered now offers Try Again instead of leaving it at "Loading…", and opening the shortcut again asks again.
 
 ## 2.26.0 - 2026-12-05
 
