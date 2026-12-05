@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -78,6 +80,8 @@ class PaneFloatMoveTest {
     /** As the workspace passes them: no controls while the connection is down, no handles then or while the overview is open. */
     private var linked by mutableStateOf(true)
     private var handled by mutableStateOf(true)
+    /** Something above the panes takes each touch before the handle has it, as a gesture of the screen around them does. */
+    private var taken = false
 
     private val tiled = LayoutNode(block = "a")
     private fun floating(x: Float = 0.15f, y: Float = 0.15f) = FloatingLayer("f", x, y, 0.7f, 0.7f, layer = "layer:f")
@@ -101,7 +105,14 @@ class PaneFloatMoveTest {
             view = LocalView.current
             CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalLayoutDirection provides direction) {
                 VeloTheme {
-                    Box(Modifier.size(width, height)) {
+                    Box(Modifier.size(width, height).pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (taken) event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }) {
                         WindowPanes(conn, window, "f", 4.dp, 4.dp, input, preview = preview, controls = linked, haptics = haptics,
                             handles = if (handled) PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}) else null,
                             returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
@@ -351,6 +362,60 @@ class PaneFloatMoveTest {
         assertEquals(listOf("f"), presses)
         assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
         assertEquals(emptyList<String>(), moves())
+    }
+
+    @Test fun aFingerThatLeavesTheHandleWithinTheSlopIsNoTapAndNoDrag() {
+        show(one)
+        handle(2).performTouchInput {
+            assertTrue(viewConfiguration.touchSlop > 4f)
+            // Down at the handle's left edge, and off it by less than the slop: as the library's tap, it is over.
+            down(Offset(1f, centerY))
+            moveBy(Offset(-4f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
+        assertEquals(emptyList<String>(), moves())
+        // The next touch is a touch of its own.
+        handle(2).performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("f"), taps)
+    }
+
+    @Test fun aTouchTakenFromTheHandleIsNoTapAndEndsADragWithNothingSent() {
+        show(one)
+        // Before the slop: the finger's lift is not the handle's tap.
+        handle(2).performTouchInput { down(center) }
+        taken = true
+        handle(2).performTouchInput {
+            moveBy(Offset(2f, 1f))
+            up()
+        }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        // Mid-drag: the drag is over, nothing is sent and the pane is back where the state has it.
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        taken = true
+        handle(2).performTouchInput { moveBy(Offset(5f, 5f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        handle(2).performTouchInput { up() }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(60.dp to 90.dp, paneAt(2))
     }
 
     @Test fun aTiledPanesHandleHasNoDrag() {
