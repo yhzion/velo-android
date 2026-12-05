@@ -759,7 +759,9 @@ lists each session's tabs.
     (`link_probe_ms`, `link_dead_ms`). A lost request is given up as a failed one: its
     answer, should it come later, is dropped, and selecting the session asks again.
     Without a view `no_answer` is reported; with one the screen is there, nothing is
-    said, and the next `session_view_changed` asks again. The writer wakes for it only
+    said, and the next `session_view_changed` asks again. So does selecting the session
+    again while a newer revision than the view's is known and no request is on its way
+    (an update lost or refused). The writer wakes for it only
     while one is on its way (at its time, and once the server read it); with the view
     held nothing is timed. 15 s and 2 s are under a home-screen shortcut's wait (20 s),
     so the Try Again it offers then asks again. It is not sent again by itself: a server

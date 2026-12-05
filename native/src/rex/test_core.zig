@@ -5739,9 +5739,11 @@ test "Core: a link back from a stall brings the events made meanwhile before the
     defer core.destroy();
     const own = try requestId(core, view_method, "\"session:b\"");
 
-    _ = ageView(core, 20_000, null);
+    const now = ageView(core, 20_000, null);
     try chatter(core);
     try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+    // The writer's turn: the list is asked, nothing given up.
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     try answer(core, own, try screenOfB(a, 8));
     try testing.expect(holdsView(core));
@@ -5759,8 +5761,9 @@ test "Core: a link back from a stall brings the events made meanwhile before an 
     defer core.destroy();
     const update = try requestId(core, view_method, "\"session:b\"");
 
-    _ = ageView(core, 20_000, null);
+    const now = ageView(core, 20_000, null);
     try chatter(core);
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     try answer(core, update, try screenOfB(a, 9));
     try testing.expectEqual(@as(?i64, 9), heldRevision(core));
@@ -5787,6 +5790,34 @@ test "Core: a lost update of a held view is reported nowhere, and the next chang
     try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
     try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 10));
     try testing.expectEqual(@as(?i64, 10), heldRevision(core));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a held view whose update was lost is asked for again when its session is selected again, once (#600)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+    // While the update is on its way a tap asks nothing.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+
+    // Lost: revision 9 is known, the view is at 7. A tap (the shortcut's Try Again, the
+    // session in the sidebar) asks for it again, once.
+    const now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expectEqual(@as(?i64, 9), heldRevision(core));
+    // The view is what the server last said: a tap asks nothing.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 

@@ -59,7 +59,9 @@ pub const view_lost_ms = 15_000;
 /// The server read a view request once it answered one sent after it on the same link:
 /// a link keeps the order of what it carries, however long it stalled. The view's own
 /// answer may still be a moment behind, since the server answers requests side by side;
-/// past this it is lost. It does not wait on the network, only on the server.
+/// past this, counted from when that later answer came, it is lost. A link that stalls
+/// again for longer between the two answers has the request given up early, as a failed
+/// one: selecting the session asks again.
 pub const view_after_ms = 2_000;
 
 /// What the writer does when it has nothing to send (`Core.watchLink`).
@@ -1393,7 +1395,11 @@ pub const Core = struct {
         defer self.release();
         if (self.quit or session.len == 0) return;
         if (self.isSelected(session)) {
-            if (self.view == null) self.showSelected();
+            if (self.view) |v| {
+                // A newer revision is known and nothing is on its way: its update was lost
+                // or refused. The user asks for it now (#600).
+                if (v.revision < self.want_revision and !self.view_inflight) self.requestView();
+            } else self.showSelected();
             return;
         }
         // Before the list is known this is a wish; the bootstrap answer decides.
