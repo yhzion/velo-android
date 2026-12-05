@@ -1981,3 +1981,27 @@ test "stateJson: no floatingLayouts while no floating layer has a split (#572)" 
     try testing.expectEqual(@as(usize, 1), model.items(model.get(window, "floating")).len);
     try testing.expect(model.get(window, "floatingLayouts") == null);
 }
+
+test "parseView: a floating layer with a split and no box of its own has no tree (#594)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Rex gives every floating layer `bounds`. One with neither `bounds` nor a `rect` at its layout's root has only
+    // its panes' places: the app would lay the tree out in the first pane's box.
+    const panes = "\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5," ++
+        "\"before\":{\"rect\":[0.1,0.1,0.3,0.6],\"block_id\":\"block:x\"},\"after\":{\"rect\":[0.4,0.1,0.3,0.6],\"block_id\":\"block:y\"}}";
+    const blocks = "\"blocks\":[{\"block_id\":\"block:x\"},{\"block_id\":\"block:y\"}]";
+    const view = try model.parseView(a, try parseValue(a, "{\"session_id\":\"session:s\",\"revision\":1,\"windows\":[{\"window_id\":\"window:w\",\"layers\":[" ++
+        "{\"layer_id\":\"layer:n\",\"kind\":\"floating\",\"layout\":{" ++ panes ++ "}," ++ blocks ++ "}," ++
+        "{\"layer_id\":\"layer:r\",\"kind\":\"floating\",\"layout\":{\"rect\":[0.1,0.1,0.6,0.6]," ++ panes ++ "}," ++ blocks ++ "}]}]}"));
+    const w = view.windows[0];
+    // The panes of both are drawn, each where the server puts it.
+    try testing.expectEqual(@as(usize, 4), w.floating.len);
+    try testing.expectEqual(@as(?[4]f64, null), w.floating[0].bounds);
+    try testing.expectEqual(@as(?[4]f64, null), w.floating[1].bounds);
+    try testing.expectApproxEqAbs(@as(f32, 0.4), w.floating[1].x, 1e-6);
+    // The tree goes along for the layer whose layout names its box, and for that one alone.
+    try testing.expectEqual(@as(usize, 1), w.floating_layouts.len);
+    try testing.expectEqualStrings("layer:r", w.floating_layouts[0].layer);
+    try testing.expectEqual([4]f64{ 0.1, 0.1, 0.6, 0.6 }, w.floating[2].bounds.?);
+}

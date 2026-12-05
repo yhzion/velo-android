@@ -795,6 +795,76 @@ class PaneTearOffTest {
         assertEquals(emptyList<String>(), ops("resizePane"))
     }
 
+    /** The overview opens while a tear waits (#597): the handles go, and the divider beside the pane still stays away. */
+    @Test fun aDividerBesideAPaneWhoseTearWaitsStaysAwayWhenTheHandlesGo() {
+        show(row)
+        tearsTo(0.5f, 0.5f)
+        fun dividers() = compose.onAllNodesWithContentDescription("Resize panes left and right").fetchSemanticsNodes().size
+        tearOffAndLetGo()
+        assertEquals(1, torn())
+        assertEquals(0, dividers())
+        // The overview takes the handles and leaves the controls.
+        handled = false
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        assertEquals(0, dividers())
+        // The wait is the pane area's: over, the divider is back.
+        outwait()
+        assertEquals(0, torn())
+        assertEquals(1, dividers())
+    }
+
+    /** A pull that is not off its layout yet hides no divider (#597): the pane only gives, and may still go back. */
+    @Test fun beforeThePaneIsOffItsLayoutTheDividerBesideItStays() {
+        show(row)
+        fake.tornAt = { _, _ -> false }
+        fun dividers() = compose.onAllNodesWithContentDescription("Resize panes left and right").fetchSemanticsNodes().size
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, dividers())
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(1, dividers())
+        assertEquals(emptyList<String>(), floats())
+    }
+
+    /**
+     * In a nested split only the dividers that name the torn pane go (#597): of pane 1 beside a column of panes 2 and 3,
+     * pane 3's tear hides the divider of the column and leaves the outer one, between panes 1 and 2. That one's band
+     * reaches over pane 3's dimmed place and still takes a drag there: the server takes that resize, of two tiled panes.
+     */
+    @Test fun inANestedSplitTheDividerThatDoesNotNameTheTornPaneStillDragsOverItsDimmedPlace() {
+        val c = LayoutNode(block = "c")
+        show(WindowInfo("w", layout = LayoutNode(dir = "row", ratio = 0.5f, first = a, second = LayoutNode(dir = "column", ratio = 0.5f, first = b, second = c))))
+        tearsTo(0f, 0f)
+        fun across() = compose.onAllNodesWithContentDescription("Resize panes left and right").fetchSemanticsNodes().size
+        fun upDown() = compose.onAllNodesWithContentDescription("Resize panes above and below").fetchSemanticsNodes().size
+        assertEquals(1 to 1, across() to upDown())
+        handle(3).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, floats().size)
+        assertEquals(1, dimmed())
+        assertEquals(1 to 0, across() to upDown())
+        // The outer band (184..216) lies over pane 3's place (202..400 by 302..600).
+        compose.onRoot().performTouchInput {
+            down(Offset(208f, 560f))
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(30f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, ops("resizePane").size)
+        assertTrue("\"before\":\"a\"" in ops("resizePane")[0] && "\"after\":\"b\"" in ops("resizePane")[0])
+    }
+
     /** On a screen of 2 px a dp the rules are asked in its px: the pane area is 800 by 1200 px. */
     @Config(qualifiers = "w400dp-h800dp-xhdpi")
     @Test fun theRulesAreAskedInThePxOfTheScreen() {

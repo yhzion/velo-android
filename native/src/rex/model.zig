@@ -17,7 +17,8 @@ pub const Layout = union(enum) {
 /// layer with a split holds several panes. Null when the server gave the layer no box.
 pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32, bounds: ?[4]f64 = null };
 /// A floating layer with a split (#572): its id and its layout, as a tiled layout is. A
-/// layer of one pane has none: it has no divider to drag.
+/// layer of one pane has none: it has no divider to drag. Nor has a layer the server gave
+/// no box (`Floating.bounds`): the layout is drawn in that box.
 pub const FloatingLayout = struct { layer: Id, layout: *Layout };
 pub const PaneAddress = struct { session: Id, window: Id, block: Id };
 /// A block of a minimized layer. It carries what a drawn `Block` does, so the app can name it.
@@ -199,8 +200,10 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
             const box = box64(get(layer, "bounds")) orelse box64(get(node, "rect"));
             for (floating.items[first..]) |*f| f.bounds = box;
             // A split's divider is dragged as a tiled one is: the layer's tree goes along (#572).
-            // A layer without an id is left out: the app tells the layers apart by it.
-            if (layer_id.len > 0) if (try parseLayout(arena, node, 0)) |tree| if (tree.* == .split)
+            // A layer without an id is left out: the app tells the layers apart by it. So is
+            // one without a box (#594): the app lays the tree out in the layer's box, and has
+            // only each pane's own place to draw then.
+            if (layer_id.len > 0 and box != null) if (try parseLayout(arena, node, 0)) |tree| if (tree.* == .split)
                 try floating_layouts.append(arena, .{ .layer = layer_id, .layout = tree });
         }
 
