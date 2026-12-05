@@ -23,6 +23,8 @@ class FakeFloatResizeRules : FloatResizeRules {
     /** The (extent, density, down) of each [least], in order. */
     val leasts = mutableListOf<Triple<Float, Float, Boolean>>()
     val drags = mutableListOf<Drag>()
+    /** The slop of each [drag], in order: one for each of [drags]. */
+    val slops = mutableListOf<Float>()
     val steps = mutableListOf<Step>()
     /** The (origin, size, least) of each [stop], in order. */
     val stops = mutableListOf<Triple<Float, Float, Float>>()
@@ -31,9 +33,10 @@ class FakeFloatResizeRules : FloatResizeRules {
         leasts += Triple(extent, density, down)
         return if (down) leastDown else leastAcross
     }
-    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, least: Float, mirrored: Boolean): Float {
+    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, least: Float, mirrored: Boolean): Float {
         val asked = Drag(origin, size, travel, extent, reach, least, mirrored)
         drags += asked
+        slops += slop
         return dragTo(asked)
     }
     override fun stop(origin: Float, size: Float, least: Float): Int? {

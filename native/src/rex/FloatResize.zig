@@ -123,17 +123,19 @@ pub fn snap(origin: f64, size: f64, least_size: f64, reach: f64) f64 {
 /// its end (the x axis in a right-to-left layout), where the grip is at the left and the
 /// finger's way to the right makes the box smaller.
 ///
-/// The axis the finger has not gone along at all keeps `size`, to the bit: a drag across is
-/// not a change of the height, whatever the least and the stops are. That is a travel of
-/// exactly 0. Any travel but 0, either way and however short (the app's px are fractions),
-/// has the edge snapped as on any drag, and one that began within reach of a stop is on it,
-/// as a move's box is on a place it began near (`FloatMove.drag`). And a box that was smaller than the least (another client's, or the
-/// area got short: with the keyboard up the least may be all the room) is not brought up
-/// to it at a touch. It follows the finger from the size it was, gets no smaller, and is a
-/// box like any other from the least on.
-pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, least_size: f64, mirrored: bool) f64 {
+/// The axis the finger has not gone along keeps `size`, to the bit: a drag across is not a
+/// change of the height, whatever the least and the stops are. That is a travel no farther
+/// than `slop` px, the touch slop, either way: the one rule a move has (`FloatMove.gone`,
+/// #592). A finger that goes across wavers, and a box that began within reach of a stop and
+/// off it stays off it. Past the slop the size is the whole travel from the one it was, and
+/// the edge snaps as on any drag; back within the slop it is the size it was again. And a
+/// box that was smaller than the least (another client's, or the area got short: with the
+/// keyboard up the least may be all the room) is not brought up to it at a touch. It
+/// follows the finger from the size it was, gets no smaller, and is a box like any other
+/// from the least on.
+pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, slop: f64, least_size: f64, mirrored: bool) f64 {
     if (!(extent > 0) or !std.math.isFinite(travel)) return fit(origin, size, least_size);
-    if (travel == 0 and size > 0 and size <= most(origin)) return size;
+    if (!float_move.gone(travel, slop) and size > 0 and size <= most(origin)) return size;
     const way = travel / extent;
     const to = size + (if (mirrored) -way else way);
     const lo = low(origin, least_size);
@@ -294,19 +296,19 @@ test "snap: the reach is an eighth of the way at most" {
 
 test "drag: the size follows the finger, from the least to the end, onto the stops" {
     // An axis 1000 px long, a reach of 30 px, a least of 200 px, a box from 0.15 that was 0.7 long.
-    try testing.expectEqual(@as(f64, 0.7), drag(0.15, 0.7, 0, 1000, 30, 0.2, false));
-    try expectNear(0.75, drag(0.15, 0.7, 50, 1000, 30, 0.2, false));
-    try expectNear(0.6, drag(0.15, 0.7, -100, 1000, 30, 0.2, false));
-    try testing.expectEqual(most(0.15), drag(0.15, 0.7, 125, 1000, 30, 0.2, false));
-    try testing.expectEqual(most(0.15), drag(0.15, 0.7, 4000, 1000, 30, 0.2, false));
-    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.7, -330, 1000, 30, 0.2, false));
-    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0.7, -4000, 1000, 30, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.7), drag(0.15, 0.7, 0, 1000, 30, 0, 0.2, false));
+    try expectNear(0.75, drag(0.15, 0.7, 50, 1000, 30, 0, 0.2, false));
+    try expectNear(0.6, drag(0.15, 0.7, -100, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(most(0.15), drag(0.15, 0.7, 125, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(most(0.15), drag(0.15, 0.7, 4000, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.7, -330, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0.7, -4000, 1000, 30, 0, 0.2, false));
     // Mirrored, the finger's way to the left makes the box larger.
-    try expectNear(0.75, drag(0.15, 0.7, -50, 1000, 30, 0.2, true));
-    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0.7, 4000, 1000, 30, 0.2, true));
+    try expectNear(0.75, drag(0.15, 0.7, -50, 1000, 30, 0, 0.2, true));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0.7, 4000, 1000, 30, 0, 0.2, true));
     // An axis with no length, or a travel that is no number, changes nothing.
-    try testing.expectEqual(@as(f64, 0.7), drag(0.15, 0.7, 50, 0, 30, 0.2, false));
-    try testing.expectEqual(@as(f64, 0.7), drag(0.15, 0.7, std.math.nan(f64), 1000, 30, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.7), drag(0.15, 0.7, 50, 0, 30, 0, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.7), drag(0.15, 0.7, std.math.nan(f64), 1000, 30, 0, 0.2, false));
 }
 
 test "drag: the axis the finger has not gone along keeps its size, and a box below the least is not brought up to it at a touch" {
@@ -315,36 +317,100 @@ test "drag: the axis the finger has not gone along keeps its size, and a box bel
     const short = least(300, 2.625, true);
     try testing.expectEqual(@as(f64, 1), short);
     // The finger goes across alone: the height is the one it was, to the bit, and not all the room.
-    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, 0, 300, 31.5, short, false));
-    // A finger that goes across wavers a few px down and up: the height goes with it, and no farther.
-    try expectNear(0.51, drag(0.3, 0.5, 3, 300, 31.5, short, false));
-    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, -3, 300, 31.5, short, false));
+    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, 0, 300, 31.5, 0, short, false));
+    // With no slop said, a finger that goes a few px down and up has gone: the height goes with it, and no farther.
+    try expectNear(0.51, drag(0.3, 0.5, 3, 300, 31.5, 0, short, false));
+    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, -3, 300, 31.5, 0, short, false));
     // It grows with the finger to all the room, and gets no smaller than it was.
-    try expectNear(0.6, drag(0.3, 0.5, 30, 300, 31.5, short, false));
-    try testing.expectEqual(most(0.3), drag(0.3, 0.5, 60, 300, 31.5, short, false));
-    try testing.expectEqual(most(0.3), drag(0.3, 0.5, 900, 300, 31.5, short, false));
-    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, -900, 300, 31.5, short, false));
+    try expectNear(0.6, drag(0.3, 0.5, 30, 300, 31.5, 0, short, false));
+    try testing.expectEqual(most(0.3), drag(0.3, 0.5, 60, 300, 31.5, 0, short, false));
+    try testing.expectEqual(most(0.3), drag(0.3, 0.5, 900, 300, 31.5, 0, short, false));
+    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, -900, 300, 31.5, 0, short, false));
     // A box another client made 0.05 tall, on an area 2000 px tall where the least is 0.1575.
     const lo = least(2000, 2.625, true);
     try expectNear(0.1575, lo);
-    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, 0, 2000, 31.5, lo, false));
-    try expectNear(0.06, drag(0.15, 0.05, 20, 2000, 31.5, lo, false));
-    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, -20, 2000, 31.5, lo, false));
-    try expectNear(0.06, drag(0.15, 0.05, -20, 2000, 31.5, lo, true));
+    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, 0, 2000, 31.5, 0, lo, false));
+    try expectNear(0.06, drag(0.15, 0.05, 20, 2000, 31.5, 0, lo, false));
+    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, -20, 2000, 31.5, 0, lo, false));
+    try expectNear(0.06, drag(0.15, 0.05, -20, 2000, 31.5, 0, lo, true));
     // From the least on it is a box like any other: it follows the finger, and a stop takes its edge.
-    try expectNear(0.2, drag(0.15, 0.05, 300, 2000, 31.5, lo, false));
-    try testing.expectEqual(at(.middle, 0.15, lo).?, drag(0.15, 0.05, 590, 2000, 31.5, lo, false));
-    try testing.expectEqual(most(0.15), drag(0.15, 0.05, 9000, 2000, 31.5, lo, false));
-    // A box in its range that begins within reach of a stop and off it (another client's size): it stays so only
-    // while the finger has not gone along the axis at all. A travel of one px puts its edge on the stop, whichever
-    // way the px went, as a move's place takes a box that begins within its reach (`FloatMove.drag`). A finger that
-    // goes across wavers, so such a box ends on the stop.
-    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, 0, 1000, 30, 0.2, false));
-    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.34, 1, 1000, 30, 0.2, false));
-    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.34, -1, 1000, 30, 0.2, false));
+    try expectNear(0.2, drag(0.15, 0.05, 300, 2000, 31.5, 0, lo, false));
+    try testing.expectEqual(at(.middle, 0.15, lo).?, drag(0.15, 0.05, 590, 2000, 31.5, 0, lo, false));
+    try testing.expectEqual(most(0.15), drag(0.15, 0.05, 9000, 2000, 31.5, 0, lo, false));
+    // A box in its range that begins within reach of a stop and off it (another client's size): it stays so
+    // while the finger has not gone along the axis. With no slop said that is a travel of 0 alone, and a travel of
+    // one px puts its edge on the stop, whichever way the px went. The app says its touch slop (the next test).
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, 0, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.34, 1, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(at(.middle, 0.15, 0.2).?, drag(0.15, 0.34, -1, 1000, 30, 0, 0.2, false));
     // A size that is none is fitted, as before.
-    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0, 0, 1000, 30, 0.2, false));
-    try testing.expectEqual(@as(f64, 0.2), drag(0.15, std.math.nan(f64), 0, 1000, 30, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0, 0, 1000, 30, 0, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.15, std.math.nan(f64), 0, 1000, 30, 0, 0.2, false));
+}
+
+test "drag: an axis the finger only wavers on keeps its size, and no stop takes its edge (#592)" {
+    // The px case the review probed: an axis 1000 px long, a reach of 30 px, a least of 200 px, a box from 0.15 that
+    // was 0.34 long, 10 px short of the middle line. With the touch slop of 8 px (a dp is a px) a px either way is
+    // no change, where it was a jump of 10 px onto the stop.
+    const middle = at(.middle, 0.15, 0.2).?;
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, 1, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, -1, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, 8, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, -8, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, -8, 1000, 30, 8, 0.2, true));
+    // Past the slop the finger has gone along the axis: the stop takes the edge from its reach, the same reach as
+    // ever, toward it and away.
+    try testing.expectEqual(middle, drag(0.15, 0.34, 9, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(middle, drag(0.15, 0.34, -9, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(middle, drag(0.15, 0.34, 9, 1000, 30, 8, 0.2, true));
+    try testing.expectEqual(middle, drag(0.15, 0.34, 39, 1000, 30, 8, 0.2, false));
+    try expectNear(0.381, drag(0.15, 0.34, 41, 1000, 30, 8, 0.2, false));
+    try expectNear(0.319, drag(0.15, 0.34, -21, 1000, 30, 8, 0.2, false));
+    // Back within the slop it is the size it was.
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, -5, 1000, 30, 8, 0.2, false));
+    // A box whose edge is on a stop leaves it where it did without a slop: past the reach.
+    for ([_]f64{ 0, 8 }) |slop| {
+        try testing.expectEqual(middle, drag(0.15, middle, 5, 1000, 30, slop, 0.2, false));
+        try testing.expectEqual(middle, drag(0.15, middle, 20, 1000, 30, slop, 0.2, false));
+        try testing.expectEqual(middle, drag(0.15, middle, -29, 1000, 30, slop, 0.2, false));
+        try expectNear(0.381, drag(0.15, middle, 31, 1000, 30, slop, 0.2, false));
+        try expectNear(0.319, drag(0.15, middle, -31, 1000, 30, slop, 0.2, false));
+    }
+    // A denser screen: 2.625 px a dp, a slop of 21 px and a reach of 31.5 px on an area 2000 px tall, where the least
+    // is 0.1575. The box from 0.15 was 0.34 tall, 20 px short of the middle line.
+    const lo = least(2000, 2.625, true);
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, 21, 2000, 31.5, 21, lo, false));
+    try testing.expectEqual(@as(f64, 0.34), drag(0.15, 0.34, -21, 2000, 31.5, 21, lo, false));
+    try testing.expectEqual(at(.middle, 0.15, lo).?, drag(0.15, 0.34, 22, 2000, 31.5, 21, lo, false));
+    try expectNear(0.329, drag(0.15, 0.34, -22, 2000, 31.5, 21, lo, false));
+    // A box below the least keeps its size through a waver too, and follows the finger from the slop on.
+    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, 20, 2000, 31.5, 21, lo, false));
+    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, -20, 2000, 31.5, 21, lo, false));
+    try expectNear(0.065, drag(0.15, 0.05, 30, 2000, 31.5, 21, lo, false));
+    try testing.expectEqual(@as(f64, 0.05), drag(0.15, 0.05, -30, 2000, 31.5, 21, lo, false));
+    // With the keyboard up the least is all the room: a waver does not bring the box up to it.
+    const short = least(300, 2.625, true);
+    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, 3, 300, 31.5, 21, short, false));
+    try testing.expectEqual(@as(f64, 0.5), drag(0.3, 0.5, -21, 300, 31.5, 21, short, false));
+    try expectNear(0.6, drag(0.3, 0.5, 30, 300, 31.5, 21, short, false));
+    // A size that is none is fitted within the slop as at 0, and a box longer than its room is brought in.
+    try testing.expectEqual(@as(f64, 0.2), drag(0.15, 0, 3, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.15, std.math.nan(f64), 3, 1000, 30, 8, 0.2, false));
+    try testing.expectEqual(most(0.15), drag(0.15, 0.95, 3, 1000, 30, 8, 0.2, false));
+}
+
+test "drag: a move and a resize take the same travel for a finger that has gone along the axis (#592)" {
+    // One rule (`FloatMove.gone`): with no reach and no least, a box moves or changes its size exactly where the
+    // finger has gone along the axis, for every travel around the slop and for every slop.
+    for ([_]f64{ 0, 8, 16, 21 }) |slop| {
+        var travel: f64 = -40;
+        while (travel <= 40) : (travel += 0.5) {
+            const has = float_move.gone(travel, slop);
+            try testing.expectEqual(has, float_move.drag(0.1, 0.5, travel, 1000, 0, slop, false) != 0.1);
+            try testing.expectEqual(has, drag(0.1, 0.5, travel, 1000, 0, slop, 0, false) != 0.5);
+            try testing.expectEqual(has, @abs(travel) > slop);
+        }
+    }
 }
 
 test "step: the least, the middle and the end, one at a time" {

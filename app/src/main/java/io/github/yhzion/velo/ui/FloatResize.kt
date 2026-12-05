@@ -13,6 +13,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -33,7 +34,7 @@ import kotlin.math.roundToInt
 
 /**
  * The rules of resizing a floating layer, one axis at a time: origins (where the box starts), sizes and leasts are
- * fractions of the pane area, travels, extents and reaches are px. The app's are the core's
+ * fractions of the pane area, travels, extents, reaches and slops are px. The app's are the core's
  * ([NativeFloatResizeRules], `native/src/rex/FloatResize.zig`); a JVM test, which cannot load the core, provides its
  * own through [LocalFloatResizeRules]. The moving edge of a box has two stops: 0 on the area's middle line, 1 on its
  * end edge.
@@ -44,9 +45,10 @@ interface FloatResizeRules {
     /**
      * The size a finger's drag gives a box that starts at [origin] and was [size] long: the finger has gone [travel]
      * px along an axis [extent] px long, the box is no smaller than [least] and ends on the axis, and a stop takes
-     * its edge from [reach] px away. [mirrored]: the axis is drawn from its end (x in a right-to-left layout).
+     * its edge from [reach] px away. An axis the finger has gone no farther along than [slop] px keeps its size: a
+     * waver changes and snaps nothing. [mirrored]: the axis is drawn from its end (x in a right-to-left layout).
      */
-    fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, least: Float, mirrored: Boolean): Float
+    fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, least: Float, mirrored: Boolean): Float
     /** The stop the moving edge of a box from [origin], [size] long, is on; null off both. */
     fun stop(origin: Float, size: Float, least: Float): Int?
     /** The next of the box's sizes that is [larger], or smaller; [size] itself when there is none. */
@@ -56,8 +58,8 @@ interface FloatResizeRules {
 /** The core's rules ([FloatResizeNative]). */
 object NativeFloatResizeRules : FloatResizeRules {
     override fun least(extent: Float, density: Float, down: Boolean) = FloatResizeNative.least(extent, density, down)
-    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, least: Float, mirrored: Boolean) =
-        FloatResizeNative.drag(origin, size, travel, extent, reach, least, mirrored)
+    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, least: Float, mirrored: Boolean) =
+        FloatResizeNative.drag(origin, size, travel, extent, reach, slop, least, mirrored)
     override fun stop(origin: Float, size: Float, least: Float) = FloatResizeNative.stop(origin, size, least).takeIf { it != FloatResizeNative.NO_STOP }
     override fun step(origin: Float, size: Float, least: Float, larger: Boolean) = FloatResizeNative.step(origin, size, least, larger)
 }
@@ -101,16 +103,16 @@ internal fun carriesGrip(floats: List<FloatingLayer>, f: FloatingLayer, focused:
 /** What a screen reader hears of how large a floating pane is: its share of the pane area each way. */
 internal fun floatSizeSaid(size: Size): String = "${(size.width * 100).roundToInt()}% wide, ${(size.height * 100).roundToInt()}% tall"
 
-/** What changes under a resize while its grip stays: read as each event comes. */
-private class ResizeFrame(val server: LayerBox, val area: IntSize, val rtl: Boolean, val reach: Float, val density: Float, val haptics: Boolean)
+/** What changes under a resize while its grip stays: read as each event comes. [slop] is the touch slop, in px. */
+private class ResizeFrame(val server: LayerBox, val area: IntSize, val rtl: Boolean, val reach: Float, val slop: Float, val density: Float, val haptics: Boolean)
 
 /**
  * The resize of the floating layer [layer] by its corner grip (#571), its box [server] in the state, in a pane area of
- * [area] px. A drag follows the finger by the rules from where the box is drawn ([moves]), feels each stop its edge
- * comes onto ([Feel.Step], as a move's place), and on release sends the size it has. A step (a screen reader's action)
- * sends the next size that way on its axis. A second finger anywhere in the tab ([fingers]) ends a drag with nothing
- * sent. The size sent stays drawn until the state has it, or for [FloatMoveWaitMs] when the server refused it
- * ([FloatSizes]).
+ * [area] px. A drag follows the finger by the rules from where the box is drawn ([moves]), along each axis the finger
+ * has gone farther than the touch slop (#592, as a move), feels each stop its edge comes onto ([Feel.Step], as a
+ * move's place), and on release sends the size it has. A step (a screen reader's action) sends the next size that way
+ * on its axis. A second finger anywhere in the tab ([fingers]) ends a drag with nothing sent. The size sent stays
+ * drawn until the state has it, or for [FloatMoveWaitMs] when the server refused it ([FloatSizes]).
  */
 @Composable
 internal fun rememberFloatResize(
@@ -119,7 +121,8 @@ internal fun rememberFloatResize(
     val rules = LocalFloatResizeRules.current
     val view = LocalView.current
     val density = LocalDensity.current
-    val frame by rememberUpdatedState(ResizeFrame(server, area, LocalLayoutDirection.current == LayoutDirection.Rtl, with(density) { SnapReach.toPx() }, density.density, haptics))
+    val slop = LocalViewConfiguration.current.touchSlop
+    val frame by rememberUpdatedState(ResizeFrame(server, area, LocalLayoutDirection.current == LayoutDirection.Rtl, with(density) { SnapReach.toPx() }, slop, density.density, haptics))
     return remember(conn, moves, sizes, layer, rules, view, fingers) {
         var origin = Offset.Zero
         var began = Size.Zero
@@ -143,8 +146,8 @@ internal fun rememberFloatResize(
             onDrag = { travel ->
                 val f = frame
                 val size = Size(
-                    rules.drag(origin.x, began.width, travel.x, f.area.width.toFloat(), f.reach, leastAcross(f), f.rtl),
-                    rules.drag(origin.y, began.height, travel.y, f.area.height.toFloat(), f.reach, leastDown(f), false),
+                    rules.drag(origin.x, began.width, travel.x, f.area.width.toFloat(), f.reach, f.slop, leastAcross(f), f.rtl),
+                    rules.drag(origin.y, began.height, travel.y, f.area.height.toFloat(), f.reach, f.slop, leastDown(f), false),
                 )
                 sizes.follow(layer, size)
                 val (a, d) = stops(origin, size, f)

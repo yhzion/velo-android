@@ -20,15 +20,18 @@ class FakeFloatMoveRules : FloatMoveRules {
     var settleTo: (position: Float) -> Float = { it }
 
     val drags = mutableListOf<Drag>()
+    /** The slop of each [drag], in order: one for each of [drags]. */
+    val slops = mutableListOf<Float>()
     val steps = mutableListOf<Step>()
     /** The (position, size) of each [settle], in order. */
     val settles = mutableListOf<Pair<Float, Float>>()
     /** The (position, size, mirrored) of each [place], in order. */
     val places = mutableListOf<Triple<Float, Float, Boolean>>()
 
-    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, mirrored: Boolean): Float {
+    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, mirrored: Boolean): Float {
         val asked = Drag(origin, size, travel, extent, reach, mirrored)
         drags += asked
+        slops += slop
         return dragTo(asked)
     }
     override fun place(position: Float, size: Float, mirrored: Boolean): Int? {

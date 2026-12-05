@@ -849,4 +849,109 @@ class PaneFloatMoveTest {
         assertEquals(listOf("Move Pane to Tab…"), actions(2).map { it.label })
         assertEquals(emptyList<Triple<Float, Float, Boolean>>(), fake.places)
     }
+
+    /**
+     * The pane is let go where the finger lifted (#596). The lift carries a place of its own: the system's last move
+     * may be a place it predicted ahead of the finger, or one the finger had passed before it lifted.
+     */
+    @Test fun aPaneIsLetGoWhereTheFingerLiftedAndNotWhereItsLastMoveWas() {
+        show(one)
+        // The rules' answers for where the finger lifts, (60, 100) px from where it went down, and another for any other travel.
+        fake.dragTo = { if (it.extent == 400f && it.travel == 60f) 0.3f else if (it.extent == 600f && it.travel == 100f) 0.25f else 0.1f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(50f, 70f))
+        }
+        compose.waitForIdle()
+        assertEquals(80f, fake.drags[fake.drags.size - 2].travel)
+        assertEquals(70f, fake.drags.last().travel)
+        assertEquals(40.dp to 60.dp, paneAt(2))
+        handle(2).performTouchInput {
+            // The finger lifts 20 px back and 30 px farther down than its last move said, and no move says so.
+            updatePointerBy(0, Offset(-20f, 30f))
+            up()
+        }
+        compose.waitForIdle()
+        // The rules were asked for the lift, and what they gave for it is what was sent and is drawn.
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 60f, 400f, 12f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 100f, 600f, 12f, false), fake.drags.last())
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.3,"y":0.25}"""), moves())
+        assertEquals(120.dp to 150.dp, paneAt(2))
+        assertEquals(emptyList<String>(), taps)
+    }
+
+    /** A lift that is where the last move was changes nothing: the place sent is that move's. */
+    @Test fun aLiftWhereTheLastMoveWasSendsThatMovesPlace() {
+        show(one)
+        fake.dragTo = { if (it.extent == 400f && it.travel == 80f) 0.3f else if (it.extent == 600f && it.travel == 70f) 0.25f else 0.1f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(50f, 70f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.3,"y":0.25}"""), moves())
+    }
+
+    /** A drag that is cut short as the finger lifts elsewhere sends nothing: the lift's place is a drop's alone. */
+    @Test fun aLiftSomethingElseTookMovesNothing() {
+        show(one)
+        fake.dragTo = { 0.3f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+        }
+        compose.waitForIdle()
+        val asked = fake.drags.size
+        taken = true
+        handle(2).performTouchInput {
+            updatePointerBy(0, Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    /** The rules are told the touch slop in px, on each axis (#592): how far a finger that means to stay wavers. */
+    @Test fun theRulesAreToldTheTouchSlop() {
+        show(one)
+        var slop = 0f
+        handle(2).performTouchInput {
+            slop = viewConfiguration.touchSlop
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(20f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The slop of this screen (Robolectric's is 16 dp, a device's 8 dp), and not the reach of a place (12 dp).
+        assertEquals(16f, slop)
+        assertTrue(fake.drags.size >= 4)
+        assertEquals(List(fake.drags.size) { slop }, fake.slops)
+    }
+
+    /** Where a dp is two px the lift's place is the screen's px as a move's is, and the slop the same dp, twice the px (#596, #592). */
+    @Config(qualifiers = "+xhdpi")
+    @Test fun onADenseScreenThePaneIsLetGoWhereTheFingerLiftedAndTheRulesAreToldTheSlopInPx() {
+        show(one)
+        // The pane area is 800 by 1200 px here.
+        fake.dragTo = { if (it.extent == 800f && it.travel == 120f) 0.3f else if (it.extent == 1200f && it.travel == 200f) 0.25f else 0.1f }
+        handle(2).performTouchInput {
+            assertEquals(32f, viewConfiguration.touchSlop)
+            down(center)
+            moveBy(Offset(60f, 0f))
+            moveBy(Offset(100f, 140f))
+            updatePointerBy(0, Offset(-40f, 60f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 120f, 800f, 24f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 200f, 1200f, 24f, false), fake.drags.last())
+        assertEquals(List(fake.drags.size) { 32f }, fake.slops)
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.3,"y":0.25}"""), moves())
+    }
 }

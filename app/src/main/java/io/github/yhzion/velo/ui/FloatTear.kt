@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -160,8 +161,8 @@ private fun LayoutCoordinates.findRootCoordinates(): LayoutCoordinates {
 /** A tiled pane's tear-off, as its card takes it ([rememberFloatTear]): what its handle does, and where its pull is kept. */
 internal class PaneTear(val tears: FloatTears, val handle: PaneHandleTear)
 
-/** What changes under a pull while its handle stays: read as each event comes. */
-private class TearFrame(val rtl: Boolean, val reach: Float, val gap: Float, val density: Float, val haptics: Boolean)
+/** What changes under a pull while its handle stays: read as each event comes. [slop] is the touch slop, in px. */
+private class TearFrame(val rtl: Boolean, val reach: Float, val slop: Float, val gap: Float, val density: Float, val haptics: Boolean)
 
 /**
  * The tear-off of the tiled pane [block] by its handle (#573), its tab's panes [gap] apart. A pull gives a little with
@@ -179,8 +180,9 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
     val rules = LocalFloatMoveRules.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val slop = LocalViewConfiguration.current.touchSlop
     val frame by rememberUpdatedState(with(density) {
-        TearFrame(LocalLayoutDirection.current == LayoutDirection.Rtl, SnapReach.toPx(), gap.toPx(), density.density, haptics)
+        TearFrame(LocalLayoutDirection.current == LayoutDirection.Rtl, SnapReach.toPx(), slop, gap.toPx(), density.density, haptics)
     })
     return remember(conn, tears, block, rules, view, fingers) {
         var tear: FloatTear? = null
@@ -211,8 +213,8 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
                 val width = area.width.toFloat()
                 val height = area.height.toFloat()
                 val at = Offset(
-                    rules.drag(rules.under(down.x, width, size, 0.5f, held.x, f.rtl), size, travel.x, width, f.reach, f.rtl),
-                    rules.drag(rules.under(down.y, height, size, 0f, held.y, false), size, travel.y, height, f.reach, false),
+                    rules.drag(rules.under(down.x, width, size, 0.5f, held.x, f.rtl), size, travel.x, width, f.reach, f.slop, f.rtl),
+                    rules.drag(rules.under(down.y, height, size, 0f, held.y, false), size, travel.y, height, f.reach, f.slop, false),
                 )
                 val c = rules.place(at.x, size, f.rtl)
                 val r = rules.place(at.y, size, false)

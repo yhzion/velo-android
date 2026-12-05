@@ -985,4 +985,102 @@ class PaneFloatResizeTest {
         assertEquals(0.2f, fake.drags.last().least)
         assertEquals(300f, fake.drags.last().extent)
     }
+
+    /**
+     * The pane keeps the size it had where the finger lifted (#596), as a moved pane is let go there: the lift carries
+     * a place of its own, which the system's last move need not have had.
+     */
+    @Test fun aPaneKeepsTheSizeItHadWhereTheFingerLiftedAndNotWhereItsLastMoveWas() {
+        show(one)
+        // The rules' answers for where the finger lifts, (-60, -100) px from where it went down, and another for any other travel.
+        fake.dragTo = { if (it.extent == 400f && it.travel == -60f) 0.5f else if (it.extent == 600f && it.travel == -100f) 0.4f else 0.6f }
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-30f, 0f))
+            moveBy(Offset(-50f, -70f))
+        }
+        compose.waitForIdle()
+        assertEquals(-80f, fake.drags[fake.drags.size - 2].travel)
+        assertEquals(-70f, fake.drags.last().travel)
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 360.dp), box(2))
+        grip(2).performTouchInput {
+            // The finger lifts 20 px back and 30 px farther up than its last move said, and no move says so.
+            updatePointerBy(0, Offset(20f, -30f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, -60f, 400f, 12f, 0.4f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, -100f, 600f, 12f, 0.2f, false), fake.drags.last())
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}"""), layerOps())
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+    }
+
+    /** A finger that passes the touch slop only as it lifts has dragged all the same: the size is the one where it lifted. */
+    @Test fun aLiftThatIsTheFirstPastTheSlopResizesToWhereTheFingerLifted() {
+        show(one)
+        fake.dragTo = { if (it.extent == 400f && it.travel == -60f) 0.5f else if (it.extent == 600f && it.travel == -100f) 0.4f else 0.6f }
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-3f, 0f))
+            updatePointerBy(0, Offset(-57f, -100f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(2, fake.drags.size)
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}"""), layerOps())
+    }
+
+    /** A lift within the touch slop of where the finger went down is no drag, wherever it is: nothing is asked and nothing sent. */
+    @Test fun aLiftWithinTheSlopResizesNothing() {
+        show(one)
+        fake.dragTo = { 0.5f }
+        grip(2).performTouchInput {
+            down(center)
+            updatePointerBy(0, Offset(-4f, 3f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<FakeFloatResizeRules.Drag>(), fake.drags)
+        assertEquals(emptyList<String>(), layerOps())
+        assertEquals(whole, box(2))
+    }
+
+    /** The rules are told the touch slop in px, on each axis (#592): how far a finger that means to stay wavers. */
+    @Test fun theRulesAreToldTheTouchSlop() {
+        show(one)
+        var slop = 0f
+        grip(2).performTouchInput {
+            slop = viewConfiguration.touchSlop
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(20f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The slop of this screen (Robolectric's is 16 dp, a device's 8 dp), and not the reach of a stop (12 dp).
+        assertEquals(16f, slop)
+        assertTrue(fake.drags.size >= 4)
+        assertEquals(List(fake.drags.size) { slop }, fake.slops)
+    }
+
+    /** Where a dp is two px the size is the one where the finger lifted, in the screen's px, and the slop the same dp, twice the px (#596, #592). */
+    @Config(qualifiers = "+xhdpi")
+    @Test fun onADenseScreenTheSizeIsTheOneWhereTheFingerLiftedAndTheRulesAreToldTheSlopInPx() {
+        show(one)
+        // The pane area is 800 by 1200 px here.
+        fake.dragTo = { if (it.extent == 800f && it.travel == -120f) 0.5f else if (it.extent == 1200f && it.travel == -200f) 0.4f else 0.6f }
+        grip(2).performTouchInput {
+            assertEquals(32f, viewConfiguration.touchSlop)
+            down(center)
+            moveBy(Offset(-60f, 0f))
+            moveBy(Offset(-100f, -140f))
+            updatePointerBy(0, Offset(40f, -60f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, -120f, 800f, 24f, 0.4f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, -200f, 1200f, 24f, 0.2f, false), fake.drags.last())
+        assertEquals(List(fake.drags.size) { 32f }, fake.slops)
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}"""), layerOps())
+    }
 }

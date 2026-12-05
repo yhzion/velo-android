@@ -1009,4 +1009,106 @@ class PaneTearOffTest {
         compose.waitForIdle()
         assertEquals(1, floats().size)
     }
+
+    /**
+     * A pane torn off is floated where the finger lifted (#596), as a moved pane is let go there: the lift carries a
+     * place of its own, which the system's last move need not have had.
+     */
+    @Test fun aTornPaneIsFloatedWhereTheFingerLiftedAndNotWhereItsLastMoveWas() {
+        show(row)
+        fake.tornAt = { dx, dy -> Offset(dx, dy).getDistance() > 40f }
+        fake.floatedSize = 0.5f
+        fake.underOf = { if (it.extent == 400f) 0.1f else 0.2f }
+        // The rules' answers for where the finger lifts, (30, 60) px from where it went down, and another for any other travel.
+        fake.dragTo = { if (it.extent == 400f && it.travel == 30f) 0.25f else if (it.extent == 600f && it.travel == 60f) 0.3f else 0.5f }
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            moveBy(Offset(18f, 20f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 300.dp), tornBox())
+        handle(1).performTouchInput {
+            // The finger lifts 12 px back and 40 px farther down than its last move said, and no move says so.
+            updatePointerBy(0, Offset(-12f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatMoveRules.Drag(0.1f, 0.5f, 30f, 400f, 12f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.2f, 0.5f, 60f, 600f, 12f, false), fake.drags.last())
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.25,"y":0.3}"""), sent())
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+    }
+
+    /** A pane the lift itself takes past the threshold is off, and floats where the finger lifted: the lift is the pull's last step. */
+    @Test fun aLiftPastTheThresholdTearsThePaneOffAndFloatsItThere() {
+        show(row, haptics = true)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        handle(1).performTouchInput {
+            updatePointerBy(0, Offset(18f, 20f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf<Any>(false, 42f, 20f, 1f), fake.torns.last())
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.25,"y":0.3}"""), sent())
+        assertEquals(1, torn())
+        // Coming off is felt, once, as on a move.
+        assertEquals(feelConstant(Feel.ThresholdOn, Build.VERSION.SDK_INT), shadowOf(view).lastHapticFeedbackPerformed())
+    }
+
+    /** A lift before the threshold, wherever it is, sends nothing: the pane is not off. */
+    @Test fun aLiftBeforeTheThresholdTearsNothingOff() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(24f, 0f))
+            updatePointerBy(0, Offset(6f, 6f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf<Any>(false, 30f, 6f, 1f), fake.torns.last())
+        assertEquals(emptyList<String>(), sent())
+        assertEquals(0, torn())
+    }
+
+    /**
+     * The move's rules are told the touch slop in px for a torn-off pane too (#592): this screen's (Robolectric's is
+     * 16 dp, a device's 8 dp), and twice the px where a dp is two.
+     */
+    @Test fun theMovesRulesAreToldTheTouchSlop() {
+        show(row)
+        tearsTo(0.25f, 0.3f)
+        var slop = 0f
+        handle(1).performTouchInput { slop = viewConfiguration.touchSlop }
+        tearOffAndLetGo()
+        assertEquals(16f, slop)
+        assertTrue(fake.drags.size >= 2)
+        assertEquals(List(fake.drags.size) { slop }, fake.slops)
+    }
+
+    @Config(qualifiers = "w400dp-h800dp-xhdpi")
+    @Test fun onADenseScreenTheMovesRulesAreToldTheTouchSlopInPx() {
+        show(row)
+        fake.tornAt = { dx, dy -> Offset(dx, dy).getDistance() > 60f }
+        fake.floatedSize = 0.5f
+        handle(1).performTouchInput {
+            assertEquals(32f, viewConfiguration.touchSlop)
+            down(center)
+            moveBy(Offset(40f, 0f))
+            moveBy(Offset(30f, 20f))
+            updatePointerBy(0, Offset(10f, 20f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(80f, fake.drags[fake.drags.size - 2].travel)
+        assertEquals(40f, fake.drags.last().travel)
+        assertEquals(List(fake.drags.size) { 32f }, fake.slops)
+    }
 }
