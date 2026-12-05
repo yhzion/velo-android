@@ -5,6 +5,7 @@ import io.github.yhzion.velo.core.FloatingLayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.io.File
 
 /** The place a floating layer keeps while it is not the state's ([FloatMoves]), its box, and the names of the nine places (#567). */
 class FloatMovesTest {
@@ -67,6 +68,68 @@ class FloatMovesTest {
         moves.follow("layer:f", Offset(0.2f, 0.1f))
         moves.seen(emptyList())
         assertEquals(Offset(0.2f, 0.1f), moves.at("layer:f", server))
+    }
+
+    @Test fun aSentPlaceWaitsOnThePlaceAloneAndNotOnTheSize() {
+        fun drawn(box: LayerBox) = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = "layer:f"))
+        val moves = FloatMoves()
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        // The state resized the layer where it was (this device's resize, answered first): the place is still on its way.
+        val resized = server.copy(w = 0.5f, h = 0.4f)
+        moves.seen(drawn(resized))
+        assertEquals(Offset(0f, 0.3f), moves.at("layer:f", resized))
+        assertEquals(Offset(0f, 0.3f), moves.at("layer:f", server))
+    }
+
+    @Test fun anEarlierPlacesAnswerIsOnTheWayToALaterOne() {
+        fun drawn(box: LayerBox) = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = "layer:f"))
+        val moves = FloatMoves()
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        moves.sent("layer:f", Offset(0.3f, 0f), server)
+        // The state shows the first, as the core tidied it: the second stays.
+        val first = server.copy(x = 0.00004f, y = 0.29996f)
+        moves.seen(drawn(first))
+        assertEquals(Offset(0.3f, 0f), moves.at("layer:f", first))
+        // The same through a finger: what was sent before it took the layer is still on its way when it lets go.
+        moves.follow("layer:f", Offset(0.2f, 0.2f))
+        moves.follow("layer:f", Offset(0.1f, 0.1f))
+        moves.sent("layer:f", Offset(0.1f, 0.1f), first)
+        val second = server.copy(x = 0.3f, y = 0f)
+        moves.seen(drawn(second))
+        assertEquals(Offset(0.1f, 0.1f), moves.at("layer:f", second))
+        // What the state had before the first of them is passed: back there is another client's doing, and the state's place is drawn.
+        assertEquals(there, moves.at("layer:f", server))
+        // And a place that is none of them ends the wait at once.
+        moves.sent("layer:f", Offset(0.1f, 0.1f), server)
+        val other = server.copy(x = 0.15f + 2 * FloatNear)
+        assertEquals(Offset(other.x, other.y), moves.at("layer:f", other))
+        moves.seen(drawn(other))
+        assertEquals(there, moves.at("layer:f", server))
+    }
+
+    @Test fun aPlaceIsAwaitedWhileTheStateHasNotShownItOrOneSentAfterIt() {
+        val moves = FloatMoves()
+        assertEquals(false, moves.awaited("layer:f", server))
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        assertEquals(true, moves.awaited("layer:f", server))
+        // Another layer's is its own.
+        assertEquals(false, moves.awaited("layer:g", server))
+        // A finger takes the layer: the place sent is still on its way.
+        moves.follow("layer:f", Offset(0.2f, 0.2f))
+        assertEquals(true, moves.awaited("layer:f", server))
+        // The state shows it, or something that is none of this device's: nothing is on its way.
+        assertEquals(false, moves.awaited("layer:f", server.copy(x = 0f, y = 0.3f)))
+        assertEquals(false, moves.awaited("layer:f", server.copy(x = 0.6f, y = 0.6f)))
+        // A finger alone awaits nothing, nor does a layer that was forgotten.
+        moves.forget("layer:f")
+        moves.follow("layer:f", Offset(0.2f, 0.2f))
+        assertEquals(false, moves.awaited("layer:f", server))
+    }
+
+    @Test fun twoPlacesAreOneAsTheCoresRulesHaveIt() {
+        val zig = listOf("../native/src/rex/FloatMove.zig", "native/src/rex/FloatMove.zig").map(::File).first { it.isFile }.readText()
+        val near = Regex("""pub const near: f64 = ([0-9.e-]+);""").find(zig)!!.groupValues[1].toFloat()
+        assertEquals(near, FloatNear)
     }
 
     @Test fun aLayersBoxIsItsOwnOrThePanesForALayerOfOnePane() {

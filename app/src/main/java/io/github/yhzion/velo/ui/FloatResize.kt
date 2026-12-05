@@ -2,9 +2,7 @@ package io.github.yhzion.velo.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -24,11 +22,6 @@ import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.feel
 import kotlin.math.roundToInt
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /*
  * Resizing a floating pane by its corner grip (#571), beside its move (FloatMove.kt). The grip reports the finger
@@ -74,71 +67,6 @@ val LocalFloatResizeRules = staticCompositionLocalOf<FloatResizeRules> { NativeF
 
 /** This pane's own box, which is its layer's for a layer of one pane ([layerBox]). */
 internal val FloatingLayer.paneBox: LayerBox get() = LayerBox(x, y, w, h)
-
-/**
- * A size of a layer that is not the server's: [size], its box's width and height. [from] is null while a finger holds
- * it; once sent it is the box the state had then, and the size holds while the state still has that box.
- */
-internal class FloatSize(val size: Size, val from: LayerBox?)
-
-/**
- * How large the floating layers of one tab are drawn while that is not what the state says (#571): one a finger
- * resizes, or one sent and not yet back from the core, as a layer's place is kept ([FloatMoves]). By layer id.
- */
-@Stable
-internal class FloatSizes {
-    private val sizes = mutableStateMapOf<String, FloatSize>()
-    /** The sizes sent, in order, for [outwait] to time. */
-    private val waits = Channel<Pair<String, FloatSize>>(Channel.UNLIMITED)
-
-    /** How large [layer]'s box is now: its own size while it has one, else the [server]'s. Read while the panes are measured. */
-    fun of(layer: String, server: LayerBox): Size {
-        val size = sizes[layer]
-        return if (size != null && (size.from == null || size.from == server)) size.size else Size(server.w, server.h)
-    }
-
-    /** A finger holds [layer] at [size]. */
-    fun follow(layer: String, size: Size) {
-        sizes[layer] = FloatSize(size, null)
-    }
-
-    /** [layer] was let go at [size] and that was sent: it stays so while the state has the [server] box, and no longer than its wait ([outwait]). */
-    fun sent(layer: String, size: Size, server: LayerBox): FloatSize = FloatSize(size, server).also {
-        sizes[layer] = it
-        waits.trySend(layer to it)
-    }
-
-    /**
-     * Ends each sent size when its wait is over ([FloatMoveWaitMs], a move's): no state showed the resize, so the server
-     * refused it or never had it, and the server's size is drawn again. It never returns, and times the sizes for as
-     * long as its caller runs. That is the pane area ([WindowPanes]) and not the grip that sent the size, as for a place
-     * ([FloatMoves.outwait]): the grip goes when the connection is down or the overview opens.
-     */
-    suspend fun outwait(): Nothing = coroutineScope {
-        for ((layer, size) in waits) launch {
-            delay(FloatMoveWaitMs)
-            forget(layer, size)
-        }
-        awaitCancellation()
-    }
-
-    /**
-     * The state draws [layers] now. A sent size whose layer is not at the box it left any more is over at once, before
-     * its wait, as a sent place is ([FloatMoves.seen]): when that box is the state's again later, another client's
-     * doing, it is not this size's. A size a finger holds stays.
-     */
-    fun seen(layers: List<FloatingLayer>) {
-        if (sizes.isEmpty()) return
-        for ((layer, size) in sizes.toMap()) {
-            if (size.from != null && layers.none { it.layer == layer && it.layerBox == size.from }) sizes.remove(layer)
-        }
-    }
-
-    /** [layer] is drawn at the server's size again; with [size], only if that is still its own. */
-    fun forget(layer: String, size: FloatSize? = null) {
-        if (size == null || sizes[layer] === size) sizes.remove(layer)
-    }
-}
 
 /**
  * Where and how large a floating pane is drawn in a pane area of [area] px: the state's box, or its layer's own place
@@ -227,7 +155,8 @@ internal fun rememberFloatResize(
             onEnd = { dropped ->
                 val f = frame
                 val size = sizes.of(layer, f.server)
-                if (dropped && size != Size(f.server.w, f.server.h)) send(size, f) else sizes.forget(layer)
+                // The size the state has is no resize, unless another size is on its way to the server: then it is the way back.
+                if (dropped && (size != Size(f.server.w, f.server.h) || sizes.awaited(layer, f.server))) send(size, f) else sizes.forget(layer)
             },
             onStep = { step ->
                 val f = frame

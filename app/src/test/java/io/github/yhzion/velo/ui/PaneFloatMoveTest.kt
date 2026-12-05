@@ -427,6 +427,64 @@ class PaneFloatMoveTest {
         assertEquals(200.dp to 300.dp, paneAt(3))
     }
 
+    /** The handle is let go where the rules put the pane: at ([x], [y]). */
+    private fun moveTo(x: Float, y: Float) {
+        dragsTo(x, y)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    /** Two places let go one after the other: the state's answer to the first is on the way to the second, and does not end its wait (#571). */
+    @Test fun theStatesAnswerToAnEarlierPlaceKeepsALaterOne() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        moveTo(0.1f, 0.2f)
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        // The first place as the core tidied it: a little off the Float that was sent.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.05001f, 0.24999f))) }
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        // Another client's place is none of this device's: it is drawn at once.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.2f, 0.1f))) }
+        compose.waitForIdle()
+        assertEquals(80.dp to 60.dp, paneAt(2))
+    }
+
+    /** A place is on its way, and the handle is dragged back to where the state still has the pane: the last drag is the place wanted, so it is sent (#571). */
+    @Test fun aDragBackToTheStatesPlaceIsSentWhileAnotherPlaceIsOnItsWay() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        moveTo(0.15f, 0.15f)
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.05,"y":0.25}""", """{"op":"moveLayer","layer":"layer:f","x":0.15,"y":0.15}"""), moves())
+        // The state's answer to the first does not draw it: the pane stays where the last drag left it.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        // The state has only the first so far: a drag to that place is the way back from the second, and is sent too.
+        moveTo(0.05f, 0.25f)
+        assertEquals(3, moves().size)
+        // Once the state has shown all that was sent, a drag back to where it has the pane is no move.
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        moveTo(0.05f, 0.25f)
+        assertEquals(3, moves().size)
+    }
+
+    /** A place waits on the place alone: the state resizing the layer meanwhile, this device's resize answered (#571), does not end the wait. */
+    @Test fun aSentPlaceStaysWhenTheStateChangesTheSizeAlone() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        compose.runOnIdle { window = one.copy(floating = listOf(FloatingLayer("f", 0.15f, 0.15f, 0.5f, 0.4f, layer = "layer:f"))) }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+    }
+
     @Test fun aDragBackToWhereThePaneIsSendsNothing() {
         show(one)
         handle(2).performTouchInput {

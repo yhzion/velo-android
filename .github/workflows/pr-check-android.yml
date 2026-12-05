@@ -19,6 +19,9 @@ on:
       - 'gradle/**'
       # ChangeNotesTest compares its max_item_length with MAX_CHANGE_LENGTH.
       - '.github/scripts/changelog.sh'
+      # The SSH question poll's JVM tests read the stand-in rows and the JNI exports (#585).
+      - 'native/src/rex/SshQuestionPoll.zig'
+      - 'native/src/jni.zig'
       - '.github/scripts/gradle-retry.sh'
       - '.github/workflows/pr-check-android.yml'
   pull_request:

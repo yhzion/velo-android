@@ -683,6 +683,198 @@ class PaneFloatResizeTest {
         assertEquals(listOf("f"), presses)
     }
 
+    private fun floatingAt(x: Float, y: Float, w: Float = 0.7f, h: Float = 0.7f) = FloatingLayer("f", x, y, w, h, layer = "layer:f")
+    /** The handle is let go where the rules put the pane: at ([x], [y]). */
+    private fun moveTo(x: Float, y: Float) {
+        moving.dragTo = { if (it.extent == 400f) x else y }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+    }
+    /** The grip is let go where the rules make the pane [w] wide and [h] tall. */
+    private fun resizeTo(w: Float, h: Float, by: Offset = Offset(-40f, -40f)) {
+        dragsTo(w, h)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(by)
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    /** A move and then a resize, each let go before the state answered the one before: the state's answer to the move shows no size yet, and the size stays (decision 4). */
+    @Test fun theStatesAnswerToAMoveKeepsASizeSentAfterIt() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        assertEquals(listOf(20.dp, 150.dp, 280.dp, 420.dp), box(2))
+        resizeTo(0.5f, 0.4f)
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        // The state has the move now, and not yet the resize.
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        // Then the resize too: the state's box is drawn, and stays when the waits are over.
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f, 0.5f, 0.4f))) }
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+    }
+
+    /** The other way round: the state's answer to the resize shows no place yet, and the place stays. */
+    @Test fun theStatesAnswerToAResizeKeepsAPlaceSentAfterIt() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        moveTo(0.05f, 0.25f)
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        // The state has the resize now, and not yet the move.
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.15f, 0.15f, 0.5f, 0.4f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f, 0.5f, 0.4f))) }
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+    }
+
+    /** Two sizes let go one after the other: the state's answer to the first is on the way to the second, and does not end its wait. */
+    @Test fun theStatesAnswerToAnEarlierSizeKeepsALaterOne() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        resizeTo(0.6f, 0.5f, by = Offset(40f, 40f))
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        // The first size as the core tidied it: a little off the Float that was sent.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.50001f, 0.39999f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        // Another client's size is none of this device's: it is drawn at once.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.3f, 0.3f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 120.dp, 180.dp), box(2))
+    }
+
+    /** A size is on its way, and the grip is dragged back to the size the state still has: the last drag is the size wanted, so it is sent. */
+    @Test fun aDragBackToTheStatesSizeIsSentWhileAnotherSizeIsOnItsWay() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        resizeTo(0.7f, 0.7f, by = Offset(40f, 40f))
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}""", """{"op":"resizeLayer","layer":"layer:f","w":0.7,"h":0.7}"""), resizes())
+        // The state's answer to the first does not draw it: the pane stays as large as the last drag left it.
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.5f, 0.4f))) }
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+        // The state has only the first so far: a drag to that size is the way back from the second, and is sent too.
+        resizeTo(0.5f, 0.4f)
+        assertEquals(3, resizes().size)
+        // Once the state has shown all that was sent, a drag back to the size it has is no resize.
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.5f, 0.4f))) }
+        compose.waitForIdle()
+        resizeTo(0.5f, 0.4f, by = Offset(40f, 40f))
+        assertEquals(3, resizes().size)
+    }
+
+    /** A cut-short drag sends nothing, also while a size is on its way. */
+    @Test fun aDragCutShortWhileASizeIsOnItsWaySendsNothing() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        dragsTo(0.7f, 0.7f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            down(1, center + Offset(-30f, -30f))
+        }
+        compose.waitForIdle()
+        grip(2).performTouchInput {
+            up(1)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, resizes().size)
+    }
+
+    /** A resize is on its way: a move starts from the size the pane is drawn at, which says how far it may go and where its places are. */
+    @Test fun aMoveStartsFromTheSizeThePaneIsDrawnAt() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        moveTo(0.05f, 0.25f)
+        assertEquals(0.5f, moving.drags[moving.drags.size - 2].size)
+        assertEquals(0.4f, moving.drags.last().size)
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        // So for a screen reader's step, and for the place it hears.
+        val right = handle(2).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty().single { it.label == "Move Pane Right" }
+        moving.stepTo = { 0.5f }
+        compose.runOnIdle { right.action() }
+        compose.waitForIdle()
+        assertEquals(0.5f, moving.steps.last().size)
+        assertEquals(0.4f, moving.settles.last().second)
+        assertTrue(moving.places.takeLast(2).map { it.second }.containsAll(listOf(0.5f, 0.4f)))
+    }
+
+    /** A move is on its way: a screen reader's step of the size is judged from where the pane is drawn, as a drag is. */
+    @Test fun aScreenReadersStepStartsFromWhereThePaneIsDrawn() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        fake.stepTo = { 0.45f }
+        assertTrue(act(2, "Make Pane Wider"))
+        assertEquals(FakeFloatResizeRules.Step(0.05f, 0.7f, 0.4f, larger = true), fake.steps.last())
+        assertTrue(act(2, "Make Pane Shorter"))
+        assertEquals(FakeFloatResizeRules.Step(0.25f, 0.7f, 0.2f, larger = false), fake.steps.last())
+        compose.waitForIdle()
+        assertEquals(listOf(20.dp, 150.dp, 180.dp, 270.dp), box(2))
+    }
+
+    /** A pane that begins on a stop is on it already: the drag's first event feels nothing, and leaving and coming back does. */
+    @Test fun aDragThatBeginsOnAStopFeelsItOnlyWhenItComesBackOntoIt() {
+        show(one, haptics = true)
+        val none = -1
+        fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+        // The size the pane has is on the end stop.
+        fake.stopOf = { if (it == 0.7f) 1 else null }
+        var w = 0.7f
+        fake.dragTo = { if (it.extent == 400f) w else it.size }
+        forgetHaptic()
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+        }
+        compose.waitForIdle()
+        assertTrue(fake.drags.isNotEmpty())
+        assertEquals(none, lastHaptic())
+        w = 0.6f
+        grip(2).performTouchInput { moveBy(Offset(-40f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        w = 0.7f
+        grip(2).performTouchInput { moveBy(Offset(40f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(feelConstant(Feel.Step, Build.VERSION.SDK_INT), lastHaptic())
+        grip(2).performTouchInput { up() }
+    }
+
+    /** Where a dp is two px, the rules are asked in px with the density: the least is the same dp, and a stop's reach the same 12 dp. */
+    @Config(qualifiers = "+xhdpi")
+    @Test fun onADenseScreenTheRulesAreAskedInPxWithTheDensity() {
+        show(one)
+        fake.dragTo = { it.size }
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 80f))
+            up()
+        }
+        compose.waitForIdle()
+        // The pane area is 800 by 1200 px here.
+        assertTrue(Triple(800f, 2f, false) in fake.leasts)
+        assertTrue(Triple(1200f, 2f, true) in fake.leasts)
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, 60f, 800f, 24f, 0.4f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, 80f, 1200f, 24f, 0.2f, false), fake.drags.last())
+    }
+
     @Test fun aPaneResizedToTheFarEndStaysOnTheAreaToThePx() {
         // Half of an odd extent rounds up twice, the place and the size: 200 + 200 px of 399, 303 + 303 of 605.
         show(one.copy(floating = listOf(FloatingLayer("f", 0.5f, 0.5f, 0.3f, 0.3f, layer = "layer:f"))), width = 399.dp, height = 605.dp)

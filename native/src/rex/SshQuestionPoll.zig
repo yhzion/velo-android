@@ -180,6 +180,31 @@ pub const wire = struct {
     pub fn pollCode(interval: ?u32) i64 {
         return interval orelse no_poll;
     }
+
+    /// How many remotes `pollOver` reads from the arrays at a time, onto the stack: the timer
+    /// asks every 300 ms while a login dials, and the rule needs no list of them.
+    pub const piece = 16;
+
+    /// What crosses for the poll over the remotes of two arrays as JNI holds them, `n_bits` Ints
+    /// of bits and `n_since` Long times, while the user is `asking` or not, at `now`: one remote
+    /// for each place both arrays hold. `arrays` hands them over a piece at a time (jni.zig reads
+    /// a Java array's region): `arrays.bits(at, out)` fills `out` with the bits of the remotes
+    /// from `at` on, and `arrays.times(at, out)` with their times.
+    pub fn pollOver(arrays: anytype, n_bits: usize, n_since: usize, asking: bool, now: i64) i64 {
+        const n = @min(n_bits, n_since);
+        var poll: Poll = .{};
+        var bits: [piece]i32 = undefined;
+        var since: [piece]i64 = undefined;
+        var at: usize = 0;
+        while (at < n) {
+            const k = @min(piece, n - at);
+            arrays.bits(at, bits[0..k]);
+            arrays.times(at, since[0..k]);
+            for (bits[0..k], since[0..k]) |b, s| poll.add(remote(b, s), now);
+            at += k;
+        }
+        return pollCode(poll.ms(asking));
+    }
 };
 
 const testing = std.testing;
@@ -344,4 +369,180 @@ test "no read crosses JNI as 0, an interval as its ms" {
     try testing.expectEqual(wire.no_poll, wire.pollCode(null));
     try testing.expectEqual(@as(i64, 300), wire.pollCode(poll_ms));
     try testing.expectEqual(@as(i64, 5_000), wire.pollCode(slow_poll_ms));
+}
+
+/// Arrays as JNI hands them to `wire.pollOver`, from slices: each piece read is kept, and a read
+/// past an array's end stops the test in any build mode (the VM would throw).
+const TestArrays = struct {
+    bits_of: []const i32,
+    since_of: []const i64,
+    reads: *std.ArrayList([2]usize),
+
+    pub fn bits(a: TestArrays, at: usize, out: []i32) void {
+        if (at + out.len > a.bits_of.len) @panic("a read past the end of the bits");
+        a.reads.append(testing.allocator, .{ at, out.len }) catch @panic("out of memory");
+        @memcpy(out, a.bits_of[at..][0..out.len]);
+    }
+
+    pub fn times(a: TestArrays, at: usize, out: []i64) void {
+        if (at + out.len > a.since_of.len) @panic("a read past the end of the times");
+        @memcpy(out, a.since_of[at..][0..out.len]);
+    }
+};
+
+/// `wire.pollOver` over `bits` and `since`; `pieces` gets each piece read, as (at, len).
+fn pollOverTest(bits: []const i32, since: []const i64, asking: bool, now: i64, pieces: *std.ArrayList([2]usize)) i64 {
+    return wire.pollOver(TestArrays{ .bits_of = bits, .since_of = since, .reads = pieces }, bits.len, since.len, asking, now);
+}
+
+fn Quiet(comptime n: usize) type {
+    return struct { bits: [n]i32, since: [n]i64 };
+}
+
+/// `n` remotes that want no read, `slow` (an SSH login that fails and retries) at `at` if given.
+fn quietRemotes(comptime n: usize, at: ?usize) Quiet(n) {
+    var out: Quiet(n) = undefined;
+    for (&out.bits, &out.since) |*b, *s| {
+        b.* = @intFromEnum(Status.connecting); // an https remote that dials: never a read
+        s.* = wire.no_time;
+    }
+    if (n > 0) if (at) |i| {
+        out.bits[i] = @intFromEnum(Status.connecting) | wire.ssh_bit;
+    };
+    return out;
+}
+
+test "JNI reads the remotes 16 at a time, and the poll is the poll of all of them" {
+    try testing.expectEqual(@as(usize, 16), wire.piece);
+    const counts = [_]usize{ 0, 1, 16, 17, 33 };
+    inline for (counts) |n| {
+        var pieces: std.ArrayList([2]usize) = .empty;
+        defer pieces.deinit(testing.allocator);
+        // An SSH login that dials, last: the whole of the last piece is read.
+        const r = quietRemotes(n, if (n == 0) null else n - 1);
+        const want = wire.pollCode(pollMs(&blk: {
+            var all: [n]Remote = undefined;
+            for (&all, r.bits, r.since) |*x, b, s| x.* = wire.remote(b, s);
+            break :blk all;
+        }, false, 0));
+        try testing.expectEqual(want, pollOverTest(&r.bits, &r.since, false, 0, &pieces));
+        try testing.expectEqual(@as(i64, if (n == 0) wire.no_poll else poll_ms), want);
+        // The pieces cover each remote once, in order, none longer than `piece`.
+        var next: usize = 0;
+        for (pieces.items) |p| {
+            try testing.expectEqual(next, p[0]);
+            try testing.expect(p[1] > 0 and p[1] <= wire.piece);
+            next += p[1];
+        }
+        try testing.expectEqual(n, next);
+        try testing.expectEqual((n + wire.piece - 1) / wire.piece, pieces.items.len);
+    }
+}
+
+test "JNI reads one remote for each place both arrays hold" {
+    var pieces: std.ArrayList([2]usize) = .empty;
+    defer pieces.deinit(testing.allocator);
+    // The SSH login that dials is past the shorter array: it is not read, and nothing past its end is.
+    const r = quietRemotes(20, 18);
+    try testing.expectEqual(wire.no_poll, pollOverTest(&r.bits, r.since[0..17], false, 0, &pieces));
+    try testing.expectEqual(wire.no_poll, pollOverTest(r.bits[0..17], &r.since, false, 0, &pieces));
+    try testing.expectEqual(@as(i64, poll_ms), pollOverTest(&r.bits, r.since[0..19], false, 0, &pieces));
+    try testing.expectEqual(@as(i64, poll_ms), pollOverTest(r.bits[0..19], &r.since, false, 0, &pieces));
+    // No remotes at all, or no times: no read, unless the user is asking.
+    try testing.expectEqual(wire.no_poll, pollOverTest(&r.bits, &.{}, false, 0, &pieces));
+    try testing.expectEqual(@as(i64, poll_ms), pollOverTest(&.{}, &r.since, true, 0, &pieces));
+}
+
+test "JNI finds a remote that wants reads in the second or third piece" {
+    var pieces: std.ArrayList([2]usize) = .empty;
+    defer pieces.deinit(testing.allocator);
+    // A fast one at each place of the second piece and the one of the third.
+    for ([_]usize{ 16, 20, 31, 32 }) |at| {
+        var r = quietRemotes(33, at);
+        try testing.expectEqual(@as(i64, poll_ms), pollOverTest(&r.bits, &r.since, false, 0, &pieces));
+        // Only slow there (a login that fails and retries): the slow read, from that piece too.
+        r.bits[at] = @intFromEnum(Status.other) | wire.ssh_bit;
+        try testing.expectEqual(@as(i64, slow_poll_ms), pollOverTest(&r.bits, &r.since, false, 0, &pieces));
+        // A login that lost its link in that piece: its time crosses from the same place.
+        r.bits[at] = @intFromEnum(Status.reconnecting) | wire.ssh_bit;
+        r.since[at] = 1_000;
+        try testing.expectEqual(@as(i64, poll_ms), pollOverTest(&r.bits, &r.since, false, 1_000 + relogin_poll_ms - 1, &pieces));
+        try testing.expectEqual(@as(i64, slow_poll_ms), pollOverTest(&r.bits, &r.since, false, 1_000 + relogin_poll_ms, &pieces));
+    }
+}
+
+/// The answers the JVM tests' stand-ins for these rules give, as the values cross JNI (#585).
+/// Kotlin's `SshRulesTable` (app/src/test, fidelity/) reads these rows from this file, one to a
+/// line in this shape, and answers nothing else; the test below checks each against the rule. So
+/// a stand-in cannot answer what the rule does not.
+const stand_in = struct {
+    /// questionPollMs(remotes, reconnectingSince, asking, now): the poll, at any `now`.
+    const polls = [_]struct { remotes: []const i32, since: []const i64, asking: bool, ms: i64 }{
+        .{ .remotes = &.{}, .since = &.{}, .asking = false, .ms = 0 },
+        .{ .remotes = &.{}, .since = &.{}, .asking = true, .ms = 300 },
+        // One SSH login (8) that waits (32) to start, as idle (1) or connecting (2).
+        .{ .remotes = &.{41}, .since = &.{-1}, .asking = false, .ms = 0 },
+        .{ .remotes = &.{42}, .since = &.{-1}, .asking = false, .ms = 0 },
+        // One SSH login that dials, as idle or connecting.
+        .{ .remotes = &.{9}, .since = &.{-1}, .asking = false, .ms = 300 },
+        .{ .remotes = &.{10}, .since = &.{-1}, .asking = false, .ms = 300 },
+        // One SSH login that connected (3).
+        .{ .remotes = &.{11}, .since = &.{-1}, .asking = false, .ms = 0 },
+    };
+    /// firstDialWaits(sshLogin, nodeStarting, sshReady) = waits, for every input.
+    const first_dial_waits = [_][4]bool{
+        .{ false, false, false, false },
+        .{ false, false, true, false },
+        .{ false, true, false, true },
+        .{ false, true, true, true },
+        .{ true, false, false, true },
+        .{ true, false, true, false },
+        .{ true, true, false, true },
+        .{ true, true, true, true },
+    };
+    /// dialsWhenSshReady(sshLogin, nodeStarting) = dials, for every input.
+    const dials_when_ssh_ready = [_][3]bool{
+        .{ false, false, false },
+        .{ false, true, false },
+        .{ true, false, true },
+        .{ true, true, false },
+    };
+    /// reconnectingSince(previous, status, now) = since, at any `now`.
+    const reconnecting_since = [_][3]i64{
+        .{ -1, 0, -1 },
+        .{ -1, 1, -1 },
+        .{ -1, 2, -1 },
+        .{ -1, 3, -1 },
+    };
+};
+
+/// The times the stand-ins' rows are checked at: they answer at any.
+const any_now = [_]i64{ 0, 1_000, relogin_poll_ms, std.math.maxInt(i64) };
+
+test "the JVM tests' stand-ins answer as the rules do" {
+    for (stand_in.polls) |row| {
+        try testing.expectEqual(row.remotes.len, row.since.len);
+        for (any_now) |now| {
+            var pieces: std.ArrayList([2]usize) = .empty;
+            defer pieces.deinit(testing.allocator);
+            try testing.expectEqual(row.ms, pollOverTest(row.remotes, row.since, row.asking, now, &pieces));
+        }
+    }
+    for (stand_in.first_dial_waits) |row| try testing.expectEqual(row[3], firstDialWaits(row[0], row[1], row[2]));
+    for (stand_in.dials_when_ssh_ready) |row| try testing.expectEqual(row[2], dialsWhenSshReady(row[0], row[1]));
+    for (stand_in.reconnecting_since) |row| for (any_now) |now| {
+        try testing.expectEqual(row[2], wire.timeCode(reconnectingSince(wire.time(row[0]), wire.status(@intCast(row[1])), now)));
+    };
+}
+
+test "the stand-ins answer the two dial rules for every input" {
+    // So the default stand-in is these rules, not a guess of them.
+    var seen_waits: [8]bool = @splat(false);
+    for (stand_in.first_dial_waits) |row| seen_waits[@as(usize, @intFromBool(row[0])) * 4 + @as(usize, @intFromBool(row[1])) * 2 + @intFromBool(row[2])] = true;
+    try testing.expectEqual(@as([8]bool, @splat(true)), seen_waits);
+    try testing.expectEqual(@as(usize, 8), stand_in.first_dial_waits.len);
+    var seen_dials: [4]bool = @splat(false);
+    for (stand_in.dials_when_ssh_ready) |row| seen_dials[@as(usize, @intFromBool(row[0])) * 2 + @intFromBool(row[1])] = true;
+    try testing.expectEqual(@as([4]bool, @splat(true)), seen_dials);
+    try testing.expectEqual(@as(usize, 4), stand_in.dials_when_ssh_ready.len);
 }
