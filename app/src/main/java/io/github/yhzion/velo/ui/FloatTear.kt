@@ -262,6 +262,7 @@ internal fun Modifier.tornGive(tears: FloatTears, block: String): Modifier = lay
  * dims its tiled place with the scrim that lies under a floating pane (#566). The place stays the pane's, and the panes
  * beside it stay as they are. Dimmed, it takes the touches that begin on it: the finger that holds the pane went down
  * before and keeps its handle, and until the state answers the tear sent no second one, no menu and no key starts here.
+ * (All but the band of a divider that does not name the pane, a nested split's outer one, where that lies over the place.)
  */
 @Composable
 internal fun BoxScope.TornFrom(tears: FloatTears, block: String, view: PaneSurfaceView?) {

@@ -670,16 +670,37 @@ private fun PlaceOutlines(
             }
             val original = windows.firstOrNull { it.id == window.id } ?: continue
             sourceCardNote(original, move.block, move.sourceTab)?.let { label(it, card, p) }
-            for (f in original.floating) {
-                if (f.block == move.block || f.block == original.zoomed) continue
-                val rect = PaneRect(f.block, f.x * stage.width, f.y * stage.height, (f.x + f.w) * stage.width, (f.y + f.h) * stage.height)
+            for (rect in floatOutlines(original, move.block, stage.width, stage.height, moves.gap(), moves.rtl())) {
                 val box = onStage(rect, card, stage)
                 drawRoundRect(colors.surface.copy(alpha = FloatingAlpha * p), box.topLeft, box.size, corner)
                 drawRoundRect(colors.glassEdge.copy(alpha = FloatingAlpha * p), box.topLeft, box.size, corner, Stroke(edge))
-                label(name(f.block), box, FloatingAlpha * p)
+                label(name(rect.block), box, FloatingAlpha * p)
             }
         }
     })
+}
+
+/**
+ * Where the floating panes of [window] are outlined on its card of [width] by [height] while the pane [moved] is dragged
+ * over the overview: each where the tab draws it ([floatDraws]). A floating layer with a split is laid out in its box
+ * by its tree with [gap] between its panes, as the tab has it (#594), and no longer by the server's rects, which
+ * touch. Without [moved], which left the tab, and without the zoomed pane, which the tab draws whole. In [rtl] every
+ * box is mirrored, as the tab's panes are.
+ */
+internal fun floatOutlines(window: WindowInfo, moved: String, width: Float, height: Float, gap: Float, rtl: Boolean): List<PaneRect> {
+    val lifted = liftedWindow(window, moved)
+    val rects = floatDraws(lifted, drawnFloating(lifted)).flatMap { d ->
+        when (d) {
+            is FloatPane -> d.pane.let { listOf(PaneRect(it.block, it.x * width, it.y * height, (it.x + it.w) * width, (it.y + it.h) * height)) }
+            is FloatTree -> {
+                val left = d.box.x * width
+                val top = d.box.y * height
+                paneRects(WindowInfo(lifted.id, layout = d.layout), d.box.w * width, d.box.h * height, gap, rtl = false)
+                    .map { PaneRect(it.block, left + it.left, top + it.top, left + it.right, top + it.bottom) }
+            }
+        }
+    }
+    return if (rtl) rects.map { PaneRect(it.block, width - it.right, it.top, width - it.left, it.bottom) } else rects
 }
 
 /**
