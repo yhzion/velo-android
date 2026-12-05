@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Floating a pane, switching to another session before the remote answers, and coming back no longer lets Float be asked again for that pane, which the remote refused with an error.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed

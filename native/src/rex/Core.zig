@@ -614,7 +614,10 @@ const UrlKept = struct {
 
 /// The wait for the answer to one request, and then for a view that shows what the
 /// server made of it. A floating layer's box (`AskedBox`) and a pane asked to float
-/// (`Core.floating`) are both kept by one, and it ends for both by these rules.
+/// (`Core.floating`) are both kept by one, and for both a view as new as the answer shows
+/// it (`shown`) and an answer is lost by the same time (`lost`). Which views end it
+/// differs: another session's view, or none, ends a box but not a pane's float, which
+/// only a view of its own session tells of (#607, `floatingOver`).
 const Wait = struct {
     /// The request, until its answer comes.
     request: ?u64,
@@ -637,6 +640,14 @@ const Wait = struct {
     fn lost(wait: Wait, now: i64) bool {
         return wait.request != null and now - wait.sent_ms >= link_dead_ms;
     }
+};
+
+/// What the core keeps of a pane it asked to float (`Core.floating`): the wait for the
+/// request, and the session the pane was asked in, whose views alone tell whether it floats.
+const FloatNote = struct {
+    wait: Wait,
+    /// Owned.
+    session: []u8,
 };
 
 /// What the core keeps of the `session.resize_layer` requests of one floating layer
@@ -1196,9 +1207,9 @@ pub const Core = struct {
     asked: std.StringHashMapUnmanaged(AskedBox) = .empty,
     /// The panes this device asked to float (intents `float` and `minimizePane`) whose
     /// request is on its way, or which the held view may still tile, by block id (owned
-    /// keys), each with the wait for its request: a second request to float one sends
-    /// nothing (#573, `floatAsked`).
-    floating: std.StringHashMapUnmanaged(Wait) = .empty,
+    /// keys), each with the wait for its request and its session: a second request to
+    /// float one sends nothing (#573, `floatAsked`).
+    floating: std.StringHashMapUnmanaged(FloatNote) = .empty,
     /// Numbers the pane moves. Answers of an older move, or of an Undo (serial 0), leave
     /// `undo_revision` alone.
     move_serial: u64 = 0,
@@ -1729,13 +1740,19 @@ pub const Core = struct {
     // is on its way, or while the held view may still tile the pane for being older than the
     // answer: the app shows it tiled until then, its menu still offers `Float` and `Float and
     // Minimize`, and the server would refuse the pane it floated. What is noted of a pane
-    // (`floating`) is the wait for its request, and it ends as a layer's box does (`asked`):
+    // (`floating`) is the wait for its request (`Wait`, as a layer's box in `asked` keeps)
+    // and the session it was asked in (#607). Only a Float asked in that session is held
+    // back (`floatAsked`). It ends so, unlike a layer's box by the views:
     //   - The answer: a refusal, an answer that names no revision, and one the held view is
-    //     as new as end it. So does one that comes when the held view does not tile the
-    //     pane, or there is none. Else it waits for a view (`settleFloating`).
-    //   - A view as new as the answer, one that tiles the pane no more, another session's
-    //     or none: over, once the answer came. A request on its way is still waited for,
-    //     whatever the view: the pane is not asked again there and back.
+    //     as new as end it. So does one that comes when the held view of the pane's session
+    //     does not tile the pane. Else it waits for a view of that session (`settleFloating`).
+    //   - A view of the pane's session as new as the answer, or one that tiles the pane no
+    //     more: over, once the answer came. Another session's view, or none, says nothing of
+    //     the pane: back on its session the core shows first the view its follow held, which
+    //     may be older than the answer and tile the pane still (#607). Another session's
+    //     view that draws the pane ends it: the pane's tab went there. A request on its way
+    //     is waited for whatever the view: the pane is not asked again there and back.
+    //   - The pane's session gone from the list: over, once the answer came.
     //   - The link: everything.
     //   - An answer that is lost (`Wait.lost`): when the pane is next asked to float, which
     //     then goes out. The late answer is the answer to no request that is waited for.
@@ -1744,63 +1761,82 @@ pub const Core = struct {
     /// its box starting at `at`, where a finger let go of the pane (#573). Nothing is sent
     /// for a pane that is asked already (`floatAsked`).
     fn floatPane(self: *Core, session: []const u8, block: []const u8, at: ?[2]f64) void {
-        if (self.floatAsked(block)) return;
+        if (self.floatAsked(session, block)) return;
         const bounds = if (at) |place| float_move.tornTo(place[0], place[1]) else float_move.floated;
         const payload = protocol.floatBlock(self.gpa, session, block, bounds) catch return;
         const request = self.next_id;
-        if (self.sendRequest(protocol.methods.floatBlock, payload, .float_sent)) self.noteFloating(block, request);
+        if (self.sendRequest(protocol.methods.floatBlock, payload, .float_sent)) self.noteFloating(session, block, request);
     }
 
-    /// Whether `block` is noted as asked to float, unless the answer it waits for is lost:
-    /// the pane may be asked again then.
-    fn floatAsked(self: *Core, block: []const u8) bool {
+    /// Whether `block` is noted as asked to float in `session`, unless the answer it waits
+    /// for is lost: the pane may be asked again then. A note of another session is not this
+    /// one's: the pane's tab went to `session` meanwhile (#607), and the request is sent.
+    fn floatAsked(self: *Core, session: []const u8, block: []const u8) bool {
         const kept = self.floating.get(block) orelse return false;
-        if (!kept.lost(ds.nowMs(self.io))) return true;
+        if (!std.mem.eql(u8, kept.session, session)) return false;
+        if (!kept.wait.lost(ds.nowMs(self.io))) return true;
         self.forgetFloating(block);
         return false;
     }
 
-    /// `request` went out just now and asks `block` to float.
-    fn noteFloating(self: *Core, block: []const u8, request: u64) void {
+    /// `request` went out just now and asks `block` of `session` to float.
+    fn noteFloating(self: *Core, session: []const u8, block: []const u8, request: u64) void {
         const gpa = self.gpa;
         // Without the note a second request could go out, which is what the server refuses: no harm more.
         const noted = gpa.dupe(u8, block) catch return;
-        self.floating.put(gpa, noted, .{ .request = request, .sent_ms = ds.nowMs(self.io) }) catch gpa.free(noted);
+        const in = gpa.dupe(u8, session) catch return gpa.free(noted);
+        self.forgetFloating(block);
+        self.floating.put(gpa, noted, .{ .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) }, .session = in }) catch {
+            gpa.free(noted);
+            gpa.free(in);
+        };
     }
 
     /// The answer to the `session.float_block` with id `request`, if a pane is noted with
     /// it: refused, the pane may be asked again. Taken, the answer names the revision from
-    /// which a view shows the pane floating, and the pane stays noted until the held view
-    /// is that new, if it tiles the pane still.
+    /// which a view shows the pane floating, and the pane stays noted until a view of its
+    /// session is that new, if it tiles the pane still (`floatingOver`).
     fn floatAnswered(self: *Core, request: u64, payload: ?json.Value, refused: bool) void {
         var all = self.floating.iterator();
         while (all.next()) |kv| {
-            const kept = kv.value_ptr;
+            const kept = &kv.value_ptr.wait;
             if (kept.request != request) continue;
-            const block = kv.key_ptr.*;
             kept.request = null;
             kept.revision = if (refused) null else model.int(model.get(payload orelse .null, "revision"));
-            const view = if (self.view) |*v| v else return self.forgetFloating(block);
-            if (kept.revision == null or kept.shown(view.revision) or !tiles(view, block)) self.forgetFloating(block);
+            if (self.floatingOver(kv.key_ptr.*, kv.value_ptr.*)) self.forgetFloating(kv.key_ptr.*);
             return;
         }
     }
 
-    /// The held view changed, or there is none any more. A pane whose answer came is noted
-    /// no longer when the view is as new as the answer, or does not tile the pane. A
-    /// request on its way is waited for regardless.
+    /// The held view changed, or there is none any more, or the list of sessions did. A
+    /// pane whose answer came is noted no longer by the rules of `floatingOver`. A request
+    /// on its way is waited for regardless.
     fn settleFloating(self: *Core) void {
         again: while (true) {
             var all = self.floating.iterator();
             while (all.next()) |kv| {
-                const kept = kv.value_ptr;
-                if (kept.request != null) continue;
-                if (self.view) |*v| if (!kept.shown(v.revision) and tiles(v, kv.key_ptr.*)) continue;
+                if (kv.value_ptr.wait.request != null) continue;
+                if (!self.floatingOver(kv.key_ptr.*, kv.value_ptr.*)) continue;
                 self.forgetFloating(kv.key_ptr.*);
                 continue :again;
             }
             return;
         }
+    }
+
+    /// Whether the note of `block`, whose answer came, is over: the answer named no revision
+    /// (a refusal too), or the held view is of the pane's session and is as new as the
+    /// answer or tiles the pane no more, or another session's view draws the pane (its tab
+    /// went there), or the session is listed no more. Another session's view without the
+    /// pane, or none, leaves the note: its session's view held on the way back may be
+    /// older than the answer (#607).
+    fn floatingOver(self: *const Core, block: []const u8, note: FloatNote) bool {
+        if (note.wait.revision == null) return true;
+        if (self.view) |*v| {
+            if (std.mem.eql(u8, v.session, note.session)) return note.wait.shown(v.revision) or !tiles(v, block);
+            if (placed(v, block)) return true;
+        }
+        return !self.listed(note.session);
     }
 
     fn tiles(view: *const model.View, block: []const u8) bool {
@@ -1811,13 +1847,19 @@ pub const Core = struct {
     }
 
     fn forgetFloating(self: *Core, block: []const u8) void {
-        if (self.floating.fetchRemove(block)) |kv| self.gpa.free(kv.key);
+        if (self.floating.fetchRemove(block)) |kv| {
+            self.gpa.free(kv.key);
+            self.gpa.free(kv.value.session);
+        }
     }
 
     /// No pane is noted as asked to float: the link they were asked on is gone.
     fn forgetAllFloating(self: *Core) void {
-        var blocks = self.floating.keyIterator();
-        while (blocks.next()) |block| self.gpa.free(block.*);
+        var all = self.floating.iterator();
+        while (all.next()) |kv| {
+            self.gpa.free(kv.key_ptr.*);
+            self.gpa.free(kv.value_ptr.session);
+        }
         self.floating.clearRetainingCapacity();
     }
 
@@ -1847,11 +1889,11 @@ pub const Core = struct {
                 if (own.len == 0) return;
                 return self.sendCommand(protocol.methods.setLayerState, protocol.setLayerState(gpa, session, own, "minimized", null));
             }
-            if (self.floatAsked(block)) return;
+            if (self.floatAsked(session, block)) return;
             const owned = gpa.dupe(u8, session) catch return;
             const request = self.next_id;
             self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block, float_move.floated), .{ .stash_floated = owned });
-            if (self.pending.contains(request)) self.noteFloating(block, request);
+            if (self.pending.contains(request)) self.noteFloating(session, block, request);
             return;
         }
     }
@@ -5249,6 +5291,8 @@ pub const Core = struct {
             };
         }
         if (selected_out) self.expelSelected();
+        // A pane asked to float in a session that is gone waits for no view of it (#607).
+        self.settleFloating();
     }
 
     fn freeSessions(self: *Core) void {
@@ -5749,6 +5793,7 @@ pub const Core = struct {
             self.gpa.free(s.id);
             self.gpa.free(s.label);
             self.dirty = true;
+            self.settleFloating();
             return;
         }
     }
