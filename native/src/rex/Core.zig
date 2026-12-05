@@ -50,6 +50,12 @@ const ticket_wait_ms = 10_000;
 /// with no message at all by `link_dead_ms` it drops the connection and reconnects.
 const link_probe_ms = 30_000;
 pub const link_dead_ms = 50_000;
+/// A `session.view` of the selected session not answered this long after it went out,
+/// while the link brought other messages, is lost (#600): it is given up as a failed one
+/// is. An answer takes well under a second. Shorter than a home-screen shortcut's wait
+/// (`Shortcut.late_ms`, 20 s), so that the Try Again it then offers asks again. A link that
+/// brought nothing since is the link watch's to judge.
+pub const view_lost_ms = 15_000;
 
 const pane_events = @import("PaneEvents.zig");
 
@@ -1159,6 +1165,9 @@ pub const Core = struct {
     want_revision: i64 = -1,
     view_inflight: bool = false,
     view_again: bool = false,
+    /// When the selected session's `session.view` on its way was sent (`ds.nowMs`), for
+    /// `view_lost_ms`.
+    view_sent_ms: i64 = 0,
     /// The sessions the core does not show, by session id: every listed session but the
     /// selected one, also for a parked core, which shows none (#518).
     follows: std.StringHashMapUnmanaged(*Follow) = .empty,
@@ -1436,7 +1445,18 @@ pub const Core = struct {
         self.lock.lock();
         defer self.release();
         if (self.quit) return;
+        self.heard(incoming);
+    }
+
+    /// A control message came: the link is alive, and the message is handled. Then a view
+    /// request whose answer did not come in its time is lost (`loseView`): on a link that
+    /// was quiet, the first thing it brings tells so (#600).
+    fn heard(self: *Core, incoming: protocol.Incoming) void {
+        const now = ds.nowMs(self.io);
+        self.last_rx_ms = now;
+        self.probed = false;
         self.handleIncoming(incoming);
+        _ = self.loseView(now);
     }
 
     /// A user intent as JSON (see `protocol.parseIntent`).
@@ -3557,9 +3577,7 @@ pub const Core = struct {
                 self.lock.unlock();
                 return got_ready;
             }
-            self.last_rx_ms = ds.nowMs(self.io);
-            self.probed = false;
-            self.handleIncoming(incoming);
+            self.heard(incoming);
             got_ready = got_ready or self.ready;
             const drop = self.drop_link;
             if (drop) {
@@ -3604,7 +3622,8 @@ pub const Core = struct {
                     self.lock.lock();
                     continue;
                 }
-                const quiet = ds.nowMs(self.io) - self.last_rx_ms;
+                const now = ds.nowMs(self.io);
+                const quiet = now - self.last_rx_ms;
                 if (quiet >= link_dead_ms) {
                     self.lock.unlock();
                     dropLink(ws);
@@ -3615,7 +3634,15 @@ pub const Core = struct {
                     self.requestList();
                     continue;
                 }
-                const next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
+                if (self.loseView(now)) {
+                    // Deliver the failure as a core call does, then wait again.
+                    self.release();
+                    self.lock.lock();
+                    continue;
+                }
+                var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
+                // Only while a view request is on its way: one wake more for it at most.
+                if (self.viewLostIn(now)) |left| next = @min(next, left);
                 ds.timedWait(&self.lock, @intCast(next));
             }
             if (!self.link_up) {
@@ -4175,6 +4202,11 @@ pub const Core = struct {
                 // A failure is nothing the user did; a destroyed session is reported by
                 // its own event.
                 if (err == null) self.applyFollowView(follow, payload orelse .null);
+                // The selected session, attached, holds no view of its own (its own request
+                // failed, or is on its way): the followed one is its own now, as when a session
+                // is selected with it (`adopt`), and the follow ends (#600).
+                if (follow.view != null and self.isSelected(session) and self.view == null and
+                    self.attached.get(session) == .attached) return self.adopt();
                 // Read again only for a change the answer does not hold.
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else false;
                 const again = follow.again;
@@ -4604,9 +4636,14 @@ pub const Core = struct {
             return;
         }
         if (revision > self.want_revision) self.want_revision = revision;
-        // Without a view the attach answer is on its way; `applyView` compares
-        // it with `want_revision`.
-        if (self.view) |v| if (revision > v.revision) self.requestView();
+        if (self.view) |v| {
+            if (revision > v.revision) self.requestView();
+        } else if (self.attached.get(session) == .attached) {
+            // Attached without a view (its view request failed): read it now, unless a
+            // request is on its way (#600). With the attach answer on its way that answer
+            // brings the view, and `installView` compares it with `want_revision`.
+            self.adopt();
+        }
     }
 
     // ------------------------------------------------------- client actions (#546)
@@ -5328,7 +5365,40 @@ pub const Core = struct {
         if (self.sendRequest(protocol.methods.sessionView, payload, .{ .view = self.select_gen })) {
             self.view_inflight = true;
             self.view_again = false;
+            self.view_sent_ms = ds.nowMs(self.io);
         }
+    }
+
+    /// Whether the answer of the selected session's view request on its way is lost at
+    /// `now`: `view_lost_ms` went by, and the link brought something since it was sent.
+    fn viewLost(self: *const Core, now: i64) bool {
+        return self.view_inflight and now - self.view_sent_ms >= view_lost_ms and self.last_rx_ms > self.view_sent_ms;
+    }
+
+    /// How long from `now` until the view request on its way counts as lost, for the
+    /// writer's wait; null with none on its way, or on a link that brought nothing since it
+    /// was sent (the link watch decides then). With the view held nothing is timed.
+    pub fn viewLostIn(self: *const Core, now: i64) ?i64 {
+        if (!self.view_inflight) return null;
+        const left = self.view_sent_ms + view_lost_ms - now;
+        return if (left > 0) left else null;
+    }
+
+    /// Give up the view request whose answer is lost (`viewLost`), as one that failed: it is
+    /// reported and nothing waits for it, so selecting the session again asks again. Its
+    /// answer, should it come later, is dropped: its pending entry goes (#600). Whether it
+    /// was given up.
+    pub fn loseView(self: *Core, now: i64) bool {
+        if (!self.viewLost(now)) return false;
+        var it = self.pending.iterator();
+        const lost: ?u64 = while (it.next()) |p| switch (p.value_ptr.*) {
+            .view => |gen| if (gen == self.select_gen) break p.key_ptr.*,
+            else => {},
+        } else null;
+        if (lost) |id| _ = self.pending.remove(id);
+        self.view_inflight = false;
+        self.noteError("no_answer", "the server did not send the session's screen");
+        return true;
     }
 
     /// Bootstrap and attach answers supply the authoritative view of an attachment.

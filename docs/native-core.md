@@ -748,6 +748,29 @@ lists each session's tabs.
   sends nothing, so taps cost no requests (#558). A home-screen shortcut's Try Again and a
   tap on a session header without tabs are such selections. A dropped link needs none: the
   next bootstrap brings the shown session's view.
+- The shown session is not left without its tabs in three more ways (#600):
+  - A `session.view` of the shown session not answered for `view_lost_ms` (15 s) while
+    the link brings other messages is lost: it is given up as a failed one (`no_answer`
+    is reported, and selecting the session asks again), and its answer, should it come
+    later, is dropped. On a link that brought nothing since it was sent, the link watch
+    decides (`link_probe_ms`, `link_dead_ms`), and the first message the link then brings
+    gives the request up. The writer wakes for it only while one is on its way, once at
+    most; with the view held nothing is timed. 15 s is under a home-screen shortcut's
+    wait (20 s), so the Try Again it offers then asks again. It is not sent again by
+    itself: a server that loses answers on a live link would be asked over and over. A
+    lost `session.attach` answer is not timed: the session waits for it until the link
+    drops.
+  - A follow's view of the shown session that comes while the core holds none of its
+    own (its own request failed, or is on its way) is its own view at once, as when a
+    session is selected with it (`adopt`), and one `session.view` is sent unless one is
+    on its way. Its own answer, should it be older, is dropped as any older update is, so
+    the floating layers' memory is not settled against an older view.
+  - `session_view_changed` of the shown session, attached, while the core holds no view
+    of it sends one `session.view` unless one is on its way. With its attach on its way,
+    that answer brings the view and is read again when it is older than the change.
+  - A pane notification opened while its session is shown without its tabs selects it
+    again, as the shortcut's Try Again does; the rule that decides (`openStep`) is the
+    app's.
 - Intents that name a session:
   - `{"op":"newWindow","session":S}` and `{"op":"selectWindow","session":S,"window":W}`:
     when S is not the selected session, S is shown first as a selection shows it (no
