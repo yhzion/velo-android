@@ -1,0 +1,338 @@
+//! Moving a floating layer (#567): how far it may go, the nine places it snaps to, and a
+//! screen reader's step among them.
+//!
+//! A floating layer's bounds are `[x, y, w, h]`, fractions of its window, and the server
+//! keeps only bounds that lie inside the window: it refuses an `x + w` or a `y + h` above 1
+//! by as little as 1e-8. A move changes x and y and keeps the size. Each axis is judged
+//! alone: a box `size` long may start anywhere from 0 to `last(size)`, and has three places
+//! there, its start, its centre and its end. Two axes make the nine places.
+//!
+//! Pure decisions, no I/O and no state. The core fits a move before it sends it
+//! (`Core.moveLayer`). The app reports the finger and draws what `drag` gives, and asks
+//! `step` and `settle` for a screen reader's move (jni.zig, FloatMoveNative).
+
+const std = @import("std");
+
+/// A place of a box on one axis.
+pub const Place = enum(u2) {
+    start = 0,
+    centre = 1,
+    end = 2,
+
+    /// The same place on an axis drawn the other way round (the x axis in a right-to-left layout).
+    pub fn mirror(place: Place) Place {
+        return switch (place) {
+            .start => .end,
+            .centre => .centre,
+            .end => .start,
+        };
+    }
+};
+
+const places = [_]Place{ .start, .centre, .end };
+
+/// Two positions no farther apart than this are the same one. The server's place comes
+/// back to the app as a Float, and a tenth of a pixel of a window 1000 px long is nothing
+/// a move is for.
+pub const near: f64 = 1e-4;
+
+/// The greatest start of a box `size` long: the box then ends at 1, as the server adds the
+/// two. 0 for a box that fills the axis or more, and for a size that is no number.
+pub fn last(size: f64) f64 {
+    if (!(size < 1)) return 0;
+    if (!(size > 0)) return 1;
+    var hi = 1 - size;
+    // A guard, which does not run while doubles round to nearest: `1 - size` is then within
+    // 2^-54 of the difference, and `hi + size` rounds to 1. It keeps the box from ending
+    // past 1 whatever the arithmetic does.
+    while (hi > 0 and hi + size > 1) hi = std.math.nextAfter(f64, hi, 0);
+    return hi;
+}
+
+/// `position` kept where the whole box is on the axis: from 0 to `last(size)`.
+pub fn fit(position: f64, size: f64) f64 {
+    if (std.math.isNan(position)) return 0;
+    return std.math.clamp(position, 0, last(size));
+}
+
+/// Where a box `size` long starts at `place`.
+pub fn at(place: Place, size: f64) f64 {
+    const hi = last(size);
+    return switch (place) {
+        .start => 0,
+        .centre => hi / 2,
+        .end => hi,
+    };
+}
+
+/// The place nearest to `position` and no farther from it than `reach`; the earlier one of
+/// two as near.
+fn within(position: f64, size: f64, reach: f64) ?Place {
+    var best: ?Place = null;
+    var best_distance = reach;
+    for (places) |place| {
+        const distance = @abs(position - at(place, size));
+        if (distance < best_distance or (best == null and distance <= best_distance)) {
+            best = place;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
+/// The place a box `size` long is at when it starts at `position`, null between places. A
+/// box with no room to move is at its centre: it is at all three at once.
+pub fn placeAt(position: f64, size: f64) ?Place {
+    if (last(size) <= near) return .centre;
+    return within(position, size, near);
+}
+
+/// `position` fitted, and on the nearest place when that is no farther than `reach`. The
+/// reach is never more than an eighth of the room, so that between two places at least
+/// half the way is free.
+pub fn snap(position: f64, size: f64, reach: f64) f64 {
+    const fitted = fit(position, size);
+    if (!(reach > 0)) return fitted;
+    const place = within(fitted, size, @min(reach, last(size) / 8)) orelse return fitted;
+    return at(place, size);
+}
+
+/// Where a finger's drag puts a box `size` long that started at `origin`: the finger has
+/// travelled `travel` px along the axis, which is `extent` px long, and a place takes the
+/// box from `reach` px away (`snap`). `mirrored`: the axis is drawn from its end (the x
+/// axis in a right-to-left layout), so the finger's way is the other way round.
+pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, mirrored: bool) f64 {
+    if (!(extent > 0) or !std.math.isFinite(travel)) return fit(origin, size);
+    const way = travel / extent;
+    return snap(origin + (if (mirrored) -way else way), size, reach / extent);
+}
+
+/// Where one step takes a box `size` long from `position`: to the next place toward the
+/// end (`forward`) or toward the start, the last one that way when none is farther.
+pub fn step(position: f64, size: f64, forward: bool) f64 {
+    const from = fit(position, size);
+    if (forward) {
+        for ([_]Place{ .centre, .end }) |place| if (at(place, size) > from + near) return at(place, size);
+        return at(.end, size);
+    }
+    for ([_]Place{ .centre, .start }) |place| if (at(place, size) < from - near) return at(place, size);
+    return at(.start, size);
+}
+
+/// `placeAt` as the screen shows it: on a `mirrored` axis the start is at the far side.
+pub fn placeOnScreen(position: f64, size: f64, mirrored: bool) ?Place {
+    const place = placeAt(position, size) orelse return null;
+    return if (mirrored) place.mirror() else place;
+}
+
+/// `step` by a direction of the screen: `to_far` is to the right or down, which on a
+/// `mirrored` axis is toward the start.
+pub fn stepOnScreen(position: f64, size: f64, to_far: bool, mirrored: bool) f64 {
+    return step(position, size, to_far != mirrored);
+}
+
+/// The place nearest to `position`, as where the box starts there: where the other axis
+/// of a step goes, so that a step always ends on one of the nine.
+pub fn settle(position: f64, size: f64) f64 {
+    return at(within(fit(position, size), size, std.math.inf(f64)).?, size);
+}
+
+/// `value` to six decimal places, which is what a Float holds of a fraction: the app's
+/// 0.15 is asked of the server as 0.15, not as the Float's 0.15000000596046448.
+pub fn tidy(value: f64) f64 {
+    return @round(value * 1e6) / 1e6;
+}
+
+/// The bounds that move a layer with `bounds` to (`x`, `y`): the place tidied and fitted on
+/// each axis, the size as the server gave it.
+pub fn moved(bounds: [4]f64, x: f64, y: f64) [4]f64 {
+    return .{ fit(tidy(x), bounds[2]), fit(tidy(y), bounds[3]), bounds[2], bounds[3] };
+}
+
+// ---- tests ----
+
+const testing = std.testing;
+
+fn expectNear(want: f64, got: f64) !void {
+    try testing.expectApproxEqAbs(want, got, 1e-12);
+}
+
+test "last: the box ends at 1 and never past it, as the server adds the two" {
+    try expectNear(0.3, last(0.7));
+    try testing.expectEqual(@as(f64, 0.5), last(0.5));
+    // Every size a view can hold: the sum is the one the server makes, and it refuses one above 1.
+    var size: f64 = 0.001;
+    while (size < 1) : (size += 0.000937) {
+        const hi = last(size);
+        try testing.expect(hi >= 0);
+        try testing.expect(hi + size <= 1);
+        // And no farther from the end than rounding takes it.
+        try testing.expect(1 - (hi + size) < 1e-15);
+    }
+    // Sizes whose `1 - size` is rounded: the sum is 1 all the same. None of them needs the
+    // step down in `last`, which is a guard and not what this holds.
+    for ([_]f64{ 1.0 / 3.0, 0.1, 0.7, 0.35, 0.44999999999999996, 0.699999988079071 }) |s| try testing.expect(last(s) + s <= 1);
+}
+
+test "last: a box with no room, and a size that is none" {
+    try testing.expectEqual(@as(f64, 0), last(1));
+    try testing.expectEqual(@as(f64, 0), last(1.5));
+    try testing.expectEqual(@as(f64, 0), last(std.math.nan(f64)));
+    try testing.expectEqual(@as(f64, 1), last(0));
+    try testing.expectEqual(@as(f64, 1), last(-0.2));
+}
+
+test "fit: the whole box stays on the axis" {
+    try testing.expectEqual(@as(f64, 0.2), fit(0.2, 0.7));
+    try testing.expectEqual(@as(f64, 0), fit(-0.4, 0.7));
+    try testing.expectEqual(last(0.7), fit(0.31, 0.7));
+    try testing.expectEqual(last(0.7), fit(std.math.inf(f64), 0.7));
+    try testing.expectEqual(@as(f64, 0), fit(-std.math.inf(f64), 0.7));
+    try testing.expectEqual(@as(f64, 0), fit(std.math.nan(f64), 0.7));
+    try testing.expectEqual(@as(f64, 0), fit(0.5, 1));
+}
+
+test "at: the start, the centre and the end of the room" {
+    try testing.expectEqual(@as(f64, 0), at(.start, 0.7));
+    try expectNear(0.15, at(.centre, 0.7));
+    try expectNear(0.3, at(.end, 0.7));
+    // The server's first place for a floated pane is the centre of both axes.
+    try testing.expectEqual(Place.centre, placeAt(0.15, 0.7).?);
+}
+
+test "placeAt: a place, or none between them" {
+    try testing.expectEqual(Place.start, placeAt(0, 0.7).?);
+    try testing.expectEqual(Place.end, placeAt(0.3, 0.7).?);
+    // The Float the app holds of a place is that place.
+    try testing.expectEqual(Place.centre, placeAt(@as(f32, 0.15), 0.7).?);
+    try testing.expectEqual(Place.end, placeAt(@as(f32, 0.3), @as(f32, 0.7)).?);
+    try testing.expectEqual(@as(?Place, null), placeAt(0.1, 0.7));
+    try testing.expectEqual(@as(?Place, null), placeAt(0.1502, 0.7));
+    // No room: the box is at its centre.
+    try testing.expectEqual(Place.centre, placeAt(0, 1).?);
+    try testing.expectEqual(Place.centre, placeAt(0, 0.99995).?);
+}
+
+test "Place.mirror: the ends change, the centre stays" {
+    try testing.expectEqual(Place.end, Place.start.mirror());
+    try testing.expectEqual(Place.centre, Place.centre.mirror());
+    try testing.expectEqual(Place.start, Place.end.mirror());
+}
+
+test "snap: a place takes the box from its reach, and from no farther" {
+    // Room 0.3: places at 0, 0.15 and 0.3.
+    try testing.expectEqual(@as(f64, 0), snap(0.02, 0.7, 0.03));
+    try testing.expectEqual(at(.centre, 0.7), snap(0.13, 0.7, 0.03));
+    try testing.expectEqual(at(.centre, 0.7), snap(0.17, 0.7, 0.03));
+    try testing.expectEqual(at(.end, 0.7), snap(0.28, 0.7, 0.03));
+    try testing.expectEqual(@as(f64, 0.08), snap(0.08, 0.7, 0.03));
+    try testing.expectEqual(@as(f64, 0.22), snap(0.22, 0.7, 0.03));
+    // Past an end is that end.
+    try testing.expectEqual(@as(f64, 0), snap(-0.5, 0.7, 0.03));
+    try testing.expectEqual(at(.end, 0.7), snap(0.9, 0.7, 0.03));
+    // No reach, no snap.
+    try testing.expectEqual(@as(f64, 0.02), snap(0.02, 0.7, 0));
+    try testing.expectEqual(@as(f64, 0.02), snap(0.02, 0.7, -1));
+    try testing.expectEqual(@as(f64, 0.02), snap(0.02, 0.7, std.math.nan(f64)));
+}
+
+test "snap: the reach is an eighth of the room at most, so half the way is free" {
+    // Room 0.08: a reach of 0.03 would leave nothing between the places. It is 0.01.
+    const size = 0.92;
+    try testing.expectEqual(@as(f64, 0), snap(0.009, size, 0.03));
+    try testing.expectEqual(@as(f64, 0.015), snap(0.015, size, 0.03));
+    try testing.expectEqual(@as(f64, 0.025), snap(0.025, size, 0.03));
+    try testing.expectEqual(at(.centre, size), snap(0.031, size, 0.03));
+    try testing.expectEqual(at(.end, size), snap(0.075, size, 0.03));
+}
+
+test "drag: the box follows the finger, in the room, onto the places" {
+    // An axis 1000 px long, a reach of 30 px, a box that started at the centre.
+    const origin = at(.centre, 0.7);
+    try testing.expectEqual(origin, drag(origin, 0.7, 0, 1000, 30, false));
+    try testing.expectEqual(origin, drag(origin, 0.7, 25, 1000, 30, false));
+    try expectNear(0.2, drag(origin, 0.7, 50, 1000, 30, false));
+    try expectNear(0.1, drag(origin, 0.7, -50, 1000, 30, false));
+    try testing.expectEqual(at(.end, 0.7), drag(origin, 0.7, 125, 1000, 30, false));
+    try testing.expectEqual(at(.end, 0.7), drag(origin, 0.7, 4000, 1000, 30, false));
+    try testing.expectEqual(@as(f64, 0), drag(origin, 0.7, -4000, 1000, 30, false));
+    // Mirrored, the finger's way to the right is the way to the start.
+    try expectNear(0.1, drag(origin, 0.7, 50, 1000, 30, true));
+    try testing.expectEqual(@as(f64, 0), drag(origin, 0.7, 140, 1000, 30, true));
+    // An axis with no length, or a travel that is no number, moves nothing.
+    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, 50, 0, 30, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, std.math.nan(f64), 1000, 30, false));
+}
+
+test "step: one place at a time, and no farther than the last" {
+    const start = at(.start, 0.7);
+    const centre = at(.centre, 0.7);
+    const end = at(.end, 0.7);
+    try testing.expectEqual(centre, step(start, 0.7, true));
+    try testing.expectEqual(end, step(centre, 0.7, true));
+    try testing.expectEqual(end, step(end, 0.7, true));
+    try testing.expectEqual(centre, step(end, 0.7, false));
+    try testing.expectEqual(start, step(centre, 0.7, false));
+    try testing.expectEqual(start, step(start, 0.7, false));
+    // From between two places: the next one that way.
+    try testing.expectEqual(centre, step(0.05, 0.7, true));
+    try testing.expectEqual(start, step(0.05, 0.7, false));
+    try testing.expectEqual(end, step(0.2, 0.7, true));
+    try testing.expectEqual(centre, step(0.2, 0.7, false));
+    // The Float the app holds of a place steps as the place does.
+    try testing.expectEqual(end, step(@as(f32, 0.15), 0.7, true));
+    try testing.expectEqual(start, step(@as(f32, 0.15), 0.7, false));
+    // A Float below its place steps on from it, not onto it again: the centre of a box a
+    // third long rounds down as a Float, and so does the 0.333333 the server gives back.
+    const third: f64 = @as(f32, 1.0 / 3.0);
+    const held: f32 = @floatCast(at(.centre, third));
+    try testing.expect(held < at(.centre, third));
+    try testing.expectEqual(at(.end, third), step(held, third, true));
+    try testing.expectEqual(at(.end, third), step(@as(f32, 0.333333), third, true));
+    try testing.expectEqual(at(.start, third), step(held, third, false));
+    // No room: nowhere to go.
+    try testing.expectEqual(@as(f64, 0), step(0, 1, true));
+    try testing.expectEqual(@as(f64, 0), step(0, 1, false));
+}
+
+test "placeOnScreen and stepOnScreen: a mirrored axis has its start at the far side" {
+    const end = at(.end, 0.7);
+    try testing.expectEqual(Place.start, placeOnScreen(0, 0.7, false).?);
+    try testing.expectEqual(Place.end, placeOnScreen(0, 0.7, true).?);
+    try testing.expectEqual(Place.start, placeOnScreen(end, 0.7, true).?);
+    try testing.expectEqual(Place.centre, placeOnScreen(at(.centre, 0.7), 0.7, true).?);
+    try testing.expectEqual(@as(?Place, null), placeOnScreen(0.1, 0.7, true));
+    // To the right: toward the end, and mirrored toward the start.
+    try testing.expectEqual(at(.centre, 0.7), stepOnScreen(0, 0.7, true, false));
+    try testing.expectEqual(@as(f64, 0), stepOnScreen(0, 0.7, true, true));
+    try testing.expectEqual(at(.centre, 0.7), stepOnScreen(end, 0.7, true, true));
+    try testing.expectEqual(at(.centre, 0.7), stepOnScreen(0, 0.7, false, true));
+    try testing.expectEqual(@as(f64, 0), stepOnScreen(0, 0.7, false, false));
+}
+
+test "settle: the nearest place" {
+    try testing.expectEqual(at(.start, 0.7), settle(0.07, 0.7));
+    try testing.expectEqual(at(.centre, 0.7), settle(0.08, 0.7));
+    try testing.expectEqual(at(.centre, 0.7), settle(0.22, 0.7));
+    try testing.expectEqual(at(.end, 0.7), settle(0.23, 0.7));
+    try testing.expectEqual(at(.end, 0.7), settle(7, 0.7));
+    try testing.expectEqual(@as(f64, 0), settle(0.4, 1));
+}
+
+test "moved: the place tidied and fitted, the size as it was" {
+    const bounds = [4]f64{ 0.15, 0.15, 0.7, 0.7 };
+    try testing.expectEqual([4]f64{ 0.1, 0.2, 0.7, 0.7 }, moved(bounds, 0.1, 0.2));
+    // A Float's tail goes: 0.15f is asked as 0.15.
+    try testing.expectEqual([4]f64{ 0.15, 0.05, 0.7, 0.7 }, moved(bounds, @as(f32, 0.15), @as(f32, 0.05)));
+    // Out of range comes in, and the end is one the server takes.
+    const out = moved(bounds, -3, 0.9);
+    try testing.expectEqual(@as(f64, 0), out[0]);
+    try testing.expectEqual(last(0.7), out[1]);
+    try testing.expect(out[1] + out[3] <= 1);
+    // The size is not rounded: a third stays the server's third.
+    const third = [4]f64{ 0, 0, 1.0 / 3.0, 0.25 };
+    const far = moved(third, 1, 1);
+    try testing.expectEqual(@as(f64, 1.0 / 3.0), far[2]);
+    try testing.expect(far[0] + far[2] <= 1);
+    try testing.expectEqual(@as(f64, 0.75), far[1]);
+}

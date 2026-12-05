@@ -31,6 +31,7 @@ pub const methods = struct {
     pub const newSplit = "session.new_split";
     pub const floatBlock = "session.float_block";
     pub const setLayerState = "session.set_layer_state";
+    pub const resizeLayer = "session.resize_layer";
     pub const swapBlocks = "session.swap_blocks";
     pub const moveBlock = "session.move_block";
     pub const zoomBlock = "session.zoom_block";
@@ -405,6 +406,22 @@ pub fn setLayerState(gpa: Allocator, session: Id, layer: Id, state: []const u8, 
     b.field("layer_id", layer);
     b.field("state", state);
     if (focus) |f| b.fieldValue("focus", f);
+    b.end();
+    return b.finish();
+}
+
+/// `session.resize_layer`: the floating layer's new `[x, y, w, h]`, fractions of its window.
+/// The server refuses bounds that do not lie inside the window (`FloatMove.moved` fits them).
+pub fn resizeLayer(gpa: Allocator, session: Id, layer: Id, bounds: [4]f64) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("layer_id", layer);
+    b.key("bounds");
+    b.beginArray();
+    for (bounds) |v| b.number(v);
+    b.endArray();
     b.end();
     return b.finish();
 }
@@ -927,6 +944,11 @@ const Builder = struct {
         const jw = b.out() orelse return;
         jw.write(v) catch b.fail();
     }
+    /// A number as its shortest decimal that reads back the same (0.15, never 1.5e-1).
+    fn number(b: *Builder, v: f64) void {
+        const jw = b.out() orelse return;
+        jw.print("{d}", .{v}) catch b.fail();
+    }
     /// A complete JSON value, written as is.
     fn raw(b: *Builder, text: []const u8) void {
         const jw = b.out() orelse return;
@@ -1012,6 +1034,9 @@ pub const Intent = union(enum) {
     /// Minimize every floating layer of tab `window` of the selected session, or show every
     /// minimized one.
     minimize_floating: struct { window: Id, minimize: bool },
+    /// Move the floating layer `layer` of the selected session to (`x`, `y`), fractions of its
+    /// window; its size stays (#567).
+    move_layer: struct { layer: Id, x: f64, y: f64 },
     resize_pane: SplitResize,
     /// Give every tiled pane of tab `window` of the selected session the same area (#324).
     balance_splits: Id,
@@ -1085,6 +1110,7 @@ pub const UndoMove = union(enum) {
 };
 
 /// ops: restorePane{session,window,block,focus?}, minimizePane{block}, minimizeFloating{window,minimize},
+/// moveLayer{layer,x,y},
 /// split{block,dir:"left"|"right"|"above"|"below"}, float, dock, zoom, unzoom, close, focus, fit,
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
@@ -1099,7 +1125,8 @@ pub const UndoMove = union(enum) {
 /// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
-/// ratio outside (0, 1); a paste without `confirmed` is not confirmed. Everything returned
+/// ratio outside (0, 1) and a moveLayer to an x or y that is not finite; a paste without
+/// `confirmed` is not confirmed. Everything returned
 /// lives in `arena`.
 pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const root = try json.parseFromSliceLeaky(json.Value, arena, text, .{ .allocate = .alloc_always });
@@ -1108,7 +1135,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1134,6 +1161,12 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .window = window orelse return .unknown,
             .minimize = model.boolean(model.get(root, "minimize")) orelse return .unknown,
         } },
+        .moveLayer => {
+            const x = model.num(model.get(root, "x")) orelse return .unknown;
+            const y = model.num(model.get(root, "y")) orelse return .unknown;
+            if (!std.math.isFinite(x) or !std.math.isFinite(y)) return .unknown;
+            return .{ .move_layer = .{ .layer = model.str(model.get(root, "layer")) orelse return .unknown, .x = x, .y = y } };
+        },
         .paneWatches => return .{ .pane_watches = model.get(root, "panes") orelse return .unknown },
         .split => {
             const dir = model.str(model.get(root, "dir")) orelse "right";

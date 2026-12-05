@@ -38,6 +38,20 @@ class UiStateTest {
         assertEquals(listOf(FloatingLayer("block:w", 0.125f, 0.25f, 0.5f, 0.5f)), tab.floating)
     }
 
+    /** A floating pane names its layer, and its layer's box when that is not its own (#567); both are left out by an older core. */
+    @Test fun aFloatingPanesLayerAndBoxDecode() {
+        val with = text.replace(""""floating":[{"block":"block:w","x":0.125,"y":0.25,"w":0.5,"h":0.5}]""",
+            """"floating":[{"block":"block:w","x":0.125,"y":0.25,"w":0.5,"h":0.5,"layer":"layer:s","box":[0.125,0.25,0.75,0.5]},""" +
+                """{"block":"block:v","x":0.1,"y":0.1,"w":0.5,"h":0.5,"layer":"layer:f"}]""")
+        assertEquals(listOf(
+            FloatingLayer("block:w", 0.125f, 0.25f, 0.5f, 0.5f, layer = "layer:s", box = listOf(0.125f, 0.25f, 0.75f, 0.5f)),
+            FloatingLayer("block:v", 0.1f, 0.1f, 0.5f, 0.5f, layer = "layer:f"),
+        ), UiState.decode(with).sessions[1].tabs!![0].floating)
+        val without = UiState.decode(text).sessions[1].tabs!![0].floating.single()
+        assertEquals("", without.layer)
+        assertNull(without.box)
+    }
+
     @Test fun aTabWithoutPanesAndATabOfTheShownSessionHaveNone() {
         val state = UiState.decode(text)
         for (tab in listOf(state.sessions[1].tabs!![1], state.sessions[0].tabs!![0])) {

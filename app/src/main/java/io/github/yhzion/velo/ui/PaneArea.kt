@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.*
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -35,6 +36,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yhzion.velo.HostConnection
@@ -200,6 +203,11 @@ internal fun WindowPanes(
     // The ratio each split of the tree lays its panes out by while it differs from the layout's (#283): one a finger drags,
     // or one sent and not yet back from the core. A handle judges the panes beside it by these ([edgePaneExtent]).
     val local = remember { mutableStateMapOf<Split, Float>() }
+    // The place of each floating layer while it differs from the state's (#567); a preview draws the state's alone.
+    val moves = remember(conn, window.id, preview) { FloatMoves() }
+    // A place that was sent waits here for the state, as a split's ratio waits in the split: the handle that sent it is
+    // gone while the connection is down or the overview is open, and the wait must still end.
+    LaunchedEffect(moves) { moves.outwait() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -215,13 +223,28 @@ internal fun WindowPanes(
             LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.fillMaxSize())
         }
         val floats = drawnFloating(window)
+        // A place that was sent is over once the state has its layer elsewhere, or draws it no more (#567).
+        SideEffect { moves.seen(floats) }
         if (floats.isNotEmpty()) {
             if (dimsDocked(floats, focused)) Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.scrim).testTag("floating-scrim"))
             BoxWithConstraints(Modifier.fillMaxSize()) {
+                val area = IntSize(constraints.maxWidth, constraints.maxHeight)
                 // This loop and the docked tree must stay separate call sites, so that a pane changing between docked and floating gets a new view.
                 for (f in floats) key(f.block) {
+                    // A layer's panes are drawn where its box is: the state's place, or the layer's own while a finger moves it
+                    // or its move is on the way (#567). Read while placing, so a drag composes nothing again.
+                    val box = f.layerBox
+                    // No move while the panes draw no controls: it is a command to a core that is down. Nor for a layer without an id.
+                    val move = if (!preview && controls && handles != null && f.layer.isNotEmpty()) rememberFloatMove(conn, moves, f.layer, box, area, multiTouch, haptics) else null
                     PaneCard(conn, window, f.block, f.block == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = true,
-                        Modifier.offset(maxWidth * f.x, maxHeight * f.y).size(maxWidth * f.w, maxHeight * f.h))
+                        Modifier.offset {
+                            val at = moves.at(f.layer, box)
+                            // Kept on the area to the px: at the far end the place and the size may each round up.
+                            IntOffset(
+                                ((f.x + at.x - box.x) * area.width).roundToInt().coerceIn(0, (area.width - (maxWidth * f.w).roundToPx()).coerceAtLeast(0)),
+                                ((f.y + at.y - box.y) * area.height).roundToInt().coerceIn(0, (area.height - (maxHeight * f.h).roundToPx()).coerceAtLeast(0)),
+                            )
+                        }.size(maxWidth * f.w, maxHeight * f.h), move)
                 }
             }
         }
@@ -439,7 +462,7 @@ internal fun inputTargetSaid(label: String, caption: String?): String = if (capt
 private fun PaneCard(
     conn: HostConnection, window: WindowInfo, block: String, focused: Boolean, radius: Dp, input: TerminalInputView,
     preview: Boolean, haptics: Boolean, handles: PaneHandles?, returning: Set<String>, focusMark: () -> Float, onFinger: (String) -> Unit, onFocus: (String) -> Unit,
-    floating: Boolean, modifier: Modifier,
+    floating: Boolean, modifier: Modifier, move: PaneHandleMove? = null,
 ) {
     val context = LocalContext.current
     val linkTaps = LocalLinkTaps.current
@@ -499,7 +522,7 @@ private fun PaneCard(
         // The last child, so that it lies above the terminal view and takes its touches. A preview draws none.
         if (handles != null && !preview) {
             PaneHandle(paneLabel(tabBlocks(window), block) ?: "Pane", haptics, onTap = { handles.onTap(block) }, onLongPress = { handles.onLongPress(block, it) },
-                onMoveToTab = handles.onMoveToTab?.let { move -> { move(block) } })
+                onMoveToTab = handles.onMoveToTab?.let { toTab -> { toTab(block) } }, move = move)
         }
     }
 }

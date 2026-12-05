@@ -2026,3 +2026,39 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_open(env: Env, _: c.jclass, 
 export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) callconv(.c) c.jint {
     return @intCast(shortcut.late_ms);
 }
+
+// ---- io.github.yhzion.velo.FloatMoveNative: moving a floating layer (rex/FloatMove.zig, #567) ----
+//
+// Pure decisions with no state, one axis at a time. A position and a size are fractions of the
+// pane area, as the state gives a floating pane's box; a travel, an extent and a reach are px. A
+// place crosses as the code of float_move.Place as the screen shows it (left or top 0, centre 1,
+// right or bottom 2), or `no_place` between places.
+
+const float_move = @import("rex/FloatMove.zig");
+
+const no_place: c.jint = -1;
+
+/// FloatMoveNative.drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, mirrored: Boolean): Float
+/// Where a finger's drag puts a box that started at origin (`float_move.drag`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_drag(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, travel: c.jfloat, extent: c.jfloat, reach: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_move.drag(origin, size, travel, extent, reach, mirrored != 0));
+}
+
+/// FloatMoveNative.place(position: Float, size: Float, mirrored: Boolean): Int
+/// The place the box is at, as the screen shows it, or no_place (`float_move.placeOnScreen`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_place(_: Env, _: c.jclass, position: c.jfloat, size: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jint {
+    const place = float_move.placeOnScreen(position, size, mirrored != 0) orelse return no_place;
+    return @intFromEnum(place);
+}
+
+/// FloatMoveNative.step(position: Float, size: Float, toFar: Boolean, mirrored: Boolean): Float
+/// Where one step to the right or down (toFar), or to the left or up, takes the box (`float_move.stepOnScreen`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_step(_: Env, _: c.jclass, position: c.jfloat, size: c.jfloat, to_far: c.jboolean, mirrored: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_move.stepOnScreen(position, size, to_far != 0, mirrored != 0));
+}
+
+/// FloatMoveNative.settle(position: Float, size: Float): Float
+/// The nearest place, as where the box starts there (`float_move.settle`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_settle(_: Env, _: c.jclass, position: c.jfloat, size: c.jfloat) callconv(.c) c.jfloat {
+    return @floatCast(float_move.settle(position, size));
+}

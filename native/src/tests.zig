@@ -14,6 +14,8 @@ test {
     _ = @import("rex/TabMetadata.zig");
     // Its own tests: the rule Balance Splits sends.
     _ = @import("rex/Balance.zig");
+    // Where a floating layer may be moved to, and the places it snaps to (#567).
+    _ = @import("rex/FloatMove.zig");
     // Its pure part only: the rest needs the Android library.
     _ = @import("sys/ssh.zig");
     // When the SSH pool's questions are read, and when a first dial waits (#580).

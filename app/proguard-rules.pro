@@ -54,3 +54,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.GlobalTabsNative {
     native <methods>;
 }
+# Moving a floating pane (#567): FloatMoveNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatMoveNative {
+    native <methods>;
+}

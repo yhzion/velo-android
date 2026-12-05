@@ -2,12 +2,15 @@ package io.github.yhzion.velo.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,7 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
@@ -27,6 +34,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -44,6 +52,27 @@ internal class PaneHandles(
     val onMoveToTab: ((String) -> Unit)? = null,
 )
 
+/** One step of a floating pane among its nine places, as a screen reader's action on its handle names it. */
+internal enum class PaneStep(val label: String) {
+    Up("Move Pane Up"), Down("Move Pane Down"), Left("Move Pane Left"), Right("Move Pane Right"),
+}
+
+/**
+ * What the handle of a floating pane does besides (#567): a drag moves the pane in its tab. [onBegin] as the finger
+ * passes the touch slop, before the long press; [onDrag] with how far the finger is from where it went down, in px
+ * of the screen; [onEnd] when it lifts (true) or the drag is cut short, by a second finger or a touch the handle
+ * lost (false). [onStep] is a screen reader's move by one place, true when the pane moved; [place] names where the
+ * pane is, for it to say. [fingers] counts second fingers anywhere in the tab ([WindowPanes]): a change ends a drag.
+ */
+internal class PaneHandleMove(
+    val onBegin: () -> Unit,
+    val onDrag: (travel: Offset) -> Unit,
+    val onEnd: (dropped: Boolean) -> Unit,
+    val onStep: (PaneStep) -> Boolean,
+    val place: () -> String?,
+    val fingers: IntState,
+)
+
 // The divider between two splits has a touch band that reaches 16dp into each pane. The handle's
 // touch target starts below it, so that no touch is shared with dragging a divider.
 private val HandleTop = 16.dp
@@ -58,38 +87,119 @@ private const val HandleAlpha = 0.45f
  * The pill is small to stay out of the terminal's way, and the touch target around it is larger.
  * It is the last child of the pane, so that it lies above the terminal view and takes its touches.
  * [label] is the pane's name; [haptics] is the Haptic feedback setting. [onMoveToTab], when given, is
- * the handle's `Move Pane to Tab…` action for a screen reader.
+ * the handle's `Move Pane to Tab…` action for a screen reader. [move], for a floating pane, makes a drag of the
+ * handle move the pane in its tab (#567), and gives a screen reader an action for each way; a tiled pane's handle has
+ * none, and its tap and long press are as they were.
  */
 @Composable
-internal fun BoxScope.PaneHandle(label: String, haptics: Boolean, onTap: () -> Unit, onLongPress: (Offset) -> Unit, onMoveToTab: (() -> Unit)? = null) {
+internal fun BoxScope.PaneHandle(
+    label: String, haptics: Boolean, onTap: () -> Unit, onLongPress: (Offset) -> Unit, onMoveToTab: (() -> Unit)? = null, move: PaneHandleMove? = null,
+) {
     val view = LocalView.current
     val tap by rememberUpdatedState(onTap)
     val longPress by rememberUpdatedState(onLongPress)
     val moveToTab by rememberUpdatedState(onMoveToTab)
     val feel by rememberUpdatedState(haptics)
+    val moving by rememberUpdatedState(move)
     var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val pressed: (Offset) -> Unit = { at ->
+        if (feel) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        // The press is in the target's own coordinates; the caller wants the root's.
+        longPress(placed?.takeIf { it.isAttached }?.localToRoot(at) ?: at)
+    }
     Box(
         Modifier.align(Alignment.TopCenter).offset(y = HandleTop).size(HandleTarget)
             .onGloballyPositioned { placed = it }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { tap() },
-                    onLongPress = { at ->
-                        if (feel) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        // The press is in the target's own coordinates; the caller wants the root's.
-                        longPress(placed?.takeIf { it.isAttached }?.localToRoot(at) ?: at)
-                    },
-                )
+            // Two detectors, chosen by whether the handle moves its pane: a tiled pane's stays the library's own.
+            .pointerInput(move != null) {
+                if (move == null) detectTapGestures(onTap = { tap() }, onLongPress = pressed)
+                else detectHandleGestures(onTap = { tap() }, onLongPress = pressed, move = { moving })
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = "Move $label"
                 // The name is the move handle's, but a double tap opens the pane's menu: the action says so.
                 onClick(label = "Pane menu") { tap(); true }
-                if (onMoveToTab != null) customActions = listOf(CustomAccessibilityAction("Move Pane to Tab…") { moveToTab?.let { it(); true } ?: false })
+                val toTab = if (onMoveToTab != null) listOf(CustomAccessibilityAction("Move Pane to Tab…") { moveToTab?.let { it(); true } ?: false }) else emptyList()
+                // A screen reader cannot drag: it moves a floating pane a place at a time, and hears the place it is at.
+                val steps = if (move != null) PaneStep.entries.map { step -> CustomAccessibilityAction(step.label) { moving?.onStep?.invoke(step) ?: false } } else emptyList()
+                if (toTab.isNotEmpty() || steps.isNotEmpty()) customActions = toTab + steps
+                move?.place?.invoke()?.let { stateDescription = it }
             },
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(HandlePill).background(VeloTheme.colors.backdrop.text.copy(alpha = HandleAlpha), rounded(HandlePill.height / 2)))
+    }
+}
+
+/**
+ * The gestures of a floating pane's handle (#567): a tap and a long press as [detectTapGestures] gives them, and
+ * between the two a drag. A finger that passes the touch slop before the long press drags the pane ([move]) until it
+ * lifts; one that stays is a tap when it lifts in time and a long press when it does not. A second finger, on the
+ * handle or anywhere in the tab ([PaneHandleMove.fingers]), ends a drag with nothing moved, as it ends a split's.
+ */
+private suspend fun PointerInputScope.detectHandleGestures(onTap: () -> Unit, onLongPress: (Offset) -> Unit, move: () -> PaneHandleMove?) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        val fingers = move()?.fingers
+        val generation = fingers?.intValue
+        var travel = Offset.Zero
+        // What the press became before the long press was due: a tap (true), a drag (false), or nothing (null).
+        var tapped: Boolean? = null
+        var cut = false
+        val waited = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (tapped == null && !cut) {
+                val event = awaitPointerEvent()
+                val change = event.changes.singleOrNull()
+                if (change == null || change.id != down.id || change.isConsumed || generation != fingers?.intValue) {
+                    cut = true
+                } else if (change.changedToUp()) {
+                    change.consume()
+                    tapped = true
+                } else {
+                    travel += change.positionChange()
+                    if (travel.getDistance() > viewConfiguration.touchSlop) {
+                        change.consume()
+                        tapped = false
+                    } else if (change.isOutOfBounds(size, extendedTouchPadding)) cut = true
+                }
+            }
+        }
+        when {
+            cut -> {}
+            waited == null -> {
+                onLongPress(down.position)
+                // The press is the caller's from here: no tap and no drag comes of it.
+                while (true) {
+                    val event = awaitPointerEvent()
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) break
+                }
+            }
+            tapped == true -> onTap()
+            else -> {
+                val drag = move() ?: return@awaitEachGesture
+                var dropped = false
+                drag.onBegin()
+                try {
+                    drag.onDrag(travel)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.singleOrNull()
+                        if (change == null || change.id != down.id || change.isConsumed || generation != fingers?.intValue) break
+                        travel += change.positionChange()
+                        change.consume()
+                        if (!change.pressed) {
+                            dropped = true
+                            break
+                        }
+                        drag.onDrag(travel)
+                    }
+                } finally {
+                    drag.onEnd(dropped)
+                }
+            }
+        }
     }
 }

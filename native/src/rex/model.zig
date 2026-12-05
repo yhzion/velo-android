@@ -11,7 +11,11 @@ pub const Layout = union(enum) {
     block: Id,
     split: struct { column: bool, ratio: f32, first: *Layout, second: *Layout }, // column = vertical
 };
-pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32 };
+/// A pane of a floating layer, and where it is drawn (`x`, `y`, `w`, `h`). `bounds` is its
+/// layer's own box as the server gave it, in the server's precision: what a move of the
+/// layer keeps the size of (`FloatMove.moved`). A layer of one pane is that pane's box; a
+/// layer with a split holds several panes. Null when the server gave the layer no box.
+pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32, bounds: ?[4]f64 = null };
 pub const PaneAddress = struct { session: Id, window: Id, block: Id };
 /// A block of a minimized layer. It carries what a drawn `Block` does, so the app can name it.
 pub const HiddenBlock = struct {
@@ -183,7 +187,11 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
         } else {
             // Unknown kinds are drawn as floating.
             const layer_id = try arena.dupe(u8, str(get(layer, "layer_id")) orelse "");
+            const first = floating.items.len;
             try collectFloating(arena, &floating, layer_id, node, rect(get(layer, "bounds")), 0);
+            // The layer's box, else its layout's, which is the same one.
+            const box = box64(get(layer, "bounds")) orelse box64(get(node, "rect"));
+            for (floating.items[first..]) |*f| f.bounds = box;
         }
 
         for (items(get(layer, "blocks"))) |b| {
@@ -283,6 +291,19 @@ fn rect(v: ?json.Value) ?[4]f32 {
         const f = num(e) orelse return null;
         if (!std.math.isFinite(f)) return null;
         out[i] = @floatCast(f);
+    }
+    return out;
+}
+
+/// A rectangle `[x, y, w, h]` in the server's precision, null unless all four are finite.
+fn box64(v: ?json.Value) ?[4]f64 {
+    const a = items(v);
+    if (a.len != 4) return null;
+    var out: [4]f64 = undefined;
+    for (a, 0..) |e, i| {
+        const f = num(e) orelse return null;
+        if (!std.math.isFinite(f)) return null;
+        out[i] = f;
     }
     return out;
 }
@@ -439,8 +460,11 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 /// {status, server, account,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?}]}], session, windows:[{id,label,icon?,
-///  layout,zoomed,minimized, floating:[{block,x,y,w,h}]}], window, focused,
+///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}]}], window, focused,
 ///  blocks:{id:{icon?,title,program,cwd,activity,since?,progress?}}}
+/// A floating pane's `layer` is the id of its layer (left out when the server gave none): the
+/// panes of one layer move together (#567). `box` is that layer's own `[x,y,w,h]`, left out
+/// when it is the pane's (a layer of one pane).
 /// `tabs` are the session's windows in order. It is left out while the windows are not
 /// known (`Session.view` null); `[]` is a session without windows. `panes` counts the
 /// tab's blocks (not those of minimized layers), `active` marks the session's active
@@ -689,7 +713,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     return .{ scalars_end, sessions_end, windows_end, blocks_end };
 }
 
-/// A window's `floating`: each floating pane with its place in the window, as fractions.
+/// A window's `floating`: each floating pane with its place in the window, as fractions,
+/// its layer, and the layer's box where that is not the pane's own.
 fn writeFloating(jw: *json.Stringify, w: *const Window) std.Io.Writer.Error!void {
     try jw.objectField("floating");
     try jw.beginArray();
@@ -700,6 +725,19 @@ fn writeFloating(jw: *json.Stringify, w: *const Window) std.Io.Writer.Error!void
         inline for (.{ "x", "y", "w", "h" }) |name| {
             try jw.objectField(name);
             try writeF32(jw, @field(f, name));
+        }
+        if (f.layer.len > 0) {
+            try jw.objectField("layer");
+            try writeString(jw, f.layer);
+        }
+        if (f.bounds) |b| {
+            const box = [4]f32{ @floatCast(b[0]), @floatCast(b[1]), @floatCast(b[2]), @floatCast(b[3]) };
+            if (box[0] != f.x or box[1] != f.y or box[2] != f.w or box[3] != f.h) {
+                try jw.objectField("box");
+                try jw.beginArray();
+                for (box) |v| try writeF32(jw, v);
+                try jw.endArray();
+            }
         }
         try jw.endObject();
     }

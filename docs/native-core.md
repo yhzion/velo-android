@@ -20,7 +20,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
 root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
-`Balance.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
+`Balance.zig`, `FloatMove.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
@@ -167,7 +167,9 @@ pub const Layout = union(enum) {
     block: Id,
     split: struct { column: bool, ratio: f32, first: *Layout, second: *Layout }, // column = vertical
 };
-pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32 };
+/// `bounds`: the layer's own box as the server gave it, in the server's precision (a move
+/// of the layer keeps its size); null when the server gave the layer none.
+pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32, bounds: ?[4]f64 = null };
 pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null };
 /// `blocks`: those of the layers that are drawn. `minimized`: at least one block sits in a
 /// minimized layer, which is not drawn and not in `blocks`.
@@ -180,7 +182,8 @@ pub const Session = struct { id: Id, label: []const u8, view: ?*const View = nul
 /// All memory from `arena`. Rex layout: `layers[]` (first kind "tiled" fills the window;
 /// "floating" layers have `bounds` [x,y,w,h]; skip state "minimized"); layout node is
 /// `{rect, block_id}` or `{rect, split:{direction:"horizontal"|"vertical", ratio, before, after}}`.
-/// A floating layer with a split layout yields one Floating per leaf using the leaf `rect`.
+/// A floating layer with a split layout yields one Floating per leaf using the leaf `rect`
+/// (a fraction of the window, like `bounds`); each carries the layer's `bounds`.
 /// `terminal` = creator_name == "com.superlogical.terminal".
 pub fn parseView(arena: std.mem.Allocator, value: std.json.Value) !View;
 
@@ -210,8 +213,10 @@ pub fn leadBlock(w: *const Window) ?*const Block;
 ///  sessions:[{id,label,tabs:[{id,label,panes,active,minimized,block,title,program,cwd,
 ///  activity,attention}]}], session, windows:[{id,label,icon,
 ///  layout, zoomed, minimized, minimizedBlocks:[id], minimizedLayers:[[id]],
-///  floating:[{block,x,y,w,h}]}], window, focused,
+///  floating:[{block,x,y,w,h,layer?,box?}]}], window, focused,
 ///  blocks:{id:{title,program,cwd,activity,attention}}}
+/// A floating pane's `layer` is its layer's id (left out when the server gave none); `box` is
+/// that layer's own [x,y,w,h], left out when it is the pane's (a layer of one pane) (#567).
 /// `tabs`: the session's windows in the session's order. Left out while the core does not
 /// know them: before the session's view arrived, when its `session.view` failed, and for
 /// every session of a core without a selected session. `[]` is a session that has no
@@ -264,6 +269,7 @@ pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
 pub fn newSplit(gpa, session: Id, anchor_block: Id, below: bool) ![]u8; // direction vertical|horizontal, side "after", layout {block:{flavor:"com.superlogical.terminal.shell"}}, focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
+pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
 pub fn moveTo(gpa, session: Id, block: Id, anchor: Id, direction: SplitDirection, ratio: ?f64) ![]u8; // session.move_block; direction and side as newSplit maps them; ratio = share of the before part, left out when null
 pub fn swapBlocks(gpa, session: Id, first: Id, second: Id) ![]u8; // session.swap_blocks {block_id, other_block_id}
@@ -493,6 +499,18 @@ Behaviour:
     selected session's view. `true` needs a tiled block in W, then sends one `minimized`
     request per floating layer of W; `false` sends one `normal` with `focus:false` per
     minimized layer of W. Otherwise nothing is sent.
+- Moving a floating layer (#567, rules in `rex/FloatMove.zig`, below).
+  - `{"op":"moveLayer","layer":L,"x":X,"y":Y}`. L is a floating layer the held view of the
+    selected session draws; X and Y are where its box should start, fractions of the
+    window. The core sends `session.resize_layer` with `bounds` `[x, y, w, h]`: w and h as
+    the server gave them (`Floating.bounds`, never the Float the app holds), x and y
+    rounded to six decimal places and fitted into `0 … last(w)` and `0 … last(h)`
+    (`FloatMove.moved`), so the whole box stays in the window. The server refuses bounds
+    that leave it, and every client of the session shares them. Nothing is sent for a
+    layer the view does not float (the tiled layer, a minimized one, one that is gone), a
+    layer without bounds, or the place the layer is at already. An x or y that is not a
+    finite number parses as `unknown`. A layer with a split moves as one box: all its
+    panes go with it.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it
@@ -851,6 +869,53 @@ feeds it and sends what it returns through the request queue, the take before th
   `fit` asks again. A pane shown, or fitted, while the link was down is taken and sized
   when the session is attached again.
 - While another client owns a shown block the pane draws the server's grid as before.
+
+### Moving a floating layer (`rex/FloatMove.zig`)
+
+Pure rules, no I/O and no state (#567). A floating layer's bounds are `[x, y, w, h]`,
+fractions of its window. The server keeps only bounds inside the window. Measured against
+Rex 1.0.1, it refuses an `x + w` that is 1e-8 above 1 (`[0.30000001, 0.3, 0.7, 0.7]`,
+`bad_request`) and takes bounds whose sum is exactly 1 as doubles add
+(`[0.3000000000000001, 0.3, 0.7, 0.7]`). What it does with a sum between the two was not
+measured, so the core sends none: its sums are never above 1. A move changes x and y and
+keeps the size. Each axis is judged alone.
+
+- `last(size) f64`: the greatest start of a box `size` long: `1 - size`, with
+  `last + size <= 1` as a double adds them. Rounding to nearest gives that by itself; a
+  step down in `last` guards it and does not run. 0 for a box that fills the axis.
+- `fit(position, size)`: `position` kept in `0 … last(size)`.
+- `Place` (`start` 0, `centre` 1, `end` 2) and `at(place, size)`: 0, `last / 2`, `last`.
+  Three places on each axis make the nine places of a box.
+- `placeAt(position, size) ?Place`: the place within `near` (1e-4) of `position`, null
+  between places. A box with no room is at its centre.
+- `snap(position, size, reach)`: `position` fitted, and on the nearest place when that is
+  no farther than `reach`. The reach is at most an eighth of the room, so at least half
+  the way between two places is free.
+- `drag(origin, size, travel, extent, reach, mirrored)`: where a finger's drag puts a box
+  that started at `origin`. `travel`, `extent` and `reach` are px along the axis;
+  `mirrored` is the x axis of a right-to-left layout, where the finger's way is the other
+  way round.
+- `step(position, size, forward)`: the next place toward the end or the start, the last
+  one that way when none is farther. `settle(position, size)`: the nearest place.
+- `placeOnScreen` and `stepOnScreen`: the same by the screen's left and right, for a
+  `mirrored` axis.
+- `tidy(value)`: six decimal places. `moved(bounds, x, y) [4]f64`: what `Core.moveLayer`
+  sends.
+
+JNI (`FloatMoveNative`, `io.github.yhzion.velo`, in `jni.zig`): `drag(origin: Float, size:
+Float, travel: Float, extent: Float, reach: Float, mirrored: Boolean): Float`,
+`place(position: Float, size: Float, mirrored: Boolean): Int` (the place's code as the
+screen shows it, left or top 0, or -1 between places), `step(position: Float, size: Float,
+toFar: Boolean, mirrored: Boolean): Float` and `settle(position: Float, size: Float): Float`.
+The app reaches them through `ui.FloatMoveRules` (`ui.NativeFloatMoveRules` in
+`ui/FloatMove.kt`). A floating pane's handle (`ui/PaneHandle.kt`) reports the finger: a drag
+that passes the touch slop before the long press. `WindowPanes` draws the layer's panes
+where `drag` puts its box, feels each place it comes onto (`Feel.Step`), and on release
+sends `moveLayer`. The place stays drawn until the state has the layer elsewhere, or for
+1500 ms when the server refused it, as a split's ratio does. The wait is `WindowPanes`'s
+own, so it ends when the handle is gone too (the connection down, the overview open). A
+screen reader's actions on the handle (Move Pane Up, Down, Left, Right) send `step` on
+their axis and `settle` on the other, so the pane lands on one of the nine.
 
 ## `input/RailSide.zig` (Input)
 
@@ -1693,6 +1758,8 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `object SidebarNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_GlobalTabsNative_{order,feel,cardWants,cardFace,cardLook}` (`rex/GlobalTabs.zig`; Kotlin
 `object GlobalTabsNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_FloatMoveNative_{drag,place,step,settle}` (`rex/FloatMove.zig`; Kotlin
+`object FloatMoveNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,scrollArmed,autoScroll,liftable,keepInView}`
