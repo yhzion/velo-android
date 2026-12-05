@@ -30,6 +30,7 @@ import androidx.core.view.descendants
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.FloatingLayout
 import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.fidelity.CorePackage
@@ -83,16 +84,16 @@ class PaneFloatDividerTest {
         ShadowVeloCore.commands.clear()
     }
 
-    private fun show(shown: WindowInfo) {
+    private fun show(shown: WindowInfo, width: Dp = 400.dp, height: Dp = 600.dp) {
         window = shown
         compose.setContent {
             val conn = rememberFakeConnection(UiState())
             val context = LocalContext.current
             val input = remember { TerminalInputView(context) }
             root = LocalView.current
-            CompositionLocalProvider(LocalFloatMoveRules provides fake) {
+            CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalFloatResizeRules provides FakeFloatResizeRules()) {
                 VeloTheme {
-                    Box(Modifier.size(400.dp, 600.dp)) {
+                    Box(Modifier.size(width, height)) {
                         WindowPanes(conn, window, "x", 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = false,
                             handles = PaneHandles(onTap = { taps += it }, onLongPress = { _, _ -> }, onMoveToTab = {}),
                             returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
@@ -209,6 +210,49 @@ class PaneFloatDividerTest {
         compose.waitForIdle()
         assertEquals(listOf("""{"op":"moveLayer","layer":"layer:s","x":0.2,"y":0.5}"""), moves())
         assertEquals(emptyList<String>(), resizes())
+    }
+
+    /** Like a pane on its own box, no move of a layer drawn by its tree while the panes draw no controls: it is a command to a core that is down. */
+    @Test fun theLayerDoesNotMoveWhileTheConnectionIsDown() {
+        controls = false
+        show(layered())
+        fake.dragTo = { if (it.extent == 400f) 0.2f else 0.5f }
+        handle(3).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(202.dp to 120.dp, paneAt(3))
+    }
+
+    /** The layers lie one over the other in the state's order, and a layer drawn by its tree is where its first pane is in that order. */
+    @Test fun theLayersAreDrawnInTheStatesOrder() {
+        val split = layered()
+        val other = FloatingLayer("p", 0.3f, 0.3f, 0.3f, 0.3f, layer = "layer:o")
+        val under = split.copy(floating = listOf(other) + split.floating)
+        val over = split.copy(floating = split.floating + other)
+        assertEquals(listOf("p", "layer:s"), floatDraws(under, drawnFloating(under)).map { it.key })
+        assertEquals(listOf("layer:s", "p"), floatDraws(over, drawnFloating(over)).map { it.key })
+    }
+
+    /** At the far end of an area of odd px the layer's place and its size may each round up: its box stays on the area to the px, as a pane's own does. */
+    @Test fun aLayerAtTheFarEndStaysOnTheAreaToThePx() {
+        val half = listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val tree = LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "x"), second = LayoutNode(block = "y"))
+        val panes = listOf(FloatingLayer("x", 0.5f, 0.5f, 0.25f, 0.5f, layer = "layer:s", box = half), FloatingLayer("y", 0.75f, 0.5f, 0.25f, 0.5f, layer = "layer:s", box = half))
+        show(WindowInfo("w", layout = tiled, floating = panes, floatingLayouts = listOf(FloatingLayout("layer:s", tree))), width = 399.dp, height = 605.dp)
+        val last = compose.onNodeWithTag("pane-3").getUnclippedBoundsInRoot()
+        assertEquals(399.dp to 605.dp, last.right to last.bottom)
+    }
+
+    /** The card of another session's tab draws that tab's panes as the pane area does, so it has the trees of its layers. */
+    @Test fun anotherSessionsTabCardHasItsLayersTrees() {
+        val split = layered()
+        val tab = TabInfo("t", "t", layout = tiled, floating = split.floating, floatingLayouts = split.floatingLayouts)
+        assertEquals(listOf("layer:s"), cardWindow(tab).let { w -> floatDraws(w, drawnFloating(w)).filterIsInstance<FloatTree>().map { it.layer } })
     }
 
     @Test fun aLayerOfOnePaneHasNoDivider() {

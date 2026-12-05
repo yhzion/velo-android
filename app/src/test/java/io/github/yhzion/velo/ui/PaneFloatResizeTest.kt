@@ -259,6 +259,122 @@ class PaneFloatResizeTest {
         assertEquals(whole, box(2))
     }
 
+    /** Each size that was sent has a wait of its own, which ends that size alone, as a place's does. */
+    @Test fun aLaterSizeOutlivesTheWaitOfAnEarlierOne() {
+        show(one)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        // A second release within the first one's wait, before any state came.
+        dragsTo(0.6f, 0.5f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        // The first wait is over; the second is not.
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun aFingerThatTakesTheGripAgainWithinTheWaitKeepsItsSize() {
+        show(one)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        dragsTo(0.6f, 0.5f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        // The first release's wait ends while the finger holds the grip: the finger's size stays.
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        grip(2).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(2, resizes().size)
+    }
+
+    /** The wait is of the sizes it times: the sizes of another tab are other ones, and they are timed too. */
+    @Test fun aSizeSentOnAnotherTabOfTheSameAreaStillWaitsOut() {
+        show(one)
+        compose.runOnIdle { window = one.copy(id = "w2") }
+        compose.waitForIdle()
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun twoLayersResizedOneAfterTheOtherWaitEachOnItsOwn() {
+        val g = FloatingLayer("g", 0.5f, 0.5f, 0.3f, 0.3f, layer = "layer:g")
+        val two = WindowInfo("w", layout = tiled, floating = listOf(floating(), g))
+        show(two)
+        assertEquals(listOf(200.dp, 300.dp, 120.dp, 180.dp), box(3))
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        // The other layer is selected, and its grip resizes it.
+        compose.runOnIdle { focused = "g" }
+        compose.waitForIdle()
+        grip(3).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 240.dp), box(3))
+        // The state answers the first layer's resize alone: the second's size is still its own.
+        compose.runOnIdle { window = two.copy(floating = listOf(floating(0.5f, 0.4f), g)) }
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 240.dp), box(3))
+        // The first wait ends: nothing of the second changes.
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 300.dp, 200.dp, 240.dp), box(3))
+        // The second wait ends with no state for it: as large as the state has it.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        assertEquals(listOf(200.dp, 300.dp, 120.dp, 180.dp), box(3))
+    }
+
     @Test fun aDragBackToTheSizeThePaneHasSendsNothing() {
         show(one)
         grip(2).performTouchInput {
@@ -371,6 +487,16 @@ class PaneFloatResizeTest {
         compose.runOnIdle { focused = "a" }
         compose.waitForIdle()
         assertEquals(0, grips())
+        // Nor while the connection is down, as a pane on its own box has none: a resize is a command to the core.
+        compose.runOnIdle {
+            focused = "y"
+            controls = false
+        }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        compose.runOnIdle { controls = true }
+        compose.waitForIdle()
+        assertEquals(1, grips())
     }
 
     @Test fun rightToLeftTheGripIsAtTheLeftAndTheWayAcrossIsMirrored() {
