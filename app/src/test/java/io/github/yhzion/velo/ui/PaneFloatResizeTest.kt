@@ -1,0 +1,541 @@
+package io.github.yhzion.velo.ui
+
+import android.app.Application
+import android.os.Build
+import android.view.View
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import io.github.yhzion.velo.core.FloatingLayer
+import io.github.yhzion.velo.core.LayoutNode
+import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.WindowInfo
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.fidelity.rememberFakeConnection
+import io.github.yhzion.velo.ui.theme.Feel
+import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.feelConstant
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+
+/**
+ * A floating pane is resized by its corner grip (#571): a drag follows the finger where the rules put the pane's end
+ * corner and sends the size on release, the size stays until the state has it, and a screen reader resizes it a size
+ * at a time. The corner opposite the grip stays. The grip is on the selected floating pane alone, and the move of the
+ * handle (#567) is as before beside it. The rules are the test's own answers ([FakeFloatResizeRules]): `zig build test`
+ * holds the real ones (`native/src/rex/FloatResize.zig`).
+ * The pane area is 400 by 600 px (a dp is a px here), so a fraction of it is read off at once.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h800dp-mdpi",
+    shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+class PaneFloatResizeTest {
+    private val compose = createComposeRule()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
+
+    private val fake = FakeFloatResizeRules()
+    private val moving = FakeFloatMoveRules()
+    private val taps = mutableListOf<String>()
+    private val presses = mutableListOf<String>()
+    private lateinit var view: View
+    private var window by mutableStateOf(WindowInfo("w"))
+    private var focused by mutableStateOf<String?>("f")
+    private var controls by mutableStateOf(true)
+    private var overview by mutableStateOf(false)
+
+    private val tiled = LayoutNode(block = "a")
+    private fun floating(w: Float = 0.7f, h: Float = 0.7f) = FloatingLayer("f", 0.15f, 0.15f, w, h, layer = "layer:f")
+    /** One tiled pane (Pane 1) under one floating pane (Pane 2), where the server floats a pane first. */
+    private val one = WindowInfo("w", layout = tiled, floating = listOf(floating()))
+
+    @Before fun forget() {
+        ShadowVeloCore.commands.clear()
+    }
+
+    private fun show(
+        shown: WindowInfo, direction: LayoutDirection = LayoutDirection.Ltr, preview: Boolean = false, haptics: Boolean = false,
+        width: Dp = 400.dp, height: Dp = 600.dp,
+    ) {
+        window = shown
+        compose.setContent {
+            val conn = rememberFakeConnection(UiState())
+            val context = LocalContext.current
+            val input = remember { TerminalInputView(context) }
+            view = LocalView.current
+            CompositionLocalProvider(LocalFloatResizeRules provides fake, LocalFloatMoveRules provides moving, LocalLayoutDirection provides direction) {
+                VeloTheme {
+                    Box(Modifier.size(width, height)) {
+                        // The overview takes the handles away, as it does in the app ([Overview]).
+                        WindowPanes(conn, window, focused, 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = haptics,
+                            handles = PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}).takeIf { !overview },
+                            returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun grip(pane: Int) = compose.onNodeWithContentDescription("Resize Pane $pane")
+    private fun handle(pane: Int) = compose.onNodeWithContentDescription("Move Pane $pane")
+    private fun grips() = compose.onAllNodesWithTag("pane-grip", useUnmergedTree = true).fetchSemanticsNodes().size
+    private fun resizes() = ShadowVeloCore.commands.filter { "\"op\":\"resizeLayer\"" in it }
+    private fun layerOps() = ShadowVeloCore.commands.filter { "Layer\"" in it }
+    private fun card(pane: Int): DpRect = compose.onNodeWithTag("pane-$pane").getUnclippedBoundsInRoot()
+    /** A pane's card as its left, top, width and height, in px of the pane area. */
+    private fun box(pane: Int): List<Dp> = card(pane).let { listOf(it.left, it.top, it.width, it.height) }
+    private fun actions(pane: Int) = grip(pane).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+    private fun act(pane: Int, label: String): Boolean = compose.runOnIdle { actions(pane).single { it.label == label }.action() }
+    private fun said(pane: Int) = grip(pane).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+
+    /** The rules make the box [w] wide and [h] tall, whatever the finger did. */
+    private fun dragsTo(w: Float, h: Float) {
+        fake.dragTo = { if (it.extent == 400f) w else h }
+    }
+
+    private val whole = listOf(60.dp, 90.dp, 280.dp, 420.dp)
+
+    @Test fun theGripIsAtTheEndCornerInsideThePane() {
+        show(one)
+        val pane = card(2)
+        val at = grip(2).getUnclippedBoundsInRoot()
+        assertEquals(pane.right to pane.bottom, at.right to at.bottom)
+        assertEquals(GripTarget to GripTarget, at.width to at.height)
+        assertEquals(1, grips())
+    }
+
+    @Test fun aDragOfTheGripResizesThePaneWhereTheRulesPutItAndSendsTheSizeOnRelease() {
+        show(one)
+        assertEquals(whole, box(2))
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(20f, 40f))
+        }
+        compose.waitForIdle()
+        // The rules were asked with where the box starts, how large the state has it, how far the finger went, the pane area and its least.
+        val reach = 12f
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, 50f, 400f, reach, 0.4f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, 40f, 600f, reach, 0.2f, false), fake.drags.last())
+        // The least is the rules', asked for this area, where a dp is a px.
+        assertTrue(Triple(400f, 1f, false) in fake.leasts)
+        assertTrue(Triple(600f, 1f, true) in fake.leasts)
+        // The pane is as large as they made it, the corner opposite the grip where it was, and nothing is sent while the finger is down.
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        assertEquals(emptyList<String>(), layerOps())
+        grip(2).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}"""), layerOps())
+        // The handle heard nothing of it.
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        // The size stays while the state still has the old one, and the grip is at the new corner.
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        assertEquals(260.dp to 330.dp, grip(2).getUnclippedBoundsInRoot().let { it.right to it.bottom })
+    }
+
+    @Test fun theSizeStaysUntilTheStateHasItAndGoesBackWhenTheServerRefused() {
+        show(one)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        // No state came: the server refused it, and the pane is as large as the state has it.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+
+        // Again, and now the state shows the resize (as the core fitted it): that size is drawn, and stays.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        compose.runOnIdle { window = one.copy(floating = listOf(floating(0.6f, 0.5f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+    }
+
+    @Test fun theWaitEndsThoughTheGripIsGone() {
+        show(one)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        // The connection drops within the wait, and the request never reached the server: no size of this device alone is left.
+        compose.runOnIdle { controls = false }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs + 100)
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun aSizeSentBeforeTheOverviewOpenedDoesNotComeBackLater() {
+        show(one)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The overview opens within the wait; the server took the size.
+        compose.runOnIdle {
+            overview = true
+            window = one.copy(floating = listOf(floating(0.5f, 0.4f)))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        // Another client makes the layer as large as it was: that is what is drawn, not the size this device sent.
+        compose.runOnIdle { window = one }
+        compose.waitForIdle()
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun aDragBackToTheSizeThePaneHasSendsNothing() {
+        show(one)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(fake.drags.isNotEmpty())
+        assertEquals(emptyList<String>(), layerOps())
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun aTapAndAHoldOfTheGripDoNothing() {
+        show(one)
+        grip(2).performTouchInput { click() }
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(2f, 1f))
+            up()
+        }
+        grip(2).performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertEquals(emptyList<FakeFloatResizeRules.Drag>(), fake.drags)
+        assertEquals(emptyList<String>(), layerOps())
+        assertEquals(emptyList<String>(), taps)
+        assertEquals(emptyList<String>(), presses)
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun aSecondFingerEndsTheResizeWithNothingSent() {
+        show(one)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 240.dp), box(2))
+        grip(2).performTouchInput {
+            // On the tiled pane, far from the grip (which is at the corner 260 px across and 330 px down now).
+            down(1, Offset(100f, 200f))
+            moveBy(0, Offset(5f, 5f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), layerOps())
+        assertEquals(whole, box(2))
+    }
+
+    @Test fun thePanesOfOneLayerGrowAndShrinkTogetherAndTheLayerHasOneGrip() {
+        val layer = listOf(0.1f, 0.2f, 0.8f, 0.4f)
+        focused = "x"
+        show(WindowInfo("w", layout = tiled, floating = listOf(
+            FloatingLayer("x", 0.1f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = layer),
+            FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = layer),
+        )))
+        assertEquals(listOf(40.dp, 120.dp, 160.dp, 240.dp), box(2))
+        assertEquals(listOf(200.dp, 120.dp, 160.dp, 240.dp), box(3))
+        // One grip, on the pane at the layer's end corner, though the other pane takes the keys.
+        assertEquals(1, grips())
+        dragsTo(0.4f, 0.6f)
+        grip(3).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, 40f))
+        }
+        compose.waitForIdle()
+        // The rules judge the layer's box, not the pane's.
+        assertEquals(FakeFloatResizeRules.Drag(0.1f, 0.8f, -40f, 400f, 12f, 0.4f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatResizeRules.Drag(0.2f, 0.4f, 40f, 600f, 12f, 0.2f, false), fake.drags.last())
+        // Each pane keeps its share of the layer's box, half of it across and all of it down, as the server lays them out.
+        assertEquals(listOf(40.dp, 120.dp, 80.dp, 360.dp), box(2))
+        assertEquals(listOf(120.dp, 120.dp, 80.dp, 360.dp), box(3))
+        grip(3).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:s","w":0.4,"h":0.6}"""), layerOps())
+    }
+
+    @Test fun rightToLeftTheGripIsAtTheLeftAndTheWayAcrossIsMirrored() {
+        show(one, direction = LayoutDirection.Rtl)
+        assertEquals(whole, box(2))
+        val at = grip(2).getUnclippedBoundsInRoot()
+        assertEquals(60.dp to 510.dp, at.left to at.bottom)
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(50f, 40f))
+        }
+        compose.waitForIdle()
+        assertTrue(fake.drags[fake.drags.size - 2].mirrored)
+        assertEquals(50f, fake.drags[fake.drags.size - 2].travel)
+        assertFalse(fake.drags.last().mirrored)
+        // The box is drawn from the right, 0.15 of 400 px in from it: its right edge stays, and its left edge is the one that moved.
+        assertEquals(listOf(140.dp, 90.dp, 200.dp, 240.dp), box(2))
+        grip(2).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}"""), layerOps())
+    }
+
+    @Test fun comingOntoAStopIsFeltAsAStepAndOnlyThen() {
+        show(one, haptics = true)
+        val none = -1
+        fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+        val step = feelConstant(Feel.Step, Build.VERSION.SDK_INT)
+        // 0.85 puts the edge on the end and 0.35 on the middle line; 0.7 and 0.6 are on neither.
+        fake.stopOf = { if (it == 0.85f) 1 else if (it == 0.35f) 0 else null }
+        var w = 0.6f
+        fake.dragTo = { if (it.extent == 400f) w else it.size }
+        forgetHaptic()
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-30f, 0f))
+        }
+        compose.waitForIdle()
+        // Onto no stop: nothing to feel.
+        assertEquals(none, lastHaptic())
+        w = 0.35f
+        grip(2).performTouchInput { moveBy(Offset(-30f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(step, lastHaptic())
+        // Staying on it is felt once.
+        forgetHaptic()
+        grip(2).performTouchInput { moveBy(Offset(-3f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(none, lastHaptic())
+        // The other stop is felt as it comes.
+        w = 0.85f
+        grip(2).performTouchInput { moveBy(Offset(90f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(step, lastHaptic())
+        grip(2).performTouchInput { up() }
+    }
+
+    @Test fun hapticsOffFeelsNothing() {
+        show(one, haptics = false)
+        ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", -1)
+        fake.stopOf = { if (it == 0.85f) 1 else null }
+        dragsTo(0.85f, 0.7f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(60f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(-1, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(1, resizes().size)
+    }
+
+    @Test fun aScreenReaderResizesThePaneASizeAtATimeAndHearsHowLargeItIs() {
+        show(one)
+        assertEquals(listOf("Make Pane Wider", "Make Pane Narrower", "Make Pane Taller", "Make Pane Shorter"), actions(2).map { it.label })
+        assertEquals("70% wide, 70% tall", said(2))
+
+        fake.stepTo = { 0.85f }
+        assertTrue(act(2, "Make Pane Wider"))
+        compose.waitForIdle()
+        // The way across steps to a larger size from where the box starts, with the area's least; the way down is left alone.
+        assertEquals(listOf(FakeFloatResizeRules.Step(0.15f, 0.7f, 0.4f, larger = true)), fake.steps)
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.85,"h":0.7}"""), resizes())
+        assertEquals(listOf(60.dp, 90.dp, 340.dp, 420.dp), box(2))
+        assertEquals("85% wide, 70% tall", said(2))
+
+        // Shorter from there, before the state has the first resize: from the size the pane is drawn at.
+        fake.stepTo = { 0.35f }
+        assertTrue(act(2, "Make Pane Shorter"))
+        compose.waitForIdle()
+        assertEquals(FakeFloatResizeRules.Step(0.15f, 0.7f, 0.2f, larger = false), fake.steps.last())
+        assertEquals("""{"op":"resizeLayer","layer":"layer:f","w":0.85,"h":0.35}""", resizes().last())
+        assertEquals("85% wide, 35% tall", said(2))
+
+        // The rules give the size itself where none is farther that way: no step, and nothing sent.
+        fake.stepTo = { it.size }
+        val sent = resizes().size
+        assertFalse(act(2, "Make Pane Wider"))
+        assertFalse(act(2, "Make Pane Shorter"))
+        assertEquals(sent, resizes().size)
+        // Narrower and taller ask the rules the other way on their own axis.
+        fake.stepTo = { 0.4f }
+        assertTrue(act(2, "Make Pane Narrower"))
+        assertEquals(FakeFloatResizeRules.Step(0.15f, 0.85f, 0.4f, larger = false), fake.steps.last())
+        fake.stepTo = { 0.85f }
+        assertTrue(act(2, "Make Pane Taller"))
+        assertEquals(FakeFloatResizeRules.Step(0.15f, 0.35f, 0.2f, larger = true), fake.steps.last())
+        compose.waitForIdle()
+        assertEquals("40% wide, 85% tall", said(2))
+    }
+
+    @Test fun theGripIsOnTheSelectedFloatingPaneAlone() {
+        // A tiled pane takes the keys: the floating pane has its handle and no grip.
+        focused = "a"
+        show(one.copy(layout = LayoutNode(dir = "row", first = tiled, second = LayoutNode(block = "b"))))
+        assertEquals(0, grips())
+        handle(3).assertExists()
+        // Selected, it has one; a tiled pane never has.
+        compose.runOnIdle { focused = "f" }
+        compose.waitForIdle()
+        assertEquals(1, grips())
+        grip(3).assertExists()
+        // Not while the connection is down, nor under the overview: a resize is a command to the core.
+        compose.runOnIdle { controls = false }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        compose.runOnIdle {
+            controls = true
+            overview = true
+        }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        // A zoomed floating pane fills the tab: it is not drawn as floating.
+        compose.runOnIdle {
+            overview = false
+            window = one.copy(zoomed = "f")
+        }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        // A layer the server gave no id cannot be named to it.
+        compose.runOnIdle { window = one.copy(floating = listOf(FloatingLayer("f", 0.15f, 0.15f, 0.7f, 0.7f))) }
+        compose.waitForIdle()
+        assertEquals(0, grips())
+        assertEquals(emptyList<Triple<Float, Float, Float>>(), fake.stops)
+    }
+
+    @Test fun aPreviewHasNoGrip() {
+        show(one, preview = true)
+        assertEquals(0, grips())
+    }
+
+    @Test fun theHandleMovesThePaneAsBeforeAndAResizeStartsFromWhereThePaneIsDrawn() {
+        show(one)
+        moving.dragTo = { if (it.extent == 400f) 0.05f else 0.25f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The move is the handle's alone: its place is sent, and the size is the state's.
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.05,"y":0.25}"""), layerOps())
+        assertEquals(listOf(20.dp, 150.dp, 280.dp, 420.dp), box(2))
+        assertEquals(emptyList<FakeFloatResizeRules.Drag>(), fake.drags)
+        // The grip went with the pane, and a resize before the state has the move starts where the pane is drawn.
+        assertEquals(300.dp to 570.dp, grip(2).getUnclippedBoundsInRoot().let { it.right to it.bottom })
+        dragsTo(0.5f, 0.4f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0.05f, fake.drags[fake.drags.size - 2].origin)
+        assertEquals(0.25f, fake.drags.last().origin)
+        assertEquals(listOf(20.dp, 150.dp, 200.dp, 240.dp), box(2))
+        assertEquals("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}""", layerOps().last())
+        // And the handle's tap and long press are as they were.
+        handle(2).performTouchInput { click() }
+        handle(2).performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertEquals(listOf("f"), taps)
+        assertEquals(listOf("f"), presses)
+    }
+
+    @Test fun aPaneResizedToTheFarEndStaysOnTheAreaToThePx() {
+        // Half of an odd extent rounds up twice, the place and the size: 200 + 200 px of 399, 303 + 303 of 605.
+        show(one.copy(floating = listOf(FloatingLayer("f", 0.5f, 0.5f, 0.3f, 0.3f, layer = "layer:f"))), width = 399.dp, height = 605.dp)
+        dragsTo(0.5f, 0.5f)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(90f, 130f))
+        }
+        compose.waitForIdle()
+        val pane = card(2)
+        assertEquals(399.dp to 605.dp, pane.right to pane.bottom)
+        assertEquals(199.dp to 302.dp, pane.left to pane.top)
+        grip(2).performTouchInput { up() }
+    }
+
+    @Test fun withTheKeyboardUpTheLeastIsAskedForTheShortArea() {
+        // The keyboard takes half the height: the same least in dp is asked for the 300 px that are left.
+        show(one, height = 300.dp)
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(Triple(300f, 1f, true) in fake.leasts)
+        assertEquals(0.2f, fake.drags.last().least)
+        assertEquals(300f, fake.drags.last().extent)
+    }
+}

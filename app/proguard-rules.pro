@@ -58,3 +58,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatMoveNative {
     native <methods>;
 }
+# Resizing a floating pane (#571): FloatResizeNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatResizeNative {
+    native <methods>;
+}

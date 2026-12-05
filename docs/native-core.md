@@ -20,7 +20,7 @@ every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
 root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
 `TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
-`Balance.zig`, `FloatMove.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
+`Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
@@ -269,7 +269,7 @@ pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
 pub fn newSplit(gpa, session: Id, anchor_block: Id, below: bool) ![]u8; // direction vertical|horizontal, side "after", layout {block:{flavor:"com.superlogical.terminal.shell"}}, focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
-pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal
+pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal; a move (#567) and a resize (#571) both send it
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
 pub fn moveTo(gpa, session: Id, block: Id, anchor: Id, direction: SplitDirection, ratio: ?f64) ![]u8; // session.move_block; direction and side as newSplit maps them; ratio = share of the before part, left out when null
 pub fn swapBlocks(gpa, session: Id, first: Id, second: Id) ![]u8; // session.swap_blocks {block_id, other_block_id}
@@ -511,6 +511,20 @@ Behaviour:
     layer without bounds, or the place the layer is at already. An x or y that is not a
     finite number parses as `unknown`. A layer with a split moves as one box: all its
     panes go with it.
+- Resizing a floating layer (#571, rules in `rex/FloatResize.zig`, below).
+  - `{"op":"resizeLayer","layer":L,"w":W,"h":H}`. L is a floating layer the held view of the
+    selected session draws; W and H are the size its box should have, fractions of the
+    window. The core sends `session.resize_layer` with `bounds` `[x, y, w, h]`: x and y as
+    the server gave them (`Floating.bounds`), the corner a resize keeps; w and h rounded to
+    six decimal places, put on a stop when they are within `near` of it (the box ends at
+    the window's end edge, or at its middle line) and kept no longer than `most(x)` and
+    `most(y)` (`FloatResize.sized`), so the box ends inside the window. Nothing is sent
+    for a layer the view does not float, a layer without bounds, a size that rounds to
+    nothing, or the size the layer has already. A W or H that is not a finite number
+    above 0 parses as `unknown`. The core holds no least size: that is in px of the pane
+    area, and the rules the app asks apply it (`least`, `drag`, `step`). A layer with a
+    split is resized as one box: the server grows and shrinks its panes with it, each by
+    its share (measured against Rex 1.0.1).
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it
@@ -912,6 +926,68 @@ sends `moveLayer`. The place stays drawn until the state has the layer elsewhere
 1500 ms when the server refused it, as a split's ratio does. A screen reader's actions on
 the handle (Move Pane Up, Down, Left, Right) send `step` on their axis and `settle` on the
 other, so the pane lands on one of the nine.
+
+### Resizing a floating layer (`rex/FloatResize.zig`)
+
+Pure rules, no I/O and no state (#571), beside the move's. A resize by the corner grip keeps
+x and y, the corner opposite the grip, and changes w and h. Each axis is judged alone: a box
+that starts at `origin` is from the least size to `most(origin)` long. The server has no
+least size of its own: measured against Rex 1.0.1, `[0.15, 0.15, 1e-12, 1e-12]` is taken,
+and only a size of 0 or below is refused. It answers the bounds a layer has already with
+the same revision.
+
+- `most(origin) f64`: the greatest size of a box that starts at `origin`, so that
+  `origin + most <= 1` as a double adds them (`FloatMove.last`, the two the other way
+  round).
+- `least_width` (160) and `least_height` (120), in dp: the least floating pane. Its grip
+  (48 dp at the end corner) lies below the strip of its handle (48 dp from the top) and
+  beside the handle's target (48 dp wide, in the middle), so the two share no touch, and
+  a terminal has some columns and rows. `least(extent, density, down) f64`: that size as
+  a fraction of an axis `extent` px long, where a dp is `density` px; the whole axis when
+  that is shorter. With the keyboard up the pane area is short, and the same dp is a
+  larger share of it.
+- `fit(origin, size, least)`: `size` kept from the least to `most(origin)`. Where the
+  least does not fit after `origin`, the box has all the room and no other size.
+- `Stop` (`middle` 0, `end` 1) and `at(stop, origin, least) ?f64`: the size that puts the
+  box's moving edge on the window's middle line (`0.5 - origin`) or on its end edge
+  (`most(origin)`). Null for the middle line when the box starts past it or would be
+  smaller than the least.
+- `stopAt(origin, size, least) ?Stop`: the stop within `near` (1e-4) of the edge, null
+  off both. The least is a limit, not a stop.
+- `snap(origin, size, least, reach)`: `size` fitted, and on the nearest stop when that is
+  no farther than `reach`. The reach is at most an eighth of the way from the least to
+  the most.
+- `drag(origin, size, travel, extent, reach, least, mirrored)`: the size a finger's drag
+  of the grip gives a box that was `size` long. `travel`, `extent` and `reach` are px
+  along the axis; `mirrored` is the x axis of a right-to-left layout, where the grip is
+  at the left and the finger's way to the right makes the box smaller.
+- `step(origin, size, least, larger)`: the next of the box's sizes that is larger or
+  smaller: the least, the one that ends at the middle line, the most. `size` itself, to
+  the bit, when none is farther that way, so the app sees that nothing changed.
+- `sized(bounds, w, h) ?[4]f64`: what `Core.resizeLayer` sends, null when a side is left
+  no size.
+
+JNI (`FloatResizeNative`, `io.github.yhzion.velo`, in `jni.zig`): `least(extent: Float,
+density: Float, down: Boolean): Float`, `drag(origin: Float, size: Float, travel: Float,
+extent: Float, reach: Float, least: Float, mirrored: Boolean): Float`, `stop(origin: Float,
+size: Float, least: Float): Int` (the stop's code, or -1 off both) and `step(origin: Float,
+size: Float, least: Float, larger: Boolean): Float`. The app reaches them through
+`ui.FloatResizeRules` (`ui.NativeFloatResizeRules` in `ui/FloatResize.kt`). The grip
+(`ui/PaneGrip.kt`) is an arc round the end corner of the selected floating pane (bottom
+right; bottom left in a right-to-left layout), inside the pane's edge, with a touch target
+of 48 dp around it; a layer with a split has one, at its box's end corner. A tiled pane, a
+zoomed pane, a preview and a floating pane that does not take the keys have none. A drag of
+it past the touch slop asks `drag` on each axis with the layer's place as the origin;
+`Modifier.floatBox` draws the layer's panes at the size that gives while the finger is down,
+each pane with its share of the layer's box, and feels each stop the edge comes onto
+(`Feel.Step`, the move's). On release the app sends `resizeLayer`. The size stays drawn
+until the state has had another box for the layer, or for 1500 ms when the server refused
+it, as a place does; the wait runs in the scope of the tab's panes, so it ends though the
+grip went (the connection dropped, the overview opened). The terminal is fitted to the pane
+when its surface has kept its size for a moment, as after any change of a pane's size. A
+screen reader's actions on the grip (Make Pane Wider, Narrower, Taller, Shorter) send `step`
+on their axis, and the grip says the pane's size as its share of the pane area ("70% wide,
+70% tall").
 
 ## `input/RailSide.zig` (Input)
 
@@ -1754,6 +1830,8 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `object GlobalTabsNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_FloatMoveNative_{drag,place,step,settle}` (`rex/FloatMove.zig`; Kotlin
 `object FloatMoveNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_FloatResizeNative_{least,drag,stop,step}` (`rex/FloatResize.zig`; Kotlin
+`object FloatResizeNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,scrollArmed,autoScroll,liftable,keepInView}`

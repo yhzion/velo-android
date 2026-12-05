@@ -77,10 +77,10 @@ internal class PaneHandleMove(
 // touch target starts below it, so that no touch is shared with dragging a divider.
 private val HandleTop = 16.dp
 private val HandleTarget = DpSize(48.dp, 32.dp)
-private val HandlePill = DpSize(32.dp, 4.dp)
+internal val HandlePill = DpSize(32.dp, 4.dp)
 /** How far down a pane's top edge the handle's touch target reaches; what a row of capsules at a top corner stays below. */
 internal val PaneHandleStrip = HandleTop + HandleTarget.height
-private const val HandleAlpha = 0.45f
+internal const val HandleAlpha = 0.45f
 
 /**
  * The handle near the top of a pane: a tap opens the pane's menu and a long press starts moving it.

@@ -18,6 +18,7 @@ const ds = @import("DataStream.zig");
 const size_rules = @import("SizeRules.zig");
 const balance = @import("Balance.zig");
 const float_move = @import("FloatMove.zig");
+const float_resize = @import("FloatResize.zig");
 const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
@@ -1412,6 +1413,7 @@ pub const Core = struct {
             .minimize_pane => |block| if (self.sessionForCommand()) |session| self.minimizePane(session, block),
             .minimize_floating => |m| if (self.sessionForCommand()) |session| self.minimizeFloating(session, m.window, m.minimize),
             .move_layer => |m| if (self.sessionForCommand()) |session| self.moveLayer(session, m.layer, m.x, m.y),
+            .resize_layer => |r| if (self.sessionForCommand()) |session| self.resizeLayer(session, r.layer, r.w, r.h),
             .pane_watches => |value| self.setPaneWatches(value),
             .setting => |s| self.applySetting(s.key, s.value),
             .park => {
@@ -1592,6 +1594,24 @@ pub const Core = struct {
             const bounds = f.bounds orelse return;
             const to = float_move.moved(bounds, x, y);
             if (to[0] == bounds[0] and to[1] == bounds[1]) return;
+            return self.sendCommand(protocol.methods.resizeLayer, protocol.resizeLayer(self.gpa, session, layer, to));
+        };
+    }
+
+    /// Intent `resizeLayer`: `session.resize_layer` that gives the floating layer `layer` the
+    /// size (`w`, `h`) at the place the server gave it (#571). The size is fitted first
+    /// (`FloatResize.sized`): the server refuses bounds that leave the window, and every client
+    /// of the session shares them. The server grows and shrinks the panes of a layer with a
+    /// split with it. Nothing is sent for a layer the held view does not draw, one without
+    /// bounds, a size that leaves a side none, or the size the layer has already.
+    fn resizeLayer(self: *Core, session: []const u8, layer: []const u8, w: f64, h: f64) void {
+        if (layer.len == 0) return;
+        const view = self.view orelse return;
+        for (view.windows) |win| for (win.floating) |f| {
+            if (!std.mem.eql(u8, f.layer, layer)) continue;
+            const bounds = f.bounds orelse return;
+            const to = float_resize.sized(bounds, w, h) orelse return;
+            if (to[2] == bounds[2] and to[3] == bounds[3]) return;
             return self.sendCommand(protocol.methods.resizeLayer, protocol.resizeLayer(self.gpa, session, layer, to));
         };
     }

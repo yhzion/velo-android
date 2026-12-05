@@ -1386,6 +1386,15 @@ test "parseIntent: every op Kotlin sends" {
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.25}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"x\":0.25,\"y\":0}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":\"left\",\"y\":0}") == .unknown);
+    const layer_size = (try protocol.parseIntent(a, "{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.5,\"h\":0.25}")).resize_layer;
+    try testing.expectEqualStrings("layer:f", layer_size.layer);
+    try testing.expectEqual(@as(f64, 0.5), layer_size.w);
+    try testing.expectEqual(@as(f64, 0.25), layer_size.h);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.5}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"resizeLayer\",\"w\":0.5,\"h\":0.25}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0,\"h\":0.25}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.5,\"h\":-1}") == .unknown);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":\"wide\",\"h\":0.25}") == .unknown);
     try testing.expect(try protocol.parseIntent(a, "{\"op\":\"touch\"}") == .unknown);
     // Without `session` the tab ops act on the selected session, as before.
     const tab_new = try protocol.parseIntent(a, "{\"op\":\"newWindow\"}");

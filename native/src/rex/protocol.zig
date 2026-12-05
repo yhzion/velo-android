@@ -411,7 +411,8 @@ pub fn setLayerState(gpa: Allocator, session: Id, layer: Id, state: []const u8, 
 }
 
 /// `session.resize_layer`: the floating layer's new `[x, y, w, h]`, fractions of its window.
-/// The server refuses bounds that do not lie inside the window (`FloatMove.moved` fits them).
+/// The server refuses bounds that do not lie inside the window (`FloatMove.moved` and
+/// `FloatResize.sized` fit them).
 pub fn resizeLayer(gpa: Allocator, session: Id, layer: Id, bounds: [4]f64) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
@@ -1037,6 +1038,9 @@ pub const Intent = union(enum) {
     /// Move the floating layer `layer` of the selected session to (`x`, `y`), fractions of its
     /// window; its size stays (#567).
     move_layer: struct { layer: Id, x: f64, y: f64 },
+    /// Give the floating layer `layer` of the selected session the size (`w`, `h`), fractions of
+    /// its window; its place stays (#571).
+    resize_layer: struct { layer: Id, w: f64, h: f64 },
     resize_pane: SplitResize,
     /// Give every tiled pane of tab `window` of the selected session the same area (#324).
     balance_splits: Id,
@@ -1110,7 +1114,7 @@ pub const UndoMove = union(enum) {
 };
 
 /// ops: restorePane{session,window,block,focus?}, minimizePane{block}, minimizeFloating{window,minimize},
-/// moveLayer{layer,x,y},
+/// moveLayer{layer,x,y}, resizeLayer{layer,w,h},
 /// split{block,dir:"left"|"right"|"above"|"below"}, float, dock, zoom, unzoom, close, focus, fit,
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
@@ -1125,7 +1129,8 @@ pub const UndoMove = union(enum) {
 /// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
-/// ratio outside (0, 1) and a moveLayer to an x or y that is not finite; a paste without
+/// ratio outside (0, 1), a moveLayer to an x or y that is not finite and a resizeLayer to a
+/// w or h that is not finite or not above 0; a paste without
 /// `confirmed` is not confirmed. Everything returned
 /// lives in `arena`.
 pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
@@ -1135,7 +1140,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1166,6 +1171,12 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             const y = model.num(model.get(root, "y")) orelse return .unknown;
             if (!std.math.isFinite(x) or !std.math.isFinite(y)) return .unknown;
             return .{ .move_layer = .{ .layer = model.str(model.get(root, "layer")) orelse return .unknown, .x = x, .y = y } };
+        },
+        .resizeLayer => {
+            const w = model.num(model.get(root, "w")) orelse return .unknown;
+            const h = model.num(model.get(root, "h")) orelse return .unknown;
+            if (!std.math.isFinite(w) or !std.math.isFinite(h) or !(w > 0) or !(h > 0)) return .unknown;
+            return .{ .resize_layer = .{ .layer = model.str(model.get(root, "layer")) orelse return .unknown, .w = w, .h = h } };
         },
         .paneWatches => return .{ .pane_watches = model.get(root, "panes") orelse return .unknown },
         .split => {

@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.*
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -36,7 +35,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -205,6 +203,8 @@ internal fun WindowPanes(
     val local = remember { mutableStateMapOf<Split, Float>() }
     // The place of each floating layer while it differs from the state's (#567); a preview draws the state's alone.
     val moves = remember(conn, window.id, preview) { FloatMoves() }
+    // And its size while that differs (#571).
+    val sizes = rememberFloatSizes(conn, window.id, preview)
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -231,15 +231,10 @@ internal fun WindowPanes(
                     val box = f.layerBox
                     // No move while the panes draw no controls: it is a command to a core that is down. Nor for a layer without an id.
                     val move = if (!preview && controls && handles != null && f.layer.isNotEmpty()) rememberFloatMove(conn, moves, f.layer, box, area, multiTouch, haptics) else null
+                    // The corner grip resizes the layer (#571): on the layer that has the pane that takes the keys, where a move is.
+                    val resize = if (move != null && carriesGrip(floats, f, focused)) rememberFloatResize(conn, moves, sizes, f.layer, box, area, multiTouch, haptics) else null
                     PaneCard(conn, window, f.block, f.block == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = true,
-                        Modifier.offset {
-                            val at = moves.at(f.layer, box)
-                            // Kept on the area to the px: at the far end the place and the size may each round up.
-                            IntOffset(
-                                ((f.x + at.x - box.x) * area.width).roundToInt().coerceIn(0, (area.width - (maxWidth * f.w).roundToPx()).coerceAtLeast(0)),
-                                ((f.y + at.y - box.y) * area.height).roundToInt().coerceIn(0, (area.height - (maxHeight * f.h).roundToPx()).coerceAtLeast(0)),
-                            )
-                        }.size(maxWidth * f.w, maxHeight * f.h), move)
+                        Modifier.floatBox(moves, sizes, f.layer, box, area, f.paneBox), move, resize)
                 }
             }
         }
@@ -457,7 +452,7 @@ internal fun inputTargetSaid(label: String, caption: String?): String = if (capt
 private fun PaneCard(
     conn: HostConnection, window: WindowInfo, block: String, focused: Boolean, radius: Dp, input: TerminalInputView,
     preview: Boolean, haptics: Boolean, handles: PaneHandles?, returning: Set<String>, focusMark: () -> Float, onFinger: (String) -> Unit, onFocus: (String) -> Unit,
-    floating: Boolean, modifier: Modifier, move: PaneHandleMove? = null,
+    floating: Boolean, modifier: Modifier, move: PaneHandleMove? = null, resize: PaneGripResize? = null,
 ) {
     val context = LocalContext.current
     val linkTaps = LocalLinkTaps.current
@@ -518,6 +513,8 @@ private fun PaneCard(
         if (handles != null && !preview) {
             PaneHandle(paneLabel(tabBlocks(window), block) ?: "Pane", haptics, onTap = { handles.onTap(block) }, onLongPress = { handles.onLongPress(block, it) },
                 onMoveToTab = handles.onMoveToTab?.let { toTab -> { toTab(block) } }, move = move)
+            // After the handle: where a pane is so small that the two meet, the grip takes the touch, and makes the pane larger.
+            if (resize != null) PaneGrip(paneLabel(tabBlocks(window), block) ?: "Pane", radius, resize)
         }
     }
 }

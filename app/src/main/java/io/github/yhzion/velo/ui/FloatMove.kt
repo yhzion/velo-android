@@ -66,7 +66,7 @@ object NativeFloatMoveRules : FloatMoveRules {
 val LocalFloatMoveRules = staticCompositionLocalOf<FloatMoveRules> { NativeFloatMoveRules }
 
 /** How near a place takes a dragged pane. */
-private val SnapReach = 12.dp
+internal val SnapReach = 12.dp
 
 /** How long a place that was sent waits for the state to show it, as a split's ratio does ([WindowPanes]); then the server's place is back. */
 internal const val FloatMoveWaitMs = 1500L

@@ -7028,6 +7028,76 @@ test "moveLayer moves a layer with a split as one box, and the state names each 
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
+test "resizeLayer sends the layer's new size at the place the server gave it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    const before = sent(core);
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.5,\"h\":0.4}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.15,0.15,0.5,0.4]}");
+    try testing.expectEqual(before + 1, sent(core));
+    // The app holds a size as a Float: its tail is not asked of the server.
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.6000000238418579,\"h\":0.25}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.15,0.15,0.6,0.25]}");
+    try testing.expectEqual(before + 2, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "resizeLayer keeps the box inside the window, and on the lines its edge snaps to" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    // Past the end edge, and the end as the app's Float holds it (0.85f): the box ends at 1, not past it.
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":3,\"h\":0.8500000238418579}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.15,0.15,0.85,0.85]}");
+    // The middle line as the app's Float holds it (0.35f): the box ends at a half.
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.3499999940395355,\"h\":0.7}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.15,0.15,0.35,0.7]}");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "resizeLayer sends nothing for the size the layer has, a size of nothing, or a layer the view does not float" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b ++
+        ",{\"kind\":\"floating\",\"layer_id\":\"layer:m\",\"state\":\"minimized\",\"bounds\":[0,0,0.5,0.5],\"layout\":{\"block_id\":\"m\"},\"blocks\":[{\"block_id\":\"m\"}]}" ++
+        ",{\"kind\":\"floating\",\"layer_id\":\"layer:n\",\"layout\":{\"block_id\":\"n\"},\"blocks\":[{\"block_id\":\"n\"}]}");
+    defer core.destroy();
+    const before = sent(core);
+    // The size it has, also as the Float the app holds of it.
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.7,\"h\":0.7}");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.699999988079071,\"h\":0.699999988079071}");
+    // A size that tidies to none.
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.0000001,\"h\":0.5}");
+    // The tiled layer, a minimized one, one the server gave no box, one that is gone, and no layer.
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:t\",\"w\":0.5,\"h\":0.5}");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:m\",\"w\":0.2,\"h\":0.2}");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:n\",\"w\":0.2,\"h\":0.2}");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:gone\",\"w\":0.5,\"h\":0.5}");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"\",\"w\":0.5,\"h\":0.5}");
+    try testing.expectEqual(before, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "resizeLayer resizes a layer with a split as one box" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b ++
+        ",{\"kind\":\"floating\",\"layer_id\":\"layer:s\",\"bounds\":[0.1,0.2,0.8,0.4]," ++
+        "\"layout\":{\"rect\":[0.1,0.2,0.8,0.4],\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5," ++
+        "\"before\":{\"rect\":[0.1,0.2,0.4,0.4],\"block_id\":\"x\"},\"after\":{\"rect\":[0.5,0.2,0.4,0.4],\"block_id\":\"y\"}}}," ++
+        "\"blocks\":[{\"block_id\":\"x\"},{\"block_id\":\"y\"}]}");
+    defer core.destroy();
+    // The resize is the layer's: its own place, and its own room (1 - 0.1 and 1 - 0.2 as a double holds them).
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:s\",\"w\":0.6,\"h\":2}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:s\",\"bounds\":[0.1,0.2,0.6,0.8]}");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:s\",\"w\":2,\"h\":0.4}");
+    try expectRequest(core, "session.resize_layer", "{\"session_id\":\"session:a\",\"layer_id\":\"layer:s\",\"bounds\":[0.1,0.2,0.9,0.4]}");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "restoring a floating-only pane creates one tab, moves the pane, and cleans only the temporary anchor" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

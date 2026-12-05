@@ -1,0 +1,83 @@
+package io.github.yhzion.velo.ui
+
+import androidx.compose.ui.geometry.Size
+import io.github.yhzion.velo.core.FloatingLayer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The size a floating layer keeps while it is not the state's ([FloatSizes]), which pane carries the grip, and what is said of a size (#571). */
+class FloatSizesTest {
+    private val server = LayerBox(0.15f, 0.15f, 0.7f, 0.7f)
+    private val its = Size(0.7f, 0.7f)
+
+    @Test fun aLayerIsDrawnAtTheStatesSizeUntilAFingerHoldsIt() {
+        val sizes = FloatSizes()
+        assertEquals(its, sizes.of("layer:f", server))
+        sizes.follow("layer:f", Size(0.5f, 0.4f))
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
+        // Another layer is as large as the state has it.
+        assertEquals(its, sizes.of("layer:g", server))
+        // The finger's size holds whatever the state does meanwhile.
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server.copy(w = 0.3f)))
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
+        sizes.forget("layer:f")
+        assertEquals(its, sizes.of("layer:f", server))
+    }
+
+    @Test fun aSentSizeHoldsWhileTheStateHasTheBoxItLeft() {
+        val sizes = FloatSizes()
+        val sent = sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server))
+        // The wait of an older size does not take a newer one away.
+        val again = sizes.sent("layer:f", Size(0.35f, 0.85f), server)
+        sizes.forget("layer:f", sent)
+        assertEquals(Size(0.35f, 0.85f), sizes.of("layer:f", server))
+        sizes.forget("layer:f", again)
+        assertEquals(its, sizes.of("layer:f", server))
+    }
+
+    @Test fun aSentSizeIsOverOnceTheStateHasHadAnotherBox() {
+        val sizes = FloatSizes()
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        // The state resized the layer, to what the core fitted or to what another client gave it: that is drawn.
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server.copy(w = 0.5f, h = 0.4f)))
+        assertEquals(Size(0.6f, 0.3f), sizes.of("layer:f", server.copy(w = 0.6f, h = 0.3f)))
+        // Another client puts the layer back as it was: the size this device once sent does not come back.
+        assertEquals(its, sizes.of("layer:f", server))
+    }
+
+    @Test fun theGripIsOnTheLastPaneOfTheLayerThatHasThePaneThatTakesTheKeys() {
+        val f = FloatingLayer("f", 0.15f, 0.15f, 0.7f, 0.7f, layer = "layer:f")
+        val box = listOf(0.1f, 0.2f, 0.8f, 0.4f)
+        val x = FloatingLayer("x", 0.1f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = box)
+        val y = FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = box)
+        val floats = listOf(f, x, y)
+        assertTrue(carriesGrip(floats, f, "f"))
+        // Not while another pane takes the keys, a tiled one or one of another layer, or none does (a preview).
+        assertFalse(carriesGrip(floats, f, "a"))
+        assertFalse(carriesGrip(floats, f, "x"))
+        assertFalse(carriesGrip(floats, f, null))
+        // A layer with a split has one grip, on its last pane, whichever of its panes takes the keys.
+        assertTrue(carriesGrip(floats, y, "x"))
+        assertTrue(carriesGrip(floats, y, "y"))
+        assertFalse(carriesGrip(floats, x, "x"))
+        assertFalse(carriesGrip(floats, x, "y"))
+        // A layer the server gave no id cannot be named to it.
+        val nameless = f.copy(layer = "")
+        assertFalse(carriesGrip(listOf(nameless), nameless, "f"))
+    }
+
+    @Test fun aPanesOwnBoxIsItsPlaceAndSize() {
+        val half = FloatingLayer("y", 0.5f, 0.2f, 0.4f, 0.4f, layer = "layer:s", box = listOf(0.1f, 0.2f, 0.8f, 0.4f))
+        assertEquals(LayerBox(0.5f, 0.2f, 0.4f, 0.4f), half.paneBox)
+        assertEquals(LayerBox(0.1f, 0.2f, 0.8f, 0.4f), half.layerBox)
+    }
+
+    @Test fun aSizeIsSaidAsItsShareOfThePaneArea() {
+        assertEquals("70% wide, 70% tall", floatSizeSaid(its))
+        assertEquals("35% wide, 85% tall", floatSizeSaid(Size(0.35f, 0.85f)))
+        assertEquals("33% wide, 100% tall", floatSizeSaid(Size(1f / 3f, 1f)))
+    }
+}
