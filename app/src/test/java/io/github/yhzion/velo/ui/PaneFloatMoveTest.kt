@@ -103,7 +103,7 @@ class PaneFloatMoveTest {
             val context = LocalContext.current
             val input = remember { TerminalInputView(context) }
             view = LocalView.current
-            CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalLayoutDirection provides direction) {
+            CompositionLocalProvider(LocalFloatMoveRules provides fake, LocalFloatResizeRules provides FakeFloatResizeRules(), LocalLayoutDirection provides direction) {
                 VeloTheme {
                     Box(Modifier.size(width, height).pointerInput(Unit) {
                         awaitPointerEventScope {
@@ -311,6 +311,120 @@ class PaneFloatMoveTest {
         compose.waitForIdle()
         assertEquals(emptyList<String>(), moves())
         assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    /** Each place that was sent has a wait of its own, which ends that place alone: the first drop's wait does not take the second's place. */
+    @Test fun aLaterPlaceOutlivesTheWaitOfAnEarlierOne() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        // A second drop within the first one's wait, before any state came.
+        dragsTo(0.1f, 0.2f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        // The first wait is over; the second is not.
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
+        compose.waitForIdle()
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    @Test fun aFingerThatTakesTheLayerAgainWithinTheWaitKeepsIt() {
+        show(one)
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        dragsTo(0.1f, 0.2f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        // The first drop's wait ends while the finger holds the layer: the finger's place stays.
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        handle(2).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(2, moves().size)
+    }
+
+    /** The wait is of the places it times: the places of another tab are other ones, and they are timed too. */
+    @Test fun aPlaceSentOnAnotherTabOfTheSameAreaStillWaitsOut() {
+        show(one)
+        // The area shows another tab: its places are its own, and so is their wait.
+        compose.runOnIdle { window = one.copy(id = "w2") }
+        compose.waitForIdle()
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        outwait()
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    @Test fun twoLayersMovedOneAfterTheOtherWaitEachOnItsOwn() {
+        val g = FloatingLayer("g", 0.5f, 0.5f, 0.3f, 0.3f, layer = "layer:g")
+        val two = WindowInfo("w", layout = tiled, floating = listOf(floating(), g))
+        show(two)
+        assertEquals(200.dp to 300.dp, paneAt(3))
+        dragsTo(0.05f, 0.25f)
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        handle(3).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(2))
+        assertEquals(20.dp to 150.dp, paneAt(3))
+        // The state answers the first layer's move alone: the second's place is still its own.
+        compose.runOnIdle { window = two.copy(floating = listOf(floating(0.1f, 0.2f), g)) }
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        assertEquals(20.dp to 150.dp, paneAt(3))
+        // The first wait ends: nothing of the second changes.
+        compose.mainClock.advanceTimeBy(700)
+        compose.waitForIdle()
+        assertEquals(20.dp to 150.dp, paneAt(3))
+        // The second wait ends with no state for it: back where the state has it.
+        compose.mainClock.advanceTimeBy(FloatMoveWaitMs)
+        compose.waitForIdle()
+        assertEquals(40.dp to 120.dp, paneAt(2))
+        assertEquals(200.dp to 300.dp, paneAt(3))
     }
 
     @Test fun aDragBackToWhereThePaneIsSendsNothing() {
