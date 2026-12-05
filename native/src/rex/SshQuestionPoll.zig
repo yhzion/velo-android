@@ -470,3 +470,79 @@ test "JNI finds a remote that wants reads in the second or third piece" {
         try testing.expectEqual(@as(i64, slow_poll_ms), pollOverTest(&r.bits, &r.since, false, 1_000 + relogin_poll_ms, &pieces));
     }
 }
+
+/// The answers the JVM tests' stand-ins for these rules give, as the values cross JNI (#585).
+/// Kotlin's `SshRulesTable` (app/src/test, fidelity/) reads these rows from this file, one to a
+/// line in this shape, and answers nothing else; the test below checks each against the rule. So
+/// a stand-in cannot answer what the rule does not.
+const stand_in = struct {
+    /// questionPollMs(remotes, reconnectingSince, asking, now): the poll, at any `now`.
+    const polls = [_]struct { remotes: []const i32, since: []const i64, asking: bool, ms: i64 }{
+        .{ .remotes = &.{}, .since = &.{}, .asking = false, .ms = 0 },
+        .{ .remotes = &.{}, .since = &.{}, .asking = true, .ms = 300 },
+        // One SSH login (8) that waits (32) to start, as idle (1) or connecting (2).
+        .{ .remotes = &.{41}, .since = &.{-1}, .asking = false, .ms = 0 },
+        .{ .remotes = &.{42}, .since = &.{-1}, .asking = false, .ms = 0 },
+        // One SSH login that dials, as idle or connecting.
+        .{ .remotes = &.{9}, .since = &.{-1}, .asking = false, .ms = 300 },
+        .{ .remotes = &.{10}, .since = &.{-1}, .asking = false, .ms = 300 },
+        // One SSH login that connected (3).
+        .{ .remotes = &.{11}, .since = &.{-1}, .asking = false, .ms = 0 },
+    };
+    /// firstDialWaits(sshLogin, nodeStarting, sshReady) = waits, for every input.
+    const first_dial_waits = [_][4]bool{
+        .{ false, false, false, false },
+        .{ false, false, true, false },
+        .{ false, true, false, true },
+        .{ false, true, true, true },
+        .{ true, false, false, true },
+        .{ true, false, true, false },
+        .{ true, true, false, true },
+        .{ true, true, true, true },
+    };
+    /// dialsWhenSshReady(sshLogin, nodeStarting) = dials, for every input.
+    const dials_when_ssh_ready = [_][3]bool{
+        .{ false, false, false },
+        .{ false, true, false },
+        .{ true, false, true },
+        .{ true, true, false },
+    };
+    /// reconnectingSince(previous, status, now) = since, at any `now`.
+    const reconnecting_since = [_][3]i64{
+        .{ -1, 0, -1 },
+        .{ -1, 1, -1 },
+        .{ -1, 2, -1 },
+        .{ -1, 3, -1 },
+    };
+};
+
+/// The times the stand-ins' rows are checked at: they answer at any.
+const any_now = [_]i64{ 0, 1_000, relogin_poll_ms, std.math.maxInt(i64) };
+
+test "the JVM tests' stand-ins answer as the rules do" {
+    for (stand_in.polls) |row| {
+        try testing.expectEqual(row.remotes.len, row.since.len);
+        for (any_now) |now| {
+            var pieces: std.ArrayList([2]usize) = .empty;
+            defer pieces.deinit(testing.allocator);
+            try testing.expectEqual(row.ms, pollOverTest(row.remotes, row.since, row.asking, now, &pieces));
+        }
+    }
+    for (stand_in.first_dial_waits) |row| try testing.expectEqual(row[3], firstDialWaits(row[0], row[1], row[2]));
+    for (stand_in.dials_when_ssh_ready) |row| try testing.expectEqual(row[2], dialsWhenSshReady(row[0], row[1]));
+    for (stand_in.reconnecting_since) |row| for (any_now) |now| {
+        try testing.expectEqual(row[2], wire.timeCode(reconnectingSince(wire.time(row[0]), wire.status(@intCast(row[1])), now)));
+    };
+}
+
+test "the stand-ins answer the two dial rules for every input" {
+    // So the default stand-in is these rules, not a guess of them.
+    var seen_waits: [8]bool = @splat(false);
+    for (stand_in.first_dial_waits) |row| seen_waits[@as(usize, @intFromBool(row[0])) * 4 + @as(usize, @intFromBool(row[1])) * 2 + @intFromBool(row[2])] = true;
+    try testing.expectEqual(@as([8]bool, @splat(true)), seen_waits);
+    try testing.expectEqual(@as(usize, 8), stand_in.first_dial_waits.len);
+    var seen_dials: [4]bool = @splat(false);
+    for (stand_in.dials_when_ssh_ready) |row| seen_dials[@as(usize, @intFromBool(row[0])) * 2 + @intFromBool(row[1])] = true;
+    try testing.expectEqual(@as([4]bool, @splat(true)), seen_dials);
+    try testing.expectEqual(@as(usize, 4), stand_in.dials_when_ssh_ready.len);
+}

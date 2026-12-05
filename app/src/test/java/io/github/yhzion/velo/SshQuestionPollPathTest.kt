@@ -38,8 +38,8 @@ import org.robolectric.annotation.Implements
  *
  * The node ([ShadowTailnetNative]), the pool ([ShadowSshNative]) and the core ([ShadowVeloCore]) are stand-ins. The
  * node's start and its status reads run on its real worker, and the pool's setup and reads on their real threads, so
- * the test waits for them. The core's rules answer as [ColdStartRules] says, each answer one that `zig build test`
- * checks for the real rule.
+ * the test waits for them. The core's rules answer from [io.github.yhzion.velo.fidelity.SshRulesTable], whose rows
+ * `zig build test` checks against the real rules; [ColdStartRules] keeps what the path asked.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -66,6 +66,16 @@ class SshQuestionPollPathTest {
     }
 
     private val login get() = app.connectionOf(app.saved.single())!!
+
+    /**
+     * The app's question reader has no read running or waiting: its own flag ([SshQuestionReader], under its lock),
+     * set on the main thread when a read is asked for and cleared on the reader's thread once the reads are done.
+     */
+    private fun readerIdle(): Boolean {
+        fun field(of: Any, name: String): Any = of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)
+        val reader = field(app, "sshQuestionReader")
+        return synchronized(field(reader, "lock")) { !(field(reader, "reading") as Boolean) }
+    }
 
     @Before fun coldStart() {
         // The app's node is on and has run before, and the ssh login is saved: the app starts as after a reboot.
@@ -124,61 +134,49 @@ class SshQuestionPollPathTest {
         assertEquals(CONNECTED, rules.polls.last())
         // One read after the last reason to poll ends, then none: a minute on, nothing more was read.
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
-        Thread.sleep(200)
+        await("the last read") { readerIdle() }
         val settled = ShadowSshNative.reads.get()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
-        Thread.sleep(200)
-        idle()
+        // A read asked for in that minute marks the reader busy at once, on the main thread: wait for it to be done.
+        await("the reads of that minute") { readerIdle() }
         assertEquals(settled, ShadowSshNative.reads.get())
     }
 
     /**
-     * The core's rules for this test's one ssh login, case by case. Each answer is the real rule's in `zig build test`
-     * (`native/src/rex/SshQuestionPoll.zig`, the test named beside it); an input no case covers fails, since then the
-     * path asked something this stand-in cannot answer for the core.
+     * The core's rules for this test's one ssh login: each answer is a row of [io.github.yhzion.velo.fidelity.SshRulesTable]
+     * (checked against the real rules by `zig build test`), and an input no row has fails. Each poll asked is kept, and
+     * the dial rules are asked only as a cold start asks them: an ssh login while the node starts.
      */
     private class ColdStartRules : SshRulesStandIn {
         /** Each poll asked, as its remotes' bits and times and whether the user was asking. */
         val polls: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override fun questionPollMs(remotes: IntArray, reconnectingSince: LongArray, asking: Boolean, now: Long): Long {
-            val asked = "${remotes.toList()} ${reconnectingSince.toList()} $asking"
-            polls += asked
-            return POLLS[asked] ?: throw AssertionError("no case for the poll $asked")
+            polls += "${remotes.toList()} ${reconnectingSince.toList()} $asking"
+            return super.questionPollMs(remotes, reconnectingSince, asking, now)
         }
 
-        // "a first dial waits for the starting node, and an SSH login's for the pool too": firstDialWaits(true, true, false).
-        override fun firstDialWaits(sshLogin: Boolean, nodeStarting: Boolean, sshReady: Boolean): Boolean =
-            if (sshLogin && nodeStarting && !sshReady) true else throw AssertionError("no case for firstDialWaits($sshLogin, $nodeStarting, $sshReady)")
+        override fun firstDialWaits(sshLogin: Boolean, nodeStarting: Boolean, sshReady: Boolean): Boolean {
+            if (!(sshLogin && nodeStarting && !sshReady)) throw AssertionError("a cold start asked firstDialWaits($sshLogin, $nodeStarting, $sshReady)")
+            return super.firstDialWaits(sshLogin, nodeStarting, sshReady)
+        }
 
-        // "the pool's start dials a waiting SSH login, unless the node it also waits for is starting": (true, true).
-        override fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean =
-            if (sshLogin && nodeStarting) false else throw AssertionError("no case for dialsWhenSshReady($sshLogin, $nodeStarting)")
-
-        // "the time a remote entered reconnecting is kept while it stays there": none for idle (1), connecting (2) and
-        // connected (3) with none before.
-        override fun reconnectingSince(previous: Long, status: Int, now: Long): Long =
-            if (previous < 0 && status in 1..3) -1L else throw AssertionError("no case for reconnectingSince($previous, $status, $now)")
+        override fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean {
+            if (!(sshLogin && nodeStarting)) throw AssertionError("a cold start asked dialsWhenSshReady($sshLogin, $nodeStarting)")
+            return super.dialsWhenSshReady(sshLogin, nodeStarting)
+        }
     }
 
     private companion object {
         const val TARGET = "ssh://t580@127.0.0.1:18580"
 
         // The bits of the one ssh login (SshPollWire): status idle 1, connecting 2 or connected 3, ssh 8, waiting 32.
-        /** It waits while the row reads connecting ("nothing is read while every SSH login is ... waiting to start"). */
+        /** It waits while the row reads connecting. */
         const val WAITS_IN_ROW = "[42] [-1] false"
-        /** It dials: idle or connecting ("the queue is read every 300 ms while an SSH login dials for the first time"). */
+        /** It dials: idle or connecting. */
         val DIALS = setOf("[9] [-1] false", "[10] [-1] false")
-        /** It connected ("nothing is read while every SSH login is connected, ..."). */
+        /** It connected. */
         const val CONNECTED = "[11] [-1] false"
-        val POLLS = mapOf(
-            WAITS_IN_ROW to 0L,
-            // Before the row's first state, it waits as idle (the same test).
-            "[41] [-1] false" to 0L,
-            "[9] [-1] false" to 300L,
-            "[10] [-1] false" to 300L,
-            CONNECTED to 0L,
-        )
     }
 }
 
