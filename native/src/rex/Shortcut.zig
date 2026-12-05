@@ -18,9 +18,11 @@
 //!    "saved":["remote:…"],
 //!    "connected":true,"failure_dial":3|null,"since_dial":4,"waited_ms":1200,
 //!    "sessions":[{"session":"session:…","tabs":["window:…"]|null}],
-//!    "session":"session:…"|null,"tab":"window:…"|null}
+//!    "session":"session:…"|null,"tab":"window:…"|null,"screen":true}
 //! `saved` lists the remotes saved on the phone. `connected`, `sessions` and the shown `session` and
-//! `tab` are the target remote's; a session's `tabs` are null until its screen has come.
+//! `tab` are the target remote's; a session's `tabs` are null until its screen has come. `screen`
+//! is whether the shown session's own screen draws a tab (the workspace's tabs): a session's
+//! `tabs` may be its follow's while its own screen is lost (absent: true).
 //! `failure_dial` is the dial of the failure the connection keeps (null: none), and `since_dial` the
 //! first dial of this attempt (0 takes any): a failure of an earlier dial that the app learns of late
 //! is no answer to a Try Again. `waited_ms` is how long this attempt has waited; at `late_ms` it is
@@ -146,6 +148,7 @@ const Input = struct {
     sessions: []const SessionIn = &.{},
     session: ?[]const u8 = null,
     tab: ?[]const u8 = null,
+    screen: bool = true,
 };
 
 /// The step and the choices of `input` (see the file's comment), as JSON the caller frees with
@@ -183,12 +186,17 @@ fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
     // its tab only once its tabs are known, so a closed tab is offered the others without a
     // `selectWindow` the server refuses.
     const tabs = session.tabs orelse return if (late) .stalled else .selectSession;
-    const want = target.tab orelse return if (shown) .ready else if (late) .stalled else .selectSession;
+    // Shown with tabs known (its follow's) but drawing none, the session's own screen is lost: it
+    // is selected again, as a pane notification's opening does (PaneOpen.zig), which asks the core
+    // for it. A session with no tabs draws none either, and opens.
+    const screenless = shown and !in.screen and tabs.len > 0;
+    const want = target.tab orelse return if (shown and !screenless) .ready else if (late) .stalled else .selectSession;
     if (!contains(tabs, want)) {
         for (tabs) |t| try choices.append(gpa, .{ .session = session.session, .tab = t });
         if (tabs.len == 0) try choices.append(gpa, .{ .session = session.session });
         return .tabGone;
     }
+    if (screenless) return if (late) .stalled else .selectSession;
     if (shown and eqlOpt(in.tab, want)) return .ready;
     return if (late) .stalled else .selectTab;
 }
@@ -516,4 +524,54 @@ test "only a failure of the attempt's own dial or a later one counts" {
 test "an opening is late once it has waited late_ms" {
     try expectStep(.wait, tabInput("\"connected\":false,\"waited_ms\":19999"));
     try expectStep(.offline, tabInput("\"connected\":false,\"waited_ms\":20000"));
+}
+
+test "a shown session whose own screen has not come is selected again, though its tabs are known" {
+    // Its follow read its tabs, but the core holds no screen of its own (its attach or view request
+    // was lost): selecting it again asks the core for it, as a pane notification does (PaneOpen.zig).
+    // Without this it would be ready, and the workspace would show it loading with no Try Again.
+    const head =
+        \\{"target":{"remote":"remote:r","session":"session:a"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]}],"session":"session:a"
+    ;
+    try expectStep(.selectSession, head ++ ",\"screen\":false}");
+    try expectStep(.stalled, head ++ ",\"screen\":false,\"waited_ms\":20000}");
+    try expectStep(.ready, head ++ ",\"screen\":true}");
+}
+
+test "a tab shortcut to a shown session without its own screen selects the session, not the tab" {
+    const head =
+        \\{"target":{"remote":"remote:r","session":"session:a","tab":"window:a2"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1","window:a2"]}],"session":"session:a","screen":false
+    ;
+    try expectStep(.selectSession, head ++ "}");
+    try expectStep(.stalled, head ++ ",\"waited_ms\":20000}");
+    // A tab its known tabs do not have is still gone, and the others are offered.
+    const out = try openOf(
+        \\{"target":{"remote":"remote:r","session":"session:a","tab":"window:gone"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]}],"session":"session:a","screen":false}
+    );
+    defer out.deinit();
+    try testing.expectEqualStrings("tabGone", out.value.step);
+    // A session not shown is selected through its tab as before: the screen read is the shown one's.
+    try expectStep(.selectTab,
+        \\{"target":{"remote":"remote:r","session":"session:a","tab":"window:a2"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1","window:a2"]}],"session":"session:b","screen":false}
+    );
+}
+
+test "an input without screen reads as a screen that came" {
+    try expectStep(.ready,
+        \\{"target":{"remote":"remote:r","session":"session:a"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":["window:a1"]}],"session":"session:a"}
+    );
+}
+
+test "a shown session with no tabs opens though it draws none" {
+    // `screen` comes from the tabs the workspace draws, which a session with no tabs has none of:
+    // with no tabs known either, nothing is missing.
+    try expectStep(.ready,
+        \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:b","tabs":[]}],"session":"session:b","screen":false}
+    );
 }

@@ -7,10 +7,12 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.WindowInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
@@ -73,7 +75,7 @@ class HomeShortcutsTest {
             state, connected = true, failureDial = 3, progress = progress, waitedMs = 2_500)
         val json = Json.parseToJsonElement(Json.encodeToString(ShortcutInput.serializer(), input)).jsonObject
         // Every field of `Shortcut.Input`, by its name there, and no server address anywhere.
-        assertEquals(setOf("target", "saved", "connected", "failure_dial", "since_dial", "waited_ms", "sessions", "session", "tab"), json.keys)
+        assertEquals(setOf("target", "saved", "connected", "failure_dial", "since_dial", "waited_ms", "sessions", "session", "tab", "screen"), json.keys)
         assertEquals(3L, json.getValue("failure_dial").jsonPrimitive.long)
         assertEquals(4L, json.getValue("since_dial").jsonPrimitive.long)
         assertEquals(2_500L, json.getValue("waited_ms").jsonPrimitive.long)
@@ -86,12 +88,19 @@ class HomeShortcutsTest {
         assertEquals("session:a", json.getValue("session").jsonPrimitive.content)
         assertEquals("window:a1", json.getValue("tab").jsonPrimitive.content)
         assertFalse(json.toString().contains("https://"))
+        // The shown session's own screen: the tabs the workspace draws. This state lists a1 and a2 from the session
+        // list alone, as a follow's view does while the shown session's own is lost.
+        assertFalse(json.getValue("screen").jsonPrimitive.boolean)
+        val drawn = shortcutInput(progress.target!!, listOf(remote), state.copy(windows = listOf(WindowInfo("window:a1"))),
+            connected = true, failureDial = null, progress = progress, waitedMs = 0)
+        assertTrue(Json.parseToJsonElement(Json.encodeToString(ShortcutInput.serializer(), drawn)).jsonObject.getValue("screen").jsonPrimitive.boolean)
 
         // A remote with no state yet and no failure kept: no sessions, nothing shown, and a session target's tab as null.
         val bare = Json.parseToJsonElement(Json.encodeToString(ShortcutInput.serializer(),
             shortcutInput(ShortcutTarget("remote:r1", "session:a"), listOf(remote), null, connected = false, failureDial = null,
                 progress = progress, waitedMs = -5))).jsonObject
         assertEquals(0, bare.getValue("sessions").jsonArray.size)
+        assertFalse(bare.getValue("screen").jsonPrimitive.boolean)
         assertEquals(JsonNull, bare.getValue("session"))
         assertEquals(JsonNull, bare.getValue("failure_dial"))
         // A clock that went back is no time waited (`u64` in the core).

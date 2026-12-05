@@ -44,9 +44,10 @@ class HomeShortcutInstrumentation : Instrumentation() {
         report.append("address: $address\n")
 
         fun step(connected: Boolean, saved: List<String>, shown: String?, shownTab: String?, late: Boolean = false, tabs: List<String>? = listOf(tab.tab!!),
-                 failureDial: Long? = null, sinceDial: Long = 0, target: ShortcutTarget = tab) =
+                 failureDial: Long? = null, sinceDial: Long = 0, target: ShortcutTarget = tab, screen: Boolean = true) =
             rules.open(ShortcutInput(target, saved, connected, failureDial = failureDial, sinceDial = sinceDial,
-                waitedMs = if (late) rules.lateMs else 0, sessions = listOf(ShortcutSessionIn(tab.session, tabs)), session = shown, tab = shownTab))
+                waitedMs = if (late) rules.lateMs else 0, sessions = listOf(ShortcutSessionIn(tab.session, tabs)), session = shown, tab = shownTab,
+                screen = screen))
         val saved = listOf(tab.remote)
         check(step(true, emptyList(), null, null)?.step == ShortcutStep.RemoteGone)
         check(step(false, saved, null, null)?.step == ShortcutStep.Wait)
@@ -62,10 +63,14 @@ class HomeShortcutInstrumentation : Instrumentation() {
         // none is on its way (#558). With its screen, and no tab, it is open.
         check(step(true, saved, tab.session, null, tabs = null, target = session)?.step == ShortcutStep.SelectSession)
         check(step(true, saved, tab.session, null, tabs = emptyList(), target = session)?.step == ShortcutStep.Ready)
+        // Shown with its tabs known (its follow's) but without its own screen: selected again, not open, a tab
+        // shortcut's session too.
+        check(step(true, saved, tab.session, null, target = session, screen = false)?.step == ShortcutStep.SelectSession) { "a shown session without its own screen" }
+        check(step(true, saved, tab.session, null, screen = false)?.step == ShortcutStep.SelectSession) { "a tab's shown session without its own screen" }
         // A session not shown whose tabs did not come is selected again, which asks for its screen: its tab is not
         // asked for before its tabs are known (#545, 56f3922b; this line still said SelectTab, #558).
         check(step(true, saved, null, null, tabs = null)?.step == ShortcutStep.SelectSession) { "a session not shown without its tabs" }
-        report.append("open: remoteGone, wait, offline, selectTab, ready and tabGone with its choice; dials, a session's screen\n")
+        report.append("open: remoteGone, wait, offline, selectTab, ready and tabGone with its choice; dials, a session's screen, the shown one's own\n")
 
         // The intent the shortcut carries is taken; one with another action or a server address is not.
         val intent = Intent(targetContext, MainActivity::class.java).setAction(HomeShortcuts.OPEN).setData(Uri.parse(address))

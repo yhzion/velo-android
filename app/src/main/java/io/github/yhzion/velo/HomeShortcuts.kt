@@ -71,6 +71,11 @@ internal data class ShortcutInput(
     /** The session and the tab the remote shows. */
     val session: String?,
     val tab: String?,
+    /**
+     * The shown session's own screen draws a tab ([UiState.windows]): a session's tabs in [sessions] may be its
+     * follow's while its own screen is lost, and the rule then selects it again.
+     */
+    val screen: Boolean,
 )
 
 /**
@@ -84,7 +89,7 @@ internal fun shortcutInput(
     target = target, saved = saved.map { it.id }, connected = connected, failureDial = failureDial,
     sinceDial = progress.sinceDial, waitedMs = waitedMs.coerceAtLeast(0),
     sessions = state?.sessions.orEmpty().map { s -> ShortcutSessionIn(s.id, s.tabs?.map { it.id }) },
-    session = state?.session, tab = state?.window,
+    session = state?.session, tab = state?.window, screen = state?.windows?.isNotEmpty() == true,
 )
 
 /**
