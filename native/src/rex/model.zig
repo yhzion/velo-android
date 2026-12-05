@@ -16,6 +16,9 @@ pub const Layout = union(enum) {
 /// layer keeps the size of (`FloatMove.moved`). A layer of one pane is that pane's box; a
 /// layer with a split holds several panes. Null when the server gave the layer no box.
 pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32, bounds: ?[4]f64 = null };
+/// A floating layer with a split (#572): its id and its layout, as a tiled layout is. A
+/// layer of one pane has none: it has no divider to drag.
+pub const FloatingLayout = struct { layer: Id, layout: *Layout };
 pub const PaneAddress = struct { session: Id, window: Id, block: Id };
 /// A block of a minimized layer. It carries what a drawn `Block` does, so the app can name it.
 pub const HiddenBlock = struct {
@@ -41,6 +44,8 @@ pub const Window = struct {
     zoomed: ?Id,
     layout: ?*Layout,
     floating: []Floating,
+    /// The floating layers of `floating` that hold a split, in layer order.
+    floating_layouts: []const FloatingLayout = &.{},
     blocks: []Block,
     minimized: bool = false,
     hidden: []const HiddenBlock = &.{},
@@ -158,6 +163,7 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
     var layout: ?*Layout = null;
     var have_tiled = false;
     var floating: std.ArrayList(Floating) = .empty;
+    var floating_layouts: std.ArrayList(FloatingLayout) = .empty;
     var blocks: std.ArrayList(Block) = .empty;
     var hidden: std.ArrayList(HiddenBlock) = .empty;
 
@@ -192,6 +198,10 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
             // The layer's box, else its layout's, which is the same one.
             const box = box64(get(layer, "bounds")) orelse box64(get(node, "rect"));
             for (floating.items[first..]) |*f| f.bounds = box;
+            // A split's divider is dragged as a tiled one is: the layer's tree goes along (#572).
+            // A layer without an id is left out: the app tells the layers apart by it.
+            if (layer_id.len > 0) if (try parseLayout(arena, node, 0)) |tree| if (tree.* == .split)
+                try floating_layouts.append(arena, .{ .layer = layer_id, .layout = tree });
         }
 
         for (items(get(layer, "blocks"))) |b| {
@@ -215,6 +225,7 @@ fn parseWindow(arena: Allocator, id: []const u8, w: json.Value) ParseError!Windo
         .zoomed = try dupeOpt(arena, str(get(w, "zoomed_block_id"))),
         .layout = layout,
         .floating = try floating.toOwnedSlice(arena),
+        .floating_layouts = try floating_layouts.toOwnedSlice(arena),
         .blocks = try blocks.toOwnedSlice(arena),
         .minimized = hidden.items.len > 0,
         .hidden = try hidden.toOwnedSlice(arena),
@@ -459,12 +470,13 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
 /// {status, server, account,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
-///  activity,since?,progress?,others?,layout?,zoomed?,floating?}]}], session, windows:[{id,label,icon?,
-///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}]}], window, focused,
+///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
+///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
 ///  blocks:{id:{icon?,title,program,cwd,activity,since?,progress?}}}
 /// A floating pane's `layer` is the id of its layer (left out when the server gave none): the
 /// panes of one layer move together (#567). `box` is that layer's own `[x,y,w,h]`, left out
-/// when it is the pane's (a layer of one pane).
+/// when it is the pane's (a layer of one pane). `floatingLayouts` has the layout of each
+/// floating layer with a split, as `layout` has the tiled one's (#572), left out when none has.
 /// `tabs` are the session's windows in order. It is left out while the windows are not
 /// known (`Session.view` null); `[]` is a session without windows. `panes` counts the
 /// tab's blocks (not those of minimized layers), `active` marks the session's active
@@ -714,7 +726,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
 }
 
 /// A window's `floating`: each floating pane with its place in the window, as fractions,
-/// its layer, and the layer's box where that is not the pane's own.
+/// its layer, and the layer's box where that is not the pane's own. Then `floatingLayouts`,
+/// the layout of each floating layer with a split.
 fn writeFloating(jw: *json.Stringify, w: *const Window) std.Io.Writer.Error!void {
     try jw.objectField("floating");
     try jw.beginArray();
@@ -742,6 +755,21 @@ fn writeFloating(jw: *json.Stringify, w: *const Window) std.Io.Writer.Error!void
         try jw.endObject();
     }
     try jw.endArray();
+    // The trees of the layers with a split, so that their dividers are drawn and dragged as a
+    // tiled split's are (#572). Left out when no layer has one.
+    if (w.floating_layouts.len > 0) {
+        try jw.objectField("floatingLayouts");
+        try jw.beginArray();
+        for (w.floating_layouts) |l| {
+            try jw.beginObject();
+            try jw.objectField("layer");
+            try writeString(jw, l.layer);
+            try jw.objectField("layout");
+            try writeLayout(jw, l.layout);
+            try jw.endObject();
+        }
+        try jw.endArray();
+    }
 }
 
 /// What the core learned about block `id`: from the selected session's panes, else from

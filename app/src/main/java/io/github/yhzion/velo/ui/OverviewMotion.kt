@@ -1329,11 +1329,20 @@ fun previewDim(reach: Float): Float =
 
 /**
  * The place of [block] in [window] split as it is when no pane is full screen, in a pane area [width] by [height] with
- * [gap] between the panes ([paneRects]); a floating pane's own box. In [rtl] the floating box is mirrored, as its offset is.
+ * [gap] between the panes ([paneRects]); a floating pane's own box, or its place in its layer's box by the layer's tree
+ * (#572). In [rtl] the floating box is mirrored, as its offset is.
  */
 fun splitPlace(window: WindowInfo, block: String, width: Float, height: Float, gap: Float, rtl: Boolean): CardBox? {
-    paneRects(window.copy(zoomed = null), width, height, gap, rtl).firstOrNull { it.block == block }?.let {
+    val split = window.copy(zoomed = null)
+    paneRects(split, width, height, gap, rtl).firstOrNull { it.block == block }?.let {
         return CardBox(it.left, it.top, it.right, it.bottom)
+    }
+    floatDraws(split, drawnFloating(split)).firstNotNullOfOrNull { d -> (d as? FloatTree)?.takeIf { block in it.layout.blocks() } }?.let { tree ->
+        val box = tree.box
+        val r = paneRects(WindowInfo(split.id, layout = tree.layout), box.w * width, box.h * height, gap, rtl).firstOrNull { it.block == block } ?: return null
+        val left = if (rtl) (1f - box.x - box.w) * width else box.x * width
+        val top = box.y * height
+        return CardBox(left + r.left, top + r.top, left + r.right, top + r.bottom)
     }
     val f = window.floating.firstOrNull { it.block == block } ?: return null
     val left = if (rtl) (1f - f.x - f.w) * width else f.x * width

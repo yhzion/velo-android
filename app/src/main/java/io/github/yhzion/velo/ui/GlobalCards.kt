@@ -215,7 +215,7 @@ private const val TILE_FADE_MS = 120
 
 /** The tab [tab] as the pane area draws a tab of the shown session: its panes' layout is the same in both ([TabInfo.layout]). */
 internal fun cardWindow(tab: TabInfo): WindowInfo =
-    WindowInfo(tab.id, tab.label, tab.icon, tab.layout, tab.zoomed, floating = tab.floating)
+    WindowInfo(tab.id, tab.label, tab.icon, tab.layout, tab.zoomed, floating = tab.floating, floatingLayouts = tab.floatingLayouts)
 
 /**
  * The terminal blocks the card of the tab [window] draws, in its layout's order: those its streams are asked for.

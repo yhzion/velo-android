@@ -121,6 +121,8 @@ test "parseView: view_floating.json yields one Floating with the layer bounds" {
     try testing.expectApproxEqAbs(@as(f32, 0.6), f.h, 1e-6);
     // The layer's box as the server gave it, not as a Float holds it: a move keeps this size.
     try testing.expectEqual([4]f64{ 0.2, 0.15, 0.5, 0.6 }, f.bounds.?);
+    // A layer of one pane has no divider, so no layout of its own (#572).
+    try testing.expectEqual(@as(usize, 0), w.floating_layouts.len);
 
     // The tiled layer holds the other three blocks; the floating one is not in the layout.
     try testing.expectEqual(@as(usize, 3), leafCount(w.layout));
@@ -174,6 +176,14 @@ test "parseView: minimized layers, split floating layers, owners, unknown values
     try testing.expectApproxEqAbs(@as(f32, 0.5), w.floating[1].x, 1e-6);
     // Both panes of the split carry their layer's box, not their own.
     for (w.floating) |f| try testing.expectEqual([4]f64{ 0.1, 0.1, 0.8, 0.4 }, f.bounds.?);
+    // The split layer's tree goes along, for its divider (#572); the empty layer has none.
+    try testing.expectEqual(@as(usize, 1), w.floating_layouts.len);
+    try testing.expectEqualStrings("layer:f", w.floating_layouts[0].layer);
+    const tree = w.floating_layouts[0].layout.split;
+    try testing.expectEqual(false, tree.column);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), tree.ratio, 1e-6);
+    try testing.expectEqualStrings("block:x", tree.first.block);
+    try testing.expectEqualStrings("block:y", tree.second.block);
 
     try testing.expectEqual(@as(usize, 4), w.blocks.len);
     try testing.expect(w.blocks[0].terminal);
@@ -1854,4 +1864,90 @@ test "stateJson: other session's tab carries its layout, zoom and floating layer
 
     // The shown session's tabs leave them out: the app reads its `windows`.
     for (mine) |tab| for ([_][]const u8{ "layout", "zoomed", "floating" }) |name| try testing.expect(model.get(tab, name) == null);
+}
+
+test "stateJson: a floating layer with a split carries its layout, a layer of one pane none (#572)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const shell = "\"creator_name\":\"com.superlogical.terminal\"";
+    // A tiled pane `t`; a floating layer `s` of `x` beside (`y` above `z`); a floating layer `o` of one pane;
+    // a floating split without a layer id.
+    const windows = "{\"window_id\":\"window:w\",\"label\":\"w\",\"layers\":[" ++
+        "{\"layer_id\":\"layer:t\",\"kind\":\"tiled\",\"bounds\":[0,0,1,1],\"layout\":{\"rect\":[0,0,1,1],\"block_id\":\"block:t\"}," ++
+        "\"blocks\":[{\"block_id\":\"block:t\"," ++ shell ++ "}]}," ++
+        "{\"layer_id\":\"layer:s\",\"kind\":\"floating\",\"bounds\":[0.1,0.2,0.6,0.5],\"layout\":{\"rect\":[0.1,0.2,0.6,0.5],\"split\":{" ++
+        "\"split_id\":\"split:1\",\"direction\":\"horizontal\",\"ratio\":0.3," ++
+        "\"before\":{\"rect\":[0.1,0.2,0.18,0.5],\"block_id\":\"block:x\"}," ++
+        "\"after\":{\"rect\":[0.28,0.2,0.42,0.5],\"split\":{\"split_id\":\"split:2\",\"direction\":\"vertical\",\"ratio\":0.7," ++
+        "\"before\":{\"rect\":[0.28,0.2,0.42,0.35],\"block_id\":\"block:y\"},\"after\":{\"rect\":[0.28,0.55,0.42,0.15],\"block_id\":\"block:z\"}}}}}," ++
+        "\"blocks\":[{\"block_id\":\"block:x\"," ++ shell ++ "},{\"block_id\":\"block:y\"," ++ shell ++ "},{\"block_id\":\"block:z\"," ++ shell ++ "}]}," ++
+        "{\"layer_id\":\"layer:o\",\"kind\":\"floating\",\"bounds\":[0.5,0.5,0.4,0.4],\"layout\":{\"rect\":[0.5,0.5,0.4,0.4],\"block_id\":\"block:o\"}," ++
+        "\"blocks\":[{\"block_id\":\"block:o\"," ++ shell ++ "}]}," ++
+        "{\"kind\":\"floating\",\"bounds\":[0,0,0.5,0.5],\"layout\":{\"rect\":[0,0,0.5,0.5],\"split\":{\"direction\":\"vertical\",\"ratio\":0.5," ++
+        "\"before\":{\"rect\":[0,0,0.5,0.25],\"block_id\":\"block:p\"},\"after\":{\"rect\":[0,0.25,0.5,0.25],\"block_id\":\"block:q\"}}}," ++
+        "\"blocks\":[{\"block_id\":\"block:p\"," ++ shell ++ "},{\"block_id\":\"block:q\"," ++ shell ++ "}]}]}";
+    const own = try model.parseView(a, try parseValue(a, "{\"session_id\":\"session:me\",\"label\":\"me\",\"revision\":1,\"windows\":[" ++ windows ++ "]}"));
+    const other = try model.parseView(a, try parseValue(a, "{\"session_id\":\"session:o\",\"label\":\"o\",\"revision\":1,\"windows\":[" ++ windows ++ "]}"));
+    // Only the layer with an id and a split has a layout: one pane has no divider, and the app tells layers apart by id.
+    try testing.expectEqual(@as(usize, 1), own.windows[0].floating_layouts.len);
+    var panes: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
+    const sessions = [_]model.Session{
+        .{ .id = "session:me", .label = "me", .view = &own },
+        .{ .id = "session:o", .label = "o", .view = &other },
+    };
+    const text = try model.stateJson(testing.allocator, .{
+        .status = .connected,
+        .server = "rex.test.example",
+        .sessions = &sessions,
+        .session = "session:me",
+        .view = &own,
+        .blocks = &panes,
+    });
+    defer testing.allocator.free(text);
+    const root = try parseValue(a, text);
+    const window = model.items(model.get(root, "windows"))[0];
+    const layouts = model.items(model.get(window, "floatingLayouts"));
+    try testing.expectEqual(@as(usize, 1), layouts.len);
+    try expectFields(layouts[0], &.{ "layer", "layout" });
+    try expectStr(layouts[0], "layer", "layer:s");
+    // The tree as a tiled `layout` is written: the divider's two sides, its direction and its ratio.
+    const tree = model.get(layouts[0], "layout").?;
+    try expectStr(tree, "dir", "row");
+    try expectNum(model.get(tree, "ratio"), 0.3);
+    try expectStr(model.get(tree, "first").?, "block", "block:x");
+    const second = model.get(tree, "second").?;
+    try expectStr(second, "dir", "column");
+    try expectNum(model.get(second, "ratio"), 0.7);
+    try expectStr(model.get(second, "first").?, "block", "block:y");
+    try expectStr(model.get(second, "second").?, "block", "block:z");
+    // The panes are still each in `floating`, where the server puts them.
+    try testing.expectEqual(@as(usize, 6), model.items(model.get(window, "floating")).len);
+
+    // The other session's tab says the same, for its card (#506).
+    const tab = model.items(model.get(model.items(model.get(root, "sessions"))[1], "tabs"))[0];
+    const of_tab = try std.json.Stringify.valueAlloc(a, model.get(tab, "floatingLayouts").?, .{});
+    const of_window = try std.json.Stringify.valueAlloc(a, model.get(window, "floatingLayouts").?, .{});
+    try testing.expectEqualStrings(of_window, of_tab);
+}
+
+test "stateJson: no floatingLayouts while no floating layer has a split (#572)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const view = try model.parseView(a, try parseValue(a, view_floating_json));
+    var panes: std.StringHashMapUnmanaged(model.BlockInfo) = .empty;
+    const sessions = [_]model.Session{.{ .id = view.session, .label = view.label, .view = &view }};
+    const text = try model.stateJson(testing.allocator, .{
+        .status = .connected,
+        .server = "rex.test.example",
+        .sessions = &sessions,
+        .session = view.session,
+        .view = &view,
+        .blocks = &panes,
+    });
+    defer testing.allocator.free(text);
+    const window = model.items(model.get(try parseValue(a, text), "windows"))[0];
+    try testing.expectEqual(@as(usize, 1), model.items(model.get(window, "floating")).len);
+    try testing.expect(model.get(window, "floatingLayouts") == null);
 }

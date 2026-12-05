@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.FloatingLayer
+import io.github.yhzion.velo.core.FloatingLayout
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -261,5 +262,15 @@ class PinchLadderTest {
         assertBox(CardBox(200f, 200f, 1200f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = false))
         assertBox(CardBox(800f, 200f, 1800f, 700f), splitPlace(float, "f", 2000f, 1000f, 40f, rtl = true))
         assertNull(splitPlace(split, "gone", 2000f, 1000f, 40f, rtl = false))
+    }
+
+    @Test fun aPaneOfAFloatingLayerWithASplitIsPlacedByTheLayersTree() {
+        // The layer's box is 1200 by 500 at (200, 200); its tree gives each side (1200 - 40) / 2 across (#572).
+        val box = listOf(0.1f, 0.2f, 0.6f, 0.5f)
+        val layered = split.copy(zoomed = "y",
+            floating = listOf(FloatingLayer("x", 0.1f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box), FloatingLayer("y", 0.4f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)),
+            floatingLayouts = listOf(FloatingLayout("layer:s", LayoutNode(dir = "row", ratio = 0.5f, first = LayoutNode(block = "x"), second = LayoutNode(block = "y")))))
+        assertBox(CardBox(820f, 200f, 1400f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = false))
+        assertBox(CardBox(600f, 200f, 1180f, 700f), splitPlace(layered, "y", 2000f, 1000f, 40f, rtl = true))
     }
 }
