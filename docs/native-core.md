@@ -1006,7 +1006,9 @@ out no more, or for the move's 1500 ms when the server refused it; the wait is
 (`Feel.ThresholdOff` when the pane was off). While the pane is off, its dimmed tiled place
 and its picture take the touches that begin on them, and the picture has no handle and no
 grip: the new layer has no id before the state has it, so no second `float`, no
-`moveLayer` and no `resizeLayer` can follow the tear before its answer.
+`moveLayer` and no `resizeLayer` can follow the tear before its answer. The core keeps no
+asked box for it either (`Core.asked` is by layer id, and only for a layer the held view
+floats): the layer's first move or resize builds on the view that first shows it.
 
 ### Resizing a floating layer (`rex/FloatResize.zig`)
 

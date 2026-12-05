@@ -7352,6 +7352,38 @@ test "a box is not kept past the link it was asked on (#571)" {
     try testing.expectEqual(0, askedBoxes(core));
 }
 
+test "a pane floated at a place keeps no box: its layer is moved and resized from the view that first shows it (#573)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.3,\"y\":0.021804}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.3,0.021804,0.7,0.7]}");
+    // The new layer has no id before the server names it: no box is kept for it, under any name.
+    try testing.expectEqual(0, askedBoxes(core));
+    const before = sent(core);
+    // Nor can it be moved or resized yet, whatever the app says: the held view floats no such layer.
+    core.command(move_f);
+    core.command(resize_f);
+    try testing.expectEqual(before, sent(core));
+    // The answer names the layer, and the view is still the old one: nothing changes.
+    try answer(core, try requestId(core, "session.float_block", "[0.3,0.021804,0.7,0.7]"), "{\"layer_id\":\"layer:f\",\"revision\":2}");
+    try testing.expectEqual(0, askedBoxes(core));
+    core.command(move_f);
+    core.command(resize_f);
+    try testing.expectEqual(before, sent(core));
+    // The view shows the layer where the pane was let go: its first resize keeps that place, its first move its size.
+    try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
+    const shown = sent(core);
+    core.command(resize_f);
+    try expectRequest(core, resize_layer, "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.3,0.021804,0.5,0.4]}");
+    // And from there it is a layer as any other: the move right after builds on the size asked (#571).
+    core.command(move_f);
+    try expectRequest(core, resize_layer, "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.05,0.25,0.5,0.4]}");
+    try testing.expectEqual(shown + 2, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "restoring a floating-only pane creates one tab, moves the pane, and cleans only the temporary anchor" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
