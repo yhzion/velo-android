@@ -17,7 +17,7 @@ object SshNative {
     @JvmStatic external fun init(stateDir: String): Int
     /** The questions waiting for an answer, a JSON array oldest first; null before [init]. */
     @JvmStatic external fun questions(): String?
-    /** Answer question [id] ([ok] false declines it, with ""); false when it no longer waits. */
+    /** Answer question [id] ([ok] false declines it: [answer] "cancel" is the user's Cancel, "" Velo's own); false when it no longer waits. */
     @JvmStatic external fun answer(id: Long, answer: String, ok: Boolean): Boolean
     /**
      * The keys logins offer, in order: the phone key first, then imported keys as imported; a

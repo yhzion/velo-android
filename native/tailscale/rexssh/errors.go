@@ -56,7 +56,9 @@ import (
 //     key page shows it (no fix, and another sentence, when the phone has no key to offer).
 //     The first key is the phone key when Kotlin could open it (SetIdentities puts it
 //     first); Go cannot tell, it only has the order it was given.
-//   - declined: a question was declined or went unanswered for 120 s.
+//   - declined: a question was declined or went unanswered for 120 s. The user's Cancel
+//     (answerCancel) says so (errCanceled); Velo's own decline and no answer say that none
+//     came (errDeclined).
 //   - not_installed: no rex answered the probe. Fix: rex server install TARGET.
 //
 // Every fix is a command the user pastes into a shell: what it takes from the target or the
@@ -363,6 +365,11 @@ func errHostKeyChanged(keyType string) *Error {
 		Sentence: "Velo blocked the connection because the SSH host key differs from the saved key. Verify the new fingerprint with the host administrator before trusting it.",
 		Fix:      "ssh-keygen -lf \"$PREFIX\"/etc/ssh/ssh_host_" + file + "_key.pub",
 	}
+}
+
+// errCanceled is the declined of a login the user canceled on one of its questions.
+func errCanceled(t Target) *Error {
+	return &Error{Code: "declined", Sentence: "You canceled SSH sign-in to " + t.Host + ". Reconnect to sign in again."}
 }
 
 func errDeclined() *Error {

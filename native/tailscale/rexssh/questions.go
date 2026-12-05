@@ -11,6 +11,11 @@ import (
 // questionTimeout is how long a login waits for one answer.
 const questionTimeout = 120 * time.Second
 
+// answerCancel is the answer of the user's Cancel, on a decline (ok false) of any question:
+// the login fails as declined with errCanceled. Any other decline (Velo's own) and a
+// question left unanswered fail with errDeclined.
+const answerCancel = "cancel"
+
 // Question is what a login needs from the user, or from Kotlin's stores.
 //
 //   - hostkey: Text is the host:port the key is remembered under; KeyType and Fingerprint
