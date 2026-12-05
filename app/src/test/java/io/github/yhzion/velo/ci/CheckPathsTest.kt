@@ -129,6 +129,51 @@ class CheckPathsTest {
         assertEquals(setOf(Read("VERSION"), Read("LICENSE"), Read("NOTICE"), Read("licenses")), CheckPaths.buildScriptReads(script))
     }
 
+    @Test fun aCallWithSpacesOrLineBreaksInsideIsStillARead() {
+        val script = """
+            from(rootProject.file( "NOTICE" ))
+            from(rootProject.file(
+                "LICENSE"
+            ))
+            val v = rootProject.layout.projectDirectory.file( "VERSION" )
+            val d = rootProject.layout.projectDirectory.dir(	"licenses"	)
+        """.trimIndent()
+        assertEquals(setOf(Read("NOTICE"), Read("LICENSE"), Read("VERSION"), Read("licenses")), CheckPaths.buildScriptReads(script))
+    }
+
+    @Test fun aCallBrokenAtItsDotsIsStillARead() {
+        val script = "val v = rootProject\n    .layout.projectDirectory\n    .file(\"VERSION\")\nval n = rootProject.file(\"NOTICE\")"
+        assertEquals(setOf(Read("VERSION"), Read("NOTICE")), CheckPaths.buildScriptReads(script))
+    }
+
+    @Test fun aSourceIsLeftOutByItsPathNotItsName() {
+        val root = tmp.root
+        for (path in listOf("app/src/test/a/CheckPathsTest.kt", "app/src/test/b/CheckPathsTest.kt", "app/src/test/b/Other.java", "app/src/test/c/Notes.md")) {
+            root.resolve(path).apply { parentFile!!.mkdirs(); writeText(path) }
+        }
+        val kept = CheckPaths.testSources(root, leaveOut = setOf("app/src/test/a/CheckPathsTest.kt")).map { it.relativeTo(root).invariantSeparatorsPath }
+        assertEquals(listOf("app/src/test/b/CheckPathsTest.kt", "app/src/test/b/Other.java"), kept)
+    }
+
+    @Test fun aNameTwoSourcesShareIsFoundSoAListByNameCannotMeanTheWrongOne() {
+        val paths = listOf("app/src/test/a/FooTest.kt", "app/src/test/b/FooTest.kt", "app/src/test/a/BarTest.kt")
+        assertEquals(setOf("FooTest.kt"), CheckPaths.sharedNames(paths, setOf("FooTest.kt", "BarTest.kt", "GoneTest.kt")))
+        assertEquals(emptySet<String>(), CheckPaths.sharedNames(paths, setOf("BarTest.kt")))
+    }
+
+    @Test fun theBuildScriptsInputListIsTheStringsOfItsListOf() {
+        val script = """
+            val readOutsideApp = listOf(
+                ".github/scripts/changelog.sh", "NOTICE", // why
+                "licenses/**",
+            )
+            tasks.withType<Test>().configureEach { inputs.files(readOutsideApp.map { rootProject.file(it) }) }
+        """.trimIndent()
+        assertEquals(listOf(".github/scripts/changelog.sh", "NOTICE", "licenses/**"), CheckPaths.buildInputs(script))
+        assertThrows(IllegalArgumentException::class.java) { CheckPaths.buildInputs("val other = listOf(\"a\")") }
+        assertThrows(IllegalArgumentException::class.java) { CheckPaths.buildInputs("val readOutsideApp = listOf(\"a\")") }
+    }
+
     @Test fun aReadBecomesTheFilesItCovers() {
         val root = tmp.root
         for (path in listOf("NOTICE", "licenses/a.txt", "licenses/native/b.txt", "native/src/input/A.zig", "native/src/input/B.zig", "native/src/jni.zig")) {

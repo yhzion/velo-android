@@ -141,6 +141,15 @@ val robolectricSdkDir = tasks.register<Sync>("robolectricSdkDir") {
 // which takes minutes, so it runs only when asked: -Pvelo.fidelity.out=<dir> (tools/fidelity/fidelity.py).
 val fidelityOut = providers.gradleProperty("velo.fidelity.out").orNull
 val changelogScript = rootProject.layout.projectDirectory.file(".github/scripts/changelog.sh")
+// What the tests read outside app/, and the workflow that runs them: the paths of pr-check-android.yml beyond app/ and
+// the Gradle files, as written there (a folder as `dir/**`). UnitTestReadsOnPathsTest fails when the two lists differ (#590).
+val readOutsideApp = listOf(
+    ".github/scripts/changelog.sh", ".github/scripts/gradle-retry.sh", ".github/workflows/pr-check-android.yml",
+    "native/build.zig", "native/src/jni.zig", "native/src/jni_rail.zig", "native/src/input/**",
+    "native/src/rex/FloatMove.zig", "native/src/rex/Shortcut.zig", "native/src/rex/SshQuestionPoll.zig",
+    "native/src/audio/KeyGate.zig", "native/src/audio/KeyMixer.zig", "native/src/audio/KeyStream.zig", "native/src/audio/KeySynth.zig",
+    "VERSION", "LICENSE", "NOTICE", "licenses/**",
+)
 tasks.withType<Test>().configureEach {
     inputs.files(robolectricSdkDir)
         .withPropertyName("robolectricSdk")
@@ -151,6 +160,10 @@ tasks.withType<Test>().configureEach {
     inputs.file(changelogScript)
         .withPropertyName("changelogScript")
         .withPathSensitivity(PathSensitivity.NONE)
+    // Editing one of them alone, say the workflow or a native signature the tests read, must rerun the tests.
+    inputs.files(readOutsideApp.map { rootProject.file(it.removeSuffix("/**")) })
+        .withPropertyName("readOutsideApp")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     if (fidelityOut == null) {
         exclude("**/fidelity/FidelityCaptureTest*")
     } else {

@@ -43,8 +43,11 @@ internal object CheckPaths {
         return Scan(reads, unnamed)
     }
 
-    // rootProject.file("LICENSE"), rootProject.layout.projectDirectory.file("VERSION") and .dir(...).
-    private val rootFile = Regex("rootProject\\.(?:file|layout\\.projectDirectory\\.(?:file|dir))\\(\"([^\"]+)\"\\)")
+    // rootProject.file("LICENSE"), rootProject.layout.projectDirectory.file("VERSION") and .dir(...), with
+    // spaces or line breaks anywhere between the parts: Kotlin reads `file( "NOTICE" )` and a call broken at its dots.
+    private val rootFile = Regex(
+        "rootProject\\s*\\.\\s*(?:file|layout\\s*\\.\\s*projectDirectory\\s*\\.\\s*(?:file|dir))\\s*\\(\\s*\"([^\"]+)\"\\s*\\)",
+    )
 
     /**
      * The root files a module's build script names. The zig and tailscale tasks reach native/ another way, but the
@@ -126,5 +129,27 @@ internal object CheckPaths {
             items += item.groupValues[2].substringBefore(" #").trim().removeSurrounding("'").removeSurrounding("\"")
         }
         return items
+    }
+
+    /** The `.kt` and `.java` sources under app/src/test, but the ones named in [leaveOut] by their path from [root]. */
+    fun testSources(root: File, leaveOut: Set<String>): List<File> =
+        File(root, "app/src/test").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }
+            .filter { it.relativeTo(root).invariantSeparatorsPath !in leaveOut }.sortedBy { it.path }.toList()
+
+    /** The file names in [names] that more than one of [paths] has: a list by name would mean all of them. */
+    fun sharedNames(paths: List<String>, names: Set<String>): Set<String> =
+        paths.groupingBy { it.substringAfterLast('/') }.eachCount().filter { (name, count) -> name in names && count > 1 }.keys
+
+    private val inputList = Regex("val readOutsideApp\\s*=\\s*listOf\\(([^)]*)\\)")
+
+    /**
+     * The files and folders outside app/ that a module's build script declares as inputs of its unit tests:
+     * the strings of `val readOutsideApp = listOf(...)`, which the script must also give to `inputs.files`.
+     */
+    fun buildInputs(script: String): List<String> {
+        val bare = script.lines().joinToString("\n") { it.substringBefore("//") }
+        val list = requireNotNull(inputList.find(bare)) { "no `val readOutsideApp = listOf(...)` in the build script" }
+        require("inputs.files(readOutsideApp" in bare) { "the build script does not give readOutsideApp to inputs.files" }
+        return Regex("\"([^\"]+)\"").findAll(list.groupValues[1]).map { it.groupValues[1] }.toList()
     }
 }
