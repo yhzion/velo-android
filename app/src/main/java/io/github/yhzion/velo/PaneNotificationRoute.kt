@@ -13,24 +13,70 @@ import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
-internal enum class OpenPaneStep { Wait, SelectSession, Restore, SelectWindow, Unzoom, Focus, Ready, Gone }
+/** What opening a pane from its notification sends next (`PaneOpen.Step` in `native/src/rex/PaneOpen.zig`); [wire] is its name there. */
+internal enum class OpenPaneStep(val wire: String) {
+    Wait("wait"), SelectSession("selectSession"), Restore("restore"), SelectWindow("selectWindow"), Unzoom("unzoom"),
+    Focus("focus"), Ready("ready"), Gone("gone"),
+}
 
-internal fun PaneAddress.openStep(state: UiState): OpenPaneStep {
-    if (state.status != "connected") return OpenPaneStep.Wait
-    if (state.sessions.none { it.id == session }) return OpenPaneStep.Gone
-    if (state.session != session) return OpenPaneStep.SelectSession
-    // The shown session without its tabs is selected again, as a home-screen shortcut's Try Again does: the core
-    // asks for them unless they are on their way (its attach answer, a view request, a reconnect's), and asks
-    // nothing then (#558, #600). The step stays the same while they come, so it is taken once.
-    if (state.windows.isEmpty()) return OpenPaneStep.SelectSession
-    val tab = state.windows.firstOrNull { it.id == window } ?: return OpenPaneStep.Gone
-    if (block in tab.minimizedBlocks) return OpenPaneStep.Restore
-    if (!isPresent(state)) return OpenPaneStep.Gone
-    if (state.window != window) return OpenPaneStep.SelectWindow
-    val zoom = tab.zoomed
-    if (zoom != null && zoom != block) return OpenPaneStep.Unzoom
-    return if (state.focused == block) OpenPaneStep.Ready else OpenPaneStep.Focus
+/** A tab of the shown session in [PaneOpenInput]: the block it zooms, its minimized blocks and the blocks it draws. */
+@Serializable
+internal data class PaneOpenWindow(val id: String, val zoomed: String?, val minimized: List<String>, val blocks: List<String>)
+
+/** The input of [PaneOpenRules.open], in the shape `PaneOpen.open` reads: [target] and the remote's state. */
+@Serializable
+internal data class PaneOpenInput(
+    val target: PaneAddress,
+    val connected: Boolean,
+    /** The ids of the remote's sessions. */
+    val sessions: List<String>,
+    /** The session, the tab and the pane the remote shows. */
+    val session: String?,
+    val window: String?,
+    val focused: String?,
+    /** The tabs of the shown session. */
+    val windows: List<PaneOpenWindow>,
+)
+
+/** [PaneOpenInput] for this pane from the remote's [state]. A tab draws its split's blocks, then its floating ones. */
+internal fun PaneAddress.openInput(state: UiState) = PaneOpenInput(
+    target = this, connected = state.status == "connected", sessions = state.sessions.map { it.id },
+    session = state.session, window = state.window, focused = state.focused,
+    windows = state.windows.map { tab ->
+        PaneOpenWindow(tab.id, tab.zoomed, tab.minimizedBlocks, tab.layout?.blocks().orEmpty() + tab.floating.map { it.block })
+    },
+)
+
+/** What opening this pane sends next at the remote's [state]: the core's rule. Input it cannot read ends the opening. */
+internal fun PaneAddress.openStep(state: UiState, rules: PaneOpenRules): OpenPaneStep =
+    rules.open(openInput(state)) ?: OpenPaneStep.Gone
+
+/** A pane opening's rules. The app uses [NativePaneOpenRules]; a JVM test, which cannot load the core, a fake. */
+internal interface PaneOpenRules {
+    /** What opening a pane does next ([PaneOpenInput]); null for input the core does not read. */
+    fun open(input: PaneOpenInput): OpenPaneStep?
+}
+
+private val paneOpenJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class PaneOpenOut(val step: String)
+
+/** The text [PaneOpenNative.open] takes for [input] (`wire_samples` in `PaneOpen.zig` holds some, #603). */
+internal fun paneOpenRequest(input: PaneOpenInput): String = paneOpenJson.encodeToString(PaneOpenInput.serializer(), input)
+
+/** The step [answer], the text [PaneOpenNative.open] gives, names; null for no answer or one not of its shape. */
+internal fun paneOpenStep(answer: String?): OpenPaneStep? {
+    val out = answer?.let { runCatching { paneOpenJson.decodeFromString<PaneOpenOut>(it) }.getOrNull() } ?: return null
+    return OpenPaneStep.entries.firstOrNull { it.wire == out.step }
+}
+
+/** The core's rule (`native/src/rex/PaneOpen.zig`) through [PaneOpenNative]. */
+internal object NativePaneOpenRules : PaneOpenRules {
+    override fun open(input: PaneOpenInput): OpenPaneStep? = paneOpenStep(PaneOpenNative.open(paneOpenRequest(input)))
 }
 
 /**
@@ -132,7 +178,11 @@ internal class PaneNotificationGate(
 }
 
 @Composable
-internal fun paneNotificationGate(app: AppController, token: String, leave: () -> Unit): PaneNotificationGate {
+internal fun paneNotificationGate(
+    app: AppController, token: String, leave: () -> Unit,
+    /** What to send next at each state of the remote: the core's rule. */
+    rules: PaneOpenRules = NativePaneOpenRules,
+): PaneNotificationGate {
     val sub = remember(token) { app.paneAlerts.byToken(token) }
     val remote = app.saved.firstOrNull { it.id == sub?.remote }
     val conn = remote?.let(app::connectionOf)
@@ -143,7 +193,7 @@ internal fun paneNotificationGate(app: AppController, token: String, leave: () -
         app.activate(remote.url)
         val target = sub.target
         val result = withTimeoutOrNull(20_000) {
-            snapshotFlow { target.openStep(conn.state) }.first { step ->
+            snapshotFlow { target.openStep(conn.state, rules) }.first { step ->
                 when (step) {
                     OpenPaneStep.Ready, OpenPaneStep.Gone -> return@first true
                     OpenPaneStep.SelectSession -> conn.selectSession(target.session)
