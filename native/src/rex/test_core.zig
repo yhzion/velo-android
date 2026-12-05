@@ -13265,6 +13265,47 @@ test "Core: a forward whose stream is refused as not attached attaches its sessi
     try testing.expect(attachedTo(core, "session:a"));
 }
 
+test "Core: a forward that attaches a session whose attach is on its way leaves no time of that attach (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const port = try freePort();
+    try openForward(core, port);
+    {
+        // The server says this connection is not attached: the core forgets the attachment.
+        const browser = try connectLoopback(port);
+        defer browser.close(testing.io);
+        try answerError(core, try waitAsk(core, protocol.methods.dataConnect), "conflict");
+        try waitConnections(&recorder, 0);
+    }
+    for (0..400) |_| {
+        if (!attachedTo(core, "session:a")) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    try testing.expect(!attachedTo(core, "session:a"));
+    // A list asks the attaches again on the control connection (`session:a`'s, and
+    // `session:b`'s, never attached): on their way, timed.
+    core.receive("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_moved\",\"payload\":{\"session_id\":\"session:a\"}}}");
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expectEqual(@as(usize, 2), timedOf(core, .attach));
+
+    // The forward's next stream attaches `session:a` itself: attached, the core's attach of
+    // it is waited for no more, and its time goes. `session:b`'s stays.
+    const browser = try connectLoopback(port);
+    defer browser.close(testing.io);
+    try answerAsk(core, "session.attach", "\"payload\":{\"session_id\":\"session:a\"}", "{\"client_id\":\"client:me\",\"view\":{\"session_id\":\"session:a\",\"revision\":3,\"windows\":[]}}");
+    try answer(core, try waitAsk(core, protocol.methods.ownBlock), "{\"blocks\":[{\"block_id\":\"block:fwd\",\"owner\":\"client:me\"}]}");
+    try answerError(core, try waitAsk(core, protocol.methods.dataConnect), "internal");
+    try waitConnections(&recorder, 0);
+    try testing.expect(attachedTo(core, "session:a"));
+    try testing.expectEqual(@as(usize, 1), timedOf(core, .attach));
+    try expectAwaitedHeld(core);
+}
+
 test "Core: after a bootstrap that failed, the next one names the shown session only" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

@@ -5544,10 +5544,13 @@ pub const Core = struct {
         self.picked = null;
     }
 
-    /// The state of the attachment of `session` on this connection, in place.
+    /// The state of the attachment of `session` on this connection, in place. An attach on
+    /// its way that this settles (a forward attached the session itself) is timed no more:
+    /// its answer, should it come, is taken as any.
     fn noteAttachment(self: *Core, session: []const u8, state: Attachment) void {
         const gpa = self.gpa;
         if (self.attached.getPtr(session)) |held| {
+            if (held.* == .asked and state != .asked) self.unawait(.{ .attach = session });
             held.* = state;
             return;
         }
