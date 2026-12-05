@@ -61,6 +61,7 @@ const Handle = struct {
     on_pane_report: c.jmethodID,
     on_pane_write: c.jmethodID,
     on_pane_screen: c.jmethodID,
+    on_url_open: c.jmethodID,
     on_reconnect_token: c.jmethodID,
     on_error: c.jmethodID,
     /// The glyph source of the core's panes, with the Handle's reference to it: a render thread
@@ -89,6 +90,7 @@ const Handle = struct {
             .on_pane_report = try jni.methodId(env, global, "onPaneReport", "(Ljava/lang/String;)V"),
             .on_pane_write = try jni.methodId(env, global, "onPaneWrite", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
+            .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;)V"),
             .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
@@ -100,6 +102,7 @@ const Handle = struct {
             .onPaneReport = onPaneReport,
             .onPaneWrite = onPaneWrite,
             .onPaneScreen = onPaneScreen,
+            .onUrlOpen = onUrlOpen,
             .onState = onState,
             .onReconnectToken = onReconnectToken,
             .onError = onError,
@@ -146,6 +149,17 @@ fn onPaneWrite(ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, m
 fn onPaneScreen(ctx: *anyopaque, tag: []const u8, text: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
     self.notify(self.on_pane_screen, &.{ tag, text });
+}
+
+/// False when the app did not take the link: the handoff could not be passed on, or the app
+/// could not read it (`CoreListener.onUrlOpen`).
+fn onUrlOpen(ctx: *anyopaque, json: []const u8) bool {
+    const self: *Handle = @ptrCast(@alignCast(ctx));
+    const env = jni.attach() orelse return false;
+    if (!jni.pushFrame(env, 2)) return false;
+    defer jni.popFrame(env);
+    const text = jni.newString(gpa, env, json) orelse return false;
+    return jni.callBoolean(env, self.listener, self.on_url_open, &.{.{ .l = text }});
 }
 
 fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void {
@@ -758,6 +772,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopyModeKey(
     const id = Text.init(env, block) orelse return 0;
     defer id.deinit();
     return @intFromBool(self.core.paneCopyModeKey(id.bytes, key, extend != 0));
+}
+
+export fn Java_io_github_yhzion_velo_core_VeloCore_paneJump(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+    to: c.jint,
+) callconv(.c) c.jboolean {
+    const self = handleFrom(handle) orelse return 0;
+    const id = Text.init(env, block) orelse return 0;
+    defer id.deinit();
+    return @intFromBool(self.core.paneJump(id.bytes, to));
 }
 
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectedText(

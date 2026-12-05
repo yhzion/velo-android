@@ -100,18 +100,28 @@ internal fun forwardQuestionTitle(link: LoopbackLink): String = "Forward port ${
  * The link (cut after [LINK_QUESTION_CHARS]) and what a forward of its port of the remote named
  * [remote] means: any program can print such a link, and any app on the phone can use the forward.
  */
-internal fun forwardQuestionText(link: LoopbackLink, remote: String): String =
-    "${cutForQuestion(link.url)}\n\nA program in the terminal printed this link. To open it, Velo forwards port ${link.port} of $remote to this phone. " +
+internal fun forwardQuestionText(link: LoopbackLink, remote: String, asked: Boolean = false): String =
+    "${cutForQuestion(link.url)}\n\n${forwardQuestionSource(remote, asked)} To open it, Velo forwards port ${link.port} of $remote to this phone. " +
         "While the forward is open, apps on this phone can reach that port of $remote. It stays open until you stop it in Settings → Remotes."
+
+/** Where the link came from: the terminal's text, or with [asked] a Rex user's `rex open` on [remote] (#546). */
+private fun forwardQuestionSource(remote: String, asked: Boolean): String =
+    if (asked) "Rex on $remote asked Velo to open this link." else "A program in the terminal printed this link."
 
 /**
  * What a tap on the loopback link [link] does on a remote named [remote] with [forwards]. A new
  * forward asks first, and so does a link the terminal did not show ([hidden]) whose forward
  * exists: the question comes back, and its Open runs [open]. Otherwise [open] runs at once and
  * null comes back. One question is enough for a hidden link: the forward's shows the link too.
+ * With [asked] the link is one a Rex user asked for ([UrlOpens]): its question says so, and
+ * [declined] hears the person dismiss it.
  */
-internal fun forwardTap(link: LoopbackLink, hidden: Boolean, forwards: List<ForwardInfo>, remote: String, open: () -> Unit): LinkQuestion? {
-    if (!hasForward(forwards, link)) return LinkQuestion(forwardQuestionTitle(link), forwardQuestionText(link, remote), confirm = "Forward", open = open)
+internal fun forwardTap(
+    link: LoopbackLink, hidden: Boolean, forwards: List<ForwardInfo>, remote: String, asked: Boolean = false, declined: () -> Unit = {},
+    open: () -> Unit,
+): LinkQuestion? {
+    if (!hasForward(forwards, link))
+        return LinkQuestion(forwardQuestionTitle(link), forwardQuestionText(link, remote, asked), confirm = "Forward", dismissed = declined, open = open)
     if (hidden) return LinkTap.Open(link.url).let { LinkQuestion(hiddenLinkTitle(it), hiddenLinkText(it), open = open) }
     open()
     return null

@@ -669,7 +669,7 @@ internal fun keyType(key: SshKey): String = keySummary(key).substringBefore(" ·
  * empty while [text] is "": a screen reader is told when what a node says changes, not when a
  * node appears. The words are its content description, whose change Compose reports with them
  * (CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION; a Text's change comes without), as the SSH details
- * panel's notice ([SshDetailsPanel]). An action empties it first, so the same words again are a
+ * panel's notice ([RemoteDetailsPanel]). An action empties it first, so the same words again are a
  * change again.
  */
 @Composable

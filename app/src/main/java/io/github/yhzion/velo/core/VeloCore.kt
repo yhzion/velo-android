@@ -30,6 +30,8 @@ object VeloCore {
     @JvmStatic external fun paneFind(core: Long, block: String, needle: String, direction: Int): Long
     @JvmStatic external fun paneCopy(core: Long, block: String, viewport: Boolean): String
     @JvmStatic external fun paneCopyModeKey(core: Long, block: String, key: Int, extend: Boolean): Boolean
+    /** Moves the pane's viewport over its local history ([PaneJump.ordinal]); true when it moved. The program gets no input. */
+    @JvmStatic external fun paneJump(core: Long, block: String, to: Int): Boolean
     @JvmStatic external fun paneBracketedPaste(core: Long, block: String): Boolean
     @JvmStatic external fun paneClick(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun downloadGeneration(core: Long): Long
@@ -78,6 +80,11 @@ interface CoreListener {
     fun onPaneWrite(tag: String, result: String, message: String)
     /** The last lines of a pane's text for the `paneScreen` intent [tag]; "" when they could not be read. */
     fun onPaneScreen(tag: String, text: String)
+    /**
+     * A link a Rex user asked this phone to open (`UrlOpen.handoff`); the `urlOpened` op answers it (#546).
+     * False when the listener cannot read [json]: the core answers the request itself then.
+     */
+    fun onUrlOpen(json: String): Boolean
     fun onReconnectToken(token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
     fun onError(code: String, message: String, fix: String)
@@ -89,3 +96,9 @@ interface CoreListener {
      */
     fun rasterizeGlyph(utf8: ByteArray, bold: Boolean, italic: Boolean, cellW: Int, cellH: Int, columns: Int): ByteArray?
 }
+
+/**
+ * Where a pane's viewport jumps to over its local history. The native core has the rule (`Pane.Jump`, in this
+ * order): a prompt is one the shell marked (OSC 133), and with none that way the viewport stays where it is.
+ */
+enum class PaneJump { PromptPrevious, PromptNext, Top, Bottom }

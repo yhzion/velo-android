@@ -29,6 +29,8 @@ data class UiState(
     /** The remote's ports this phone forwards (#226), in the order they were made. */
     val forwards: List<ForwardInfo> = emptyList(),
     val canTransferWindow: Boolean = false,
+    val serverVersion: String? = null,
+    val controlApiRevision: Long? = null,
 ) {
     /**
      * What the UI derives from this state and keeps with it ([StateMemo], #358): not on the wire. Main thread only.
@@ -123,6 +125,8 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var server = base?.server
         var account = base?.account
         var canTransferWindow = base?.canTransferWindow
+        var serverVersion = base?.serverVersion
+        var controlApiRevision = base?.controlApiRevision
         var session = base?.session
         var window = base?.window
         var focused = base?.focused
@@ -142,6 +146,8 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "server" -> server = decodeStringElement(descriptor, i)
                 "account" -> account = decodeStringElement(descriptor, i)
                 "canTransferWindow" -> canTransferWindow = decodeBooleanElement(descriptor, i)
+                "serverVersion" -> serverVersion = decodeSerializableElement(descriptor, i, idSerializer)
+                "controlApiRevision" -> controlApiRevision = decodeSerializableElement(descriptor, i, revisionSerializer)
                 "session" -> session = decodeSerializableElement(descriptor, i, idSerializer)
                 "window" -> window = decodeSerializableElement(descriptor, i, idSerializer)
                 "focused" -> focused = decodeSerializableElement(descriptor, i, idSerializer)
@@ -160,19 +166,22 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         UiState(status = requireNotNull(status), server = requireNotNull(server),
             account = requireNotNull(account), session = session, window = window, focused = focused,
             canTransferWindow = requireNotNull(canTransferWindow),
+            serverVersion = serverVersion, controlApiRevision = controlApiRevision,
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
             forwards = requireNotNull(forwards))
     }
 
     companion object {
         private val idSerializer = String.serializer().nullable
+        private val revisionSerializer = Long.serializer().nullable
         private val sessionsSerializer = ListSerializer(SessionInfo.serializer())
         private val windowsSerializer = ListSerializer(WindowInfo.serializer())
         private val blocksSerializer = MapSerializer(String.serializer(), BlockInfo.serializer())
         private val forwardsSerializer = ListSerializer(ForwardInfo.serializer())
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
-        private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow")
+        private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow",
+            "serverVersion", "controlApiRevision")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }
 }

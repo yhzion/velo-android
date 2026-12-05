@@ -48,7 +48,7 @@ class ActivitySpeechTest {
 
     private val actions = SidebarActions(
         toggleSidebar = {}, openSettings = {}, openPalette = {}, openDevice = {},
-        selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, sshDetails = {}, addRemote = {},
+        selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, remoteDetails = {}, addRemote = {},
         found = emptyList(), addFound = {},
         selectSession = { _, _ -> }, newTab = { _, _ -> }, renameSession = { _, _ -> }, closeSession = { _, _ -> },
         selectTab = { _, _ -> }, renameTab = { _, _ -> }, moveTab = { _, _, _ -> }, closeTab = { _, _ -> },

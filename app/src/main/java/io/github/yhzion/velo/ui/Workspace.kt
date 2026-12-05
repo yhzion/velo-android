@@ -184,6 +184,23 @@ internal fun Workspace(
     // A link a pane printed that launches another app ([LinkTap.Ask]), one a program set under
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
+    // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
+    // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
+    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestion }, ask = { linkQuestion = it }) }
+    val urlContext = LocalContext.current
+    DisposableEffect(app, conn, urlOpens, urlContext) {
+        val taker: (HostConnection, UrlOpenRequest) -> Unit = { c, request ->
+            val remote = app.activeRemote?.label?.ifEmpty { null } ?: "the remote"
+            urlOpens.take(c.urlOpenLink, request, shown = c === conn, remote) { uri -> launchTerminalLink(urlContext, c, uri) }
+        }
+        app.urlOpenTaker = taker
+        onDispose { if (app.urlOpenTaker === taker) app.urlOpenTaker = null }
+    }
+    // Another remote took the screen, or the workspace left it, under a request's question: the request is answered.
+    DisposableEffect(urlOpens) { onDispose { urlOpens.left() } }
+    // The remote went away under a request's question: the server answered for it, and nothing can be forwarded.
+    val urlLinked = conn.connected
+    LaunchedEffect(urlLinked) { if (!urlLinked) urlOpens.linkLost(conn.urlOpenLink) }
     val fileContext = LocalContext.current
     // Whether the home screen app pins shortcuts (#545). The default home screen app changes only while Velo is in the
     // background, so it is asked again each time Velo comes back: the menus never offer what the new one refuses.
@@ -213,8 +230,8 @@ internal fun Workspace(
     }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Remote?>(null) }
-    // The remote whose SSH details are open ([SshDetailsPanel]).
-    var sshDetailsFor by remember { mutableStateOf<Remote?>(null) }
+    // The remote whose details are open ([RemoteDetailsPanel]).
+    var remoteDetailsFor by remember { mutableStateOf<Remote?>(null) }
     // Opening the sidebar sweeps the tailnet for Rex servers (at most every few seconds).
     LaunchedEffect(sidebar) { if (sidebar) Tailnet.sweepSoon() }
     val config = LocalConfiguration.current
@@ -863,7 +880,7 @@ internal fun Workspace(
                 newSession = { remote -> showing { on(remote) { it.op("newSession") } }() },
                 renameRemote = { rename(conn, RenameTarget.OfRemote(it.id)) },
                 removeRemote = { removing = it },
-                sshDetails = { sshDetailsFor = it },
+                remoteDetails = { remoteDetailsFor = it },
                 addRemote = { adding = true },
                 found = notYetRows(Tailnet.discovered, app.saved),
                 // One tap saves it on the phone and connects; its row appears above.
@@ -1342,6 +1359,7 @@ internal fun Workspace(
                 is PaletteAction.MoveCapsules -> s.saveCapsuleCorner(action.corner)
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
+                is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
@@ -1414,7 +1432,7 @@ internal fun Workspace(
             onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
-        VeloDialog(q.title, { linkQuestion = null }, confirmText = q.confirm, focusCancel = true,
+        VeloDialog(q.title, { linkQuestion = null; q.dismissed() }, confirmText = q.confirm, focusCancel = true,
             text = q.text, onConfirm = {
                 linkQuestion = null
                 q.open()
@@ -1471,10 +1489,10 @@ internal fun Workspace(
         RemoveRemoteDialog(remote, remove = remove, onDismiss = { removing = null })
     }
     // Over the sidebar that opened it; a remote removed meanwhile takes its panel with it.
-    sshDetailsFor?.let { asked ->
+    remoteDetailsFor?.let { asked ->
         val remote = app.saved.firstOrNull { it.id == asked.id }
-        if (remote != null) SshDetailsPanel(app, remote, onDismiss = { sshDetailsFor = null })
-        else LaunchedEffect(asked) { sshDetailsFor = null }
+        if (remote != null) RemoteDetailsPanel(app, remote, onDismiss = { remoteDetailsFor = null })
+        else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
 }

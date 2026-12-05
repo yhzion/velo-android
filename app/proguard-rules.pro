@@ -41,6 +41,7 @@
     public void onPaneReport(java.lang.String);
     public void onPaneWrite(java.lang.String, java.lang.String, java.lang.String);
     public void onPaneScreen(java.lang.String, java.lang.String);
+    public boolean onUrlOpen(java.lang.String);
     public void onReconnectToken(java.lang.String);
     public void onError(java.lang.String, java.lang.String, java.lang.String);
     public byte[] rasterizeGlyph(byte[], boolean, boolean, int, int, int);

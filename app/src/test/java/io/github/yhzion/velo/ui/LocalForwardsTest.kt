@@ -114,6 +114,26 @@ class LocalForwardsTest {
     }
 
     @Test
+    fun theQuestionOfALinkARexUserAskedForSaysSoAndHearsItDeclined() {
+        val link = loopbackLink("http://localhost:5173/")!!
+        var forwarded = 0
+        var declined = 0
+        val question = forwardTap(link, hidden = false, forwards = emptyList(), remote = "workstation", asked = true, declined = { declined++ }) { forwarded++ }!!
+        assertEquals("Forward port 5173?", question.title)
+        assertEquals(
+            "http://localhost:5173/\n\nRex on workstation asked Velo to open this link. To open it, Velo forwards port 5173 of workstation to this phone. " +
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings → Remotes.",
+            question.text,
+        )
+        question.dismissed()
+        assertEquals(1, declined)
+        assertEquals(0, forwarded)
+        // A tap's question hears nothing when it is dismissed.
+        forwardTap(link, hidden = false, forwards = emptyList(), remote = "workstation") { forwarded++ }!!.dismissed()
+        assertEquals(1, declined)
+    }
+
+    @Test
     fun aTapOnALinkWhoseForwardExistsOpensItWithoutAQuestion() {
         val link = loopbackLink("http://localhost:5173/")!!
         var opened = 0

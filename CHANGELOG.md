@@ -5,7 +5,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ## Unreleased
 
 ### Added
+- Jump between shell prompts or to either end of a terminal's history from the command palette. In copy mode, Home and End move there, and Shift extends the selection.
+- A remote's `…` menu opens Details, which shows the running Rex Server version and the negotiated control API revision.
+- Turn on Open links from Rex in Settings → Remotes to let `rex open` on a remote open web links on your phone. Velo asks before it forwards a port for a localhost link.
 - Add a session or tab to your home screen from its menu, then open it straight from the shortcut. If the remote is unreachable you can try again, and if the tab is closed you can pick another.
+
+### Fixed
+- A mouse wheel, and a trackpad that Android reports as a mouse, now scroll the terminal pane under the pointer.
 
 ## 2.24.0 - 2026-12-04
 

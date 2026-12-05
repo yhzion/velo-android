@@ -58,4 +58,6 @@ test {
     _ = @import("rex/GlobalTabs.zig");
     // A home-screen shortcut's address and what opening it does next (#545).
     _ = @import("rex/Shortcut.zig");
+    // Which links a Rex user may open on the phone, and what each request is answered (#546).
+    _ = @import("rex/UrlOpen.zig");
 }

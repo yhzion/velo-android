@@ -20,7 +20,9 @@ const balance = @import("Balance.zig");
 const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
+const url_open = @import("UrlOpen.zig");
 const log = std.log.scoped(.forward);
+const action_log = std.log.scoped(.action);
 
 const json = std.json;
 const Allocator = std.mem.Allocator;
@@ -58,6 +60,10 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     /// The answer to the `paneScreen` intent `tag`: the last lines of the pane's text
     /// (`screenTail`), "" when they could not be read.
     onPaneScreen: ?*const fn (ctx: *anyopaque, tag: []const u8, text: []const u8) void = null,
+    /// A link a Rex user asked this client to open (`UrlOpen.handoff`). The host opens it or
+    /// asks the person, and answers with the intent `urlOpened`. False: the host did not
+    /// take it, and the core answers the request itself.
+    onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
     onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
     /// `fix`: a one-line command that fixes the failure, for the user to copy (from the
     /// SSH pool); "" when there is none.
@@ -540,6 +546,8 @@ const Pending = union(enum) {
     download,
     /// `server.whoami`: the account the server runs as.
     whoami,
+    /// `server.version`: the running server's version, for the details panel.
+    server_version,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
     /// Entry serial: `com.superlogical.terminal.process`, for the pane's composition.
@@ -963,6 +971,8 @@ const Note = union(enum) {
     pane_screen: struct { text: []u8, tag_len: usize },
     token: []u8,
     err: struct { code: []u8, message: []u8, fix: []u8 },
+    /// The call of a request the host opens (the first `call_len` bytes), then its `UrlOpen.handoff`.
+    url_open: struct { text: []u8, call_len: usize },
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
@@ -995,7 +1005,10 @@ pub const Core = struct {
     server: []u8 = &.{},
     token: ?[]u8 = null,
     status: model.Status = .idle,
-    can_transfer_window: bool = false,
+    /// The control API revision the welcome settled on; null until it names one.
+    control_api_revision: ?i64 = null,
+    /// The running server's version from `server.version`; "" until it says.
+    server_version: []u8 = &.{},
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -1086,6 +1099,15 @@ pub const Core = struct {
     /// The fence (intent `fence`): with a prefix, a session exists for this core only
     /// when its label starts with it or this core created it. "" is no fence.
     fence_prefix: []u8 = &.{},
+    /// The person lets Rex users open links on this phone (setting `remoteControl`, #546).
+    /// Off, every `client_perform_requested` is answered `not_supported`.
+    remote_control: bool = false,
+    /// This connection declared the client's actions (`declareActions`).
+    actions_declared: bool = false,
+    /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
+    url_call: ?[]u8 = null,
+    /// The pace of the links this remote's requests open: one in `UrlOpen.quiet_ms`.
+    url_pace: url_open.Pace = .{},
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
     track_creations: bool = false,
@@ -1187,6 +1209,7 @@ pub const Core = struct {
         self.stashed.deinit(gpa);
         self.beside.deinit(gpa);
         gpa.free(self.fence_prefix);
+        if (self.url_call) |call| gpa.free(call);
         var made = self.made.keyIterator();
         while (made.next()) |id| gpa.free(id.*);
         self.made.deinit(gpa);
@@ -1483,6 +1506,7 @@ pub const Core = struct {
             // Any session, selected or not: the bootstrap's event scope lets this connection
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),
+            .url_opened => |o| self.urlOpened(o.call, o.outcome, o.detail),
         }
     }
 
@@ -1969,6 +1993,14 @@ pub const Core = struct {
         defer self.lock.unlock();
         const entry = self.entries.get(block) orelse return false;
         return entry.pane.copyModeKey(key_code, extend);
+    }
+
+    /// A local jump of the pane's viewport (`Pane.Jump`); false for a pane or a jump that is not there.
+    pub fn paneJump(self: *Core, block: []const u8, to: i32) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const entry = self.entries.get(block) orelse return false;
+        return entry.pane.jump(std.enums.fromInt(pane.Pane.Jump, to) orelse return false);
     }
 
     pub fn paneMoveSelectionHandle(self: *Core, block: []const u8, start: bool, x: f32, y: f32) ?[4]i32 {
@@ -2703,6 +2735,9 @@ pub const Core = struct {
         defer self.freeNotes(&notes);
         if (!deliver or (state == null and notes.items.len == 0)) return;
 
+        // The call of a link the host did not take, answered once `host_lock` is free again.
+        var untaken: ?[]const u8 = null;
+        defer if (untaken) |call| self.urlUntaken(call);
         self.host_lock.lock();
         defer self.host_lock.unlock();
         const host = self.host;
@@ -2712,6 +2747,9 @@ pub const Core = struct {
             .pane_screen => |s| if (host.onPaneScreen) |callback| callback(host.ctx, s.text[0..s.tag_len], s.text[s.tag_len..]),
             .token => |t| host.onReconnectToken(host.ctx, t),
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
+            .url_open => |u| if (host.onUrlOpen) |callback| {
+                if (!callback(host.ctx, u.text[u.call_len..])) untaken = u.text[0..u.call_len];
+            },
         };
         if (state) |snapshot| self.publishState(snapshot, seq, full_from);
     }
@@ -2772,7 +2810,9 @@ pub const Core = struct {
             .status = self.status,
             .server = self.server,
             .account = self.account,
-            .can_transfer_window = self.ready and self.can_transfer_window,
+            .can_transfer_window = self.ready and self.canTransferWindow(),
+            .server_version = if (self.status == .connected and self.ready and self.server_version.len > 0) self.server_version else null,
+            .control_api_revision = if (self.status == .connected and self.ready) self.control_api_revision else null,
             .sessions = sessions,
             .session = self.selected,
             .view = if (self.view) |*v| v else null,
@@ -2795,6 +2835,7 @@ pub const Core = struct {
                 gpa.free(e.message);
                 gpa.free(e.fix);
             },
+            .url_open => |u| gpa.free(u.text),
         };
         notes.deinit(gpa);
         notes.* = .empty;
@@ -2865,6 +2906,11 @@ pub const Core = struct {
                 entry.*.pane.setFont(self.line_height);
                 self.sizeStep(entry.*, .fit);
             }
+        } else if (std.mem.eql(u8, name, "remoteControl")) {
+            // Off, nothing is declared again, and each request from here on is answered
+            // `not_supported`: the server keeps a declared list until the client ends.
+            self.remote_control = model.boolean(value) orelse return;
+            self.declareActions();
         }
     }
 
@@ -3262,6 +3308,12 @@ pub const Core = struct {
             freePending(gpa, p.*);
         }
         self.pending.clearRetainingCapacity();
+        // The server answers for a client whose link dropped: the request the host holds has no call to answer.
+        self.actions_declared = false;
+        self.dropUrlCall();
+        self.gpa.free(self.server_version);
+        self.server_version = &.{};
+        self.control_api_revision = null;
         self.clearDockTab();
         self.forgetMove();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
@@ -3385,7 +3437,7 @@ pub const Core = struct {
 
     fn transferWindow(self: *Core, from: []const u8, window: []const u8, to: []const u8) Allocator.Error!void {
         if (!self.ready) return self.noteError("not_connected", "not connected to the server");
-        if (!self.can_transfer_window) return self.noteError("unsupported", "this server cannot move tabs between sessions");
+        if (!self.canTransferWindow()) return self.noteError("unsupported", "this server cannot move tabs between sessions");
         if (std.mem.eql(u8, from, to)) return self.noteError("bad_request", "choose a different session");
         // The list belongs to this host and already excludes sessions outside the fence.
         if (!self.listed(from) or !self.listed(to)) return self.noteError("session_not_found", "the source or destination session is no longer available");
@@ -3804,6 +3856,9 @@ pub const Core = struct {
                 if (err != null) return;
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
+            .server_version => {
+                if (err == null) self.setText(&self.server_version, protocol.serverVersion(payload orelse .null));
+            },
             .input_mode => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
                 const check = if (entry.preedit_ask) |*v| v else return;
@@ -3977,6 +4032,7 @@ pub const Core = struct {
         if (fenced) if (self.selected) |s| if (!self.exists(s)) self.setSelected(null);
 
         _ = self.sendRequest(protocol.methods.whoami, &.{}, .whoami);
+        self.declareActions();
         if (self.pane_watches) |watches| for (watches.items) |*w| self.requestPaneBaseline(w);
 
         // `selected_session` when the server picked, `attached_sessions` when we named
@@ -4030,6 +4086,8 @@ pub const Core = struct {
             self.requestList();
             self.requestView();
         }
+        // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
+        _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
     }
 
     /// With no session selected, show the first one, unless the core is parked.
@@ -4045,6 +4103,8 @@ pub const Core = struct {
     }
 
     fn handleEvent(self: *Core, event_session: ?[]const u8, kind_name: []const u8, payload: json.Value) void {
+        // Asked of this client, whatever it shows: answered before anything else is read.
+        if (std.mem.eql(u8, kind_name, "client_perform_requested")) return self.performRequested(payload);
         // Scope `all` also brings the client events and kinds a newer server adds: none of
         // them is a reason to ask the server anything.
         const Kind = enum {
@@ -4159,6 +4219,139 @@ pub const Core = struct {
         // Without a view the attach answer is on its way; `applyView` compares
         // it with `want_revision`.
         if (self.view) |v| if (revision > v.revision) self.requestView();
+    }
+
+    // ------------------------------------------------------- client actions (#546)
+
+    /// Declares the actions this client performs itself (`client.keymap`), once per connection
+    /// and only while the person has them on. The server keeps the list until the client
+    /// ends, and an empty list does not clear it: a request that comes after the person
+    /// turned them off is answered `not_supported` (`performRequested`).
+    fn declareActions(self: *Core) void {
+        if (!self.remote_control or self.actions_declared or !self.ready) return;
+        const payload = self.gpa.dupe(u8, url_open.keymap_payload) catch return;
+        self.actions_declared = self.sendRequest(protocol.methods.clientKeymap, payload, .silent);
+    }
+
+    /// A `client_perform_requested` event: another client of the server asks this one to
+    /// perform an action (`client.perform`, as `rex open` does). Every request is answered,
+    /// and at once unless the host opens a link: the server keeps the asking client waiting,
+    /// also for a client that declared no action. The rules are `UrlOpen.decide`.
+    fn performRequested(self: *Core, payload: json.Value) void {
+        const call = model.str(model.get(payload, "call_id")) orelse return;
+        const name = model.str(model.get(payload, "action")) orelse "";
+        const url = model.str(model.get(model.get(payload, "args") orelse .null, "url"));
+        const session = model.str(model.get(payload, "session_id"));
+        const block = model.str(model.get(payload, "block_id"));
+        const through = self.forwardPane(block);
+        const now = ds.nowMs(self.io);
+        switch (url_open.decide(name, url, .{
+            .enabled = self.remote_control,
+            .listening = self.host.onUrlOpen != null,
+            .context = self.callContext(session, block),
+            .pane = through != null,
+            .soon = self.url_pace.soon(now),
+        })) {
+            .refuse => |refusal| self.replyPerformed(call, refusal),
+            .hold => |refusal| {
+                self.url_pace.mark(now);
+                self.replyPerformed(call, refusal);
+            },
+            // `decide` opens only a request with a link.
+            .open => |target| self.handUrlOpen(call, url.?, target, through) catch self.replyPerformed(call, url_open.untaken),
+        }
+    }
+
+    /// What this core knows of the session and the pane a request names. The server passes
+    /// both on unchecked. A pane is looked for only in a view that is current: a pane made
+    /// a moment ago is not in an older one.
+    fn callContext(self: *const Core, session: ?[]const u8, block: ?[]const u8) url_open.Context {
+        const s = session orelse return if (block == null) .unnamed else .unknown_pane;
+        if (!self.listed(s) and !self.made.contains(s)) return .unknown_session;
+        const b = block orelse return .known;
+        const view = self.viewOf(s) orelse return .known;
+        const current = if (self.isSelected(s))
+            !self.view_inflight and view.revision >= self.want_revision
+        else if (self.follows.get(s)) |follow|
+            !follow.inflight and view.revision >= follow.want_revision
+        else
+            false;
+        if (!current) return .known;
+        for (view.windows) |w| {
+            for (w.blocks) |known| if (std.mem.eql(u8, known.id, b)) return .known;
+            for (w.hidden) |known| if (std.mem.eql(u8, known.id, b)) return .known;
+            for (w.floating) |known| if (std.mem.eql(u8, known.block, b)) return .known;
+        }
+        return .unknown_pane;
+    }
+
+    /// The pane a forward for a request is made through (`forwardOpen` takes a pane of the
+    /// selected session): the one the request names when it is shown, else the focused one,
+    /// else any. Null while this remote shows no pane, as a parked core does.
+    fn forwardPane(self: *const Core, named: ?[]const u8) ?[]const u8 {
+        if (!self.ready or self.selected == null) return null;
+        if (named) |block| if (self.shownEntry(block) != null) return block;
+        if (focusedBlock(self.view)) |block| if (self.shownEntry(block) != null) return block;
+        var it = self.entries.iterator();
+        while (it.next()) |kv| if (!kv.value_ptr.*.watched) return kv.key_ptr.*;
+        return null;
+    }
+
+    /// Hands a request to the host and keeps its call for the host's answer (`urlOpened`).
+    /// A request the host still holds is one the server gave up on, since it sends one at
+    /// a time: the newer one takes its place.
+    fn handUrlOpen(self: *Core, call: []const u8, url: []const u8, target: url_open.Target, through: ?[]const u8) Allocator.Error!void {
+        const gpa = self.gpa;
+        const held = try gpa.dupe(u8, call);
+        errdefer gpa.free(held);
+        const handed = try url_open.handoff(gpa, call, url, target, through);
+        defer gpa.free(handed);
+        const text = try std.mem.concat(gpa, u8, &.{ call, handed });
+        errdefer gpa.free(text);
+        try self.notes.append(gpa, .{ .url_open = .{ .text = text, .call_len = call.len } });
+        self.dropUrlCall();
+        self.url_call = held;
+        // The link itself is not logged: it may carry a sign-in code.
+        action_log.info("{s} call {s}: handed to the app ({s})", .{ url_open.action, call, @tagName(target) });
+    }
+
+    fn dropUrlCall(self: *Core) void {
+        if (self.url_call) |call| self.gpa.free(call);
+        self.url_call = null;
+    }
+
+    /// The host's answer to the request it holds (intent `urlOpened`). An answer to another
+    /// call, such as one a newer request or a dropped link ended, goes nowhere.
+    fn urlOpened(self: *Core, call: []const u8, outcome: []const u8, detail: []const u8) void {
+        const refusal = url_open.outcome(outcome, detail);
+        // The quiet time starts with a link that opened, whichever call it answers.
+        if (refusal == null) self.url_pace.mark(ds.nowMs(self.io));
+        self.answerUrlCall(call, refusal);
+    }
+
+    /// The host did not take the handoff of `call` (`Host.onUrlOpen` said so): it did not
+    /// reach the app, or the app could not read it. The request is answered all the same,
+    /// since its caller would wait its ten seconds out. Called without `lock`.
+    fn urlUntaken(self: *Core, call: []const u8) void {
+        self.lock.lock();
+        defer self.release();
+        self.answerUrlCall(call, url_open.untaken);
+    }
+
+    fn answerUrlCall(self: *Core, call: []const u8, refusal: ?url_open.Refusal) void {
+        const held = self.url_call orelse return;
+        if (!std.mem.eql(u8, held, call)) return;
+        self.url_call = null;
+        defer self.gpa.free(held);
+        self.replyPerformed(held, refusal);
+    }
+
+    /// `client.reply` for `call`: performed (null), or why not.
+    fn replyPerformed(self: *Core, call: []const u8, refusal: ?url_open.Refusal) void {
+        const failure: ?protocol.ReplyError = if (refusal) |r| .{ .code = @tagName(r.code), .message = r.message } else null;
+        action_log.info("call {s}: {s}", .{ call, if (refusal) |r| @tagName(r.code) else "performed" });
+        const payload = protocol.clientReply(self.gpa, call, failure) catch return;
+        _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
     }
 
     fn setPaneWatches(self: *Core, value: json.Value) void {
@@ -5491,14 +5684,21 @@ pub const Core = struct {
 
     /// Keep this client's id. Another id is another client to the server (the reconnect
     /// token was not accepted): it owns nothing yet.
-    fn setClient(self: *Core, id: []const u8, revision: i64) void {
-        self.can_transfer_window = revision >= protocol.transfer_revision;
+    fn setClient(self: *Core, id: []const u8, revision: ?i64) void {
+        if (self.control_api_revision != revision) {
+            self.control_api_revision = revision;
+            self.dirty = true;
+        }
         if (std.mem.eql(u8, self.client_id, id)) return;
         const copy = self.gpa.dupe(u8, id) catch return;
         self.gpa.free(self.client_id);
         self.client_id = copy;
         var it = self.entries.valueIterator();
         while (it.next()) |entry| entry.*.size.owned = false;
+    }
+
+    fn canTransferWindow(self: *const Core) bool {
+        return (self.control_api_revision orelse 0) >= protocol.transfer_revision;
     }
 
     fn isMe(self: *const Core, owner: ?[]const u8) bool {

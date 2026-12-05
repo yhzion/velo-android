@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.CoreListener
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.StateAccumulator
 import io.github.yhzion.velo.core.StateDelivery
@@ -22,6 +23,9 @@ import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
 import io.github.yhzion.velo.ui.TerminalLink
+import io.github.yhzion.velo.ui.UrlOpenLink
+import io.github.yhzion.velo.ui.UrlOpenOutcome
+import io.github.yhzion.velo.ui.UrlOpenRequest
 import io.github.yhzion.velo.ui.panePaddingDp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToJsonElement
@@ -340,6 +344,8 @@ class HostConnection(
         pushDisplay()
         setting("fontSize", env.settings.fontSize)
         pushLineHeight()
+        // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
+        setting("remoteControl", env.settings.remoteControl)
     }
 
     /**
@@ -515,6 +521,8 @@ class HostConnection(
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
     fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
         !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)
+    /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
+    fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
     fun find(block: String, needle: String, direction: Int = 0): Long =
         if (destroyed) -1 else VeloCore.paneFind(core, block, needle, direction)
     fun viewportText(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, true)
@@ -614,6 +622,33 @@ class HostConnection(
             Log.i(FORWARD_LOG, "forward of ${link.label}: ${answer.status} ${answer.port} ${answer.code}")
             done(answer)
         }
+    }
+
+    /**
+     * Receives each link a Rex user asked this phone to open (#546), decoded, on the main thread
+     * ([onUrlOpen]). Its owner sets it; until then no screen takes the link.
+     */
+    internal var receiveUrlOpen: (HostConnection, UrlOpenRequest) -> Unit = { conn, request ->
+        conn.urlOpenLink.urlOpened(request.call, UrlOpenOutcome.Away)
+    }
+
+    /** This remote as the workspace's [io.github.yhzion.velo.ui.UrlOpens] uses it. */
+    internal val urlOpenLink: UrlOpenLink = object : UrlOpenLink {
+        override val forwards get() = state.forwards
+        override fun openForward(block: String, link: LoopbackLink, done: (ForwardAnswer) -> Unit) = this@HostConnection.openForward(block, link, done)
+        // The core words the answer for the server (`UrlOpen.outcome`) and drops one for a call it holds no more.
+        override fun urlOpened(call: String, outcome: UrlOpenOutcome, detail: String) {
+            Log.i(FORWARD_LOG, "url open $call: ${outcome.wire}")
+            op("urlOpened", "call" to call, "outcome" to outcome.wire, "detail" to detail)
+        }
+        override fun notice(text: String) { error = text }
+    }
+
+    // A handoff this build cannot read is not dropped: the core hears it and answers the asking client.
+    override fun onUrlOpen(json: String): Boolean {
+        val request = UrlOpenRequest.parse(json) ?: return false
+        main.post { if (!destroyed) receiveUrlOpen(this, request) }
+        return true
     }
 
     /** Ends the forward of the tunnel block [block]: the phone stops listening, and the block closes. */

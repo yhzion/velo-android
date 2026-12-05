@@ -82,8 +82,8 @@ internal interface SettingsHost {
 
     /** The rules Move Up and Move Down ask (#317): the core's; a JVM test, which cannot load it, gives its own. */
     val reorderRules: ReorderRules get() = NativeReorderRules
-    /** The panel of what the phone keeps for the ssh remote [remote]. */
-    @Composable fun SshDetails(remote: Remote, onDismiss: () -> Unit)
+    /** The diagnostics panel for [remote]. */
+    @Composable fun RemoteDetails(remote: Remote, onDismiss: () -> Unit)
 
     // This Device
     val tailnetState: TailnetState
@@ -156,7 +156,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun removeRemote(id: String) = app.removeRemote(id)
     override fun moveRemote(id: String, before: String?) = app.moveRemote(id, before)
     override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
-    @Composable override fun SshDetails(remote: Remote, onDismiss: () -> Unit) = SshDetailsPanel(app, remote, onDismiss)
+    @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) = RemoteDetailsPanel(app, remote, onDismiss)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
     override val tailnetLogin get() = app.tailnetLogin

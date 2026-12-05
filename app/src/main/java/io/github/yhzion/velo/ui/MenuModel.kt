@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -12,13 +13,13 @@ import io.github.yhzion.velo.core.WindowInfo
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
 data class MenuItem<out A>(val action: A, val label: String, val enabled: Boolean = true, val note: String? = null)
 
-enum class RemoteAction { NewSession, Rename, SshDetails, Remove, ChangeIcon, MoveUp, MoveDown }
+enum class RemoteAction { NewSession, Rename, Details, Remove, ChangeIcon, MoveUp, MoveDown }
 
 /**
  * A remote row's `…` menu. A session can only be made on a connected remote; renaming, choosing
- * its icon ("Change Icon…", #318) and removing change the phone's list and need no connection. An [ssh] remote also has "SSH
- * details" ([SshDetailsPanel]): what the phone remembers for its login, each with a Forget,
- * which needs no connection either. The removed remote has no menu. Move Up and Move Down (#317) change the
+ * its icon ("Change Icon…", #318) and removing change the phone's list and need no connection.
+ * Details also opens offline. For an [ssh] remote it includes what the phone remembers for its login,
+ * each with a Forget. The removed remote has no menu. Move Up and Move Down (#317) change the
  * phone's order, also offline: [up] and [down] say whether there is a place on that side ([remoteStep]), and an item
  * at an end is greyed out.
  */
@@ -26,12 +27,12 @@ fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boole
     MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"),
     MenuItem(RemoteAction.Rename, "Rename…"),
     MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand),
-) + remoteMoveItems(up, down) + sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+) + remoteMoveItems(up, down) + remoteDetailsItem(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** A saved remote's `…` menu in Settings: a remote row's ([remoteMenu]) without New Session. */
 fun savedRemoteMenu(ssh: Boolean, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> =
     listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) + remoteMoveItems(up, down) +
-        sshDetailsItems(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+        remoteDetailsItem(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** The remote menus' item that opens the icon dialog ([RemoteIconDialog]). */
 const val ChangeIconCommand = "Change Icon…"
@@ -40,9 +41,8 @@ const val ChangeIconCommand = "Change Icon…"
 private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAction>> =
     listOf(MenuItem(RemoteAction.MoveUp, MoveUpCommand, up), MenuItem(RemoteAction.MoveDown, MoveDownCommand, down))
 
-/** "SSH details" for an [ssh] remote; nothing for any other. */
-private fun sshDetailsItems(ssh: Boolean): List<MenuItem<RemoteAction>> =
-    if (ssh) listOf(MenuItem(RemoteAction.SshDetails, SSH_DETAILS)) else emptyList()
+/** "Details" for any remote, named "SSH details" for an [ssh] one. */
+private fun remoteDetailsItem(ssh: Boolean) = MenuItem(RemoteAction.Details, if (ssh) SSH_DETAILS else REMOTE_DETAILS)
 
 enum class SessionAction { Rename, Close, MoveUp, MoveDown, AddToHomeScreen }
 
@@ -328,6 +328,8 @@ sealed interface PaletteAction {
     /** Swap the focused pane with its neighbour on that side. */
     data class MovePane(val direction: PaneDirection) : PaletteAction
     data object ClosePane : PaletteAction
+    /** Move the focused pane's viewport over its local history; the program gets no key. */
+    data class Jump(val to: PaneJump) : PaletteAction
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
@@ -338,13 +340,21 @@ const val AddRemoteCommand = "Add Remote…"
 const val RemoveRemoteCommand = "Remove Remote…"
 const val RenameSessionCommand = "Rename Session…"
 const val RenameTabCommand = "Rename Tab…"
+/** Rex for macOS's names for the same commands (`client.prompt.previous`, `client.prompt.next`, `client.scroll.top`, `client.scroll.bottom`). */
+fun jumpLabel(to: PaneJump): String = when (to) {
+    PaneJump.PromptPrevious -> "Jump to Previous Prompt"
+    PaneJump.PromptNext -> "Jump to Next Prompt"
+    PaneJump.Top -> "Scroll to Top"
+    PaneJump.Bottom -> "Scroll to Bottom"
+}
 /** Rex for macOS's name for the same command (`pane.balance`). */
 const val BalanceSplitsCommand = "Balance Splits"
 
 /**
  * The palette's commands on the remotes and on the active remote's session, tab and pane.
  * A command whose unit is not there is disabled. A lone pane hides the command to enter full screen.
- * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection.
+ * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection. The jumps over
+ * a pane's history are local too.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -383,7 +393,9 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         ),
         MenuItem(PaletteAction.MinimizeAll, MinimizeAllFloatingLabel, tab && u.floatingToggle != null),
         // The corner moves come after the pane moves: "move" and Enter runs the first enabled match, a pane move (#220).
+        // They come after the jumps too: "top" and "bottom" are the ends of the history before they are corners (#543).
     ).filterNotNull() + PaneDirection.entries.map { MenuItem<PaletteAction>(PaletteAction.MovePane(it), it.label, pane && it in u.moves) } +
+        PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),

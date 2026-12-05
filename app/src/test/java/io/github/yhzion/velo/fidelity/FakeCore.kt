@@ -51,13 +51,21 @@ class ShadowVeloCore {
             return true
         }
 
+        @JvmStatic @Implementation fun paneJump(core: Long, block: String, to: Int): Boolean {
+            events += "jump $block $to"
+            return true
+        }
+
         var selection = ""
         @JvmStatic @Implementation fun paneSelectedText(core: Long, block: String): String = selection
 
         /** Each pane scale sent, as (block, scale, live), since a test last cleared it. */
         val paneScales = mutableListOf<Triple<String, Float, Boolean>>()
 
-        /** Scale, surface and fit of each block, in order, since a test last cleared it: `scale a`, `surface a`, `fit a`. */
+        /**
+         * Scale, surface and fit of each block, and each copy mode key and jump, in order, since a test last cleared it:
+         * `scale a`, `surface a`, `fit a`, `copy-mode a 92 false` (key code, Shift), `jump a 2` (`PaneJump`'s ordinal).
+         */
         val events = mutableListOf<String>()
 
         @JvmStatic @Implementation fun paneScale(core: Long, block: String, scale: Float, live: Boolean) {
@@ -121,6 +129,12 @@ class ShadowVeloCore {
         val previews = mutableListOf<String>()
         @JvmStatic @Implementation fun panePreview(core: Long, block: String, surface: Surface?, w: Int, h: Int, minimized: Boolean) {
             previews += block
+        }
+
+        /** Each pan a pane was sent, as `block dx dy x y`, since a test last cleared it (#542). */
+        val pans = mutableListOf<String>()
+        @JvmStatic @Implementation fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
+            pans += "$block $dxPx $dyPx $xPx $yPx"
         }
     }
 }

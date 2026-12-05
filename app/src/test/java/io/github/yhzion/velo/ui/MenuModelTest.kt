@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
@@ -44,7 +45,7 @@ class MenuModelTest {
         val menu = remoteMenu("connected", removed = false, up = true, down = true)
 
         assertEquals(listOf(RemoteAction.NewSession, RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown,
-            RemoteAction.Remove), menu.map { it.action })
+            RemoteAction.Details, RemoteAction.Remove), menu.map { it.action })
         assertTrue(menu.all { it.enabled })
     }
 
@@ -54,7 +55,7 @@ class MenuModelTest {
             val menu = remoteMenu(status, removed = false, up = true, down = true).associate { it.action to it.enabled }
             // Its place is the phone's: it moves offline too (#317).
             assertEquals(status, mapOf(RemoteAction.NewSession to false, RemoteAction.Rename to true, RemoteAction.ChangeIcon to true,
-                RemoteAction.MoveUp to true, RemoteAction.MoveDown to true, RemoteAction.Remove to true), menu)
+                RemoteAction.MoveUp to true, RemoteAction.MoveDown to true, RemoteAction.Details to true, RemoteAction.Remove to true), menu)
         }
     }
 
@@ -67,26 +68,30 @@ class MenuModelTest {
 
     // "SSH details" takes the place of the separate Forget host key and Forget password items.
     @Test
-    fun onlyAnSshRemotesMenuOpensItsSshDetails() {
+    fun bothRemoteMenusOpenDetailsEvenWithoutAConnection() {
         val ssh = remoteMenu("connected", removed = false, ssh = true, up = true, down = true)
         assertEquals(listOf(RemoteAction.NewSession, RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown,
-            RemoteAction.SshDetails, RemoteAction.Remove), ssh.map { it.action })
+            RemoteAction.Details, RemoteAction.Remove), ssh.map { it.action })
         assertEquals(listOf("New Session", "Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), ssh.map { it.label })
-        // What the phone keeps is shown and forgotten without a connection.
         for (status in listOf("idle", "connecting", "reconnecting", "error")) {
-            assertEquals(status, true, remoteMenu(status, removed = false, ssh = true).single { it.action == RemoteAction.SshDetails }.enabled)
+            for (overSsh in listOf(false, true)) {
+                val details = remoteMenu(status, removed = false, ssh = overSsh).single { it.action == RemoteAction.Details }
+                assertTrue(status, details.enabled)
+                assertEquals(if (overSsh) "SSH details" else "Details", details.label)
+            }
         }
-        assertTrue(remoteMenu("connected", removed = false, ssh = false).none { it.action == RemoteAction.SshDetails })
         // The saved list in Settings: the same items but New Session.
         val saved = savedRemoteMenu(ssh = true, up = true, down = true)
-        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.SshDetails,
+        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
             RemoteAction.Remove), saved.map { it.action })
         assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), saved.map { it.label })
-        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Remove),
-            savedRemoteMenu(ssh = false).map { it.action })
-        assertTrue((ssh + saved).all { it.enabled })
+        val savedOther = savedRemoteMenu(ssh = false, up = true, down = true)
+        assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
+            RemoteAction.Remove), savedOther.map { it.action })
+        assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "Details", "Remove Remote…"), savedOther.map { it.label })
+        assertTrue((ssh + saved + savedOther).all { it.enabled })
         // No menu forgets anything itself any more.
-        assertTrue((ssh + saved).none { it.label.startsWith("Forget") })
+        assertTrue((ssh + saved + savedOther).none { it.label.startsWith("Forget") })
     }
 
     @Test
@@ -321,7 +326,9 @@ class MenuModelTest {
     @Test
     fun theCapsuleCornerCommandsFollowThePaneMovesAndDisableTheShownCorner() {
         val items = paletteItems(full.copy(capsuleCorner = CapsuleCorner.TopRight))
-        val moves = items.indexOfLast { it.action is PaletteAction.MovePane }
+        // The jumps over the history stand between the two (#543).
+        assertTrue(items.indexOfLast { it.action is PaletteAction.MovePane } < items.indexOfFirst { it.action is PaletteAction.Jump })
+        val moves = items.indexOfLast { it.action is PaletteAction.Jump }
         assertEquals(
             CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label}", it != CapsuleCorner.TopRight) },
             items.subList(moves + 1, moves + 5),
@@ -358,6 +365,14 @@ class MenuModelTest {
         // are always enabled (#220). `Remove Remote` and the tab moves match "move" too; here they are disabled.
         val items = paletteItems(full.copy(removable = false, moves = setOf(PaneDirection.Down)))
         assertEquals(PaletteAction.MovePane(PaneDirection.Down), items.first { it.enabled && it.label.contains("move", true) }.action)
+    }
+
+    @Test
+    fun typingTopOrBottomRunsAScrollBeforeACornerMove() {
+        // The corner moves name a top and a bottom corner and are always enabled but one; the first match is the scroll (#543).
+        val items = paletteItems(full)
+        assertEquals(PaletteAction.Jump(PaneJump.Top), items.first { it.enabled && it.label.contains("top", true) }.action)
+        assertEquals(PaletteAction.Jump(PaneJump.Bottom), items.first { it.enabled && it.label.contains("bottom", true) }.action)
     }
 
     @Test
@@ -749,7 +764,7 @@ class MenuModelTest {
             PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
-        ) + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
+        ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
         // Connected: every command runs, but Reconnect, which is for a remote that is down. A tab with
         // a place on each side can move either way; `full` alone says nothing of its place. The stash
         // commands run only where the tab allows them (`canStash`, `floatingToggle`), and a pane
@@ -800,6 +815,21 @@ class MenuModelTest {
         for (off in listOf(PaneSplit.Right, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane, PaletteAction.NewTab)) {
             assertFalse(off.toString(), off in offline)
         }
+    }
+
+    @Test
+    fun thePaletteJumpsOverAShownPanesHistoryUnderRexsNamesWithoutTheConnection() {
+        val jumps = PaneJump.entries.map { PaletteAction.Jump(it) }
+        // Rex for macOS's titles, in its order: the two prompts, then the two ends of the scrollback.
+        assertEquals(
+            listOf("Jump to Previous Prompt", "Jump to Next Prompt", "Scroll to Top", "Scroll to Bottom"),
+            paletteItems(full).filter { it.action is PaletteAction.Jump }.map { it.label },
+        )
+        // The native core takes the ordinal (`Pane.Jump`).
+        assertEquals(listOf(0, 1, 2, 3), listOf(PaneJump.PromptPrevious, PaneJump.PromptNext, PaneJump.Top, PaneJump.Bottom).map { it.ordinal })
+        // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
+        assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
+        assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
     }
 
     @Test

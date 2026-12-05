@@ -585,7 +585,7 @@ internal fun PaneText(lines: List<List<Seg>>, fontSize: Float, modifier: Modifie
 
 private val NoActions = SidebarActions(
     toggleSidebar = {}, openSettings = {}, openPalette = {}, openDevice = {},
-    selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, sshDetails = {}, addRemote = {},
+    selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, remoteDetails = {}, addRemote = {},
     found = listOf(DiscoveredServer("build-server", "https://build-server.example.ts.net")), addFound = {},
     selectSession = { _, _ -> }, newTab = { _, _ -> }, renameSession = { _, _ -> }, closeSession = { _, _ -> },
     selectTab = { _, _ -> }, renameTab = { _, _ -> }, moveTab = { _, _, _ -> }, closeTab = { _, _ -> },
@@ -681,7 +681,7 @@ internal val SceneRemoteTaps = FakeRemoteTapRules(
 /** The Sidebar board's actions: none acts, and nothing is found on the tailnet (the boards list nothing there). */
 private val BoardActions = SidebarActions(
     toggleSidebar = {}, openSettings = {}, openPalette = {}, openDevice = {},
-    selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, sshDetails = {}, addRemote = {},
+    selectRemote = {}, newSession = {}, renameRemote = {}, removeRemote = {}, remoteDetails = {}, addRemote = {},
     found = emptyList(), addFound = {},
     selectSession = { _, _ -> }, newTab = { _, _ -> }, renameSession = { _, _ -> }, closeSession = { _, _ -> },
     selectTab = { _, _ -> }, renameTab = { _, _ -> }, moveTab = { _, _, _ -> }, closeTab = { _, _ -> },

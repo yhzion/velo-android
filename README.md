@@ -13,7 +13,7 @@ An unofficial Android client for the sessions on your Rex server.
 [![Download the APK](https://img.shields.io/github/v/release/yhzion/velo-android?style=for-the-badge&label=Download%20APK&color=387344)](https://github.com/yhzion/velo-android/releases/latest)\
 [Download the latest APK from Releases](https://github.com/yhzion/velo-android/releases/latest) · [Get&nbsp;started](#get-started)
 
-**No Rex yet?** Rex is in public testing and invites people from its mailing list: [sign up for a Rex invite](https://www.superlogical.com/updates/public-testing-beginning#mailing-list).
+**No Rex yet?** Rex for macOS and the standalone Rex server for Linux, FreeBSD and Windows are publicly available. [Install Rex](https://www.superlogical.com/rex/docs/installation).
 
 Velo opens the sessions, tabs and panes of your Rex server on the phone. Above, the left pane prints, line by line, the finished source of a maze game that Claude Code wrote in an earlier Rex session, and the right pane runs that same file. Spread two fingers fast on a pane to make it full screen, and pinch in fast to split the tab again. An outline shows where the pane goes before you lift; a slow pinch changes the text size instead.
 
@@ -61,13 +61,13 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - The sidebar lists the sessions and tabs of several Rex servers. Tap a remote row to fold or unfold its sessions (or select it when nothing is listed or an SSH login waits for an answer), and tap **New Session** under an empty connected remote. Reorder sessions and saved remotes from each row's `…` menu (**Move Up** / **Move Down**, which keep the moved row on screen) or by long-pressing and dragging.
 - Pick an icon for each remote (**Change Icon…** in its `…` menu) or for This Device (**Sidebar icon** under Settings → Remotes → This Device → Tailscale).
 - With a hardware keyboard, the command palette moves focus or full screen to any pane.
-- To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight, **Shift+arrows** to extend it, **Ctrl+C** to copy, and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
+- To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight and **Home / End** to reach either end of the history; hold **Shift** with any of them to extend it. Press **Ctrl+C** to copy and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
 - A screen reader names each pane, key and tab state.
 - Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).
 
 ## Get started
 
-You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Velo connects to the server; it does not run one. Rex for macOS runs its own Rex server, so a Mac with Rex needs no separate server; testers also get the Linux, FreeBSD and Windows server ([Rex installation](https://www.superlogical.com/rex/docs/installation)). Velo shows terminal blocks only. No Rex yet? [Sign up for a Rex invite](https://www.superlogical.com/updates/public-testing-beginning#mailing-list).
+You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Velo connects to the server; it does not run one. Rex for macOS runs its own Rex server, so a Mac with Rex needs no separate server. On Linux, FreeBSD or Windows, follow the [official installation guide](https://www.superlogical.com/rex/docs/installation) to install the standalone Rex server. Velo shows terminal blocks only.
 
 1. Download `velo-<tag>-arm64-v8a.apk` from [GitHub Releases](https://github.com/yhzion/velo-android/releases/latest) and install it. The `.sha256` file beside it holds the APK's digest.
 2. In Rex for macOS, open **Settings → Server → Tailscale** and turn on **Serve over Tailscale**. On a standalone Rex server, run `rex server tailscale on` for the current run, or start the server with `--tailscale`. The tailnet needs MagicDNS and HTTPS certificates. In Velo, tap **Log in to Tailscale**, then **Connect** beside your server. You don't need a separate Tailscale app on the phone.

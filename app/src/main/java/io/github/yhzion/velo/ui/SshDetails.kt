@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.SshSecrets
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.sshHostPort
 import io.github.yhzion.velo.core.usableUrl
@@ -63,8 +64,11 @@ import java.io.IOException
  * words are the Global Constraints'; the models are pure, so the JVM tests read them.
  */
 
-/** The panel's title, and the item of an ssh remote's menu that opens it. */
+/** The panel's title for an ssh remote, and the item of its menu that opens it. */
 internal const val SSH_DETAILS = "SSH details"
+
+/** The panel's title for any other remote, and the item of its menu that opens it. */
+internal const val REMOTE_DETAILS = "Details"
 
 /** The panel's one line when its first read threw: with it the panel is no empty box with a title. */
 internal const val SSH_DETAILS_UNREAD = "Velo couldn't read what this phone remembers for this remote."
@@ -315,11 +319,53 @@ private fun dateAndTime(context: Context, seconds: Long): String =
     DateUtils.formatDateTime(context, seconds * 1000, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
 
 /**
- * How long each step after a Forget waits before the next one ([SshDetailsPanel]). Compose
+ * How long each step after a Forget waits before the next one ([RemoteDetailsPanel]). Compose
  * reports what changed in the semantics in batches about 100 ms apart: two changes this far
  * apart are two events, so a screen reader hears each one.
  */
 private const val NOTICE_STEP_MS = 200L
+
+/** The details of [remote] from its menu: the running server's version and API revision, and for an ssh remote what the phone remembers for its login ([SshDetails]). */
+@Composable
+internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: () -> Unit) {
+    val s = VeloTheme.sizes
+    val c = VeloTheme.surface
+    val ssh = isSshLocator(remote.url)
+    val address = if (ssh) sshLogin(remote.url) else remote.url
+    val state = app.connectionOf(remote)?.steady
+    OverlayHost(onDismiss) {
+        PopoverSurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(s.menuPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+                Text(if (ssh) SSH_DETAILS else REMOTE_DETAILS, Modifier.semantics { heading() }, style = VeloTheme.type.overlayTitle, color = c.text)
+                Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                    style = VeloTheme.type.caption, color = c.secondary)
+                ServerDiagnostics(state)
+                if (ssh) SshDetails(app, remote)
+                VeloButton("Done", onDismiss)
+            }
+        }
+    }
+}
+
+/** The panel's two lines about the running server: [NOT_KNOWN_YET] for what it has not said, or while [state] is null (no connection). */
+@Composable
+internal fun ServerDiagnostics(state: UiState?) {
+    ServerDetail("Rex Server version", state?.serverVersion ?: NOT_KNOWN_YET)
+    ServerDetail("Control API revision", state?.controlApiRevision?.toString() ?: NOT_KNOWN_YET)
+}
+
+/** One of [ServerDiagnostics]' lines: a name over its value, read as "name, value" like a [DetailRow], and centred in its height like one. */
+@Composable
+private fun ServerDetail(label: String, value: String) {
+    val s = VeloTheme.sizes
+    val c = VeloTheme.surface
+    GroupDivider()
+    Column(Modifier.fillMaxWidth().heightIn(min = s.row).padding(vertical = s.cellInset)
+        .clearAndSetSemantics { contentDescription = "$label, $value" }, verticalArrangement = Arrangement.Center) {
+        Text(label, style = VeloTheme.type.bodyStrong, color = c.text)
+        Text(value, style = VeloTheme.type.caption, color = c.secondary)
+    }
+}
 
 /**
  * "SSH details" of the ssh remote [remote], from its menu in the sidebar or in Settings: what the
@@ -347,10 +393,9 @@ private const val NOTICE_STEP_MS = 200L
  * focus never reached it ([focusRowAfterMove]).
  */
 @Composable
-internal fun SshDetailsPanel(app: AppController, remote: Remote, onDismiss: () -> Unit) {
+private fun SshDetails(app: AppController, remote: Remote) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val s = VeloTheme.sizes
     val c = VeloTheme.surface
     // Of this remote: a panel given another remote starts from nothing, not from the last one's rows.
     var kept by remember(remote.url) { mutableStateOf<SshKept?>(null) }
@@ -426,33 +471,23 @@ internal fun SshDetailsPanel(app: AppController, remote: Remote, onDismiss: () -
     val rows = kept?.let { k ->
         sshDetailRows(k.hostPort, k.hostKey, k.remembered, k.password, System.currentTimeMillis() / 1000, time = { dateAndTime(context, it) }, socketForgettable = k.poolRuns)
     }
-    OverlayHost(onDismiss) {
-        PopoverSurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(s.menuPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
-                Text(SSH_DETAILS, Modifier.semantics { heading() }, style = VeloTheme.type.overlayTitle, color = c.text)
-                Text(listOf(remote.label, sshLogin(remote.url)).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-                    style = VeloTheme.type.caption, color = c.secondary)
-                sshDetailsUnread(loaded, kept)?.let { Text(it, style = VeloTheme.type.body, color = c.text) }
-                for (row in rows.orEmpty()) {
-                    GroupDivider()
-                    DetailRow(row, rowFocus.getValue(row.detail), takesFocus = focusRow == row.detail,
-                        onFocus = { has ->
-                            if (has) focused[0] = row.detail else if (focused[0] == row.detail) focused[0] = null
-                            if (!has && focusRow == row.detail) focusRow = null
-                        }, forgetEnabled = !forgetting) { forget(row.detail) }
-                }
-                // Always there, a line high, so the Done button does not move when a notice comes. A screen
-                // reader hears its content description: Compose reports a change of it with the words
-                // (CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION), and a change of a Text's text without them.
-                val words = notice?.second.orEmpty()
-                Text(words, Modifier.fillMaxWidth().clearAndSetSemantics {
-                    liveRegion = LiveRegionMode.Polite
-                    if (words.isNotEmpty()) contentDescription = words
-                }, style = VeloTheme.type.body, color = c.text)
-                VeloButton("Done", onDismiss)
-            }
-        }
+    sshDetailsUnread(loaded, kept)?.let { Text(it, style = VeloTheme.type.body, color = c.text) }
+    for (row in rows.orEmpty()) {
+        GroupDivider()
+        DetailRow(row, rowFocus.getValue(row.detail), takesFocus = focusRow == row.detail,
+            onFocus = { has ->
+                if (has) focused[0] = row.detail else if (focused[0] == row.detail) focused[0] = null
+                if (!has && focusRow == row.detail) focusRow = null
+            }, forgetEnabled = !forgetting) { forget(row.detail) }
     }
+    // Always there, a line high, so the Done button does not move when a notice comes. A screen
+    // reader hears its content description: Compose reports a change of it with the words
+    // (CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION), and a change of a Text's text without them.
+    val words = notice?.second.orEmpty()
+    Text(words, Modifier.fillMaxWidth().clearAndSetSemantics {
+        liveRegion = LiveRegionMode.Polite
+        if (words.isNotEmpty()) contentDescription = words
+    }, style = VeloTheme.type.body, color = c.text)
 }
 
 /**
