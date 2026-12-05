@@ -5466,7 +5466,6 @@ pub const Core = struct {
             const arena = follow.arena.?;
             follow.view = null;
             follow.arena = null;
-            self.forgetLate(.{ .follow = session });
             self.want_revision = @max(self.want_revision, follow.want_revision);
             self.installView(view, arena, null, .adopted);
         };
