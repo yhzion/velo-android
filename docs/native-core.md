@@ -882,13 +882,16 @@ feeds it and sends what it returns through the request queue, the take before th
 ### Moving a floating layer (`rex/FloatMove.zig`)
 
 Pure rules, no I/O and no state (#567). A floating layer's bounds are `[x, y, w, h]`,
-fractions of its window. The server keeps only bounds inside the window, and it adds in
-doubles with no tolerance: measured against Rex 1.0.1, `[0.30000001, 0.3, 0.7, 0.7]` is
-refused (`bad_request`) and `[0.3000000000000001, 0.3, 0.7, 0.7]` is taken. A move changes x
-and y and keeps the size. Each axis is judged alone.
+fractions of its window. The server keeps only bounds inside the window. Measured against
+Rex 1.0.1, it refuses an `x + w` that is 1e-8 above 1 (`[0.30000001, 0.3, 0.7, 0.7]`,
+`bad_request`) and takes bounds whose sum is exactly 1 as doubles add
+(`[0.3000000000000001, 0.3, 0.7, 0.7]`). What it does with a sum between the two was not
+measured, so the core sends none: its sums are never above 1. A move changes x and y and
+keeps the size. Each axis is judged alone.
 
-- `last(size) f64`: the greatest start of a box `size` long, `1 - size` stepped down until
-  `last + size <= 1` as a double adds them. 0 for a box that fills the axis.
+- `last(size) f64`: the greatest start of a box `size` long: `1 - size`, with
+  `last + size <= 1` as a double adds them. Rounding to nearest gives that by itself; a
+  step down in `last` guards it and does not run. 0 for a box that fills the axis.
 - `fit(position, size)`: `position` kept in `0 … last(size)`.
 - `Place` (`start` 0, `centre` 1, `end` 2) and `at(place, size)`: 0, `last / 2`, `last`.
   Three places on each axis make the nine places of a box.
@@ -918,9 +921,10 @@ The app reaches them through `ui.FloatMoveRules` (`ui.NativeFloatMoveRules` in
 that passes the touch slop before the long press. `WindowPanes` draws the layer's panes
 where `drag` puts its box, feels each place it comes onto (`Feel.Step`), and on release
 sends `moveLayer`. The place stays drawn until the state has the layer elsewhere, or for
-1500 ms when the server refused it, as a split's ratio does. A screen reader's actions on
-the handle (Move Pane Up, Down, Left, Right) send `step` on their axis and `settle` on the
-other, so the pane lands on one of the nine.
+1500 ms when the server refused it, as a split's ratio does. The wait is `WindowPanes`'s
+own, so it ends when the handle is gone too (the connection down, the overview open). A
+screen reader's actions on the handle (Move Pane Up, Down, Left, Right) send `step` on
+their axis and `settle` on the other, so the pane lands on one of the nine.
 
 ## `input/RailSide.zig` (Input)
 

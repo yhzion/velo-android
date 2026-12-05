@@ -42,7 +42,9 @@ pub fn last(size: f64) f64 {
     if (!(size < 1)) return 0;
     if (!(size > 0)) return 1;
     var hi = 1 - size;
-    // `1 - size` is rounded, and rounded up it would end the box past 1.
+    // A guard, which does not run while doubles round to nearest: `1 - size` is then within
+    // 2^-54 of the difference, and `hi + size` rounds to 1. It keeps the box from ending
+    // past 1 whatever the arithmetic does.
     while (hi > 0 and hi + size > 1) hi = std.math.nextAfter(f64, hi, 0);
     return hi;
 }
@@ -167,7 +169,8 @@ test "last: the box ends at 1 and never past it, as the server adds the two" {
         // And no farther from the end than rounding takes it.
         try testing.expect(1 - (hi + size) < 1e-15);
     }
-    // Sizes whose `1 - size` rounds up.
+    // Sizes whose `1 - size` is rounded: the sum is 1 all the same. None of them needs the
+    // step down in `last`, which is a guard and not what this holds.
     for ([_]f64{ 1.0 / 3.0, 0.1, 0.7, 0.35, 0.44999999999999996, 0.699999988079071 }) |s| try testing.expect(last(s) + s <= 1);
 }
 
@@ -279,6 +282,14 @@ test "step: one place at a time, and no farther than the last" {
     // The Float the app holds of a place steps as the place does.
     try testing.expectEqual(end, step(@as(f32, 0.15), 0.7, true));
     try testing.expectEqual(start, step(@as(f32, 0.15), 0.7, false));
+    // A Float below its place steps on from it, not onto it again: the centre of a box a
+    // third long rounds down as a Float, and so does the 0.333333 the server gives back.
+    const third: f64 = @as(f32, 1.0 / 3.0);
+    const held: f32 = @floatCast(at(.centre, third));
+    try testing.expect(held < at(.centre, third));
+    try testing.expectEqual(at(.end, third), step(held, third, true));
+    try testing.expectEqual(at(.end, third), step(@as(f32, 0.333333), third, true));
+    try testing.expectEqual(at(.start, third), step(held, third, false));
     // No room: nowhere to go.
     try testing.expectEqual(@as(f64, 0), step(0, 1, true));
     try testing.expectEqual(@as(f64, 0), step(0, 1, false));

@@ -6,7 +6,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +20,9 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.feel
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -68,7 +70,7 @@ val LocalFloatMoveRules = staticCompositionLocalOf<FloatMoveRules> { NativeFloat
 /** How near a place takes a dragged pane. */
 private val SnapReach = 12.dp
 
-/** How long a place that was sent waits for the state to show it, as a split's ratio does ([WindowPanes]); then the server's place is back. */
+/** How long a place that was sent waits for the state to show it, as a split's ratio does ([WindowPanes]); then the server's place is back ([FloatMoves.outwait]). */
 internal const val FloatMoveWaitMs = 1500L
 
 /** A floating layer's own box, fractions of the pane area: where its panes are together. */
@@ -80,7 +82,8 @@ internal val FloatingLayer.layerBox: LayerBox
 
 /**
  * A place of a layer that is not the server's: [at], where its box starts. [from] is null while a finger holds it;
- * once sent it is the box the state had then, and the place holds while the state still has that box.
+ * once sent it is the box the state had then, and the place holds while the state still has that box
+ * ([FloatMoves.seen]) and its wait is not over ([FloatMoves.outwait]).
  */
 internal class FloatPlace(val at: Offset, val from: LayerBox?)
 
@@ -91,6 +94,8 @@ internal class FloatPlace(val at: Offset, val from: LayerBox?)
 @Stable
 internal class FloatMoves {
     private val places = mutableStateMapOf<String, FloatPlace>()
+    /** The places sent, in order, for [outwait] to time. */
+    private val waits = Channel<Pair<String, FloatPlace>>(Channel.UNLIMITED)
 
     /** Where [layer]'s box starts now: its own place while it has one, else the [server]'s. Read while the panes are placed. */
     fun at(layer: String, server: LayerBox): Offset {
@@ -103,8 +108,37 @@ internal class FloatMoves {
         places[layer] = FloatPlace(at, null)
     }
 
-    /** [layer] was let go at [at] and that was sent: it stays there while the state has the [server] box. */
-    fun sent(layer: String, at: Offset, server: LayerBox): FloatPlace = FloatPlace(at, server).also { places[layer] = it }
+    /** [layer] was let go at [at] and that was sent: it stays there while the state has the [server] box, and no longer than its wait ([outwait]). */
+    fun sent(layer: String, at: Offset, server: LayerBox): FloatPlace = FloatPlace(at, server).also {
+        places[layer] = it
+        waits.trySend(layer to it)
+    }
+
+    /**
+     * Ends each sent place when its wait is over ([FloatMoveWaitMs]): no state showed the move, so the server refused it
+     * or never had it, and the server's place is drawn again. It never returns, and times the places for as long as its
+     * caller runs. That is the pane area ([WindowPanes]) and not the handle that sent the place: a handle goes when the
+     * connection is down or the overview opens, and a wait that went with it would leave a place only this device has.
+     */
+    suspend fun outwait(): Nothing = coroutineScope {
+        for ((layer, place) in waits) launch {
+            delay(FloatMoveWaitMs)
+            forget(layer, place)
+        }
+        awaitCancellation()
+    }
+
+    /**
+     * The state draws [layers] now. A sent place whose layer is not at the box it left any more is over at once, before
+     * its wait: the state answered it, or another client moved the layer, and when that box is the state's again later
+     * it is not this place's. A place a finger holds stays.
+     */
+    fun seen(layers: List<FloatingLayer>) {
+        if (places.isEmpty()) return
+        for ((layer, place) in places.toMap()) {
+            if (place.from != null && layers.none { it.layer == layer && it.layerBox == place.from }) places.remove(layer)
+        }
+    }
 
     /** [layer] is drawn at the server's place again; with [place], only if that is still its own. */
     fun forget(layer: String, place: FloatPlace? = null) {
@@ -141,7 +175,6 @@ internal fun rememberFloatMove(
 ): PaneHandleMove {
     val rules = LocalFloatMoveRules.current
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
     val reach = with(LocalDensity.current) { SnapReach.toPx() }
     val frame by rememberUpdatedState(MoveFrame(server, area, LocalLayoutDirection.current == LayoutDirection.Rtl, reach, haptics))
     return remember(conn, moves, layer, rules, view, fingers) {
@@ -149,14 +182,11 @@ internal fun rememberFloatMove(
         var column: Int? = null
         var row: Int? = null
         fun places(at: Offset, f: MoveFrame) = rules.place(at.x, f.server.w, f.rtl) to rules.place(at.y, f.server.h, false)
-        // The place goes to the core, and stays drawn until the state has it or the wait is over (the server refused it).
+        // The place goes to the core, and stays drawn until the state has it or its wait is over (the server refused it).
+        // The wait is the pane area's ([FloatMoves.outwait]): it goes on when this handle is gone.
         fun send(at: Offset, f: MoveFrame) {
-            val sent = moves.sent(layer, at, f.server)
+            moves.sent(layer, at, f.server)
             conn.op("moveLayer", "layer" to layer, "x" to at.x, "y" to at.y)
-            scope.launch {
-                delay(FloatMoveWaitMs)
-                moves.forget(layer, sent)
-            }
         }
         PaneHandleMove(
             onBegin = {
