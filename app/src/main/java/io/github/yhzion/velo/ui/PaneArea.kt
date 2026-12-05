@@ -173,6 +173,14 @@ internal fun drawsPanes(window: WindowInfo): Boolean = tabBlocks(window).isNotEm
 internal fun drawnFloating(window: WindowInfo): List<FloatingLayer> = window.floating.filter { it.block != window.zoomed }
 
 /**
+ * Whether [WindowPanes] dims the docked panes under the floating ones (#566): only while the pane that takes the keys
+ * ([focused]) is one of the drawn floating panes. A docked pane that takes the keys, and its edge, stay at full strength.
+ * A tab drawn with no focused pane (a card's preview) is not dimmed: it draws no focus either. The scrim comes and goes
+ * as the focus edge moves, at once: they mark the same thing.
+ */
+internal fun dimsDocked(floats: List<FloatingLayer>, focused: String?): Boolean = focused != null && floats.any { it.block == focused }
+
+/**
  * One tab's panes in their layout. [preview]: the tab is drawn but is not the one of the
  * workspace, so its panes are previews to the core ([PaneSurfaceView.preview]). A pane's view
  * stays the same view when that changes. Without [controls] no split draws its drag handle: the
@@ -213,7 +221,7 @@ internal fun WindowPanes(
         }
         val floats = drawnFloating(window)
         if (floats.isNotEmpty()) {
-            Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.scrim))
+            if (dimsDocked(floats, focused)) Box(Modifier.fillMaxSize().clip(rounded(radius)).background(VeloTheme.colors.scrim).testTag("floating-scrim"))
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val area = IntSize(constraints.maxWidth, constraints.maxHeight)
                 // This loop and the docked tree must stay separate call sites, so that a pane changing between docked and floating gets a new view.

@@ -462,6 +462,22 @@ class MenuModelTest {
         assertEquals(emptyList<FloatingLayer>(), drawnFloating(window.copy(floating = listOf(FloatingLayer("first")), zoomed = "first")))
     }
 
+    @Test
+    fun onlyAFocusedFloatingPaneDimsTheDockedOnes() {
+        val window = WindowInfo(
+            id = "window:1",
+            layout = LayoutNode(block = "docked"),
+            floating = listOf(FloatingLayer("first"), FloatingLayer("second")),
+        )
+
+        assertTrue(dimsDocked(drawnFloating(window), "second"))
+        assertFalse(dimsDocked(drawnFloating(window), "docked"))
+        assertFalse(dimsDocked(drawnFloating(window), null))
+        // A zoomed floating pane is drawn as the zoomed pane, with nothing under it to dim.
+        assertFalse(dimsDocked(drawnFloating(window.copy(zoomed = "first")), "first"))
+        assertFalse(dimsDocked(drawnFloating(window.copy(floating = emptyList())), "docked"))
+    }
+
     /** A tab whose [blocks] are docked side by side, in that order. */
     private fun tiled(vararg blocks: String): WindowInfo = WindowInfo(
         id = "window:1",
