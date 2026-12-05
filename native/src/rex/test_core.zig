@@ -5547,8 +5547,8 @@ fn ageView(core: *Core, ms: i64, passed: ?i64) i64 {
     core.lock.lock();
     defer core.lock.unlock();
     const now = ds.nowMs(core.io);
-    core.view_sent_ms = now - ms;
-    core.view_passed_ms = if (passed) |p| now - p else null;
+    core.view_wait.sent_ms = now - ms;
+    core.view_wait.passed_ms = if (passed) |p| now - p else null;
     core.last_rx_ms = now;
     return now;
 }
