@@ -34,7 +34,8 @@ before it asks the server (`resizeLayer`); Kotlin reports the finger on the pane
 draws the size (`ui/PaneGrip.kt`, `ui/FloatResize.kt`). The core also keeps the box it asked last
 for a layer, and builds the layer's next move or resize on it until the held view is as new as the
 server's answer, so that a move and a resize let go one after the other do not undo each other
-(`Core.asked`). Rex protocol I/O, sensor polling, and
+(`Core.asked`). It has one such request of a layer on its way at a time and sends the next with the
+answer: the server takes two that reach it together in either order. Rex protocol I/O, sensor polling, and
 parsing run on core-owned Zig threads; Android-specific services such as the app's release checker
 run separately in Kotlin.
 
