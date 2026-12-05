@@ -126,6 +126,48 @@ class FloatMovesTest {
         assertEquals(false, moves.awaited("layer:f", server))
     }
 
+    /** A place and the way back from it are both on their way: the state's place, sent twice, is the first of the two. */
+    @Test fun aPlaceSentTwiceCountsAsTheFirstOfTheTwoWhileTheStateHasIt() {
+        fun drawn(box: LayerBox) = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = "layer:f"))
+        val moves = FloatMoves()
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        moves.sent("layer:f", there, server)
+        // A finger takes the layer and lets it go where the state has it: the first place may still come, so this is a request.
+        moves.follow("layer:f", there)
+        assertEquals(true, moves.awaited("layer:f", server))
+        moves.sent("layer:f", there, server)
+        // The state resizes the layer where it is, another request's answer: it is still at the first of the two.
+        moves.seen(drawn(server.copy(w = 0.5f)))
+        // The state passes the first place on its way back: the layer stays where it was let go.
+        val first = server.copy(x = 0f, y = 0.3f, w = 0.5f)
+        moves.seen(drawn(first))
+        assertEquals(there, moves.at("layer:f", first))
+        moves.seen(drawn(server))
+        assertEquals(there, moves.at("layer:f", server))
+    }
+
+    /** Each axis of a place is compared: a state that moved the layer along one alone is another place. */
+    @Test fun aSentPlaceIsOverWhenTheStateMovesTheLayerAlongOneAxisAlone() {
+        for (other in listOf(server.copy(x = 0.4f), server.copy(y = 0.4f))) {
+            val moves = FloatMoves()
+            moves.sent("layer:f", Offset(0f, 0.3f), server)
+            assertEquals(Offset(other.x, other.y), moves.at("layer:f", other))
+        }
+    }
+
+    /** Another client moved the layer while a finger held it: what was sent before is not what the state passes any more. */
+    @Test fun aPlaceLetGoAfterAnotherClientsMoveWaitsThroughThatPlaceAlone() {
+        val moves = FloatMoves()
+        moves.sent("layer:f", Offset(0f, 0.3f), server)
+        moves.follow("layer:f", Offset(0.3f, 0f))
+        val theirs = server.copy(x = 0.2f, y = 0.2f)
+        moves.sent("layer:f", Offset(0.3f, 0f), theirs)
+        assertEquals(Offset(0.3f, 0f), moves.at("layer:f", theirs))
+        // Back at the place the first one left, or at the first one: another client's doing again, and the state's is drawn.
+        assertEquals(there, moves.at("layer:f", server))
+        assertEquals(Offset(0f, 0.3f), moves.at("layer:f", server.copy(x = 0f, y = 0.3f)))
+    }
+
     @Test fun twoPlacesAreOneAsTheCoresRulesHaveIt() {
         val zig = listOf("../native/src/rex/FloatMove.zig", "native/src/rex/FloatMove.zig").map(::File).first { it.isFile }.readText()
         val near = Regex("""pub const near: f64 = ([0-9.e-]+);""").find(zig)!!.groupValues[1].toFloat()

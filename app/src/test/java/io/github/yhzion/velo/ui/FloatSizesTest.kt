@@ -108,6 +108,48 @@ class FloatSizesTest {
         assertFalse(sizes.awaited("layer:f", server))
     }
 
+    /** A size and the way back from it are both on their way: the state's size, sent twice, is the first of the two. */
+    @Test fun aSizeSentTwiceCountsAsTheFirstOfTheTwoWhileTheStateHasIt() {
+        fun drawn(box: LayerBox) = listOf(FloatingLayer("f", box.x, box.y, box.w, box.h, layer = "layer:f"))
+        val sizes = FloatSizes()
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        sizes.sent("layer:f", its, server)
+        // A finger takes the grip and lets it go at the size the state has: the first size may still come, so this is a request.
+        sizes.follow("layer:f", its)
+        assertTrue(sizes.awaited("layer:f", server))
+        sizes.sent("layer:f", its, server)
+        // The state moves the layer as large as it is, another request's answer: it is still at the first of the two.
+        sizes.seen(drawn(server.copy(x = 0.05f)))
+        // The state passes the first size on its way back: the layer stays as large as it was let go.
+        val first = server.copy(x = 0.05f, w = 0.5f, h = 0.4f)
+        sizes.seen(drawn(first))
+        assertEquals(its, sizes.of("layer:f", first))
+        sizes.seen(drawn(server))
+        assertEquals(its, sizes.of("layer:f", server))
+    }
+
+    /** Each side of a size is compared: a state that changed one alone has another size. */
+    @Test fun aSentSizeIsOverWhenTheStateChangesOneSideAlone() {
+        for (other in listOf(server.copy(w = 0.3f), server.copy(h = 0.3f))) {
+            val sizes = FloatSizes()
+            sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+            assertEquals(Size(other.w, other.h), sizes.of("layer:f", other))
+        }
+    }
+
+    /** Another client resized the layer while a finger held it: what was sent before is not what the state passes any more. */
+    @Test fun aSizeLetGoAfterAnotherClientsResizeWaitsThroughThatSizeAlone() {
+        val sizes = FloatSizes()
+        sizes.sent("layer:f", Size(0.5f, 0.4f), server)
+        sizes.follow("layer:f", Size(0.6f, 0.5f))
+        val theirs = server.copy(w = 0.3f, h = 0.3f)
+        sizes.sent("layer:f", Size(0.6f, 0.5f), theirs)
+        assertEquals(Size(0.6f, 0.5f), sizes.of("layer:f", theirs))
+        // Back at the size the first one left, or at the first one: another client's doing again, and the state's is drawn.
+        assertEquals(its, sizes.of("layer:f", server))
+        assertEquals(Size(0.5f, 0.4f), sizes.of("layer:f", server.copy(w = 0.5f, h = 0.4f)))
+    }
+
     @Test fun theGripIsOnTheLastPaneOfTheLayerThatHasThePaneThatTakesTheKeys() {
         val f = FloatingLayer("f", 0.15f, 0.15f, 0.7f, 0.7f, layer = "layer:f")
         val box = listOf(0.1f, 0.2f, 0.8f, 0.4f)

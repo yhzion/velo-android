@@ -97,7 +97,11 @@ val LocalFloatMoveRules = staticCompositionLocalOf<FloatMoveRules> { NativeFloat
 /** How near a place takes a dragged pane. */
 internal val SnapReach = 12.dp
 
-/** How long a place that was sent waits for the state to show it, as a split's ratio does ([WindowPanes]); then the server's place is back ([FloatMoves.outwait]). */
+/**
+ * How long a place that was sent waits for the state to show it, as a split's ratio does ([WindowPanes]); then the
+ * server's place is back ([FloatMoves.outwait]). The wait is for a server that says nothing of the layer: it starts
+ * over when the state changes the layer's box on the way ([FloatKeeps.seen]).
+ */
 internal const val FloatMoveWaitMs = 1500L
 
 /** A floating layer's own box, fractions of the pane area: where its panes are together. */
@@ -119,9 +123,10 @@ private fun near(a: Float, b: Float) = abs(a - b) <= FloatNear
 /**
  * A place or a size of a layer that is not the state's: [value]. [held]: a finger holds it. Once sent it stays while the
  * state shows one of [before]: what the state had when the first of the layer's values still on their way was sent,
- * and each one sent since, in order. The state passes them one by one as the server answers.
+ * and each one sent since, in order. The state passes them one by one as the server answers. [state]: the layer's
+ * box in the state when the wait of a sent value began.
  */
-internal class FloatKept<T>(val value: T, val held: Boolean, val before: List<T>)
+internal class FloatKept<T>(val value: T, val held: Boolean, val before: List<T>, val state: LayerBox? = null)
 
 /**
  * One part of the box of each floating layer of a tab, its place ([FloatMoves], #567) or its size ([FloatSizes], #571),
@@ -135,6 +140,13 @@ internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private
     private val kept = mutableStateMapOf<String, FloatKept<T>>()
     /** The values sent, in order, for [outwait] to time. */
     private val waits = Channel<Pair<String, FloatKept<T>>>(Channel.UNLIMITED)
+
+    /** [layer]'s [value] is on its way through [before], and its wait begins ([outwait]) with the state at [server]. */
+    private fun await(layer: String, value: T, before: List<T>, server: LayerBox): FloatKept<T> =
+        FloatKept(value, held = false, before = before, state = server).also {
+            kept[layer] = it
+            waits.trySend(layer to it)
+        }
 
     /** The part [layer]'s box is drawn with now: its own while it has one, else the [server]'s. Read while the panes are laid out. */
     protected fun drawn(layer: String, server: LayerBox): T {
@@ -158,27 +170,26 @@ internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private
     /**
      * [layer] was let go at [value] and that was sent: it stays while the state has the [server] box's part, or one sent
      * before it that the state has not passed yet, and no longer than its wait ([outwait]). An earlier value's answer
-     * therefore does not end a later one's wait.
+     * therefore does not end a later one's wait. Where the state's part is one of those sent twice (a value and a way
+     * back to it), the state is taken to be at the first: it may still pass every one after it.
      */
     fun sent(layer: String, value: T, server: LayerBox): FloatKept<T> {
         val state = part(server)
         val before = sentUpTo(kept[layer])
-        val at = before.indexOfLast { same(it, state) }
-        return FloatKept(value, held = false, before = if (at >= 0) before.drop(at) else listOf(state)).also {
-            kept[layer] = it
-            waits.trySend(layer to it)
-        }
+        val at = before.indexOfFirst { same(it, state) }
+        return await(layer, value, if (at >= 0) before.drop(at) else listOf(state), server)
     }
 
     /**
      * Whether a value of [layer] that was sent is still on its way: the state, which has the [server] box, shows neither
      * it nor anything after it. Letting go then is a request whatever the value: the same as the state's is a way back
-     * from what the server is about to have.
+     * from what the server is about to have. A state's part that was sent twice counts as the first of them, as in [sent]:
+     * the way back to it may still be on its way.
      */
     fun awaited(layer: String, server: LayerBox): Boolean {
         val before = sentUpTo(kept[layer])
         val state = part(server)
-        val at = before.indexOfLast { same(it, state) }
+        val at = before.indexOfFirst { same(it, state) }
         return at >= 0 && at < before.lastIndex
     }
 
@@ -200,11 +211,19 @@ internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private
      * The state draws [layers] now. A sent value whose layer shows none of what it waits through any more is over at
      * once, before its wait: the state answered it, or another client changed the layer, and when that part is the
      * state's again later it is not this value's. A value a finger holds stays.
+     *
+     * A sent value that stays while the state has changed its layer's box waits its whole wait from now, through what
+     * the state has not passed yet. The server is answering the layer, and the core asks it one box of a layer at a
+     * time (#571): a value let go while another was on its way went out only with that one's answer, which the state
+     * shows here.
      */
     fun seen(layers: List<FloatingLayer>) {
         if (kept.isEmpty()) return
         for ((layer, own) in kept.toMap()) {
-            if (!own.held && layers.none { it.layer == layer && part(it.layerBox).let { state -> own.before.any { b -> same(b, state) } } }) kept.remove(layer)
+            if (own.held) continue
+            val box = layers.firstOrNull { it.layer == layer }?.layerBox
+            val at = if (box == null) -1 else part(box).let { state -> own.before.indexOfFirst { same(it, state) } }
+            if (box == null || at < 0) forget(layer) else if (own.state != box) await(layer, own.value, own.before.drop(at), box)
         }
     }
 
