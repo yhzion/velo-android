@@ -252,6 +252,22 @@ class PaneFloatMoveTest {
         assertNull(handle(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
     }
 
+    @Test fun theHandleOverATiledDividerMovesThePaneAndNotTheDivider() {
+        // The floating pane's handle is at the middle of the tab, where the divider of the two tiled panes runs under it (a 4 px gap: the second starts at 202).
+        show(one.copy(layout = LayoutNode(dir = "row", ratio = 0.5f, first = tiled, second = LayoutNode(block = "b"))))
+        assertEquals(202.dp, compose.onNodeWithTag("pane-2").getUnclippedBoundsInRoot().left)
+        dragsTo(0.25f, 0.15f)
+        handle(3).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        // Only the move was sent: the divider under the handle took nothing, and the tiled panes are where they were.
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.25,"y":0.15}"""), ShadowVeloCore.commands.filter { "\"op\":\"setting\"" !in it })
+        assertEquals(202.dp, compose.onNodeWithTag("pane-2").getUnclippedBoundsInRoot().left)
+    }
+
     @Test fun aSecondFingerEndsTheDragWithNothingSent() {
         show(one)
         dragsTo(0.05f, 0.25f)
