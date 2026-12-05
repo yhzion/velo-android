@@ -7288,6 +7288,35 @@ test "Core: the late answer to a view request given up leaves the one sent after
     try expectAwaitedHeld(core);
 }
 
+test "Core: a change while a view request was on its way asks nothing more once that request is given up and its late answer comes (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+    const old = try requestId(core, view_method, "\"session:b\"");
+    // A change while it is on its way: its answer would have asked once more.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":10}");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    const now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+
+    // The late answer, older than the change known, asks for it once.
+    try answer(core, old, try screenOfB(a, 9));
+    try testing.expectEqual(@as(?i64, 9), heldRevision(core));
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    // Its answer holds the change: nothing more is asked.
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 10));
+    try testing.expectEqual(@as(?i64, 10), heldRevision(core));
+    try testing.expect(!viewAsked(core));
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
+}
+
 test "Core: the late answer to the view request a session shown from its follow sent is taken (#613)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

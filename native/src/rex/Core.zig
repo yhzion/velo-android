@@ -5740,6 +5740,9 @@ pub const Core = struct {
             .view => |gen| {
                 if (gen != self.select_gen) return null;
                 self.view_inflight = false;
+                // A change it was to ask for once more is the next change's to ask (#600),
+                // or its late answer's: nothing of it waits for the next request's answer.
+                self.view_again = false;
                 if (self.view == null) {
                     self.noteNoAnswer(said);
                     return null;
