@@ -49,7 +49,7 @@ const ticket_wait_ms = 10_000;
 /// inside the WebSocket. After this much silence the core asks for the session list;
 /// with no message at all by `link_dead_ms` it drops the connection and reconnects.
 const link_probe_ms = 30_000;
-const link_dead_ms = 50_000;
+pub const link_dead_ms = 50_000;
 
 const pane_events = @import("PaneEvents.zig");
 
@@ -536,20 +536,36 @@ const UrlKept = struct {
     }
 };
 
-/// The box this device last asked the server to give a floating layer (`Core.asked`).
+/// What the core keeps of the `session.resize_layer` requests of one floating layer
+/// (`Core.asked`): the box it asked last, the request while its answer has not come, and
+/// the box that waits for that answer.
 const AskedBox = struct {
-    /// What its `session.resize_layer` was sent with.
+    /// What the layer's last request was sent with.
     bounds: [4]f64,
-    /// The request that asked it: the answer to an earlier one of the layer counts for nothing.
-    request: u64,
-    /// The session's revision with it, once the server answered: a view as new shows the
-    /// box, or what came of it since.
+    /// That request, until its answer comes. One request of a layer is on its way at a
+    /// time: the server takes two that reach it together in either order.
+    request: ?u64,
+    /// When it was sent (`ds.nowMs`).
+    sent_ms: i64,
+    /// The session's revision with the box, once the server answered: a view as new shows
+    /// the box, or what came of it since.
     revision: ?i64 = null,
+    /// The box to ask when the answer comes: the last one a move or a resize made while
+    /// the request was on its way.
+    next: ?[4]f64 = null,
 
     /// Whether a view at `held` is as new as the answer: the view's own box is then the
     /// one to build on.
     fn shown(asked: AskedBox, held: i64) bool {
         return if (asked.revision) |revision| held >= revision else false;
+    }
+
+    /// Whether the answer is waited for no more at `now`: the request has been on its way
+    /// for as long as a silent link is given (`link_dead_ms`). The server answers every
+    /// request, and the link this one went out on still talks, or it would have been
+    /// dropped: the answer is lost.
+    fn lost(asked: AskedBox, now: i64) bool {
+        return asked.request != null and now - asked.sent_ms >= link_dead_ms;
     }
 };
 
@@ -611,8 +627,9 @@ const Pending = union(enum) {
     close,
     /// A user intent: only its error matters.
     command,
-    /// `session.resize_layer` of a floating layer's move or resize: its answer says from
-    /// which revision on a view shows the box (`Core.asked`).
+    /// `session.resize_layer` of a floating layer's move or resize: its answer sends the box
+    /// that waited behind it, or says from which revision on a view shows the box
+    /// (`Core.asked`).
     layer_box,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
@@ -1084,9 +1101,10 @@ pub const Core = struct {
     /// once the session is newer (`undoMove`). Null until a move completes on this
     /// connection and selection, and again from the next move or Undo: an Undo has no redo.
     undo_revision: ?i64 = null,
-    /// The box this device last asked for a floating layer of the selected session and the
-    /// held view may not show yet, by layer id (owned keys): what the layer's next move or
-    /// resize builds on (#571, `layerBase`).
+    /// What is kept of the `session.resize_layer` requests of a floating layer, by layer id
+    /// (owned keys): the box this device asked last while the held view may not show it,
+    /// which the layer's next move or resize builds on, and the one request of the layer
+    /// that is on its way with the box that waits behind it (#571, `layerBase`).
     asked: std.StringHashMapUnmanaged(AskedBox) = .empty,
     /// Numbers the pane moves. Answers of an older move, or of an Undo (serial 0), leave
     /// `undo_revision` alone.
@@ -1611,57 +1629,116 @@ pub const Core = struct {
     // a resize let go right after a move would send the place the view still has, and put
     // the layer back there for every client (#571). So the core keeps the box it last asked
     // for a layer (`asked`) and builds the layer's next request on it, until the held view
-    // is as new as that request's answer. Nothing of it reaches the state. A kept box goes
-    // with whatever ends that: the server's refusal, a view as new as the answer (it shows
-    // the box, or what another client made of it since), a view that floats the layer no
-    // more, another session, and the link.
+    // is as new as that request's answer.
+    //
+    // And the server takes the requests of one connection side by side: of two for one
+    // layer that reach it together, the later one is often taken first, and the earlier
+    // one's box is then the layer's. So one request of a layer is on its way at a time. A
+    // move or a resize made meanwhile changes the box that waits (`AskedBox.next`), which
+    // is built on like one that was asked, and the answer, a refusal too, sends it.
+    //
+    // Nothing of this reaches the state. What is kept ends so:
+    //   - The answer: the box that waits is asked. With none, the box asked is kept until
+    //     a view as new as the answer (it shows the box, or what another client made of it
+    //     since), and not at all when the server refused it or named no revision.
+    //   - A view that floats the layer no more, another session's view or none: the box
+    //     that waits is dropped, and so is a box whose answer came. A request on its way
+    //     is still waited for: on its way it is, whatever the view.
+    //   - The link: everything. Its answers come no more, and nothing is asked again.
+    //   - An answer that is lost (`AskedBox.lost`): everything of the layer, when its next
+    //     move or resize finds it so.
+
+    /// What is kept of `layer`, unless the answer it waits for is lost.
+    fn askedOf(self: *Core, layer: []const u8) ?*AskedBox {
+        const kept = self.asked.getPtr(layer) orelse return null;
+        if (!kept.lost(ds.nowMs(self.io))) return kept;
+        self.forgetAsked(layer);
+        return null;
+    }
 
     /// The bounds a move or a resize of `layer` builds on, where the held view has `held`:
-    /// the box this device asked while the view may not show it, else the view's.
-    fn layerBase(self: *const Core, layer: []const u8, held: [4]f64) [4]f64 {
-        return if (self.asked.get(layer)) |asked| asked.bounds else held;
+    /// the box that waits for an answer, else the box this device asked while the view may
+    /// not show it, else the view's.
+    fn layerBase(self: *Core, layer: []const u8, held: [4]f64) [4]f64 {
+        const kept = self.askedOf(layer) orelse return held;
+        return kept.next orelse kept.bounds;
     }
 
-    /// Send `session.resize_layer` that gives `layer` the box `to`, and keep the box for
-    /// the layer's next request.
+    /// A move or a resize gives `layer` the box `to`: asked at once, or when the answer to
+    /// the layer's request on its way comes. The box on its way itself does not wait: the
+    /// server is about to have it.
     fn askLayerBox(self: *Core, session: []const u8, layer: []const u8, to: [4]f64) void {
+        if (self.askedOf(layer)) |kept| if (kept.request != null) {
+            kept.next = if (std.mem.eql(f64, &to, &kept.bounds)) null else to;
+            return;
+        };
+        self.sendLayerBox(session, layer, to);
+    }
+
+    /// Send `session.resize_layer` that gives `layer` the box `to`, and keep it as the
+    /// layer's request on its way. A request that cannot be kept is not sent: it would not
+    /// be waited for. When nothing goes out nothing is kept of the layer, and its next
+    /// request builds on the view.
+    fn sendLayerBox(self: *Core, session: []const u8, layer: []const u8, to: [4]f64) void {
         const gpa = self.gpa;
-        const payload = protocol.resizeLayer(gpa, session, layer, to) catch return;
-        const request = self.next_id;
-        if (!self.sendRequest(protocol.methods.resizeLayer, payload, .layer_box)) return;
-        const box: AskedBox = .{ .bounds = to, .request = request };
-        if (self.asked.getPtr(layer)) |kept| {
-            kept.* = box;
-            return;
-        }
-        // Not kept, the next request builds on the view, as it did before #571.
-        const id = gpa.dupe(u8, layer) catch return;
-        self.asked.put(gpa, id, box) catch gpa.free(id);
+        const kept = kept: {
+            const payload = protocol.resizeLayer(gpa, session, layer, to) catch break :kept null;
+            const slot = self.asked.getOrPut(gpa, layer) catch {
+                gpa.free(payload);
+                break :kept null;
+            };
+            if (!slot.found_existing) slot.key_ptr.* = gpa.dupe(u8, layer) catch {
+                self.asked.removeByPtr(slot.key_ptr);
+                gpa.free(payload);
+                return;
+            };
+            const request = self.next_id;
+            if (!self.sendRequest(protocol.methods.resizeLayer, payload, .layer_box)) break :kept null;
+            slot.value_ptr.* = .{ .bounds = to, .request = request, .sent_ms = ds.nowMs(self.io) };
+            break :kept slot.value_ptr;
+        };
+        if (kept == null) self.forgetAsked(layer);
     }
 
-    /// The answer to the `session.resize_layer` with id `request`. A refusal ends the box
-    /// it asked. So does an answer without a revision, and one the held view is as new as
-    /// already: the server took a box it had, and no view comes of it. Else the box waits
-    /// for that view (`settleAsked`).
-    fn layerBoxAnswered(self: *Core, request: u64, payload: ?json.Value, refused: bool) void {
-        var kept = self.asked.iterator();
-        while (kept.next()) |kv| {
-            if (kv.value_ptr.request != request) continue;
-            kv.value_ptr.revision = if (refused) null else model.int(model.get(payload orelse .null, "revision"));
-            const held: i64 = if (self.view) |v| v.revision else -1;
-            if (kv.value_ptr.revision == null or kv.value_ptr.shown(held)) self.forgetAsked(kv.key_ptr.*);
+    /// The answer to the `session.resize_layer` with id `request`: `payload`, which a
+    /// refusal has none of. The layer has no request on its way now, so the box that waited
+    /// is asked.
+    /// With none waiting, a refusal ends the box that was asked. So does an answer without
+    /// a revision, and one the held view is as new as already: the server took a box it
+    /// had, and no view comes of it. Else the box waits for that view (`settleAsked`). Of
+    /// a layer the held view does not float, nothing is kept and nothing asked.
+    fn layerBoxAnswered(self: *Core, request: u64, payload: ?json.Value) void {
+        var all = self.asked.iterator();
+        while (all.next()) |kv| {
+            const kept = kv.value_ptr;
+            if (kept.request != request) continue;
+            const layer = kv.key_ptr.*;
+            kept.request = null;
+            const view = if (self.view) |*v| v else return self.forgetAsked(layer);
+            if (!floatsWithBounds(view, layer)) return self.forgetAsked(layer);
+            if (kept.next) |next| {
+                // The held view floats the layer, so the session it is of is the one shown.
+                const session = self.selected orelse return self.forgetAsked(layer);
+                return self.sendLayerBox(session, layer, next);
+            }
+            kept.revision = model.int(model.get(payload orelse .null, "revision"));
+            if (kept.revision == null or kept.shown(view.revision)) self.forgetAsked(layer);
             return;
         }
     }
 
-    /// The held view changed: a kept box is over when the view is as new as its answer,
-    /// or floats its layer on screen no more.
+    /// The held view changed, or there is none any more. Of a layer it does not float on
+    /// screen nothing waits to be asked. A box whose answer came is over then, and when
+    /// the view is as new as the answer. A request on its way is waited for regardless.
     fn settleAsked(self: *Core) void {
-        const view = self.view orelse return self.forgetAllAsked();
         again: while (true) {
-            var kept = self.asked.iterator();
-            while (kept.next()) |kv| {
-                if (!kv.value_ptr.shown(view.revision) and floatsWithBounds(&view, kv.key_ptr.*)) continue;
+            var all = self.asked.iterator();
+            while (all.next()) |kv| {
+                const kept = kv.value_ptr;
+                const view: ?*const model.View = if (self.view) |*v| (if (floatsWithBounds(v, kv.key_ptr.*)) v else null) else null;
+                if (view == null) kept.next = null;
+                if (kept.request != null) continue;
+                if (view) |v| if (!kept.shown(v.revision)) continue;
                 self.forgetAsked(kv.key_ptr.*);
                 continue :again;
             }
@@ -1680,7 +1757,7 @@ pub const Core = struct {
         if (self.asked.fetchRemove(layer)) |kv| self.gpa.free(kv.key);
     }
 
-    /// No box is kept: the view or the link the boxes were asked with is gone.
+    /// Nothing is kept: the link the requests were sent on is gone.
     fn forgetAllAsked(self: *Core) void {
         var layers = self.asked.keyIterator();
         while (layers.next()) |layer| self.gpa.free(layer.*);
@@ -1690,8 +1767,9 @@ pub const Core = struct {
     /// Intent `moveLayer`: `session.resize_layer` that puts the floating layer `layer` at
     /// (`x`, `y`) with the size it has (#567): the server's, or the one this device asked
     /// last (`layerBase`). The place is fitted first (`FloatMove.moved`): the server refuses
-    /// bounds that leave the window, and every client of the session shares them. Nothing is
-    /// sent for a layer the held view does not draw, one without bounds, or a place the
+    /// bounds that leave the window, and every client of the session shares them. It waits
+    /// for the answer to a request of the layer that is on its way (`askLayerBox`). Nothing
+    /// is sent for a layer the held view does not draw, one without bounds, or a place the
     /// layer is at, or was asked to, already.
     fn moveLayer(self: *Core, session: []const u8, layer: []const u8, x: f64, y: f64) void {
         if (layer.len == 0) return;
@@ -1709,7 +1787,8 @@ pub const Core = struct {
     /// size (`w`, `h`) at the place it has (#571): the server's, or the one this device asked
     /// last (`layerBase`). The size is fitted first (`FloatResize.sized`): the server refuses
     /// bounds that leave the window, and every client of the session shares them. The server
-    /// grows and shrinks the panes of a layer with a split with it. Nothing is sent for a
+    /// grows and shrinks the panes of a layer with a split with it. It waits for the answer
+    /// to a request of the layer that is on its way (`askLayerBox`). Nothing is sent for a
     /// layer the held view does not draw, one without bounds, a size that leaves a side none,
     /// or the size the layer has, or was asked to have, already.
     fn resizeLayer(self: *Core, session: []const u8, layer: []const u8, w: f64, h: f64) void {
@@ -4195,7 +4274,7 @@ pub const Core = struct {
             .close => if (err) |e| self.noteCloseError(e),
             .command => if (err) |e| self.noteResponseError(e),
             .layer_box => {
-                self.layerBoxAnswered(request_id, payload, err != null);
+                self.layerBoxAnswered(request_id, payload);
                 if (err) |e| self.noteResponseError(e);
             },
             .focus_picked => |serial| {
@@ -4939,8 +5018,8 @@ pub const Core = struct {
         self.dropPicked();
         // The last move was in this view: no Undo for another session.
         self.forgetMove();
-        // Nor a box asked of its layers.
-        self.forgetAllAsked();
+        // Nor a box that waits to be asked of its layers, or waits for a view of them.
+        self.settleAsked();
         self.reconcile(null, false);
     }
 
