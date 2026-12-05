@@ -65,6 +65,7 @@ class PaneFloatDividerTest {
 
     private val fake = FakeFloatMoveRules()
     private val taps = mutableListOf<String>()
+    private val fingers = mutableListOf<String>()
     private var root: android.view.View? = null
     private var window by mutableStateOf(WindowInfo("w"))
     private var preview by mutableStateOf(false)
@@ -96,7 +97,7 @@ class PaneFloatDividerTest {
                     Box(Modifier.size(width, height)) {
                         WindowPanes(conn, window, "x", 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = false,
                             handles = PaneHandles(onTap = { taps += it }, onLongPress = { _, _ -> }, onMoveToTab = {}),
-                            returning = emptySet(), focusMark = { 1f }, onFinger = {}, onFocus = {})
+                            returning = emptySet(), focusMark = { 1f }, onFinger = { fingers += it }, onFocus = {})
                     }
                 }
             }
@@ -114,6 +115,51 @@ class PaneFloatDividerTest {
     private fun moves() = ShadowVeloCore.commands.filter { "\"op\":\"moveLayer\"" in it }
     /** The ratio a `resizePane` sent. */
     private fun ratioOf(command: String) = Regex("\"ratio\":([0-9.]+)").find(command)!!.groupValues[1].toFloat()
+
+    /** A pane's view takes no touch before its surface is there, and Robolectric lays the views out without delivering it. */
+    private fun surfacesArrive() = compose.runOnIdle {
+        (root as ViewGroup).descendants.filterIsInstance<PaneSurfaceView>().forEach { it.surfaceChanged(it.holder, android.graphics.PixelFormat.OPAQUE, it.width, it.height) }
+    }
+
+    /**
+     * While the connection is down no divider covers the gap between the layer's panes (#594): a touch there is the
+     * layer's all the same, and does not go through to the tiled pane under it. The panes beside the gap, and the tiled
+     * pane where no layer lies over it, take their touches as before.
+     */
+    @Test fun aTouchInTheGapOfTheLayerDoesNotReachTheTiledPaneUnderItWhileTheConnectionIsDown() {
+        controls = false
+        show(layered())
+        surfacesArrive()
+        assertEquals(0, dividers())
+        // The gap is 198..202 across, in the box's 120..360 down.
+        compose.onNodeWithTag("pane-1").performTouchInput { click(Offset(200f, 240f)) }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), fingers)
+        // On each side of it a pane of the layer, and outside the box the tiled pane.
+        compose.onNodeWithTag("pane-1").performTouchInput { click(Offset(120f, 240f)) }
+        compose.onNodeWithTag("pane-1").performTouchInput { click(Offset(280f, 240f)) }
+        compose.onNodeWithTag("pane-1").performTouchInput { click(Offset(200f, 60f)) }
+        compose.waitForIdle()
+        assertEquals(listOf("x", "y", "a"), fingers)
+    }
+
+    /** With the connection up the layer's box takes nothing from its panes' handles or its divider (#594). */
+    @Test fun theLayersBoxLeavesItsHandlesAndItsDividerTheirTouches() {
+        show(layered())
+        surfacesArrive()
+        handle(3).performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("y"), taps)
+        compose.onNodeWithTag("pane-1").performTouchInput {
+            down(Offset(200f, 240f))
+            moveBy(Offset(20f, 0f))
+            moveBy(Offset(20f, 0f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, resizes().size)
+        assertEquals(emptyList<String>(), fingers)
+    }
 
     @Test fun theLayersPanesAreLaidOutInItsBoxAsATiledSplitIs() {
         show(layered())

@@ -171,11 +171,12 @@ pub const Layout = union(enum) {
 /// of the layer keeps its size); null when the server gave the layer none.
 pub const Floating = struct { block: Id, layer: Id, x: f32, y: f32, w: f32, h: f32, bounds: ?[4]f64 = null };
 /// A floating layer with a split (#572): its id and its layout, as the tiled layout is.
+/// A layer the server gave no box (`Floating.bounds`) has none: the layout is drawn in that box.
 pub const FloatingLayout = struct { layer: Id, layout: *Layout };
 pub const Block = struct { id: Id, label: []const u8, terminal: bool, title: []const u8 = "", owner: ?Id = null };
 /// `blocks`: those of the layers that are drawn. `minimized`: at least one block sits in a
 /// minimized layer, which is not drawn and not in `blocks`. `floating_layouts`: the floating
-/// layers with an id and a split, in layer order; a layer of one pane has none.
+/// layers with an id, a box and a split, in layer order; a layer of one pane has none.
 pub const Window = struct { id: Id, label: []const u8, focused: ?Id, zoomed: ?Id, layout: ?*Layout, floating: []Floating, floating_layouts: []const FloatingLayout = &.{}, blocks: []Block, minimized: bool = false };
 pub const View = struct { session: Id, label: []const u8, revision: i64, active_window: ?Id, windows: []Window };
 /// `view`: what the core knows of the session's windows; null until the first answer.
@@ -187,7 +188,8 @@ pub const Session = struct { id: Id, label: []const u8, view: ?*const View = nul
 /// `{rect, block_id}` or `{rect, split:{direction:"horizontal"|"vertical", ratio, before, after}}`.
 /// A floating layer with a split layout yields one Floating per leaf using the leaf `rect`
 /// (a fraction of the window, like `bounds`); each carries the layer's `bounds`, and the
-/// layer's tree goes to `floating_layouts` (#572).
+/// layer's tree goes to `floating_layouts` (#572), unless the layer has neither `bounds` nor
+/// a `rect` at its layout's root (#594): its panes are then drawn each on its own `rect`.
 /// `terminal` = creator_name == "com.superlogical.terminal".
 pub fn parseView(arena: std.mem.Allocator, value: std.json.Value) !View;
 

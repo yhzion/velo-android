@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import io.github.yhzion.velo.core.FloatingLayer
+import io.github.yhzion.velo.core.FloatingLayout
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.WindowInfo
 import org.junit.Assert.assertEquals
@@ -237,6 +238,31 @@ class PaneDragTest {
         assertEquals(WindowInfo("t2", layout = t2.layout), cardWindow(t2.copy(floating = listOf(float("h"))), "a", "t1"))
         // A floating dragged pane leaves its own tab's layout as it is.
         assertEquals(t1, cardWindow(source, "f", "t1"))
+    }
+
+    @Test
+    fun `a split floating layer is outlined on a card with the gap its panes have (#594)`() {
+        // The layer's box is 600 by 400 at (200, 160): x beside y, each (600 - 8) / 2 = 296 wide. The server's rects touch at 500.
+        val box = listOf(0.2f, 0.2f, 0.6f, 0.5f)
+        val x = FloatingLayer("x", 0.2f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)
+        val y = FloatingLayer("y", 0.5f, 0.2f, 0.3f, 0.5f, layer = "layer:s", box = box)
+        val alone = FloatingLayer("f", 0.1f, 0.1f, 0.4f, 0.4f, layer = "layer:f")
+        val tab = t1.copy(floating = listOf(alone, x, y), floatingLayouts = listOf(FloatingLayout("layer:s", row(leaf("x"), leaf("y")))))
+        val whole = PaneRect("f", 100f, 80f, 500f, 400f)
+        assertEquals(
+            listOf(whole, PaneRect("x", 200f, 160f, 496f, 560f), PaneRect("y", 504f, 160f, 800f, 560f)),
+            floatOutlines(tab, "a", stage.width, stage.height, gap, rtl = false),
+        )
+        // A pane of the layer that is dragged leaves the other on its own box, as the screen draws a layer that is not whole.
+        assertEquals(listOf(whole, PaneRect("y", 500f, 160f, 800f, 560f)), floatOutlines(tab, "x", stage.width, stage.height, gap, rtl = false))
+        // The dragged pane itself has no outline, nor has a zoomed one, which leaves the rest of its layer each on its own box too.
+        assertEquals(listOf(PaneRect("x", 200f, 160f, 496f, 560f), PaneRect("y", 504f, 160f, 800f, 560f)), floatOutlines(tab, "f", stage.width, stage.height, gap, rtl = false))
+        assertEquals(listOf(whole, PaneRect("x", 200f, 160f, 500f, 560f)), floatOutlines(tab.copy(zoomed = "y"), "a", stage.width, stage.height, gap, rtl = false))
+        // Right to left every box is mirrored, as the card's panes are: the layer's first pane is on the right.
+        assertEquals(
+            listOf(PaneRect("f", 500f, 80f, 900f, 400f), PaneRect("x", 504f, 160f, 800f, 560f), PaneRect("y", 200f, 160f, 496f, 560f)),
+            floatOutlines(tab, "a", stage.width, stage.height, gap, rtl = true),
+        )
     }
 
     @Test

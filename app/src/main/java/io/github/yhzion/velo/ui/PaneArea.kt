@@ -300,7 +300,9 @@ internal fun WindowPanes(
                             // The layer has one grip (#571), at its box's end corner over its panes, named after its last pane.
                             val last = floats.last { it.layer == d.layer }
                             val resize = if (move != null && carriesGrip(floats, last, focused)) rememberFloatResize(conn, moves, sizes, d.layer, box, area, multiTouch, haptics) else null
-                            Box(Modifier.floatBox(moves, sizes, d.layer, box, area)) {
+                            // The box takes the touches that no pane, divider or grip of it does (#594): the gap between its panes is
+                            // the layer's, also while the dividers are gone with the controls, and not the tiled pane's under it.
+                            Box(Modifier.floatBox(moves, sizes, d.layer, box, area).pointerInput(Unit) {}) {
                                 LayoutTree(conn, window, d.layout, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus,
                                     Modifier.fillMaxSize(), floating = true, move = move)
                                 if (resize != null) PaneGrip(paneLabel(tabBlocks(window), last.block) ?: "Pane", radius, resize)
