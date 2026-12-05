@@ -1141,9 +1141,14 @@ first change, whatever moves the layer after that. Two orders spend that one new
 before the value went out, and the value is then over 1500 ms after that change: another
 client changes the layer between the let go and the state's answer to the request before;
 or three values are let go in a row, the third between the answer to the first and the
-state that shows the first. The value is drawn again once the state has it, so the pane
-is at the server's box in between only where the way to the server and back is longer
-than about 750 ms. A
+state that shows the first. A third order has no new wait at all (#607): the server
+refuses the request before the value, so no state changes the layer's box, and the core
+sends the value on that refusal (`layer_box`); its wait is what is left of the 1500 ms
+from its let go. Starting it over there would need the core to tell the app that a held
+value went out, which is state the core does not keep, and the server seldom refuses the
+box of a layer that is still there (the core fits it in the tab). The value is drawn
+again once the state has it, so the pane is at the server's box in between only where
+the way to the server and back is longer than about 750 ms. A
 place and a size wait the same way (`FloatKeeps`, of which `FloatMoves` and `FloatSizes`
 are the two): each compares its own part of the state's box alone, so a move and a resize
 let go one after the other each stay until the state has its own; the state's answer to
@@ -1210,18 +1215,35 @@ of a divider beside the pane reaches over that place. The core sends no second
 `session.float_block` for a pane it asked to float (`Core.floating`, by block id, for
 every `float` and for the float of a `minimizePane`, not the tear's alone). What it notes
 of the pane is the wait for that request (`Wait`, which a layer's box in `Core.asked`
-keeps too, and which ends for both by the same rules, #597):
+keeps too: for both a view as new as the answer shows it and an answer is lost by the
+same time, #597), and the session the pane was asked in (`FloatNote`, #607): only a view
+of that session tells whether the pane floats. So the views that end the two differ:
+another session's view, or none, ends a layer's box, and not a pane's float. Only a Float
+asked in the pane's session is held back (`floatAsked`); asked in another session, where
+the pane's tab went meanwhile, it is sent and noted there.
 
 - The answer, matched by its request's id: a refusal, an answer without a revision, and
-  one the held view is as new as end the note. So does one that comes while the held
-  view does not tile the pane, or there is none. Else the note waits for a view.
-- A view as new as the answer, one that tiles the pane no more, another session's view
-  or none: over, once the answer came. While the request is on its way the pane stays
-  noted whatever is shown, there and back, as a layer's request does.
+  one the held view of the pane's session is as new as end the note. So does one that
+  comes while that view does not tile the pane. Else the note waits for a view of the
+  session.
+- A view of the pane's session as new as the answer, or one that tiles the pane no more:
+  over, once the answer came. Another session's view, or none, leaves the note (#607):
+  back on the session the core first shows the view its follow held, which may be older
+  than the answer and tile the pane still, and a Float pressed before the newer view came
+  would be refused. Another session's view that draws the pane ends it: the pane's tab
+  went there (`session.transfer_window` needs no view of the session it leaves). While
+  the request is on its way the pane stays noted whatever is shown, there and back, as a
+  layer's request does.
+- The pane's session gone from the list (destroyed, or outside the fence): over, once
+  the answer came. A pane closed while its session was away is tiled by no view of it.
 - The end of the link: everything.
 - An answer that has not come for `link_dead_ms` (50 s, on a link that still talks): the
   pane's next `float` or `minimizePane` finds it lost and is sent. The late answer is
   then the answer to no request that is waited for, and leaves the newer note alone.
+  Once the answer came there is no such time: the note waits for a view of the session.
+  Should the view asked on the way back be lost, a Float on the older view sends nothing
+  and tells nothing until a view comes; the late answer of a view given up (#613) and
+  selecting the session again (`askShownAgain`) bring it.
 
 And a divider beside a pane that is off its layout is not drawn and takes no drag
 (`LayoutTree`), whether the handles are drawn or went with the overview: the server

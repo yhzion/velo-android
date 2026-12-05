@@ -10290,7 +10290,7 @@ test "a pane asked to float is noted no longer than its view and its link (#573)
     try testing.expectEqual(0, floatingNoted(core));
 }
 
-test "a pane whose float was answered is noted for no session the core shows no more (#573)" {
+test "a pane whose float was answered stays noted while no session is shown, until a view of its session (#573, #607)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try stashView(&recorder, stash_tiled_ab);
@@ -10298,8 +10298,11 @@ test "a pane whose float was answered is noted for no session the core shows no 
     core.command(float_b_at);
     try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), floated_b);
     try testing.expectEqual(1, floatingNoted(core));
-    // The app shows no session any more: the note waited for a view of that session.
+    // The app shows no session any more: no view says the pane floats, and the session's view held on the way back may not.
     core.command("{\"op\":\"park\"}");
+    try testing.expectEqual(1, floatingNoted(core));
+    core.selectSession("session:a");
+    try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
     try testing.expectEqual(0, floatingNoted(core));
 }
 
@@ -10307,7 +10310,7 @@ test "a pane whose float was answered is noted for no session the core shows no 
 fn ageFloatB(core: *Core, ms: i64) void {
     core.lock.lock();
     defer core.lock.unlock();
-    core.floating.getPtr("b").?.sent_ms -= ms;
+    core.floating.getPtr("b").?.wait.sent_ms -= ms;
 }
 
 const minimize_b = "{\"op\":\"minimizePane\",\"block\":\"b\"}";
@@ -10384,24 +10387,147 @@ test "a float on its way is waited for there and back: the pane is not asked aga
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
-test "the answer to a float that comes while its session is not shown leaves nothing noted (#597)" {
+/// A float of `b` in `session:a`, then `session:b` shown (its view tiles nothing), then the float's answer
+/// (revision 2): what the core notes of the pane is still to be ended by a view of `session:a`.
+fn floatAnsweredAway(core: *Core) !void {
+    core.command(float_b_at);
+    const asked = try requestId(core, float_block, "\"block_id\":\"b\"");
+    core.selectSession("session:b");
+    try answer(core, (try pendingId(core, .attach)).?, "{\"view\":{\"session_id\":\"session:b\",\"revision\":1,\"windows\":[]}}");
+    try answer(core, asked, floated_b);
+}
+
+test "a float answered while another session is shown is not asked again on its session's older view (#607)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try stashView(&recorder, stash_tiled_ab);
     defer core.destroy();
-    // Another session is shown, whose view does not tile the pane: its revision is not this answer's to be compared with.
-    core.command(float_b_at);
-    core.selectSession("session:b");
-    try answer(core, (try pendingId(core, .attach)).?, "{\"view\":{\"session_id\":\"session:b\",\"revision\":1,\"windows\":[]}}");
+    // Another session's view is not the one to tell whether the pane floats: its revision is not this answer's.
+    try floatAnsweredAway(core);
     try testing.expectEqual(1, floatingNoted(core));
-    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\",\"revision\":7}");
-    try testing.expectEqual(0, floatingNoted(core));
-    // No session is shown.
+    // Back on session:a before its follow read a newer view: the held view is revision 1, which tiles the pane.
     core.selectSession("session:a");
-    try floatViewAt(core, "8", stash_tiled_ab);
+    try testing.expectEqual(1, heldRevision(core));
+    core.command(float_b);
+    core.command(float_b_at);
+    core.command(minimize_b);
+    try testing.expectEqual(1, queuedFor(core, float_block, "b"));
+    try testing.expectEqual(0, recorder.errors.items.len);
+    // The session's view as new as the answer ends the note, and a Float on a later view that tiles the pane again goes out.
+    try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
+    try testing.expectEqual(0, floatingNoted(core));
+    try floatViewAt(core, "3", stash_tiled_ab);
+    core.command(float_b);
+    try testing.expectEqual(2, queuedFor(core, float_block, "b"));
+}
+
+test "a float answered while another session is shown ends with the newer view its follow read meanwhile (#607)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    try floatAnsweredAway(core);
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, try requestId(core, "session.view", "\"session_id\":\"session:a\""), "{\"session_id\":\"session:a\",\"revision\":2,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7") ++ "]}]}");
+    core.selectSession("session:a");
+    try testing.expectEqual(2, heldRevision(core));
+    try testing.expectEqual(0, floatingNoted(core));
+    // The view floats the pane: the app offers no Float for it, and nothing more went out.
+    try testing.expectEqual(1, queuedFor(core, float_block, "b"));
+}
+
+test "a float answered away ends when its session's view tiles the pane no more, and when its session is gone (#607)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        // The pane was closed meanwhile: the view held on the way back has it no more.
+        const core = try stashView(&recorder, stash_tiled_ab);
+        defer core.destroy();
+        try floatAnsweredAway(core);
+        try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+        try answer(core, try requestId(core, "session.view", "\"session_id\":\"session:a\""), "{\"session_id\":\"session:a\",\"revision\":3,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_a ++ "]}]}");
+        core.selectSession("session:a");
+        try testing.expectEqual(0, floatingNoted(core));
+    }
+    {
+        // The session is destroyed before it is shown again.
+        const core = try stashView(&recorder, stash_tiled_ab);
+        defer core.destroy();
+        try floatAnsweredAway(core);
+        try sessionEvent(core, "session:a", "session_destroyed", "{}");
+        try testing.expectEqual(0, floatingNoted(core));
+    }
+    {
+        // The list has it no more (its destruction missed, or outside the fence).
+        const core = try stashView(&recorder, stash_tiled_ab);
+        defer core.destroy();
+        try floatAnsweredAway(core);
+        core.receive("{\"type\":\"event\",\"seq\":60,\"payload\":{\"type\":\"session_moved\",\"payload\":{\"session_id\":\"session:b\"}}}");
+        try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest, "{\"sessions\":[{\"session_id\":\"session:b\",\"label\":\"b\"}]}");
+        try testing.expectEqual(0, floatingNoted(core));
+    }
+}
+
+test "a float answered away is no note for the pane once another session holds it: Float there goes out (#607)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        // The pane's tab went to session:b meanwhile, and session:b tiles it: Float there is asked.
+        const core = try stashView(&recorder, stash_tiled_ab);
+        defer core.destroy();
+        try floatAnsweredAway(core);
+        try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":5}");
+        try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, "{\"session_id\":\"session:b\",\"revision\":5,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_ab ++ "]}]}");
+        try testing.expectEqual(0, floatingNoted(core));
+        core.command(float_b);
+        try testing.expectEqual(2, queuedFor(core, float_block, "b"));
+        try testing.expectEqual(0, recorder.errors.items.len);
+    }
+    {
+        // A note of session:a is not one of session:b: a Float asked in session:b is sent, and is noted there.
+        const core = try stashView(&recorder, stash_tiled_ab);
+        defer core.destroy();
+        core.command(float_b_at);
+        core.selectSession("session:b");
+        try answer(core, (try pendingId(core, .attach)).?, "{\"view\":{\"session_id\":\"session:b\",\"revision\":5,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_ab ++ "]}]}}");
+        core.command(float_b);
+        try testing.expectEqual(2, queuedFor(core, float_block, "b"));
+        core.command(float_b);
+        try testing.expectEqual(2, queuedFor(core, float_block, "b"));
+    }
+}
+
+test "the answer to a float that comes while no session is shown keeps the note until the session's own view (#607)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
     core.command(float_b_at);
     core.command("{\"op\":\"park\"}");
     try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\",\"revision\":9}");
+    try testing.expectEqual(1, floatingNoted(core));
+    core.selectSession("session:a");
+    core.command(float_b);
+    try testing.expectEqual(1, queuedFor(core, float_block, "b"));
+    try floatViewAt(core, "9", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
+    try testing.expectEqual(0, floatingNoted(core));
+}
+
+test "a refused float, or one answered without a revision, ends while another session is shown (#607)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command(float_b_at);
+    core.selectSession("session:b");
+    try answer(core, (try pendingId(core, .attach)).?, "{\"view\":{\"session_id\":\"session:b\",\"revision\":1,\"windows\":[]}}");
+    try answerError(core, try requestId(core, float_block, "\"block_id\":\"b\""), "bad_request");
+    try testing.expectEqual(0, floatingNoted(core));
+    core.selectSession("session:a");
+    core.command(float_b);
+    try testing.expectEqual(2, queuedFor(core, float_block, "b"));
+    core.selectSession("session:b");
+    try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), "{\"layer_id\":\"layer:f\"}");
     try testing.expectEqual(0, floatingNoted(core));
 }
 
