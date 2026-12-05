@@ -7,6 +7,9 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 - Jump between shell prompts or to either end of a terminal's history from the command palette. In copy mode, Home and End move there, and Shift extends the selection.
 
+### Fixed
+- A mouse wheel, and a trackpad that Android reports as a mouse, now scroll the terminal pane under the pointer.
+
 ## 2.24.0 - 2026-12-04
 
 ### Added

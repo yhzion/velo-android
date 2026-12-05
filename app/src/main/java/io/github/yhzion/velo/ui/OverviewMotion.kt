@@ -1450,6 +1450,32 @@ fun cardCentre(corner: Offset, progress: Float, stage: Stage): Offset {
 }
 
 /**
+ * The notches one pointer scroll may pan at most, also on a pane shorter than that ([pointerScrollPx]). A wheel's report
+ * holds a few notches and the platform's acceleration at most quadruples them, so 32 is past any real turn; at the
+ * Velvet's 176 px a notch it is 5,632 px, far below the core's 10,000 rows a pan, where a mouse report's remainder
+ * would be left behind.
+ */
+private const val POINTER_SCROLL_NOTCHES = 32f
+
+/**
+ * How far a pane pans for a pointer's scroll of [axis] ([android.view.MotionEvent.AXIS_VSCROLL]: a wheel's notches, or
+ * the parts of one a trackpad gives), in px: [factor] px a notch, the platform's own
+ * ([android.view.ViewConfiguration.getScaledVerticalScrollFactor]). Positive is the wheel turned away from the user,
+ * which shows earlier rows as a finger dragging down does. Parts of a notch stay parts. For a program that takes the
+ * mouse and on the alternate screen the core keeps what is not a row yet until more comes; in shell history a part
+ * under half a row only shifts the picture, which springs back once the pane rests (#554). One scroll pans at most
+ * the pane's [height] or [POINTER_SCROLL_NOTCHES] notches, whichever is more: no finger drags further than the screen,
+ * and a made-up device's huge value must not leave the core a remainder that outlasts it. A value that is no number
+ * moves nothing.
+ */
+fun pointerScrollPx(axis: Float, factor: Float, height: Float): Float {
+    if (!axis.isFinite() || !factor.isFinite()) return 0f
+    val limit = maxOf(height, factor * POINTER_SCROLL_NOTCHES).toDouble()
+    // In doubles: a huge value is cut to the limit, not turned into no number by the product.
+    return (axis.toDouble() * factor).coerceIn(-limit, limit).toFloat()
+}
+
+/**
  * What a pane holds back while the finger on it may still be the first of several: a finger
  * is the pane's once it has stayed alone for a moment or lifted alone. Fingers that were
  * joined by others leave nothing in the terminal.
