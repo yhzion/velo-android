@@ -614,7 +614,10 @@ const UrlKept = struct {
 
 /// The wait for the answer to one request, and then for a view that shows what the
 /// server made of it. A floating layer's box (`AskedBox`) and a pane asked to float
-/// (`Core.floating`) are both kept by one, and it ends for both by these rules.
+/// (`Core.floating`) are both kept by one, and for both a view as new as the answer shows
+/// it (`shown`) and an answer is lost by the same time (`lost`). Which views end it
+/// differs: another session's view, or none, ends a box but not a pane's float, which
+/// only a view of its own session tells of (#607, `floatingOver`).
 const Wait = struct {
     /// The request, until its answer comes.
     request: ?u64,
@@ -1737,14 +1740,17 @@ pub const Core = struct {
     // is on its way, or while the held view may still tile the pane for being older than the
     // answer: the app shows it tiled until then, its menu still offers `Float` and `Float and
     // Minimize`, and the server would refuse the pane it floated. What is noted of a pane
-    // (`floating`) is the wait for its request, and it ends as a layer's box does (`asked`):
+    // (`floating`) is the wait for its request (`Wait`, as a layer's box in `asked` keeps)
+    // and the session it was asked in (#607). Only a Float asked in that session is held
+    // back (`floatAsked`). It ends so, unlike a layer's box by the views:
     //   - The answer: a refusal, an answer that names no revision, and one the held view is
     //     as new as end it. So does one that comes when the held view of the pane's session
     //     does not tile the pane. Else it waits for a view of that session (`settleFloating`).
     //   - A view of the pane's session as new as the answer, or one that tiles the pane no
     //     more: over, once the answer came. Another session's view, or none, says nothing of
     //     the pane: back on its session the core shows first the view its follow held, which
-    //     may be older than the answer and tile the pane still (#607). A request on its way
+    //     may be older than the answer and tile the pane still (#607). Another session's
+    //     view that draws the pane ends it: the pane's tab went there. A request on its way
     //     is waited for whatever the view: the pane is not asked again there and back.
     //   - The pane's session gone from the list: over, once the answer came.
     //   - The link: everything.
@@ -1755,17 +1761,19 @@ pub const Core = struct {
     /// its box starting at `at`, where a finger let go of the pane (#573). Nothing is sent
     /// for a pane that is asked already (`floatAsked`).
     fn floatPane(self: *Core, session: []const u8, block: []const u8, at: ?[2]f64) void {
-        if (self.floatAsked(block)) return;
+        if (self.floatAsked(session, block)) return;
         const bounds = if (at) |place| float_move.tornTo(place[0], place[1]) else float_move.floated;
         const payload = protocol.floatBlock(self.gpa, session, block, bounds) catch return;
         const request = self.next_id;
         if (self.sendRequest(protocol.methods.floatBlock, payload, .float_sent)) self.noteFloating(session, block, request);
     }
 
-    /// Whether `block` is noted as asked to float, unless the answer it waits for is lost:
-    /// the pane may be asked again then.
-    fn floatAsked(self: *Core, block: []const u8) bool {
+    /// Whether `block` is noted as asked to float in `session`, unless the answer it waits
+    /// for is lost: the pane may be asked again then. A note of another session is not this
+    /// one's: the pane's tab went to `session` meanwhile (#607), and the request is sent.
+    fn floatAsked(self: *Core, session: []const u8, block: []const u8) bool {
         const kept = self.floating.get(block) orelse return false;
+        if (!std.mem.eql(u8, kept.session, session)) return false;
         if (!kept.wait.lost(ds.nowMs(self.io))) return true;
         self.forgetFloating(block);
         return false;
@@ -1818,12 +1826,16 @@ pub const Core = struct {
 
     /// Whether the note of `block`, whose answer came, is over: the answer named no revision
     /// (a refusal too), or the held view is of the pane's session and is as new as the
-    /// answer or tiles the pane no more, or the session is listed no more. Another
-    /// session's view, or none, leaves the note: its session's view held on the way back
-    /// may be older than the answer (#607).
+    /// answer or tiles the pane no more, or another session's view draws the pane (its tab
+    /// went there), or the session is listed no more. Another session's view without the
+    /// pane, or none, leaves the note: its session's view held on the way back may be
+    /// older than the answer (#607).
     fn floatingOver(self: *const Core, block: []const u8, note: FloatNote) bool {
         if (note.wait.revision == null) return true;
-        if (self.view) |*v| if (std.mem.eql(u8, v.session, note.session)) return note.wait.shown(v.revision) or !tiles(v, block);
+        if (self.view) |*v| {
+            if (std.mem.eql(u8, v.session, note.session)) return note.wait.shown(v.revision) or !tiles(v, block);
+            if (placed(v, block)) return true;
+        }
         return !self.listed(note.session);
     }
 
@@ -1877,7 +1889,7 @@ pub const Core = struct {
                 if (own.len == 0) return;
                 return self.sendCommand(protocol.methods.setLayerState, protocol.setLayerState(gpa, session, own, "minimized", null));
             }
-            if (self.floatAsked(block)) return;
+            if (self.floatAsked(session, block)) return;
             const owned = gpa.dupe(u8, session) catch return;
             const request = self.next_id;
             self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block, float_move.floated), .{ .stash_floated = owned });
