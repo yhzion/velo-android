@@ -6875,6 +6875,32 @@ test "Core: a take on its way of a pane that goes on watched is timed no more, a
     try testing.expectEqual(@as(usize, 0), timedOf(core, .write));
 }
 
+test "Core: a take lost while its pane was shown again owes nothing once given up: a fit takes nothing, a touch does (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, other);
+    defer core.destroy();
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+    // Hidden and shown again while the take is on its way: a take is owed after it.
+    core.paneSurface(term_block, null, 0, 0);
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + after_ms));
+    // Given up as a refused one, which owes nothing: a fit takes nothing by itself.
+    core.command("{\"op\":\"fit\",\"block\":\"" ++ term_block ++ "\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, own_block));
+    core.command(touch_term);
+    try testing.expectEqual(@as(usize, 2), queued(core, own_block));
+}
+
 const read_status = protocol.methods.terminalProgramStatus;
 const read_title = protocol.methods.terminalTitle;
 
@@ -7308,6 +7334,51 @@ test "Core: a session followed no more, or shown from its follow, forgets its la
         try testing.expectEqual(@as(usize, 0), lateKept(core));
         try expectAwaitedHeld(core);
     }
+}
+
+test "Core: the answer to a followed session's view request sent after one given up forgets the late answer (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    const old = try followLost(core, a);
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 9, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+    }, true));
+    try testing.expectEqual(@as(usize, 0), lateKept(core));
+    // The old answer, newer still, is dropped all the same.
+    try answer(core, old, try tabsView(a, "session:b", 11, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .blocks = &.{"block:b2"} },
+    }, true));
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:b")).len);
+}
+
+test "Core: of two view requests given up in a row only the later one's late answer is taken (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingAnUpdate(&recorder, a);
+    defer core.destroy();
+    const first = try requestId(core, view_method, "\"session:b\"");
+    var now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":10}");
+    const second = try requestId(core, view_method, "\"session:b\"");
+    now = ageView(core, core_mod.view_lost_ms, 5_000);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 1), lateKept(core));
+    // The first one's answer is dropped; the second one's is taken.
+    try answer(core, first, try screenOfB(a, 9));
+    try testing.expectEqual(@as(?i64, 7), heldRevision(core));
+    try answer(core, second, try screenOfB(a, 10));
+    try testing.expectEqual(@as(?i64, 10), heldRevision(core));
+    try testing.expectEqual(@as(usize, 0), lateKept(core));
 }
 
 test "Core: a session that left the list without a destroy event is no longer followed" {
