@@ -2031,6 +2031,22 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) 
     return @intCast(shortcut.late_ms);
 }
 
+// ---- io.github.yhzion.velo.PaneOpenNative: opening a pane from its notification (rex/PaneOpen.zig, #603) ----
+//
+// The input and the answer cross as JSON (the shapes are in PaneOpen.zig).
+
+const pane_open = @import("rex/PaneOpen.zig");
+
+/// PaneOpenNative.open(input: String): String?  What opening a pane does next; null for input that
+/// is not of its shape, or without memory.
+export fn Java_io_github_yhzion_velo_PaneOpenNative_open(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = pane_open.open(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
 // ---- io.github.yhzion.velo.FloatMoveNative: moving a floating layer (rex/FloatMove.zig, #567) ----
 //
 // Pure decisions with no state, one axis at a time. A position and a size are fractions of the
