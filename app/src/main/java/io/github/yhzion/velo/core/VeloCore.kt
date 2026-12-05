@@ -10,6 +10,20 @@ object VeloCore {
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
     @JvmStatic external fun connect(core: Long, url: String, reconnectToken: String?)
+    // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
+    // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,
+    // dialsWhenSshReady and reconnectingSince, which write the values as they cross (`SshQuestionPoll.wire`).
+    /**
+     * How long until the next read of the SSH pool's questions, in ms; 0 for no read. A remote is one Int of
+     * [remotes] (its status's code and flags) and the Long at the same place of [reconnectingSince] (below 0: none).
+     */
+    @JvmStatic external fun questionPollMs(remotes: IntArray, reconnectingSince: LongArray, asking: Boolean, now: Long): Long
+    /** Whether a remote's first dial waits: for the node while [nodeStarting], and an [sshLogin]'s for the SSH pool until [sshReady]. */
+    @JvmStatic external fun firstDialWaits(sshLogin: Boolean, nodeStarting: Boolean, sshReady: Boolean): Boolean
+    /** Whether the SSH pool, now running, lets a waiting remote dial: an [sshLogin], unless the node it also waits for is [nodeStarting]. */
+    @JvmStatic external fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
+    /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
+    @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun destroy(core: Long)
     @JvmStatic external fun selectSession(core: Long, sessionId: String)

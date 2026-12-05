@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.sshHostPort
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -159,48 +160,69 @@ interface SshPool {
 data class SshDialState(val url: String, val status: String, val stoppedOn: String?, val waiting: Boolean = false, val reconnectingSince: Long? = null)
 
 /**
- * When a remote now in [status] entered `reconnecting`: [previous] while it stays there, [now]
- * when it just went there, null once it left. The core keeps `reconnecting` through its retries,
- * so the time is that of the link's drop.
+ * How a remote crosses to the core's question poll rules (`SshQuestionPoll.wire` in
+ * `native/src/rex/SshQuestionPoll.zig`, #580): one Int of bits, its status's code ([status]) in
+ * the low three and a flag each for an ssh login ([SSH]), a stop until Reconnect ([STOPPED],
+ * [mayReconnectAutomatically] false) and a first dial that waits ([WAITING]). A time crosses as a
+ * Long, [NO_TIME] for none; the poll comes back as a Long, [NO_POLL] for no read.
  */
-internal fun reconnectingSince(previous: Long?, status: String, now: Long): Long? =
-    if (status == "reconnecting") previous ?: now else null
+internal object SshPollWire {
+    const val SSH = 1 shl 3
+    const val STOPPED = 1 shl 4
+    const val WAITING = 1 shl 5
+    const val NO_TIME = -1L
+    const val NO_POLL = 0L
+
+    /** The code of the core's status [status] (`SshQuestionPoll.Status`); `other` (0) for `error` and any it does not name. */
+    fun status(status: String): Int = when (status) {
+        "idle" -> 1
+        "connecting" -> 2
+        "connected" -> 3
+        "reconnecting" -> 4
+        else -> 0
+    }
+
+    /** The bits of [remote]. */
+    fun bits(remote: SshDialState): Int = status(remote.status) or
+        (if (isSshLocator(remote.url)) SSH else 0) or
+        (if (!mayReconnectAutomatically(remote.stoppedOn)) STOPPED else 0) or
+        (if (remote.waiting) WAITING else 0)
+}
 
 /**
- * How often the pool's questions are read; null: not at all. Every [SshQuestions.POLL_MS] while
- * the user is [asking] (a question on screen is followed until the pool drops it) or a saved ssh
- * remote dials for the first time since it was connected (`connecting`, `idle`): an unknown host
- * key or a password is asked then. As often for [SshQuestions.RELOGIN_POLL_MS] after a remote
- * lost its link (`reconnecting` since [SshDialState.reconnectingSince], on the clock [now]): each
- * new login asks about the host key, and maybe a saved password answers it, so neither waits
- * the slow read. Every [SshQuestions.SLOW_POLL_MS] while ssh remotes only fail and retry: the
- * core keeps `error` or `reconnecting` through its next dial, so a retry is not seen, and a
- * saved password or host key still answers it within seconds (a question waits 120 s). Not at
- * all when every ssh remote is connected, stopped until Reconnect, or waiting to start: then
- * nothing can ask.
+ * When a remote now in [status] entered `reconnecting`: [previous] while it stays there, [now]
+ * when it just went there, null once it left (the core's rule, `SshQuestionPoll.reconnectingSince`).
  */
-internal fun questionPollMs(remotes: List<SshDialState>, asking: Boolean, now: Long = 0L): Long? {
-    if (asking) return SshQuestions.POLL_MS
-    val live = remotes.filter { isSshLocator(it.url) && it.status != "connected" && !it.waiting && mayReconnectAutomatically(it.stoppedOn) }
-    fun relogin(it: SshDialState) =
-        it.status == "reconnecting" && it.reconnectingSince != null && now - it.reconnectingSince < SshQuestions.RELOGIN_POLL_MS
-    return when {
-        live.any { it.status == "connecting" || it.status == "idle" || relogin(it) } -> SshQuestions.POLL_MS
-        live.isNotEmpty() -> SshQuestions.SLOW_POLL_MS
-        else -> null
-    }
+internal fun reconnectingSince(previous: Long?, status: String, now: Long): Long? =
+    VeloCore.reconnectingSince(previous ?: SshPollWire.NO_TIME, SshPollWire.status(status), now).takeIf { it >= 0 }
+
+/**
+ * How often the pool's questions are read, in ms; null: not at all. The core's rule
+ * (`SshQuestionPoll.pollMs`): often (300 ms) while the user is [asking] or a saved ssh remote
+ * dials for the first time, and for 30 s after one lost its link ([SshDialState.reconnectingSince],
+ * on the clock [now]); seldom (5 s) while ssh remotes only fail and retry; not at all when every
+ * ssh remote is connected, stopped until Reconnect, or waiting to start (#569: the wait's end is
+ * heard, [HostConnection.dial]). The app asks on each status change and at each read.
+ */
+internal fun questionPollMs(remotes: List<SshDialState>, asking: Boolean, now: Long): Long? {
+    val bits = IntArray(remotes.size) { SshPollWire.bits(remotes[it]) }
+    val since = LongArray(remotes.size) { remotes[it].reconnectingSince ?: SshPollWire.NO_TIME }
+    return VeloCore.questionPollMs(bits, since, asking, now).takeIf { it != SshPollWire.NO_POLL }
 }
 
 /**
  * Whether the first dial of the remote [url] waits: for the app's node, which is starting
- * ([nodeStarting]), or, for an ssh login, for the SSH pool to start ([sshReady]). A dial before
- * the pool runs would read "SSH is still starting" and wait for the core's retry.
+ * ([nodeStarting]), or, for an ssh login, for the SSH pool to start ([sshReady]). The core's rule
+ * (`SshQuestionPoll.firstDialWaits`).
  */
 internal fun firstDialWaits(url: String, nodeStarting: Boolean, sshReady: Boolean): Boolean =
-    nodeStarting || (isSshLocator(url) && !sshReady)
+    VeloCore.firstDialWaits(isSshLocator(url), nodeStarting, sshReady)
 
-/** Whether the SSH pool, now running, lets the waiting remote [url] dial: an ssh login, unless the node it also waits for is starting (its start dials it). */
-internal fun dialsWhenSshReady(url: String, nodeStarting: Boolean): Boolean = isSshLocator(url) && !nodeStarting
+/**
+ * Whether the SSH pool, now running, lets the waiting remote [url] dial: an ssh login, unless the
+ * node it also waits for is starting (its start dials it). The core's rule (`SshQuestionPoll.dialsWhenSshReady`).
+ */
+internal fun dialsWhenSshReady(url: String, nodeStarting: Boolean): Boolean = VeloCore.dialsWhenSshReady(isSshLocator(url), nodeStarting)
 
 /**
  * Reads the SSH pool's questions off the main thread and gives the main thread each list that
@@ -564,12 +586,6 @@ class SshQuestions(
     }
 
     companion object {
-        /** How often the queue is read while an ssh remote dials or a question waits ([questionPollMs]). */
-        const val POLL_MS = 300L
-        /** How often the queue is read while ssh remotes only fail and retry ([questionPollMs]). */
-        const val SLOW_POLL_MS = 5_000L
-        /** How long after a remote lost its link the queue is still read every [POLL_MS] ([questionPollMs]). */
-        const val RELOGIN_POLL_MS = 30_000L
         /** The longest a key install may take over a logged-in connection. */
         const val INSTALL_TIMEOUT_MS = 30_000
     }
