@@ -89,6 +89,33 @@ class HomeShortcutGateTest {
         assertEquals(0L, rules.inputs.last().sinceDial)
     }
 
+    @Test fun tryAgainOnAShownSessionWithoutItsScreenSelectsItAgain() {
+        compose.runOnIdle { conn.publish(UiState(status = "connected", session = "session:a")) }
+        // As the core's rule (Shortcut.zig, #558): a shown session whose tabs are not known is selected again, and
+        // late it stalls. The core asks the server for its screen when none is on its way.
+        var late = true
+        val rules = RecordingShortcutRules({ ShortcutTarget(remote.id, "session:a") }) {
+            ShortcutOpening(if (late) ShortcutStep.Stalled else ShortcutStep.SelectSession)
+        }
+        ShadowVeloCore.selected.clear()
+        show(rules)
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), ShadowVeloCore.selected)
+        late = false
+        compose.onNodeWithTag("shortcut-retry").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("session:a"), ShadowVeloCore.selected)
+        // Late once more (a state comes, the rule is asked again), and the next Try Again asks again.
+        late = true
+        compose.runOnIdle { conn.publish(UiState(status = "connected", session = "session:a", window = "window:x")) }
+        compose.waitForIdle()
+        late = false
+        compose.onNodeWithTag("shortcut-retry").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("session:a", "session:a"), ShadowVeloCore.selected)
+        assertEquals(emptyList<HostConnection>(), reconnects)
+    }
+
     @Test fun aChoiceAsksForNoDialAndCountsOn() {
         compose.runOnIdle { conn.publish(UiState(status = "connected")) }
         val rules = RecordingShortcutRules({ ShortcutTarget(remote.id, "session:a", "window:gone") }) {

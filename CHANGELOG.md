@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- A session that opened without its tabs because the remote failed to send them now asks for them again when you tap Try Again on its home screen shortcut, or tap the session in the sidebar.
+
 ## 2.26.0 - 2026-12-05
 
 ### Added

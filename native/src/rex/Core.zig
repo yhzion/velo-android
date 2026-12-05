@@ -1361,12 +1361,17 @@ pub const Core = struct {
     }
 
     /// Show `session` (a `session:<uuid>` id). The session shown until now stays attached:
-    /// its panes and their streams go, nothing is detached.
+    /// its panes and their streams go, nothing is detached. The shown session selected
+    /// again asks for its view once more when the core holds none, as after a `session.view`
+    /// that failed, and none is on its way (#558).
     pub fn selectSession(self: *Core, session: []const u8) void {
         self.lock.lock();
         defer self.release();
         if (self.quit or session.len == 0) return;
-        if (self.isSelected(session)) return;
+        if (self.isSelected(session)) {
+            if (self.view == null) self.showSelected();
+            return;
+        }
         // Before the list is known this is a wish; the bootstrap answer decides.
         if (self.ready and !self.exists(session)) return;
         self.auto_pick = true;

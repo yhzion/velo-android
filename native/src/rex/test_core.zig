@@ -5121,6 +5121,266 @@ test "Core: an attach the server refuses is reported and no other session is sho
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
 }
 
+// ------------------------------------------ a shown session's screen, asked again (#558)
+//
+// Showing a session asks for its view, and that request can fail. Selecting the shown
+// session again asks for it once more while the core holds no view of it and none is on
+// its way; it asks nothing while one is, or once it has one.
+
+/// The two tabs of `session:b` the tests below answer with, at `revision`. No terminals:
+/// nothing streams.
+fn screenOfB(a: std.mem.Allocator, revision: i64) ![]u8 {
+    return tabsView(a, "session:b", revision, "window:b1", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"}, .focused = "block:b1" },
+        .{ .window = "window:b2", .blocks = &.{"block:b2"} },
+    }, false);
+}
+
+/// `bootstrapped`, with `session:a` shown with its one tab and then `session:b` selected.
+/// The view `session:b` was followed with failed to come, so the view its selection asked
+/// for is the one that can bring its tabs: that request is left unanswered.
+fn showingWithoutScreen(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try answerAttach(core, try screenOfB(a, 7));
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+    core.selectSession("session:b");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expect(!try knowsTabs(recorder, a, "session:b"));
+    // The follow's request, then the selection's.
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    return core;
+}
+
+test "Core: a shown session whose screen request failed asks for it again when it is selected again (#558)" {
+    // The server's error, and its session_not_found for a session it still lists.
+    for ([_][]const u8{ "internal", "session_not_found" }) |code| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try showingWithoutScreen(&recorder, a);
+        defer core.destroy();
+
+        try answerError(core, try requestId(core, view_method, "\"session:b\""), code);
+        // Shown without its tabs, and nothing asks for them on its own.
+        try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+        try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+        try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+
+        // Selected again (the shortcut's Try Again, a tap on its header): asked once more.
+        core.selectSession("session:b");
+        try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+        // A tap while that one is on its way adds nothing, before its answer or after it.
+        core.selectSession("session:b");
+        try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
+        try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+        try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+        try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+        // The failure was reported once; session_not_found is left to the session's own event.
+        const reported: usize = if (std.mem.eql(u8, code, "internal")) 1 else 0;
+        try testing.expectEqual(reported, recorder.errors.items.len);
+    }
+}
+
+test "Core: taps on a shown session without its screen ask for it one request at a time (#558)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+
+    // Not answered yet (a slow server, or a link that died without a word): a tap, and
+    // another, wait for the request on its way.
+    core.selectSession("session:b");
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+
+    // Three taps after the failure: one request.
+    core.selectSession("session:b");
+    core.selectSession("session:b");
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    // It fails too: the next tap asks again.
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    // With its screen held, a tap asks nothing.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
+}
+
+test "Core: a shown session whose screen request the link took with it gets its screen from the next connection (#558)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.linkEnded();
+    }
+    // While the link is down a tap asks nothing.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 0), sent(core));
+    // The next connection's bootstrap names the shown session first, and its answer
+    // brings that session's view.
+    {
+        const text = try bootstrapText(core);
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.find(u8, text, "\"attach_session_ids\":[\"session:b\"") != null);
+    }
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:b","label":"b"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), try screenOfB(a, 9) });
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
+}
+
+test "Core: a screen asked for again that comes after the selection moved on covers no other session (#558)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try showingWithoutScreen(&recorder, a);
+    defer core.destroy();
+
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    const late = try requestId(core, view_method, "\"session:b\"");
+
+    // The user shows `session:a` before the answer comes: it is dropped, and `session:a`
+    // keeps its own tab.
+    core.selectSession("session:a");
+    try answer(core, late, try screenOfB(a, 8));
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqualStrings("window:a1", try recorder.lastString(a, "window"));
+    const own = try tabsOf(&recorder, a, "session:a");
+    try testing.expectEqual(@as(usize, 1), own.len);
+    try testing.expectEqualStrings("window:a1", field(own[0], "id"));
+
+    // Back on `session:b`, and away and back once more before the answer: only the
+    // request of the last selection is taken.
+    core.selectSession("session:b");
+    const stale = try requestId(core, view_method, "\"session:b\"");
+    core.selectSession("session:a");
+    core.selectSession("session:b");
+    const last = try requestId(core, view_method, "\"session:b\"");
+    try testing.expect(stale != last);
+    try answer(core, stale, try screenOfB(a, 8));
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    try answer(core, last, try screenOfB(a, 9));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
+}
+
+test "Core: a shown session selected again while its attach is on its way asks nothing more (#558)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+
+    // `session:b`'s attach is not answered yet: shown, it waits for that answer. (The
+    // follow's own view request, sent with the list, is not the selection's.)
+    try testing.expect(!attachedTo(core, "session:b"));
+    const follow_views = queuedFor(core, view_method, "session:b");
+    core.selectSession("session:b");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:b"));
+    try testing.expectEqual(follow_views, queuedFor(core, view_method, "session:b"));
+    // Selected again, twice: no second attach, and no view the attach answer brings anyway.
+    core.selectSession("session:b");
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:b"));
+    try testing.expectEqual(follow_views, queuedFor(core, view_method, "session:b"));
+
+    try answerAttach(core, try screenOfB(a, 7));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+/// What a fenced core that showed `session:m1` with a pane asks for across a reconnect,
+/// with the shown session selected `taps` times while its attach is answered no more
+/// (`resume_pending`: the panes and the view of the last connection stay meanwhile).
+const Resumed = struct { attaches_before: usize, views_before: usize, attaches: usize, views: usize, panes: usize };
+
+fn resumedWithTaps(recorder: *Recorder, a: std.mem.Allocator, taps: usize) !Resumed {
+    const core = try fencedList(recorder, a, null, &.{ "m1", "x1" });
+    defer core.destroy();
+    core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"" ++ me ++ "\",\"reconnect_token\":\"\"},\"api_revision\":18}");
+    var buf: [1024]u8 = undefined;
+    try answerAttach(core, try std.mem.replaceOwned(u8, a, try sizeView(&buf, 1, me), "session:a", "session:m1"));
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.linkEnded();
+    }
+    try answerFencedBootstrap(core, a, &.{ "m1", "x1" });
+    try testing.expectEqualStrings("session:m1", try recorder.lastString(a, "session"));
+    for (0..taps) |_| core.selectSession("session:m1");
+    const before: Resumed = .{
+        .attaches_before = queuedFor(core, "session.attach", "session:m1"),
+        .views_before = queuedFor(core, view_method, "session:m1"),
+        .attaches = 0,
+        .views = 0,
+        .panes = 0,
+    };
+    try answerAttach(core, try std.mem.replaceOwned(u8, a, try sizeView(&buf, 2, other), "session:a", "session:m1"));
+    return .{
+        .attaches_before = before.attaches_before,
+        .views_before = before.views_before,
+        .attaches = queuedFor(core, "session.attach", "session:m1"),
+        .views = queuedFor(core, view_method, "session:m1"),
+        .panes = counts(core).panes,
+    };
+}
+
+test "Core: the shown session selected again while a fenced reconnect resumes it asks nothing the resume does not (#558)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var plain_recorder: Recorder = .{};
+    defer plain_recorder.deinit();
+    const plain = try resumedWithTaps(&plain_recorder, a, 0);
+    var tapped_recorder: Recorder = .{};
+    defer tapped_recorder.deinit();
+    const tapped = try resumedWithTaps(&tapped_recorder, a, 3);
+
+    // The core still holds the last connection's view: the taps send nothing, and the
+    // resume's one attach brings the view.
+    try testing.expectEqual(@as(usize, 1), tapped.attaches_before);
+    try testing.expectEqual(@as(usize, 0), tapped.views_before);
+    // After its answer the core asks for what it asks for without the taps, and no more.
+    try testing.expectEqual(plain, tapped);
+    try testing.expectEqual(@as(usize, 1), tapped.panes);
+    try testing.expectEqual(@as(usize, 0), tapped_recorder.errors.items.len);
+}
+
 test "Core: a session that left the list without a destroy event is no longer followed" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
