@@ -18,6 +18,7 @@ const ds = @import("DataStream.zig");
 const size_rules = @import("SizeRules.zig");
 const balance = @import("Balance.zig");
 const float_move = @import("FloatMove.zig");
+const float_resize = @import("FloatResize.zig");
 const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
@@ -48,7 +49,7 @@ const ticket_wait_ms = 10_000;
 /// inside the WebSocket. After this much silence the core asks for the session list;
 /// with no message at all by `link_dead_ms` it drops the connection and reconnects.
 const link_probe_ms = 30_000;
-const link_dead_ms = 50_000;
+pub const link_dead_ms = 50_000;
 
 const pane_events = @import("PaneEvents.zig");
 
@@ -535,6 +536,39 @@ const UrlKept = struct {
     }
 };
 
+/// What the core keeps of the `session.resize_layer` requests of one floating layer
+/// (`Core.asked`): the box it asked last, the request while its answer has not come, and
+/// the box that waits for that answer.
+const AskedBox = struct {
+    /// What the layer's last request was sent with.
+    bounds: [4]f64,
+    /// That request, until its answer comes. One request of a layer is on its way at a
+    /// time: the server takes two that reach it together in either order.
+    request: ?u64,
+    /// When it was sent (`ds.nowMs`).
+    sent_ms: i64,
+    /// The session's revision with the box, once the server answered: a view as new shows
+    /// the box, or what came of it since.
+    revision: ?i64 = null,
+    /// The box to ask when the answer comes: the last one a move or a resize made while
+    /// the request was on its way.
+    next: ?[4]f64 = null,
+
+    /// Whether a view at `held` is as new as the answer: the view's own box is then the
+    /// one to build on.
+    fn shown(asked: AskedBox, held: i64) bool {
+        return if (asked.revision) |revision| held >= revision else false;
+    }
+
+    /// Whether the answer is waited for no more at `now`: the request has been on its way
+    /// for as long as a silent link is given (`link_dead_ms`). The server answers every
+    /// request, and the link this one went out on still talks, or it would have been
+    /// dropped: the answer is lost.
+    fn lost(asked: AskedBox, now: i64) bool {
+        return asked.request != null and now - asked.sent_ms >= link_dead_ms;
+    }
+};
+
 /// A pane move or an Undo that is one request: on success `block` is focused.
 const PaneMove = struct { session: []u8, block: []u8, select_gen: u64, serial: u64 };
 
@@ -593,6 +627,13 @@ const Pending = union(enum) {
     close,
     /// A user intent: only its error matters.
     command,
+    /// `session.resize_layer` of a floating layer's move or resize: its answer sends the box
+    /// that waited behind it, or says from which revision on a view shows the box
+    /// (`Core.asked`).
+    layer_box,
+    /// `session.float_block` of intent `float`, with the block it floats (`Core.floating`).
+    /// Owned.
+    float_sent: []u8,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
     /// none. Owned.
@@ -1063,6 +1104,16 @@ pub const Core = struct {
     /// once the session is newer (`undoMove`). Null until a move completes on this
     /// connection and selection, and again from the next move or Undo: an Undo has no redo.
     undo_revision: ?i64 = null,
+    /// What is kept of the `session.resize_layer` requests of a floating layer, by layer id
+    /// (owned keys): the box this device asked last while the held view may not show it,
+    /// which the layer's next move or resize builds on, and the one request of the layer
+    /// that is on its way with the box that waits behind it (#571, `layerBase`).
+    asked: std.StringHashMapUnmanaged(AskedBox) = .empty,
+    /// The panes of the selected session this device asked to float (intent `float`) that
+    /// the held view may still tile, by block id (owned keys), each with the revision its
+    /// answer named, null before the answer: a second `float` of one sends nothing (#573,
+    /// `floatPane`).
+    floating: std.StringHashMapUnmanaged(?i64) = .empty,
     /// Numbers the pane moves. Answers of an older move, or of an Undo (serial 0), leave
     /// `undo_revision` alone.
     move_serial: u64 = 0,
@@ -1235,6 +1286,9 @@ pub const Core = struct {
         self.demanded.deinit(gpa);
         self.attached.deinit(gpa);
         self.dropPicked();
+        self.asked.deinit(gpa);
+        self.forgetAllFloating();
+        self.floating.deinit(gpa);
         self.follows.deinit(gpa);
         self.leads.deinit(gpa);
         self.stashed.deinit(gpa);
@@ -1412,6 +1466,7 @@ pub const Core = struct {
             .minimize_pane => |block| if (self.sessionForCommand()) |session| self.minimizePane(session, block),
             .minimize_floating => |m| if (self.sessionForCommand()) |session| self.minimizeFloating(session, m.window, m.minimize),
             .move_layer => |m| if (self.sessionForCommand()) |session| self.moveLayer(session, m.layer, m.x, m.y),
+            .resize_layer => |r| if (self.sessionForCommand()) |session| self.resizeLayer(session, r.layer, r.w, r.h),
             .pane_watches => |value| self.setPaneWatches(value),
             .setting => |s| self.applySetting(s.key, s.value),
             .park => {
@@ -1451,8 +1506,9 @@ pub const Core = struct {
             .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
             .split => |s| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction)),
-            .float => |block| if (self.sessionForCommand()) |session|
-                self.sendCommand(protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block)),
+            // With a place, the pane was torn off its layout by its handle (#573): its box starts
+            // there, fitted as a move's is (`FloatMove.tornTo`). Without, the usual place.
+            .float => |f| if (self.sessionForCommand()) |session| self.floatPane(session, f.block, f.at),
             .dock => |block| if (self.sessionForCommand()) |session| {
                 const anchor = if (self.view) |*v| dockAnchor(v, block) else null;
                 if (anchor) |a| {
@@ -1551,6 +1607,67 @@ pub const Core = struct {
 
     const last_on_screen = "the tab's last pane on screen stays";
 
+    /// Intent `float`: one `session.float_block` for `block`, at the usual place or with
+    /// its box starting at `at`, where a finger let go of the pane (#573). A pane this
+    /// device already asked to float, while no view is as new as that answer and the held
+    /// one still tiles it, is asked for no second time: the app shows it tiled until then,
+    /// its menu still offers `Float`, and the server would refuse the pane it floated.
+    fn floatPane(self: *Core, session: []const u8, block: []const u8, at: ?[2]f64) void {
+        const gpa = self.gpa;
+        if (self.floating.contains(block)) return;
+        const bounds = if (at) |place| float_move.tornTo(place[0], place[1]) else float_move.floated;
+        const payload = protocol.floatBlock(gpa, session, block, bounds) catch return;
+        const owned = gpa.dupe(u8, block) catch return gpa.free(payload);
+        if (!self.sendRequest(protocol.methods.floatBlock, payload, .{ .float_sent = owned })) return gpa.free(owned);
+        // Without the note a second request could go out, which is what the server refuses: no harm more.
+        const noted = gpa.dupe(u8, block) catch return;
+        self.floating.put(gpa, noted, null) catch gpa.free(noted);
+    }
+
+    /// The server answered the `float` of `block`: refused, the pane may be asked again.
+    /// Taken, its answer names the revision from which a view shows the pane floating.
+    fn floatAnswered(self: *Core, block: []const u8, payload: ?json.Value, refused: bool) void {
+        const kept = self.floating.getPtr(block) orelse return;
+        const revision = if (refused) null else model.int(model.get(payload orelse .null, "revision"));
+        kept.* = revision;
+        const held: i64 = if (self.view) |v| v.revision else -1;
+        if (revision == null or held >= revision.?) self.forgetFloating(block);
+    }
+
+    /// The held view changed: a pane asked to float is noted no longer when the view is as
+    /// new as its answer, or tiles the pane no more.
+    fn settleFloating(self: *Core) void {
+        const view = self.view orelse return self.forgetAllFloating();
+        again: while (true) {
+            var kept = self.floating.iterator();
+            while (kept.next()) |kv| {
+                const shown = if (kv.value_ptr.*) |revision| view.revision >= revision else false;
+                if (!shown and tiles(&view, kv.key_ptr.*)) continue;
+                self.forgetFloating(kv.key_ptr.*);
+                continue :again;
+            }
+            return;
+        }
+    }
+
+    fn tiles(view: *const model.View, block: []const u8) bool {
+        for (view.windows) |w| if (w.layout) |l| {
+            if (layoutHas(l, block)) return true;
+        };
+        return false;
+    }
+
+    fn forgetFloating(self: *Core, block: []const u8) void {
+        if (self.floating.fetchRemove(block)) |kv| self.gpa.free(kv.key);
+    }
+
+    /// No pane is noted as asked to float: the view or the link they were asked with is gone.
+    fn forgetAllFloating(self: *Core) void {
+        var blocks = self.floating.keyIterator();
+        while (blocks.next()) |block| self.gpa.free(block.*);
+        self.floating.clearRetainingCapacity();
+    }
+
     /// Intent `minimizePane`: minimize the floating layer of `block`, or float a tiled
     /// `block` first and minimize the layer the answer names (`.stash_floated`).
     fn minimizePane(self: *Core, session: []const u8, block: []const u8) void {
@@ -1575,24 +1692,190 @@ pub const Core = struct {
                 return self.sendCommand(protocol.methods.setLayerState, protocol.setLayerState(gpa, session, own, "minimized", null));
             }
             const owned = gpa.dupe(u8, session) catch return;
-            return self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block), .{ .stash_floated = owned });
+            return self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block, float_move.floated), .{ .stash_floated = owned });
         }
     }
 
+    // A move keeps a layer's size and a resize keeps its place, and `session.resize_layer`
+    // takes both. The held view is older than a request by its way to the server and back:
+    // a resize let go right after a move would send the place the view still has, and put
+    // the layer back there for every client (#571). So the core keeps the box it last asked
+    // for a layer (`asked`) and builds the layer's next request on it, until the held view
+    // is as new as that request's answer.
+    //
+    // And the server takes the requests of one connection side by side: of two for one
+    // layer that reach it together, the later one is often taken first, and the earlier
+    // one's box is then the layer's. So one request of a layer is on its way at a time. A
+    // move or a resize made meanwhile changes the box that waits (`AskedBox.next`), which
+    // is built on like one that was asked, and the answer, a refusal too, sends it.
+    //
+    // Nothing of this reaches the state. What is kept ends so:
+    //   - The answer: the box that waits is asked. With none, the box asked is kept until
+    //     a view as new as the answer (it shows the box, or what another client made of it
+    //     since), and not at all when the server refused it or named no revision.
+    //   - A view that floats the layer no more, another session's view or none: the box
+    //     that waits is dropped, and so is a box whose answer came. A request on its way
+    //     is still waited for: on its way it is, whatever the view.
+    //   - The link: everything. Its answers come no more, and nothing is asked again.
+    //   - An answer that is lost (`AskedBox.lost`): everything of the layer, when its next
+    //     move or resize finds it so. Should the answer come that late before either does,
+    //     the box that waits is dropped and not asked: the screen went back to the server's
+    //     box long ago, and a size let go a minute before would be the layer's out of nowhere.
+
+    /// What is kept of `layer`, unless the answer it waits for is lost.
+    fn askedOf(self: *Core, layer: []const u8) ?*AskedBox {
+        const kept = self.asked.getPtr(layer) orelse return null;
+        if (!kept.lost(ds.nowMs(self.io))) return kept;
+        self.forgetAsked(layer);
+        return null;
+    }
+
+    /// The bounds a move or a resize of `layer` builds on, where the held view has `held`:
+    /// the box that waits for an answer, else the box this device asked while the view may
+    /// not show it, else the view's.
+    fn layerBase(self: *Core, layer: []const u8, held: [4]f64) [4]f64 {
+        const kept = self.askedOf(layer) orelse return held;
+        return kept.next orelse kept.bounds;
+    }
+
+    /// A move or a resize gives `layer` the box `to`: asked at once, or when the answer to
+    /// the layer's request on its way comes. The box on its way itself does not wait: the
+    /// server is about to have it.
+    fn askLayerBox(self: *Core, session: []const u8, layer: []const u8, to: [4]f64) void {
+        if (self.askedOf(layer)) |kept| if (kept.request != null) {
+            kept.next = if (std.mem.eql(f64, &to, &kept.bounds)) null else to;
+            return;
+        };
+        self.sendLayerBox(session, layer, to);
+    }
+
+    /// Send `session.resize_layer` that gives `layer` the box `to`, and keep it as the
+    /// layer's request on its way. A request that cannot be kept is not sent: it would not
+    /// be waited for. When nothing goes out nothing is kept of the layer, and its next
+    /// request builds on the view.
+    fn sendLayerBox(self: *Core, session: []const u8, layer: []const u8, to: [4]f64) void {
+        const gpa = self.gpa;
+        const kept = kept: {
+            const payload = protocol.resizeLayer(gpa, session, layer, to) catch break :kept null;
+            const slot = self.asked.getOrPut(gpa, layer) catch {
+                gpa.free(payload);
+                break :kept null;
+            };
+            if (!slot.found_existing) slot.key_ptr.* = gpa.dupe(u8, layer) catch {
+                self.asked.removeByPtr(slot.key_ptr);
+                gpa.free(payload);
+                return;
+            };
+            const request = self.next_id;
+            if (!self.sendRequest(protocol.methods.resizeLayer, payload, .layer_box)) break :kept null;
+            slot.value_ptr.* = .{ .bounds = to, .request = request, .sent_ms = ds.nowMs(self.io) };
+            break :kept slot.value_ptr;
+        };
+        if (kept == null) self.forgetAsked(layer);
+    }
+
+    /// The answer to the `session.resize_layer` with id `request`: `payload`, which a
+    /// refusal has none of. The layer has no request on its way now, so the box that waited
+    /// is asked, unless the answer was waited for no more (`AskedBox.lost`): that box is
+    /// dropped then, and the answer is otherwise taken as any.
+    /// With none waiting, a refusal ends the box that was asked. So does an answer without
+    /// a revision, and one the held view is as new as already: the server took a box it
+    /// had, and no view comes of it. Else the box waits for that view (`settleAsked`). Of
+    /// a layer the held view does not float, nothing is kept and nothing asked.
+    fn layerBoxAnswered(self: *Core, request: u64, payload: ?json.Value) void {
+        var all = self.asked.iterator();
+        while (all.next()) |kv| {
+            const kept = kv.value_ptr;
+            if (kept.request != request) continue;
+            const layer = kv.key_ptr.*;
+            if (kept.lost(ds.nowMs(self.io))) kept.next = null;
+            kept.request = null;
+            const view = if (self.view) |*v| v else return self.forgetAsked(layer);
+            if (!floatsWithBounds(view, layer)) return self.forgetAsked(layer);
+            if (kept.next) |next| {
+                // The held view floats the layer, so the session it is of is the one shown.
+                const session = self.selected orelse return self.forgetAsked(layer);
+                return self.sendLayerBox(session, layer, next);
+            }
+            kept.revision = model.int(model.get(payload orelse .null, "revision"));
+            if (kept.revision == null or kept.shown(view.revision)) self.forgetAsked(layer);
+            return;
+        }
+    }
+
+    /// The held view changed, or there is none any more. Of a layer it does not float on
+    /// screen nothing waits to be asked. A box whose answer came is over then, and when
+    /// the view is as new as the answer. A request on its way is waited for regardless.
+    fn settleAsked(self: *Core) void {
+        again: while (true) {
+            var all = self.asked.iterator();
+            while (all.next()) |kv| {
+                const kept = kv.value_ptr;
+                const view: ?*const model.View = if (self.view) |*v| (if (floatsWithBounds(v, kv.key_ptr.*)) v else null) else null;
+                if (view == null) kept.next = null;
+                if (kept.request != null) continue;
+                if (view) |v| if (!kept.shown(v.revision)) continue;
+                self.forgetAsked(kv.key_ptr.*);
+                continue :again;
+            }
+            return;
+        }
+    }
+
+    fn floatsWithBounds(view: *const model.View, layer: []const u8) bool {
+        for (view.windows) |w| for (w.floating) |f| {
+            if (std.mem.eql(u8, f.layer, layer)) return f.bounds != null;
+        };
+        return false;
+    }
+
+    fn forgetAsked(self: *Core, layer: []const u8) void {
+        if (self.asked.fetchRemove(layer)) |kv| self.gpa.free(kv.key);
+    }
+
+    /// Nothing is kept: the link the requests were sent on is gone.
+    fn forgetAllAsked(self: *Core) void {
+        var layers = self.asked.keyIterator();
+        while (layers.next()) |layer| self.gpa.free(layer.*);
+        self.asked.clearRetainingCapacity();
+    }
+
     /// Intent `moveLayer`: `session.resize_layer` that puts the floating layer `layer` at
-    /// (`x`, `y`) with the size the server gave it (#567). The place is fitted first
-    /// (`FloatMove.moved`): the server refuses bounds that leave the window, and every client
-    /// of the session shares them. Nothing is sent for a layer the held view does not draw,
-    /// one without bounds, or a place the layer is at already.
+    /// (`x`, `y`) with the size it has (#567): the server's, or the one this device asked
+    /// last (`layerBase`). The place is fitted first (`FloatMove.moved`): the server refuses
+    /// bounds that leave the window, and every client of the session shares them. It waits
+    /// for the answer to a request of the layer that is on its way (`askLayerBox`). Nothing
+    /// is sent for a layer the held view does not draw, one without bounds, or a place the
+    /// layer is at, or was asked to, already.
     fn moveLayer(self: *Core, session: []const u8, layer: []const u8, x: f64, y: f64) void {
         if (layer.len == 0) return;
         const view = self.view orelse return;
         for (view.windows) |w| for (w.floating) |f| {
             if (!std.mem.eql(u8, f.layer, layer)) continue;
-            const bounds = f.bounds orelse return;
+            const bounds = self.layerBase(layer, f.bounds orelse return);
             const to = float_move.moved(bounds, x, y);
             if (to[0] == bounds[0] and to[1] == bounds[1]) return;
-            return self.sendCommand(protocol.methods.resizeLayer, protocol.resizeLayer(self.gpa, session, layer, to));
+            return self.askLayerBox(session, layer, to);
+        };
+    }
+
+    /// Intent `resizeLayer`: `session.resize_layer` that gives the floating layer `layer` the
+    /// size (`w`, `h`) at the place it has (#571): the server's, or the one this device asked
+    /// last (`layerBase`). The size is fitted first (`FloatResize.sized`): the server refuses
+    /// bounds that leave the window, and every client of the session shares them. The server
+    /// grows and shrinks the panes of a layer with a split with it. It waits for the answer
+    /// to a request of the layer that is on its way (`askLayerBox`). Nothing is sent for a
+    /// layer the held view does not draw, one without bounds, a size that leaves a side none,
+    /// or the size the layer has, or was asked to have, already.
+    fn resizeLayer(self: *Core, session: []const u8, layer: []const u8, w: f64, h: f64) void {
+        if (layer.len == 0) return;
+        const view = self.view orelse return;
+        for (view.windows) |win| for (win.floating) |f| {
+            if (!std.mem.eql(u8, f.layer, layer)) continue;
+            const bounds = self.layerBase(layer, f.bounds orelse return);
+            const to = float_resize.sized(bounds, w, h) orelse return;
+            if (to[2] == bounds[2] and to[3] == bounds[3]) return;
+            return self.askLayerBox(session, layer, to);
         };
     }
 
@@ -3387,8 +3670,11 @@ pub const Core = struct {
         self.gpa.free(self.server_version);
         self.server_version = &.{};
         self.control_api_revision = null;
+        self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
+        // Their answers come no more, and the server may never have had them.
+        self.forgetAllAsked();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
         self.view_again = false;
@@ -3432,6 +3718,7 @@ pub const Core = struct {
                 gpa.free(question.cwd);
             },
             .attach, .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
+            .float_sent => |block| gpa.free(block),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -4064,6 +4351,14 @@ pub const Core = struct {
             },
             .close => if (err) |e| self.noteCloseError(e),
             .command => if (err) |e| self.noteResponseError(e),
+            .layer_box => {
+                self.layerBoxAnswered(request_id, payload);
+                if (err) |e| self.noteResponseError(e);
+            },
+            .float_sent => |block| {
+                self.floatAnswered(block, payload, err != null);
+                if (err) |e| self.noteResponseError(e);
+            },
             .focus_picked => |serial| {
                 if (err) |e| self.noteResponseError(e);
                 const p = if (self.picked) |*p| p else return;
@@ -4803,8 +5098,11 @@ pub const Core = struct {
         self.view_inflight = false;
         self.view_again = false;
         self.dropPicked();
+        self.forgetAllFloating();
         // The last move was in this view: no Undo for another session.
         self.forgetMove();
+        // Nor a box that waits to be asked of its layers, or waits for a view of them.
+        self.settleAsked();
         self.reconcile(null, false);
     }
 
@@ -5057,6 +5355,8 @@ pub const Core = struct {
         if (self.view_arena) |old| old.deinit();
         self.view_arena = arena;
         self.dirty = true;
+        self.settleFloating();
+        self.settleAsked();
         // A new view: its active tab is the server's word, until a pick is written over it.
         if (self.picked) |*p| {
             p.written = false;

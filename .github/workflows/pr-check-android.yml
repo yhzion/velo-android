@@ -29,6 +29,7 @@ on:
       - 'native/src/jni.zig'
       - 'native/src/jni_rail.zig'
       - 'native/src/rex/FloatMove.zig'
+      - 'native/src/rex/FloatResize.zig'
       - 'native/src/rex/Shortcut.zig'
       - 'native/src/rex/SshQuestionPoll.zig'
       - 'native/src/input/**'
@@ -61,7 +62,9 @@ defaults:
 jobs:
   unit-test:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
+    # Runs on the yhzion workstation's self-hosted runner (velo-ws); its service unit sets
+    # ANDROID_HOME and JAVA_HOME_25_X64, the names the ubuntu-24.04 image used to export.
+    runs-on: [self-hosted, linux]
     # A run takes 3 to 4 minutes. gradle-retry.sh may run the tests five times and wait 12
     # minutes between them, up to 15 when a server asks for longer with Retry-After (#221).
     timeout-minutes: 45

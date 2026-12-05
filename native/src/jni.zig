@@ -2036,7 +2036,8 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) 
 // Pure decisions with no state, one axis at a time. A position and a size are fractions of the
 // pane area, as the state gives a floating pane's box; a travel, an extent and a reach are px. A
 // place crosses as the code of float_move.Place as the screen shows it (left or top 0, centre 1,
-// right or bottom 2), or `no_place` between places.
+// right or bottom 2), or `no_place` between places. The last four are a tiled pane's way off its
+// layout into that move (#573).
 
 const float_move = @import("rex/FloatMove.zig");
 
@@ -2065,4 +2066,64 @@ export fn Java_io_github_yhzion_velo_FloatMoveNative_step(_: Env, _: c.jclass, p
 /// The nearest place, as where the box starts there (`float_move.settle`).
 export fn Java_io_github_yhzion_velo_FloatMoveNative_settle(_: Env, _: c.jclass, position: c.jfloat, size: c.jfloat) callconv(.c) c.jfloat {
     return @floatCast(float_move.settle(position, size));
+}
+
+/// FloatMoveNative.floated(): Float
+/// The usual floating size, the same each way: what a pane torn off its layout is drawn at (`float_move.floated_size`, #573).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_floated(_: Env, _: c.jclass) callconv(.c) c.jfloat {
+    return @floatCast(float_move.floated_size);
+}
+
+/// FloatMoveNative.torn(was: Boolean, dx: Float, dy: Float, density: Float): Boolean
+/// Whether a pane pulled by its handle is off its layout (`float_move.torn`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_torn(_: Env, _: c.jclass, was: c.jboolean, dx: c.jfloat, dy: c.jfloat, density: c.jfloat) callconv(.c) c.jboolean {
+    return @intFromBool(float_move.torn(was != 0, dx, dy, density));
+}
+
+/// FloatMoveNative.give(along: Float, across: Float, limit: Float): Float
+/// How far a pane that has not come off moves with the finger along one axis, in px (`float_move.give`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_give(_: Env, _: c.jclass, along: c.jfloat, across: c.jfloat, limit: c.jfloat) callconv(.c) c.jfloat {
+    return @floatCast(float_move.give(along, across, limit));
+}
+
+/// FloatMoveNative.under(finger: Float, extent: Float, size: Float, along: Float, inset: Float, mirrored: Boolean): Float
+/// Where a box starts when a finger holds it, before it is fitted (`float_move.under`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_under(_: Env, _: c.jclass, finger: c.jfloat, extent: c.jfloat, size: c.jfloat, along: c.jfloat, inset: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_move.under(finger, extent, size, along, inset, mirrored != 0));
+}
+
+// ---- io.github.yhzion.velo.FloatResizeNative: resizing a floating layer (rex/FloatResize.zig, #571) ----
+//
+// Pure decisions with no state, one axis at a time. An origin, a size and a least are fractions
+// of the pane area, as the state gives a floating pane's box; a travel, an extent and a reach
+// are px. A stop crosses as the code of float_resize.Stop (the middle line 0, the end edge 1),
+// or `no_stop` off both.
+
+const float_resize = @import("rex/FloatResize.zig");
+
+const no_stop: c.jint = -1;
+
+/// FloatResizeNative.least(extent: Float, density: Float, down: Boolean): Float
+/// The least size on an axis extent px long, as a fraction of it (`float_resize.least`).
+export fn Java_io_github_yhzion_velo_FloatResizeNative_least(_: Env, _: c.jclass, extent: c.jfloat, density: c.jfloat, down: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_resize.least(extent, density, down != 0));
+}
+
+/// FloatResizeNative.drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, least: Float, mirrored: Boolean): Float
+/// The size a finger's drag of the grip gives a box that starts at origin (`float_resize.drag`).
+export fn Java_io_github_yhzion_velo_FloatResizeNative_drag(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, travel: c.jfloat, extent: c.jfloat, reach: c.jfloat, least: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_resize.drag(origin, size, travel, extent, reach, least, mirrored != 0));
+}
+
+/// FloatResizeNative.stop(origin: Float, size: Float, least: Float): Int
+/// The stop the box's moving edge is on, or no_stop (`float_resize.stopAt`).
+export fn Java_io_github_yhzion_velo_FloatResizeNative_stop(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, least: c.jfloat) callconv(.c) c.jint {
+    const stop = float_resize.stopAt(origin, size, least) orelse return no_stop;
+    return @intFromEnum(stop);
+}
+
+/// FloatResizeNative.step(origin: Float, size: Float, least: Float, larger: Boolean): Float
+/// The next of the box's sizes that is larger, or smaller; size itself when there is none (`float_resize.step`).
+export fn Java_io_github_yhzion_velo_FloatResizeNative_step(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, least: c.jfloat, larger: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_resize.step(origin, size, least, larger != 0));
 }

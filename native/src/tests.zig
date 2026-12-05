@@ -16,6 +16,8 @@ test {
     _ = @import("rex/Balance.zig");
     // Where a floating layer may be moved to, and the places it snaps to (#567).
     _ = @import("rex/FloatMove.zig");
+    // How small and how large a floating layer may get, and the lines its edge snaps to (#571).
+    _ = @import("rex/FloatResize.zig");
     // Its pure part only: the rest needs the Android library.
     _ = @import("sys/ssh.zig");
     // When the SSH pool's questions are read, and when a first dial waits (#580).

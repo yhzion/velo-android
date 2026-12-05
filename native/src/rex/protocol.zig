@@ -385,14 +385,20 @@ pub fn resizePane(gpa: Allocator, session: Id, resize: SplitResize) Allocator.Er
     return b.finish();
 }
 
-pub fn floatBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
+/// `session.float_block`: `block` leaves its tiled layout for a floating layer of its own
+/// with `bounds`, `[x, y, w, h]` as fractions of its window: `FloatMove.floated` where no
+/// place is said, `FloatMove.tornTo` for a pane torn off to a place (#573). The server
+/// refuses bounds that do not lie inside the window, as `resizeLayer`'s.
+pub fn floatBlock(gpa: Allocator, session: Id, block: Id, bounds: [4]f64) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.field("block_id", block);
     b.key("bounds");
-    b.raw("[0.15,0.15,0.7,0.7]");
+    b.beginArray();
+    for (bounds) |v| b.number(v);
+    b.endArray();
     b.end();
     return b.finish();
 }
@@ -411,7 +417,8 @@ pub fn setLayerState(gpa: Allocator, session: Id, layer: Id, state: []const u8, 
 }
 
 /// `session.resize_layer`: the floating layer's new `[x, y, w, h]`, fractions of its window.
-/// The server refuses bounds that do not lie inside the window (`FloatMove.moved` fits them).
+/// The server refuses bounds that do not lie inside the window (`FloatMove.moved` and
+/// `FloatResize.sized` fit them).
 pub fn resizeLayer(gpa: Allocator, session: Id, layer: Id, bounds: [4]f64) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
@@ -1037,11 +1044,16 @@ pub const Intent = union(enum) {
     /// Move the floating layer `layer` of the selected session to (`x`, `y`), fractions of its
     /// window; its size stays (#567).
     move_layer: struct { layer: Id, x: f64, y: f64 },
+    /// Give the floating layer `layer` of the selected session the size (`w`, `h`), fractions of
+    /// its window; its place stays (#571).
+    resize_layer: struct { layer: Id, w: f64, h: f64 },
     resize_pane: SplitResize,
     /// Give every tiled pane of tab `window` of the selected session the same area (#324).
     balance_splits: Id,
     split: struct { block: Id, direction: SplitDirection },
-    float: Id,
+    /// Float `block` of the selected session: at the usual place, or with its box starting
+    /// at `at` (x, y), fractions of its window, where a finger let go of it (#573).
+    float: struct { block: Id, at: ?[2]f64 },
     dock: Id,
     /// Move `block` to the `direction` side of the tiled block `anchor`, in any tab of the
     /// selected session. `direction` is the server's structure, not the screen's.
@@ -1110,9 +1122,9 @@ pub const UndoMove = union(enum) {
 };
 
 /// ops: restorePane{session,window,block,focus?}, minimizePane{block}, minimizeFloating{window,minimize},
-/// moveLayer{layer,x,y},
-/// split{block,dir:"left"|"right"|"above"|"below"}, float, dock, zoom, unzoom, close, focus, fit,
-/// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
+/// moveLayer{layer,x,y}, resizeLayer{layer,w,h},
+/// split{block,dir:"left"|"right"|"above"|"below"}, float{block,x?,y?}, dock, zoom, unzoom, close,
+/// focus, fit, touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
@@ -1125,7 +1137,9 @@ pub const UndoMove = union(enum) {
 /// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
-/// ratio outside (0, 1) and a moveLayer to an x or y that is not finite; a paste without
+/// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
+/// and y or with one that is not finite, and a resizeLayer to a
+/// w or h that is not finite or not above 0; a paste without
 /// `confirmed` is not confirmed. Everything returned
 /// lives in `arena`.
 pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
@@ -1135,7 +1149,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1167,13 +1181,26 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             if (!std.math.isFinite(x) or !std.math.isFinite(y)) return .unknown;
             return .{ .move_layer = .{ .layer = model.str(model.get(root, "layer")) orelse return .unknown, .x = x, .y = y } };
         },
+        .resizeLayer => {
+            const w = model.num(model.get(root, "w")) orelse return .unknown;
+            const h = model.num(model.get(root, "h")) orelse return .unknown;
+            if (!std.math.isFinite(w) or !std.math.isFinite(h) or !(w > 0) or !(h > 0)) return .unknown;
+            return .{ .resize_layer = .{ .layer = model.str(model.get(root, "layer")) orelse return .unknown, .w = w, .h = h } };
+        },
         .paneWatches => return .{ .pane_watches = model.get(root, "panes") orelse return .unknown },
         .split => {
             const dir = model.str(model.get(root, "dir")) orelse "right";
             const direction: SplitDirection = std.meta.stringToEnum(SplitDirection, dir) orelse return .unknown;
             return .{ .split = .{ .block = block orelse return .unknown, .direction = direction } };
         },
-        .float => return .{ .float = block orelse return .unknown },
+        .float => {
+            const x = model.get(root, "x");
+            const y = model.get(root, "y");
+            if (x == null and y == null) return .{ .float = .{ .block = block orelse return .unknown, .at = null } };
+            const at = [2]f64{ model.num(x) orelse return .unknown, model.num(y) orelse return .unknown };
+            if (!std.math.isFinite(at[0]) or !std.math.isFinite(at[1])) return .unknown;
+            return .{ .float = .{ .block = block orelse return .unknown, .at = at } };
+        },
         .dock => return .{ .dock = block orelse return .unknown },
         .movePane => return .{ .move_pane = .{
             .block = block orelse return .unknown,

@@ -4,21 +4,22 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.26.0 - 2026-12-05
+
 ### Added
 
 - Drag a floating pane's handle to move it inside its tab. It snaps to the edges and the middle, and every device on the session shows the move. A screen reader moves it a place at a time.
-- A floating window split into several panes now has a divider between them. Drag it, or use a screen reader, to change their sizes as in a tiled split.
+- A floating pane split into several panes now has a divider between them. Drag it, or use a screen reader, to change their sizes as in a tiled split.
+- Drag the arc at the corner of the selected floating pane to resize it. Its edge snaps to the tab's edge and middle, and every device on the session shows it. A screen reader resizes it by steps.
+- Drag a tiled pane's handle to float it. Past a short pull it comes off at the floating size and follows your finger. Let go to place it, as when you move a floating pane.
 
 ### Changed
 
 - Swipe left or right with three fingers in the terminal to move one tab in sidebar order, across sessions and connected remotes.
 
 ### Fixed
-
 - A tab with a floating pane now dims its tiled panes only while the floating pane takes the keys. A tiled pane you select, and its edge, stay at full strength.
-
 - An SSH remote no longer waits 120 s and fails when Velo starts with its Tailscale node on. Velo asks about a new host key, or goes on past a known one, as soon as the node runs.
-
 - Canceling an SSH question (a host key, a password or a code) now says that you canceled the sign-in. It no longer reads as if the question went unanswered.
 
 ## 2.25.0 - 2026-12-05

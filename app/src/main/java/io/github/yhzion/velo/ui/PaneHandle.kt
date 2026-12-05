@@ -58,6 +58,24 @@ internal enum class PaneStep(val label: String) {
 }
 
 /**
+ * A drag of a pane's handle, between its tap and its long press ([detectHandleGestures]): a floating pane's move
+ * ([PaneHandleMove]) or a tiled pane's way off its layout ([PaneHandleTear]). [fingers] counts second fingers anywhere
+ * in the tab ([WindowPanes]): a change ends a drag.
+ */
+internal interface HandleDrag {
+    val fingers: IntState
+    /**
+     * The finger passed the touch slop, before the long press. [root] is where it went down, in root coordinates, and
+     * [hold] where that is on the pane, in px from the middle of the pane's top edge.
+     */
+    fun begin(root: Offset, hold: Offset)
+    /** The finger is [travel] px of the screen from where it went down. */
+    fun drag(travel: Offset)
+    /** The finger lifted ([dropped]), or the drag was cut short, by a second finger or a touch the handle lost. */
+    fun end(dropped: Boolean)
+}
+
+/**
  * What the handle of a floating pane does besides (#567): a drag moves the pane in its tab. [onBegin] as the finger
  * passes the touch slop, before the long press; [onDrag] with how far the finger is from where it went down, in px
  * of the screen; [onEnd] when it lifts (true) or the drag is cut short, by a second finger or a touch the handle
@@ -70,17 +88,37 @@ internal class PaneHandleMove(
     val onEnd: (dropped: Boolean) -> Unit,
     val onStep: (PaneStep) -> Boolean,
     val place: () -> String?,
-    val fingers: IntState,
-)
+    override val fingers: IntState,
+) : HandleDrag {
+    override fun begin(root: Offset, hold: Offset) = onBegin()
+    override fun drag(travel: Offset) = onDrag(travel)
+    override fun end(dropped: Boolean) = onEnd(dropped)
+}
+
+/**
+ * What the handle of a tiled pane does besides (#573): a drag pulls the pane off its layout, to float where the finger
+ * lets go ([rememberFloatTear]). The same drag as a floating pane's move, and no action of a screen reader's: the
+ * menu's `Float` is its way. [onBegin], [onDrag] and [onEnd] are [HandleDrag]'s.
+ */
+internal class PaneHandleTear(
+    val onBegin: (root: Offset, hold: Offset) -> Unit,
+    val onDrag: (travel: Offset) -> Unit,
+    val onEnd: (dropped: Boolean) -> Unit,
+    override val fingers: IntState,
+) : HandleDrag {
+    override fun begin(root: Offset, hold: Offset) = onBegin(root, hold)
+    override fun drag(travel: Offset) = onDrag(travel)
+    override fun end(dropped: Boolean) = onEnd(dropped)
+}
 
 // The divider between two splits has a touch band that reaches 16dp into each pane. The handle's
 // touch target starts below it, so that no touch is shared with dragging a divider.
 private val HandleTop = 16.dp
 private val HandleTarget = DpSize(48.dp, 32.dp)
-private val HandlePill = DpSize(32.dp, 4.dp)
+internal val HandlePill = DpSize(32.dp, 4.dp)
 /** How far down a pane's top edge the handle's touch target reaches; what a row of capsules at a top corner stays below. */
 internal val PaneHandleStrip = HandleTop + HandleTarget.height
-private const val HandleAlpha = 0.45f
+internal const val HandleAlpha = 0.45f
 
 /**
  * The handle near the top of a pane: a tap opens the pane's menu and a long press starts moving it.
@@ -88,12 +126,14 @@ private const val HandleAlpha = 0.45f
  * It is the last child of the pane, so that it lies above the terminal view and takes its touches.
  * [label] is the pane's name; [haptics] is the Haptic feedback setting. [onMoveToTab], when given, is
  * the handle's `Move Pane to Tab…` action for a screen reader. [move], for a floating pane, makes a drag of the
- * handle move the pane in its tab (#567), and gives a screen reader an action for each way; a tiled pane's handle has
- * none, and its tap and long press are as they were.
+ * handle move the pane in its tab (#567), and gives a screen reader an action for each way. [tear], for a tiled pane
+ * that may float, makes a drag pull the pane off its layout (#573), with no action more. A handle with neither has
+ * no drag, and in all three its tap and long press mean the same.
  */
 @Composable
 internal fun BoxScope.PaneHandle(
     label: String, haptics: Boolean, onTap: () -> Unit, onLongPress: (Offset) -> Unit, onMoveToTab: (() -> Unit)? = null, move: PaneHandleMove? = null,
+    tear: PaneHandleTear? = null,
 ) {
     val view = LocalView.current
     val tap by rememberUpdatedState(onTap)
@@ -101,6 +141,7 @@ internal fun BoxScope.PaneHandle(
     val moveToTab by rememberUpdatedState(onMoveToTab)
     val feel by rememberUpdatedState(haptics)
     val moving by rememberUpdatedState(move)
+    val dragging by rememberUpdatedState<HandleDrag?>(move ?: tear)
     var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val pressed: (Offset) -> Unit = { at ->
         if (feel) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -110,10 +151,13 @@ internal fun BoxScope.PaneHandle(
     Box(
         Modifier.align(Alignment.TopCenter).offset(y = HandleTop).size(HandleTarget)
             .onGloballyPositioned { placed = it }
-            // Two detectors, chosen by whether the handle moves its pane: a tiled pane's stays the library's own.
-            .pointerInput(move != null) {
-                if (move == null) detectTapGestures(onTap = { tap() }, onLongPress = pressed)
-                else detectHandleGestures(onTap = { tap() }, onLongPress = pressed, move = { moving })
+            // Two detectors, chosen by whether a drag of the handle means something: without one it stays the library's own.
+            .pointerInput(move != null, tear != null) {
+                if (move == null && tear == null) detectTapGestures(onTap = { tap() }, onLongPress = pressed)
+                else detectHandleGestures(onTap = { tap() }, onLongPress = pressed, drag = { dragging },
+                    toRoot = { at -> placed?.takeIf { it.isAttached }?.localToRoot(at) ?: at },
+                    // The target is centred on the pane, [HandleTop] below its top edge.
+                    hold = { at -> Offset(at.x - size.width / 2f, HandleTop.toPx() + at.y) })
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -128,21 +172,35 @@ internal fun BoxScope.PaneHandle(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(HandlePill).background(VeloTheme.colors.backdrop.text.copy(alpha = HandleAlpha), rounded(HandlePill.height / 2)))
+        HandlePillMark()
     }
 }
 
+@Composable
+private fun HandlePillMark() {
+    Box(Modifier.size(HandlePill).background(VeloTheme.colors.backdrop.text.copy(alpha = HandleAlpha), rounded(HandlePill.height / 2)))
+}
+
+/** The handle's pill alone, where [PaneHandle] draws it, with no touch and no name: on the picture of a pane torn off its layout ([TornPanes]). */
+@Composable
+internal fun BoxScope.HandleMark() {
+    Box(Modifier.align(Alignment.TopCenter).offset(y = HandleTop).size(HandleTarget), contentAlignment = Alignment.Center) { HandlePillMark() }
+}
+
 /**
- * The gestures of a floating pane's handle (#567): a tap and a long press as [detectTapGestures] gives them, and
- * between the two a drag. A finger that passes the touch slop before the long press drags the pane ([move]) until it
- * lifts; one that stays is a tap when it lifts in time and a long press when it does not. A second finger, on the
- * handle or anywhere in the tab ([PaneHandleMove.fingers]), ends a drag with nothing moved, as it ends a split's.
+ * The gestures of a handle whose drag means something (#567, #573): a tap and a long press as [detectTapGestures]
+ * gives them, and between the two a drag. A finger that passes the touch slop before the long press drags the pane
+ * ([drag]) until it lifts; one that stays is a tap when it lifts in time and a long press when it does not. A second
+ * finger, on the handle or anywhere in the tab ([HandleDrag.fingers]), ends a drag with nothing done, as it ends a
+ * split's. [toRoot] and [hold] say where the finger went down, for [HandleDrag.begin].
  */
-private suspend fun PointerInputScope.detectHandleGestures(onTap: () -> Unit, onLongPress: (Offset) -> Unit, move: () -> PaneHandleMove?) {
+private suspend fun PointerInputScope.detectHandleGestures(
+    onTap: () -> Unit, onLongPress: (Offset) -> Unit, drag: () -> HandleDrag?, toRoot: (Offset) -> Offset, hold: (Offset) -> Offset,
+) {
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
-        val fingers = move()?.fingers
+        val fingers = drag()?.fingers
         val generation = fingers?.intValue
         var travel = Offset.Zero
         // What the press became before the long press was due: a tap (true), a drag (false), or nothing (null).
@@ -179,11 +237,11 @@ private suspend fun PointerInputScope.detectHandleGestures(onTap: () -> Unit, on
             }
             tapped == true -> onTap()
             else -> {
-                val drag = move() ?: return@awaitEachGesture
+                val dragged = drag() ?: return@awaitEachGesture
                 var dropped = false
-                drag.onBegin()
+                dragged.begin(toRoot(down.position), hold(down.position))
                 try {
-                    drag.onDrag(travel)
+                    dragged.drag(travel)
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.singleOrNull()
@@ -194,10 +252,10 @@ private suspend fun PointerInputScope.detectHandleGestures(onTap: () -> Unit, on
                             dropped = true
                             break
                         }
-                        drag.onDrag(travel)
+                        dragged.drag(travel)
                     }
                 } finally {
-                    drag.onEnd(dropped)
+                    dragged.end(dropped)
                 }
             }
         }
