@@ -81,7 +81,8 @@ class CoreEnv(
  * the host key changed, …) stops the core until the user's [reconnect]; [redial] leaves it stopped.
  * One more [reconnect] comes without a tap: a remote stopped on `key_refused` is reconnected once
  * when the key list the pool offers changes ([AppController.reconnectKeyRefused]).
- * [onStatusChanged] hears each new status or failure; [onReconnect] hears each [reconnect].
+ * [onStatusChanged] hears each new status or failure, and the end of the first dial's wait
+ * ([waitingToDial]); [onReconnect] hears each [reconnect].
  */
 class HostConnection(
     val url: String,
@@ -232,7 +233,12 @@ class HostConnection(
 
     private fun dial() {
         if (destroyed) return
-        waiting = false
+        if (waiting) {
+            waiting = false
+            // The row read "connecting" while it waited, and the core reads it once it dials: no new
+            // status tells of the wait's end, which the SSH question poll needs (#569).
+            onStatusChanged(this)
+        }
         // The core reads its CA directories when it opens a connection, and they are still being
         // written for a moment after start (#253). Every connection of the core follows this one.
         if (dialQueued) return
