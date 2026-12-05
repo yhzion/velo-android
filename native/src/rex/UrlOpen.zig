@@ -19,6 +19,8 @@
 //! - A link to the remote's own loopback is forwarded first, as a tap on one is, so it needs
 //!   a pane of the remote on screen. The app asks the person before it makes a new forward.
 //! - One link opens in `quiet_ms`: a request that comes sooner is held back (`Pace`).
+//! - Nothing opens for a request that came while Velo was off the phone's screen, or whose
+//!   caller stopped waiting before the phone read it (`Gate`, #559).
 //!
 //! What the rules do not see: they read the link and ask no name server. A private address
 //! (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`) opens as a web link, and so does a name
@@ -232,6 +234,111 @@ pub const Pace = struct {
     }
 };
 
+/// Whether a request the core reads is one its caller still waits for, asked of a phone that
+/// had Velo on its screen (#559).
+///
+/// A request carries no time, and the server does not take one back: when its caller's wait
+/// runs out (ten seconds for `rex open`) the client "isn't told, so it may still perform the
+/// action later". And the core may read a request long after the server sent it. Android
+/// holds back the network of an app behind another one, the server's TCP sends the request
+/// again and again, and the phone reads it once Velo is in front, seconds after the caller
+/// gave up. The time the core read it says nothing of its age.
+///
+/// What the core can lean on is the order the server writes in. A mark is a request the core
+/// sends for its answer alone: the answer comes after everything the server sent this client
+/// before it read the mark. So:
+///
+/// - While Velo is off the screen, as the app says, a request is refused (`there`).
+/// - When Velo comes to the screen over a link that is up, the core sends a mark (`screen`).
+///   A request read before the mark's answer may have been asked while Velo was away: refused.
+/// - A request that would open a link stays with the core, which sends a mark after it
+///   (`check`). The server says when a request ends (`client_performed`, to a connection with
+///   the event scope `all`), and it sends the next request only then. If neither comes before
+///   the mark's answer, the caller still waited when the server read the mark: the app gets
+///   the request (`answered`). Else it is over, and nothing opens (`over`).
+pub const Gate = struct {
+    /// Velo is on the phone's screen, as the app says. A host that never says so opens nothing.
+    shown: bool = false,
+    /// The mark sent when Velo came to the screen, until the server answers it.
+    settling: ?u64 = null,
+    /// The mark sent after the request the core keeps, until the server answers it.
+    checking: ?u64 = null,
+    /// The last mark given out. Marks only count up, also across links.
+    last: u64 = 0,
+
+    pub const Answer = enum {
+        /// No mark the gate waits for, as one from before the link dropped.
+        none,
+        /// What the server sent while Velo was away has been read.
+        settled,
+        /// The request the core keeps was not over when the server read its mark.
+        checked,
+    };
+
+    /// The app says Velo is on the phone's screen, or not. `link`: the core can send a request
+    /// now. Returns the mark to send. A link that comes up later carries nothing from before.
+    pub fn screen(self: *Gate, shown: bool, link: bool) ?u64 {
+        if (shown == self.shown) return null;
+        self.shown = shown;
+        self.settling = if (shown and link) self.next() else null;
+        return self.settling;
+    }
+
+    /// A request read now was asked of a phone with Velo on its screen.
+    pub fn there(self: Gate) bool {
+        return self.shown and self.settling == null;
+    }
+
+    /// The core keeps a request that would open a link. Returns the mark to send after it. A
+    /// request kept before is over: the server sends one at a time.
+    pub fn check(self: *Gate) u64 {
+        self.checking = self.next();
+        return self.checking.?;
+    }
+
+    /// The server answered `mark`.
+    pub fn answered(self: *Gate, mark: u64) Answer {
+        if (self.settling == mark) {
+            self.settling = null;
+            return .settled;
+        }
+        if (self.checking == mark) {
+            self.checking = null;
+            return .checked;
+        }
+        return .none;
+    }
+
+    /// The request the core keeps is over: the server said so, sent the next one, or the mark
+    /// could not be sent.
+    pub fn over(self: *Gate) void {
+        self.checking = null;
+    }
+
+    /// The mark sent when Velo came to the screen could not be sent: nothing is waited for.
+    pub fn unsent(self: *Gate, mark: u64) void {
+        if (self.settling == mark) self.settling = null;
+    }
+
+    /// The link dropped: its marks get no answer, and the server answered for this client.
+    pub fn linkLost(self: *Gate) void {
+        self.settling = null;
+        self.checking = null;
+    }
+
+    fn next(self: *Gate) u64 {
+        self.last += 1;
+        return self.last;
+    }
+};
+
+/// The answer for a request read while Velo was away, or before the core knew what the server
+/// sent meanwhile.
+pub const was_away: Refusal = .{ .code = .refused, .message = "Velo was not on the phone's screen when the request came, so the link did not open. Bring Velo to the front, then ask again." };
+
+/// The answer for a request the server said was over before the phone read it.
+pub const too_late: Refusal = .{ .code = .refused, .message = "Velo read the request after its caller stopped waiting, so the link did not open. Ask again." };
+
 /// What the core knows of the session and the pane a request names. The check is one of
 /// consistency, not of who asks: the server passes both on unchecked, and a request that
 /// leaves both out passes.
@@ -257,6 +364,8 @@ pub const Facts = struct {
     pane: bool,
     /// The request comes within the quiet time (`Pace.soon`).
     soon: bool = false,
+    /// The request was asked of a phone with Velo on its screen (`Gate.there`).
+    there: bool,
 };
 
 pub const Verdict = union(enum) {
@@ -291,6 +400,8 @@ pub fn decide(name: []const u8, url: ?[]const u8, facts: Facts) Verdict {
         .target => |target| {
             if (target == .loopback and !facts.pane)
                 return refuse(.refused, "Velo forwards a localhost link through the remote on its screen. Open this remote in Velo first.");
+            // Nothing opens for a request that came while Velo was away, and it starts no quiet time.
+            if (!facts.there) return .{ .refuse = was_away };
             // Last: only a request that would open a link counts for the pace.
             if (facts.soon) return .{ .hold = .{ .code = .refused, .message = held_back } };
             return .{ .open = target };
@@ -576,11 +687,11 @@ test "UrlOpen: a link to the remote's loopback names its host, port and rest" {
 }
 
 fn on(context: Context, pane: bool) Facts {
-    return .{ .enabled = true, .context = context, .pane = pane };
+    return .{ .enabled = true, .context = context, .pane = pane, .there = true };
 }
 
 fn soon(context: Context, pane: bool) Facts {
-    return .{ .enabled = true, .context = context, .pane = pane, .soon = true };
+    return .{ .enabled = true, .context = context, .pane = pane, .soon = true, .there = true };
 }
 
 fn expectRefusal(code: Code, got: Verdict) !void {
@@ -590,7 +701,7 @@ fn expectRefusal(code: Code, got: Verdict) !void {
 }
 
 test "UrlOpen: nothing opens until the person turns the action on" {
-    const off: Facts = .{ .enabled = false, .context = .known, .pane = true };
+    const off: Facts = .{ .enabled = false, .context = .known, .pane = true, .there = true };
     try expectRefusal(.not_supported, decide(action, "https://example.com/", off));
     try testing.expectEqualStrings(turned_off, decide(action, "https://example.com/", off).refuse.message);
     try expectRefusal(.not_supported, decide(action, "http://localhost:5173/", off));
@@ -601,13 +712,13 @@ test "UrlOpen: nothing opens until the person turns the action on" {
 
 test "UrlOpen: an action Velo does not perform is not supported, on or off" {
     for ([_]bool{ false, true }) |enabled| {
-        const facts: Facts = .{ .enabled = enabled, .context = .known, .pane = true };
+        const facts: Facts = .{ .enabled = enabled, .context = .known, .pane = true, .there = true };
         try expectRefusal(.not_supported, decide("pane.split", null, facts));
         try expectRefusal(.not_supported, decide("client.url.openx", "https://example.com/", facts));
         try expectRefusal(.not_supported, decide("", "https://example.com/", facts));
     }
     // A host that takes no requests.
-    try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = true, .listening = false, .context = .known, .pane = true }));
+    try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = true, .listening = false, .context = .known, .pane = true, .there = true }));
 }
 
 test "UrlOpen: a request names a session and a pane this phone has, or neither" {
@@ -674,13 +785,122 @@ test "UrlOpen: a request within the quiet time is held back, when it would open 
     try testing.expect(decide(action, "https://example.com/", soon(.unnamed, false)) == .hold);
 
     // A request that opens nothing does not count: its own reason answers it.
-    try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = false, .context = .known, .pane = true, .soon = true }));
+    try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = false, .context = .known, .pane = true, .soon = true, .there = true }));
     try expectRefusal(.not_supported, decide("pane.split", null, soon(.known, true)));
     try expectRefusal(.refused, decide(action, "https://example.com/", soon(.unknown_session, true)));
     try expectRefusal(.refused, decide(action, "javascript:alert(1)", soon(.known, true)));
     try expectRefusal(.refused, decide(action, "http://169.254.169.254/", soon(.known, true)));
     try expectRefusal(.refused, decide(action, null, soon(.known, true)));
     try expectRefusal(.refused, decide(action, "http://localhost:5173/", soon(.known, false)));
+}
+
+/// A request that came while Velo was away, or before the core knew what the server sent meanwhile.
+fn away(context: Context, pane: bool) Facts {
+    return .{ .enabled = true, .context = context, .pane = pane, .there = false };
+}
+
+test "UrlOpen: a request that came while Velo was away opens nothing and starts no quiet time" {
+    const web = decide(action, "https://example.com/", away(.known, true));
+    try expectRefusal(.refused, web);
+    try testing.expectEqualStrings(was_away.message, web.refuse.message);
+    try expectRefusal(.refused, decide(action, "http://localhost:5173/", away(.known, true)));
+    try expectRefusal(.refused, decide(action, "https://example.com/", away(.unnamed, false)));
+    // Within the quiet time too: refused for being away, not held back.
+    var late = away(.known, true);
+    late.soon = true;
+    try testing.expect(decide(action, "https://example.com/", late) == .refuse);
+    // Every other answer is the same as with Velo on screen.
+    try testing.expectEqualStrings(only_web, decide(action, "javascript:alert(1)", away(.known, true)).refuse.message);
+    try expectRefusal(.not_supported, decide("pane.split", null, away(.known, true)));
+    try expectRefusal(.not_supported, decide(action, "https://example.com/", .{ .enabled = false, .context = .known, .pane = true, .there = false }));
+}
+
+test "UrlOpen: a host that never said Velo is on screen is not there" {
+    var gate: Gate = .{};
+    try testing.expect(!gate.there());
+    // On screen before the link is up: nothing came over it yet, so there is nothing to wait for.
+    try testing.expect(gate.screen(true, false) == null);
+    try testing.expect(gate.there());
+    // Said again, nothing changes.
+    try testing.expect(gate.screen(true, true) == null);
+    try testing.expect(gate.there());
+}
+
+test "UrlOpen: Velo is there again once the server answered the mark sent when it came to the screen" {
+    var gate: Gate = .{};
+    try testing.expect(gate.screen(true, true) != null);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(gate.last));
+    try testing.expect(gate.there());
+
+    // Behind another app, and back: what the server sent meanwhile is read before the mark's answer.
+    try testing.expect(gate.screen(false, true) == null);
+    try testing.expect(!gate.there());
+    const mark = gate.screen(true, true).?;
+    try testing.expect(!gate.there());
+    try testing.expectEqual(Gate.Answer.none, gate.answered(mark - 1));
+    try testing.expect(!gate.there());
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(mark));
+    try testing.expect(gate.there());
+    try testing.expectEqual(Gate.Answer.none, gate.answered(mark));
+
+    // Away again before the answer: the answer changes nothing, and the next time needs its own mark.
+    _ = gate.screen(false, true);
+    const second = gate.screen(true, true).?;
+    _ = gate.screen(false, true);
+    try testing.expectEqual(Gate.Answer.none, gate.answered(second));
+    try testing.expect(!gate.there());
+    const third = gate.screen(true, true).?;
+    try testing.expect(third > second);
+    try testing.expectEqual(Gate.Answer.none, gate.answered(second));
+    try testing.expect(!gate.there());
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(third));
+    try testing.expect(gate.there());
+}
+
+test "UrlOpen: a dropped link ends what the gate waits for" {
+    var gate: Gate = .{};
+    _ = gate.screen(true, false);
+    _ = gate.screen(false, true);
+    const mark = gate.screen(true, true).?;
+    const kept = gate.check();
+    gate.linkLost();
+    // The new link carries nothing from before: Velo is there, and the old marks mean nothing.
+    try testing.expect(gate.there());
+    try testing.expectEqual(Gate.Answer.none, gate.answered(mark));
+    try testing.expectEqual(Gate.Answer.none, gate.answered(kept));
+
+    // A mark that could not be sent is not waited for.
+    _ = gate.screen(false, true);
+    const unsent = gate.screen(true, true).?;
+    gate.unsent(unsent);
+    try testing.expect(gate.there());
+}
+
+test "UrlOpen: a kept request goes to the app when the server answers its mark, unless it is over" {
+    var gate: Gate = .{};
+    _ = gate.screen(true, false);
+
+    const first = gate.check();
+    try testing.expectEqual(Gate.Answer.checked, gate.answered(first));
+    try testing.expectEqual(Gate.Answer.none, gate.answered(first));
+
+    // The server said the request ended (its caller's wait ran out): the answer finds nothing kept.
+    const second = gate.check();
+    gate.over();
+    try testing.expectEqual(Gate.Answer.none, gate.answered(second));
+
+    // A newer request takes the place of the kept one, and only its own mark counts.
+    const third = gate.check();
+    const fourth = gate.check();
+    try testing.expect(fourth > third);
+    try testing.expectEqual(Gate.Answer.none, gate.answered(third));
+    try testing.expectEqual(Gate.Answer.checked, gate.answered(fourth));
+
+    // Velo went behind another app meanwhile: the caller of a request that is checked hears "away".
+    const fifth = gate.check();
+    _ = gate.screen(false, true);
+    try testing.expectEqual(Gate.Answer.checked, gate.answered(fifth));
+    try testing.expect(!gate.there());
 }
 
 test "UrlOpen: the declared action is one the server can read" {

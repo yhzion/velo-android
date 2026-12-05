@@ -421,6 +421,11 @@ class AppController(
         set(value) {
             val left = field > 0 && value == 0
             field = value
+            // Each core hears it: the rule for a link asked for while Velo was away is the core's (#559).
+            if (env.onScreen != (value > 0)) {
+                env.onScreen = value > 0
+                setting("onScreen", env.onScreen)
+            }
             updateBackground()
             keySounds.foreground(value > 0)
             // A question asked on screen still waits: off screen the notification says so.
@@ -437,7 +442,8 @@ class AppController(
      * A link for the phone to open, from [conn]'s core. Off screen nothing opens: Android lets no app behind
      * another start a browser, and nobody would see the forward question. Nor does anything open with the
      * switch off ([io.github.yhzion.velo.ui.urlOpenStop]): the core answers such a request itself, and the
-     * app looks once more.
+     * app looks once more. The same for the screen: the core hears whether Velo is on it ([resumedActivities])
+     * and hands on no request that came while it was not (#559), and the app looks at this moment's state.
      */
     private fun receiveUrlOpen(conn: HostConnection, request: io.github.yhzion.velo.ui.UrlOpenRequest) {
         val taker = urlOpenTaker

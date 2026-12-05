@@ -59,6 +59,11 @@ class CoreEnv(
      * What waits for it may run on the export's thread.
      */
     val cas: TrustedCas.Ready = TrustedCas.Ready.opened,
+    /**
+     * Velo is on the phone's screen. The app sets it and tells every core (`setting{onScreen}`): a core opens no
+     * link for a request that came while Velo was behind another app (#559, `UrlOpen.Gate`).
+     */
+    var onScreen: Boolean = false,
 )
 
 /**
@@ -346,6 +351,7 @@ class HostConnection(
         pushLineHeight()
         // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
         setting("remoteControl", env.settings.remoteControl)
+        setting("onScreen", env.onScreen)
     }
 
     /**

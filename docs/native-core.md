@@ -1583,6 +1583,30 @@ that declared no action too. So `Core.performRequested` answers every request:
   (`Verdict.hold`), and it starts the quiet time anew: a loop of requests opens one link, also
   when Velo stays on screen beside another app in split screen. A request refused for another
   reason does not count, and neither does one the person declined.
+- `Gate` (#559): nothing opens for a request that came while Velo was off the phone's screen,
+  or whose caller stopped waiting. A request carries no time, the server takes none back
+  when its caller's wait runs out (ten seconds for `rex open`), and the phone may read one
+  long after it was sent: Android holds back the network of an app behind another one, the
+  server's TCP sends the request again, and it arrives when Velo is in front. So the time
+  the core read a request says nothing, and the gate leans on the order the server writes
+  in. A mark is a `server.whoami` sent for its answer alone (`Core.sendUrlMark`): the answer
+  comes after everything the server sent this client before it read the mark.
+  - The app tells each core whether Velo is on screen (`setting{onScreen}`, from
+    `AppController.resumedActivities`). Off screen, a request that would open a link is
+    answered `refused` at once (`was_away`). A host that never said so opens nothing.
+  - When Velo comes to the screen over a link that is up, the core sends a mark. A request
+    read before its answer may have been asked while Velo was away: `refused` as well.
+  - A request that would open a link stays with the core (`Core.keepUrlOpen`), which sends a
+    mark after it. The server says when a request ends with a `client_performed` event (the
+    event scope `all` brings it; it names the client, the action and the requester, and no
+    call). One for this client, this action and the kept request's requester before the
+    mark's answer means the request is over (`Core.performEnded`): nothing opens, and it is
+    answered `refused` (`too_late`) all the same, which the server drops for a call that
+    ended. So does the next request, since the server sends a client one at a time. Else
+    the mark's answer hands the request to the app (`Core.urlMarked`). Every link costs one
+    round trip to the server more.
+  - A dropped link ends the kept request and the marks: the server answers for a client
+    that went away, and a new link carries nothing from before.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
 and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web

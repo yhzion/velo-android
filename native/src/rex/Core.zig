@@ -513,6 +513,27 @@ const DockTab = struct {
     before: ?[]u8 = null,
 };
 
+/// A `client.url.open` request the core keeps until it knows that its caller still waits
+/// (`UrlOpen.Gate.check`). Owned.
+const UrlKept = struct {
+    /// The call (the first `call_len` bytes), then its `UrlOpen.handoff`, as `Note.url_open` holds them.
+    text: []u8,
+    call_len: usize,
+    /// The request's `requester.client_id`: the server names it again when the request ends.
+    requester: []u8,
+    /// `web` or `loopback`, for the log.
+    kind: []const u8,
+
+    fn call(self: UrlKept) []const u8 {
+        return self.text[0..self.call_len];
+    }
+
+    fn free(self: UrlKept, gpa: Allocator) void {
+        gpa.free(self.text);
+        gpa.free(self.requester);
+    }
+};
+
 /// A pane move or an Undo that is one request: on success `block` is focused.
 const PaneMove = struct { session: []u8, block: []u8, select_gen: u64, serial: u64 };
 
@@ -598,6 +619,8 @@ const Pending = union(enum) {
     pane_screen: PaneScreenOp,
     /// The `terminal.blob_read` of a `paneScreen` whose text did not fit in one answer.
     pane_screen_tail: PaneScreenOp,
+    /// A mark (`UrlOpen.Gate`): a `server.whoami` sent for its place in what the server writes.
+    url_mark: u64,
     /// Nothing to do with the answer.
     silent,
 };
@@ -1108,6 +1131,10 @@ pub const Core = struct {
     url_call: ?[]u8 = null,
     /// The pace of the links this remote's requests open: one in `UrlOpen.quiet_ms`.
     url_pace: url_open.Pace = .{},
+    /// Whether a request read now is one its caller still waits for, asked with Velo on screen (#559).
+    url_gate: url_open.Gate = .{},
+    /// The request the core read and keeps until the server answers the mark sent after it.
+    url_kept: ?UrlKept = null,
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
     track_creations: bool = false,
@@ -1210,6 +1237,7 @@ pub const Core = struct {
         self.beside.deinit(gpa);
         gpa.free(self.fence_prefix);
         if (self.url_call) |call| gpa.free(call);
+        if (self.url_kept) |kept| kept.free(gpa);
         var made = self.made.keyIterator();
         while (made.next()) |id| gpa.free(id.*);
         self.made.deinit(gpa);
@@ -2911,6 +2939,14 @@ pub const Core = struct {
             // `not_supported`: the server keeps a declared list until the client ends.
             self.remote_control = model.boolean(value) orelse return;
             self.declareActions();
+        } else if (std.mem.eql(u8, name, "onScreen")) {
+            // Velo came to the phone's screen or left it (#559). Coming there over a link that is
+            // up, the core sends a mark: what the server sent while Velo was away is read before
+            // the mark's answer, and a request among it is refused (`UrlOpen.Gate`).
+            const shown = model.boolean(value) orelse return;
+            if (self.url_gate.screen(shown, self.ready)) |mark| {
+                if (!self.sendUrlMark(mark)) self.url_gate.unsent(mark);
+            }
         }
     }
 
@@ -3311,6 +3347,8 @@ pub const Core = struct {
         // The server answers for a client whose link dropped: the request the host holds has no call to answer.
         self.actions_declared = false;
         self.dropUrlCall();
+        self.dropUrlKept();
+        self.url_gate.linkLost();
         self.gpa.free(self.server_version);
         self.server_version = &.{};
         self.control_api_revision = null;
@@ -4009,6 +4047,8 @@ pub const Core = struct {
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
             },
+            // An error is an answer too: only its place among what the server wrote counts.
+            .url_mark => |mark| self.urlMarked(mark),
             .silent => {},
         }
     }
@@ -4105,6 +4145,7 @@ pub const Core = struct {
     fn handleEvent(self: *Core, event_session: ?[]const u8, kind_name: []const u8, payload: json.Value) void {
         // Asked of this client, whatever it shows: answered before anything else is read.
         if (std.mem.eql(u8, kind_name, "client_perform_requested")) return self.performRequested(payload);
+        if (std.mem.eql(u8, kind_name, "client_performed")) return self.performEnded(payload);
         // Scope `all` also brings the client events and kinds a newer server adds: none of
         // them is a reason to ask the server anything.
         const Kind = enum {
@@ -4235,14 +4276,21 @@ pub const Core = struct {
 
     /// A `client_perform_requested` event: another client of the server asks this one to
     /// perform an action (`client.perform`, as `rex open` does). Every request is answered,
-    /// and at once unless the host opens a link: the server keeps the asking client waiting,
+    /// and at once unless it would open a link: the server keeps the asking client waiting,
     /// also for a client that declared no action. The rules are `UrlOpen.decide`.
+    ///
+    /// A request that would open a link stays with the core until it knows that its caller
+    /// still waits (`keepUrlOpen`): the request says nothing of when it was made, and the
+    /// phone may read it long after its caller gave up (#559).
     fn performRequested(self: *Core, payload: json.Value) void {
         const call = model.str(model.get(payload, "call_id")) orelse return;
+        // The server sends a client one request at a time: the one kept here is over.
+        self.dropUrlKept();
         const name = model.str(model.get(payload, "action")) orelse "";
         const url = model.str(model.get(model.get(payload, "args") orelse .null, "url"));
         const session = model.str(model.get(payload, "session_id"));
         const block = model.str(model.get(payload, "block_id"));
+        const requester = model.str(model.get(model.get(payload, "requester") orelse .null, "client_id")) orelse "";
         const through = self.forwardPane(block);
         const now = ds.nowMs(self.io);
         switch (url_open.decide(name, url, .{
@@ -4251,6 +4299,7 @@ pub const Core = struct {
             .context = self.callContext(session, block),
             .pane = through != null,
             .soon = self.url_pace.soon(now),
+            .there = self.url_gate.there(),
         })) {
             .refuse => |refusal| self.replyPerformed(call, refusal),
             .hold => |refusal| {
@@ -4258,8 +4307,72 @@ pub const Core = struct {
                 self.replyPerformed(call, refusal);
             },
             // `decide` opens only a request with a link.
-            .open => |target| self.handUrlOpen(call, url.?, target, through) catch self.replyPerformed(call, url_open.untaken),
+            .open => |target| self.keepUrlOpen(call, url.?, target, through, requester) catch self.replyPerformed(call, url_open.untaken),
         }
+    }
+
+    /// Keeps a request that would open a link, and sends a mark after it. The app gets the
+    /// request when the server answers the mark (`urlMarked`), unless the server said before
+    /// that the request ended (`performEnded`) or sent the next one.
+    fn keepUrlOpen(self: *Core, call: []const u8, url: []const u8, target: url_open.Target, through: ?[]const u8, requester: []const u8) Allocator.Error!void {
+        const gpa = self.gpa;
+        const handed = try url_open.handoff(gpa, call, url, target, through);
+        defer gpa.free(handed);
+        const text = try std.mem.concat(gpa, u8, &.{ call, handed });
+        errdefer gpa.free(text);
+        const from = try gpa.dupe(u8, requester);
+        errdefer gpa.free(from);
+        if (!self.sendUrlMark(self.url_gate.check())) {
+            self.url_gate.over();
+            return error.OutOfMemory;
+        }
+        self.url_kept = .{ .text = text, .call_len = call.len, .requester = from, .kind = @tagName(target) };
+    }
+
+    /// A mark is a `server.whoami` sent for its answer's place alone: the answer comes after
+    /// everything the server sent this client before it read the mark.
+    fn sendUrlMark(self: *Core, mark: u64) bool {
+        return self.sendRequest(protocol.methods.whoami, &.{}, .{ .url_mark = mark });
+    }
+
+    /// The server answered a mark (`UrlOpen.Gate.answered`). For the mark of the request kept
+    /// here: the server has not said that the request ended, so its caller still waited when
+    /// the server read the mark, and the app gets the request.
+    fn urlMarked(self: *Core, mark: u64) void {
+        if (self.url_gate.answered(mark) != .checked) return;
+        const kept = self.url_kept orelse return;
+        self.url_kept = null;
+        // Velo left the screen meanwhile.
+        if (!self.url_gate.there()) {
+            defer kept.free(self.gpa);
+            return self.replyPerformed(kept.call(), url_open.was_away);
+        }
+        self.handUrlOpen(kept);
+    }
+
+    /// A `client_performed` event: a `client.perform` request of some client ended. The event
+    /// scope `all` brings every client's. One of this client, for this action and from the
+    /// requester of the request kept here, says that request is over: its caller's wait ran
+    /// out before this phone read it. The event names no call, and requests of one requester
+    /// that wait in line could be told apart by nothing else. So the request is answered all
+    /// the same: the server drops an answer to a call that is over (`not_found`), and a caller
+    /// that waits after all hears why nothing opened.
+    fn performEnded(self: *Core, payload: json.Value) void {
+        const kept = self.url_kept orelse return;
+        if (!self.isMe(model.str(model.get(payload, "client_id")))) return;
+        if (!std.mem.eql(u8, model.str(model.get(payload, "action")) orelse "", url_open.action)) return;
+        const requester = model.str(model.get(model.get(payload, "requester") orelse .null, "client_id")) orelse "";
+        if (!std.mem.eql(u8, requester, kept.requester)) return;
+        self.url_kept = null;
+        defer kept.free(self.gpa);
+        self.url_gate.over();
+        self.replyPerformed(kept.call(), url_open.too_late);
+    }
+
+    fn dropUrlKept(self: *Core) void {
+        if (self.url_kept) |kept| kept.free(self.gpa);
+        self.url_kept = null;
+        self.url_gate.over();
     }
 
     /// What this core knows of the session and the pane a request names. The server passes
@@ -4297,22 +4410,25 @@ pub const Core = struct {
         return null;
     }
 
-    /// Hands a request to the host and keeps its call for the host's answer (`urlOpened`).
+    /// Hands a kept request to the host and keeps its call for the host's answer (`urlOpened`).
     /// A request the host still holds is one the server gave up on, since it sends one at
-    /// a time: the newer one takes its place.
-    fn handUrlOpen(self: *Core, call: []const u8, url: []const u8, target: url_open.Target, through: ?[]const u8) Allocator.Error!void {
+    /// a time: the newer one takes its place. Takes `kept`.
+    fn handUrlOpen(self: *Core, kept: UrlKept) void {
         const gpa = self.gpa;
-        const held = try gpa.dupe(u8, call);
-        errdefer gpa.free(held);
-        const handed = try url_open.handoff(gpa, call, url, target, through);
-        defer gpa.free(handed);
-        const text = try std.mem.concat(gpa, u8, &.{ call, handed });
-        errdefer gpa.free(text);
-        try self.notes.append(gpa, .{ .url_open = .{ .text = text, .call_len = call.len } });
+        defer gpa.free(kept.requester);
+        const held = gpa.dupe(u8, kept.call()) catch {
+            defer gpa.free(kept.text);
+            return self.replyPerformed(kept.call(), url_open.untaken);
+        };
+        self.notes.append(gpa, .{ .url_open = .{ .text = kept.text, .call_len = kept.call_len } }) catch {
+            defer gpa.free(kept.text);
+            gpa.free(held);
+            return self.replyPerformed(kept.call(), url_open.untaken);
+        };
         self.dropUrlCall();
         self.url_call = held;
         // The link itself is not logged: it may carry a sign-in code.
-        action_log.info("{s} call {s}: handed to the app ({s})", .{ url_open.action, call, @tagName(target) });
+        action_log.info("{s} call {s}: handed to the app ({s})", .{ url_open.action, held, kept.kind });
     }
 
     fn dropUrlCall(self: *Core) void {
