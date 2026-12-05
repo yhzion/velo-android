@@ -155,7 +155,8 @@ internal data class SshAnswer(val id: Long, val text: String, val ok: Boolean, v
 
 /**
  * The answer a dialog gives [q]: [ok] false (Cancel, Back, a tap beside it) declines it with
- * nothing. Trust answers a host key. A password is saved once its login connects, and with
+ * no text; [io.github.yhzion.velo.SshQuestions.answer] sends the pool [io.github.yhzion.velo.SSH_CANCEL]
+ * for it. Trust answers a host key. A password is saved once its login connects, and with
  * [useKey] the phone key is installed then (convenience A). A prompt's answer is never kept.
  */
 internal fun sshAnswer(q: SshQuestion, text: String, ok: Boolean, useKey: Boolean): SshAnswer = when {
