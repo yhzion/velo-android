@@ -758,7 +758,8 @@ lists each session's tabs.
   send 3 to 16 `process_changed` (the server coalesces them) and the core sends as many
   requests. With the bound taken out the counts are the same: on a LAN the answer comes
   back before the next event, so the bound is for slow links and for servers that
-  coalesce less.
+  coalesce less. A request whose answer is lost on a live link gives its turn back at its
+  time (#613, below).
 - `event_dropped` for a followed session reads its view again, and its lead block
   (all three methods) when the event names one. A session that leaves `session.list`
   without a `session_destroyed` is no longer followed.
@@ -795,10 +796,12 @@ lists each session's tabs.
     a link back from a stall, which brings the events made meanwhile before the answer,
     does not lose it. At its time, with no such answer yet, the writer sends one
     `session.list` to learn it; a link that stays silent is the link watch's
-    (`link_probe_ms`, `link_dead_ms`). A lost request is given up as a failed one: its
-    answer, should it come later, is dropped, and selecting the session asks again.
-    Without a view `no_answer` is reported; with one the screen is there, nothing is
-    said, and the next `session_view_changed` asks again. So does selecting the session
+    (`link_probe_ms`, `link_dead_ms`). A lost request is given up as a failed one, and
+    selecting the session asks again. Without a view `no_answer` is reported, and its
+    answer, should it come later, is dropped, so that what was said and what is shown
+    agree. With one the screen is there, nothing is said, the next
+    `session_view_changed` asks again, and its answer, should it come after all, is taken
+    as an update (#613, below). So does selecting the session
     again, or picking one of its tabs, while a newer revision than the view's is known
     and no request is on its way (an update lost or refused). The writer wakes for it only
     while one is on its way (at its time, and once the server read it); with the view
@@ -806,7 +809,8 @@ lists each session's tabs.
     so the Try Again it offers then asks again. It is not sent again by itself: a server
     that loses answers on a live link would be asked over and over. The rule is
     `Awaited`'s (`view_lost_ms` and `view_after_ms` are its times), and a lost
-    `session.attach` answer is timed by it too (#602, Attachments above).
+    `session.attach` answer is timed by it too (#602, Attachments above), and so are the
+    other requests that keep a mark until their answer (#613, below).
   - A follow's view of the shown session that comes while the core holds none of its
     own (its own request failed, or is on its way) is its own view at once, as when a
     session is selected with it (`adopt`), and one `session.view` is sent unless one is
@@ -818,6 +822,35 @@ lists each session's tabs.
   - A pane notification opened while its session is shown without its tabs selects it
     again, as the shortcut's Try Again does; the rule that decides (`openStep`) is the
     app's.
+- Requests that keep a mark until their answer are timed as the shown session's view
+  request is (#613), in one table by request id (`Core.awaited`). What each waits for is
+  its `pending` entry, and its time goes with its answer, its give-up, its target
+  (`unawait`: a pane, a lead or a follow that goes, a pane only watched from then on) and
+  the link. The writer alone gives one up, nothing is said, and none is sent again by
+  itself:
+  - A pane's `com.superlogical.terminal.write` (`Entry.write_inflight`), as sent. The
+    server answers a write as soon as it holds it, whether the terminal reads or not (1 to
+    2 ms for 64 writes of 64 KiB into a raw terminal that reads nothing, on
+    1.0.0-snapshot.2913), so the answer was lost and not the bytes. Written again it could
+    run a command twice. What was typed meanwhile, never sent, is written now, and the
+    pane's stream shows what the terminal got. A write the server refused, its refusal
+    lost, is the one case this cannot tell: that chunk is missing.
+  - A `session.own_block` take (`SizeRules.State.take_inflight`), as a refused one:
+    nothing takes the block again by itself, the pane's next use or show does.
+  - A tab's `process`, `program_status` or `title` read (`Lead.Refresh`) and a followed
+    session's `session.view` (`Follow.inflight`): read again if something changed
+    meanwhile (for a follow also when a newer revision than its view is known), else at
+    the next change.
+  - Their late answers are dropped, except a view request's that was given up without a
+    word: the shown session's with a view held, a followed session's with a view. Its
+    answer is taken as an update (`Pending.late_view`, `late_follow`), an older view than
+    the one held dropped, and it clears no mark: a request sent after it waits for its
+    own answer. One is kept per view, and it is forgotten when the answer to a request
+    sent after it comes, when the view goes (another session shown, the follow ended or
+    taken by `adopt`) and when the link drops. A request given up with `no_answer` drops
+    its late answer, so that what was said and what is shown agree.
+  - The writer wakes for them only while one is on its way: with none it waits as it did
+    before.
 - Intents that name a session:
   - `{"op":"newWindow","session":S}` and `{"op":"selectWindow","session":S,"window":W}`:
     when S is not the selected session, S is shown first as a selection shows it (no
