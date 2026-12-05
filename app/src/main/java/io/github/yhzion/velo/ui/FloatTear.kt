@@ -169,7 +169,9 @@ private class TearFrame(val rtl: Boolean, val reach: Float, val slop: Float, val
  * the finger until the rules say the pane is off ([FloatMoveRules.torn]): that is felt once ([Feel.ThresholdOn], a
  * threshold crossed, as a lifted row's), and from there the drag is a floating pane's move ([rememberFloatMove]): the
  * same rules put the box, of the usual floating size, with the held point of its handle under the finger, it feels each
- * place it comes onto ([Feel.Step]), and on release its place is sent. A finger that lifts before the pane is off
+ * place it comes onto ([Feel.Step]), and on release its place is sent. The axes the finger has gone along are those of
+ * the whole pull ([DragAxes], #592): its travel is from where it went down, so an axis it went along before the pane
+ * came off is gone when it does, and the box is under the finger there from its first frame. A finger that lifts before the pane is off
  * sends nothing. A second finger anywhere in the tab ([fingers]) ends the pull with nothing sent, and a pane that was
  * off goes back ([Feel.ThresholdOff], as a lifted row put back); one that left the layout meanwhile, floated or closed
  * by another client, goes back nowhere and is not felt. The tear sent stays drawn until the state has the pane
@@ -191,18 +193,22 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
         var held = Offset.Zero
         var column: Int? = null
         var row: Int? = null
+        val axes = DragAxes()
         PaneTear(tears, PaneHandleTear(
             onBegin = { root, hold ->
                 down = tears.inArea(root)
                 held = hold
                 column = null
                 row = null
+                axes.begin()
                 tear = tears.begin(block)
             },
             onDrag = drag@{ travel ->
                 val t = tear ?: return@drag
                 val f = frame
                 val was = t.off
+                // From the first step of the pull, before the pane is off: the travel is the whole pull's.
+                axes.at(rules, travel, f.slop)
                 if (!rules.torn(was, travel.x, travel.y, f.density)) {
                     t.give = Offset(rules.give(travel.x, travel.y, f.gap), rules.give(travel.y, travel.x, f.gap))
                     return@drag
@@ -213,8 +219,8 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
                 val width = area.width.toFloat()
                 val height = area.height.toFloat()
                 val at = Offset(
-                    rules.drag(rules.under(down.x, width, size, 0.5f, held.x, f.rtl), size, travel.x, width, f.reach, f.slop, f.rtl),
-                    rules.drag(rules.under(down.y, height, size, 0f, held.y, false), size, travel.y, height, f.reach, f.slop, false),
+                    rules.drag(rules.under(down.x, width, size, 0.5f, held.x, f.rtl), size, travel.x, width, f.reach, axes.across, f.rtl),
+                    rules.drag(rules.under(down.y, height, size, 0f, held.y, false), size, travel.y, height, f.reach, axes.down, false),
                 )
                 val c = rules.place(at.x, size, f.rtl)
                 val r = rules.place(at.y, size, false)

@@ -5,8 +5,8 @@ package io.github.yhzion.velo.ui
  * the rules again (`native/src/rex/FloatResize.zig` and its tests hold them). It keeps the questions it was asked.
  */
 class FakeFloatResizeRules : FloatResizeRules {
-    /** One [drag] question. */
-    data class Drag(val origin: Float, val size: Float, val travel: Float, val extent: Float, val reach: Float, val least: Float, val mirrored: Boolean)
+    /** One [drag] question. [went]: the axis was said to be gone, which a move's rules say ([FakeFloatMoveRules.goneAt]). */
+    data class Drag(val origin: Float, val size: Float, val travel: Float, val extent: Float, val reach: Float, val least: Float, val mirrored: Boolean, val went: Boolean = true)
     /** One [step] question. */
     data class Step(val origin: Float, val size: Float, val least: Float, val larger: Boolean)
 
@@ -23,8 +23,6 @@ class FakeFloatResizeRules : FloatResizeRules {
     /** The (extent, density, down) of each [least], in order. */
     val leasts = mutableListOf<Triple<Float, Float, Boolean>>()
     val drags = mutableListOf<Drag>()
-    /** The slop of each [drag], in order: one for each of [drags]. */
-    val slops = mutableListOf<Float>()
     val steps = mutableListOf<Step>()
     /** The (origin, size, least) of each [stop], in order. */
     val stops = mutableListOf<Triple<Float, Float, Float>>()
@@ -33,10 +31,9 @@ class FakeFloatResizeRules : FloatResizeRules {
         leasts += Triple(extent, density, down)
         return if (down) leastDown else leastAcross
     }
-    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, least: Float, mirrored: Boolean): Float {
-        val asked = Drag(origin, size, travel, extent, reach, least, mirrored)
+    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, least: Float, mirrored: Boolean): Float {
+        val asked = Drag(origin, size, travel, extent, reach, least, mirrored, went)
         drags += asked
-        slops += slop
         return dragTo(asked)
     }
     override fun stop(origin: Float, size: Float, least: Float): Int? {

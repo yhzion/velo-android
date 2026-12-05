@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -83,6 +85,8 @@ class PaneFloatResizeTest {
     private var focused by mutableStateOf<String?>("f")
     private var controls by mutableStateOf(true)
     private var overview by mutableStateOf(false)
+    /** Something above the panes takes each touch before the grip has it, as a gesture of the screen around them does. */
+    private var taken = false
 
     private val tiled = LayoutNode(block = "a")
     private fun floating(w: Float = 0.7f, h: Float = 0.7f) = FloatingLayer("f", 0.15f, 0.15f, w, h, layer = "layer:f")
@@ -105,7 +109,14 @@ class PaneFloatResizeTest {
             view = LocalView.current
             CompositionLocalProvider(LocalFloatResizeRules provides fake, LocalFloatMoveRules provides moving, LocalLayoutDirection provides direction) {
                 VeloTheme {
-                    Box(Modifier.size(width, height)) {
+                    Box(Modifier.size(width, height).pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (taken) event.changes.forEach { it.consume() }
+                            }
+                        }
+                    }) {
                         // The overview takes the handles away, as it does in the app ([Overview]).
                         WindowPanes(conn, window, focused, 4.dp, 4.dp, input, preview = preview, controls = controls, haptics = haptics,
                             handles = PaneHandles(onTap = { taps += it }, onLongPress = { block, _ -> presses += block }, onMoveToTab = {}).takeIf { !overview },
@@ -1045,7 +1056,7 @@ class PaneFloatResizeTest {
         assertEquals(whole, box(2))
     }
 
-    /** The rules are told the touch slop in px, on each axis (#592): how far a finger that means to stay wavers. */
+    /** The move's rules, which say which axes the finger has gone along, are told the touch slop in px, on each axis (#592): how far a finger that means to stay wavers. */
     @Test fun theRulesAreToldTheTouchSlop() {
         show(one)
         var slop = 0f
@@ -1060,7 +1071,7 @@ class PaneFloatResizeTest {
         // The slop of this screen (Robolectric's is 16 dp, a device's 8 dp), and not the reach of a stop (12 dp).
         assertEquals(16f, slop)
         assertTrue(fake.drags.size >= 4)
-        assertEquals(List(fake.drags.size) { slop }, fake.slops)
+        assertEquals(List(fake.drags.size) { slop }, moving.slops)
     }
 
     /** Where a dp is two px the size is the one where the finger lifted, in the screen's px, and the slop the same dp, twice the px (#596, #592). */
@@ -1080,7 +1091,203 @@ class PaneFloatResizeTest {
         compose.waitForIdle()
         assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, -120f, 800f, 24f, 0.4f, false), fake.drags[fake.drags.size - 2])
         assertEquals(FakeFloatResizeRules.Drag(0.15f, 0.7f, -200f, 1200f, 24f, 0.2f, false), fake.drags.last())
-        assertEquals(List(fake.drags.size) { 32f }, fake.slops)
+        assertEquals(List(fake.drags.size) { 32f }, moving.slops)
         assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.5,"h":0.4}"""), layerOps())
+    }
+
+    /**
+     * A finger drags the grip along one axis and wavers around the touch slop on the other (#592): the axis the move's
+     * rules said was gone is said to them as gone for the rest of the drag, so the edge goes over once, does not go
+     * back, and its stop is felt once. Their answers: across is gone at once, and the way down one px past the slop they
+     * are told and at no other travel, so it is the app's memory alone that keeps it gone.
+     */
+    @Test fun anAxisOnceGoneIsGoneForTheRestOfTheResizeAndItsStopIsFeltOnce() {
+        show(one, haptics = true)
+        val none = -1
+        fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+        moving.goneAt = { travel, told -> travel == -40f || travel == -(told + 1f) }
+        // The pane is 0.6 wide, which is on no stop. It is 0.35 tall, on a stop, once that axis is gone, and as tall as it was before.
+        fake.dragTo = { if (it.extent == 400f) 0.6f else if (it.went) 0.35f else it.size }
+        fake.stopOf = { if (it == 0.35f) 0 else null }
+        forgetHaptic()
+        grip(2).performTouchInput {
+            assertEquals(16f, viewConfiguration.touchSlop)
+            down(center)
+            moveBy(Offset(-40f, -16f))
+        }
+        compose.waitForIdle()
+        // The finger rose as far as the slop: the way down is not gone, and the pane is as tall as it was.
+        assertTrue(fake.drags[fake.drags.size - 2].went)
+        assertFalse(fake.drags.last().went)
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 420.dp), box(2))
+        assertEquals(none, lastHaptic())
+        // One px more: gone. The edge goes over, onto its stop, which is felt.
+        grip(2).performTouchInput { moveBy(Offset(0f, -1f)) }
+        compose.waitForIdle()
+        assertEquals(Triple(false, -17f, 16f), moving.gones.last())
+        assertTrue(fake.drags.last().went)
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 210.dp), box(2))
+        assertEquals(feelConstant(Feel.Step, Build.VERSION.SDK_INT), lastHaptic())
+        // The finger wavers a px back and forth, and comes back all the way and past it: the size stays, and nothing more is felt.
+        forgetHaptic()
+        for (dy in listOf(1f, -1f, 1f, -1f, 1f, 16f, 3f)) {
+            grip(2).performTouchInput { moveBy(Offset(0f, dy)) }
+            compose.waitForIdle()
+            assertTrue(moving.gones.last().first)
+            assertTrue(fake.drags.last().went)
+            assertEquals(listOf(60.dp, 90.dp, 240.dp, 210.dp), box(2))
+            assertEquals(none, lastHaptic())
+        }
+        assertEquals(listOf(false, true, true, true), moving.gones.filter { it.second == -16f }.map { it.first })
+        assertEquals(listOf(false) + List(8) { true }, moving.gones.filter { it.second == -40f }.map { it.first })
+        grip(2).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"resizeLayer","layer":"layer:f","w":0.6,"h":0.35}"""), layerOps())
+        assertEquals(none, lastHaptic())
+    }
+
+    /** Each resize begins with no axis gone (#592): what the one before it went along, let go or cut short, is not this one's. */
+    @Test fun aNewResizeBeginsWithNoAxisGone() {
+        show(one)
+        moving.goneAt = { travel, told -> travel == -40f || travel == -(told + 1f) }
+        fake.dragTo = { if (it.extent == 400f) 0.6f else if (it.went) 0.35f else 0.5f }
+        // A resize that goes up past the slop, and is let go.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -17f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(fake.drags.last().went)
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 210.dp), box(2))
+        // The next one rises as far as the slop: its way down is not gone, and the rules are not told it was.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -16f))
+        }
+        compose.waitForIdle()
+        assertEquals(Triple(false, -16f, 16f), moving.gones.last())
+        assertFalse(fake.drags.last().went)
+        assertEquals(listOf(60.dp, 90.dp, 240.dp, 300.dp), box(2))
+        // It goes up past the slop, and a finger elsewhere cuts it short.
+        grip(2).performTouchInput { moveBy(Offset(0f, -1f)) }
+        compose.waitForIdle()
+        assertTrue(fake.drags.last().went)
+        grip(2).performTouchInput {
+            down(1, Offset(100f, 200f))
+            moveBy(0, Offset(5f, 5f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        // And the one after that begins with none gone as well.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -16f))
+        }
+        compose.waitForIdle()
+        assertEquals(Triple(false, -16f, 16f), moving.gones.last())
+        assertFalse(fake.drags.last().went)
+        grip(2).performTouchInput { up() }
+    }
+
+    /**
+     * A resize a finger elsewhere cuts short asks the rules nothing of where its own finger is by then (#596): the last
+     * step of a drag is a lift's alone. The pane is drawn at no size of that event, and no stop is felt.
+     */
+    @Test fun aResizeCutShortByAFingerElsewhereAsksTheRulesNothingOfTheEventThatEndsIt() {
+        show(one, haptics = true)
+        val none = -1
+        // The size where the finger is as the resize is cut would be on a stop, and the edge's coming onto it would be felt.
+        fake.dragTo = { if (it.travel < -40f) 0.35f else 0.5f }
+        fake.stopOf = { if (it == 0.35f) 0 else null }
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 300.dp), box(2))
+        val asked = fake.drags.size
+        val judged = moving.gones.size
+        ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        grip(2).performTouchInput {
+            // On the tiled pane, far from the grip: the grip sees its own finger alone, 5 px on.
+            down(1, Offset(100f, 200f))
+            moveBy(0, Offset(-5f, -5f))
+        }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(judged, moving.gones.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(whole, box(2))
+        grip(2).performTouchInput {
+            // Nor of where it lifts, wherever that is.
+            updatePointerBy(0, Offset(-30f, -30f))
+            up(0)
+            up(1)
+        }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(emptyList<String>(), layerOps())
+        assertEquals(whole, box(2))
+    }
+
+    /** A resize is over when something else takes its finger's move, or its lift: the rules are asked nothing of that event, and nothing is sent. */
+    @Test fun aTouchSomethingElseTookEndsTheResizeWithNothingAskedAndNothingSent() {
+        show(one, haptics = true)
+        val none = -1
+        fake.dragTo = { if (it.travel < -40f) 0.35f else 0.5f }
+        fake.stopOf = { if (it == 0.35f) 0 else null }
+        // A move that is taken.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(60.dp, 90.dp, 200.dp, 300.dp), box(2))
+        var asked = fake.drags.size
+        ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        taken = true
+        grip(2).performTouchInput { moveBy(Offset(-5f, -5f)) }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(whole, box(2))
+        grip(2).performTouchInput { up() }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(emptyList<String>(), layerOps())
+        // A lift that is taken: its place is a drop's alone.
+        grip(2).performTouchInput {
+            down(center)
+            moveBy(Offset(-40f, -40f))
+        }
+        compose.waitForIdle()
+        asked = fake.drags.size
+        taken = true
+        grip(2).performTouchInput {
+            updatePointerBy(0, Offset(-30f, -30f))
+            up()
+        }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(emptyList<String>(), layerOps())
+        assertEquals(whole, box(2))
+        // Before the slop a touch that is taken begins no resize either.
+        grip(2).performTouchInput { down(center) }
+        taken = true
+        grip(2).performTouchInput {
+            moveBy(Offset(-40f, -40f))
+            up()
+        }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(emptyList<String>(), layerOps())
     }
 }

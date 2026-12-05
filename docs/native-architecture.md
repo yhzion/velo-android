@@ -24,7 +24,7 @@ catalog (`native/src/sidebar/RemoteIcon.zig`, behind `RemoteIconNative`) live in
 while Kotlin owns fold state, drag gesture and layout tracking, drawables, persistence, and Compose
 UI (`ui/SidebarModel.kt`, `ui/Reorder.kt`, `ui/SessionOrder.kt`, `ui/RemoteOrder.kt`,
 `ui/RemoteIcons.kt`, `ui/Sidebar.kt`, `HostStore.kt`). Where a floating pane may be moved to, the
-nine places it snaps to, which axes a finger has gone along and which it only wavered on (#592),
+nine places it snaps to, which axes a finger has gone along in a drag and which it only wavered on (#592),
 and a screen reader's step among them (`native/src/rex/FloatMove.zig`,
 behind `FloatMoveNative`) are the core's too, and the core fits each move before it asks the server
 (`moveLayer`); Kotlin reports the finger on the pane's handle, draws the place and plays the haptic

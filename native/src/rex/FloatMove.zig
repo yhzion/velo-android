@@ -7,7 +7,7 @@
 //! alone: a box `size` long may start anywhere from 0 to `last(size)`, and has three places
 //! there, its start, its centre and its end. Two axes make the nine places. A finger's drag
 //! moves the box along the axes the finger has gone along (`gone`): one it only wavered on
-//! keeps where it began (#592).
+//! keeps where it began (#592), and one it has gone along once is gone for the whole drag.
 //!
 //! Pure decisions, no I/O and no state. The core fits a move before it sends it
 //! (`Core.moveLayer`). The app reports the finger and draws what `drag` gives, and asks
@@ -104,14 +104,21 @@ pub fn snap(position: f64, size: f64, reach: f64) f64 {
     return at(place, size);
 }
 
-/// Whether a finger has gone along an axis: it is `travel` px from where it went down
+/// Whether a finger has gone along an axis in the drag it is on: it `was` (once gone the
+/// axis stays gone until the finger lifts), or it is `travel` px from where it went down
 /// there, either way, and that is farther than `slop` px. The slop is the touch slop, how
 /// far a finger that means to stay wavers, and what a press must pass to be a drag at all.
 /// An axis the finger has not gone along keeps where it began, for a move and for a resize
 /// alike (`drag`, `FloatResize.drag`, #592): a drag across is no move down, and no place
 /// and no stop takes the box there. With no slop said (0, or no number) any travel but 0
 /// has gone. A travel that is no number has gone nowhere.
-pub fn gone(travel: f64, slop: f64) bool {
+///
+/// The app keeps what this said of each axis of a drag and says it again as `was`, as it
+/// does for a pane torn off (`torn`). So an axis is gone at one moment of a drag and not
+/// each time the finger passes the slop: a finger that wavers around the slop would
+/// otherwise take the box from where it began to its travel and back at each px.
+pub fn gone(was: bool, travel: f64, slop: f64) bool {
+    if (was) return true;
     if (!std.math.isFinite(travel)) return false;
     return @abs(travel) > (if (slop > 0) slop else 0);
 }
@@ -121,16 +128,16 @@ pub fn gone(travel: f64, slop: f64) bool {
 /// box from `reach` px away (`snap`). `mirrored`: the axis is drawn from its end (the x
 /// axis in a right-to-left layout), so the finger's way is the other way round.
 ///
-/// An axis the finger has not gone along (`gone`: its travel is no farther than `slop` px)
-/// keeps the box where it began, fitted and on no place it was not on: a box that began
-/// within reach of a place and off it stays off it while the finger goes the other way.
-/// Past the slop the box is the whole travel from where it began, and snaps as on any
-/// drag. So the finger that comes back within the slop has the box where it began again.
-/// A box that began on a place leaves it where it did, at the reach, which is past the
-/// slop (12 dp to 8); only where the room is under eight slops is the reach the shorter,
-/// and the box leaves at the slop.
-pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, slop: f64, mirrored: bool) f64 {
-    if (!(extent > 0) or !gone(travel, slop)) return fit(origin, size);
+/// `went`: the finger has gone along the axis in this drag (`gone`). An axis it has not
+/// gone along keeps the box where it began, fitted and on no place it was not on: a box
+/// that began within reach of a place and off it stays off it while the finger goes the
+/// other way. From the moment the axis is gone the box is the whole travel from where it
+/// began, and snaps as on any drag: it jumps by the slop there, once, and does not go
+/// back when the finger comes back within the slop. A box that began on a place leaves it
+/// where it did, at the reach, which is past the slop (12 dp to 8); only where the room is
+/// under eight slops is the reach the shorter, and the box leaves at the slop.
+pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, went: bool, mirrored: bool) f64 {
+    if (!(extent > 0) or !went or !std.math.isFinite(travel)) return fit(origin, size);
     const way = travel / extent;
     return snap(origin + (if (mirrored) -way else way), size, reach / extent);
 }
@@ -330,89 +337,169 @@ test "snap: the reach is an eighth of the room at most, so half the way is free"
 }
 
 test "drag: the box follows the finger, in the room, onto the places" {
-    // An axis 1000 px long, a reach of 30 px, a box that started at the centre.
+    // An axis 1000 px long, a reach of 30 px, a box that started at the centre, along an axis the finger has gone along.
     const origin = at(.centre, 0.7);
-    try testing.expectEqual(origin, drag(origin, 0.7, 0, 1000, 30, 0, false));
-    try testing.expectEqual(origin, drag(origin, 0.7, 25, 1000, 30, 0, false));
-    try expectNear(0.2, drag(origin, 0.7, 50, 1000, 30, 0, false));
-    try expectNear(0.1, drag(origin, 0.7, -50, 1000, 30, 0, false));
-    try testing.expectEqual(at(.end, 0.7), drag(origin, 0.7, 125, 1000, 30, 0, false));
-    try testing.expectEqual(at(.end, 0.7), drag(origin, 0.7, 4000, 1000, 30, 0, false));
-    try testing.expectEqual(@as(f64, 0), drag(origin, 0.7, -4000, 1000, 30, 0, false));
+    try testing.expectEqual(origin, drag(origin, 0.7, 0, 1000, 30, true, false));
+    try testing.expectEqual(origin, drag(origin, 0.7, 25, 1000, 30, true, false));
+    try expectNear(0.2, drag(origin, 0.7, 50, 1000, 30, true, false));
+    try expectNear(0.1, drag(origin, 0.7, -50, 1000, 30, true, false));
+    try testing.expectEqual(at(.end, 0.7), drag(origin, 0.7, 125, 1000, 30, true, false));
+    try testing.expectEqual(at(.end, 0.7), drag(origin, 0.7, 4000, 1000, 30, true, false));
+    try testing.expectEqual(@as(f64, 0), drag(origin, 0.7, -4000, 1000, 30, true, false));
     // Mirrored, the finger's way to the right is the way to the start.
-    try expectNear(0.1, drag(origin, 0.7, 50, 1000, 30, 0, true));
-    try testing.expectEqual(@as(f64, 0), drag(origin, 0.7, 140, 1000, 30, 0, true));
+    try expectNear(0.1, drag(origin, 0.7, 50, 1000, 30, true, true));
+    try testing.expectEqual(@as(f64, 0), drag(origin, 0.7, 140, 1000, 30, true, true));
     // An axis with no length, or a travel that is no number, moves nothing.
-    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, 50, 0, 30, 0, false));
-    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, std.math.nan(f64), 1000, 30, 0, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, 50, 0, 30, true, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, std.math.nan(f64), 1000, 30, true, false));
+    try testing.expectEqual(@as(f64, 0.2), drag(0.2, 0.7, std.math.inf(f64), 1000, 30, true, false));
 }
 
-test "gone: past the slop, either way" {
+test "gone: past the slop, either way, and from then on" {
     // A dp is 2 px: the touch slop is 16 px.
-    try testing.expect(!gone(0, 16));
-    try testing.expect(!gone(1, 16));
-    try testing.expect(!gone(-1, 16));
-    try testing.expect(!gone(16, 16));
-    try testing.expect(!gone(-16, 16));
-    try testing.expect(gone(16.5, 16));
-    try testing.expect(gone(-16.5, 16));
-    try testing.expect(gone(4000, 16));
+    try testing.expect(!gone(false, 0, 16));
+    try testing.expect(!gone(false, 1, 16));
+    try testing.expect(!gone(false, -1, 16));
+    try testing.expect(!gone(false, 16, 16));
+    try testing.expect(!gone(false, -16, 16));
+    try testing.expect(gone(false, 16.5, 16));
+    try testing.expect(gone(false, -16.5, 16));
+    try testing.expect(gone(false, 4000, 16));
     // No slop said: any travel but 0, however short (the app's px are fractions).
-    try testing.expect(!gone(0, 0));
-    try testing.expect(gone(0.25, 0));
-    try testing.expect(gone(-0.25, 0));
-    try testing.expect(gone(1, -3));
-    try testing.expect(gone(1, std.math.nan(f64)));
+    try testing.expect(!gone(false, 0, 0));
+    try testing.expect(gone(false, 0.25, 0));
+    try testing.expect(gone(false, -0.25, 0));
+    try testing.expect(gone(false, 1, -3));
+    try testing.expect(gone(false, 1, std.math.nan(f64)));
     // A slop without end, and a travel that is no number: gone nowhere.
-    try testing.expect(!gone(4000, std.math.inf(f64)));
-    try testing.expect(!gone(std.math.nan(f64), 16));
-    try testing.expect(!gone(std.math.inf(f64), 16));
-    try testing.expect(!gone(-std.math.inf(f64), 0));
+    try testing.expect(!gone(false, 4000, std.math.inf(f64)));
+    try testing.expect(!gone(false, std.math.nan(f64), 16));
+    try testing.expect(!gone(false, std.math.inf(f64), 16));
+    try testing.expect(!gone(false, -std.math.inf(f64), 0));
+    // An axis that was gone is gone, wherever the finger is now and whatever the slop.
+    try testing.expect(gone(true, 0, 16));
+    try testing.expect(gone(true, 16, 16));
+    try testing.expect(gone(true, -3, 16));
+    try testing.expect(gone(true, 4000, 16));
+    try testing.expect(gone(true, 5, std.math.inf(f64)));
+    try testing.expect(gone(true, std.math.nan(f64), 16));
+}
+
+/// What `drag` gives a finger that is `travel` px along an axis it had not gone along before: the first question of a drag.
+fn dragFirst(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, slop: f64, mirrored: bool) f64 {
+    return drag(origin, size, travel, extent, reach, gone(false, travel, slop), mirrored);
 }
 
 test "drag: an axis the finger has not gone along keeps where it began, and no place takes it (#592)" {
     // A dp is 2 px: an axis 1000 px long, a reach of 24 px and a slop of 16 px. The box began
     // 10 px before the centre, within its reach and off it (another client's place).
     const centre = at(.centre, 0.7);
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 0, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, 0, 1000, 24, 16, false));
     // The finger goes along the other axis and wavers on this one, toward the place and away.
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 1, 1000, 24, 16, false));
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, -1, 1000, 24, 16, false));
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 16, 1000, 24, 16, false));
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, -16, 1000, 24, 16, false));
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 16, 1000, 24, 16, true));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, 1, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, -1, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, 16, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, -16, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, 16, 1000, 24, 16, true));
+    // Whatever the travel is said to be: the axis is not gone, so the box is where it began.
+    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 300, 1000, 24, false, false));
     // Past the slop it has gone: the box is the whole travel from where it began, and the
     // place takes it from its reach, the same reach as ever.
-    try testing.expectEqual(centre, drag(0.14, 0.7, 17, 1000, 24, 16, false));
-    try testing.expectEqual(centre, drag(0.14, 0.7, 33, 1000, 24, 16, false));
-    try expectNear(0.175, drag(0.14, 0.7, 35, 1000, 24, 16, false));
-    try expectNear(0.123, drag(0.14, 0.7, -17, 1000, 24, 16, false));
-    try expectNear(0.123, drag(0.14, 0.7, 17, 1000, 24, 16, true));
-    // Back within the slop, it is where it began again.
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, -9, 1000, 24, 16, false));
+    try testing.expectEqual(centre, dragFirst(0.14, 0.7, 17, 1000, 24, 16, false));
+    try testing.expectEqual(centre, dragFirst(0.14, 0.7, 33, 1000, 24, 16, false));
+    try expectNear(0.175, dragFirst(0.14, 0.7, 35, 1000, 24, 16, false));
+    try expectNear(0.123, dragFirst(0.14, 0.7, -17, 1000, 24, 16, false));
+    try expectNear(0.123, dragFirst(0.14, 0.7, 17, 1000, 24, 16, true));
     // A box that began on a place leaves it where it did without a slop: past the reach.
     for ([_]f64{ 0, 16 }) |slop| {
-        try testing.expectEqual(centre, drag(centre, 0.7, 12, 1000, 24, slop, false));
-        try testing.expectEqual(centre, drag(centre, 0.7, 20, 1000, 24, slop, false));
-        try testing.expectEqual(centre, drag(centre, 0.7, 23, 1000, 24, slop, false));
-        try expectNear(0.175, drag(centre, 0.7, 25, 1000, 24, slop, false));
-        try expectNear(0.125, drag(centre, 0.7, -25, 1000, 24, slop, false));
+        try testing.expectEqual(centre, dragFirst(centre, 0.7, 12, 1000, 24, slop, false));
+        try testing.expectEqual(centre, dragFirst(centre, 0.7, 20, 1000, 24, slop, false));
+        try testing.expectEqual(centre, dragFirst(centre, 0.7, 23, 1000, 24, slop, false));
+        try expectNear(0.175, dragFirst(centre, 0.7, 25, 1000, 24, slop, false));
+        try expectNear(0.125, dragFirst(centre, 0.7, -25, 1000, 24, slop, false));
     }
     // A denser screen has a longer slop in px: 21 px at 2.625 px a dp, where the reach is 31.5 px.
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 21, 2000, 31.5, 21, false));
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, -21, 2000, 31.5, 21, false));
-    try testing.expectEqual(centre, drag(0.14, 0.7, 22, 2000, 31.5, 21, false));
-    try expectNear(0.129, drag(0.14, 0.7, -22, 2000, 31.5, 21, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, 21, 2000, 31.5, 21, false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, -21, 2000, 31.5, 21, false));
+    try testing.expectEqual(centre, dragFirst(0.14, 0.7, 22, 2000, 31.5, 21, false));
+    try expectNear(0.129, dragFirst(0.14, 0.7, -22, 2000, 31.5, 21, false));
     // Where it began is fitted all the same: a box that began outside (a pane torn off near an
     // edge, `under`) is brought in, and on no place it only is near.
-    try testing.expectEqual(@as(f64, 0), drag(-0.3, 0.7, 3, 1000, 24, 16, false));
-    try testing.expectEqual(last(0.7), drag(0.9, 0.7, -3, 1000, 24, 16, false));
-    try testing.expectEqual(@as(f64, 0.01), drag(0.01, 0.7, 3, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0), dragFirst(-0.3, 0.7, 3, 1000, 24, 16, false));
+    try testing.expectEqual(last(0.7), dragFirst(0.9, 0.7, -3, 1000, 24, 16, false));
+    try testing.expectEqual(@as(f64, 0.01), dragFirst(0.01, 0.7, 3, 1000, 24, 16, false));
     // No slop said: any travel but 0 has gone, and 0 has not.
-    try testing.expectEqual(@as(f64, 0.14), drag(0.14, 0.7, 0, 1000, 24, 0, false));
-    try testing.expectEqual(centre, drag(0.14, 0.7, 0.5, 1000, 24, 0, false));
-    try testing.expectEqual(centre, drag(0.14, 0.7, -0.5, 1000, 24, 0, false));
-    try testing.expectEqual(centre, drag(0.14, 0.7, 1, 1000, 24, std.math.nan(f64), false));
+    try testing.expectEqual(@as(f64, 0.14), dragFirst(0.14, 0.7, 0, 1000, 24, 0, false));
+    try testing.expectEqual(centre, dragFirst(0.14, 0.7, 0.5, 1000, 24, 0, false));
+    try testing.expectEqual(centre, dragFirst(0.14, 0.7, -0.5, 1000, 24, 0, false));
+    try testing.expectEqual(centre, dragFirst(0.14, 0.7, 1, 1000, 24, std.math.nan(f64), false));
+}
+
+/// One drag of a finger along one axis as the app asks it: it keeps what `gone` said and says it again. `comes` counts
+/// the places the box came onto, each of which the app feels as a step.
+const Walk = struct {
+    origin: f64,
+    size: f64 = 0.7,
+    extent: f64,
+    reach: f64,
+    slop: f64,
+    went: bool = false,
+    place: ?Place,
+    comes: usize = 0,
+
+    fn begin(origin: f64, extent: f64, reach: f64, slop: f64) Walk {
+        return .{ .origin = origin, .extent = extent, .reach = reach, .slop = slop, .place = placeAt(origin, 0.7) };
+    }
+
+    fn to(walk: *Walk, travel: f64) f64 {
+        walk.went = gone(walk.went, travel, walk.slop);
+        const box = drag(walk.origin, walk.size, travel, walk.extent, walk.reach, walk.went, false);
+        const place = placeAt(box, walk.size);
+        if (place != null and place != walk.place) walk.comes += 1;
+        walk.place = place;
+        return box;
+    }
+};
+
+test "drag: an axis once gone stays gone, so a finger that wavers around the slop takes the box over once (#592)" {
+    // The review's probe: a dp is 2 px, an axis 1000 px long, a reach of 24 px and a slop of 16 px, and a finger
+    // that goes along the other axis while it sags on this one: 16, 17, 16, 17 px.
+    const centre = at(.centre, 0.7);
+    // The box began 10 px before the centre place. It goes over to it once, is felt once, and stays.
+    var walk = Walk.begin(0.14, 1000, 24, 16);
+    for ([_]f64{ 0, 8, 15, 16 }) |travel| try testing.expectEqual(@as(f64, 0.14), walk.to(travel));
+    try testing.expect(!walk.went);
+    for ([_]f64{ 17, 16, 17, 16, 17, 16, 15, 3, 0, -3, 18, 30 }) |travel| try testing.expectEqual(centre, walk.to(travel));
+    try testing.expectEqual(@as(usize, 1), walk.comes);
+    // Back at no travel the box is not where it began: it is a drag's box, which the place takes from its reach.
+    try testing.expect(walk.went);
+    // The box began 30 px before the place: the same, with a jump of 30 px, once.
+    walk = Walk.begin(0.12, 1000, 24, 16);
+    try testing.expectEqual(@as(f64, 0.12), walk.to(16));
+    for ([_]f64{ 17, 16, 17, 16, 17 }) |travel| try testing.expectEqual(centre, walk.to(travel));
+    try testing.expectEqual(@as(usize, 1), walk.comes);
+    // No place near: the box jumps by the slop, once, and follows the finger from there px by px. It is never where it
+    // began again while the finger is off it.
+    walk = Walk.begin(0.05, 1000, 24, 16);
+    try testing.expectEqual(@as(f64, 0.05), walk.to(16));
+    try expectNear(0.067, walk.to(17));
+    try expectNear(0.066, walk.to(16));
+    try expectNear(0.067, walk.to(17));
+    try expectNear(0.066, walk.to(16));
+    try expectNear(0.058, walk.to(8));
+    try expectNear(0.049, walk.to(-1));
+    try testing.expectEqual(@as(usize, 0), walk.comes);
+    // The way back to where the finger went down is the box where it began, as the travel says.
+    try expectNear(0.05, walk.to(0));
+    // A denser screen, 2.625 px a dp: a slop of 21 px and a reach of 31.5 px on an axis 2000 px long.
+    walk = Walk.begin(0.14, 2000, 31.5, 21);
+    try testing.expectEqual(@as(f64, 0.14), walk.to(21));
+    for ([_]f64{ 22, 21, 22, 21, 20, 22 }) |travel| try testing.expectEqual(centre, walk.to(travel));
+    try testing.expectEqual(@as(usize, 1), walk.comes);
+    // The next drag knows nothing of this one: it begins with no axis gone.
+    walk = Walk.begin(0.14, 1000, 24, 16);
+    try testing.expectEqual(@as(f64, 0.14), walk.to(16));
+    try testing.expectEqual(@as(usize, 0), walk.comes);
 }
 
 test "step: one place at a time, and no farther than the last" {
@@ -558,15 +645,15 @@ test "under: the held point of the box is under the finger" {
     // Not fitted: a finger near an edge puts the start outside, and `drag` brings the box in
     // while the finger still holds the same point once it is back.
     try expectNear(-0.3, under(50, 1000, 0.7, 0.5, 0, false));
-    try testing.expectEqual(@as(f64, 0), drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 0, 1000, 0, 0, false));
-    try expectNear(0.1, drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 400, 1000, 0, 0, false));
-    try expectNear(under(450, 1000, 0.7, 0.5, 0, false), drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 400, 1000, 0, 0, false));
+    try testing.expectEqual(@as(f64, 0), drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 0, 1000, 0, true, false));
+    try expectNear(0.1, drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 400, 1000, 0, true, false));
+    try expectNear(under(450, 1000, 0.7, 0.5, 0, false), drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 400, 1000, 0, true, false));
     // Mirrored, the start is at the far side: a finger at 300 px is 700 px from it, and px
     // farther along the finger's way are px sooner on the axis.
     try expectNear(0.35, under(300, 1000, 0.7, 0.5, 0, true));
     try expectNear(0.37, under(300, 1000, 0.7, 0.5, 20, true));
     // A travel follows on from it as a move's does, mirrored too.
-    try expectNear(under(350, 1000, 0.7, 0.5, 0, true), drag(under(300, 1000, 0.7, 0.5, 0, true), 0.7, 50, 1000, 0, 0, true));
+    try expectNear(under(350, 1000, 0.7, 0.5, 0, true), drag(under(300, 1000, 0.7, 0.5, 0, true), 0.7, 50, 1000, 0, true, true));
     // An axis with no length, or a finger that is no number, is the start.
     try testing.expectEqual(@as(f64, 0), under(500, 0, 0.7, 0.5, 0, false));
     try testing.expectEqual(@as(f64, 0), under(std.math.nan(f64), 1000, 0.7, 0.5, 0, false));

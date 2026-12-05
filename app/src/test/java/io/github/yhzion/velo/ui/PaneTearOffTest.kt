@@ -48,6 +48,7 @@ import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.feelConstant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1090,7 +1091,9 @@ class PaneTearOffTest {
         tearOffAndLetGo()
         assertEquals(16f, slop)
         assertTrue(fake.drags.size >= 2)
-        assertEquals(List(fake.drags.size) { slop }, fake.slops)
+        // Each step of the pull asks which axes are gone, before the pane is off too.
+        assertTrue(fake.slops.size >= fake.drags.size)
+        assertEquals(setOf(slop), fake.slops.toSet())
     }
 
     @Config(qualifiers = "w400dp-h800dp-xhdpi")
@@ -1109,6 +1112,140 @@ class PaneTearOffTest {
         compose.waitForIdle()
         assertEquals(80f, fake.drags[fake.drags.size - 2].travel)
         assertEquals(40f, fake.drags.last().travel)
-        assertEquals(List(fake.drags.size) { 32f }, fake.slops)
+        assertTrue(fake.slops.size >= fake.drags.size)
+        assertEquals(setOf(32f), fake.slops.toSet())
+    }
+
+    /** The rules of the pulls below: a pane is off once the finger is 60 px across, floats at half the area each way, and its box starts at (0.1, 0.2) under the finger. */
+    private fun tearsAcross() {
+        fake.tornAt = { dx, _ -> dx >= 60f }
+        fake.floatedSize = 0.5f
+        fake.underOf = { if (it.extent == 400f) 0.1f else 0.2f }
+        // Across is gone where the pane comes off; the way down one px past the slop the rules are told, and at no other travel.
+        fake.goneAt = { travel, told -> travel >= 60f || travel == told + 1f }
+        // Across the box is at 0.25, which is no place. Down it is at 0.3, a place, once that axis is gone, and where it began before.
+        fake.dragTo = { if (it.extent == 400f) 0.25f else if (it.went) 0.3f else it.origin }
+        fake.placeOf = { if (it == 0.3f) 2 else null }
+    }
+
+    /**
+     * The axes the finger has gone along are those of the whole pull (#592): one it went along before the pane came
+     * off is gone when it does, though the finger is back within the slop there by then. The box is under the finger on
+     * that axis from its first frame, and does not jump there later.
+     */
+    @Test fun anAxisTheFingerWentAlongBeforeThePaneCameOffIsGoneWhenItDoes() {
+        show(row)
+        tearsAcross()
+        handle(1).performTouchInput {
+            assertEquals(16f, viewConfiguration.touchSlop)
+            down(center)
+            // Down past the slop, and back within it, before the pane is off.
+            moveBy(Offset(20f, 17f))
+            moveBy(Offset(0f, -7f))
+        }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        assertEquals(emptyList<FakeFloatMoveRules.Drag>(), fake.drags)
+        assertEquals(Triple(true, 10f, 16f), fake.gones.last())
+        handle(1).performTouchInput { moveBy(Offset(40f, 0f)) }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        assertEquals(FakeFloatMoveRules.Drag(0.1f, 0.5f, 60f, 400f, 12f, false, went = true), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.2f, 0.5f, 10f, 600f, 12f, false, went = true), fake.drags.last())
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.25,"y":0.3}"""), sent())
+    }
+
+    /**
+     * A pane comes off with the finger sagged no farther than the slop: that axis is not gone, and the box is where it
+     * began there. Then the finger wavers around the slop (#592): the box goes over once, does not go back, and its
+     * place is felt once, as a floating pane's is.
+     */
+    @Test fun aTornPaneGoesOverOnceWhenTheFingerWaversAroundTheSlop() {
+        show(row, haptics = true)
+        val none = -1
+        fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+        tearsAcross()
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(20f, 16f))
+            moveBy(Offset(40f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(1, torn())
+        assertTrue(fake.drags[fake.drags.size - 2].went)
+        assertEquals(FakeFloatMoveRules.Drag(0.2f, 0.5f, 16f, 600f, 12f, false, went = false), fake.drags.last())
+        assertEquals(listOf(100.dp, 120.dp, 200.dp, 300.dp), tornBox())
+        assertEquals(feelConstant(Feel.ThresholdOn, Build.VERSION.SDK_INT), lastHaptic())
+        // One px more: gone. The box goes over, onto its place, which is felt.
+        handle(1).performTouchInput { moveBy(Offset(0f, 1f)) }
+        compose.waitForIdle()
+        assertEquals(Triple(false, 17f, 16f), fake.gones.last())
+        assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+        assertEquals(feelConstant(Feel.Step, Build.VERSION.SDK_INT), lastHaptic())
+        forgetHaptic()
+        for (dy in listOf(-1f, 1f, -1f, 1f, -1f, -16f, -3f)) {
+            handle(1).performTouchInput { moveBy(Offset(0f, dy)) }
+            compose.waitForIdle()
+            assertTrue(fake.gones.last().first)
+            assertTrue(fake.drags.last().went)
+            assertEquals(listOf(100.dp, 180.dp, 200.dp, 300.dp), tornBox())
+            assertEquals(none, lastHaptic())
+        }
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.25,"y":0.3}"""), sent())
+    }
+
+    /** Each pull begins with no axis gone (#592): what the one before it went along, let go before the pane was off or cut short, is not this one's. */
+    @Test fun aNewPullBeginsWithNoAxisGone() {
+        show(row)
+        tearsAcross()
+        // A pull that goes down past the slop, and is let go before the pane is off.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(20f, 17f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(fake.gones.last().first)
+        assertEquals(emptyList<String>(), sent())
+        // The next one sags as far as the slop and tears the pane off: its way down is not gone.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(20f, 16f))
+            moveBy(Offset(40f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(Triple(false, 16f, 16f), fake.gones.last())
+        assertFalse(fake.drags.last().went)
+        assertEquals(listOf(100.dp, 120.dp, 200.dp, 300.dp), tornBox())
+        // It goes down past the slop, and a finger elsewhere cuts it short.
+        handle(1).performTouchInput { moveBy(Offset(0f, 1f)) }
+        compose.waitForIdle()
+        assertTrue(fake.drags.last().went)
+        handle(1).performTouchInput {
+            down(1, Offset(200f, 300f))
+            moveBy(0, Offset(5f, 5f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals(0, torn())
+        // And the one after that begins with none gone as well.
+        handle(1).performTouchInput {
+            down(center)
+            moveBy(Offset(20f, 16f))
+            moveBy(Offset(40f, 0f))
+        }
+        compose.waitForIdle()
+        assertEquals(Triple(false, 16f, 16f), fake.gones.last())
+        assertFalse(fake.drags.last().went)
+        handle(1).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"float","block":"a","x":0.25,"y":0.2}"""), sent())
     }
 }

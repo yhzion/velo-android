@@ -5,11 +5,13 @@ package io.github.yhzion.velo.ui
  * the rules again (`native/src/rex/FloatMove.zig` and its tests hold them). It keeps the questions it was asked.
  */
 class FakeFloatMoveRules : FloatMoveRules {
-    /** One [drag] question. */
-    data class Drag(val origin: Float, val size: Float, val travel: Float, val extent: Float, val reach: Float, val mirrored: Boolean)
+    /** One [drag] question. [went]: the axis was said to be gone, which it is unless the test's [goneAt] says otherwise. */
+    data class Drag(val origin: Float, val size: Float, val travel: Float, val extent: Float, val reach: Float, val mirrored: Boolean, val went: Boolean = true)
     /** One [step] question. */
     data class Step(val position: Float, val size: Float, val toFar: Boolean, val mirrored: Boolean)
 
+    /** What [gone] gives for an axis that was not gone yet, by its travel and the slop; as it is, every axis is gone at once. */
+    var goneAt: (travel: Float, slop: Float) -> Boolean = { _, _ -> true }
     /** What [drag] gives; as it is, the box stays where it started. */
     var dragTo: (Drag) -> Float = { it.origin }
     /** What [place] gives for a position; as it is, no position is a place. */
@@ -20,18 +22,24 @@ class FakeFloatMoveRules : FloatMoveRules {
     var settleTo: (position: Float) -> Float = { it }
 
     val drags = mutableListOf<Drag>()
-    /** The slop of each [drag], in order: one for each of [drags]. */
-    val slops = mutableListOf<Float>()
+    /** The (was, travel, slop) of each [gone], in order: one for each axis of each step of a drag. */
+    val gones = mutableListOf<Triple<Boolean, Float, Float>>()
+    /** The slop of each [gone], in order. */
+    val slops get() = gones.map { it.third }
     val steps = mutableListOf<Step>()
     /** The (position, size) of each [settle], in order. */
     val settles = mutableListOf<Pair<Float, Float>>()
     /** The (position, size, mirrored) of each [place], in order. */
     val places = mutableListOf<Triple<Float, Float, Boolean>>()
 
-    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, mirrored: Boolean): Float {
-        val asked = Drag(origin, size, travel, extent, reach, mirrored)
+    /** As the rule: an axis that [was] gone is gone. What the caller kept of the last answer is all that makes it so here. */
+    override fun gone(was: Boolean, travel: Float, slop: Float): Boolean {
+        gones += Triple(was, travel, slop)
+        return was || goneAt(travel, slop)
+    }
+    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, mirrored: Boolean): Float {
+        val asked = Drag(origin, size, travel, extent, reach, mirrored, went)
         drags += asked
-        slops += slop
         return dragTo(asked)
     }
     override fun place(position: Float, size: Float, mirrored: Boolean): Int? {

@@ -45,11 +45,17 @@ import kotlinx.coroutines.launch
  */
 interface FloatMoveRules {
     /**
-     * Where a finger's drag puts a box [size] long that started at [origin]: the finger has gone [travel] px along
-     * an axis [extent] px long, the box stays whole on the axis, and a place takes it from [reach] px away. An axis
-     * the finger has gone no farther along than [slop] px keeps the box where it began: a waver moves and snaps nothing.
+     * Whether a finger has gone along an axis in the drag it is on: it [was], or it is [travel] px from where it went
+     * down there and that is farther than [slop] px. The one rule a move, a tear-off and a resize ask ([DragAxes]).
      */
-    fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, mirrored: Boolean): Float
+    fun gone(was: Boolean, travel: Float, slop: Float): Boolean
+    /**
+     * Where a finger's drag puts a box [size] long that started at [origin]: the finger has gone [travel] px along
+     * an axis [extent] px long, the box stays whole on the axis, and a place takes it from [reach] px away. [went]:
+     * the finger has gone along the axis in this drag ([gone]). An axis it has not gone along keeps the box where it
+     * began: a waver moves and snaps nothing.
+     */
+    fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, mirrored: Boolean): Float
     /** The place a box [size] long is at when it starts at [position]; null between places. */
     fun place(position: Float, size: Float, mirrored: Boolean): Int?
     /** Where one step to the right or down ([toFar]), or to the left or up, takes the box: the next place that way. */
@@ -80,8 +86,9 @@ interface FloatMoveRules {
 
 /** The core's rules ([FloatMoveNative]). */
 object NativeFloatMoveRules : FloatMoveRules {
-    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, mirrored: Boolean) =
-        FloatMoveNative.drag(origin, size, travel, extent, reach, slop, mirrored)
+    override fun gone(was: Boolean, travel: Float, slop: Float) = FloatMoveNative.gone(was, travel, slop)
+    override fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, mirrored: Boolean) =
+        FloatMoveNative.drag(origin, size, travel, extent, reach, went, mirrored)
     override fun place(position: Float, size: Float, mirrored: Boolean) =
         FloatMoveNative.place(position, size, mirrored).takeIf { it != FloatMoveNative.NO_PLACE }
     override fun step(position: Float, size: Float, toFar: Boolean, mirrored: Boolean) = FloatMoveNative.step(position, size, toFar, mirrored)
@@ -262,14 +269,39 @@ internal fun floatPlaceSaid(column: Int?, row: Int?): String? {
     }
 }
 
+/**
+ * The axes a finger has gone along in one drag (#592): what the rules said of each ([FloatMoveRules.gone]), kept so
+ * that it is said to them again. An axis once gone is gone until the drag is over, so a finger that wavers around the
+ * touch slop takes the box over once and not at each px. A move, a tear-off and a resize each keep one, and each
+ * begins a drag with none gone ([begin]). It judges nothing: the rule is the core's.
+ */
+internal class DragAxes {
+    var across = false
+        private set
+    var down = false
+        private set
+
+    /** A drag begins: the finger has gone along no axis yet, whatever the drag before it did. */
+    fun begin() {
+        across = false
+        down = false
+    }
+
+    /** The finger is [travel] px from where it went down, and the touch slop is [slop] px: the [rules] say which axes are gone now. */
+    fun at(rules: FloatMoveRules, travel: Offset, slop: Float) {
+        across = rules.gone(across, travel.x, slop)
+        down = rules.gone(down, travel.y, slop)
+    }
+}
+
 /** What changes under a move while its handle stays: read as each event comes. [slop] is the touch slop, in px. */
 private class MoveFrame(val server: LayerBox, val area: IntSize, val rtl: Boolean, val reach: Float, val slop: Float, val haptics: Boolean)
 
 /**
  * The move of the floating layer [layer] by a pane's handle (#567), its box [server] in the state, in a pane area of
- * [area] px. A drag follows the finger by the rules along each axis it has gone farther than the touch slop (#592),
- * feels each place it comes onto ([Feel.Step], a stop passed, as a slider's), and on release sends the place it is
- * at. A step (a screen reader's action) sends the next place that way, the other axis on its nearest place, so that
+ * [area] px. A drag follows the finger by the rules along each axis it has gone farther than the touch slop, from the
+ * moment it has and for the rest of the drag (#592, [DragAxes]), feels each place it comes onto ([Feel.Step], a stop
+ * passed, as a slider's), and on release sends the place it is at. A step (a screen reader's action) sends the next place that way, the other axis on its nearest place, so that
  * the pane is on one of the nine. A second finger anywhere in the tab ([fingers]) ends a drag with nothing sent. The
  * box moved is as large as it is drawn ([sizes], #571): a resize that is on its way has changed how far the box may
  * go and where its places are. Without [sizes] it is the state's size.
@@ -287,6 +319,7 @@ internal fun rememberFloatMove(
         var origin = Offset.Zero
         var column: Int? = null
         var row: Int? = null
+        val axes = DragAxes()
         fun size(f: MoveFrame) = sizes?.of(layer, f.server) ?: Size(f.server.w, f.server.h)
         fun places(at: Offset, f: MoveFrame) = size(f).let { rules.place(at.x, it.width, f.rtl) to rules.place(at.y, it.height, false) }
         // The place goes to the core, and stays drawn until the state has it or its wait is over (the server refused it).
@@ -300,13 +333,15 @@ internal fun rememberFloatMove(
                 val f = frame
                 origin = moves.at(layer, f.server)
                 places(origin, f).let { (c, r) -> column = c; row = r }
+                axes.begin()
             },
             onDrag = { travel ->
                 val f = frame
                 val size = size(f)
+                axes.at(rules, travel, f.slop)
                 val at = Offset(
-                    rules.drag(origin.x, size.width, travel.x, f.area.width.toFloat(), f.reach, f.slop, f.rtl),
-                    rules.drag(origin.y, size.height, travel.y, f.area.height.toFloat(), f.reach, f.slop, false),
+                    rules.drag(origin.x, size.width, travel.x, f.area.width.toFloat(), f.reach, axes.across, f.rtl),
+                    rules.drag(origin.y, size.height, travel.y, f.area.height.toFloat(), f.reach, axes.down, false),
                 )
                 moves.follow(layer, at)
                 val (c, r) = places(at, f)

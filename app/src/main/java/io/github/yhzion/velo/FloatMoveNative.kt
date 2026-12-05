@@ -14,12 +14,18 @@ object FloatMoveNative {
     }
 
     /**
-     * Where a finger's drag puts a box [size] long that started at [origin]: the finger has gone [travel] px along an
-     * axis [extent] px long, and a place takes the box from [reach] px away. An axis the finger has gone no farther
-     * along than [slop] px, the touch slop, keeps the box where it began (#592). [mirrored]: the axis is drawn from its
-     * end (x in a right-to-left layout).
+     * Whether a finger has gone along an axis in the drag it is on (#592): it [was], or it is [travel] px from where it
+     * went down there and that is farther than [slop] px, the touch slop. The caller keeps the answer for each axis of
+     * a drag and says it again as [was], so that an axis once gone stays gone until the finger lifts.
      */
-    @JvmStatic external fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, slop: Float, mirrored: Boolean): Float
+    @JvmStatic external fun gone(was: Boolean, travel: Float, slop: Float): Boolean
+    /**
+     * Where a finger's drag puts a box [size] long that started at [origin]: the finger has gone [travel] px along an
+     * axis [extent] px long, and a place takes the box from [reach] px away. [went]: the finger has gone along the
+     * axis in this drag ([gone]); an axis it has not gone along keeps the box where it began (#592). [mirrored]: the
+     * axis is drawn from its end (x in a right-to-left layout).
+     */
+    @JvmStatic external fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, mirrored: Boolean): Float
     /** The code of the place a box [size] long is at when it starts at [position], as the screen shows it, or [NO_PLACE]. */
     @JvmStatic external fun place(position: Float, size: Float, mirrored: Boolean): Int
     /** Where one step to the right or down ([toFar]), or to the left or up, takes a box [size] long from [position]. */

@@ -8,7 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - A session that opened without its tabs because the remote failed to send them now asks for them again when you tap Try Again on its home screen shortcut, or tap the session in the sidebar.
 - A floating pane you move, resize or pull off its layout now lands where your finger lifted. A quick drag no longer leaves it short of that spot or past it.
-- Dragging a floating pane or its corner one way no longer snaps it the other way. A side your finger only wavers along stays as it was.
+- Dragging a floating pane, its corner, or a pane you pull off its layout along one side no longer snaps the other side into place when your finger wavers.
 
 ## 2.26.0 - 2026-12-05
 
