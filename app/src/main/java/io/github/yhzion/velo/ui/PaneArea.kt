@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -256,8 +257,10 @@ internal fun WindowPanes(
         // A tear is over once the state lays its pane out no more: it floats now, or went another way (#573). Told while
         // this is composed, ahead of the panes that read it and before a pane that left is taken away with its handle:
         // the pull that ends with the handle then has no tear, and is not felt as a pane going back. What it does
-        // follows from the state composed here alone, so composing again does the same.
-        tears.seen(if (zoomed == null) window.layout?.blocks().orEmpty() else emptyList())
+        // follows from the state composed here alone, and a second telling of the same panes changes nothing. It is not
+        // read as this scope's state: a tear that begins or ends composes the pane area no more than it did.
+        val tiled = if (zoomed == null) window.layout?.blocks().orEmpty() else emptyList()
+        Snapshot.withoutReadObservation { tears.seen(tiled) }
         if (zoomed != null) key(zoomed) { PaneCard(conn, window, zoomed, zoomed == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = false, Modifier.fillMaxSize()) }
         else window.layout?.let {
             // A tiled pane's handle tears it off where its menu offers Float (#573); never in a zoomed tab, which draws no tree.
