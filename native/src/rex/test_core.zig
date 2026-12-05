@@ -5549,7 +5549,6 @@ fn ageView(core: *Core, ms: i64, passed: ?i64) i64 {
     const now = ds.nowMs(core.io);
     core.view_sent_ms = now - ms;
     core.view_passed_ms = if (passed) |p| now - p else null;
-    core.view_probed = false;
     core.last_rx_ms = now;
     return now;
 }
@@ -5569,6 +5568,22 @@ fn waitsForLinkOnly(core: *Core, now: i64) bool {
     const step = watchAt(core, now);
     return step == .wait and step.wait > core_mod.view_lost_ms;
 }
+
+/// A thread that waits on the core's lock as the writer does, and tells how long it waited.
+const Waiter = struct {
+    const limit_ms = 20_000;
+    ready: bool = false,
+    waited: i64 = limit_ms,
+
+    fn wait(self: *Waiter, core: *Core) void {
+        core.lock.lock();
+        defer core.lock.unlock();
+        self.ready = true;
+        const start = ds.nowMs(core.io);
+        ds.timedWait(&core.lock, limit_ms);
+        self.waited = ds.nowMs(core.io) - start;
+    }
+};
 
 /// How long the writer waits for the view request at `now`, as it adds to its wait.
 fn viewLostIn(core: *Core, now: i64) ?i64 {
@@ -5622,7 +5637,14 @@ test "Core: a shown session's view request the server read but did not answer is
     core.selectSession("session:b");
     try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
 
-    // At its time it is given up as a failed one is: reported, and nothing waits for it.
+    // At its time, with the server's answer to a later request a moment old, the view's
+    // own may still be behind it: nothing is asked, and the writer wakes when it is not.
+    now = ageView(core, core_mod.view_lost_ms, 500);
+    try testing.expectEqual(core_mod.Watch{ .wait = core_mod.view_after_ms - 500 }, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // At its time, that answer long gone by, it is given up as a failed one is: reported,
+    // and nothing waits for it.
     now = ageView(core, core_mod.view_lost_ms, 10_000);
     try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
@@ -5656,20 +5678,40 @@ test "Core: a view request the server is not known to have read asks for the lis
     const core = try showingWithoutScreen(&recorder, a);
     defer core.destroy();
     const lists = queuedFor(core, "session.list", "id");
+    const own = try requestId(core, view_method, "\"session:b\"");
 
-    // Long past its time, but no answer to a later request came: the server may not have
-    // read it yet (a stalled link). The list is asked, once.
-    var now = ageView(core, core_mod.view_lost_ms + 10_000, null);
+    // A moment before its time nothing is asked: the writer wakes at it.
+    var now = ageView(core, core_mod.view_lost_ms - 1, null);
+    try testing.expectEqual(core_mod.Watch{ .wait = 1 }, watchAt(core, now));
+    try testing.expectEqual(lists, queuedFor(core, "session.list", "id"));
+
+    // At its time no answer to a later request came, only one to a request sent before
+    // it: the server may not have read it yet (a stalled link). The list is asked, once.
+    try answerError(core, own - 1, "not_found");
+    now += 1;
     try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
     try testing.expectEqual(lists + 1, queuedFor(core, "session.list", "id"));
-    try testing.expect(waitsForLinkOnly(core, now));
+    try testing.expect(waitsForLinkOnly(core, now + 10_000));
     try testing.expectEqual(lists + 1, queuedFor(core, "session.list", "id"));
     try chatter(core);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 
     // Its answer: the server read the view request too. That answer may still be a moment
-    // behind it.
-    try answer(core, try requestId(core, "session.list", "\"id\""), list_of_a_and_b);
+    // behind it. It wakes the writer, which waits for nothing else then.
+    var waiter: Waiter = .{};
+    {
+        const t = try std.Thread.spawn(.{}, Waiter.wait, .{ &waiter, core });
+        defer t.join();
+        while (true) {
+            core.lock.lock();
+            const ready = waiter.ready;
+            core.lock.unlock();
+            if (ready) break;
+            try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+        }
+        try answer(core, try requestId(core, "session.list", "\"id\""), list_of_a_and_b);
+    }
+    try testing.expect(waiter.waited < Waiter.limit_ms / 2);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     now = ds.nowMs(core.io);
     const left = viewLostIn(core, now) orelse return error.TestExpectedTimed;
@@ -5681,6 +5723,10 @@ test "Core: a view request the server is not known to have read asks for the lis
     try testing.expectEqualStrings("no_answer", recorder.errors.items[0]);
     core.selectSession("session:b");
     try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    // That request is timed afresh: at its time the list is asked again.
+    now = ageView(core, core_mod.view_lost_ms, null);
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(lists + 2, queuedFor(core, "session.list", "id"));
 }
 
 test "Core: a link back from a stall brings the events made meanwhile before the view's answer, and the answer is taken (#600)" {
@@ -5695,7 +5741,7 @@ test "Core: a link back from a stall brings the events made meanwhile before the
 
     _ = ageView(core, 20_000, null);
     try chatter(core);
-    try chatter(core);
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
     try answer(core, own, try screenOfB(a, 8));
     try testing.expect(holdsView(core));

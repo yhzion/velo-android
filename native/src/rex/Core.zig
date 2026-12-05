@@ -1474,8 +1474,8 @@ pub const Core = struct {
 
     /// A control message came: the link is alive, and the message is handled. An answer to
     /// a request sent after the selected session's view request tells that the server read
-    /// that one (`view_after_ms`); past its time the writer is woken to time the rest. Then a
-    /// view request whose answer is lost is given up (`loseView`, #600).
+    /// that one (`view_after_ms`, #600); past its time the writer is woken to time the rest:
+    /// the writer alone gives a view request up (`watchLink`).
     fn heard(self: *Core, incoming: protocol.Incoming) void {
         const now = ds.nowMs(self.io);
         self.last_rx_ms = now;
@@ -1485,7 +1485,6 @@ pub const Core = struct {
             if (now - self.view_sent_ms >= view_lost_ms) self.lock.signal();
         }
         self.handleIncoming(incoming);
-        _ = self.loseView(now);
     }
 
     /// A user intent as JSON (see `protocol.parseIntent`).
