@@ -10629,23 +10629,91 @@ fn withUrlTaker(recorder: *Recorder, on: bool) !*Core {
     const core = try withTerminal(recorder, me);
     core.host.onUrlOpen = UrlTaker.take;
     if (on) core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    // Velo is on the phone's screen, and the server answered the mark of its coming there.
+    try onScreen(core, true);
     return core;
+}
+
+/// The app says Velo is on the phone's screen or left it; the server answers the mark the core sends for it.
+fn onScreen(core: *Core, shown: bool) !void {
+    core.command(if (shown) "{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}" else "{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":false}");
+    try answerMark(core);
+}
+
+/// The server answers the mark the core waits for, if any (`UrlOpen.Gate`).
+fn answerMark(core: *Core) !void {
+    const id = lastMark(core) orelse return;
+    try answer(core, id, "{\"principal\":{\"kind\":\"tailscale\"}}");
+}
+
+/// The mark the core sent last and still waits for. An older one may wait beside it: its
+/// answer means nothing any more.
+fn lastMark(core: *Core) ?u64 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    var found: ?u64 = null;
+    var it = core.pending.iterator();
+    while (it.next()) |kv| if (kv.value_ptr.* == .url_mark) {
+        if (found == null or kv.key_ptr.* > found.?) found = kv.key_ptr.*;
+    };
+    return found;
+}
+
+/// An answer that carries the count of the events the server had sent when it made it.
+fn answerAt(core: *Core, id: u64, seq: i64) !void {
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"seq\":{d},\"payload\":{{}}}}", .{ id, seq });
+}
+
+/// A `client_performed` event: the request `requester` made of the client `target` ended as `outcome`.
+fn performEnded(core: *Core, target: []const u8, requester: []const u8, outcome: []const u8) !void {
+    try performEndedAt(core, 10, target, requester, url_open.action, outcome);
+}
+
+/// The same as the server's event `seq`, for the action `name`.
+fn performEndedAt(core: *Core, seq: i64, target: []const u8, requester: []const u8, name: []const u8, outcome: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":{d},"payload":{{"type":"client_performed","payload":{{"client_id":"{s}",
+        \\"action":"{s}","requester":{{"client_id":"{s}","info":{{"kind":"cli","name":"rex"}}}},
+        \\"outcome":"{s}","error":{{"code":"{s}","message":"Velo 2.0.0 did not answer within 10s"}}}}}}}}
+    , .{ seq, target, name, requester, outcome, outcome });
+}
+
+/// The server says that the request this client just refused ended, as it does after each answer.
+fn refusalEnded(core: *Core) !void {
+    try performEnded(core, "client:me", "client:cli", "refused");
 }
 
 /// A `client_perform_requested` event as the server sends it for `rex open`, to no session.
 /// `context` is the request's `session_id` and `block_id` members, each with its comma.
 fn performRequested(core: *Core, call: []const u8, name: []const u8, args: []const u8, context: []const u8) !void {
+    try performRequestedAt(core, 9, call, name, args, context);
+}
+
+/// The same as the server's event `seq`.
+fn performRequestedAt(core: *Core, seq: i64, call: []const u8, name: []const u8, args: []const u8, context: []const u8) !void {
     try receiveFmt(core,
-        \\{{"type":"event","seq":9,"payload":{{"type":"client_perform_requested","payload":{{"call_id":"{s}",
+        \\{{"type":"event","seq":{d},"payload":{{"type":"client_perform_requested","payload":{{"call_id":"{s}",
         \\"action":"{s}","args":{s},"origin":"cli",{s}"requester":{{"client_id":"client:cli",
         \\"info":{{"kind":"cli","platform":"linux","name":"rex","version":"1.0.0"}},
         \\"principal":{{"kind":"peer","transport":"unix","display":"uid 1001"}}}}}}}}}}
-    , .{ call, name, args, context });
+    , .{ seq, call, name, args, context });
+}
+
+/// The core reads a request to open `url`, the server's event `seq`.
+fn openReadAt(core: *Core, seq: i64, call: []const u8, comptime url: []const u8) !void {
+    try performRequestedAt(core, seq, call, url_open.action, "{\"url\":\"" ++ url ++ "\"}", from_pane);
 }
 
 const from_pane = "\"session_id\":\"session:a\",\"block_id\":\"" ++ term_block ++ "\",";
 
+/// A request to open `url`, read while its caller waits: the server answers the mark sent after it.
 fn openRequested(core: *Core, call: []const u8, comptime url: []const u8, context: []const u8) !void {
+    try openRead(core, call, url, context);
+    try answerMark(core);
+}
+
+/// The core reads a request to open `url`. Whether its caller still waits is not known yet.
+fn openRead(core: *Core, call: []const u8, comptime url: []const u8, context: []const u8) !void {
     try performRequested(core, call, url_open.action, "{\"url\":\"" ++ url ++ "\"}", context);
 }
 
@@ -10849,6 +10917,7 @@ test "Core: a fenced core refuses a request from a session outside its fence" {
         \\{{"session_id":"session:mine","label":"t546-a"}},{{"session_id":"session:theirs","label":"work"}}]}},
         \\"selected_session":null,"data_tickets":[]}}}}
     , .{id});
+    try onScreen(core, true);
 
     try openRequested(core, "1", "https://example.com/", "\"session_id\":\"session:theirs\",");
     try expectReply(core, "1", "refused");
@@ -11082,4 +11151,438 @@ test "Core: the app's own look at the switch answers not_supported" {
     try expectReply(core, "1", "not_supported");
     try expectQueued(core, reply_method, "turned off on this phone");
     try testing.expect(paceMark(core) == null);
+}
+
+test "Core: a request read while Velo is behind another app opens nothing (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try onScreen(core, false);
+    try openRequested(core, "1", "https://example.com/", from_pane);
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    try refusalEnded(core);
+    try openRequested(core, "2", "http://localhost:5173/", from_pane);
+    try expectReply(core, "2", "refused");
+    try refusalEnded(core);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    // Refused for being away, which starts no quiet time.
+    try testing.expect(paceMark(core) == null);
+    // The other answers do not change.
+    try openRequested(core, "3", "javascript:alert(1)", from_pane);
+    try expectQueued(core, reply_method, "Velo opens http and https links only.");
+    try refusalEnded(core);
+    // Nothing is sent for a mark while Velo is away: none could be answered in time to matter.
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+
+    // In front again, and the server answered the mark: the next request opens.
+    try onScreen(core, true);
+    try openRequested(core, "4", "https://example.com/4", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"4\",\"url\":\"https://example.com/4\"}", UrlTaker.last().?);
+}
+
+test "Core: a request the server sent while Velo was away is refused when it is read late (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Velo goes behind another app. Android holds its network back, and the server's request
+    // waits on the way while `rex open` runs out of its ten seconds.
+    try onScreen(core, false);
+    // Velo comes forward: the core sends a mark, and reads what waited before the mark's answer.
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    const mark = lastMark(core).?;
+    try openRead(core, "19", "https://example.com/late", from_pane);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try expectReply(core, "19", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    try performEnded(core, "client:me", "client:cli", "timeout");
+    // The mark's answer: all the server sent while Velo was away has been read.
+    try answer(core, mark, "{}");
+    try answerMark(core);
+    try openRequested(core, "21", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"21\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
+test "Core: a request that waited in the server's line while Velo was away opens nothing (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Two requests while Velo is behind another app. The server sends the first, which waits
+    // on the way, and keeps the second in its line until the first ends.
+    try onScreen(core, false);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    const came = lastMark(core).?;
+    try openRead(core, "1", "https://example.com/first", from_pane);
+    try expectReply(core, "1", "refused");
+    // The mark of coming to the screen is answered: the server made no other request before it.
+    try answer(core, came, "{}");
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+    // The server reads the refusal, says the first ended, and sends the second. Only now the
+    // core sends a mark: one sent with the refusal is answered before the second is made (measured).
+    try refusalEnded(core);
+    const first = lastMark(core).?;
+    try openRead(core, "2", "http://localhost:5173/", from_pane);
+    try expectReply(core, "2", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    try answer(core, first, "{}");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    // The second ended and none follows. The line is empty when this mark is answered.
+    try refusalEnded(core);
+    const second = lastMark(core).?;
+    try testing.expect(second > first);
+    try openRead(core, "3", "https://example.com/before-the-answer", from_pane);
+    try expectReply(core, "3", "refused");
+    try answer(core, second, "{}");
+    try refusalEnded(core);
+    try answerMark(core);
+    // No request since the last mark: nothing more is sent, and a request asked now opens.
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+    try refusalEnded(core);
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try testing.expect(paceMark(core) == null);
+    try openRequested(core, "4", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"4\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
+test "Core: with a server that does not say when a request ends, a mark follows each request read while Velo was not there (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try onScreen(core, false);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    const came = lastMark(core).?;
+    try openRead(core, "1", "https://example.com/first", from_pane);
+    try expectReply(core, "1", "refused");
+    try answer(core, came, "{}");
+    // The next request, and no word that the first ended: the core does not wait for one again.
+    try openRead(core, "2", "https://example.com/second", from_pane);
+    try expectReply(core, "2", "refused");
+    const mark = lastMark(core).?;
+    try answer(core, mark, "{}");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try openRequested(core, "3", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"3\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
+test "Core: a request sent while Velo was away, over a link not ready when Velo came forward, opens nothing (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Velo is behind another app. The link drops, and the core sends the bootstrap of a new one.
+    try onScreen(core, false);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    const id = registerBootstrap(core);
+    // Velo comes forward before the core read the bootstrap's answer: no mark can be sent.
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}}],"data_tickets":[]}}}}
+    , .{ id, try sizeView(&buf, 2, me) });
+    // The link is ready, and the mark goes out.
+    const mark = lastMark(core).?;
+    // The request the server sent while Velo was away, read now. Its caller still waits.
+    try openRead(core, "30", "https://example.com/asked-while-away", from_pane);
+    try expectReply(core, "30", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    try answer(core, mark, "{}");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try refusalEnded(core);
+    try answerMark(core);
+    try openRequested(core, "31", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"31\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
+test "Core: a request the server made before it read the mark is refused when it is read after the mark's answer (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try onScreen(core, false);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    // The answer counts twelve events, and comes before the twelfth: the request.
+    try answerAt(core, lastMark(core).?, 12);
+    try openReadAt(core, 12, "1", "https://example.com/made-before");
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    try performEndedAt(core, 13, "client:me", "client:cli", url_open.action, "refused");
+    try answerAt(core, lastMark(core).?, 13);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    // A request the server made after it read the mark.
+    try openReadAt(core, 14, "2", "https://example.com/made-after");
+    try answerAt(core, lastMark(core).?, 14);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"https://example.com/made-after\"}", UrlTaker.last().?);
+}
+
+test "Core: a kept request waits for the events the server made before it answered the mark (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // The mark's answer counts seven events, and the core has read five: the answer came
+    // before two events the server made earlier. The seventh says the caller's wait ran out.
+    try openReadAt(core, 5, "1", "https://example.com/stalled");
+    try answerAt(core, lastMark(core).?, 7);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    try performEndedAt(core, 6, "client:other", "client:cli", url_open.action, "timeout");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try performEndedAt(core, 7, "client:me", "client:cli", url_open.action, "timeout");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "after its caller stopped waiting");
+
+    // None of the events on their way ends the request: the app gets it when the last is read.
+    try openReadAt(core, 8, "2", "https://example.com/waited");
+    try answerAt(core, lastMark(core).?, 10);
+    try performEndedAt(core, 9, "client:other", "client:cli", url_open.action, "timeout");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try performEndedAt(core, 10, "client:me", "client:else", url_open.action, "performed");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"https://example.com/waited\"}", UrlTaker.last().?);
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+}
+
+test "Core: a mark that could not be sent keeps a late request from opening (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try onScreen(core, false);
+    // Velo comes forward, and the core could not send its mark (out of memory).
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.url_gate.unsent(core.url_gate.screen(true, true).?);
+    }
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+    // What waited on the way while Velo was away is refused, and the core sends the mark now.
+    try openRead(core, "19", "https://example.com/late", from_pane);
+    try expectReply(core, "19", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+    const mark = lastMark(core).?;
+    try openRead(core, "20", "https://example.com/late-too", from_pane);
+    try expectReply(core, "20", "refused");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+
+    try answer(core, mark, "{}");
+    try answerMark(core);
+    try openRequested(core, "21", "https://example.com/now", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"21\",\"url\":\"https://example.com/now\"}", UrlTaker.last().?);
+}
+
+test "Core: an error answers a mark, and another action's end leaves the kept request (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // A server without `server.whoami` answers the mark with an error: its place is what counts.
+    try openRead(core, "1", "https://example.com/1", from_pane);
+    try performEndedAt(core, 10, "client:me", "client:cli", "client.other", "timeout");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    try answerError(core, lastMark(core).?, "not_found");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"url\":\"https://example.com/1\"}", UrlTaker.last().?);
+
+    // And the mark of Velo coming to the screen.
+    core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"opened\"}");
+    quietPassed(core);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":false}");
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    try answerError(core, lastMark(core).?, "not_found");
+    try openRead(core, "2", "https://example.com/2", from_pane);
+    try answerError(core, lastMark(core).?, "not_found");
+    try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"https://example.com/2\"}", UrlTaker.last().?);
+}
+
+test "Core: a dropped link ends the marks and the request the core keeps (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // The link drops while the core waits for the mark of Velo coming to the screen, and for
+    // the end of a request it refused.
+    try onScreen(core, false);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":true}");
+    try openRead(core, "1", "https://example.com/late", from_pane);
+    try expectReply(core, "1", "refused");
+    try reconnect(core, me);
+    try testing.expectEqual(@as(?u64, null), lastMark(core));
+    // The new link was made with Velo on the screen: its first request opens.
+    try openRequested(core, "2", "https://example.com/2", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"https://example.com/2\"}", UrlTaker.last().?);
+
+    // It drops while the core keeps a request: nothing is kept over it.
+    core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"opened\"}");
+    quietPassed(core);
+    try openRead(core, "3", "https://example.com/3", from_pane);
+    try reconnect(core, me);
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        try testing.expect(core.url_kept == null);
+        try testing.expect(core.url_gate.checking == null);
+        try testing.expectEqual(@as(i64, 0), core.event_seq);
+    }
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+}
+
+test "Core: a request whose caller stopped waiting before the phone read it opens nothing (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // Velo is on screen and the network stalls. The request and the word that it timed out
+    // are read together, later.
+    try openRead(core, "1", "https://example.com/stalled", from_pane);
+    // Nothing reaches the app until the server answers the mark sent after the request.
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    const mark = (try pendingId(core, .url_mark)).?;
+    try performEnded(core, "client:me", "client:cli", "timeout");
+    try answer(core, mark, "{}");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    // Answered in case the caller waits after all; the server drops an answer to a call that is over.
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "after its caller stopped waiting");
+    try testing.expect(paceMark(core) == null);
+
+    // The same for a localhost link: no question is raised.
+    try openRead(core, "2", "http://localhost:5173/", from_pane);
+    try performEnded(core, "client:me", "client:cli", "timeout");
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+
+    // Another client's request ended, or one of this client from another requester: not this one.
+    try openRead(core, "3", "https://example.com/3", from_pane);
+    try performEnded(core, "client:other", "client:cli", "timeout");
+    try performEnded(core, "client:me", "client:else", "performed");
+    try answerMark(core);
+    try testing.expectEqualStrings("{\"call\":\"3\",\"url\":\"https://example.com/3\"}", UrlTaker.last().?);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"3\",\"outcome\":\"opened\"}");
+    try expectReply(core, "3", null);
+    // The server's word that the request the app answered ended changes nothing.
+    try performEnded(core, "client:me", "client:cli", "performed");
+    try testing.expectEqual(@as(usize, 3), queued(core, reply_method));
+}
+
+test "Core: a newer request says the one the core keeps is over (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    // The server sends one request at a time: the second comes only after the first ended.
+    try openRead(core, "1", "https://example.com/1", from_pane);
+    const first = lastMark(core).?;
+    try openRead(core, "2", "https://example.com/2", from_pane);
+    // The first mark's answer hands nothing on, and the second request waits for its own.
+    try answer(core, first, "{}");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"https://example.com/2\"}", UrlTaker.last().?);
+    // The first is answered all the same: the server drops an answer to a call that ended.
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "after its caller stopped waiting");
+
+    // A request the core answers itself ends the kept one as well.
+    quietPassed(core);
+    core.command("{\"op\":\"urlOpened\",\"call\":\"2\",\"outcome\":\"opened\"}");
+    quietPassed(core);
+    try openRead(core, "3", "https://example.com/3", from_pane);
+    try openRead(core, "4", "javascript:alert(1)", from_pane);
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+}
+
+test "Core: a request read before the link dropped is not handed on after it is back (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try openRead(core, "1", "https://example.com/1", from_pane);
+    const mark = (try pendingId(core, .url_mark)).?;
+    // The link drops before the mark's answer: the server answered the caller itself.
+    try reconnect(core, me);
+    try testing.expect((try pendingId(core, .url_mark)) == null);
+    // An answer with the old mark's id, as a later request of the new link may get, hands nothing on.
+    try answer(core, mark, "{}");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    // The new link carries nothing from before: Velo stayed on screen, and the next request opens.
+    try openRequested(core, "2", "https://example.com/2", from_pane);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"url\":\"https://example.com/2\"}", UrlTaker.last().?);
+
+    // The link drops while Velo is away and comes back while it is away: still refused.
+    try onScreen(core, false);
+    try reconnect(core, me);
+    quietPassed(core);
+    try openRequested(core, "3", "https://example.com/3", from_pane);
+    try expectReply(core, "3", "refused");
+    try testing.expectEqual(@as(usize, 1), UrlTaker.handed.items.len);
+}
+
+test "Core: Velo leaving the screen before the mark's answer refuses the kept request (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withUrlTaker(&recorder, true);
+    defer core.destroy();
+    defer UrlTaker.reset();
+
+    try openRead(core, "1", "https://example.com/1", from_pane);
+    core.command("{\"op\":\"setting\",\"key\":\"onScreen\",\"value\":false}");
+    try answerMark(core);
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+    try expectReply(core, "1", "refused");
+    try expectQueued(core, reply_method, "not on the phone's screen when the request came");
+}
+
+test "Core: a host that never said Velo is on screen opens nothing (#559)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    UrlTaker.reset();
+    defer UrlTaker.reset();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    core.host.onUrlOpen = UrlTaker.take;
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try openRequested(core, "1", "https://example.com/", from_pane);
+    try expectReply(core, "1", "refused");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
 }
