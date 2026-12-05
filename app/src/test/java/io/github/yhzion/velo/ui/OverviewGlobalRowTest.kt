@@ -156,7 +156,7 @@ class OverviewGlobalRowTest {
                 VeloTheme(UiSize.Medium) {
                     Box(Modifier.fillMaxSize()) {
                         val now = c.state
-                        val selected = now.windows.firstOrNull { it.id == now.window }
+                        val selected = shownWindow(now)
                         val strip = remember {
                             StripSource(remotes = {
                                 stripRemotes(listOf(
@@ -780,6 +780,13 @@ class OverviewGlobalRowTest {
         settle()
         page(left = false)
         assertEquals(1, sent("selectWindow").size)
+    }
+
+    @Test fun workspaceStartsAtTheDrawnWindowWhileServerSelectionIsMissing() {
+        // The session list remembers a2. The actual workspace falls back to its first window, a1.
+        stage(all, state = onA.copy(window = null), open = false)
+        page(left = true)
+        assertEquals(listOf("""{"op":"selectWindow","session":"a","window":"a2"}"""), sent("selectWindow"))
     }
 
     @Test fun workspaceSwipeActivatesTheDestinationRemoteOnlyOnRelease() {

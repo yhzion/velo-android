@@ -831,7 +831,7 @@ internal class OverviewState(
     private fun currentPages(): PageNeighbors? {
         val live = conn.state
         // A server change can arrive before the stage finishes applying it.
-        if (shownTabId(live) != lastConfirmed) return null
+        if (shownWindow(live)?.id != lastConfirmed) return null
         return pageNeighbors(global.pageOrder(), global.active(), live.session, tabs, anchor)
     }
 
