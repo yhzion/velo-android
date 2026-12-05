@@ -31,6 +31,8 @@ internal object CheckPaths {
             val path = string.removePrefix("../")
             val built = path.indexOf('$')
             when {
+                // "../" is the root itself.
+                path.isEmpty() -> unnamed += match.value
                 built < 0 -> reads += Read(path)
                 // "../$name" names not even a folder.
                 '/' !in path.substring(0, built) -> unnamed += match.value
@@ -64,22 +66,24 @@ internal object CheckPaths {
 
     /**
      * Whether [path] is on [pattern] as GitHub reads the paths of a workflow: `*` matches within a folder, `**` across
-     * folders, and `**` followed by a slash also matches at the top. GitHub's `?`, `+`, `[]` and `!` are refused, not
-     * guessed: none is on the paths today.
+     * folders, and `**` and a slash at the start of a folder also match no folder at all. GitHub's `?`, `+`, `[]` and `!` are
+     * refused, not guessed: none is on the paths today.
      */
-    fun globMatches(pattern: String, path: String): Boolean {
+    fun globMatches(pattern: String, path: String): Boolean = glob(pattern).matches(path)
+
+    private fun glob(pattern: String): Regex {
         require(pattern.none { it in "?+[]!" }) { "$pattern: this reader knows * and ** only" }
         val regex = StringBuilder()
         var i = 0
         while (i < pattern.length) {
             when {
-                pattern.startsWith("**/", i) -> { regex.append("(?:.*/)?"); i += 3 }
+                pattern.startsWith("**/", i) && (i == 0 || pattern[i - 1] == '/') -> { regex.append("(?:.*/)?"); i += 3 }
                 pattern.startsWith("**", i) -> { regex.append(".*"); i += 2 }
                 pattern[i] == '*' -> { regex.append("[^/]*"); i += 1 }
                 else -> { regex.append(Regex.escape(pattern[i].toString())); i += 1 }
             }
         }
-        return Regex(regex.toString()).matches(path)
+        return Regex(regex.toString())
     }
 
     private val pathsKey = Regex("^(\\s*)paths(-ignore)?:\\s*(.*)$")
@@ -88,7 +92,8 @@ internal object CheckPaths {
 
     /**
      * The paths of each event under `on:` of a workflow, read line by line: a list under `paths:`, one named with
-     * `&name`, or `*name` for a list named before. paths-ignore is refused.
+     * `&name`, or `*name` for a list named before. paths-ignore is refused, and so is any pattern [globMatches]
+     * does not read: a check stops at the first pattern that matches, so it would never reach a later `!`.
      */
     fun workflowPaths(yaml: String): Map<String, List<String>> {
         val lines = yaml.lines()
@@ -107,6 +112,7 @@ internal object CheckPaths {
                 listUnder(lines, i, key.groupValues[1].length).also { if (value.isNotEmpty()) named[value.removePrefix("&")] = it }
             }
         }
+        for (pattern in byEvent.values.flatten()) glob(pattern)
         return byEvent
     }
 

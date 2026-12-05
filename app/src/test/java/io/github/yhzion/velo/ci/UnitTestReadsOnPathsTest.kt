@@ -15,6 +15,13 @@ import java.io.File
  * (`"../native/src/jni.zig"`; a name built at run time, `"../native/src/input/$file"`, stands for every file
  * under its start), and what app/build.gradle.kts names at the root. A test that leaves app/ without naming
  * the file (`File("..")`, the working directory) must say what it reads in [READS_BY_HAND], or it fails here.
+ *
+ * What it cannot see:
+ * - a new read in a test of [READS_BY_HAND], or in one whose `".."` is excused in [NOT_PATHS];
+ * - a way out of app/ that uses none of `"../"`, `".."` and `"user.dir"` (`absoluteFile.parentFile`, `getenv`,
+ *   a path joined with `File.separator`);
+ * - in the build script, anything but `rootProject.file` and `rootProject.layout.projectDirectory.file` or `.dir`;
+ * - sources other than the `.kt` and `.java` files under app/src/test.
  */
 class UnitTestReadsOnPathsTest {
     private val root: File = listOf(File(".."), File(".")).map { it.canonicalFile }

@@ -29,6 +29,12 @@ class CheckPathsTest {
         assertFalse(CheckPaths.globMatches("**/jni.zig", "native/src/jni_rail.zig"))
     }
 
+    @Test fun twoStarsAndASlashAreSpecialOnlyAtTheStartOfAFolder() {
+        assertFalse(CheckPaths.globMatches("native/src**/jni.zig", "native/srcjni.zig"))
+        assertTrue(CheckPaths.globMatches("native/src**/jni.zig", "native/src/jni.zig"))
+        assertTrue(CheckPaths.globMatches("native/**/jni.zig", "native/jni.zig"))
+    }
+
     @Test fun anythingElseIsTakenLetterForLetter() {
         assertTrue(CheckPaths.globMatches("NOTICE", "NOTICE"))
         assertFalse(CheckPaths.globMatches("NOTICE", "NOTICE.md"))
@@ -70,6 +76,12 @@ class CheckPathsTest {
         assertEquals(mapOf("push" to listOf("a/**"), "pull_request" to listOf("b/**")), CheckPaths.workflowPaths(yaml))
     }
 
+    @Test fun aPatternTheReaderDoesNotKnowIsAnErrorAnywhereInTheList() {
+        // A file matched by an earlier pattern must not let a later ! pattern through unread.
+        val yaml = "on:\n  pull_request:\n    paths:\n      - 'licenses/**'\n      - '!licenses/**'\n"
+        assertThrows(IllegalArgumentException::class.java) { CheckPaths.workflowPaths(yaml) }
+    }
+
     @Test fun anIgnoreListOrAnUnknownAliasIsAnError() {
         assertThrows(IllegalArgumentException::class.java) {
             CheckPaths.workflowPaths("on:\n  push:\n    paths-ignore:\n      - 'a/**'\n")
@@ -95,6 +107,8 @@ class CheckPathsTest {
         assertEquals(listOf("\"user.dir\""), CheckPaths.scan("""System.getProperty("user.dir")""").unnamed)
         assertEquals(listOf("\"../${'$'}name\""), CheckPaths.scan("""File("../${'$'}name")""").unnamed)
         assertEquals(emptySet<Read>(), CheckPaths.scan("""File("../${'$'}name")""").reads)
+        assertEquals(listOf("\"../\""), CheckPaths.scan("""File("../")""").unnamed)
+        assertEquals(emptySet<Read>(), CheckPaths.scan("""File("../")""").reads)
     }
 
     @Test fun aStringNamedAsNoPathIsLeftAlone() {
