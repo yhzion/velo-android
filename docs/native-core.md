@@ -476,8 +476,9 @@ Behaviour:
   usual ones (`FloatMove.floated`, `[0.15, 0.15, 0.7, 0.7]`), or with `x` and `y` (a pane
   torn off its layout, #573) a box of that size starting there, fitted into the window
   (`FloatMove.tornTo`). An op with one of the two, or with one that is no finite number,
-  is `unknown`. A pane already asked to float is asked for no second time before a view is
-  as new as that answer (`Core.floating`, #573); dock →
+  is `unknown`. A pane already asked to float is asked for no second time while that
+  request is on its way, nor before a view is as new as its answer (`Core.floating`, #573,
+  below at the tear-off); dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
   zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
@@ -500,7 +501,9 @@ Behaviour:
     and one `bad_request` error, "the tab's last pane on screen stays", is reported. A
     floating B → `session.set_layer_state` `minimized` for B's layer (no `focus`). A tiled
     B → `session.float_block` with the usual bounds, pending `stash_floated`; its answer's
-    `layer_id` → `session.set_layer_state` `minimized` for that layer. A failed float
+    `layer_id` → `session.set_layer_state` `minimized` for that layer. That float is
+    noted as intent `float`'s is (`Core.floating`), and a tiled B that is asked to float
+    already, by either intent, sends nothing: the pane floats and is not hidden. A failed float
     reports its error and sends nothing more; an answer without `layer_id` reports
     `internal`, "the pane floated but could not be minimized" (the pane stays floating).
   - `{"op":"restorePane","session":S,"window":W,"block":B,"focus":true}`. Shows the
@@ -578,8 +581,10 @@ Behaviour:
     of the layer, builds on the view and is sent at once. Should the answer come that
     late before either does, it is taken as any answer, but the box that waited is
     dropped and not asked: the screen went back to the server's box long ago, and a size
-    let go a minute before would be the layer's out of nowhere. Nothing of this reaches
-    the state.
+    let go a minute before would be the layer's out of nowhere. A box let go just before
+    the 50 s are over is dropped the same way, by the late answer or by the layer's next
+    move or resize: the core does not keep when a box was let go, and the pane goes back
+    to the server's box a wait later (#597). Nothing of this reaches the state.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it
@@ -1051,21 +1056,42 @@ out no more, or for the move's 1500 ms when the server refused it; the wait is
 client floated or closed meanwhile goes back nowhere, and is not felt). While the pane is
 off, its dimmed tiled place and its picture take the touches that begin on them, and the
 picture has no handle and no grip: the new layer has no id before the state has it, so no
-`moveLayer` and no `resizeLayer` can follow the tear before a view shows the layer. The core
+`moveLayer` and no `resizeLayer` can follow the tear before a view shows the layer. (The
+band of a divider that does not name the pane, in a nested split, is the one touch that
+begins over the dimmed place and is not the place's: below.) The core
 keeps no asked box for it either (`Core.asked` is by layer id, and only for a layer the held
 view floats): the layer's first move or resize builds on the view that first shows it.
 
 Until that view the state still tiles the pane, so three ways to a second request stay
 open, and each is closed where the request would be made, since the server refuses it
-(400): the rail's menu and the palette still offer `Float`, a screen reader still reaches
-the handle's menu under the dimmed place, and a divider's touch band reaches over that
-place. The core sends no second `session.float_block` for a pane it asked to float
-(`Core.floating`, by block id, for every `float` and not the tear's alone): the note ends
-when a view is as new as the answer or tiles the pane no more, with a refusal, with the
-link, and with the session shown. And a divider beside a pane that is off its layout is
-not drawn and takes no drag (`LayoutTree`): the server refuses a resize of two panes of
-different layers. Any other command on the pane (close, zoom, split, a move to a tab) goes
-out as for a tiled pane, and the server judges it by the layout it has.
+(400): the rail's menu and the palette still offer `Float` and `Float and Minimize`, a
+screen reader still reaches the handle's menu under the dimmed place, and the touch band
+of a divider beside the pane reaches over that place. The core sends no second
+`session.float_block` for a pane it asked to float (`Core.floating`, by block id, for
+every `float` and for the float of a `minimizePane`, not the tear's alone). What it notes
+of the pane is the wait for that request (`Wait`, which a layer's box in `Core.asked`
+keeps too, and which ends for both by the same rules, #597):
+
+- The answer, matched by its request's id: a refusal, an answer without a revision, and
+  one the held view is as new as end the note. So does one that comes while the held
+  view does not tile the pane, or there is none. Else the note waits for a view.
+- A view as new as the answer, one that tiles the pane no more, another session's view
+  or none: over, once the answer came. While the request is on its way the pane stays
+  noted whatever is shown, there and back, as a layer's request does.
+- The end of the link: everything.
+- An answer that has not come for `link_dead_ms` (50 s, on a link that still talks): the
+  pane's next `float` or `minimizePane` finds it lost and is sent. The late answer is
+  then the answer to no request that is waited for, and leaves the newer note alone.
+
+And a divider beside a pane that is off its layout is not drawn and takes no drag
+(`LayoutTree`), whether the handles are drawn or went with the overview: the server
+refuses a resize of two panes of different layers. It is hidden once the pane is off,
+not while it only gives. Those are the dividers that name the pane (the split's `before`
+or `after`). In a nested split the divider of a split around it names another pane and
+stays: its band may lie over the dimmed place and takes a drag there, which the server
+takes, being of two tiled panes. Any other command on the pane (close, zoom, split, a
+move to a tab) goes out as for a tiled pane, and the server judges it by the layout it
+has.
 
 ### Resizing a floating layer (`rex/FloatResize.zig`)
 
