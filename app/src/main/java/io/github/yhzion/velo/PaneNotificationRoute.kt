@@ -65,13 +65,18 @@ private val paneOpenJson = Json { ignoreUnknownKeys = true }
 @Serializable
 private data class PaneOpenOut(val step: String)
 
+/** The text [PaneOpenNative.open] takes for [input] (`wire_samples` in `PaneOpen.zig` holds some, #603). */
+internal fun paneOpenRequest(input: PaneOpenInput): String = paneOpenJson.encodeToString(PaneOpenInput.serializer(), input)
+
+/** The step [answer], the text [PaneOpenNative.open] gives, names; null for no answer or one not of its shape. */
+internal fun paneOpenStep(answer: String?): OpenPaneStep? {
+    val out = answer?.let { runCatching { paneOpenJson.decodeFromString<PaneOpenOut>(it) }.getOrNull() } ?: return null
+    return OpenPaneStep.entries.firstOrNull { it.wire == out.step }
+}
+
 /** The core's rule (`native/src/rex/PaneOpen.zig`) through [PaneOpenNative]. */
 internal object NativePaneOpenRules : PaneOpenRules {
-    override fun open(input: PaneOpenInput): OpenPaneStep? {
-        val text = PaneOpenNative.open(paneOpenJson.encodeToString(PaneOpenInput.serializer(), input)) ?: return null
-        val out = runCatching { paneOpenJson.decodeFromString<PaneOpenOut>(text) }.getOrNull() ?: return null
-        return OpenPaneStep.entries.firstOrNull { it.wire == out.step }
-    }
+    override fun open(input: PaneOpenInput): OpenPaneStep? = paneOpenStep(PaneOpenNative.open(paneOpenRequest(input)))
 }
 
 /**

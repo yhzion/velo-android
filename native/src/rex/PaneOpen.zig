@@ -105,6 +105,44 @@ fn eqlOpt(have: ?[]const u8, want: []const u8) bool {
     return std.mem.eql(u8, h, want);
 }
 
+/// An input as the app encodes it and the answer the rule gives, character for character.
+pub const WireSample = struct {
+    input: []const u8,
+    answer: []const u8,
+};
+
+/// Inputs as Kotlin's `PaneOpenInput` encodes them, each with the rule's answer, byte for byte.
+/// Kotlin's `PaneOpenWireTest` (app/src/test) reads these rows from this file, one to a
+/// multiline literal, and checks that it encodes the same inputs to the same text and reads the
+/// answers: a field the app leaves out or spells otherwise would reach the rule as its default.
+/// Ids with a quote and non-ASCII characters, nulls and empty lists cross as they are.
+pub const wire_samples = [_]WireSample{
+    .{
+        .input =
+        \\{"target":{"session":"s\"1","window":"탭\"b2","block":"오른\"쪽"},"connected":true,"sessions":["s\"1","세션-2"],"session":"s\"1","window":null,"focused":null,"windows":[{"id":"탭\"b2","zoomed":null,"minimized":[],"blocks":["왼쪽","오른\"쪽"]},{"id":"other","zoomed":"x","minimized":["y"],"blocks":[]}]}
+        ,
+        .answer =
+        \\{"step":"selectWindow"}
+        ,
+    },
+    .{
+        .input =
+        \\{"target":{"session":"s\"1","window":"탭\"b2","block":"오른\"쪽"},"connected":true,"sessions":["s\"1"],"session":"s\"1","window":"탭\"b2","focused":"왼쪽","windows":[{"id":"탭\"b2","zoomed":"왼쪽","minimized":[],"blocks":["왼쪽","오른\"쪽"]}]}
+        ,
+        .answer =
+        \\{"step":"unzoom"}
+        ,
+    },
+    .{
+        .input =
+        \\{"target":{"session":"s\"1","window":"탭\"b2","block":"오른\"쪽"},"connected":false,"sessions":[],"session":null,"window":null,"focused":null,"windows":[]}
+        ,
+        .answer =
+        \\{"step":"wait"}
+        ,
+    },
+};
+
 // ---- tests ----
 
 const testing = std.testing;
@@ -219,4 +257,12 @@ test "the first tab of an id is the one read" {
 test "input of another shape is an error" {
     try testing.expectError(error.SyntaxError, open(testing.allocator, "not json"));
     try testing.expectError(error.MissingField, open(testing.allocator, "{\"connected\":true}"));
+}
+
+test "each wire sample gets its answer, character for character" {
+    for (wire_samples) |sample| {
+        const text = try open(testing.allocator, sample.input);
+        defer testing.allocator.free(text);
+        try testing.expectEqualStrings(sample.answer, text);
+    }
 }
