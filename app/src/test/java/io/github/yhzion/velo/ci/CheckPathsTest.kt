@@ -129,6 +129,57 @@ class CheckPathsTest {
         assertEquals(setOf(Read("VERSION"), Read("LICENSE"), Read("NOTICE"), Read("licenses")), CheckPaths.buildScriptReads(script))
     }
 
+    @Test fun aCallWithSpacesOrLineBreaksInsideIsStillARead() {
+        val script = """
+            from(rootProject.file( "NOTICE" ))
+            from(rootProject.file(
+                "LICENSE"
+            ))
+            val v = rootProject.layout.projectDirectory.file( "VERSION" )
+            val d = rootProject.layout.projectDirectory.dir(	"licenses"	)
+        """.trimIndent()
+        assertEquals(setOf(Read("NOTICE"), Read("LICENSE"), Read("VERSION"), Read("licenses")), CheckPaths.buildScriptReads(script))
+    }
+
+    @Test fun aCallBrokenAtItsDotsIsStillARead() {
+        val script = "val v = rootProject\n    .layout.projectDirectory\n    .file(\"VERSION\")\nval n = rootProject.file(\"NOTICE\")"
+        assertEquals(setOf(Read("VERSION"), Read("NOTICE")), CheckPaths.buildScriptReads(script))
+    }
+
+    @Test fun aSourceIsLeftOutByItsPathNotItsName() {
+        val root = tmp.root
+        for (path in listOf("app/src/test/a/CheckPathsTest.kt", "app/src/test/b/CheckPathsTest.kt", "app/src/test/b/Other.java", "app/src/test/c/Notes.md")) {
+            root.resolve(path).apply { parentFile!!.mkdirs(); writeText(path) }
+        }
+        val kept = CheckPaths.testSources(root, leaveOut = setOf("app/src/test/a/CheckPathsTest.kt")).map { it.relativeTo(root).invariantSeparatorsPath }
+        assertEquals(listOf("app/src/test/b/CheckPathsTest.kt", "app/src/test/b/Other.java"), kept)
+    }
+
+    @Test fun aNameTwoSourcesShareIsFoundSoAListByNameCannotMeanTheWrongOne() {
+        val paths = listOf("app/src/test/a/FooTest.kt", "app/src/test/b/FooTest.kt", "app/src/test/a/BarTest.kt")
+        assertEquals(setOf("FooTest.kt"), CheckPaths.sharedNames(paths, setOf("FooTest.kt", "BarTest.kt", "GoneTest.kt")))
+        assertEquals(emptySet<String>(), CheckPaths.sharedNames(paths, setOf("BarTest.kt")))
+    }
+
+    @Test fun theDeclaredInputsAreTheCommaSeparatedEntriesOfTheProperty() {
+        assertEquals(listOf("NOTICE", "licenses/**", ".github/scripts/changelog.sh"), CheckPaths.declaredInputs("NOTICE,licenses/**,.github/scripts/changelog.sh"))
+    }
+
+    @Test fun noPropertyIsAnErrorThatSaysWhatIsMissing() {
+        // Run from an IDE, the tests get no list from Gradle: they must fail, not pass unchecked.
+        for (value in listOf(null, "", "  ")) {
+            val error = assertThrows(IllegalArgumentException::class.java) { CheckPaths.declaredInputs(value) }
+            assertTrue(error.message, "velo.readOutsideApp" in error.message.orEmpty())
+        }
+    }
+
+    @Test fun aStarOtherThanAFinalFolderGlobIsRefusedAsAnInput() {
+        // The build script turns "dir/**" into a folder and takes every other entry as one file: "docs/*.md" would name none.
+        for (entry in listOf("docs/*.md", "**/jni.zig", "native/*/jni.zig", "licenses/**/x")) {
+            assertThrows(entry, IllegalArgumentException::class.java) { CheckPaths.declaredInputs("NOTICE,$entry") }
+        }
+    }
+
     @Test fun aReadBecomesTheFilesItCovers() {
         val root = tmp.root
         for (path in listOf("NOTICE", "licenses/a.txt", "licenses/native/b.txt", "native/src/input/A.zig", "native/src/input/B.zig", "native/src/jni.zig")) {

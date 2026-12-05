@@ -100,7 +100,7 @@ internal val SnapReach = 12.dp
 /**
  * How long a place that was sent waits for the state to show it, as a split's ratio does ([WindowPanes]); then the
  * server's place is back ([FloatMoves.outwait]). The wait is for a server that says nothing of the layer: it starts
- * over when the state changes the layer's box on the way ([FloatKeeps.seen]).
+ * over, once, when the state changes the layer's box on the way ([FloatKeeps.seen]).
  */
 internal const val FloatMoveWaitMs = 1500L
 
@@ -124,9 +124,10 @@ private fun near(a: Float, b: Float) = abs(a - b) <= FloatNear
  * A place or a size of a layer that is not the state's: [value]. [held]: a finger holds it. Once sent it stays while the
  * state shows one of [before]: what the state had when the first of the layer's values still on their way was sent,
  * and each one sent since, in order. The state passes them one by one as the server answers. [state]: the layer's
- * box in the state when the wait of a sent value began.
+ * box in the state when the wait of a sent value began. [again]: that wait is the value's second, which is its last
+ * ([FloatKeeps.seen]). [wait] is the wait itself, the same while it is timed from the same moment.
  */
-internal class FloatKept<T>(val value: T, val held: Boolean, val before: List<T>, val state: LayerBox? = null)
+internal class FloatKept<T>(val value: T, val held: Boolean, val before: List<T>, val state: LayerBox? = null, val again: Boolean = false, val wait: Any = Any())
 
 /**
  * One part of the box of each floating layer of a tab, its place ([FloatMoves], #567) or its size ([FloatSizes], #571),
@@ -141,9 +142,9 @@ internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private
     /** The values sent, in order, for [outwait] to time. */
     private val waits = Channel<Pair<String, FloatKept<T>>>(Channel.UNLIMITED)
 
-    /** [layer]'s [value] is on its way through [before], and its wait begins ([outwait]) with the state at [server]. */
-    private fun await(layer: String, value: T, before: List<T>, server: LayerBox): FloatKept<T> =
-        FloatKept(value, held = false, before = before, state = server).also {
+    /** [layer]'s [value] is on its way through [before], and its wait begins ([outwait]) with the state at [server]; [again] for its second. */
+    private fun await(layer: String, value: T, before: List<T>, server: LayerBox, again: Boolean = false): FloatKept<T> =
+        FloatKept(value, held = false, before = before, state = server, again = again).also {
             kept[layer] = it
             waits.trySend(layer to it)
         }
@@ -216,6 +217,11 @@ internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private
      * the state has not passed yet. The server is answering the layer, and the core asks it one box of a layer at a
      * time (#571): a value let go while another was on its way went out only with that one's answer, which the state
      * shows here.
+     *
+     * Once for each value (#593). The core holds one box of a layer behind a request, never a row of them, so the
+     * change that follows is the held value's own answer, and a value no state shows is over a wait after the first
+     * change at the latest, whatever moves the layer after that. A later change still takes away what the state has
+     * passed, in the wait that runs.
      */
     fun seen(layers: List<FloatingLayer>) {
         if (kept.isEmpty()) return
@@ -223,13 +229,17 @@ internal abstract class FloatKeeps<T>(private val part: (LayerBox) -> T, private
             if (own.held) continue
             val box = layers.firstOrNull { it.layer == layer }?.layerBox
             val at = if (box == null) -1 else part(box).let { state -> own.before.indexOfFirst { same(it, state) } }
-            if (box == null || at < 0) forget(layer) else if (own.state != box) await(layer, own.value, own.before.drop(at), box)
+            when {
+                box == null || at < 0 -> forget(layer)
+                own.state != box && !own.again -> await(layer, own.value, own.before.drop(at), box, again = true)
+                at > 0 -> kept[layer] = FloatKept(own.value, held = false, before = own.before.drop(at), state = own.state, again = own.again, wait = own.wait)
+            }
         }
     }
 
-    /** [layer] is drawn as the server has it again; with [own], only if that is still its own. */
+    /** [layer] is drawn as the server has it again; with [own], only if its wait is still the one that runs. */
     fun forget(layer: String, own: FloatKept<T>? = null) {
-        if (own == null || kept[layer] === own) kept.remove(layer)
+        if (own == null || kept[layer]?.wait === own.wait) kept.remove(layer)
     }
 }
 
