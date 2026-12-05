@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Swipe left or right with three fingers in the terminal to move one tab in sidebar order, across sessions and connected remotes.
+
 ### Fixed
 
 - A tab with a floating pane now dims its tiled panes only while the floating pane takes the keys. A tiled pane you select, and its edge, stay at full strength.

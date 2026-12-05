@@ -579,6 +579,18 @@ internal class OverviewState(
     var pageGeneration = 0L
         private set
     private var pageMotion: Job? = null
+    private var pages by mutableStateOf<PageNeighbors?>(null)
+    /** A neighboring session fills the stage, but its selection is not confirmed yet. */
+    var awaitingPage by mutableStateOf(false)
+        private set
+
+    /** Only a page outside the drawn session needs a separate preview. */
+    val otherPage by derivedStateOf {
+        val neighbors = pages ?: return@derivedStateOf null
+        val step = -pageOffset.compareTo(0f)
+        val target = neighbors.toward(step) ?: return@derivedStateOf null
+        if (neighbors.isLocal(target)) null else step to target
+    }
     private var rowMotion: Job? = null
     private var pinch: PinchFrom? = null
     /** Where the [preview]'s share is going, its motion, and the text size of the pinch's fingers as it moves. */
@@ -807,45 +819,72 @@ internal class OverviewState(
     fun resetPage() {
         pageGeneration++
         pageMotion?.cancel()
+        clearPage()
+    }
+
+    private fun clearPage() {
         pageOffset = 0f
+        pages = null
+        awaitingPage = false
+    }
+
+    private fun currentPages(): PageNeighbors? {
+        val live = conn.state
+        // A server change can arrive before the stage finishes applying it.
+        if (shownTabId(live) != lastConfirmed) return null
+        return pageNeighbors(global.pageOrder(), global.active(), live.session, tabs, anchor)
     }
 
     fun dragPage(offset: Float, stage: Stage) {
+        if (awaitingPage) return
         pageMotion?.cancel()
-        val from = index(anchor)
+        val neighbors = pages ?: currentPages()?.also { pages = it } ?: return
         val width = stage.width + stage.pageGap
-        pageOffset = if (from < 0) 0f else offset.coerceIn(
-            if (from < tabs.lastIndex) -width else 0f,
-            if (from > 0) width else 0f,
-        )
+        pageOffset = offset.coerceIn(if (neighbors.next == null) 0f else -width, if (neighbors.previous == null) 0f else width)
     }
 
-    fun releasePage(velocity: Float, stage: Stage) {
-        val from = index(anchor)
+    fun releasePage(velocity: Float, stage: Stage, cancelled: Boolean) {
+        if (awaitingPage) return
+        val neighbors = pages ?: return
         val width = stage.width + stage.pageGap
         val offset = pageOffset
-        val delta = pageStep(offset / width, velocity / width)
-        // Without the connection no tab can be selected: the row goes back to where it was.
-        val target = tabs.getOrNull(from + delta)?.takeIf { conn.connected }
-        val rest = if (target != null) -delta * width else 0f
-        if (rest == 0f && offset == 0f) return
-        val session = conn.state.session
-        val original = anchor
+        val delta = if (cancelled) 0 else pageStep(offset / width, velocity / width)
+        val target = neighbors.toward(delta)
+        fun stillAdjacent(): Boolean {
+            if (target?.tab == null || !conn.connected || this.stage != stage) return false
+            val live = currentPages() ?: return false
+            return live.origin.isAt(neighbors.origin) && live.toward(delta)?.isAt(target) == true
+        }
+        val rest = if (stillAdjacent()) -delta * width else 0f
         pageMotion?.cancel()
         pageMotion = scope.launch {
-            animate(offset, rest, velocity, spring(dampingRatio = 1f, stiffness = 320f)) { value, _ ->
+            if (offset != rest) animate(offset, rest, velocity, spring(dampingRatio = 1f, stiffness = 320f)) { value, _ ->
                 pageOffset = value.coerceIn(minOf(offset, rest), maxOf(offset, rest))
             }
-            pageOffset = 0f
-            // The connection may have gone down while the page moved: then the row stays where it was.
-            if (rest != 0f && target != null && conn.connected && conn.state.session == session &&
-                anchor == original && this@OverviewState.stage == stage &&
-                tabs.getOrNull(index(original) + delta) == target) {
-                anchor = target
-                onPick(target)
-                conn.op("selectWindow", "session" to session, "window" to target)
+            if (rest == 0f || target?.tab == null || !stillAdjacent()) {
+                clearPage()
+                return@launch
             }
+            when {
+                target.remote != neighbors.origin.remote -> global.elsewhere(target, null)
+                neighbors.isLocal(target) -> {
+                    anchor = target.tab
+                    selectHere(target.session, target.tab)
+                }
+                else -> {
+                    // Keep the preview until the new session resets the stage, or the selection times out.
+                    awaitingPage = true
+                    selectHere(target.session, target.tab)
+                    delay(SELECT_WAIT_MS)
+                }
+            }
+            clearPage()
         }
+    }
+
+    private fun selectHere(session: String, tab: String) {
+        onPick(tab)
+        conn.op("selectWindow", "session" to session, "window" to tab)
     }
 
     /** The fingers are at [p]. */
@@ -1479,8 +1518,7 @@ internal class OverviewState(
         if (!conn.connected) return false
         if (slot.session == conn.state.session) {
             if (close) pick(tab) else if (tab != conn.state.window) {
-                onPick(tab)
-                conn.op("selectWindow", "session" to slot.session, "window" to tab)
+                selectHere(slot.session, tab)
             }
             return true
         }
@@ -1493,8 +1531,7 @@ internal class OverviewState(
         arrivalWait?.cancel()
         choose(null)
         awaitLanding(slot, close)
-        onPick(tab)
-        conn.op("selectWindow", "session" to slot.session, "window" to tab)
+        selectHere(slot.session, tab)
         return true
     }
 
@@ -2443,7 +2480,7 @@ internal fun TabStage(
         val shownWindow = row.getOrNull(roles.indexOf(PaneRole.Shown))?.let { id -> state.windows.firstOrNull { it.id == id } }
         val shown = shownWindow?.let { w -> session?.let { shownTab(it, w) } }
         val returning = remember(overview, shown, session) { overview.returns.step(shown, session) }
-        DisposableEffect(overview, session, tabs, stage, selected.id) { onDispose { overview.resetPage() } }
+        DisposableEffect(overview, session, tabs, stage, selected.id, conn.connected) { onDispose { overview.resetPage() } }
         state.windows.forEach { w ->
             key(w.id) {
                 // Its place in the row; a closing tab's card is out of sight in the place of the card after it.
@@ -2546,6 +2583,21 @@ internal fun TabStage(
                                 focusMark = { 1f - overview.progress }, onFinger = { finger[0] = it }, onFocus = onFocus)
                         }
                     }
+                }
+            }
+        }
+        overview.otherPage?.let { (step, slot) ->
+            key(slot.remote, slot.session, slot.tab) {
+                val card = overview.global.card(slot)
+                if (card != null) {
+                    fun left() = step * (stage.width + stage.pageGap) + overview.pageOffset
+                    val sight = remember(overview, step, stage, gap, input) {
+                        CardSight(overview.global, {
+                            val x = left()
+                            CardBox(x, 0f, x + stage.width, stage.height).takeIf { inView(it, stage) }
+                        }, gap, input)
+                    }
+                    OtherTabCard(card, radius, Modifier.graphicsLayer { translationX = left() }.clearAndSetSemantics {}, sight)
                 }
             }
         }
@@ -3467,7 +3519,7 @@ private suspend fun PointerInputScope.stageGestures(overview: OverviewState, con
                         thrown = true
                         overview.throwRow(velocity, lands = !cancelled, strays = cancelled)
                     }
-                    overview.pageGeneration == pageGeneration -> overview.stage?.let { overview.releasePage(velocity, it) }
+                    overview.pageGeneration == pageGeneration -> overview.stage?.let { overview.releasePage(velocity, it, cancelled) }
                 }
             }
             Touch.Pinch -> endPinch(cut = cancelled)
