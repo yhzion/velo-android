@@ -131,7 +131,7 @@ class SshQuestionsTest {
         questions.hideNotice(notice.id)
         questions.poll() // the server is still waiting; hide was local only
         assertNull(questions.pending.value)
-        assertEquals(listOf(Triple(other.id, "", false)), pool.answers)
+        assertEquals(listOf(Triple(other.id, SSH_CANCEL, false)), pool.answers)
     }
 
     @Test
@@ -646,16 +646,29 @@ class SshQuestionsTest {
         assertTrue(target in notices.cleared)
     }
 
+    // The user's Cancel declines with SSH_CANCEL, on every kind, so the pool says the user canceled
+    // (#581); Velo's own declines (a kind it does not know, a removed remote) send no answer.
     @Test
-    fun aDeclinedQuestionIsDeclinedInThePool() {
+    fun aCanceledQuestionIsCanceledInThePool() {
         val pool = FakePool { 0 }
         val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()), RecordingNotices())
         val key = pool.ask(hostKeyQuestion())
         questions.poll()
         questions.answer(key.id, "", ok = false, savePassword = false, installKey = false)
-        assertEquals(Triple(key.id, "", false), pool.answers.last())
+        assertEquals(Triple(key.id, SSH_CANCEL, false), pool.answers.last())
         assertNull(questions.pending.value)
         assertTrue(questions.needsAnswer.value.isEmpty())
+
+        for (kind in listOf("password", "prompt")) {
+            val q = pool.ask(SshQuestion(0, kind, target, "t"))
+            questions.poll()
+            questions.answer(q.id, "typed", ok = false, savePassword = true, installKey = true)
+            assertEquals(kind, Triple(q.id, SSH_CANCEL, false), pool.answers.last())
+        }
+
+        val unknown = pool.ask(SshQuestion(0, "agent", target, "t"))
+        questions.poll()
+        assertEquals(Triple(unknown.id, "", false), pool.answers.last())
     }
 
     @Test

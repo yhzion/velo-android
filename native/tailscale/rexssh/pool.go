@@ -786,6 +786,7 @@ type login struct {
 	keyType  string
 	changed  bool
 	declined bool
+	canceled bool // the decline was the user's Cancel (answerCancel)
 	refused  bool // the host refused a password or prompt answer
 	// answered: an answer went out in the attempt that just ended. Still set when the login
 	// fails, it means the host hung up in reply to that answer (x/crypto asks nextAuth for
@@ -1125,6 +1126,8 @@ func (l *login) failure() *Error {
 	// refusal, before or after a Retry went out.
 	case l.refused: // declining after a refusal is still a refused password
 		return errPasswordRefused(l.t)
+	case l.declined && l.canceled: // also a canceled password after the host refused the key
+		return errCanceled(l.t)
 	case l.declined: // also a declined password after the host refused the key
 		return errDeclined()
 	// The connection dropped: what went out last was cut off, not refused, and another try
@@ -1212,7 +1215,7 @@ func (l *login) secret(q Question) (string, error) {
 		l.told()
 	}
 	if !ok {
-		l.declined = true
+		l.decline(answer)
 		return "", errAnswerDeclined
 	}
 	if password {
@@ -1262,8 +1265,14 @@ func (l *login) checkHostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 		l.changed, l.keyType = true, key.Type()
 		return errKeyChanged
 	}
-	l.declined = true
+	l.decline(answer)
 	return errAnswerDeclined
+}
+
+// decline records a question declined with answer: the user's Cancel (answerCancel), or Velo's
+// own decline or none in time.
+func (l *login) decline(answer string) {
+	l.declined, l.canceled = true, answer == answerCancel
 }
 
 // nextAuth picks the next login method as OpenSSH does: the keys in order (x/crypto asks

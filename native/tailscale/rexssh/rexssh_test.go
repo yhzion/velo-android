@@ -510,6 +510,98 @@ func TestPasswordQuestionAndRefusal(t *testing.T) {
 	}
 }
 
+// TestCancelSaysTheUserCanceled: the user's Cancel (a decline whose answer is "cancel", as
+// Kotlin sends it) ends the login as declined with a sentence that says the user canceled it,
+// on any question. A decline with no answer (Velo's own, and what Queue.Ask gives for a
+// question left unanswered) keeps the sentence that no answer came (#581).
+func TestCancelSaysTheUserCanceled(t *testing.T) {
+	const canceled = "You canceled SSH sign-in to 127.0.0.1. Reconnect to sign in again."
+	const unanswered = "Velo ended the connection attempt without an answer to the SSH prompt."
+	for _, c := range []struct {
+		name   string
+		server func(*testServer)
+		answer func(Question) (string, bool)
+		want   string
+	}{
+		{"host key canceled", nil, func(q Question) (string, bool) { return answerCancel, false }, canceled},
+		{"password canceled", func(s *testServer) { s.password = "s3cret" }, func(q Question) (string, bool) {
+			if q.Kind == "hostkey" {
+				return "trust", true
+			}
+			return answerCancel, false
+		}, canceled},
+		{"prompt canceled", func(s *testServer) { s.kbd = []kbdQuestion{{text: "Verification code: ", want: "123456", echo: true}} },
+			func(q Question) (string, bool) {
+				if q.Kind == "hostkey" {
+					return "trust", true
+				}
+				return answerCancel, false
+			}, canceled},
+		{"host key declined by Velo", nil, func(q Question) (string, bool) { return "", false }, unanswered},
+		{"password declined by Velo", func(s *testServer) { s.password = "s3cret" }, func(q Question) (string, bool) {
+			if q.Kind == "hostkey" {
+				return "trust", true
+			}
+			return "", false
+		}, unanswered},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := newTestServer(t)
+			srv.install("rex")
+			if c.server != nil {
+				srv.set(c.server)
+			}
+			q := NewQueue()
+			stop := make(chan struct{})
+			defer close(stop)
+			go func() { // answers through the Queue, as Kotlin does
+				for {
+					select {
+					case <-stop:
+						return
+					case <-time.After(10 * time.Millisecond):
+					}
+					for _, pq := range q.Pending() {
+						text, ok := c.answer(pq)
+						q.Answer(pq.ID, text, ok)
+					}
+				}
+			}()
+			_, err := newTestPool(t, t.TempDir(), q).Open(ctxFor(t, 10*time.Second), srv.locator())
+			if e := asError(t, err); e.Code != "declined" || e.Sentence != c.want {
+				t.Fatalf("%+v, want declined: %q", e, c.want)
+			}
+		})
+	}
+
+	// A question left unanswered: Queue.Ask gives no answer, whatever the user could have said.
+	q := NewQueue()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if text, ok := q.Ask(ctx, Question{Kind: "hostkey"}); ok || text != "" {
+		t.Fatalf("unanswered: %q, %v; want no answer", text, ok)
+	}
+
+	// Cancel after the host refused a password is still a refused password.
+	srv := newTestServer(t)
+	srv.install("rex")
+	srv.set(func(s *testServer) { s.password = "s3cret" })
+	var pw atomic.Int32
+	a := &asker{fn: func(q Question) (string, bool) {
+		switch {
+		case q.Kind == "hostkey":
+			return "trust", true
+		case pw.Add(1) == 1:
+			return "wrong", true
+		}
+		return answerCancel, false
+	}}
+	_, err := newTestPool(t, t.TempDir(), a).Open(ctxFor(t, 10*time.Second), srv.locator())
+	if e := asError(t, err); e.Code != "password_refused" {
+		t.Fatalf("cancel after a refused password: %+v, want password_refused", e)
+	}
+}
+
 func TestKeepaliveDropsADeadConnection(t *testing.T) {
 	srv := newTestServer(t)
 	srv.install("rex")
