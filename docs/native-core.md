@@ -741,10 +741,13 @@ lists each session's tabs.
   attached, is asked for again.
 - A `session.view` of the shown session can fail (an error answer is reported, except
   `session_not_found`) and leave it without its tabs. Selecting the shown session again
-  asks for its view once more while the core holds none and none is on its way; it sends
-  nothing otherwise, so taps cost no requests (#558). A home-screen shortcut's Try Again
-  and a tap on a session header without tabs are such selections. A dropped link needs
-  none: the next bootstrap brings the shown session's view.
+  while the core holds no view of it goes the way a newly selected session goes: attached,
+  it installs the view a follow holds, if any, and sends one `session.view` unless one is
+  on its way; with its attach on its way it waits for that answer; refused or not attached,
+  it sends `session.attach`. With a view held, as while a fenced reconnect resumes it, it
+  sends nothing, so taps cost no requests (#558). A home-screen shortcut's Try Again and a
+  tap on a session header without tabs are such selections. A dropped link needs none: the
+  next bootstrap brings the shown session's view.
 - Intents that name a session:
   - `{"op":"newWindow","session":S}` and `{"op":"selectWindow","session":S,"window":W}`:
     when S is not the selected session, S is shown first as a selection shows it (no
