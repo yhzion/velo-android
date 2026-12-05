@@ -760,6 +760,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopyModeKey(
     return @intFromBool(self.core.paneCopyModeKey(id.bytes, key, extend != 0));
 }
 
+export fn Java_io_github_yhzion_velo_core_VeloCore_paneJump(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+    to: c.jint,
+) callconv(.c) c.jboolean {
+    const self = handleFrom(handle) orelse return 0;
+    const id = Text.init(env, block) orelse return 0;
+    defer id.deinit();
+    return @intFromBool(self.core.paneJump(id.bytes, to));
+}
+
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectedText(
     env: Env,
     _: c.jclass,

@@ -2482,6 +2482,38 @@ test "Core: copy mode selects history locally; normal Page Up and Shift+Right st
     try testing.expectEqualStrings("\x1b[1;2C", entry.input.items);
 }
 
+test "Core: a jump moves the local viewport and writes nothing; Home and Shift+End still write" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    entry.stream.?.live_snapshot.store(true, .release);
+    entry.pane.resize(12, 2, 1, 1);
+    // Mouse reporting would turn a touch scroll into remote input.
+    entry.pane.write("\x1b[?1000h\x1b]133;A\x07$ older\r\noutput\r\n\x1b]133;A\x07$ newer\r\noutput\r\nlive");
+    try testing.expect(core.paneJump(term_block, 0)); // previous prompt
+    try testing.expect(core.paneJump(term_block, 2)); // top
+    try testing.expect(!core.paneJump(term_block, 2)); // already there
+    try testing.expect(core.paneJump(term_block, 1)); // next prompt
+    try testing.expect(core.paneJump(term_block, 3)); // bottom
+    try testing.expect(!core.paneJump(term_block, 4)); // no such jump
+    try testing.expect(!core.paneJump("block:none", 3));
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    try testing.expectEqual(0, queued(core, protocol.methods.blockEvent));
+    // Copy mode's Home and End are its own: outside it they are the program's keys.
+    try testing.expect(core.paneCopyModeKey(term_block, 0, false));
+    try testing.expect(core.paneCopyModeKey(term_block, 122, false)); // Home
+    try testing.expect(core.paneCopyModeKey(term_block, 123, true)); // Shift+End
+    try testing.expect(core.paneCopyModeKey(term_block, 111, false)); // Escape
+    try testing.expectEqual(0, queued(core, protocol.methods.terminalWrite));
+    core.key(term_block, 122, 0, 0, 0);
+    try expectQueued(core, protocol.methods.terminalWrite, "[H");
+    core.key(term_block, 123, 1, 0, 0);
+    // The second write waits for the first one's ACK.
+    try testing.expectEqualStrings("\x1b[1;2F", entry.input.items);
+}
+
 test "composer accepts literal Unicode, separates a file, and frames LF/tab only in paste mode" {
     const gpa = testing.allocator;
     const plain = try protocol.composerInput(gpa, "look Ω", true, false);

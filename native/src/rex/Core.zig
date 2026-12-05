@@ -1976,6 +1976,14 @@ pub const Core = struct {
         return entry.pane.copyModeKey(key_code, extend);
     }
 
+    /// A local jump of the pane's viewport (`Pane.Jump`); false for a pane or a jump that is not there.
+    pub fn paneJump(self: *Core, block: []const u8, to: i32) bool {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const entry = self.entries.get(block) orelse return false;
+        return entry.pane.jump(std.enums.fromInt(pane.Pane.Jump, to) orelse return false);
+    }
+
     pub fn paneMoveSelectionHandle(self: *Core, block: []const u8, start: bool, x: f32, y: f32) ?[4]i32 {
         self.lock.lock();
         defer self.lock.unlock();

@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.FloatingLayer
 import io.github.yhzion.velo.core.LayoutNode
@@ -325,7 +326,9 @@ class MenuModelTest {
     @Test
     fun theCapsuleCornerCommandsFollowThePaneMovesAndDisableTheShownCorner() {
         val items = paletteItems(full.copy(capsuleCorner = CapsuleCorner.TopRight))
-        val moves = items.indexOfLast { it.action is PaletteAction.MovePane }
+        // The jumps over the history stand between the two (#543).
+        assertTrue(items.indexOfLast { it.action is PaletteAction.MovePane } < items.indexOfFirst { it.action is PaletteAction.Jump })
+        val moves = items.indexOfLast { it.action is PaletteAction.Jump }
         assertEquals(
             CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label}", it != CapsuleCorner.TopRight) },
             items.subList(moves + 1, moves + 5),
@@ -362,6 +365,14 @@ class MenuModelTest {
         // are always enabled (#220). `Remove Remote` and the tab moves match "move" too; here they are disabled.
         val items = paletteItems(full.copy(removable = false, moves = setOf(PaneDirection.Down)))
         assertEquals(PaletteAction.MovePane(PaneDirection.Down), items.first { it.enabled && it.label.contains("move", true) }.action)
+    }
+
+    @Test
+    fun typingTopOrBottomRunsAScrollBeforeACornerMove() {
+        // The corner moves name a top and a bottom corner and are always enabled but one; the first match is the scroll (#543).
+        val items = paletteItems(full)
+        assertEquals(PaletteAction.Jump(PaneJump.Top), items.first { it.enabled && it.label.contains("top", true) }.action)
+        assertEquals(PaletteAction.Jump(PaneJump.Bottom), items.first { it.enabled && it.label.contains("bottom", true) }.action)
     }
 
     @Test
@@ -729,7 +740,7 @@ class MenuModelTest {
             PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
-        ) + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
+        ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
         // Connected: every command runs, but Reconnect, which is for a remote that is down. A tab with
         // a place on each side can move either way; `full` alone says nothing of its place. The stash
         // commands run only where the tab allows them (`canStash`, `floatingToggle`), and a pane
@@ -780,6 +791,21 @@ class MenuModelTest {
         for (off in listOf(PaneSplit.Right, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane, PaletteAction.NewTab)) {
             assertFalse(off.toString(), off in offline)
         }
+    }
+
+    @Test
+    fun thePaletteJumpsOverAShownPanesHistoryUnderRexsNamesWithoutTheConnection() {
+        val jumps = PaneJump.entries.map { PaletteAction.Jump(it) }
+        // Rex for macOS's titles, in its order: the two prompts, then the two ends of the scrollback.
+        assertEquals(
+            listOf("Jump to Previous Prompt", "Jump to Next Prompt", "Scroll to Top", "Scroll to Bottom"),
+            paletteItems(full).filter { it.action is PaletteAction.Jump }.map { it.label },
+        )
+        // The native core takes the ordinal (`Pane.Jump`).
+        assertEquals(listOf(0, 1, 2, 3), listOf(PaneJump.PromptPrevious, PaneJump.PromptNext, PaneJump.Top, PaneJump.Bottom).map { it.ordinal })
+        // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
+        assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
+        assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
     }
 
     @Test
