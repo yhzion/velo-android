@@ -7,8 +7,11 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - A session that opened without its tabs because the remote failed to send them now asks for them again when you tap Try Again on its home screen shortcut, or tap the session in the sidebar.
-- A session shown without its tabs now gets them: after a lost reply, Try Again or selecting the session asks again, and so do a change to it on the remote and opening one of its notifications.
+- A session shown without its tabs now gets them: after a lost reply, Try Again or selecting the session or one of its tabs asks again, as do a change on the remote and opening its notifications.
+- A floating pane you move, resize or pull off its layout now lands where your finger lifted. A quick drag no longer leaves it short of that spot or past it.
+- Dragging a floating pane, its corner, or a pane you pull off its layout along one side no longer snaps the other side into place when your finger wavers.
 - A floating pane's place or size that the remote did not take now goes back even while the pane keeps changing. A touch between the panes of a split floating pane no longer reaches the pane below.
+- A session no longer stays blank when the remote never answers the request to join it. Velo tells you after about 17 seconds, and selecting the session or one of its tabs asks again.
 
 ## 2.26.0 - 2026-12-05
 

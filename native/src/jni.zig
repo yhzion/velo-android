@@ -2050,19 +2050,26 @@ export fn Java_io_github_yhzion_velo_PaneOpenNative_open(env: Env, _: c.jclass, 
 // ---- io.github.yhzion.velo.FloatMoveNative: moving a floating layer (rex/FloatMove.zig, #567) ----
 //
 // Pure decisions with no state, one axis at a time. A position and a size are fractions of the
-// pane area, as the state gives a floating pane's box; a travel, an extent and a reach are px. A
-// place crosses as the code of float_move.Place as the screen shows it (left or top 0, centre 1,
-// right or bottom 2), or `no_place` between places. The last four are a tiled pane's way off its
-// layout into that move (#573).
+// pane area, as the state gives a floating pane's box; a travel, an extent, a reach and a slop
+// are px. A place crosses as the code of float_move.Place as the screen shows it (left or top 0, centre 1,
+// right or bottom 2), or `no_place` between places. The app keeps what `gone` said of each axis
+// of a drag, and says it to `gone` and to `drag` (and to the resize's `drag`) for as long as the
+// drag goes on. The last four are a tiled pane's way off its layout into that move (#573).
 
 const float_move = @import("rex/FloatMove.zig");
 
 const no_place: c.jint = -1;
 
-/// FloatMoveNative.drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, mirrored: Boolean): Float
+/// FloatMoveNative.gone(was: Boolean, travel: Float, slop: Float): Boolean
+/// Whether a finger has gone along an axis in the drag it is on (`float_move.gone`).
+export fn Java_io_github_yhzion_velo_FloatMoveNative_gone(_: Env, _: c.jclass, was: c.jboolean, travel: c.jfloat, slop: c.jfloat) callconv(.c) c.jboolean {
+    return if (float_move.gone(was != 0, travel, slop)) c.JNI_TRUE else c.JNI_FALSE;
+}
+
+/// FloatMoveNative.drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, mirrored: Boolean): Float
 /// Where a finger's drag puts a box that started at origin (`float_move.drag`).
-export fn Java_io_github_yhzion_velo_FloatMoveNative_drag(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, travel: c.jfloat, extent: c.jfloat, reach: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jfloat {
-    return @floatCast(float_move.drag(origin, size, travel, extent, reach, mirrored != 0));
+export fn Java_io_github_yhzion_velo_FloatMoveNative_drag(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, travel: c.jfloat, extent: c.jfloat, reach: c.jfloat, went: c.jboolean, mirrored: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_move.drag(origin, size, travel, extent, reach, went != 0, mirrored != 0));
 }
 
 /// FloatMoveNative.place(position: Float, size: Float, mirrored: Boolean): Int
@@ -2125,10 +2132,10 @@ export fn Java_io_github_yhzion_velo_FloatResizeNative_least(_: Env, _: c.jclass
     return @floatCast(float_resize.least(extent, density, down != 0));
 }
 
-/// FloatResizeNative.drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, least: Float, mirrored: Boolean): Float
+/// FloatResizeNative.drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, least: Float, mirrored: Boolean): Float
 /// The size a finger's drag of the grip gives a box that starts at origin (`float_resize.drag`).
-export fn Java_io_github_yhzion_velo_FloatResizeNative_drag(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, travel: c.jfloat, extent: c.jfloat, reach: c.jfloat, least: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jfloat {
-    return @floatCast(float_resize.drag(origin, size, travel, extent, reach, least, mirrored != 0));
+export fn Java_io_github_yhzion_velo_FloatResizeNative_drag(_: Env, _: c.jclass, origin: c.jfloat, size: c.jfloat, travel: c.jfloat, extent: c.jfloat, reach: c.jfloat, went: c.jboolean, least: c.jfloat, mirrored: c.jboolean) callconv(.c) c.jfloat {
+    return @floatCast(float_resize.drag(origin, size, travel, extent, reach, went != 0, least, mirrored != 0));
 }
 
 /// FloatResizeNative.stop(origin: Float, size: Float, least: Float): Int

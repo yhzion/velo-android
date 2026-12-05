@@ -113,7 +113,8 @@ internal fun BoxScope.PaneGrip(label: String, radius: Dp, resize: PaneGripResize
 /**
  * The gestures of a pane's grip (#571): a finger that passes the touch slop drags ([resize]) until it lifts; one that
  * stays does nothing. [onHeld] says while a finger is on the grip. A second finger, on the grip or anywhere in the tab
- * ([PaneGripResize.fingers]), ends a drag with nothing resized, as it ends a split's and a move's.
+ * ([PaneGripResize.fingers]), ends a drag with nothing resized, as it ends a split's and a move's. The size let go is
+ * the one where the finger lifted, as a move's place is (#596, [detectHandleGestures]): the lift is the drag's last step.
  */
 private suspend fun PointerInputScope.detectGripGestures(onHeld: (Boolean) -> Unit, resize: () -> PaneGripResize) {
     awaitEachGesture {
@@ -136,11 +137,12 @@ private suspend fun PointerInputScope.detectGripGestures(onHeld: (Boolean) -> Un
                     dragging = true
                     drag.onBegin()
                 }
+                // The lift too: where the finger left the screen is where the drag ends.
+                if (dragging) drag.onDrag(travel)
                 if (!change.pressed) {
                     dropped = dragging
                     break
                 }
-                if (dragging) drag.onDrag(travel)
             }
         } finally {
             onHeld(false)

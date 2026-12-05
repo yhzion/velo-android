@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -160,27 +161,30 @@ private fun LayoutCoordinates.findRootCoordinates(): LayoutCoordinates {
 /** A tiled pane's tear-off, as its card takes it ([rememberFloatTear]): what its handle does, and where its pull is kept. */
 internal class PaneTear(val tears: FloatTears, val handle: PaneHandleTear)
 
-/** What changes under a pull while its handle stays: read as each event comes. */
-private class TearFrame(val rtl: Boolean, val reach: Float, val gap: Float, val density: Float, val haptics: Boolean)
+/** What changes under a pull while its handle stays: read as each event comes. [slop] is the touch slop, in px. */
+private class TearFrame(val rtl: Boolean, val reach: Float, val slop: Float, val gap: Float, val density: Float, val haptics: Boolean)
 
 /**
  * The tear-off of the tiled pane [block] by its handle (#573), its tab's panes [gap] apart. A pull gives a little with
  * the finger until the rules say the pane is off ([FloatMoveRules.torn]): that is felt once ([Feel.ThresholdOn], a
  * threshold crossed, as a lifted row's), and from there the drag is a floating pane's move ([rememberFloatMove]): the
  * same rules put the box, of the usual floating size, with the held point of its handle under the finger, it feels each
- * place it comes onto ([Feel.Step]), and on release its place is sent. A finger that lifts before the pane is off
- * sends nothing. A second finger anywhere in the tab ([fingers]) ends the pull with nothing sent, and a pane that was
- * off goes back ([Feel.ThresholdOff], as a lifted row put back); one that left the layout meanwhile, floated or closed
- * by another client, goes back nowhere and is not felt. The tear sent stays drawn until the state has the pane
- * floating, or for [FloatMoveWaitMs] when the server refused it ([FloatTears]).
+ * place it comes onto ([Feel.Step]), and on release its place is sent. The axes the finger has gone along are those of
+ * the whole pull ([DragAxes], #592): its travel is from where it went down, so an axis it went along before the pane
+ * came off is gone when it does, and the box is under the finger there from its first frame. A finger that lifts
+ * before the pane is off sends nothing. A second finger anywhere in the tab ([fingers]) ends the pull with nothing
+ * sent, and a pane that was off goes back ([Feel.ThresholdOff], as a lifted row put back); one that left the layout
+ * meanwhile, floated or closed by another client, goes back nowhere and is not felt. The tear sent stays drawn until
+ * the state has the pane floating, or for [FloatMoveWaitMs] when the server refused it ([FloatTears]).
  */
 @Composable
 internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: String, gap: Dp, fingers: IntState, haptics: Boolean): PaneTear {
     val rules = LocalFloatMoveRules.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val slop = LocalViewConfiguration.current.touchSlop
     val frame by rememberUpdatedState(with(density) {
-        TearFrame(LocalLayoutDirection.current == LayoutDirection.Rtl, SnapReach.toPx(), gap.toPx(), density.density, haptics)
+        TearFrame(LocalLayoutDirection.current == LayoutDirection.Rtl, SnapReach.toPx(), slop, gap.toPx(), density.density, haptics)
     })
     return remember(conn, tears, block, rules, view, fingers) {
         var tear: FloatTear? = null
@@ -189,18 +193,22 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
         var held = Offset.Zero
         var column: Int? = null
         var row: Int? = null
+        val axes = DragAxes()
         PaneTear(tears, PaneHandleTear(
             onBegin = { root, hold ->
                 down = tears.inArea(root)
                 held = hold
                 column = null
                 row = null
+                axes.begin()
                 tear = tears.begin(block)
             },
             onDrag = drag@{ travel ->
                 val t = tear ?: return@drag
                 val f = frame
                 val was = t.off
+                // From the first step of the pull, before the pane is off: the travel is the whole pull's.
+                axes.at(rules, travel, f.slop)
                 if (!rules.torn(was, travel.x, travel.y, f.density)) {
                     t.give = Offset(rules.give(travel.x, travel.y, f.gap), rules.give(travel.y, travel.x, f.gap))
                     return@drag
@@ -211,8 +219,8 @@ internal fun rememberFloatTear(conn: HostConnection, tears: FloatTears, block: S
                 val width = area.width.toFloat()
                 val height = area.height.toFloat()
                 val at = Offset(
-                    rules.drag(rules.under(down.x, width, size, 0.5f, held.x, f.rtl), size, travel.x, width, f.reach, f.rtl),
-                    rules.drag(rules.under(down.y, height, size, 0f, held.y, false), size, travel.y, height, f.reach, false),
+                    rules.drag(rules.under(down.x, width, size, 0.5f, held.x, f.rtl), size, travel.x, width, f.reach, axes.across, f.rtl),
+                    rules.drag(rules.under(down.y, height, size, 0f, held.y, false), size, travel.y, height, f.reach, axes.down, false),
                 )
                 val c = rules.place(at.x, size, f.rtl)
                 val r = rules.place(at.y, size, false)
