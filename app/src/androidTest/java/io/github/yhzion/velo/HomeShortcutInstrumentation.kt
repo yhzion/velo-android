@@ -62,8 +62,9 @@ class HomeShortcutInstrumentation : Instrumentation() {
         // none is on its way (#558). With its screen, and no tab, it is open.
         check(step(true, saved, tab.session, null, tabs = null, target = session)?.step == ShortcutStep.SelectSession)
         check(step(true, saved, tab.session, null, tabs = emptyList(), target = session)?.step == ShortcutStep.Ready)
-        // A session not shown whose tabs did not come is selected again, which asks for its screen.
-        check(step(true, saved, null, null, tabs = null)?.step == ShortcutStep.SelectTab)
+        // A session not shown whose tabs did not come is selected again, which asks for its screen: its tab is not
+        // asked for before its tabs are known (#545, 56f3922b; this line still said SelectTab, #558).
+        check(step(true, saved, null, null, tabs = null)?.step == ShortcutStep.SelectSession) { "a session not shown without its tabs" }
         report.append("open: remoteGone, wait, offline, selectTab, ready and tabGone with its choice; dials, a session's screen\n")
 
         // The intent the shortcut carries is taken; one with another action or a server address is not.
