@@ -43,8 +43,11 @@ internal object CheckPaths {
         return Scan(reads, unnamed)
     }
 
-    // rootProject.file("LICENSE"), rootProject.layout.projectDirectory.file("VERSION") and .dir(...).
-    private val rootFile = Regex("rootProject\\.(?:file|layout\\.projectDirectory\\.(?:file|dir))\\(\"([^\"]+)\"\\)")
+    // rootProject.file("LICENSE"), rootProject.layout.projectDirectory.file("VERSION") and .dir(...), with
+    // spaces or line breaks anywhere between the parts: Kotlin reads `file( "NOTICE" )` and a call broken at its dots.
+    private val rootFile = Regex(
+        "rootProject\\s*\\.\\s*(?:file|layout\\s*\\.\\s*projectDirectory\\s*\\.\\s*(?:file|dir))\\s*\\(\\s*\"([^\"]+)\"\\s*\\)",
+    )
 
     /**
      * The root files a module's build script names. The zig and tailscale tasks reach native/ another way, but the
@@ -126,5 +129,30 @@ internal object CheckPaths {
             items += item.groupValues[2].substringBefore(" #").trim().removeSurrounding("'").removeSurrounding("\"")
         }
         return items
+    }
+
+    /** The `.kt` and `.java` sources under app/src/test, but the ones named in [leaveOut] by their path from [root]. */
+    fun testSources(root: File, leaveOut: Set<String>): List<File> =
+        File(root, "app/src/test").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }
+            .filter { it.relativeTo(root).invariantSeparatorsPath !in leaveOut }.sortedBy { it.path }.toList()
+
+    /** The file names in [names] that more than one of [paths] has: a list by name would mean all of them. */
+    fun sharedNames(paths: List<String>, names: Set<String>): Set<String> =
+        paths.groupingBy { it.substringAfterLast('/') }.eachCount().filter { (name, count) -> name in names && count > 1 }.keys
+
+    /** The system property by which app/build.gradle.kts hands its `readOutsideApp` list to the unit tests. */
+    const val INPUTS_PROPERTY = "velo.readOutsideApp"
+
+    /**
+     * The files and folders outside app/ that the build script declares as inputs of the unit tests: the entries of
+     * [INPUTS_PROPERTY], a folder written as the workflow does, with a slash and two stars at its end. The build script takes any other entry as
+     * one file, so a star anywhere else is refused. No property means the tests were not started by Gradle, and nothing was compared.
+     */
+    fun declaredInputs(property: String?): List<String> {
+        require(!property.isNullOrBlank()) { "system property $INPUTS_PROPERTY is not set: run the unit tests through Gradle (:app:testDebugUnitTest)" }
+        return property.split(',').map { entry ->
+            require('*' !in entry.removeSuffix("/**")) { "$entry: a star is read only as the two at the end of a folder (dir/**) in readOutsideApp" }
+            entry
+        }
     }
 }

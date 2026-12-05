@@ -27,8 +27,12 @@ class UnitTestReadsOnPathsTest {
     private val root: File = listOf(File(".."), File(".")).map { it.canonicalFile }
         .first { File(it, CheckPaths.WORKFLOW).isFile }
 
-    /** The files whose sources this check does not scan: they hold made-up paths to test the rules on. */
-    private val self = setOf("CheckPaths.kt", "CheckPathsTest.kt", "UnitTestReadsOnPathsTest.kt")
+    /**
+     * The sources this check does not scan, by their path from the root: they hold made-up paths to test the rules on.
+     * A test of the same name in another package is still scanned.
+     */
+    private val self = listOf("CheckPaths.kt", "CheckPathsTest.kt", "UnitTestReadsOnPathsTest.kt")
+        .map { "app/src/test/java/io/github/yhzion/velo/ci/$it" }.toSet()
 
     /** This test itself reads the workflow from the root. */
     private val selfReads = setOf(Read(CheckPaths.WORKFLOW))
@@ -53,10 +57,7 @@ class UnitTestReadsOnPathsTest {
         "UpdateInstallerTest.kt" to setOf("../other"),
     )
 
-    private val sources: List<File> by lazy {
-        File(root, "app/src/test").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }
-            .filter { it.name !in self }.sortedBy { it.path }.toList()
-    }
+    private val sources: List<File> by lazy { CheckPaths.testSources(root, self) }
 
     private val scans: Map<String, CheckPaths.Scan> by lazy {
         sources.associate { it.relativeTo(root).invariantSeparatorsPath to CheckPaths.scan(it.readText(), NOT_PATHS[it.name].orEmpty()) }
@@ -98,7 +99,7 @@ class UnitTestReadsOnPathsTest {
         assertEquals(
             "The JVM unit tests read these files, but they are not on the paths of ${CheckPaths.WORKFLOW}, so a pull " +
                 "request that changes only one of them skips the tests. Add each to the paths (a file, or its folder " +
-                "when a test builds the name):\n" + missing.entries.joinToString("\n") { (file, by) -> "  $file  (read by ${by.joinToString()})" },
+                "when a test builds the name) and to readOutsideApp in app/build.gradle.kts:\n" + missing.entries.joinToString("\n") { (file, by) -> "  $file  (read by ${by.joinToString()})" },
             emptyMap<String, Set<String>>(), missing,
         )
     }
@@ -117,6 +118,9 @@ class UnitTestReadsOnPathsTest {
         // A list entry whose test changed would hide a read or excuse a string no test has any more.
         val byName = sources.associateBy { it.name }
         for (name in READS_BY_HAND.keys + NOT_PATHS.keys) assertTrue("$name is gone; drop it from the lists", name in byName)
+        // The lists name a test by its file name, so a second test of that name would be read as the first.
+        val shared = CheckPaths.sharedNames(sources.map { it.relativeTo(root).invariantSeparatorsPath }, READS_BY_HAND.keys + NOT_PATHS.keys)
+        assertEquals("These names are shared by tests in two packages; key the lists by path from the root", emptySet<String>(), shared)
         for (name in READS_BY_HAND.keys) {
             assertTrue("$name no longer leaves app/ that way; drop it from READS_BY_HAND", CheckPaths.scan(byName.getValue(name).readText()).unnamed.isNotEmpty())
         }
@@ -124,5 +128,19 @@ class UnitTestReadsOnPathsTest {
             val text = byName.getValue(name).readText()
             for (string in strings) assertTrue("$name no longer has \"$string\"; drop it from NOT_PATHS", text.contains("\"$string\""))
         }
+    }
+
+    /** Paths no unit test reads outside Gradle's own work: app/ is the build, and so are the Gradle files, so readOutsideApp leaves them out. */
+    private val gradleTracked = setOf("app/**", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/**")
+
+    @Test fun theBuildScriptDeclaresTheFilesOnThePathsOutsideAppAsInputsOfTheUnitTests() {
+        // Without them a local run after a change to only one of these files is UP-TO-DATE and skips the tests (#590).
+        val declared = CheckPaths.declaredInputs(System.getProperty(CheckPaths.INPUTS_PROPERTY)).toSet()
+        val expected = paths().getValue("pull_request").filter { it !in gradleTracked }.toSet()
+        assertEquals(
+            "readOutsideApp in app/build.gradle.kts and the paths of ${CheckPaths.WORKFLOW} outside app/ must be the same list. " +
+                "In the script only: ${declared - expected}. On the paths only: ${expected - declared}",
+            expected, declared,
+        )
     }
 }

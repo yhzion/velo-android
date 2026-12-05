@@ -95,6 +95,13 @@ class ShadowVeloCore {
             events += "surface $block"
         }
 
+        /** Each session a `selectSession` named, since a test last cleared it. */
+        val selected = mutableListOf<String>()
+
+        @JvmStatic @Implementation fun selectSession(core: Long, sessionId: String) {
+            selected += sessionId
+        }
+
         /** Each command sent, since a test last cleared it. */
         val commands = mutableListOf<String>()
 
