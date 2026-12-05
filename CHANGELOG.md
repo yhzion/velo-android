@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.25.0 - 2026-12-05
+
 ### Added
 - Jump between shell prompts or to either end of a terminal's history from the command palette. In copy mode, Home and End move there, and Shift extends the selection.
 - A remote's `…` menu opens Details, which shows the running Rex Server version and the negotiated control API revision.
