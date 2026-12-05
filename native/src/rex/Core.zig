@@ -1900,7 +1900,21 @@ pub const Core = struct {
         self.lock.lock();
         defer self.release();
         const entry = self.entries.get(block) orelse return;
-        const input = entry.pane.pan(dx, dy, x, y) orelse return;
+        self.sendScroll(entry, block, entry.pane.pan(dx, dy, x, y) orelse return);
+    }
+
+    /// A pointer's scroll of `dy` px over the pane at (x, y), a wheel's or a trackpad's that the
+    /// platform reports as one: a drag that far, of which the history keeps what is not a row
+    /// yet (`Pane.pointerScroll`).
+    pub fn panePointerScroll(self: *Core, block: []const u8, dy: f32, x: f32, y: f32) void {
+        self.lock.lock();
+        defer self.release();
+        const entry = self.entries.get(block) orelse return;
+        self.sendScroll(entry, block, entry.pane.pointerScroll(dy, x, y) orelse return);
+    }
+
+    /// What a pan is to the pane's program: wheel reports, or cursor keys. Caller holds the lock.
+    fn sendScroll(self: *Core, entry: *Entry, block: []const u8, input: pane.Pane.ScrollInput) void {
         // A watched pane scrolls what it holds; nothing goes to its program.
         if (entry.watched) return;
         const session = self.selected orelse return;

@@ -645,6 +645,10 @@ pub const Pane = struct {
     /// Of a drag, the px that are not a wheel event or cursor keys yet. A program that takes
     /// the mouse, and the alternate screen, scroll in whole rows: nothing of it is shown.
     wheel_rem: f32 = 0,
+    /// Where a pointer's scroll over the history last left the offset. The settle takes the
+    /// picture back to its rows, not this: the pointer's next scroll goes on from here, however
+    /// late it comes (#554). Null once anything else has moved the pane.
+    pointer_off: ?f32 = null,
     /// When the last pan was, so the offset knows when to rest (`scroll_off`).
     scroll_last_pan_ns: i128 = 0,
     /// The offset the settle began from, and when it began (0: it is not settling).
@@ -780,6 +784,7 @@ pub const Pane = struct {
         self.closeSearchLocked();
         self.force_full = true;
         self.scroll_off = 0;
+        self.pointer_off = null;
         self.wheel_rem = 0;
         c.ghostty_terminal_free(self.term);
         self.term = term;
@@ -1046,6 +1051,7 @@ pub const Pane = struct {
         self.pan_x = self.pan_x * self.scale / old;
         self.pan_y = self.pan_y * self.scale / old;
         self.scroll_off = 0; // cells of another size: the offset is no fraction of a row
+        self.pointer_off = null;
         self.clampPanLocked();
         self.wake = true;
         self.lock.signal();
@@ -1057,6 +1063,7 @@ pub const Pane = struct {
         defer self.lock.unlock();
         self.pad = std.math.clamp(px, 0, 256);
         self.scroll_off = 0;
+        self.pointer_off = null;
         self.clampPanLocked();
         self.wake = true;
         self.lock.signal();
@@ -1068,6 +1075,7 @@ pub const Pane = struct {
         defer self.lock.unlock();
         self.font_px = @max(px, 4);
         self.scroll_off = 0;
+        self.pointer_off = null;
         self.wake = true;
         self.lock.signal();
     }
@@ -1135,11 +1143,29 @@ pub const Pane = struct {
         return c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_MODE, &config) == c.GHOSTTY_SUCCESS and config.value;
     }
 
+    /// What pans the pane: a finger on it (its drag, and the fling the drag lets go), or a
+    /// pointer's scroll (a wheel, a trackpad the platform reports as one).
+    pub const PanSource = enum { finger, pointer };
+
     /// Drag the view by (dx, dy) px, as a finger moving that far would: content follows
     /// the finger. A grid larger than the surface moves first; what is left of a vertical
     /// drag at the grid's edge scrolls history by the nearer whole row and moves the pane's
     /// place by the rest (`scroll_off`), or produces input for the active TUI, in whole rows.
     pub fn pan(self: *Pane, dx: f32, dy: f32, x: f32, y: f32) ?ScrollInput {
+        return self.panFrom(.finger, dx, dy, x, y);
+    }
+
+    /// A pointer's scroll of `dy` px at (x, y): the pane pans as under a finger dragged that
+    /// far, with one difference over the history. A finger lets go and the pane rests on the
+    /// nearer row; a wheel is never let go, and the parts of a slow turn may each be under half
+    /// a row and further apart than the settle waits. So what a pointer's scroll leaves off the
+    /// row stays counted while the picture settles, and its next scroll goes on from there
+    /// (`pointer_off`, #554).
+    pub fn pointerScroll(self: *Pane, dy: f32, x: f32, y: f32) ?ScrollInput {
+        return self.panFrom(.pointer, 0, dy, x, y);
+    }
+
+    fn panFrom(self: *Pane, source: PanSource, dx: f32, dy: f32, x: f32, y: f32) ?ScrollInput {
         if (!std.math.isFinite(dx) or !std.math.isFinite(dy) or !std.math.isFinite(x) or !std.math.isFinite(y)) return null;
         self.lock.lock();
         defer self.lock.unlock();
@@ -1169,12 +1195,19 @@ pub const Pane = struct {
             break :blk screen == c.GHOSTTY_TERMINAL_SCREEN_ALTERNATE and self.modeEnabled(1007);
         };
         var rows: i32 = 0;
+        // What a pointer's scroll left is the history's, and only until something else moves
+        // the pane: a finger starts from the picture it touches, and rows sent to a program
+        // are no part of a row here.
+        const kept = self.pointer_off;
+        self.pointer_off = null;
         if (wheel or keys) {
             self.scroll_off = 0;
             self.wheel_rem += left;
             rows = @intFromFloat(std.math.clamp(@trunc(self.wheel_rem / ch), -10_000, 10_000));
             self.wheel_rem -= @as(f32, @floatFromInt(rows)) * ch;
         } else {
+            // A scroll the grid's own pan took whole leaves the history's place as it is.
+            if (source == .pointer and left != 0) self.scroll_off = kept orelse self.scroll_off;
             self.scroll_off += left;
             rows = scrollRows(self.scroll_off, ch);
         }
@@ -1221,6 +1254,8 @@ pub const Pane = struct {
         }
         if (after.offset == 0) self.scroll_off = @min(self.scroll_off, 0);
         if (after.offset + after.len == after.total) self.scroll_off = @max(self.scroll_off, 0);
+        // After the ends had their say: a turn past either leaves nothing to take back.
+        if (source == .pointer) self.pointer_off = if (left != 0) self.scroll_off else kept;
         return null;
     }
 
@@ -1501,6 +1536,7 @@ pub const Pane = struct {
         const pan_y = self.pan_y;
         const scroll_off = self.scroll_off;
         self.scrollRestLocked();
+        self.pointer_off = null; // the rows are others now
         if (to != .top and after.offset + after.len >= after.total) {
             // Back on the live screen: where the cursor is, as after copy mode.
             self.reveal_ready_cursor = true;
@@ -1528,6 +1564,7 @@ pub const Pane = struct {
         if (key == Keys.KEYCODE_ESCAPE) {
             self.setSelectionLocked(null);
             self.scrollRestLocked();
+            self.pointer_off = null;
             _ = c.ghostty_terminal_scroll_viewport(self.term, .{ .tag = c.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM });
             self.reveal_ready_cursor = true;
             self.clampPanLocked();
@@ -1575,6 +1612,7 @@ pub const Pane = struct {
             .value = .{ .row = @intCast(top) },
         });
         self.scrollRestLocked();
+        self.pointer_off = null;
         const cs = self.cellSizeLocked();
         self.pan_x = revealCell(self.pan_x, self.pad, end.x, cs.w, self.surface_w);
         self.pan_y = revealCell(self.pan_y, self.pad, @intCast(end.y - top), cs.h, self.surface_h);

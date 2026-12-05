@@ -740,6 +740,7 @@ test "Core: create and destroy without a connection" {
     core.key("block:none", 66, 0, 0, 0);
     core.paneScale("block:none", 2, false);
     core.panePan("block:none", 4, -3, 8, 9);
+    core.panePointerScroll("block:none", -3, 8, 9);
     core.paneSurface("block:none", null, 0, 0);
     try testing.expectError(error.UnknownBlock, core.paneCopy(testing.allocator, "block:none"));
     try testing.expect(!core.paneReady("block:none"));
@@ -2454,6 +2455,32 @@ test "Core: a held TUI snapshot cannot send scroll input until the data stream i
     try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.blockEvent));
     stream.live_snapshot.store(true, .release);
     core.panePan(term_block, 0, 24, 30, 30);
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.blockEvent));
+}
+
+test "Core: a pointer's scroll is wheel reports to a program that takes the mouse, and rows of the history otherwise" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    entry.pane.setFontSizePx(10); // cell 6x12
+    entry.pane.surface_h = 288;
+    var i: usize = 0;
+    while (i < 100) : (i += 1) entry.pane.write("line\r\n");
+    var bar: vt.GhosttyTerminalScrollbar = .{};
+    _ = vt.ghostty_terminal_get(entry.pane.term, vt.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+    const bottom = bar.offset;
+    // Two parts under half a row, the second after the first has settled: a row of the history, and nothing sent.
+    core.panePointerScroll(term_block, 5, 30, 30);
+    _ = entry.pane.scrollStep(pane.monoNow() + 400 * std.time.ns_per_ms);
+    core.panePointerScroll(term_block, 5, 30, 30);
+    _ = vt.ghostty_terminal_get(entry.pane.term, vt.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+    try testing.expectEqual(bottom - 1, bar.offset);
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.blockEvent));
+    entry.pane.write("\x1b[?1000h");
+    entry.stream.?.live_snapshot.store(true, .release);
+    core.panePointerScroll(term_block, 24, 30, 30);
     try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.blockEvent));
 }
 

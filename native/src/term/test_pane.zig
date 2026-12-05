@@ -1047,6 +1047,225 @@ test "pan: the render thread waits only until the offset's settle is due" {
     try std.testing.expectEqual(@as(?u64, null), p.scrollWait(t1 + 300 * ms));
 }
 
+/// A pane of 12 px rows with a hundred lines of history, the grid fitting its surface.
+fn historyPane() !*Pane {
+    const p = try newPane();
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_h = 288;
+    var i: usize = 0;
+    while (i < 100) : (i += 1) p.write("line\r\n");
+    return p;
+}
+
+/// Well past the wait and the settle since the last pan: the picture is back on its rows.
+fn settle(p: *Pane) !void {
+    _ = p.scrollStep(P.monoNow() + 400 * std.time.ns_per_ms);
+    try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+}
+
+test "pointer scroll: parts under half a row, each after the last has settled, add up to rows both ways" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    // 5 px a part, of 12 px rows: twelve parts are five rows.
+    for (0..12) |_| {
+        try std.testing.expect(p.pointerScroll(5, 0, 0) == null);
+        try settle(p);
+    }
+    try std.testing.expectEqual(bottom - 5, scrollOffset(p));
+    for (0..12) |_| {
+        _ = p.pointerScroll(-5, 0, 0);
+        try settle(p);
+    }
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+}
+
+test "pan: a finger's parts under half a row, each after the last has settled, scroll no row" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    for (0..12) |_| {
+        _ = p.pan(0, 5, 0, 0);
+        try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+        try settle(p); // let go, the pane is on the nearer row: the one it was on
+    }
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+}
+
+test "pointer scroll: the picture moves and settles as under a finger, and the next part goes on from where the last left the place" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    const ms = std.time.ns_per_ms;
+    _ = p.pointerScroll(4, 0, 0);
+    try std.testing.expectEqual(@as(f32, 4), p.scrollOffsetPx());
+    const t0 = P.monoNow();
+    try std.testing.expect(!p.scrollStep(t0 + 100 * ms)); // the same wait
+    try std.testing.expect(p.scrollStep(t0 + 200 * ms)); // and the same easing
+    try std.testing.expect(p.scrollOffsetPx() > 0 and p.scrollOffsetPx() < 4);
+    _ = p.pointerScroll(1, 0, 0); // while it eases: from 4, not from where the picture is
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try settle(p);
+    _ = p.pointerScroll(2, 0, 0); // 7 px: past half a row
+    try std.testing.expectEqual(bottom - 1, scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, -5), p.scrollOffsetPx());
+}
+
+test "pointer scroll: notches of a row's part keep their sum however far apart" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    // 44 px a notch, 3 2/3 rows: the nearer row each time, so 4, 3 and 4 rows, 11 for the three.
+    _ = p.pointerScroll(44, 0, 0);
+    try std.testing.expectEqual(bottom - 4, scrollOffset(p));
+    try settle(p);
+    _ = p.pointerScroll(44, 0, 0);
+    try std.testing.expectEqual(bottom - 7, scrollOffset(p));
+    try settle(p);
+    _ = p.pointerScroll(44, 0, 0);
+    try std.testing.expectEqual(bottom - 11, scrollOffset(p));
+    try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+}
+
+test "pointer scroll: a turn the other way takes back what the last one left" {
+    const p = try historyPane();
+    defer p.destroy();
+    _ = p.pointerScroll(36, 0, 0); // three rows back, away from both ends
+    const at = scrollOffset(p);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    _ = p.pointerScroll(-5, 0, 0); // back where it began
+    try settle(p);
+    _ = p.pointerScroll(-5, 0, 0);
+    try settle(p);
+    try std.testing.expectEqual(at, scrollOffset(p)); // 5 px the other way: no row yet
+    _ = p.pointerScroll(-5, 0, 0);
+    try std.testing.expectEqual(at + 1, scrollOffset(p));
+}
+
+test "pointer scroll: a finger's drag starts from the picture, and drops what the pointer left" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    _ = p.pan(0, 5, 0, 0); // 5 px from the row the pane rests on, not 10
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+    try settle(p);
+    _ = p.pointerScroll(5, 0, 0); // and the pointer starts over after it
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+}
+
+test "pointer scroll: before a finger's drag has settled it goes on from the picture" {
+    const p = try historyPane();
+    defer p.destroy();
+    _ = p.pan(0, 4, 0, 0);
+    _ = p.pointerScroll(1, 0, 0);
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+}
+
+test "pointer scroll: what a grid taller than the surface takes whole leaves the history's part as it is" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    p.surface_h = 188; // 100 px of the grid hidden below
+    _ = p.pointerScroll(5, 0, 0); // the grid is at its top: the history's
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try settle(p);
+    _ = p.pointerScroll(-3, 0, 0); // the grid moves, and the picture stays on its rows
+    try std.testing.expectEqual(@as(f32, 3), p.pan_y);
+    try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+    _ = p.pointerScroll(8, 0, 0); // 3 px back to the grid's top, and 5 more of the history: 10 with the first
+    try std.testing.expectEqual(@as(f32, 0), p.pan_y);
+    try std.testing.expectEqual(bottom - 1, scrollOffset(p));
+}
+
+test "pointer scroll: an end of the history keeps nothing of a turn past it" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    for (0..3) |_| {
+        _ = p.pointerScroll(-5, 0, 0); // at the newest line, towards later rows
+        try std.testing.expectEqual(@as(f32, 0), p.scrollOffsetPx());
+    }
+    _ = p.pointerScroll(5, 0, 0); // nothing to take back first
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try settle(p);
+    _ = p.pointerScroll(5, 0, 0);
+    try std.testing.expectEqual(bottom - 1, scrollOffset(p));
+    while (scrollOffset(p) > 0) _ = p.pointerScroll(240, 0, 0); // to the oldest line
+    try settle(p);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    _ = p.pointerScroll(-5, 0, 0);
+    try std.testing.expectEqual(@as(f32, -5), p.scrollOffsetPx());
+}
+
+test "pointer scroll: a jump, a copy mode key, other cells and a restored snapshot drop what it left" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    _ = p.pointerScroll(36, 0, 0);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    try std.testing.expect(p.jump(.bottom)); // Scroll to Bottom
+    _ = p.pointerScroll(5, 0, 0);
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+    try settle(p);
+    try std.testing.expect(p.jump(.top));
+    _ = p.pointerScroll(-5, 0, 0);
+    try std.testing.expectEqual(@as(f32, -5), p.scrollOffsetPx());
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try settle(p);
+
+    try std.testing.expect(p.copyModeKey(0, false));
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    p.setFontSizePx(11); // cell 7x14: 10 px would be a row
+    p.surface_h = 400; // the taller grid fits
+    _ = p.pointerScroll(5, 0, 0);
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try settle(p);
+    p.setPaddingPx(4);
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    p.setScale(0.5, false);
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+    p.setScale(1, false);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    _ = try p.restoreSnapshot(stream);
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+}
+
+test "pointer scroll: a program that takes the mouse and the alternate screen get whole rows, and the history's part does not outlast them" {
+    const p = try historyPane();
+    defer p.destroy();
+    const bottom = scrollOffset(p);
+    _ = p.pointerScroll(5, 0, 0);
+    try settle(p);
+    p.write("\x1b[?1049h\x1b[?1007h");
+    try std.testing.expect(p.pointerScroll(6, 4, 4) == null); // half a row waits unseen, as a finger's does
+    try std.testing.expectEqualStrings("\x1b[A", p.pointerScroll(6, 4, 4).?.event.cursor);
+    p.write("\x1b[?1049l");
+    _ = p.pointerScroll(5, 0, 0); // back in the history: 5 px, not 10
+    try std.testing.expectEqual(@as(f32, 5), p.scrollOffsetPx());
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+    try settle(p);
+    p.write("\x1b[?1000h");
+    const wheel = p.pointerScroll(24, 15, 39).?;
+    try std.testing.expectEqual(@as(u16, 2), wheel.count);
+    try std.testing.expectEqual(@as(i8, -1), wheel.event.wheel.delta_y);
+    try std.testing.expectEqual(@as(?f32, null), p.pointer_off);
+}
+
 test "pan: a selection in the band above the viewport selects the row it shows" {
     const p = try newPane();
     defer p.destroy();

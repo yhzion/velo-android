@@ -136,6 +136,12 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
             pans += "$block $dxPx $dyPx $xPx $yPx"
         }
+
+        /** Each pointer's scroll a pane was sent, as `block dy x y`, since a test last cleared it (#554): no pan, so that the core can tell the two apart. */
+        val pointerScrolls = mutableListOf<String>()
+        @JvmStatic @Implementation fun panePointerScroll(core: Long, block: String, dyPx: Float, xPx: Float, yPx: Float) {
+            pointerScrolls += "$block $dyPx $xPx $yPx"
+        }
     }
 }
 

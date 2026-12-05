@@ -596,6 +596,23 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePan(
     self.core.panePan(block_text.bytes, dx, dy, x, y);
 }
 
+/// A pointer's scroll (a wheel, a trackpad reported as one) and the pointer's position, in
+/// surface pixels: positive shows earlier rows, as a finger dragging down.
+export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerScroll(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+    dy: c.jfloat,
+    x: c.jfloat,
+    y: c.jfloat,
+) callconv(.c) void {
+    const self = handleFrom(handle) orelse return;
+    const block_text = Text.init(env, block) orelse return;
+    defer block_text.deinit();
+    self.core.panePointerScroll(block_text.bytes, dy, x, y);
+}
+
 /// Negative values mean unavailable. Otherwise bits 32..61 hold the count,
 /// bits 0..31 the one-based position, and bit 62 indicates remaining search work.
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(

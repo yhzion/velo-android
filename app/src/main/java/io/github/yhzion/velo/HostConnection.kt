@@ -518,6 +518,13 @@ class HostConnection(
     fun pan(block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
         if (!destroyed) VeloCore.panePan(core, block, dxPx, dyPx, xPx, yPx)
     }
+    /**
+     * A pointer's scroll over the pane, a wheel's or a trackpad's the platform reports as one: the core is told it is
+     * no finger's drag, and keeps what is not a row of the history yet until the pointer scrolls on (#554).
+     */
+    fun pointerScroll(block: String, dyPx: Float, xPx: Float, yPx: Float) {
+        if (!destroyed) VeloCore.panePointerScroll(core, block, dyPx, xPx, yPx)
+    }
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
     fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
         !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)

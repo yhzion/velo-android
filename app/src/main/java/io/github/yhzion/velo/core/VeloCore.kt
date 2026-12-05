@@ -27,6 +27,7 @@ object VeloCore {
     /** [live]: a pinch is still changing [scale]; a scale that is not live follows when it settles. */
     @JvmStatic external fun paneScale(core: Long, block: String, scale: Float, live: Boolean)
     @JvmStatic external fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float)
+    @JvmStatic external fun panePointerScroll(core: Long, block: String, dyPx: Float, xPx: Float, yPx: Float)
     @JvmStatic external fun paneFind(core: Long, block: String, needle: String, direction: Int): Long
     @JvmStatic external fun paneCopy(core: Long, block: String, viewport: Boolean): String
     @JvmStatic external fun paneCopyModeKey(core: Long, block: String, key: Int, extend: Boolean): Boolean

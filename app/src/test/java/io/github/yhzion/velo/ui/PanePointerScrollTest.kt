@@ -45,6 +45,8 @@ import java.time.Duration
 /**
  * A pointer's scroll over a pane (a mouse's wheel, #542) pans that pane as a finger dragged that far would, at the
  * pointer's place: the pane that takes the keys stays the one it was, and the server is not told this device is in use.
+ * It reaches the core as a pointer's scroll and not as a finger's pan (#554): the core keeps a slow wheel's parts of a
+ * row, which it must not do for a finger.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -60,6 +62,7 @@ class PanePointerScrollTest {
 
     @Before fun clear() {
         ShadowVeloCore.pans.clear()
+        ShadowVeloCore.pointerScrolls.clear()
         ShadowVeloCore.commands.clear()
     }
 
@@ -118,7 +121,9 @@ class PanePointerScrollTest {
             assertTrue(input.rootView.dispatchGenericMotionEvent(scroll(1f, x = at[0] + 30f, y = at[1] + 40f)))
             assertTrue(b.dispatchGenericMotionEvent(scroll(-1f, x = 12f, y = 7f)))
             assertTrue(b.dispatchGenericMotionEvent(scroll(0.25f)))
-            assertEquals(listOf("b 0.0 $notch 30.0 40.0", "b 0.0 ${-notch} 12.0 7.0", "b 0.0 ${notch * 0.25f} 30.0 40.0"), ShadowVeloCore.pans)
+            assertEquals(listOf("b $notch 30.0 40.0", "b ${-notch} 12.0 7.0", "b ${notch * 0.25f} 30.0 40.0"), ShadowVeloCore.pointerScrolls)
+            // None of it as a finger's pan: the core lets a finger's part of a row go when the pane rests.
+            assertEquals(emptyList<String>(), ShadowVeloCore.pans)
         }
         compose.runOnIdle {
             assertEquals("a", focused)
@@ -134,7 +139,7 @@ class PanePointerScrollTest {
             assertFalse(a.dispatchGenericMotionEvent(scroll(0f, h = 1f)))
             assertFalse(a.dispatchGenericMotionEvent(scroll(0f)))
             assertFalse(a.dispatchGenericMotionEvent(scroll(1f, source = InputDevice.SOURCE_ROTARY_ENCODER)))
-            assertEquals(emptyList<String>(), ShadowVeloCore.pans)
+            assertEquals(emptyList<String>(), ShadowVeloCore.pointerScrolls + ShadowVeloCore.pans)
         }
     }
 
@@ -144,7 +149,7 @@ class PanePointerScrollTest {
         compose.runOnIdle {
             assertTrue(a.preview)
             assertFalse(a.dispatchGenericMotionEvent(scroll(1f)))
-            assertEquals(emptyList<String>(), ShadowVeloCore.pans)
+            assertEquals(emptyList<String>(), ShadowVeloCore.pointerScrolls + ShadowVeloCore.pans)
         }
     }
 
@@ -164,8 +169,9 @@ class PanePointerScrollTest {
             ShadowVeloCore.pans.clear()
             assertTrue(b.dispatchGenericMotionEvent(scroll(-1f)))
             idle(3000)
-            // The wheel's own pan, and no frame of the fling after it.
-            assertEquals(1, ShadowVeloCore.pans.size)
+            // The wheel's own scroll, and no frame of the fling after it.
+            assertEquals(1, ShadowVeloCore.pointerScrolls.size)
+            assertEquals(emptyList<String>(), ShadowVeloCore.pans)
         }
     }
 
@@ -178,11 +184,11 @@ class PanePointerScrollTest {
             ShadowVeloCore.pans.clear()
             // Held: the range keeps the rows it is chosen on.
             assertTrue(b.dispatchGenericMotionEvent(scroll(1f)))
-            assertEquals(emptyList<String>(), ShadowVeloCore.pans)
-            // Let go: the wheel pans again.
+            assertEquals(emptyList<String>(), ShadowVeloCore.pointerScrolls + ShadowVeloCore.pans)
+            // Let go: the wheel scrolls again.
             b.dispatchTouchEvent(touch(MotionEvent.ACTION_UP, 30f, 40f, t, ViewConfiguration.getLongPressTimeout() + 100L))
             assertTrue(b.dispatchGenericMotionEvent(scroll(1f)))
-            assertEquals(1, ShadowVeloCore.pans.size)
+            assertEquals(1, ShadowVeloCore.pointerScrolls.size)
         }
     }
 
