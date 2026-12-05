@@ -1795,6 +1795,10 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const state = core.attached.get(session) orelse return "a time of an attach of a session forgotten";
                 if (state != .asked) return "a time of an attach answered or given up";
             },
+            .write => |serial| {
+                const entry = entryWithSerial(core, serial) orelse return "a time of a write of a pane gone";
+                if (!entry.write_inflight) return "a time of a write answered or given up";
+            },
             else => return "a time of a request the core does not time",
         }
     }
@@ -1809,7 +1813,28 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
         }
         if (n != 1) return "an attach on its way without its one time";
     }
+    var entries = core.entries.valueIterator();
+    while (entries.next()) |e| {
+        if (e.*.write_inflight and timesOf(core, .write, e.*.serial) != 1) return "a write on its way without its one time";
+    }
     return null;
+}
+
+/// The pane with `serial`, under the core's lock.
+fn entryWithSerial(core: *Core, serial: u64) ?@TypeOf(core.entries.get("").?) {
+    var it = core.entries.valueIterator();
+    while (it.next()) |e| if (e.*.serial == serial) return e.*;
+    return null;
+}
+
+/// How many timed requests of kind `tag` name `serial`, under the core's lock.
+fn timesOf(core: *Core, comptime tag: anytype, serial: u64) usize {
+    var n: usize = 0;
+    for (core.awaited.keys()) |id| {
+        const p = core.pending.get(id) orelse continue;
+        if (p == tag and @field(p, @tagName(tag)) == serial) n += 1;
+    }
+    return n;
 }
 
 /// Id of the one pending request of kind `tag`; null when there is none.
@@ -6522,6 +6547,159 @@ test "Core: a tab of the shown session picked while nothing was lost asks for th
     try testing.expectEqual(@as(usize, 1), queuedFor(core, attach_method, "session:b"));
     try testing.expectEqual(@as(usize, 3), queuedFor(core, focus_method, "window:b1"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+// ------------------------------- a pane write, a take or a refresh whose answer is lost (#613)
+//
+// More requests keep a mark while their answers are on their way. Each is timed as a view
+// request is (`Awaited`) and given up by its rule when its answer is lost on a link that
+// lives: a pane's write as sent (the server read it, and answers a write as soon as it holds
+// it), a take as a refused one, a tab's refresh and a followed session's view by reading
+// again when something changed meanwhile. None is told, and none is sent again by itself.
+
+/// `withTerminal` owned by `owner`, with `session:b`'s attach and followed view answered:
+/// nothing is timed but what a test sends.
+fn quietTerminal(recorder: *Recorder, a: std.mem.Allocator, owner: []const u8) !*Core {
+    const core = try withTerminal(recorder, owner);
+    errdefer core.destroy();
+    try answerAttach(core, try screenOfB(a, 7));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try testing.expectEqual(@as(usize, 0), timedCount(core));
+    return core;
+}
+
+/// How many requests on their way the core times (`Core.awaited`).
+fn timedCount(core: *Core) usize {
+    core.lock.lock();
+    defer core.lock.unlock();
+    return core.awaited.count();
+}
+
+const writes_ls = "\"data\":\"ls\"";
+
+test "Core: a pane's write the server read but did not answer is given up as sent: what was typed meanwhile goes on, and nothing is said (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, me);
+    defer core.destroy();
+    try testing.expect(core.sendText(term_block, "ls"));
+    const first = try requestId(core, terminal_write, writes_ls);
+    // Typed while it is on its way: kept on the pane.
+    try testing.expect(core.sendText(term_block, " -l"));
+    try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
+    const lists = queuedFor(core, "session.list", "id");
+
+    // At its time the server is not known to have read it: one list is asked.
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(lists + 1, queuedFor(core, "session.list", "id"));
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
+
+    // A while after that answer it is given up as sent: it is not written again, what was
+    // typed meanwhile is, and nothing is said.
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + after_ms));
+    try testing.expectEqual(@as(usize, 2), queued(core, terminal_write));
+    try expectRequest(core, terminal_write, "{\"session_id\":\"session:a\",\"block_id\":\"" ++ term_block ++ "\",\"args\":{\"data\":\" -l\"}}");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // Its answer, should it come now, is dropped: the next write is still on its way, and
+    // what is typed waits for that one's answer.
+    try answer(core, first, "{\"bytes_written\":2}");
+    try testing.expect(core.sendText(term_block, "x"));
+    try testing.expectEqual(@as(usize, 2), queued(core, terminal_write));
+    try answer(core, try requestId(core, terminal_write, "\"data\":\" -l\""), "{\"bytes_written\":3}");
+    try testing.expectEqual(@as(usize, 3), queued(core, terminal_write));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a link back from a stall brings the events made meanwhile before a write's answer, and the answer is taken (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, me);
+    defer core.destroy();
+    try testing.expect(core.sendText(term_block, "ls"));
+    const first = try requestId(core, terminal_write, writes_ls);
+    try testing.expect(core.sendText(term_block, " -l"));
+    const lists = queuedFor(core, "session.list", "id");
+
+    const now = ds.nowMs(core.io) + 20_000;
+    try chatter(core);
+    try sessionEvent(core, "session:b", "session_label_changed", "{}");
+    // The writer's turn: the list is asked, nothing given up.
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try testing.expectEqual(lists + 2, queuedFor(core, "session.list", "id"));
+    try testing.expectEqual(@as(usize, 1), queued(core, terminal_write));
+    // The write's answer comes after them: taken, and what was typed goes on.
+    try answer(core, first, "{\"bytes_written\":2}");
+    try testing.expectEqual(@as(usize, 2), queued(core, terminal_write));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a write on its way of a pane that goes is timed no more (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, me);
+    defer core.destroy();
+    try testing.expect(core.sendText(term_block, "ls"));
+    try testing.expectEqual(@as(usize, 1), timedCount(core));
+
+    // Another session is shown: the pane goes, and its write's time with it.
+    core.selectSession("session:b");
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
+    try testing.expect(!hasPane(core, term_block));
+    try testing.expectEqual(@as(usize, 0), timedCount(core));
+    try expectAwaitedHeld(core);
+    const later = ds.nowMs(core.io) + lost_ms;
+    talkedAt(core, later);
+    try testing.expect(waitsForLinkOnly(core, later));
+}
+
+test "Core: the requests on their way when the link drops are timed no more (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try quietTerminal(&recorder, a, me);
+    defer core.destroy();
+    try testing.expect(core.sendText(term_block, "ls"));
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(@as(usize, 2), timedCount(core));
+
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        core.linkEnded();
+    }
+    try testing.expectEqual(@as(usize, 0), timedCount(core));
+    try expectAwaitedHeld(core);
+    try testing.expect(waitsForLinkOnly(core, ds.nowMs(core.io)));
+}
+
+test "Core: a core that turns to another server times nothing of the last one (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A first connection to a server with three sessions: their attaches are on their way.
+    const core = try bootstrappedList(&recorder, a, &.{ "a", "b", "c" });
+    defer core.destroy();
+    try testing.expect(timedCount(core) >= 3);
+
+    core.connect("ftp://not-a-server", null);
+    try testing.expectEqual(@as(usize, 0), timedCount(core));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a session that left the list without a destroy event is no longer followed" {

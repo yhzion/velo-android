@@ -3968,12 +3968,18 @@ pub const Core = struct {
         attach: []const u8,
         /// Every attach.
         attaches,
+        /// The requests of the pane with this serial.
+        serial: u64,
 
         fn names(of: Awaits, p: Pending) bool {
             return switch (of) {
                 .view => p == .view,
                 .attach => |session| p == .attach and std.mem.eql(u8, p.attach, session),
                 .attaches => p == .attach,
+                .serial => |serial| switch (p) {
+                    .write => |of_entry| of_entry == serial,
+                    else => false,
+                },
             };
         }
     };
@@ -5658,6 +5664,11 @@ pub const Core = struct {
     ///   answer (`resume_pending`): the one selecting the session asks for resumes them
     ///   (`installView`), which a cleared mark would not. One not shown says nothing, as its
     ///   refusal does.
+    /// - A pane's write, as sent (#613): the server read it, and answers a write as soon as it
+    ///   holds it, whether the terminal reads or not (measured on 1.0.0-snapshot.2913), so the
+    ///   answer was lost and not the bytes. It is not written again, which could run a command
+    ///   twice; what was typed meanwhile, never sent, is written now. Nothing is said: the
+    ///   pane's screen, which its stream brings, shows what the terminal got.
     ///
     /// `said`: the shown session was told of a loss in this turn.
     fn giveUp(self: *Core, p: Pending, said: *bool) void {
@@ -5672,6 +5683,12 @@ pub const Core = struct {
                 if (state.* != .asked) return;
                 state.* = .refused;
                 if (self.isSelected(session) and self.view == null) self.noteNoAnswer(said);
+            },
+            .write => |serial| {
+                const entry = self.entryBySerial(serial) orelse return;
+                if (!entry.write_inflight) return;
+                entry.write_inflight = false;
+                self.flushInput(entry);
             },
             else => {},
         }
@@ -6460,6 +6477,7 @@ pub const Core = struct {
 
     /// The block is gone: stop its stream. The pane goes with the stream's thread.
     fn removeEntry(self: *Core, entry: *Entry) void {
+        self.unawait(.{ .serial = entry.serial });
         _ = self.entries.remove(entry.id);
         _ = self.blocks.remove(entry.id);
         entry.removed = true;
@@ -6511,7 +6529,7 @@ pub const Core = struct {
         const session = self.selected orelse return;
         const n = writeChunkLen(entry.input.items, max_write_bytes);
         const payload = protocol.terminalWrite(self.gpa, session, entry.id, entry.input.items[0..n]) catch return;
-        if (!self.sendRequest(protocol.methods.terminalWrite, payload, .{ .write = entry.serial })) return;
+        if (!self.sendAwaited(protocol.methods.terminalWrite, payload, .{ .write = entry.serial })) return;
         entry.write_inflight = true;
         entry.input.replaceRangeAssumeCapacity(0, n, &.{});
     }
