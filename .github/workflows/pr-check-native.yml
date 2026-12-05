@@ -4,6 +4,8 @@ name: Pull request check (native)
 # Only when native/ changes; pr-check-android.yml covers the Android unit tests. The repository
 # is on GitHub Free, so draft pull requests and other paths start no job: the release workflow
 # runs the same tests on the tag. No secrets, no artifacts.
+# Verification only: a one-line comment change so the paths filter fires and we can observe which
+# runner picks the job up; the pull request is closed without merging.
 on:
   pull_request:
     branches: [main]
