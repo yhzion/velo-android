@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Drag a floating pane's handle to move it inside its tab. It snaps to the edges and the middle, and every device on the session shows the move. A screen reader moves it a place at a time.
+
 ### Changed
 
 - Swipe left or right with three fingers in the terminal to move one tab in sidebar order, across sessions and connected remotes.
