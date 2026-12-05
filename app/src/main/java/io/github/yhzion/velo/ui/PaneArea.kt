@@ -205,6 +205,9 @@ internal fun WindowPanes(
     val local = remember { mutableStateMapOf<Split, Float>() }
     // The place of each floating layer while it differs from the state's (#567); a preview draws the state's alone.
     val moves = remember(conn, window.id, preview) { FloatMoves() }
+    // A place that was sent waits here for the state, as a split's ratio waits in the split: the handle that sent it is
+    // gone while the connection is down or the overview is open, and the wait must still end.
+    LaunchedEffect(moves) { moves.outwait() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
