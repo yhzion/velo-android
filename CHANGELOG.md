@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Drag a floating pane's handle to move it inside its tab. It snaps to the edges and the middle, and every device on the session shows the move. A screen reader moves it a place at a time.
+
 ### Fixed
 
 - A tab with a floating pane now dims its tiled panes only while the floating pane takes the keys. A tiled pane you select, and its edge, stay at full strength.
