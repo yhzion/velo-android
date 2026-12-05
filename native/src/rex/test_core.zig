@@ -6948,6 +6948,34 @@ test "minimizeFloating minimizes nothing without a tiled pane" {
     try testing.expectEqual(before, sent(core));
 }
 
+test "float asks for the usual place, and for the place a torn-off pane was let go at" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, "{\"kind\":\"tiled\",\"layer_id\":\"layer:t\",\"layout\":{\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5,\"before\":{\"block_id\":\"a\"},\"after\":{\"block_id\":\"b\"}}},\"blocks\":[{\"block_id\":\"a\"},{\"block_id\":\"b\"}]}");
+    defer core.destroy();
+    const before = sent(core);
+    // The menu's Float says no place.
+    core.command("{\"op\":\"float\",\"block\":\"b\"}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.15,0.15,0.7,0.7]}");
+    try testing.expectEqual(before + 1, sent(core));
+    // A pane torn off by its handle (#573) says where its box starts: one request, with the usual size there.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.3,\"y\":0.021804}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.3,0.021804,0.7,0.7]}");
+    try testing.expectEqual(before + 2, sent(core));
+    // The app holds the place as a Float: its tail is not asked of the server.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.15000000596046448,\"y\":0.05000000074505806}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0.15,0.05,0.7,0.7]}");
+    // A place outside the window comes inside it: the server refuses a box that ends past 1.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":-1,\"y\":2}");
+    try expectRequest(core, "session.float_block", "{\"session_id\":\"session:a\",\"block_id\":\"b\",\"bounds\":[0,0.30000000000000004,0.7,0.7]}");
+    try testing.expectEqual(before + 4, sent(core));
+    try testing.expectEqual(0, recorder.errors.items.len);
+    // Half a place is no command.
+    core.command("{\"op\":\"float\",\"block\":\"b\",\"x\":0.2}");
+    try testing.expectEqual(before + 4, sent(core));
+    try testing.expectEqual(1, recorder.errors.items.len);
+}
+
 test "moveLayer sends the layer's new place with the size the server gave it" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

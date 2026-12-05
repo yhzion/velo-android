@@ -1453,8 +1453,12 @@ pub const Core = struct {
             .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
             .split => |s| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction)),
-            .float => |block| if (self.sessionForCommand()) |session|
-                self.sendCommand(protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block)),
+            // With a place, the pane was torn off its layout by its handle (#573): its box starts
+            // there, fitted as a move's is (`FloatMove.tornTo`). Without, the usual place.
+            .float => |f| if (self.sessionForCommand()) |session| {
+                const bounds = if (f.at) |at| float_move.tornTo(at[0], at[1]) else float_move.floated;
+                self.sendCommand(protocol.methods.floatBlock, protocol.floatBlock(gpa, session, f.block, bounds));
+            },
             .dock => |block| if (self.sessionForCommand()) |session| {
                 const anchor = if (self.view) |*v| dockAnchor(v, block) else null;
                 if (anchor) |a| {
@@ -1577,7 +1581,7 @@ pub const Core = struct {
                 return self.sendCommand(protocol.methods.setLayerState, protocol.setLayerState(gpa, session, own, "minimized", null));
             }
             const owned = gpa.dupe(u8, session) catch return;
-            return self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block), .{ .stash_floated = owned });
+            return self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block, float_move.floated), .{ .stash_floated = owned });
         }
     }
 

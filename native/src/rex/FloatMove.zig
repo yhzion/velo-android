@@ -10,6 +10,11 @@
 //! Pure decisions, no I/O and no state. The core fits a move before it sends it
 //! (`Core.moveLayer`). The app reports the finger and draws what `drag` gives, and asks
 //! `step` and `settle` for a screen reader's move (jni.zig, FloatMoveNative).
+//!
+//! A tiled pane comes off its layout by a pull of its handle (#573) and is a floating
+//! pane's move from there: `torn` says when it is off, `give` how it moves before that,
+//! `under` where its box starts under the finger, and `tornTo` the bounds its
+//! `session.float_block` asks for.
 
 const std = @import("std");
 
@@ -147,6 +152,61 @@ pub fn tidy(value: f64) f64 {
 /// each axis, the size as the server gave it.
 pub fn moved(bounds: [4]f64, x: f64, y: f64) [4]f64 {
     return .{ fit(tidy(x), bounds[2]), fit(tidy(y), bounds[3]), bounds[2], bounds[3] };
+}
+
+// ---- tearing a tiled pane off its layout (#573) ----
+
+/// The box of a pane floated with no place said (the menu's Float, a stash): the usual
+/// floating size at the centre of both axes.
+pub const floated: [4]f64 = .{ 0.15, 0.15, 0.7, 0.7 };
+
+/// The usual floating size, the same each way: what a pane torn off its layout is drawn at
+/// and asked for.
+pub const floated_size: f64 = floated[2];
+
+/// How far a finger pulls a tiled pane's handle before the pane comes off its layout, in dp.
+pub const tear_dp: f64 = 24;
+
+/// The share of a pull a pane moves at first while it has not come off: how hard a thing
+/// resists a pull it does not follow, as a card of the overview does
+/// (`RESISTANCE`, ui/OverviewMotion.kt).
+pub const resistance: f64 = 0.55;
+
+/// Whether a pulled pane is off its layout: it `was` (once off it stays off until the
+/// finger lifts), or the finger is farther than `tear_dp` from where it went down. The
+/// finger is (`dx`, `dy`) px from there, on a screen of `density` px a dp.
+pub fn torn(was: bool, dx: f64, dy: f64, density: f64) bool {
+    if (was) return true;
+    if (!(density > 0)) return false;
+    return std.math.hypot(dx, dy) > tear_dp * density;
+}
+
+/// How far a pane that has not come off moves with the finger along one axis, in px: a
+/// notice that it will. The finger is `along` px away on this axis and `across` px on the
+/// other. The pane moves less and less and never `limit` px or more, which is the gap
+/// around it: it does not reach the pane beside it.
+pub fn give(along: f64, across: f64, limit: f64) f64 {
+    const pull = std.math.hypot(along, across);
+    if (!(pull > 0) or !std.math.isFinite(pull) or !(limit > 0)) return 0;
+    const way = limit * (1 - 1 / (pull * resistance / limit + 1));
+    return along / pull * way;
+}
+
+/// Where a box `size` long starts when a finger holds it, before it is fitted (`drag`
+/// fits it): the finger is at `finger` px on an axis `extent` px long, and holds the box
+/// `along` of its length from its start (0.5 is its middle) and `inset` px farther, as
+/// the finger's px run. `mirrored`: the axis is drawn from its end (the x axis in a
+/// right-to-left layout), where the finger's px run the other way.
+pub fn under(finger: f64, extent: f64, size: f64, along: f64, inset: f64, mirrored: bool) f64 {
+    if (!(extent > 0) or !std.math.isFinite(finger) or !std.math.isFinite(inset)) return 0;
+    const held = finger - inset;
+    return (if (mirrored) extent - held else held) / extent - size * along;
+}
+
+/// The bounds a pane torn off to (`x`, `y`) is floated with: the usual floating size, the
+/// place tidied and fitted as a move's is (`moved`).
+pub fn tornTo(x: f64, y: f64) [4]f64 {
+    return moved(floated, x, y);
 }
 
 // ---- tests ----
@@ -335,4 +395,101 @@ test "moved: the place tidied and fitted, the size as it was" {
     try testing.expectEqual(@as(f64, 1.0 / 3.0), far[2]);
     try testing.expect(far[0] + far[2] <= 1);
     try testing.expectEqual(@as(f64, 0.75), far[1]);
+}
+
+test "floated: the usual size at the centre of both axes" {
+    try testing.expectEqual(@as(f64, 0.7), floated_size);
+    try testing.expectEqual(floated[2], floated[3]);
+    try testing.expectEqual(Place.centre, placeAt(floated[0], floated[2]).?);
+    try testing.expectEqual(Place.centre, placeAt(floated[1], floated[3]).?);
+}
+
+test "torn: past the threshold, any way, and off from then on" {
+    // A dp is 2 px: the threshold is 48 px.
+    try testing.expect(!torn(false, 0, 0, 2));
+    try testing.expect(!torn(false, 48, 0, 2));
+    try testing.expect(torn(false, 48.5, 0, 2));
+    try testing.expect(torn(false, 0, -49, 2));
+    // The distance, not an axis: 34 and 34 px are 48.08 px.
+    try testing.expect(!torn(false, 33, 33, 2));
+    try testing.expect(torn(false, 34, 34, 2));
+    try testing.expect(torn(false, -34, 34, 2));
+    // A denser screen has a longer way in px.
+    try testing.expect(!torn(false, 60, 0, 3));
+    try testing.expect(torn(false, 73, 0, 3));
+    // Once off, the finger may come back: the pane stays off.
+    try testing.expect(torn(true, 0, 0, 2));
+    try testing.expect(torn(true, 10, -3, 2));
+    // No density, or a travel that is no number, tears nothing.
+    try testing.expect(!torn(false, 500, 0, 0));
+    try testing.expect(!torn(false, 500, 0, std.math.nan(f64)));
+    try testing.expect(!torn(false, std.math.nan(f64), 0, 2));
+}
+
+test "give: with the finger, less and less, and never the gap" {
+    // A gap of 16 px. At first the pane moves the share `resistance` of the pull.
+    try testing.expectEqual(@as(f64, 0), give(0, 0, 16));
+    try expectNear(0.55 / (0.55 / 16.0 + 1.0), give(1, 0, 16));
+    // 16 * (1 - 1 / (48 * 0.55 / 16 + 1)) at the threshold of a 2 px dp.
+    try expectNear(16.0 * (1.0 - 1.0 / 2.65), give(48, 0, 16));
+    // The way of the finger: back, and on the other axis.
+    try expectNear(-give(48, 0, 16), give(-48, 0, 16));
+    try testing.expectEqual(@as(f64, 0), give(0, 48, 16));
+    // Both axes share the one way: a pull of (30, 40) is one of 50.
+    const way = give(50, 0, 16);
+    try expectNear(way * 0.6, give(30, 40, 16));
+    try expectNear(way * 0.8, give(40, 30, 16));
+    // More pull, more give, and never the gap.
+    var pull: f64 = 1;
+    var before: f64 = 0;
+    while (pull < 100000) : (pull *= 3) {
+        const now = give(pull, 0, 16);
+        try testing.expect(now > before);
+        try testing.expect(now < 16);
+        before = now;
+    }
+    // No gap, or a pull that is no number, gives nothing.
+    try testing.expectEqual(@as(f64, 0), give(48, 0, 0));
+    try testing.expectEqual(@as(f64, 0), give(48, 0, -4));
+    try testing.expectEqual(@as(f64, 0), give(48, 0, std.math.nan(f64)));
+    try testing.expectEqual(@as(f64, 0), give(std.math.nan(f64), 0, 16));
+    try testing.expectEqual(@as(f64, 0), give(std.math.inf(f64), 0, 16));
+}
+
+test "under: the held point of the box is under the finger" {
+    // An axis 1000 px long and a box 0.7 long, held at its middle: under a finger at 500 px
+    // the box is centred.
+    try expectNear(0.15, under(500, 1000, 0.7, 0.5, 0, false));
+    // 20 px farther along than the middle: the box starts 20 px sooner.
+    try expectNear(0.13, under(500, 1000, 0.7, 0.5, 20, false));
+    // Held 32 px below its start (a handle under the top edge): the box starts 32 px above the finger.
+    try expectNear(0.368, under(400, 1000, 0.7, 0, 32, false));
+    // Not fitted: a finger near an edge puts the start outside, and `drag` brings the box in
+    // while the finger still holds the same point once it is back.
+    try expectNear(-0.3, under(50, 1000, 0.7, 0.5, 0, false));
+    try testing.expectEqual(@as(f64, 0), drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 0, 1000, 0, false));
+    try expectNear(0.1, drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 400, 1000, 0, false));
+    try expectNear(under(450, 1000, 0.7, 0.5, 0, false), drag(under(50, 1000, 0.7, 0.5, 0, false), 0.7, 400, 1000, 0, false));
+    // Mirrored, the start is at the far side: a finger at 300 px is 700 px from it, and px
+    // farther along the finger's way are px sooner on the axis.
+    try expectNear(0.35, under(300, 1000, 0.7, 0.5, 0, true));
+    try expectNear(0.37, under(300, 1000, 0.7, 0.5, 20, true));
+    // A travel follows on from it as a move's does, mirrored too.
+    try expectNear(under(350, 1000, 0.7, 0.5, 0, true), drag(under(300, 1000, 0.7, 0.5, 0, true), 0.7, 50, 1000, 0, true));
+    // An axis with no length, or a finger that is no number, is the start.
+    try testing.expectEqual(@as(f64, 0), under(500, 0, 0.7, 0.5, 0, false));
+    try testing.expectEqual(@as(f64, 0), under(std.math.nan(f64), 1000, 0.7, 0.5, 0, false));
+    try testing.expectEqual(@as(f64, 0), under(500, 1000, 0.7, 0.5, std.math.inf(f64), false));
+}
+
+test "tornTo: the usual floating size at the place, tidied and fitted" {
+    try testing.expectEqual([4]f64{ 0.1, 0.2, 0.7, 0.7 }, tornTo(0.1, 0.2));
+    // A Float's tail goes.
+    try testing.expectEqual([4]f64{ 0.15, 0.05, 0.7, 0.7 }, tornTo(@as(f32, 0.15), @as(f32, 0.05)));
+    // Out of range comes in, and the box ends at 1 as the server adds the two.
+    const out = tornTo(-3, 0.9);
+    try testing.expectEqual(@as(f64, 0), out[0]);
+    try testing.expectEqual(last(0.7), out[1]);
+    try testing.expect(out[1] + out[3] <= 1);
+    try testing.expectEqual(@as(f64, 0), tornTo(std.math.nan(f64), 0)[0]);
 }

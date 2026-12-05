@@ -44,4 +44,39 @@ class FakeFloatMoveRules : FloatMoveRules {
         settles += position to size
         return settleTo(position)
     }
+
+    // The tear-off's (#573).
+
+    /** One [under] question. */
+    data class Under(val finger: Float, val extent: Float, val size: Float, val along: Float, val inset: Float, val mirrored: Boolean)
+
+    /** What [floated] gives: the size a torn-off pane is drawn at. */
+    var floatedSize = 0.5f
+    /** What [torn] gives for a finger (dx, dy) px away that was not off yet; as it is, no pull tears a pane off. */
+    var tornAt: (dx: Float, dy: Float) -> Boolean = { _, _ -> false }
+    /** What [give] gives for the px along its axis; as it is, the pane does not move. */
+    var giveOf: (along: Float) -> Float = { 0f }
+    /** What [under] gives; as it is, the start of the axis. */
+    var underOf: (Under) -> Float = { 0f }
+
+    /** The (was, dx, dy, density) of each [torn], in order. */
+    val torns = mutableListOf<List<Any>>()
+    /** The (along, across, limit) of each [give], in order. */
+    val gives = mutableListOf<Triple<Float, Float, Float>>()
+    val unders = mutableListOf<Under>()
+
+    override fun floated(): Float = floatedSize
+    override fun torn(was: Boolean, dx: Float, dy: Float, density: Float): Boolean {
+        torns += listOf(was, dx, dy, density)
+        return was || tornAt(dx, dy)
+    }
+    override fun give(along: Float, across: Float, limit: Float): Float {
+        gives += Triple(along, across, limit)
+        return giveOf(along)
+    }
+    override fun under(finger: Float, extent: Float, size: Float, along: Float, inset: Float, mirrored: Boolean): Float {
+        val asked = Under(finger, extent, size, along, inset, mirrored)
+        unders += asked
+        return underOf(asked)
+    }
 }
