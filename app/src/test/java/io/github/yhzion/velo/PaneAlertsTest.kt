@@ -368,24 +368,52 @@ class PaneAlertsTest {
         assertSame(file, draft.attachment)
     }
 
-    @Test fun openingWaitsForTheOriginalSessionTabAndPaneAndRejectsStaleTargets() {
+    /** The rule itself is the core's (`native/src/rex/PaneOpen.zig`), which has its cases; this is what it is asked. */
+    @Test fun openingAsksTheCoreRuleWithTheRemoteStateItReads() {
+        val tab = WindowInfo("tab", layout = LayoutNode(dir = "h", first = LayoutNode(block = "left"), second = LayoutNode(block = "mid")),
+            floating = listOf(FloatingLayer("right")), zoomed = "left", minimizedBlocks = listOf("low"))
+        val state = UiState(status = "connected", sessions = listOf(SessionInfo("s1"), SessionInfo("s2")), session = "s1",
+            windows = listOf(tab, WindowInfo("other")), window = "other", focused = "mid")
+        assertEquals(PaneOpenInput(target, connected = true, sessions = listOf("s1", "s2"), session = "s1", window = "other",
+            focused = "mid", windows = listOf(
+                PaneOpenWindow("tab", zoomed = "left", minimized = listOf("low"), blocks = listOf("left", "mid", "right")),
+                PaneOpenWindow("other", zoomed = null, minimized = emptyList(), blocks = emptyList()))),
+            target.openInput(state))
+        // Any status but "connected" is not connected; nothing shown is null.
+        for (status in listOf("connecting", "reconnecting", "disconnected")) {
+            assertEquals(PaneOpenInput(target, connected = false, sessions = emptyList(), session = null, window = null,
+                focused = null, windows = emptyList()), target.openInput(UiState(status = status)))
+        }
+    }
+
+    @Test fun openingTakesTheStepTheRuleGivesAndEndsWhenTheRuleCannotRead() {
+        val state = UiState(status = "connected", sessions = listOf(SessionInfo("s1")), session = "s1")
+        for (step in OpenPaneStep.entries) {
+            val rules = RecordingPaneOpenRules { step }
+            assertEquals(step, target.openStep(state, rules))
+            assertEquals(listOf(target.openInput(state)), rules.inputs)
+        }
+        // Input the core does not read ends the opening, as a gone pane does.
+        assertEquals(OpenPaneStep.Gone, target.openStep(state, RecordingPaneOpenRules { null }))
+    }
+
+    @Test fun aMinimizedOrMovedPaneIsNotOpen() {
         val tab = WindowInfo("tab", layout = LayoutNode(block = "left"), floating = listOf(FloatingLayer("right")))
         val ready = UiState(status = "connected", sessions = listOf(SessionInfo("s1")), session = "s1",
             windows = listOf(tab, WindowInfo("other")), window = "tab", focused = "right")
-        assertEquals(OpenPaneStep.Wait, target.openStep(ready.copy(status = "connecting")))
-        assertEquals(OpenPaneStep.Gone, target.openStep(ready.copy(sessions = emptyList())))
-        assertEquals(OpenPaneStep.SelectSession, target.openStep(ready.copy(session = "elsewhere")))
-        // The shown session without its tabs is selected again, which asks for them (#600).
-        assertEquals(OpenPaneStep.SelectSession, target.openStep(ready.copy(windows = emptyList())))
-        assertEquals(OpenPaneStep.SelectWindow, target.openStep(ready.copy(window = "other")))
-        assertEquals(OpenPaneStep.Unzoom, target.openStep(ready.copy(windows = listOf(tab.copy(zoomed = "left")))))
+        assertTrue(target.isOpen(ready))
         val minimized = tab.copy(floating = emptyList(), minimizedBlocks = listOf("right"))
-        assertEquals(OpenPaneStep.Restore, target.openStep(ready.copy(windows = listOf(minimized))))
         assertFalse(target.isOpen(ready.copy(windows = listOf(minimized))))
-        assertEquals(OpenPaneStep.Focus, target.openStep(ready.copy(focused = "left")))
-        assertEquals(OpenPaneStep.Ready, target.openStep(ready))
         val moved = ready.copy(windows = listOf(tab.copy(floating = emptyList()), tab.copy(id = "other")))
-        assertEquals(OpenPaneStep.Gone, target.openStep(moved))
         assertFalse(target.isOpen(moved))
+    }
+}
+
+/** A pane opening's rules for a JVM test, which cannot load the core's: [step] answers each input, which [inputs] keeps. */
+internal class RecordingPaneOpenRules(private val step: (PaneOpenInput) -> OpenPaneStep?) : PaneOpenRules {
+    val inputs = mutableListOf<PaneOpenInput>()
+    override fun open(input: PaneOpenInput): OpenPaneStep? {
+        inputs += input
+        return step(input)
     }
 }

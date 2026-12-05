@@ -30,6 +30,7 @@ on:
       - 'native/src/jni_rail.zig'
       - 'native/src/rex/FloatMove.zig'
       - 'native/src/rex/FloatResize.zig'
+      - 'native/src/rex/PaneOpen.zig'
       - 'native/src/rex/Shortcut.zig'
       - 'native/src/rex/SshQuestionPoll.zig'
       - 'native/src/input/**'

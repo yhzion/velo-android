@@ -62,3 +62,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.FloatResizeNative {
     native <methods>;
 }
+# Opening a pane from its notification (#603): PaneOpenNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneOpenNative {
+    native <methods>;
+}
