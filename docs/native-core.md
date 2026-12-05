@@ -987,7 +987,16 @@ own, so it ends when the handle is gone too (the connection down, the overview o
 is a wait for a state that says nothing of the layer: when the state changes the layer's
 box and the value is still on its way, the wait starts over (`FloatKeeps.seen`), because
 the core sends a layer's next box only with the answer to the one before, which is what
-the state then shows. A
+the state then shows. It starts over once for each value (#593): the core holds one box
+of a layer behind a request, so the change after a held value's let go is the answer it
+waited for, and a value the server refused, or the core dropped, is over a wait after the
+first change, whatever moves the layer after that. Two orders spend that one new wait
+before the value went out, and the value is then over 1500 ms after that change: another
+client changes the layer between the let go and the state's answer to the request before;
+or three values are let go in a row, the third between the answer to the first and the
+state that shows the first. The value is drawn again once the state has it, so the pane
+is at the server's box in between only where the way to the server and back is longer
+than about 750 ms. A
 place and a size wait the same way (`FloatKeeps`, of which `FloatMoves` and `FloatSizes`
 are the two): each compares its own part of the state's box alone, so a move and a resize
 let go one after the other each stay until the state has its own; the state's answer to

@@ -794,6 +794,146 @@ class PaneFloatResizeTest {
         assertEquals(whole, box(2))
     }
 
+    /**
+     * A size no state shows, refused or dropped, while another client moves the layer once a second (#593): the first
+     * move starts the size's wait over, and no later one does. The size is the server's again a wait after that.
+     */
+    @Test fun aSizeNoStateShowsIsOverAWaitAfterTheFirstChangeWhateverElseMovesTheLayer() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        for (i in 1..2) {
+            compose.mainClock.advanceTimeBy(1000)
+            compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.15f - i * 0.01f, 0.15f))) }
+            compose.waitForIdle()
+        }
+        // Two seconds after the let go: the wait that began with the first move still runs.
+        assertEquals(listOf(200.dp, 240.dp), box(2).drop(2))
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(listOf(280.dp, 420.dp), box(2).drop(2))
+        // What moves the layer after that brings the size back no more.
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.1f, 0.15f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(40.dp, 90.dp, 280.dp, 420.dp), box(2))
+    }
+
+    /** So when it is this device that keeps moving the layer (#593): each move's answer changes the layer's box in the state. */
+    @Test fun aSizeNoStateShowsIsOverThoughThisDeviceKeepsMovingTheLayer() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        moveTo(0.05f, 0.25f)
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        moveTo(0.1f, 0.3f)
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.1f, 0.3f))) }
+        compose.waitForIdle()
+        // A second and a half after the let go, a second after the state's first move: the size is still drawn.
+        assertEquals(listOf(40.dp, 180.dp, 200.dp, 240.dp), box(2))
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+        assertEquals(listOf(40.dp, 180.dp, 280.dp, 420.dp), box(2))
+    }
+
+    /**
+     * After its one new wait a value still loses what the state passes (#593): of two sizes on their way the first is
+     * passed in the wait that runs. When the state then has the size both started from again, that is another client's
+     * and no way to the second.
+     */
+    @Test fun aSizeWhoseWaitStartedOverStillLosesWhatTheStatePasses() {
+        show(one)
+        twoSizesAndAMoveOfAnotherClientThenTheFirstSize()
+        assertEquals(listOf(240.dp, 300.dp), box(2).drop(2))
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.1f, 0.15f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(280.dp, 420.dp), box(2).drop(2))
+    }
+
+    /** And the wait that runs then is still the one new wait (#593): it ends the second size when it would have, no sooner and no later. */
+    @Test fun whatTheStatePassesAfterTheOneNewWaitNeitherEndsThatWaitNorStartsAnother() {
+        show(one)
+        twoSizesAndAMoveOfAnotherClientThenTheFirstSize()
+        // The one new wait began half a second after the let go. Just short of its end the second size is drawn.
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitForIdle()
+        assertEquals(listOf(240.dp, 300.dp), box(2).drop(2))
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 240.dp), box(2).drop(2))
+    }
+
+    /** Two sizes are let go; half a second on another client moves the layer, and half a second after that the state has the first size. */
+    private fun twoSizesAndAMoveOfAnotherClientThenTheFirstSize() {
+        resizeTo(0.5f, 0.4f)
+        resizeTo(0.6f, 0.5f, by = Offset(40f, 40f))
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.1f, 0.15f))) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.1f, 0.15f, 0.5f, 0.4f))) }
+        compose.waitForIdle()
+    }
+
+    /**
+     * A known gap of the one new wait (#593), as it is now. A size let go behind a move waits for the state's answer to
+     * the move. When another client changes the layer first, that change takes the size's one new wait, and the move's
+     * answer starts none: on a link whose way there and back is longer than about half the wait, the size is over
+     * before the state has it, and the pane is drawn at the server's size until then.
+     */
+    @Test fun aSizeHeldBehindAMoveIsOverEarlyWhenAnotherClientsChangeTookItsOneNewWait() {
+        show(one)
+        moveTo(0.05f, 0.25f)
+        resizeTo(0.5f, 0.4f)
+        // Another client moves the layer before the move's answer: the size's one new wait begins here.
+        compose.mainClock.advanceTimeBy(400)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.3f, 0.3f))) }
+        compose.waitForIdle()
+        // The state has the move, late: the core sends the size only now, and the size's wait is not started over.
+        compose.mainClock.advanceTimeBy(1100)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 240.dp), box(2).drop(2))
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(listOf(280.dp, 420.dp), box(2).drop(2))
+        // The state has the size at last, and it is drawn as the state's.
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f, 0.5f, 0.4f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 240.dp), box(2).drop(2))
+    }
+
+    /**
+     * The other known gap (#593), as it is now: three values let go in a row. The third is let go between the answer
+     * to the first and the state that shows the first, so that state takes the third's one new wait. The second's
+     * answer starts none, and the third goes out only then: over about half the wait there and back, it is over early.
+     */
+    @Test fun theThirdOfThreeValuesInARowIsOverEarlyWhenTheFirstOnesStateTookItsOneNewWait() {
+        show(one)
+        resizeTo(0.5f, 0.4f)
+        moveTo(0.05f, 0.25f)
+        // The core has the first size's answer by now, and sends the move. The state does not show the size yet.
+        compose.mainClock.advanceTimeBy(900)
+        resizeTo(0.6f, 0.5f, by = Offset(40f, 40f))
+        // The state shows the first size: the second size's one new wait.
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.15f, 0.15f, 0.5f, 0.4f))) }
+        compose.waitForIdle()
+        // The state shows the move, and the core sends the second size only now.
+        compose.mainClock.advanceTimeBy(800)
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f, 0.5f, 0.4f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(240.dp, 300.dp), box(2).drop(2))
+        // A wait after the first size's state the second is over, and the first is drawn, before the state has the second.
+        compose.mainClock.advanceTimeBy(800)
+        compose.waitForIdle()
+        assertEquals(listOf(200.dp, 240.dp), box(2).drop(2))
+        compose.runOnIdle { window = one.copy(floating = listOf(floatingAt(0.05f, 0.25f, 0.6f, 0.5f))) }
+        compose.waitForIdle()
+        assertEquals(listOf(240.dp, 300.dp), box(2).drop(2))
+    }
+
     /** Two sizes let go one after the other: the state's answer to the first is on the way to the second, and does not end its wait. */
     @Test fun theStatesAnswerToAnEarlierSizeKeepsALaterOne() {
         show(one)
