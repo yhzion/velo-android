@@ -19,6 +19,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - An SSH remote no longer waits 120 s and fails when Velo starts with its Tailscale node on. Velo asks about a new host key, or goes on past a known one, as soon as the node runs.
 
+- Canceling an SSH question (a host key, a password or a code) now says that you canceled the sign-in. It no longer reads as if the question went unanswered.
+
 ## 2.25.0 - 2026-12-05
 
 ### Added

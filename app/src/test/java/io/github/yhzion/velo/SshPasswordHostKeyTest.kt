@@ -60,7 +60,7 @@ class SshPasswordHostKeyTest {
     }
 
     /** Every password in the answers sent to the pool: none of them may reach a host that did not accept it. */
-    private fun sent() = pool.answers.map { it.second }.filter { it != SSH_TRUST && it != SSH_CHANGED }
+    private fun sent() = pool.answers.map { it.second }.filter { it != SSH_TRUST && it != SSH_CHANGED && it != SSH_CANCEL }
 
     @Test
     fun aSavedPasswordAnswersTheHostWhoseKeyAcceptedIt() {

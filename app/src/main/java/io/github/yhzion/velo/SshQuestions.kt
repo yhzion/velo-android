@@ -62,6 +62,12 @@ sealed interface AutoAnswer {
 const val SSH_TRUST = "trust"
 /** A host key answer: the phone knows another key for this host:port, so the login fails as host_key_changed and asks nothing else. */
 const val SSH_CHANGED = "changed"
+/**
+ * The answer of the user's Cancel, declining any question: the login fails as declined with a
+ * sentence that says the user canceled it (`answerCancel` in `native/tailscale/rexssh`). Velo's
+ * own declines send no answer and keep the sentence that no answer came.
+ */
+const val SSH_CANCEL = "cancel"
 
 /**
  * A password kept for a login, with the key (`TYPE SHA256:…`) of the host that accepted it
@@ -417,7 +423,8 @@ class SshQuestions(
     }
 
     /**
-     * The user's answer to question [id]; [ok] false declines it (the login stops as declined).
+     * The user's answer to question [id]; [ok] false is the user's Cancel ([SSH_CANCEL]: the login
+     * stops as declined, and the pool says that the user canceled it).
      * A host key is trusted whatever [text] says, and the trusted key then answers the other
      * logins that wait on the same `host:port` ("trust" or "changed"), so a second Trust cannot
      * replace it. A password is saved ([savePassword]) once its login connects, with the host key
@@ -428,7 +435,7 @@ class SshQuestions(
      */
     fun answer(id: Long, text: String, ok: Boolean, savePassword: Boolean, installKey: Boolean) {
         val q = asked.remove(id) ?: return
-        val accepted = if (!ok) pool.answer(id, "", false) else when (q.kind) {
+        val accepted = if (!ok) pool.answer(id, SSH_CANCEL, false) else when (q.kind) {
             "hostkey" -> {
                 secrets.trustHostKey(q.text, "${q.keyType} ${q.fingerprint}")
                 pool.answer(id, SSH_TRUST, true).also { answerHostKeys(q.text) }
