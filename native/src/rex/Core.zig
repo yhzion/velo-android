@@ -3983,6 +3983,8 @@ pub const Core = struct {
         serial: u64,
         /// The take of the pane with this serial.
         take: u64,
+        /// The view request of this followed session.
+        follow: []const u8,
 
         fn names(of: Awaits, p: Pending) bool {
             return switch (of) {
@@ -3995,6 +3997,7 @@ pub const Core = struct {
                     else => false,
                 },
                 .take => |serial| p == .take and p.take == serial,
+                .follow => |session| p == .follow_view and std.mem.eql(u8, p.follow_view, session),
             };
         }
     };
@@ -5690,6 +5693,9 @@ pub const Core = struct {
     /// - A tab's read of what its lead block runs, reports or is titled (#613): read again if
     ///   something changed meanwhile (`Lead.Refresh.again`), else nothing is asked until the
     ///   next change. Nothing is said.
+    /// - A followed session's view request, so too: read again if a change came meanwhile
+    ///   (`Follow.again`) or a newer revision than the view held is known, else nothing is
+    ///   asked until the next change.
     ///
     /// `said`: the shown session was told of a loss in this turn.
     fn giveUp(self: *Core, p: Pending, said: *bool) void {
@@ -5728,6 +5734,15 @@ pub const Core = struct {
             .lead_title => |q| {
                 const lead = self.leadBySerial(q.serial) orelse return;
                 if (lead.title_refresh.giveUp()) self.requestLeadTitle(lead);
+            },
+            .follow_view => |session| {
+                const follow = self.follows.get(session) orelse return;
+                if (!follow.inflight) return;
+                follow.inflight = false;
+                const behind = if (follow.view) |v| follow.want_revision > v.revision else follow.want_revision >= 0;
+                const again = follow.again;
+                follow.again = false;
+                if (again or behind) self.requestFollowView(follow);
             },
             else => {},
         }
@@ -5969,6 +5984,7 @@ pub const Core = struct {
     /// Stop following `session`: its view and the lead blocks of its tabs go.
     fn dropFollow(self: *Core, session: []const u8) void {
         const follow = self.follows.get(session) orelse return;
+        self.unawait(.{ .follow = follow.session });
         follow.view = null;
         self.syncLeads(follow);
         _ = self.follows.remove(follow.session);
@@ -6016,7 +6032,7 @@ pub const Core = struct {
         const gpa = self.gpa;
         const session = gpa.dupe(u8, follow.session) catch return;
         const payload = protocol.sessionView(gpa, session) catch return gpa.free(session);
-        if (!self.sendRequest(protocol.methods.sessionView, payload, .{ .follow_view = session })) return gpa.free(session);
+        if (!self.sendAwaited(protocol.methods.sessionView, payload, .{ .follow_view = session })) return gpa.free(session);
         follow.inflight = true;
         follow.again = false;
         follow.asked = true;

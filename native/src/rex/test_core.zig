@@ -1812,6 +1812,10 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
                 const lead = leadWithSerial(core, q.serial) orelse return "a time of a title read of a lead gone";
                 if (!lead.title_refresh.inflight) return "a time of a lead's title read answered or given up";
             },
+            .follow_view => |session| {
+                const follow = core.follows.get(session) orelse return "a time of a view request of a session followed no more";
+                if (!follow.inflight) return "a time of a followed session's view request answered or given up";
+            },
             else => return "a time of a request the core does not time",
         }
     }
@@ -1839,6 +1843,16 @@ fn awaitedBroken(core: *Core) ?[]const u8 {
             if (lead.status.inflight and timesOf(core, .lead_status, lead.serial) != 1) return "a lead's status read without its one time";
             if (lead.title_refresh.inflight and timesOf(core, .lead_title, lead.serial) != 1) return "a lead's title read without its one time";
         }
+    }
+    var follows = core.follows.valueIterator();
+    while (follows.next()) |f| {
+        if (!f.*.inflight) continue;
+        var n: usize = 0;
+        for (core.awaited.keys()) |id| {
+            const p = core.pending.get(id) orelse continue;
+            if (p == .follow_view and std.mem.eql(u8, p.follow_view, f.*.session)) n += 1;
+        }
+        if (n != 1) return "a followed session's view request without its one time";
     }
     return null;
 }
@@ -6012,6 +6026,9 @@ fn attachUnanswered(recorder: *Recorder, a: std.mem.Allocator, read: bool) !*Cor
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    // The view `session:b` is followed with is answered, with a failure that keeps nothing
+    // (#613): only the attach is left without its answer, and `session:b`'s tabs unknown.
+    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
     const attach = try requestId(core, attach_method, "\"session:b\"");
     const later = try requestId(core, protocol.methods.serverVersion, "");
     try testing.expect(later > attach);
@@ -6923,6 +6940,91 @@ test "Core: the refreshes on their way of a tab that closes are timed no more (#
     const later = ds.nowMs(core.io) + lost_ms;
     talkedAt(core, later);
     try testing.expect(waitsForLinkOnly(core, later));
+}
+
+/// `bootstrapped` with `session:a` shown and both attaches answered: the view `session:b` is
+/// followed with is on its way, and left unanswered. Returns its request id.
+fn followUnanswered(recorder: *Recorder, a: std.mem.Allocator, core: *Core) !u64 {
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try answerAttach(core, try screenOfB(a, 7));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try testing.expect(!try knowsTabs(recorder, a, "session:b"));
+    return requestId(core, view_method, "\"session:b\"");
+}
+
+test "Core: a followed session's view request whose answer is lost is given up, and read again for a change that came meanwhile (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const first = try followUnanswered(&recorder, a, core);
+    // A change while it is on its way: its answer would have been compared with it.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+
+    // The attaches sent after it are answered: at its time it is given up, no list asked.
+    const lists = queuedFor(core, "session.list", "id");
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expect(watchAt(core, now - 1_000) == .wait);
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(lists, queuedFor(core, "session.list", "id"));
+    // Given up: read again, once, for the change; nothing is said.
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // The lost answer, should it come now, is dropped; the new one brings the tabs.
+    try answer(core, first, try screenOfB(a, 8));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a followed session's view request lost with nothing changed meanwhile asks nothing, and the next change asks (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    _ = try followUnanswered(&recorder, a, core);
+
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    talkedAt(core, now);
+    try testing.expect(waitsForLinkOnly(core, now));
+    // The next change asks, and its answer brings the tabs.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 9));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+}
+
+test "Core: a followed session's view request on its way is timed no more when the session goes (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    _ = try followUnanswered(&recorder, a, core);
+    try testing.expectEqual(@as(usize, 1), timedOf(core, .follow_view));
+
+    // `session:b` leaves the list: it is followed no more, and its request's time goes.
+    core.receive("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_moved\",\"payload\":{\"session_id\":\"session:a\"}}}");
+    try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest,
+        \\{"sessions":[{"session_id":"session:a","label":"a"}]}
+    );
+    try testing.expectEqual(@as(usize, 0), timedOf(core, .follow_view));
+    try expectAwaitedHeld(core);
 }
 
 test "Core: a session that left the list without a destroy event is no longer followed" {
