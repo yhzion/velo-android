@@ -679,6 +679,11 @@ const Pending = union(enum) {
     view: u64,
     /// `session.view` of a followed session (its id).
     follow_view: []u8,
+    /// A `view` given up without a word while the view was held (`Core.giveUp`, #613): its
+    /// answer, should it come after all, is taken as an update. It is no longer timed.
+    late_view: u64,
+    /// A `follow_view` given up so (its id). Owned.
+    late_follow: []u8,
     /// `session.move_window` of a tab reorder, with the session it moved a tab in. Owned.
     window_moved: []u8,
     window_transferred: struct { from: []u8, to: []u8 },
@@ -3912,7 +3917,7 @@ pub const Core = struct {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
             },
-            .attach, .follow_view, .window_moved, .stash_floated => |session| gpa.free(session),
+            .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -4384,6 +4389,8 @@ pub const Core = struct {
                 // Of a session shown before: the flag is the newer request's (`clearView`).
                 if (gen != self.select_gen) return;
                 self.view_inflight = false;
+                // A later answer than a late one it would bring (#613).
+                self.forgetLate(.view);
                 if (err) |e| {
                     // A destroyed session is reported by its own event.
                     if (!std.mem.eql(u8, e.code, "session_not_found")) self.noteResponseError(e);
@@ -4391,6 +4398,22 @@ pub const Core = struct {
                 }
                 self.applyView(payload, null, .update);
                 if (self.view_again) self.requestView();
+            },
+            // The answer to a view request given up without a word (`giveUp`, #613): taken as
+            // any update, an older view than the one held dropped. It clears no mark: a
+            // request on its way now is another one, which waits for its own answer.
+            .late_view => |gen| {
+                if (gen != self.select_gen or self.view == null or err != null) return;
+                // A request on its way was sent for the revisions known then: the view this
+                // installs asks it for nothing more (`installView`), a change after it does.
+                const again = self.view_again;
+                self.applyView(payload, null, .update);
+                if (self.view_inflight) self.view_again = again;
+            },
+            .late_follow => |session| {
+                const follow = self.follows.get(session) orelse return;
+                if (follow.view == null or err != null) return;
+                self.applyFollowView(follow, payload orelse .null);
             },
             .window_transferred => |m| {
                 if (err) |e| return self.noteResponseError(e);
@@ -4415,6 +4438,7 @@ pub const Core = struct {
             .follow_view => |session| {
                 const follow = self.follows.get(session) orelse return;
                 follow.inflight = false;
+                self.forgetLate(.{ .follow = session });
                 // A failure is nothing the user did; a destroyed session is reported by
                 // its own event.
                 if (err == null) self.applyFollowView(follow, payload orelse .null);
@@ -5355,6 +5379,7 @@ pub const Core = struct {
         self.want_revision = -1;
         self.view_inflight = false;
         self.unawait(.view);
+        self.forgetLate(.view);
         self.view_again = false;
         self.dropPicked();
         // Nor a pane that waits for a view of its float: one whose request is on its way stays noted.
@@ -5441,6 +5466,7 @@ pub const Core = struct {
             const arena = follow.arena.?;
             follow.view = null;
             follow.arena = null;
+            self.forgetLate(.{ .follow = session });
             self.want_revision = @max(self.want_revision, follow.want_revision);
             self.installView(view, arena, null, .adopted);
         };
@@ -5661,8 +5687,7 @@ pub const Core = struct {
             self.awaited.swapRemoveAt(i);
             lost = true;
             const held = self.pending.fetchRemove(wait.id) orelse continue;
-            defer freePending(self.gpa, held.value);
-            self.giveUp(held.value, &said);
+            if (self.giveUp(held.value, &said)) |late| self.keepLate(wait.id, late) else freePending(self.gpa, held.value);
         }
         return lost;
     }
@@ -5672,7 +5697,9 @@ pub const Core = struct {
     /// - The selected session's view request, as one that failed: nothing waits for it, so
     ///   selecting the session again asks again, and with no view held it is reported. With
     ///   a view held the screen is there and nothing is said; the next
-    ///   `session_view_changed` asks again (#600).
+    ///   `session_view_changed` asks again (#600). Then its answer, should it come after
+    ///   all, is taken as an update (`late_view`, #613): nothing was said that it could
+    ///   belie, and an older view than the one held is dropped. Reported, it is dropped.
     /// - An attach, as one the server refused (#602): its entry is refused, so that nothing
     ///   asks for it again by itself, a list answer neither, and selecting the session asks
     ///   again (`showSelected`). The server holds the attachment then, which a second attach
@@ -5695,56 +5722,103 @@ pub const Core = struct {
     ///   next change. Nothing is said.
     /// - A followed session's view request, so too: read again if a change came meanwhile
     ///   (`Follow.again`) or a newer revision than the view held is known, else nothing is
-    ///   asked until the next change.
+    ///   asked until the next change. With a view held its late answer is taken
+    ///   (`late_follow`).
     ///
-    /// `said`: the shown session was told of a loss in this turn.
-    fn giveUp(self: *Core, p: Pending, said: *bool) void {
+    /// `said`: the shown session was told of a loss in this turn. Returns what to keep under
+    /// the request's id for its late answer (`keepLate`), which owns what `p` owned; with
+    /// null `p` is freed.
+    fn giveUp(self: *Core, p: Pending, said: *bool) ?Pending {
         switch (p) {
             .view => |gen| {
-                if (gen != self.select_gen) return;
+                if (gen != self.select_gen) return null;
                 self.view_inflight = false;
-                if (self.view == null) self.noteNoAnswer(said);
+                if (self.view == null) {
+                    self.noteNoAnswer(said);
+                    return null;
+                }
+                return .{ .late_view = gen };
             },
             .attach => |session| {
-                const state = self.attached.getPtr(session) orelse return;
-                if (state.* != .asked) return;
+                const state = self.attached.getPtr(session) orelse return null;
+                if (state.* != .asked) return null;
                 state.* = .refused;
                 if (self.isSelected(session) and self.view == null) self.noteNoAnswer(said);
             },
             .write => |serial| {
-                const entry = self.entryBySerial(serial) orelse return;
-                if (!entry.write_inflight) return;
+                const entry = self.entryBySerial(serial) orelse return null;
+                if (!entry.write_inflight) return null;
                 entry.write_inflight = false;
                 self.flushInput(entry);
             },
             .take => |serial| {
-                const entry = self.entryBySerial(serial) orelse return;
-                if (!entry.size.take_inflight) return;
+                const entry = self.entryBySerial(serial) orelse return null;
+                if (!entry.size.take_inflight) return null;
                 entry.size.take_inflight = false;
                 self.sizeStep(entry, .refused);
             },
             .lead_process => |serial| {
-                const lead = self.leadBySerial(serial) orelse return;
+                const lead = self.leadBySerial(serial) orelse return null;
                 if (lead.process.giveUp()) self.requestLeadProcess(lead);
             },
             .lead_status => |serial| {
-                const lead = self.leadBySerial(serial) orelse return;
+                const lead = self.leadBySerial(serial) orelse return null;
                 if (lead.status.giveUp()) self.requestLeadStatus(lead);
             },
             .lead_title => |q| {
-                const lead = self.leadBySerial(q.serial) orelse return;
+                const lead = self.leadBySerial(q.serial) orelse return null;
                 if (lead.title_refresh.giveUp()) self.requestLeadTitle(lead);
             },
             .follow_view => |session| {
-                const follow = self.follows.get(session) orelse return;
-                if (!follow.inflight) return;
+                const follow = self.follows.get(session) orelse return null;
+                if (!follow.inflight) return null;
                 follow.inflight = false;
                 const behind = if (follow.view) |v| follow.want_revision > v.revision else follow.want_revision >= 0;
                 const again = follow.again;
                 follow.again = false;
                 if (again or behind) self.requestFollowView(follow);
+                return if (follow.view != null) .{ .late_follow = session } else null;
             },
             else => {},
+        }
+        return null;
+    }
+
+    /// What a request given up without a word leaves: whose late answer is taken.
+    const Late = union(enum) {
+        view,
+        /// Of this followed session.
+        follow: []const u8,
+    };
+
+    /// Keep `late` (`Pending.late_view` or `late_follow`) under the id of the request given
+    /// up: its answer, should it come after all, is taken. Of one view only the newest is
+    /// kept.
+    fn keepLate(self: *Core, id: u64, late: Pending) void {
+        self.forgetLate(switch (late) {
+            .late_view => .view,
+            .late_follow => |session| .{ .follow = session },
+            else => unreachable,
+        });
+        self.pending.put(self.gpa, id, late) catch freePending(self.gpa, late);
+    }
+
+    /// A late answer of `of` is taken no more: the answer to a request sent after it came,
+    /// or the view it would update went. The link that drops forgets it with every pending
+    /// request (`clearLink`).
+    fn forgetLate(self: *Core, of: Late) void {
+        var it = self.pending.iterator();
+        while (it.next()) |kv| {
+            const kept = switch (kv.value_ptr.*) {
+                .late_view => of == .view,
+                .late_follow => |session| of == .follow and std.mem.eql(u8, session, of.follow),
+                else => false,
+            };
+            if (!kept) continue;
+            const p = kv.value_ptr.*;
+            self.pending.removeByPtr(kv.key_ptr);
+            freePending(self.gpa, p);
+            return;
         }
     }
 
@@ -5985,6 +6059,7 @@ pub const Core = struct {
     fn dropFollow(self: *Core, session: []const u8) void {
         const follow = self.follows.get(session) orelse return;
         self.unawait(.{ .follow = follow.session });
+        self.forgetLate(.{ .follow = follow.session });
         follow.view = null;
         self.syncLeads(follow);
         _ = self.follows.remove(follow.session);
