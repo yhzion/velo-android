@@ -7431,6 +7431,108 @@ test "Core: of two view requests given up in a row only the later one's late ans
     try expectAwaitedHeld(core);
 }
 
+// ------------------------------- an attach and a followed view lost together (#602, #613)
+//
+// `attachUnanswered` answers the view `session:b` is followed with, so that the #602 tests time the attach alone.
+// A server that loses answers may lose that one too: then both are given up, and what the user sees is #602's.
+
+/// `attachUnanswered` as it was before #613: `session:b`'s attach and the view it is followed with are both left
+/// without their answers, and the server answered a request sent after them.
+fn attachAndFollowUnanswered(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    const follow = try requestId(core, view_method, "\"session:b\"");
+    const attach = try requestId(core, attach_method, "\"session:b\"");
+    const later = try requestId(core, protocol.methods.serverVersion, "");
+    try testing.expect(follow < attach and attach < later);
+    try answer(core, later, "{\"rex_version\":\"1.0.1\",\"api_revision\":31}");
+    try testing.expectEqual(@as(usize, 1), timedOf(core, .follow_view));
+    try testing.expectEqual(@as(usize, 1), timedOf(core, .attach));
+    return core;
+}
+
+test "Core: a shown session whose attach and followed view are both lost is told once, stays selected, and is asked again when selected again (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachAndFollowUnanswered(&recorder, a);
+    defer core.destroy();
+    const old = try requestId(core, attach_method, "\"session:b\"");
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+
+    // At their time both are given up in one turn: told once, as #602 tells a lost attach. The session stays
+    // selected without its screen, and nothing is timed any more.
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("no_answer", recorder.errors.items[0]);
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expect(!attachedTo(core, "session:b"));
+    try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
+    try testing.expectEqual(@as(usize, 0), lateKept(core));
+    talkedAt(core, now);
+    try testing.expect(waitsForLinkOnly(core, now));
+
+    // Selected again: asked again. The lost attach answer, should it come now, is dropped; the new one is taken.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:b"));
+    try answer(core, old, try std.fmt.allocPrint(a, "{{\"client_id\":\"client:me\",\"view\":{s}}}", .{try screenOfB(a, 8)}));
+    try testing.expect(!attachedTo(core, "session:b"));
+    try answerAttach(core, try screenOfB(a, 9));
+    try testing.expect(attachedTo(core, "session:b"));
+    try testing.expect(holdsView(core));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectAwaitedHeld(core);
+}
+
+test "Core: the late answer to a followed view of a shown session whose attach was given up does not make it attached (#613)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `session:b` is followed with a view (revision 7), its attach on its way; a change asks for its view again.
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
+    const followed = try requestId(core, view_method, "\"session:b\"");
+    core.selectSession("session:b");
+    try testing.expect(!holdsView(core));
+
+    // Both the attach and that view request are lost: the attach is given up as refused and told; the view request
+    // keeps its late answer (a view is held) and is read again.
+    const now = ds.nowMs(core.io) + lost_ms;
+    try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + after_ms));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("no_answer", recorder.errors.items[0]);
+    try testing.expect(!attachedTo(core, "session:b"));
+    try testing.expectEqual(@as(usize, 1), lateKept(core));
+    const again = try requestId(core, view_method, "\"session:b\"");
+    try testing.expect(again != followed);
+
+    // The late answer comes, then the new one: the follow takes them, and the session is still not attached, holds no
+    // view of its own, and is told nothing more.
+    try answer(core, followed, try screenOfB(a, 9));
+    try answer(core, again, try screenOfB(a, 9));
+    try testing.expect(!attachedTo(core, "session:b"));
+    try testing.expect(!holdsView(core));
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    // Selected again: the attach is asked again.
+    core.selectSession("session:b");
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, attach_method, "session:b"));
+    try expectAwaitedHeld(core);
+}
+
 test "Core: a session that left the list without a destroy event is no longer followed" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
