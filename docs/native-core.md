@@ -1039,10 +1039,31 @@ keeps the size. Each axis is judged alone.
 - `snap(position, size, reach)`: `position` fitted, and on the nearest place when that is
   no farther than `reach`. The reach is at most an eighth of the room, so at least half
   the way between two places is free.
-- `drag(origin, size, travel, extent, reach, mirrored)`: where a finger's drag puts a box
-  that started at `origin`. `travel`, `extent` and `reach` are px along the axis;
+- `gone(was, travel, slop) bool`: whether a finger has gone along an axis in the drag it
+  is on: it `was`, or its travel there is farther than `slop` px, either way. The slop is
+  the touch slop, how far a finger that means to stay wavers. With no slop said (0, or no
+  number) any travel but 0 has gone. It is the one rule a move, a tear-off and a resize
+  share (#592). An axis once gone stays gone until the finger lifts, as a pane torn off
+  stays off (`torn`): the app keeps the answer for each axis of a drag and says it again
+  as `was`. The rule itself keeps nothing.
+- `drag(origin, size, travel, extent, reach, went, mirrored)`: where a finger's drag puts
+  a box that started at `origin`. `travel`, `extent` and `reach` are px along the axis;
   `mirrored` is the x axis of a right-to-left layout, where the finger's way is the other
-  way round.
+  way round. `went` is what `gone` says of the axis. An axis the finger has not gone
+  along keeps the box where it began, fitted and on no place it was not on: a drag across
+  is no move down, and a box that began within reach of a place and off it stays off it.
+  From the moment the axis is gone the box is the whole travel from where it began and
+  snaps as on any drag. So the box jumps there, once: by the slop (8 dp), and by up to
+  the slop and the reach together (20 dp) when a place takes it from there. It does not
+  go back when the finger comes back within the slop, so a finger that wavers around the
+  slop does not shake the box, and a place it came onto is felt once. One case is left: a
+  box that began the slop and the reach together (20 dp) short of a place has the slop's
+  edge on the reach's edge, and a finger that wavers there goes onto the place and off it,
+  with a step each time it comes on, as since #567. The memory is of the slop, not of the
+  reach. A box that began on a place leaves it at the reach as before, since the reach
+  (12 dp) is past the slop (8 dp); where the room is under eight slops the reach is the
+  shorter and the box leaves at the slop. A mouse and a touchpad drag by the same slop as
+  a finger.
 - `step(position, size, forward)`: the next place toward the end or the start, the last
   one that way when none is farther. `settle(position, size)`: the nearest place.
 - `placeOnScreen` and `stepOnScreen`: the same by the screen's left and right, for a
@@ -1050,16 +1071,27 @@ keeps the size. Each axis is judged alone.
 - `tidy(value)`: six decimal places. `moved(bounds, x, y) [4]f64`: what `Core.moveLayer`
   sends.
 
-JNI (`FloatMoveNative`, `io.github.yhzion.velo`, in `jni.zig`): `drag(origin: Float, size:
-Float, travel: Float, extent: Float, reach: Float, mirrored: Boolean): Float`,
+JNI (`FloatMoveNative`, `io.github.yhzion.velo`, in `jni.zig`): `gone(was: Boolean, travel:
+Float, slop: Float): Boolean`, `drag(origin: Float, size:
+Float, travel: Float, extent: Float, reach: Float, went: Boolean, mirrored: Boolean): Float`,
 `place(position: Float, size: Float, mirrored: Boolean): Int` (the place's code as the
 screen shows it, left or top 0, or -1 between places), `step(position: Float, size: Float,
 toFar: Boolean, mirrored: Boolean): Float` and `settle(position: Float, size: Float): Float`.
 The app reaches them through `ui.FloatMoveRules` (`ui.NativeFloatMoveRules` in
 `ui/FloatMove.kt`). A floating pane's handle (`ui/PaneHandle.kt`) reports the finger: a drag
-that passes the touch slop before the long press. `WindowPanes` draws the layer's panes
+that passes the touch slop before the long press. The app says the same slop to `gone`
+(`LocalViewConfiguration`'s `touchSlop`, in px) at each step of a drag, keeps what it
+said of each axis until the drag is over (`ui.DragAxes`, one for a move, a tear-off and a
+resize each, begun with no axis gone), and says that to `drag`. A tear-off's is kept from
+where the finger went down: an axis it went along before the pane came off is gone when
+it does. `WindowPanes` draws the layer's panes
 where `drag` puts its box, feels each place it comes onto (`Feel.Step`), and on release
-sends `moveLayer`. The box moved is as large as it is drawn: a resize on its way has changed
+sends `moveLayer`. The place sent is the one where the finger lifted (#596): the lift is
+the drag's last step, for a move, a tear-off and a resize alike. The system's last move
+event need not be there. Measured on the emulator, a quick drag's last move was a place
+the system predicted 8 ms ahead of the finger (28 px past the lift), and a short
+`input swipe`'s was up to 102 px short of it; the lift carried the finger's own place
+each time. No speed is added to it. The box moved is as large as it is drawn: a resize on its way has changed
 how far it may go. The place stays drawn until the state has the layer elsewhere, or for
 1500 ms when the server refused it, as a split's ratio does. The wait is `WindowPanes`'s
 own, so it ends when the handle is gone too (the connection down, the overview open). It
@@ -1196,20 +1228,22 @@ the same revision.
 - `snap(origin, size, least, reach)`: `size` fitted, and on the nearest stop when that is
   no farther than `reach`. The reach is at most an eighth of the way from the least to
   the most.
-- `drag(origin, size, travel, extent, reach, least, mirrored)`: the size a finger's drag
-  of the grip gives a box that was `size` long. `travel`, `extent` and `reach` are px
-  along the axis; `mirrored` is the x axis of a right-to-left layout, where the grip is
-  at the left and the finger's way to the right makes the box smaller. A travel of
-  nothing gives `size` itself, to the bit: a drag across is no change of the height,
-  whatever the least and the stops are. That is a travel of exactly 0: any travel but 0,
-  either way and however short (the app's px are fractions), has the edge snapped as on
-  any drag, so a box that began within reach of a
-  stop and off it ends on the stop when the finger wavers, as a move's box ends on a
-  place it began near. A box that was smaller than the least (another
-  client's, or the area got short: with the keyboard up on a phone held sideways the
-  least may be all the room) is not brought up to it at a touch. It follows the finger
-  from the size it was and gets no smaller, and from the least on it is fitted and
-  snapped like any other.
+- `drag(origin, size, travel, extent, reach, went, least, mirrored)`: the size a finger's
+  drag of the grip gives a box that was `size` long. `travel`, `extent` and `reach` are
+  px along the axis; `mirrored` is the x axis of a right-to-left layout, where the grip
+  is at the left and the finger's way to the right makes the box smaller. `went`: the
+  finger has gone along the axis in this drag, by the rule a move has (`FloatMove.gone`,
+  #592): it is past the touch slop there, either way, or was before. An axis the finger
+  has not gone along gives `size` itself, to the bit: a drag across is no change of the
+  height, whatever the least and the stops are. A finger that goes across wavers, and a
+  box that began within reach of a stop and off it stays off it. From the moment the axis
+  is gone the size is the whole travel from the one it was and the edge snaps as on any
+  drag, toward a stop and away from it: it jumps by the slop there, once, as a moved box
+  does, and does not go back when the finger comes back within the slop. A box that was
+  smaller than the least (another client's, or the area got short: with the keyboard up
+  on a phone held sideways the least may be all the room) is not brought up to it at a
+  touch. It follows the finger from the size it was and gets no smaller, and from the
+  least on it is fitted and snapped like any other.
 - `step(origin, size, least, larger)`: the next of the box's sizes that is larger or
   smaller: the least, the one that ends at the middle line, the most. `size` itself, to
   the bit, when none is farther that way, so the app sees that nothing changed.
@@ -1218,7 +1252,7 @@ the same revision.
 
 JNI (`FloatResizeNative`, `io.github.yhzion.velo`, in `jni.zig`): `least(extent: Float,
 density: Float, down: Boolean): Float`, `drag(origin: Float, size: Float, travel: Float,
-extent: Float, reach: Float, least: Float, mirrored: Boolean): Float`, `stop(origin: Float,
+extent: Float, reach: Float, went: Boolean, least: Float, mirrored: Boolean): Float`, `stop(origin: Float,
 size: Float, least: Float): Int` (the stop's code, or -1 off both) and `step(origin: Float,
 size: Float, least: Float, larger: Boolean): Float`. The app reaches them through
 `ui.FloatResizeRules` (`ui.NativeFloatResizeRules` in `ui/FloatResize.kt`). The grip
@@ -1226,10 +1260,12 @@ size: Float, least: Float, larger: Boolean): Float`. The app reaches them throug
 right; bottom left in a right-to-left layout), inside the pane's edge, with a touch target
 of 48 dp around it; a layer with a split has one, at its box's end corner. A tiled pane, a
 zoomed pane, a preview and a floating pane that does not take the keys have none. A drag of
-it past the touch slop asks `drag` on each axis with the layer's place as the origin;
+it past the touch slop asks `drag` on each axis with the layer's place as the origin, and
+with what the move's `gone` said of the axis in this drag;
 `Modifier.floatBox` draws the layer's panes at the size that gives while the finger is down,
 each pane with its share of the layer's box, and feels each stop the edge comes onto
-(`Feel.Step`, the move's). On release the app sends `resizeLayer`. The size stays drawn
+(`Feel.Step`, the move's). On release the app sends `resizeLayer`, with the size the box
+had where the finger lifted (#596, as a move's place). The size stays drawn
 until the state has had another size for the layer, or for 1500 ms when the server refused
 it, as a place does (`FloatSizes`, beside `FloatMoves`): the tab's panes time the wait, so
 it ends though the grip went (the connection dropped, the overview opened). The grip's

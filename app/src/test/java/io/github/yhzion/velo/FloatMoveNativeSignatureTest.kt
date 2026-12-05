@@ -33,8 +33,9 @@ class FloatMoveNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(setOf("drag", "place", "step", "settle", "floated", "torn", "give", "under"), kotlin.keys)
-        assertEquals(listOf("origin", "size", "travel", "extent", "reach", "mirrored"), kotlin.getValue("drag").names)
+        assertEquals(setOf("gone", "drag", "place", "step", "settle", "floated", "torn", "give", "under"), kotlin.keys)
+        assertEquals(listOf("was", "travel", "slop"), kotlin.getValue("gone").names)
+        assertEquals(listOf("origin", "size", "travel", "extent", "reach", "went", "mirrored"), kotlin.getValue("drag").names)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
     }
@@ -42,7 +43,8 @@ class FloatMoveNativeSignatureTest {
     @Test fun eachExportHandsItsArgumentsOnInTheOrderTheRuleTakesThem() {
         // The exports are thin: what they pass on is read here, since a JVM test cannot call them.
         val zig = zigSource()
-        assertTrue(zig.contains("float_move.drag(origin, size, travel, extent, reach, mirrored != 0)"))
+        assertTrue(zig.contains("float_move.gone(was != 0, travel, slop)"))
+        assertTrue(zig.contains("float_move.drag(origin, size, travel, extent, reach, went != 0, mirrored != 0)"))
         assertTrue(zig.contains("float_move.placeOnScreen(position, size, mirrored != 0) orelse return no_place;"))
         assertTrue(zig.contains("float_move.stepOnScreen(position, size, to_far != 0, mirrored != 0)"))
         assertTrue(zig.contains("float_move.settle(position, size)"))
@@ -54,7 +56,8 @@ class FloatMoveNativeSignatureTest {
         assertTrue(zig.contains("float_move.under(finger, extent, size, along, inset, mirrored != 0)"))
         val rule = source("../native/src/rex/FloatMove.zig", "native/src/rex/FloatMove.zig")
         // The rules take them in the same order, and a place's code is what the app names it by (floatPlaceSaid).
-        assertTrue(rule.contains("pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, mirrored: bool) f64"))
+        assertTrue(rule.contains("pub fn gone(was: bool, travel: f64, slop: f64) bool"))
+        assertTrue(rule.contains("pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, went: bool, mirrored: bool) f64"))
         assertTrue(rule.contains("pub fn placeOnScreen(position: f64, size: f64, mirrored: bool) ?Place"))
         assertTrue(rule.contains("pub fn stepOnScreen(position: f64, size: f64, to_far: bool, mirrored: bool) f64"))
         assertTrue(rule.contains("pub fn settle(position: f64, size: f64) f64"))

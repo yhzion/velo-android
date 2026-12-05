@@ -69,7 +69,7 @@ internal interface HandleDrag {
      * [hold] where that is on the pane, in px from the middle of the pane's top edge.
      */
     fun begin(root: Offset, hold: Offset)
-    /** The finger is [travel] px of the screen from where it went down. */
+    /** The finger is [travel] px of the screen from where it went down. The last one before a drop is where it lifted (#596). */
     fun drag(travel: Offset)
     /** The finger lifted ([dropped]), or the drag was cut short, by a second finger or a touch the handle lost. */
     fun end(dropped: Boolean)
@@ -193,6 +193,11 @@ internal fun BoxScope.HandleMark() {
  * ([drag]) until it lifts; one that stays is a tap when it lifts in time and a long press when it does not. A second
  * finger, on the handle or anywhere in the tab ([HandleDrag.fingers]), ends a drag with nothing done, as it ends a
  * split's. [toRoot] and [hold] say where the finger went down, for [HandleDrag.begin].
+ *
+ * The pane is let go where the finger lifted (#596): the lift is the drag's last step. The system's last move event
+ * need not be there. It may be a place the system predicted for the frame, up to 8 ms ahead of the finger (measured:
+ * 28 px past the lift on a quick drag), or one the finger had left behind before it lifted. The lift carries the
+ * finger's own place, and no speed is added to it: a pane flung is where the finger left it.
  */
 private suspend fun PointerInputScope.detectHandleGestures(
     onTap: () -> Unit, onLongPress: (Offset) -> Unit, drag: () -> HandleDrag?, toRoot: (Offset) -> Offset, hold: (Offset) -> Offset,
@@ -248,11 +253,12 @@ private suspend fun PointerInputScope.detectHandleGestures(
                         if (change == null || change.id != down.id || change.isConsumed || generation != fingers?.intValue) break
                         travel += change.positionChange()
                         change.consume()
+                        // The lift too: where the finger left the screen is where the drag ends.
+                        dragged.drag(travel)
                         if (!change.pressed) {
                             dropped = true
                             break
                         }
-                        dragged.drag(travel)
                     }
                 } finally {
                     dragged.end(dropped)

@@ -849,4 +849,296 @@ class PaneFloatMoveTest {
         assertEquals(listOf("Move Pane to Tab…"), actions(2).map { it.label })
         assertEquals(emptyList<Triple<Float, Float, Boolean>>(), fake.places)
     }
+
+    /**
+     * The pane is let go where the finger lifted (#596). The lift carries a place of its own: the system's last move
+     * may be a place it predicted ahead of the finger, or one the finger had passed before it lifted.
+     */
+    @Test fun aPaneIsLetGoWhereTheFingerLiftedAndNotWhereItsLastMoveWas() {
+        show(one)
+        // The rules' answers for where the finger lifts, (60, 100) px from where it went down, and another for any other travel.
+        fake.dragTo = { if (it.extent == 400f && it.travel == 60f) 0.3f else if (it.extent == 600f && it.travel == 100f) 0.25f else 0.1f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(50f, 70f))
+        }
+        compose.waitForIdle()
+        assertEquals(80f, fake.drags[fake.drags.size - 2].travel)
+        assertEquals(70f, fake.drags.last().travel)
+        assertEquals(40.dp to 60.dp, paneAt(2))
+        handle(2).performTouchInput {
+            // The finger lifts 20 px back and 30 px farther down than its last move said, and no move says so.
+            updatePointerBy(0, Offset(-20f, 30f))
+            up()
+        }
+        compose.waitForIdle()
+        // The rules were asked for the lift, and what they gave for it is what was sent and is drawn.
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 60f, 400f, 12f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 100f, 600f, 12f, false), fake.drags.last())
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.3,"y":0.25}"""), moves())
+        assertEquals(120.dp to 150.dp, paneAt(2))
+        assertEquals(emptyList<String>(), taps)
+    }
+
+    /** A lift that is where the last move was changes nothing: the place sent is that move's. */
+    @Test fun aLiftWhereTheLastMoveWasSendsThatMovesPlace() {
+        show(one)
+        fake.dragTo = { if (it.extent == 400f && it.travel == 80f) 0.3f else if (it.extent == 600f && it.travel == 70f) 0.25f else 0.1f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(50f, 70f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.3,"y":0.25}"""), moves())
+    }
+
+    /** A drag that is cut short as the finger lifts elsewhere sends nothing: the lift's place is a drop's alone. */
+    @Test fun aLiftSomethingElseTookMovesNothing() {
+        show(one)
+        fake.dragTo = { 0.3f }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(30f, 0f))
+        }
+        compose.waitForIdle()
+        val asked = fake.drags.size
+        taken = true
+        handle(2).performTouchInput {
+            updatePointerBy(0, Offset(40f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    /** The rules are told the touch slop in px, on each axis (#592): how far a finger that means to stay wavers. */
+    @Test fun theRulesAreToldTheTouchSlop() {
+        show(one)
+        var slop = 0f
+        handle(2).performTouchInput {
+            slop = viewConfiguration.touchSlop
+            down(center)
+            moveBy(Offset(30f, 0f))
+            moveBy(Offset(20f, 40f))
+            up()
+        }
+        compose.waitForIdle()
+        // The slop of this screen (Robolectric's is 16 dp, a device's 8 dp), and not the reach of a place (12 dp).
+        assertEquals(16f, slop)
+        assertTrue(fake.drags.size >= 4)
+        assertEquals(List(fake.drags.size) { slop }, fake.slops)
+    }
+
+    /** Where a dp is two px the lift's place is the screen's px as a move's is, and the slop the same dp, twice the px (#596, #592). */
+    @Config(qualifiers = "+xhdpi")
+    @Test fun onADenseScreenThePaneIsLetGoWhereTheFingerLiftedAndTheRulesAreToldTheSlopInPx() {
+        show(one)
+        // The pane area is 800 by 1200 px here.
+        fake.dragTo = { if (it.extent == 800f && it.travel == 120f) 0.3f else if (it.extent == 1200f && it.travel == 200f) 0.25f else 0.1f }
+        handle(2).performTouchInput {
+            assertEquals(32f, viewConfiguration.touchSlop)
+            down(center)
+            moveBy(Offset(60f, 0f))
+            moveBy(Offset(100f, 140f))
+            updatePointerBy(0, Offset(-40f, 60f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 120f, 800f, 24f, false), fake.drags[fake.drags.size - 2])
+        assertEquals(FakeFloatMoveRules.Drag(0.15f, 0.7f, 200f, 1200f, 24f, false), fake.drags.last())
+        assertEquals(List(fake.drags.size) { 32f }, fake.slops)
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.3,"y":0.25}"""), moves())
+    }
+
+    /**
+     * A finger goes along one axis and wavers around the touch slop on the other (#592): the axis the rules said was gone
+     * is said to them as gone for the rest of the drag, so the pane goes over once, does not go back, and its place is
+     * felt once. The rules' answers: across is gone at once, and the way down one px past the slop they are told and at
+     * no other travel, so it is the app's memory alone that keeps it gone. The slop is this screen's, in px.
+     */
+    private fun wavesAroundTheSlopOnce(slop: Float) {
+        show(one, haptics = true)
+        val none = -1
+        fun forgetHaptic() = ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        fun lastHaptic() = shadowOf(view).lastHapticFeedbackPerformed()
+        val across = slop * 2.5f
+        // The pane area is 400 dp wide, and the slop is 16 dp here.
+        val width = slop * 25f
+        fake.goneAt = { travel, told -> travel == across || travel == told + 1f }
+        // Across the pane is at 0.2, which is no place. Down it is at 0.25, a place, once that axis is gone, and at 0.05 before.
+        fake.dragTo = { if (it.extent == width) 0.2f else if (it.went) 0.25f else 0.05f }
+        fake.placeOf = { if (it == 0.25f) 2 else null }
+        forgetHaptic()
+        handle(2).performTouchInput {
+            assertEquals(slop, viewConfiguration.touchSlop)
+            down(center)
+            moveBy(Offset(across, slop))
+        }
+        compose.waitForIdle()
+        // The finger sagged as far as the slop: the way down is not gone, and the pane is where the rules keep it.
+        assertTrue(fake.drags[fake.drags.size - 2].went)
+        assertFalse(fake.drags.last().went)
+        assertEquals(80.dp to 30.dp, paneAt(2))
+        assertEquals(none, lastHaptic())
+        // One px more: gone. The pane goes over, onto its place, which is felt.
+        handle(2).performTouchInput { moveBy(Offset(0f, 1f)) }
+        compose.waitForIdle()
+        assertEquals(Triple(false, slop + 1f, slop), fake.gones.last())
+        assertTrue(fake.drags.last().went)
+        assertEquals(80.dp to 150.dp, paneAt(2))
+        assertEquals(feelConstant(Feel.Step, Build.VERSION.SDK_INT), lastHaptic())
+        // The finger wavers a px back and forth, and comes back all the way and past it: the pane stays, and nothing more is felt.
+        forgetHaptic()
+        for (dy in listOf(-1f, 1f, -1f, 1f, -1f, -slop, -3f)) {
+            handle(2).performTouchInput { moveBy(Offset(0f, dy)) }
+            compose.waitForIdle()
+            assertTrue(fake.gones.last().first)
+            assertTrue(fake.drags.last().went)
+            assertEquals(80.dp to 150.dp, paneAt(2))
+            assertEquals(none, lastHaptic())
+        }
+        // The rules were told that the axis was gone each time, and across from its second step on.
+        assertEquals(listOf(false, true, true, true), fake.gones.filter { it.second == slop }.map { it.first })
+        assertEquals(listOf(false) + List(8) { true }, fake.gones.filter { it.second == across }.map { it.first })
+        assertEquals(setOf(slop), fake.slops.toSet())
+        handle(2).performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"moveLayer","layer":"layer:f","x":0.2,"y":0.25}"""), moves())
+        assertEquals(none, lastHaptic())
+    }
+
+    @Test fun anAxisOnceGoneIsGoneForTheRestOfTheDragAndItsPlaceIsFeltOnce() = wavesAroundTheSlopOnce(16f)
+
+    /** Where a dp is two px the slop is twice the px, and the axis is gone one px past that. */
+    @Config(qualifiers = "+xhdpi")
+    @Test fun onADenseScreenAnAxisOnceGoneIsGoneForTheRestOfTheDrag() = wavesAroundTheSlopOnce(32f)
+
+    /** Each drag begins with no axis gone (#592): what the one before it went along, let go or cut short, is not this one's. */
+    @Test fun aNewDragBeginsWithNoAxisGone() {
+        show(one)
+        fake.goneAt = { travel, told -> travel == 40f || travel == told + 1f }
+        fake.dragTo = { if (it.extent == 400f) 0.2f else if (it.went) 0.25f else 0.05f }
+        // A drag that goes down past the slop, and is let go.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 17f))
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(fake.drags.last().went)
+        assertEquals(80.dp to 150.dp, paneAt(2))
+        // The next one sags as far as the slop: its way down is not gone, and the rules are not told it was.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 16f))
+        }
+        compose.waitForIdle()
+        assertEquals(Triple(false, 16f, 16f), fake.gones.last())
+        assertFalse(fake.drags.last().went)
+        assertEquals(80.dp to 30.dp, paneAt(2))
+        // It goes down past the slop, and a finger elsewhere cuts it short.
+        handle(2).performTouchInput { moveBy(Offset(0f, 1f)) }
+        compose.waitForIdle()
+        assertTrue(fake.drags.last().went)
+        handle(2).performTouchInput {
+            down(1, Offset(-130f, 300f))
+            moveBy(0, Offset(5f, 5f))
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        // And the one after that begins with none gone as well.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 16f))
+        }
+        compose.waitForIdle()
+        assertEquals(Triple(false, 16f, 16f), fake.gones.last())
+        assertFalse(fake.drags.last().went)
+        handle(2).performTouchInput { up() }
+        compose.waitForIdle()
+        // The way across is forgotten as the way down is. Each drag above went across; this one goes down and sags
+        // across as far as the slop.
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(16f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(Triple(false, 16f, 16f), Triple(false, 40f, 16f)), fake.gones.takeLast(2))
+        assertEquals(listOf(false, true), fake.drags.takeLast(2).map { it.went })
+        handle(2).performTouchInput { up() }
+    }
+
+    /**
+     * A drag a finger elsewhere cuts short asks the rules nothing of where its own finger is by then (#596): the last
+     * step of a drag is a lift's alone. The pane is drawn at no place of that event, and none is felt.
+     */
+    @Test fun aDragCutShortByAFingerElsewhereAsksTheRulesNothingOfTheEventThatEndsIt() {
+        show(one, haptics = true)
+        val none = -1
+        // Where the finger is as the drag is cut would be a place, and the pane's coming onto it would be felt.
+        fake.dragTo = { if (it.travel > 40f) 0.3f else 0.05f }
+        fake.placeOf = { if (it == 0.3f) 2 else null }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        assertEquals(20.dp to 30.dp, paneAt(2))
+        val asked = fake.drags.size
+        val judged = fake.gones.size
+        ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        handle(2).performTouchInput {
+            // On the tiled pane beside it, far from the handle: the handle sees its own finger alone, 5 px on.
+            down(1, Offset(-130f, 300f))
+            moveBy(0, Offset(5f, 5f))
+        }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(judged, fake.gones.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        handle(2).performTouchInput {
+            // Nor of where it lifts, wherever that is.
+            updatePointerBy(0, Offset(30f, 30f))
+            up(0)
+            up(1)
+        }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(emptyList<String>(), moves())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+    }
+
+    /** A move something else took mid-drag is the same: the rules are asked nothing of it, and the drag is over. */
+    @Test fun aMoveSomethingElseTookAsksTheRulesNothing() {
+        show(one, haptics = true)
+        val none = -1
+        fake.dragTo = { if (it.travel > 40f) 0.3f else 0.05f }
+        fake.placeOf = { if (it == 0.3f) 2 else null }
+        handle(2).performTouchInput {
+            down(center)
+            moveBy(Offset(40f, 40f))
+        }
+        compose.waitForIdle()
+        val asked = fake.drags.size
+        ReflectionHelpers.setField(shadowOf(view), "hapticFeedbackPerformed", none)
+        taken = true
+        handle(2).performTouchInput { moveBy(Offset(5f, 5f)) }
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(none, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(60.dp to 90.dp, paneAt(2))
+        handle(2).performTouchInput { up() }
+        taken = false
+        compose.waitForIdle()
+        assertEquals(asked, fake.drags.size)
+        assertEquals(emptyList<String>(), moves())
+    }
 }

@@ -21,9 +21,11 @@ object FloatResizeNative {
     /**
      * The size a finger's drag of the grip gives a box that starts at [origin] and was [size] long: the finger has gone
      * [travel] px along an axis [extent] px long, the box is no smaller than [least] and ends inside the area, and a
-     * stop takes its edge from [reach] px away. [mirrored]: the axis is drawn from its end (x in a right-to-left layout).
+     * stop takes its edge from [reach] px away. [went]: the finger has gone along the axis in this drag, as a move's
+     * rule says ([FloatMoveNative.gone]); an axis it has not gone along keeps its size (#592). [mirrored]: the axis is
+     * drawn from its end (x in a right-to-left layout).
      */
-    @JvmStatic external fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, least: Float, mirrored: Boolean): Float
+    @JvmStatic external fun drag(origin: Float, size: Float, travel: Float, extent: Float, reach: Float, went: Boolean, least: Float, mirrored: Boolean): Float
     /** The code of the stop the moving edge of a box from [origin], [size] long, is on, or [NO_STOP]. */
     @JvmStatic external fun stop(origin: Float, size: Float, least: Float): Int
     /** The next of the box's sizes that is [larger], or smaller: [least], the one that ends at the middle line, the one that ends at the end edge. [size] itself when there is none. */

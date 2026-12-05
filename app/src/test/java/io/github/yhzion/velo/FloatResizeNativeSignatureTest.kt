@@ -34,7 +34,7 @@ class FloatResizeNativeSignatureTest {
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
         assertEquals(setOf("least", "drag", "stop", "step"), kotlin.keys)
-        assertEquals(listOf("origin", "size", "travel", "extent", "reach", "least", "mirrored"), kotlin.getValue("drag").names)
+        assertEquals(listOf("origin", "size", "travel", "extent", "reach", "went", "least", "mirrored"), kotlin.getValue("drag").names)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
     }
@@ -43,14 +43,14 @@ class FloatResizeNativeSignatureTest {
         // The exports are thin: what they pass on is read here, since a JVM test cannot call them.
         val zig = zigSource()
         assertTrue(zig.contains("float_resize.least(extent, density, down != 0)"))
-        assertTrue(zig.contains("float_resize.drag(origin, size, travel, extent, reach, least, mirrored != 0)"))
+        assertTrue(zig.contains("float_resize.drag(origin, size, travel, extent, reach, went != 0, least, mirrored != 0)"))
         assertTrue(zig.contains("float_resize.stopAt(origin, size, least) orelse return no_stop;"))
         assertTrue(zig.contains("float_resize.step(origin, size, least, larger != 0)"))
         assertTrue(zig.contains("const no_stop: c.jint = ${FloatResizeNative.NO_STOP};"))
         val rule = ruleSource()
         // The rules take them in the same order, and a stop's code is the one the app tells the stops apart by.
         assertTrue(rule.contains("pub fn least(extent: f64, density: f64, down: bool) f64"))
-        assertTrue(rule.contains("pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, least_size: f64, mirrored: bool) f64"))
+        assertTrue(rule.contains("pub fn drag(origin: f64, size: f64, travel: f64, extent: f64, reach: f64, went: bool, least_size: f64, mirrored: bool) f64"))
         assertTrue(rule.contains("pub fn stopAt(origin: f64, size: f64, least_size: f64) ?Stop"))
         assertTrue(rule.contains("pub fn step(origin: f64, size: f64, least_size: f64, larger: bool) f64"))
         assertTrue(rule.contains("    middle = 0,"))
