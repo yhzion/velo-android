@@ -7377,7 +7377,9 @@ test "a pane floated at a place keeps no box: its layer is moved and resized fro
     const shown = sent(core);
     core.command(resize_f);
     try expectRequest(core, resize_layer, "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.3,0.021804,0.5,0.4]}");
-    // And from there it is a layer as any other: the move right after builds on the size asked (#571).
+    // And from there it is a layer as any other: the server took the size, the view is still the older one, and the
+    // move then builds on the size asked (#571).
+    try answer(core, try requestId(core, resize_layer, "[0.3,0.021804,0.5,0.4]"), "{\"revision\":3}");
     core.command(move_f);
     try expectRequest(core, resize_layer, "{\"session_id\":\"session:a\",\"layer_id\":\"layer:f\",\"bounds\":[0.05,0.25,0.5,0.4]}");
     try testing.expectEqual(shown + 2, sent(core));
