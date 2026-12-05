@@ -111,6 +111,12 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun panePreview(core: Long, block: String, surface: Surface?, w: Int, h: Int, minimized: Boolean) {
             previews += block
         }
+
+        /** Each pan a pane was sent, as `block dx dy x y`, since a test last cleared it (#542). */
+        val pans = mutableListOf<String>()
+        @JvmStatic @Implementation fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
+            pans += "$block $dxPx $dyPx $xPx $yPx"
+        }
     }
 }
 
