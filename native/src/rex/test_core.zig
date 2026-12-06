@@ -4140,6 +4140,33 @@ test "Core: no take for a block this client owns; a setting asks where the fit c
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "Core: the cursor setting reaches every pane, and a malformed one changes nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const p = core.entries.get(term_block).?.pane;
+    const block: vt.GhosttyCursorStyle = vt.GHOSTTY_CURSOR_STYLE_BLOCK;
+    const bar: vt.GhosttyCursorStyle = vt.GHOSTTY_CURSOR_STYLE_BAR;
+    try testing.expectEqual(block, p.shownCursorStyle(block));
+
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":true}}");
+    // Forced: a program's block gives way to the chosen bar.
+    try testing.expectEqual(bar, p.shownCursorStyle(block));
+    try testing.expectEqual(pane.CursorStyle.bar, core.cursor_style);
+
+    // An unknown shape or a missing force is ignored.
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"comet\",\"force\":false}}");
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"underline\"}}");
+    try testing.expectEqual(bar, p.shownCursorStyle(block));
+
+    // Not forced: the program's own shape is drawn.
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"underline\",\"force\":false}}");
+    try testing.expectEqual(block, p.shownCursorStyle(block));
+    try testing.expectEqual(pane.CursorStyle.underline, core.cursor_style);
+    try testing.expect(!core.cursor_force);
+}
+
 test "Core: a new display scale fits every pane once, at its new font size and padding" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -18513,4 +18540,31 @@ test "undo close history: success is published while a newer close waits and sur
         try testing.expectEqual(@as(i64, @intCast(c)), model.int(try recorder.lastValue(a, "settledCloseId")).?);
         try testing.expectEqual(false, try undoOffered(&recorder, a));
     }
+}
+
+test "Core: a pane made after the cursor setting draws the chosen cursor style, forced" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    core.command("{\"op\":\"setting\",\"key\":\"cursor\",\"value\":{\"style\":\"bar\",\"force\":true}}");
+    try testing.expect(!hasPane(core, other_block));
+
+    // A split adds `block:u` beside `block:t`: its pane is made now, after the setting.
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    const view_id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+    try answer(core, view_id,
+        \\{"session_id":"session:a","label":"a","revision":2,"active_window_id":"window:w","windows":[
+        \\{"window_id":"window:w","label":"w","focused_block_id":"block:t","layers":[{"layer_id":"layer:l",
+        \\"kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"split":{"direction":"horizontal","ratio":0.5,
+        \\"before":{"rect":[0,0,0.5,1],"block_id":"block:t"},"after":{"rect":[0.5,0,0.5,1],"block_id":"block:u"}}},
+        \\"blocks":[{"block_id":"block:t","creator_name":"com.superlogical.terminal","owner":"client:me"},
+        \\{"block_id":"block:u","creator_name":"com.superlogical.terminal","owner":"client:me"}]}]}]}
+    );
+    try testing.expect(hasPane(core, other_block));
+    const p = core.entries.get(other_block).?.pane;
+    // Forced: a program's block gives way to the chosen bar in the new pane too.
+    const block: vt.GhosttyCursorStyle = vt.GHOSTTY_CURSOR_STYLE_BLOCK;
+    const bar: vt.GhosttyCursorStyle = vt.GHOSTTY_CURSOR_STYLE_BAR;
+    try testing.expectEqual(bar, p.shownCursorStyle(block));
 }

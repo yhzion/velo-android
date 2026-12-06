@@ -1632,6 +1632,10 @@ pub const Core = struct {
     /// Text too close to its background in contrast is drawn in a colour that reads (setting
     /// `textContrast`, #653). On, as the app's switch is by default.
     text_contrast: bool = true,
+    /// The cursor shape a program that asks for none gets, and whether a program's own shape
+    /// gives way to it (setting `cursor`, #652).
+    cursor_style: pane.CursorStyle = .block,
+    cursor_force: bool = false,
 
     pane_watches: ?pane_events.Watches = null,
 
@@ -4159,6 +4163,14 @@ pub const Core = struct {
             self.text_contrast = on;
             var it = self.entries.valueIterator();
             while (it.next()) |entry| entry.*.pane.setTextContrast(on);
+        } else if (std.mem.eql(u8, name, "cursor")) {
+            // Appearance › Cursor style and Force style: every pane draws it from its next frame.
+            const style = std.meta.stringToEnum(pane.CursorStyle, model.str(model.get(value, "style")) orelse return) orelse return;
+            const force = model.boolean(model.get(value, "force")) orelse return;
+            self.cursor_style = style;
+            self.cursor_force = force;
+            var it = self.entries.valueIterator();
+            while (it.next()) |entry| entry.*.pane.setCursorStyle(style, force);
         } else if (std.mem.eql(u8, name, "remoteControl")) {
             // Off, nothing is declared again, and each request from here on is answered
             // `not_supported`: the server keeps a declared list until the client ends.
@@ -7702,6 +7714,7 @@ pub const Core = struct {
         p.setFont(self.line_height);
         p.setPaddingPx(self.pad_px);
         p.setTextContrast(self.text_contrast);
+        p.setCursorStyle(self.cursor_style, self.cursor_force);
         const entry = gpa.create(Entry) catch return p.destroy();
         const id = gpa.dupe(u8, block) catch {
             gpa.destroy(entry);

@@ -7,7 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - When a tailnet requires logs that Velo does not send, Settings › Tailscale and the sign-in screen now show a reason you can copy.
-
+- Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
 ## 2.30.0 - 2026-12-06
 
 ### Added

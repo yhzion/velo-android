@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
@@ -27,6 +28,9 @@ import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.saidElsewhere
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 
 private val PaneStyles = listOf("comfortable", "compact")
@@ -34,8 +38,8 @@ private val PaneStyles = listOf("comfortable", "compact")
 /**
  * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
  * rail sits, where minimized windows sit and keeping the screen on; the active pane's highlight; the terminal's
- * font, which opens Terminal Font ([openFont]), its size with a sample, and improving the contrast of text that
- * is hard to read.
+ * font, which opens Terminal Font ([openFont]), its size with a sample, improving the contrast of text that
+ * is hard to read, and the cursor's shape with Force style.
  */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
@@ -76,6 +80,19 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                 // Every remote's core draws its text by it.
                 host.pushSetting("textContrast", on)
             }, subtitle = TEXT_CONTRAST_LINE, tag = "appearance-text-contrast")
+            GroupDivider()
+            SettingRow("Cursor style", tag = "appearance-cursor-style") {
+                VeloSegmented(CursorStyle.entries, s.cursorStyle, { it.name }, Modifier.testTag("appearance-cursor-style-options"),
+                    optionTag = { "appearance-cursor-style-${it.saved}" }) {
+                    s.saveCursorStyle(it)
+                    host.pushSetting(CURSOR_SETTING, cursorSetting(s))
+                }
+            }
+            GroupDivider()
+            SwitchRow("Force style", s.forceCursorStyle, {
+                s.saveForceCursorStyle(it)
+                host.pushSetting(CURSOR_SETTING, cursorSetting(s))
+            }, subtitle = "Keep this cursor when a program asks for another", tag = "appearance-force-cursor-style")
         }
     }
 }
@@ -84,6 +101,24 @@ internal const val TEXT_CONTRAST = "Improve text contrast"
 /** What the switch does: the core's rule for a cell's text against its background (#653). */
 internal const val TEXT_CONTRAST_LINE =
     "Text whose color is too close to its background is lightened or darkened until it reads."
+
+/** A cursor shape for a program that asks for none ([Settings.cursorStyle]); [saved] is also its name in the core's `cursor` setting. */
+enum class CursorStyle(val saved: String) {
+    Block("block"), Bar("bar"), Underline("underline");
+
+    companion object {
+        fun parse(saved: String?): CursorStyle = entries.firstOrNull { it.saved == saved } ?: Block
+    }
+}
+
+/** The core setting that carries the cursor's shape and Force style. */
+internal const val CURSOR_SETTING = "cursor"
+
+/** The value of [CURSOR_SETTING]: the chosen shape and whether a program's own shape gives way to it. */
+internal fun cursorSetting(s: Settings): JsonObject = buildJsonObject {
+    put("style", s.cursorStyle.saved)
+    put("force", s.forceCursorStyle)
+}
 
 /**
  * The terminal's font size: its value beside its name, a slider under them that has the row's width, and the sample.

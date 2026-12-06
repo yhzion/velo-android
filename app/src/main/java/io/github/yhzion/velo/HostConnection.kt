@@ -20,6 +20,8 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
+import io.github.yhzion.velo.ui.CURSOR_SETTING
+import io.github.yhzion.velo.ui.cursorSetting
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
@@ -384,6 +386,7 @@ class HostConnection(
         setting("fontSize", env.settings.fontSize)
         pushLineHeight()
         setting("textContrast", env.settings.textContrast)
+        setting(CURSOR_SETTING, cursorSetting(env.settings))
         // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
         setting("remoteControl", env.settings.remoteControl)
         setting("onScreen", env.onScreen)

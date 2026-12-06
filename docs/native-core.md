@@ -1348,6 +1348,12 @@ feeds it and sends what it returns through the request queue, the take before th
   activity handles a `density` change itself and a font scale change keeps the cores, so
   the app sends the display's scale (Display size, Font size) when it changes. The app
   sends the padding only this way.
+- Setting `cursor{style, force}` (#652): `style` is `block`, `bar` or `underline`, the shape
+  where a program asks for none. Every pane, and each pane made later, sets it as Ghostty's
+  default cursor style (`GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE`, set again after a
+  snapshot restore), so a program's `CSI n SP q` keeps its own shape until `CSI 0 SP q`.
+  With `force` the renderer draws the chosen shape whatever the program asked for. A value
+  with another shape or without `force` changes nothing.
 - Touch down (`paneTouch` action 0, or intent `touch{block}` for a touch the app does not
   pass to `paneTouch`), a key that produces bytes, `sendText`: a take when this client
   does not own the block and the pane's surface is not a preview. No size is sent with

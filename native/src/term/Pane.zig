@@ -80,6 +80,21 @@ pub const Theme = struct {
     palette: []const struct { u8, [3]u8 } = &.{},
 };
 
+/// A cursor shape the person can choose (Appearance › Cursor style, setting `cursor`).
+pub const CursorStyle = enum {
+    block,
+    bar,
+    underline,
+
+    fn ghostty(s: CursorStyle) c.GhosttyCursorStyle {
+        return switch (s) {
+            .block => c.GHOSTTY_CURSOR_STYLE_BLOCK,
+            .bar => c.GHOSTTY_CURSOR_STYLE_BAR,
+            .underline => c.GHOSTTY_CURSOR_STYLE_UNDERLINE,
+        };
+    }
+};
+
 /// pthread mutex/cond (std.Thread.Mutex is gone in Zig 0.17; libc is always linked).
 pub const Lock = struct {
     m: std.c.pthread_mutex_t = .{},
@@ -613,6 +628,11 @@ pub const Pane = struct {
     /// app keeps a still of a preview until it changes (`ui/PaneStill.kt`).
     swaps: std.atomic.Value(u64) = .init(0),
 
+    /// The cursor shape a program that asks for none gets (Appearance › Cursor style), and
+    /// whether it is kept when a program asks for another (Force style, #652).
+    cursor_style: c.GhosttyCursorStyle = c.GHOSTTY_CURSOR_STYLE_BLOCK,
+    cursor_force: bool = false,
+
     /// Theme as last set by Core (re-applied after a snapshot restore).
     theme_fg: ?[3]u8 = null,
     theme_bg: ?[3]u8 = null,
@@ -791,6 +811,7 @@ pub const Pane = struct {
         self.wheel_rem = 0;
         c.ghostty_terminal_free(self.term);
         self.term = term;
+        self.applyCursorStyleLocked();
         // FINISH neither cancels an unseen READY nor re-arms a reveal after a pan.
         if (part == .screen) self.reveal_ready_cursor = true;
         self.applyThemeLocked();
@@ -802,8 +823,20 @@ pub const Pane = struct {
         if (bytes.len == 0) return;
         self.lock.lock();
         defer self.lock.unlock();
+        const screen = self.activeScreenLocked();
         c.ghostty_terminal_vt_write(self.term, bytes.ptr, bytes.len);
+        // Ghostty applies a default cursor shape to the active screen only, and a screen that
+        // becomes active (`CSI ?1049 h`/`l`) keeps the shape it had. Apply it again there: a
+        // shape the program chose stays, because Ghostty applies the default only while the
+        // cursor follows it.
+        if (self.activeScreenLocked() != screen) self.applyCursorStyleLocked();
         self.bump();
+    }
+
+    fn activeScreenLocked(self: *const Pane) c.GhosttyTerminalScreen {
+        var screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+        return screen;
     }
 
     /// Name this pane's threads (the render thread, the core's data stream) after `tag`.
@@ -828,6 +861,30 @@ pub const Pane = struct {
         _ = c.ghostty_terminal_resize(self.term, cols, rows, @max(cell_w_px, 1), @max(cell_h_px, 1));
         self.pointer_off = null; // the lines are divided anew: the rows are others now
         self.bump();
+    }
+
+    /// The cursor shape a program that asks for none gets, and whether it stays when the
+    /// program asks for another (`CSI n SP q`). It is Ghostty's default shape: a program's own
+    /// shape stands until the program resets it (`CSI 0 SP q`), then the chosen one shows.
+    pub fn setCursorStyle(self: *Pane, style: CursorStyle, force: bool) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.cursor_style = style.ghostty();
+        self.cursor_force = force;
+        self.applyCursorStyleLocked();
+        self.wake = true;
+        self.lock.signal();
+    }
+
+    fn applyCursorStyleLocked(self: *Pane) void {
+        _ = c.ghostty_terminal_set(self.term, c.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &self.cursor_style);
+    }
+
+    /// Called with the lock held: the shape the cursor is drawn in when the terminal asks for
+    /// `asked`. With Force style the chosen shape; else the terminal's, which is the program's
+    /// own shape or, when it asked for none, the chosen one.
+    pub fn shownCursorStyle(self: *const Pane, asked: c.GhosttyCursorStyle) c.GhosttyCursorStyle {
+        return if (self.cursor_force) self.cursor_style else asked;
     }
 
     pub fn setTheme(self: *Pane, theme: Theme) void {

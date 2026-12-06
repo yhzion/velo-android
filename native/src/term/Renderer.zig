@@ -1298,7 +1298,7 @@ fn appendCursor(r: *R, colors: c.GhosttyRenderStateColors) !void {
             return .{ .rect = .{ xx, yy, ww, hh }, .uv = @splat(0), .layer = 0, .mode = 0, .color = k };
         }
     }.q;
-    switch (cur.visual_style) {
+    switch (r.pane.shownCursorStyle(cur.visual_style)) {
         c.GHOSTTY_CURSOR_STYLE_BAR => try r.frame.append(r.gpa, solid(x, y, t, ch, rgba(col, 255))),
         c.GHOSTTY_CURSOR_STYLE_UNDERLINE => try r.frame.append(r.gpa, solid(x, y + ch - t, w, t, rgba(col, 255))),
         c.GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => {
@@ -1933,6 +1933,68 @@ test "a cursor on a wide character covers both of its cells" {
     try std.testing.expectEqual(@as(usize, 1), r.frame.items.len);
     try std.testing.expectEqual(@as(f32, 0), r.frame.items[0].rect[0]);
     try std.testing.expectEqual(@as(f32, 1), r.frame.items[0].rect[2]);
+}
+
+test "the chosen cursor style shows where a program asks for none, and Force style keeps it" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10); // cell 6x12: the bar is 1 px wide, the underline 1 px high
+    p.surface_w = 640;
+    p.surface_h = 400;
+    p.write("$ ");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    const Shape = enum { block, bar, underline };
+    const Check = struct {
+        /// The shape of the frame's cursor, the last quad of the frame on an empty cell.
+        fn shape(tt: *TestRenderer) !Shape {
+            const q = tt.r.frame.items[tt.r.frame.items.len - 1];
+            try std.testing.expectEqual(@as(f32, 0), q.mode);
+            try std.testing.expectEqual(@as(f32, 12), q.rect[0]); // the cursor's cell, after "$ "
+            if (q.rect[2] == 6 and q.rect[3] == 12) return .block;
+            if (q.rect[2] == 1 and q.rect[3] == 12) return .bar;
+            if (q.rect[2] == 6 and q.rect[3] == 1) return .underline;
+            return error.UnknownCursor;
+        }
+    };
+
+    _ = try t.frame(null);
+    t.show();
+    try std.testing.expectEqual(Shape.block, try Check.shape(&t)); // today's look
+    // Choosing bar redraws the prompt's cursor on the next frame.
+    p.setCursorStyle(.bar, false);
+    try std.testing.expect(try t.frame(null));
+    try std.testing.expectEqual(Shape.bar, try Check.shape(&t));
+    // A program that asks for a block gets it...
+    p.write("\x1b[2 q");
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.block, try Check.shape(&t));
+    // ...unless Force style keeps the chosen shape.
+    p.setCursorStyle(.bar, true);
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.bar, try Check.shape(&t));
+    p.write("\x1b[4 q");
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.bar, try Check.shape(&t));
+    // Force off again: the program's last shape stands until it resets it.
+    p.setCursorStyle(.bar, false);
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.underline, try Check.shape(&t));
+    p.write("\x1b[0 q");
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.bar, try Check.shape(&t));
+    // Underline likewise: chosen while the cursor follows the default, kept by Force.
+    p.setCursorStyle(.underline, false);
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.underline, try Check.shape(&t));
+    p.write("\x1b[6 q");
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.bar, try Check.shape(&t));
+    p.setCursorStyle(.underline, true);
+    p.write("\x1b[2 q");
+    _ = try t.frame(null);
+    try std.testing.expectEqual(Shape.underline, try Check.shape(&t));
 }
 
 /// A glyph source that counts what it is asked to draw: every glyph is a full cell of ink.
