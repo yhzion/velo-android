@@ -1,14 +1,23 @@
 package io.github.yhzion.velo.ui
 
+import android.app.Application
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.ui.theme.Status
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/** A scan asks the core's QR rule (#659), which [ShadowVeloCore] answers here from the rule's own rows. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
 class HostDialogsTest {
 
     @Test
@@ -83,7 +92,7 @@ class HostDialogsTest {
         for (text in listOf(
             "https://host.example.net:", "https://host.example.net:abc", "https://host.example.net:0",
             "https://host.example.net:65536", "ftp://host.example.net", "ssh://host.example.net",
-            "https://user@host.example.net", "https:///host.example.net",
+            "https://-user@host.example.net", "https:///host.example.net",
             "host example", "unix://tmp/rex.sock", "https://[2001:db8::1",
         )) {
             val typed = RemoteAddressInput(text)

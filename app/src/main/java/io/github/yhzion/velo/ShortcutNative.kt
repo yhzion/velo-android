@@ -13,7 +13,12 @@ object ShortcutNative {
 
     /** The address of [session] of the saved [remote], or of its [tab]; null when an id is not one an address may carry. */
     @JvmStatic external fun address(remote: String, session: String, tab: String?): String?
-    /** The target [address] names, as `{"remote","session","tab"}`; null for text that is not such an address. */
+    /**
+     * The address of a shortcut that opens a new tab on the saved [remote] (#671), in its [session] (null: where New
+     * Tab would); null when an id is not one an address may carry.
+     */
+    @JvmStatic external fun newTabAddress(remote: String, session: String?): String?
+    /** The target [address] names, as `{"remote","session","tab","new_tab"}`; null for text that is not such an address. */
     @JvmStatic external fun parse(address: String): String?
     /** What opening a shortcut does next and what a gone target offers, for [input] ([ShortcutInput]); null for input not of its shape. */
     @JvmStatic external fun open(input: String): String?

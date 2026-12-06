@@ -79,20 +79,27 @@ import kotlinx.coroutines.flow.first
 
 /*
  * The minimap at the caption's end while the shown tab is zoomed (#141): a cell per pane, where the layout puts it
- * without the zoom, the floating ones over it as they float over the panes (#158), the zoomed one filled. A tap opens
- * a larger picker above the caption, a horizontal swipe zooms the next or previous pane. Only the composables at the
- * end touch Compose; the rules above them are tested.
+ * without the zoom, the floating ones over it as they float over the panes (#158), the zoomed one filled. On a folded
+ * screen the minimized panes follow, as capsules along its foot (#667). A tap opens a larger picker above the caption,
+ * a horizontal swipe zooms the next or previous pane. Only the composables at the end touch Compose; the rules above
+ * them are tested.
  */
 
 /**
- * A pane of a zoomed tab: its [rect] in a unit square, whether it is [floating] over the tiled ones, and the [alert]
- * of a report not yet seen. Its name is not here: the caption holds this all the time, and a hidden pane's title
- * can change many times a second, so only the open picker reads it ([zoomPaneName]).
+ * A pane of a zoomed tab: its [rect] in a unit square, whether it is [floating] over the tiled ones or [minimized],
+ * and the [alert] of a report not yet seen. Its name is not here: the caption holds this all the time, and a hidden
+ * pane's title can change many times a second, so only the open picker reads it ([zoomPaneName]).
  */
-internal data class ZoomCell(val block: String, val rect: PaneRect, val alert: TabIndicator?, val floating: Boolean = false)
+internal data class ZoomCell(
+    val block: String, val rect: PaneRect, val alert: TabIndicator?, val floating: Boolean = false, val minimized: Boolean = false,
+)
 
-/** The zoomed [tab] as its minimap draws it: the [zoomed] pane among [cells], in layout order, the floating ones last. */
-internal data class ZoomMap(val tab: String, val zoomed: String, val cells: List<ZoomCell>) {
+/**
+ * The zoomed [tab] as its minimap draws it: the [zoomed] pane among [cells], in layout order, the floating ones after
+ * the tiled ones and the minimized ones last. [fullScreen] is the pane the tab is zoomed on for every device; [zoomed]
+ * is another one only while a minimized pane is open on this device alone ([chooseZoomed]).
+ */
+internal data class ZoomMap(val tab: String, val zoomed: String, val cells: List<ZoomCell>, val fullScreen: String = zoomed) {
     /** The zoomed pane's number, from 1, as the pane menu numbers it ([paneLabel]): the tiled panes come first. */
     val number: Int get() = cells.indexOfFirst { it.block == zoomed } + 1
     val count: Int get() = cells.size
@@ -107,12 +114,16 @@ internal data class ZoomMap(val tab: String, val zoomed: String, val cells: List
     fun swiped(dx: Float, rtl: Boolean): String = step(if ((dx < 0f) != rtl) 1 else -1)
 }
 
+/** How much of the minimap's height the minimized panes' capsules take at its foot. */
+private const val MinimizedStrip = 0.25f
+
 /**
  * The rectangles of [window]'s panes in a unit square: the tiled ones as [paneRects] lays them out without the zoom
- * and without gaps, then the floating ones in their own boxes, kept inside the square. [rtl] mirrors them, as the
- * panes are drawn.
+ * and without gaps, then the floating ones in their own boxes, kept inside the square, then [minimized], the blocks of
+ * its minimized panes to list, side by side in a strip at its foot in their order, over the tiled ones as their
+ * capsules lie over the panes. [rtl] mirrors them, as the panes are drawn.
  */
-internal fun zoomCells(window: WindowInfo, rtl: Boolean): List<PaneRect> {
+internal fun zoomCells(window: WindowInfo, rtl: Boolean, minimized: List<String> = emptyList()): List<PaneRect> {
     val tiled = paneRects(window.copy(zoomed = null), 1f, 1f, 0f, rtl)
     val placed = tiled.mapTo(mutableSetOf()) { it.block }
     val floating = window.floating.filter { it.block !in placed }.distinctBy { it.block }.map { f ->
@@ -122,22 +133,50 @@ internal fun zoomCells(window: WindowInfo, rtl: Boolean): List<PaneRect> {
         val bottom = (f.y + f.h).coerceIn(top, 1f)
         if (rtl) PaneRect(f.block, 1f - right, top, 1f - left, bottom) else PaneRect(f.block, left, top, right, bottom)
     }
-    return tiled + floating
+    floating.mapTo(placed) { it.block }
+    val stashed = minimized.filter { it !in placed }.distinct()
+    val across = 1f / stashed.size.coerceAtLeast(1)
+    val capsules = stashed.mapIndexed { i, block ->
+        val left = i * across
+        val right = (i + 1) * across
+        if (rtl) PaneRect(block, 1f - right, 1f - MinimizedStrip, 1f - left, 1f) else PaneRect(block, left, 1f - MinimizedStrip, right, 1f)
+    }
+    return tiled + floating + capsules
 }
 
 /**
- * The minimap of [window], or null while it is not zoomed on one of its panes, tiled or floating. [alert] gives the
- * report of a pane not yet seen ([TabActivity.badge] of its [paneRow]). The zoomed pane is on screen, so its cell
- * shows none.
+ * The minimap of [window], or null while it is not zoomed on one of its panes, tiled or floating. On a folded screen
+ * it lists [minimized] too, the minimized panes that can be opened on this device alone, after the others (#667);
+ * [local] is the one of them open so now, which the minimap then shows as the zoomed one. [alert] gives the report
+ * of a pane not yet seen ([TabActivity.badge] of its [paneRow]). The panes on screen show none.
  */
-internal fun zoomMap(window: WindowInfo, rtl: Boolean, alert: (String) -> TabIndicator?): ZoomMap? {
-    val zoomed = window.zoomed ?: return null
-    val rects = zoomCells(window, rtl)
-    if (rects.none { it.block == zoomed }) return null
-    val floating = window.floating.mapTo(mutableSetOf()) { it.block } - window.layout?.blocks().orEmpty().toSet()
+internal fun zoomMap(
+    window: WindowInfo, rtl: Boolean, minimized: List<String> = emptyList(), local: String? = null, alert: (String) -> TabIndicator?,
+): ZoomMap? {
+    val fullScreen = window.zoomed ?: return null
+    val rects = zoomCells(window, rtl, minimized)
+    if (rects.none { it.block == fullScreen }) return null
+    val tiled = window.layout?.blocks().orEmpty().toSet()
+    val floating = window.floating.mapTo(mutableSetOf()) { it.block } - tiled
+    val stashed = minimized.toSet() - tiled - floating
+    val zoomed = local?.takeIf { it in stashed } ?: fullScreen
     return ZoomMap(window.id, zoomed, rects.map { r ->
-        ZoomCell(r.block, r, if (r.block == zoomed) null else alert(r.block), floating = r.block in floating)
-    })
+        val shown = r.block == zoomed || r.block == fullScreen
+        ZoomCell(r.block, r, if (shown) null else alert(r.block), floating = r.block in floating, minimized = r.block in stashed)
+    }, fullScreen)
+}
+
+/**
+ * Opens [block], the pane [map]'s minimap or its picker chose. A minimized one opens on this device alone, as the
+ * local view ([viewLocal]): nothing is sent, so no other device's layout changes (#667). Any other is zoomed with
+ * [zoom], for every device, as before; the local view open closes for it, and the pane already zoomed for every
+ * device is not asked for again.
+ */
+internal fun chooseZoomed(map: ZoomMap, block: String, viewLocal: (String?) -> Unit, zoom: (String) -> Unit) {
+    if (map.cells.any { it.block == block && it.minimized }) return viewLocal(block)
+    if (map.zoomed == map.fullScreen) return zoom(block)
+    viewLocal(null)
+    if (block != map.fullScreen) zoom(block)
 }
 
 /** The name of [block] of [window] in the picker: its pane's alone ([paneRow]), without the tab's label. */
@@ -173,10 +212,10 @@ internal data class PickerBox(val left: Float, val top: Float, val width: Float,
 
 /**
  * The map that [zoomPickerSize] gives [map]: grown for the tiled cells alone, so that a small floating box, or a sliver
- * of one past the pane area, does not grow the whole map.
+ * of one past the pane area, does not grow the whole map. The minimized cells are not on it: they are in a row under it.
  */
 internal fun zoomPickerSize(map: ZoomMap, width: Float, height: Float, least: Float): Pair<Float, Float> =
-    zoomPickerSize(map.cells.filter { !it.floating }.map { it.rect }, width, height, least)
+    zoomPickerSize(map.cells.filter { !it.floating && !it.minimized }.map { it.rect }, width, height, least)
 
 /**
  * Where [cell] lies in the picker's map [width] by [height]: its rectangle scaled to it. A floating cell is at least
@@ -233,14 +272,16 @@ internal fun keepsTarget(box: PickerBox, over: List<PickerBox>, least: Float): B
 /**
  * The cells of [map] that the floating cells drawn over them leave no finger's target in a map [width] by [height]
  * (#171): a tap there takes the floating cell, and so does a screen reader's finger exploring the map. A floating
- * cell lies over the tiled ones and the floating ones before it. The picker lists these in a row under the map.
+ * cell lies over the tiled ones and the floating ones before it. The picker lists these in a row under the map. The
+ * minimized cells are not on the map, so none of them is.
  */
 internal fun zoomCoveredCells(map: ZoomMap, width: Float, height: Float, least: Float): Set<String> {
-    val boxes = map.cells.map { zoomPickerBox(it, width, height, least) }
-    return map.cells.indices.filter { i ->
-        val over = (i + 1 until map.cells.size).filter { map.cells[it].floating }.map { boxes[it] }
+    val cells = map.cells.filter { !it.minimized }
+    val boxes = cells.map { zoomPickerBox(it, width, height, least) }
+    return cells.indices.filter { i ->
+        val over = (i + 1 until cells.size).filter { cells[it].floating }.map { boxes[it] }
         over.isNotEmpty() && !keepsTarget(boxes[i], over, least)
-    }.mapTo(mutableSetOf()) { map.cells[it].block }
+    }.mapTo(mutableSetOf()) { cells[it].block }
 }
 
 /** The minimap's board size: 46 by 30 (`.mini`), its cells 4 inside its edge. */
@@ -258,9 +299,10 @@ private const val TargetDp = 48f
 
 /**
  * The minimap of a zoomed tab ([ZoomMap]) at the caption's end, [height] board units high in board [unit]s, and
- * its picker, which names the panes with [name]. A tap opens the picker above the caption, a horizontal swipe zooms
- * the next or previous pane; both call [onZoom] with the pane to zoom. While it is not [enabled] (no server to send
- * the zoom to) it only shows the panes: it takes no tap or swipe, and an open picker closes. Another tab closes it too.
+ * its picker, which names the panes with [name]. A tap opens the picker above the caption, a horizontal swipe brings
+ * the next or previous pane; both call [onZoom] with the pane to open ([chooseZoomed]). While it is not [enabled] (no
+ * server to send the zoom to) it only shows the panes: it takes no tap or swipe, and an open picker closes. Another tab
+ * closes it too.
  */
 @Composable
 internal fun ZoomMinimap(map: ZoomMap, unit: Dp, height: Float, enabled: Boolean, name: (String) -> String, onZoom: (String) -> Unit) {
@@ -326,20 +368,25 @@ internal fun ZoomMinimap(map: ZoomMap, unit: Dp, height: Float, enabled: Boolean
                     val topLeft = Offset(r.left * size.width + edge, r.top * size.height + edge)
                     val box = Size(r.width * size.width - 2 * edge, r.height * size.height - 2 * edge)
                     if (box.width <= 0f || box.height <= 0f) continue
-                    if (cell.block == map.zoomed) drawRoundRect(fill, topLeft, box, corner)
+                    // A minimized cell is a capsule, as the minimized pane's is.
+                    val round = if (cell.minimized) CornerRadius(box.height / 2) else corner
+                    if (cell.block == map.zoomed) drawRoundRect(fill, topLeft, box, round)
                     else {
-                        // A floating cell hides the lines of the cells under it, as its pane hides theirs.
-                        if (cell.floating) drawRoundRect(ring, topLeft, box, corner)
-                        drawRoundRect(line, topLeft + Offset(edge / 2, edge / 2), Size(box.width - edge, box.height - edge), corner, Stroke(edge))
+                        // A floating cell hides the lines of the cells under it, as its pane hides theirs; so does a
+                        // minimized one, as its capsule lies over the panes.
+                        if (cell.floating || cell.minimized) drawRoundRect(ring, topLeft, box, round)
+                        drawRoundRect(line, topLeft + Offset(edge / 2, edge / 2), Size(box.width - edge, box.height - edge), round, Stroke(edge))
                     }
                 }
                 // The zoomed cell's outline over every cell, in its fill's colour (#183): a floating cell over it hides
                 // its fill, as its pane lies over the full screen one, but not where the full screen pane is.
-                map.cells.firstOrNull { it.block == map.zoomed }?.rect?.let { r ->
+                map.cells.firstOrNull { it.block == map.zoomed }?.let { cell ->
+                    val r = cell.rect
                     val topLeft = Offset(r.left * size.width + edge, r.top * size.height + edge)
                     val box = Size(r.width * size.width - 2 * edge, r.height * size.height - 2 * edge)
+                    val round = if (cell.minimized) CornerRadius((box.height - edge) / 2) else corner
                     if (box.width > edge && box.height > edge) {
-                        drawRoundRect(fill, topLeft + Offset(edge / 2, edge / 2), Size(box.width - edge, box.height - edge), corner, Stroke(edge))
+                        drawRoundRect(fill, topLeft + Offset(edge / 2, edge / 2), Size(box.width - edge, box.height - edge), round, Stroke(edge))
                     }
                 }
                 // The dots over every cell: a floating cell hides no report of a pane under it.
@@ -360,13 +407,13 @@ internal fun ZoomMinimap(map: ZoomMap, unit: Dp, height: Float, enabled: Boolean
     val least = TargetDp + 2 * VeloTheme.medium(PickerCellInset.dp).value
     val (mapW, mapH) = zoomPickerSize(map, VeloTheme.medium(PickerWidth.dp).value, VeloTheme.medium(PickerHeight.dp).value, least)
     val padding = VeloTheme.sizes.overlayPadding
-    // The least height the picker is of use in (#182): its title, a row of cells, and the row under the map when there
-    // is one. With less room on both sides of the caption it opens over it, as it did before.
+    // The least height the picker is of use in (#182): its title, a row of cells, and each row under the map there
+    // is. With less room on both sides of the caption it opens over it, as it did before.
     val textLine = with(density) { VeloTheme.type.caption.lineHeight.toDp() }
     val unitDp = VeloTheme.medium(1.dp)
     val rowUnder = remember(map.cells.map { it.rect to it.floating }, mapW, mapH, least) { zoomCoveredCells(map, mapW, mapH, least).isNotEmpty() }
-    val leastHeight = padding * 2 + textLine + unitDp * 8 + least.dp +
-        (if (rowUnder) unitDp * 14 + textLine + MinimizedCapsuleHeight else 0.dp)
+    val rowsUnder = listOf(rowUnder, map.cells.any { it.minimized }).count { it }
+    val leastHeight = padding * 2 + textLine + unitDp * 8 + least.dp + (unitDp * 14 + textLine + MinimizedCapsuleHeight) * rowsUnder
     // Its end at the minimap's end, above the caption: below it only where there is more room there, as over the
     // keyboard. It does not cover the minimap it came from (#182): no higher than the room, the map scrolls in it.
     val most = VeloTheme.sizes.dialogWidth
@@ -402,7 +449,8 @@ private fun dotTint(dot: TileDot, unread: Color, waiting: Color, failed: Color):
  * the popover scrolls, as the minimized panes' row does, and shows the zoomed cell, at once. A cell the floating ones
  * leave no finger's target ([zoomCoveredCells]) is a capsule in a row under the map instead, as a minimized pane is
  * (#171): a finger picks it there and a screen reader says it there alone. Its strip left on the map still takes a tap,
- * but a screen reader does not say it again.
+ * but a screen reader does not say it again. The minimized panes, which have no place on the map, are capsules in a
+ * row of their own under it, last (#667).
  */
 @Composable
 private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least: Float, name: (String) -> String, onPick: (String) -> Unit) {
@@ -422,7 +470,7 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
     LaunchedEffect(map.zoomed) {
         snapshotFlow { across.viewportSize > 0 && down.viewportSize > 0 }.first { it }
         val (now, nowW, nowH) = shown
-        val cell = now.cells.firstOrNull { it.block == now.zoomed } ?: return@LaunchedEffect
+        val cell = now.cells.firstOrNull { it.block == now.zoomed && !it.minimized } ?: return@LaunchedEffect
         val box = zoomPickerBox(cell, nowW, nowH, least)
         with(density) {
             val middle = (box.left + box.width / 2).dp.toPx()
@@ -440,6 +488,7 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
         Box(Modifier.testTag("minimap-picker-rows").verticalScroll(down)) {
             Box(Modifier.size(width, height)) {
                 for ((index, cell) in map.cells.withIndex()) {
+                    if (cell.minimized) continue
                     val box = zoomPickerBox(cell, mapW, mapH, least)
                     val on = cell.block == map.zoomed
                     val named = name(cell.block)
@@ -479,17 +528,22 @@ private fun ColumnScope.ZoomPicker(map: ZoomMap, mapW: Float, mapH: Float, least
             }
         }
     }
-    if (covered.isNotEmpty()) CoveredCells(map, covered, width, name, onPick)
+    if (covered.isNotEmpty()) PickerCapsules(map, covered, "Under floating panes", "minimap-picker-covered", width, name, onPick)
+    val minimized = map.cells.filter { it.minimized }.mapTo(mutableSetOf()) { it.block }
+    if (minimized.isNotEmpty()) PickerCapsules(map, minimized, "Minimized panes", "minimap-picker-minimized", width, name, onPick)
 }
 
 /**
- * The row under the picker's map: a capsule for each cell of [map] in [covered], in the panes' order, as tall as a
- * minimized pane's ([MinimizedCapsuleHeight]) and named with [name]. It is no wider than the map, [width], and scrolls
- * sideways past it: a wider row would widen the popover, whose end would then leave the minimap's. It opens on the
- * zoomed pane's capsule when that pane is one of them, as the map opens on its cell.
+ * A row under the picker's map, under its [title]: a capsule for each cell of [map] in [blocks], in the panes' order,
+ * as tall as a minimized pane's ([MinimizedCapsuleHeight]) and named with [name]; the row and its capsules are tagged
+ * after [tag]. It is no wider than the map, [width], and scrolls sideways past it: a wider row would widen the popover,
+ * whose end would then leave the minimap's. It opens on the zoomed pane's capsule when that pane is one of them, as
+ * the map opens on its cell.
  */
 @Composable
-private fun CoveredCells(map: ZoomMap, covered: Set<String>, width: Dp, name: (String) -> String, onPick: (String) -> Unit) {
+private fun PickerCapsules(
+    map: ZoomMap, blocks: Set<String>, title: String, tag: String, width: Dp, name: (String) -> String, onPick: (String) -> Unit,
+) {
     val c = VeloTheme.surface
     val sheet = VeloTheme.colors.sheet
     val sizes = VeloTheme.sizes
@@ -506,15 +560,15 @@ private fun CoveredCells(map: ZoomMap, covered: Set<String>, width: Dp, name: (S
         val x = if (rtl) along.maxValue + along.viewportSize - middle else middle
         along.scrollTo(x - along.viewportSize / 2)
     }
-    Text("Under floating panes", Modifier.padding(top = unit * 8, bottom = unit * 6), color = c.secondary, style = VeloTheme.type.caption)
-    Row(Modifier.testTag("minimap-picker-covered").widthIn(max = width).horizontalScroll(along),
+    Text(title, Modifier.padding(top = unit * 8, bottom = unit * 6), color = c.secondary, style = VeloTheme.type.caption)
+    Row(Modifier.testTag(tag).widthIn(max = width).horizontalScroll(along),
         horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact)) {
         for ((index, cell) in map.cells.withIndex()) {
-            if (cell.block !in covered) continue
+            if (cell.block !in blocks) continue
             val on = cell.block == map.zoomed
             val named = name(cell.block)
             Row(
-                Modifier.testTag("minimap-picker-covered-${cell.block}").height(MinimizedCapsuleHeight)
+                Modifier.testTag("$tag-${cell.block}").height(MinimizedCapsuleHeight)
                     .then(if (on) Modifier.onPlaced { zoomedAt = Triple(cell.block, it.positionInParent().x.roundToInt(), it.size.width) } else Modifier)
                     .widthIn(min = TargetDp.dp, max = sizes.menuMinWidth)
                     .background(if (on) c.accent else c.glass, rounded(unit * 7))

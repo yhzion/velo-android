@@ -264,7 +264,7 @@ class MarkAsReadMenuTest {
                             PaneMenu(
                                 window = window, block = block, onDismiss = { target = null }, conn = conn,
                                 onCopyMode = {}, onAutoSplit = {}, onFind = {}, onNotifications = {}, onClose = {},
-                                onCompose = { _, _ -> }, showing = { it }, onMoveToNewTab = {}, onForwardPort = {},
+                                onCloseOthers = { _, _ -> }, onCompose = { _, _ -> }, showing = { it }, onMoveToNewTab = {}, onForwardPort = {},
                             )
                         }
                     }

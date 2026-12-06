@@ -93,6 +93,8 @@ internal fun ActivityRow(
     onTransfer: (() -> Unit)? = null,
     onMarkUnread: () -> Unit,
     onMarkRead: () -> Unit,
+    /** Close Other Tabs ([tabMenu]'s others: the session has another tab) and what it does. */
+    others: Boolean = false, onCloseOthers: () -> Unit = {},
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -138,7 +140,7 @@ internal fun ActivityRow(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.bd)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // The row says the name, unless it only says again what the tile says (#150).
-                        Text(row.name, Modifier.weight(1f).testTag("activity-title-$id").semantics { hideFromAccessibility() },
+                        Text(io.github.yhzion.velo.ui.theme.rememberTitleText(row.title), Modifier.weight(1f).testTag("activity-title-$id").semantics { hideFromAccessibility() },
                             style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         // A tile with a progress pie already shows the work (#250): no dots then.
                         if (rowMark(activity.indicator, tile) == RowMark.Working) {
@@ -169,7 +171,7 @@ internal fun ActivityRow(
         VeloMenu(menu, onDismissRequest = { menu = false }) {
             // Reordering is meaningful only in the session list; transferring is meaningful here too.
             for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null, homeScreen = homeScreen,
-                unread = activity.badge != null)) {
+                unread = activity.badge != null, others = others)) {
                 val (icon, run) = when (item.action) {
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread to onMarkUnread
                     TabAction.MarkRead -> Icons.Default.MarkEmailRead to onMarkRead
@@ -177,10 +179,12 @@ internal fun ActivityRow(
                     TabAction.Transfer -> Icons.Default.DriveFileMove to (onTransfer ?: continue)
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen to onAddToHomeScreen
                     TabAction.Close -> Icons.Default.Close to onClose
+                    TabAction.CloseOthers -> Icons.Default.Close to onCloseOthers
                     else -> continue
                 }
                 val spoken = item.label.takeIf { item.action == TabAction.MarkUnread || item.action == TabAction.MarkRead }
-                VeloMenuItem(item.label, { menu = false; run() }, icon = icon, enabled = item.enabled, destructive = item.action == TabAction.Close,
+                VeloMenuItem(item.label, { menu = false; run() }, icon = icon, enabled = item.enabled,
+                    destructive = item.action == TabAction.Close || item.action == TabAction.CloseOthers,
                     note = item.note, contentDescription = spoken)
             }
         }

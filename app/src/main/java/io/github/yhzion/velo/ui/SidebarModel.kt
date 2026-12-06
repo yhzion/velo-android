@@ -7,6 +7,8 @@ import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.ui.theme.Feel
+import io.github.yhzion.velo.ui.theme.nerdFontIconRuns
+import io.github.yhzion.velo.ui.theme.withoutNerdFontIcons
 
 /**
  * What the sidebar lists under a remote, as pure functions of the core's state: one group per
@@ -18,7 +20,9 @@ import io.github.yhzion.velo.ui.theme.Feel
 enum class CloseControl { X, Swipe }
 
 /**
- * One tab of a session. [name] is the manual label or the lead pane's display title; [folder]
+ * One tab of a session. [name] is the manual label, else the name someone gave the lead pane
+ * (the tab's name follows its lead pane's, #665), else that pane's display title, without Nerd Font icons;
+ * [title] is the same with them, for the places that draw a title with them (#670). [folder]
  * is that pane's directory and [program] what it runs ("" when that is not known). [panes]
  * counts the panes the tab draws; [minimized] says it has more that are not drawn and still
  * run, how many is not known. [ownLabel] is the label the user gave ("" for the server's automatic
@@ -49,8 +53,10 @@ data class TabRow(
     val progress: Int? = null,
     /** A pane-only row must not inherit a reminder on the enclosing tab. */
     val pane: Boolean = false,
+    /** [name] with its Nerd Font icons, which only a title's text draws ([rememberTitleText]) (#670). */
+    val title: String = name,
 ) {
-    /** The shown tab's row carries an X; any other row shows Close after a left swipe. */
+    /** The shown tab's row carries an X; any other row shows Rename and Close after a left swipe ([TabSwipeRules]). */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
 }
 
@@ -117,8 +123,8 @@ private val CodexSpinner = Regex("""(?<!\S)[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\s
 private val CodexActionPrefix = Regex("""^(● )?\[ [.!] ] Action Required(?=\s|$)""")
 // omp's title starts with its π, its state (a braille spinner frame, ⁝ or >) and a Nerd Font
 // icon of the task, as in "π ⠼ <icon> ISSUE: ...". The sidebar draws omp's mark and the activity
-// in their own places, and the app's text font has no Nerd Font icons.
-private val OmpTitlePrefix = Regex("""^π\s+(?:[\u2800-\u28ff⁝⋮:>]\s+)?[\x{E000}-\x{F8FF}\x{F0000}-\x{10FFFD}]?\s*""")
+// in their own places; the icon stays in the row's title, drawn in the terminal's Nerd Font, and leaves its name (#670).
+private val OmpTitlePrefix = Regex("""^π\s+(?:[\u2800-\u28ff⁝⋮:>]\s+)?""")
 // OpenCode titles a session "OC | <session title>" and a plugin's screen "OC | <id>"; its home
 // screen is "OpenCode", which the program-name check already skips.
 private val OpenCodeTitlePrefix = Regex("""^OC \| """)
@@ -165,23 +171,29 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
         else -> osc
     }
     val own = ownTabLabel(label)
-    // A pane's own label, which the core sends in its title's place while its terminal has no title: a user's label
-    // names the pane before its program does, as a tab's label names the tab (#236). One made from an ID does not, nor
-    // Rex's "shell", which most blocks no one labelled have.
-    val paneLabel = if (pane && titleIsLabel) ownTabLabel(title.singleLine()).takeUnless { it == "shell" }.orEmpty() else ""
+    // A pane's given name ([TabInfo.givenName]) names the pane before its program does, as a tab's label names the tab
+    // (#236), and keeps doing so while the program titles the terminal (#665); a tab with no label of its own takes
+    // its lead pane's. The title stays the terminal's, so its signs (a Codex spinner) still show.
+    val paneLabel = givenName.singleLine()
     // Codex's OSC title includes the thread and any action-required prefix. The
     // structured title can instead name a task, even when that thread is available.
     val reported = statusTitle.singleLine()
-    val titles = if (agent == TabAgent.Codex) listOf(subject, reported) else listOf(reported, subject)
-    val topic = titles.firstOrNull {
-        it.isNotEmpty() && agent?.matchesProgramName(it) != true &&
-            (agent != TabAgent.Codex || !CodexActionPrefix.matches(it))
+    // The name with its Nerd Font icons is the row's title (#670). The name leaves them out, for the places that
+    // cannot draw them, and a text that is only icons gives way to the next, as an empty one does.
+    fun named(clean: (String) -> String): String {
+        val titles = (if (agent == TabAgent.Codex) listOf(subject, reported) else listOf(reported, subject)).map(clean)
+        val topic = titles.firstOrNull {
+            it.isNotEmpty() && agent?.matchesProgramName(it) != true &&
+                (agent != TabAgent.Codex || !CodexActionPrefix.matches(it))
+        }
+        return clean(own).ifEmpty { clean(paneLabel) }.ifEmpty { topic.orEmpty() }.ifEmpty { clean(statusSummary.singleLine()) }
+            .ifEmpty { titles.firstOrNull { it.isNotEmpty() }.orEmpty() }
+            .ifEmpty { agent?.label.orEmpty() }.ifEmpty { executable.takeUnless(VersionName::matches).orEmpty() }
+            // Only Rex's "shell" gets this far as a label: a given one named the row first ([paneLabel]).
+            .ifEmpty { title.takeIf { titleIsLabel }?.singleLine()?.let(::ownTabLabel)?.let(clean).orEmpty() }.ifEmpty { if (program.isEmpty() && !pane) "Tab" else "Terminal" }
     }
-    val name = own.ifEmpty { paneLabel }.ifEmpty { topic.orEmpty() }.ifEmpty { statusSummary.singleLine() }
-        .ifEmpty { titles.firstOrNull { it.isNotEmpty() }.orEmpty() }
-        .ifEmpty { agent?.label.orEmpty() }.ifEmpty { executable.takeUnless(VersionName::matches).orEmpty() }
-        // Only a tab gets this far with its lead pane's label: a pane's own row took it first ([paneLabel]).
-        .ifEmpty { title.takeIf { titleIsLabel }?.singleLine()?.let(::ownTabLabel).orEmpty() }.ifEmpty { if (program.isEmpty() && !pane) "Tab" else "Terminal" }
+    val display = named { it }
+    val name = if (nerdFontIconRuns(display).isEmpty()) display else named(::withoutNerdFontIcons)
     val mark = when (activity) {
         "working" -> TabIndicator.Working
         "blocked" -> blockedIndicator(kind)
@@ -194,7 +206,7 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
         }
     }
     return TabRow(session, id, name, cwd, hint, program, panes, minimized, activity, own, shown,
-        since, mark, block, terminalBlocks, kind, others, progress, pane)
+        since, mark, block, terminalBlocks, kind, others, progress, pane, display)
 }
 
 /** What names a pane's program: its [icon] hint, else its [program]'s file name; null when neither says. */
@@ -226,7 +238,7 @@ internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): Ta
         terminalBlocks = (tabBlocks(this) + minimizedBlocks).distinct(),
         program = info?.program.orEmpty(), title = info?.title.orEmpty(), cwd = info?.cwd.orEmpty(),
         activity = info?.activity ?: "idle", since = info?.since, statusTitle = info?.statusTitle.orEmpty(),
-        kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true,
+        kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true, givenName = info?.givenName.orEmpty(),
         statusSummary = info?.statusSummary.orEmpty(), progress = info?.progress)
         .row(state, session, shown, others = otherPanePrograms(state, this, lead))
 }
@@ -243,15 +255,14 @@ private fun BlockInfo?.asPane(tab: String, block: String?): TabInfo =
     TabInfo(tab, icon = this?.icon, block = block, terminalBlocks = listOfNotNull(block),
         program = this?.program.orEmpty(), title = this?.title.orEmpty(), cwd = this?.cwd.orEmpty(),
         activity = this?.activity ?: "idle", since = this?.since, statusTitle = this?.statusTitle.orEmpty(),
-        kind = this?.kind, reportedIdle = this?.reportedIdle == true, titleIsLabel = this?.titleIsLabel == true,
+        kind = this?.kind, reportedIdle = this?.reportedIdle == true, titleIsLabel = this?.titleIsLabel == true, givenName = this?.givenName.orEmpty(),
         statusSummary = this?.statusSummary.orEmpty(), progress = this?.progress)
 
 /**
  * What a pane whose block is [info] is called on its own, by one rule wherever one pane is named (#208): its row's
- * name ([paneRow]), with no label of its tab's. That is its block's label while its terminal has no title (the core
- * sends the label in the title's place, [BlockInfo.titleIsLabel]) (#236), but not one the server makes from an ID
- * ("Block 9ac42573", [ownTabLabel]) (#198) or Rex's "shell", else what its program reports (its title or its status), else the agent's or the
- * program's name, else "Terminal" (#181, #198). It needs the live block, with its title: not the steady state's. The minimap's picker, its covered panes' row, the
+ * name ([paneRow]), with no label of its tab's. That is the name someone gave it ([BlockInfo.givenName]), else what its
+ * program reports (its title or its status), else the agent's or the program's name, else "Terminal" (#181, #198).
+ * It needs the live block, with its title: not the steady state's. The minimap's picker, its covered panes' row, the
  * palette, the hardware keys' pane picker, the close question, a move's ghost and a minimized pane's capsule say it.
  */
 internal fun paneName(info: BlockInfo?): String = info.asPane("", null).derivedRow("", shown = false, pane = true, others = emptyList()).name
@@ -533,6 +544,75 @@ fun closeTabQuestion(name: String, program: String, panes: Int, minimized: Boole
     }
 }
 
+/** [names] as [spoken] says them, or its first three and how many more: "vim, htop, less and 2 more". */
+private fun spokenShort(names: List<String>): String =
+    if (names.size <= 3) spoken(names) else names.take(3).joinToString(", ") + " and ${names.size - 3} more"
+
+/** What [programs] still run, as [closeTabQuestion] names them: not a shell, and not one not known (null or ""). */
+private fun stillRunning(programs: List<String?>): String? {
+    val named = programs.filterNotNull().filter { it.isNotEmpty() && !isShell(it) }.distinct()
+    return when {
+        named.isEmpty() -> null
+        named.size == 1 -> "${named[0]} is still running"
+        else -> "${spokenShort(named)} are still running"
+    }
+}
+
+/**
+ * What to ask before Close Other Tabs closes the tabs [others] (#663): them by name, each in “ ” (a name is free text
+ * and may hold a comma or "and"), and the programs they still run and their minimized panes as [closeTabQuestion]
+ * names them. Null when there is no other tab.
+ */
+fun closeOtherTabsQuestion(others: List<TabRow>): String? {
+    if (others.isEmpty()) return null
+    val names = spokenShort(others.map { "“${it.name}”" })
+    val what = if (others.size == 1) "the other tab, $names" else "the ${others.size} other tabs, $names"
+    val running = stillRunning(others.flatMap { listOf(it.program) + it.others })
+    val minimized = if (others.size == 1) "its minimized panes" else "their minimized panes"
+    return when {
+        others.none { it.minimized } -> if (running != null) "Close $what? $running." else "Close $what?"
+        running != null -> "Close $what? $running, and so are $minimized."
+        else -> "Close $what? ${minimized.replaceFirstChar(Char::uppercase)} are still running."
+    }
+}
+
+/**
+ * What to ask before Close Other Panes closes the other panes of a tab (#663), given what each of them runs
+ * ([programs], one per pane, null where it is not known): how many, and the programs still running, a shell not
+ * among them. [minimized] of them sit in minimized layers and run unseen: how many is said, as [closeOtherTabsQuestion]
+ * says a tab's minimized panes. Null when there is no other pane.
+ */
+fun closeOtherPanesQuestion(programs: List<String?>, minimized: Int = 0): String? {
+    if (programs.isEmpty()) return null
+    val one = programs.size == 1
+    val what = if (one) "the other pane" else "the ${programs.size} other panes"
+    val running = stillRunning(programs)
+    val end = if (one) "its process will end" else "their processes will end"
+    val unseen = when {
+        minimized <= 0 -> null
+        one -> "it is minimized"
+        minimized == 1 -> "1 of them is minimized"
+        else -> "$minimized of them are minimized"
+    }
+    return when {
+        unseen == null -> "Close $what? ${running ?: end.replaceFirstChar(Char::uppercase)}."
+        running != null -> "Close $what? $running, and $unseen."
+        else -> "Close $what? ${unseen.replaceFirstChar(Char::uppercase)}, and $end."
+    }
+}
+
+/** The tabs of [session] but [keep], in the session's order; null when [keep] is not one of them. */
+internal fun otherTabs(state: UiState, session: String, keep: String): List<TabRow>? {
+    val ids = sessionTabOrder(state, session).ifEmpty { if (session == state.session) state.windows.map { it.id } else emptyList() }
+    return if (keep in ids) ids.filter { it != keep }.mapNotNull { tabOf(state, session, it) } else null
+}
+
+/** The panes of [w] but [keep], drawn or minimized; null when [keep] is not one of them. */
+internal fun otherPanes(w: WindowInfo, keep: String): List<String>? {
+    val blocks = (tabBlocks(w) + w.minimizedBlocks).distinct()
+    return if (keep in blocks) blocks - keep else null
+}
+
 /**
  * What to ask before closing a session, always: how many tabs end with it. [tabs] null means
  * they are not known, so no number is claimed; 0 is a session that really has none.
@@ -544,12 +624,46 @@ fun closeSessionQuestion(label: String, tabs: Int?): String = when (tabs) {
     else -> "Close $label? $tabs tabs will end."
 }
 
+/** What closing a session's last tab does (Appearance › Interface › Closing last tab, #661); kept on this phone only. */
+enum class LastTabClose(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label on the control. */
+    val label: String,
+) {
+    KeepSession("keep", "Keep the session"), CloseSession("close", "Close the session");
+
+    companion object {
+        /** The choice a saved value stands for; a missing or unknown one is [KeepSession]. */
+        fun parse(value: String?): LastTabClose = entries.firstOrNull { it.saved == value } ?: KeepSession
+    }
+}
+
+/**
+ * What a person's close of the tab [tab] of [session] acts on. With [lastTab] at [LastTabClose.CloseSession] the
+ * session's only tab, as the state knows it now, stands for its session: the close asks the session's question
+ * ([closeSessionQuestion]) first, always, since another device may have added a tab meanwhile. Otherwise, and when
+ * the session's tabs are not known, it is the tab, asked about or not by [closeTabQuestion].
+ */
+fun tabCloseTarget(state: UiState, session: String, tab: String, lastTab: LastTabClose): CloseTarget {
+    if (lastTab == LastTabClose.CloseSession) {
+        val s = state.sessions.firstOrNull { it.id == session }
+        val tabs = s?.tabs?.map { it.id } ?: if (s != null && session == state.session) state.windows.map { it.id } else null
+        if (tabs == listOf(tab)) return CloseTarget.Session(session)
+    }
+    return CloseTarget.Tab(session, tab)
+}
+
 /** What a close acts on, by its ids: a pane, a tab of a session, or a session. */
 sealed interface CloseTarget {
     data class Pane(val block: String) : CloseTarget
     data class LastPane(val session: String, val tab: String, val block: String) : CloseTarget
     data class Tab(val session: String, val tab: String) : CloseTarget
     data class Session(val session: String) : CloseTarget
+    /** Every tab of [session] but [tab] (#663). */
+    data class OtherTabs(val session: String, val tab: String) : CloseTarget
+    /** Every pane of the tab [tab] of [session] but [block] (#663). */
+    data class OtherPanes(val session: String, val tab: String, val block: String) : CloseTarget
 }
 
 /**
@@ -579,6 +693,17 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
         ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized, it.others, unread(it)) ?: "Close ${it.name}?" }
     is CloseTarget.Session -> state.sessions.firstOrNull { it.id == target.session }
         ?.let { closeSessionQuestion(it.label.ifEmpty { "Session" }, sessionTabs(state, it.id)) }
+    is CloseTarget.OtherTabs -> state.takeIf { it.status == "connected" }
+        ?.let { otherTabs(it, target.session, target.tab) }
+        ?.let(::closeOtherTabsQuestion)
+    is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }
+        ?.takeIf { state.status == "connected" && state.session == target.session }
+        ?.let { w ->
+            otherPanes(w, target.block)?.let { others ->
+                val drawn = tabBlocks(w)
+                closeOtherPanesQuestion(others.map { b -> state.blocks[b]?.let { programHint(it.icon, it.program) } }, others.count { it !in drawn })
+            }
+        }
 }
 
 /**
@@ -587,10 +712,11 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
  * draws ([active]). Closing any other tab or session only edits the list, and the sidebar stays.
  */
 fun closeChangesThePanes(state: UiState, active: Boolean, target: CloseTarget): Boolean = active && when (target) {
-    is CloseTarget.Pane -> true
+    is CloseTarget.Pane, is CloseTarget.OtherPanes -> true
     is CloseTarget.LastPane -> state.session == target.session && shownTabId(state) == target.tab
     is CloseTarget.Tab -> state.session == target.session && shownTabId(state) == target.tab
     is CloseTarget.Session -> state.session == target.session
+    is CloseTarget.OtherTabs -> state.session == target.session && shownTabId(state) != target.tab
 }
 
 /** What a rename acts on, by its ids. */
@@ -598,42 +724,66 @@ sealed interface RenameTarget {
     data class OfRemote(val id: String) : RenameTarget
     data class OfSession(val session: String) : RenameTarget
     data class OfTab(val session: String, val tab: String) : RenameTarget
+    /** The pane [block] of [session] (#665). */
+    data class OfPane(val session: String, val block: String) : RenameTarget
 }
 
 /**
  * The text a rename dialog starts with, whichever control opened it: the name the unit really
  * has. That is the label [saved] holds for a remote, the server's label of a session, and the
- * label the user gave a tab ([ownTabLabel]); "" when it has none. Never a word the screen only
- * draws in a name's place ("Remote", "Session", the program a tab runs), which Rename would save.
+ * label the user gave a tab ([ownTabLabel]) or a pane ([BlockInfo.givenName]); "" when it has none. Never a word the
+ * screen only draws in a name's place ("Remote", "Session", the program a tab runs, a pane's title), which Rename
+ * would save.
  */
 fun renameText(target: RenameTarget, saved: List<Remote>, state: UiState): String = when (target) {
     is RenameTarget.OfRemote -> saved.firstOrNull { it.id == target.id }?.label
     is RenameTarget.OfSession -> state.sessions.firstOrNull { it.id == target.session }?.label
     is RenameTarget.OfTab -> tabOf(state, target.session, target.tab)?.ownLabel
+    is RenameTarget.OfPane -> state.blocks[target.block]?.givenName
 }.orEmpty()
 
-/**
- * Whether a tab row shows Close after a horizontal drag of [dragPx] (left is negative): a
- * left swipe past [thresholdPx] shows it, a right swipe past it hides it, less changes nothing.
- */
-fun closeRevealed(shown: Boolean, dragPx: Float, thresholdPx: Float): Boolean = when {
-    dragPx <= -thresholdPx -> true
-    dragPx >= thresholdPx -> false
-    else -> shown
+/** Where a tab row's drag leaves it if it is let go now ([TabSwipeRules.step]). [code] is what crosses JNI (`Place` in `sidebar/TabSwipe.zig`). */
+enum class TabSwipe(val code: Int) {
+    /** No buttons. */
+    Hidden(0),
+    /** Rename and Close at the row's end. */
+    Buttons(1),
+    /** Letting go closes the tab. */
+    Close(2);
+
+    companion object {
+        /** The place a code stands for; an unknown one is [Hidden]. */
+        fun ofCode(code: Int) = entries.firstOrNull { it.code == code } ?: Hidden
+    }
 }
 
+/** A tab row's drag moving on: where letting go would leave the row ([place]), and what the finger feels ([feel]; null for nothing). */
+data class TabSwipeStep(val place: TabSwipe, val feel: Feel?)
+
+/** The step in the core's code ([io.github.yhzion.velo.core.VeloCore.tabSwipe]): the place's code plus four times the feel's. */
+fun tabSwipeStep(code: Int): TabSwipeStep = TabSwipeStep(TabSwipe.ofCode(code and 3), when (code shr 2) {
+    1 -> Feel.ThresholdOn
+    2 -> Feel.ThresholdOff
+    else -> null
+})
+
 /**
- * What a finger feels as a tab row's swipe goes from [beforePx] to [afterPx]: the place where letting go would
- * change whether Close shows ([closeRevealed]), crossed one way or back (#309).
+ * The rule of a tab row's swipe (#309, #662; `native/src/sidebar/TabSwipe.zig`): a left swipe past the reveal point shows
+ * Rename and Close, one that goes on past the full point closes the tab when it is let go there, a right swipe hides the
+ * buttons. The app's is the core's ([NativeTabSwipeRules]); a JVM test, which cannot load the core, gives its own.
  */
-fun revealFeel(shown: Boolean, beforePx: Float, afterPx: Float, thresholdPx: Float): Feel? {
-    val was = closeRevealed(shown, beforePx, thresholdPx)
-    val now = closeRevealed(shown, afterPx, thresholdPx)
-    return when {
-        !was && now -> Feel.ThresholdOn
-        was && !now -> Feel.ThresholdOff
-        else -> null
-    }
+interface TabSwipeRules {
+    /**
+     * The drag of a row that shows its buttons ([shown]) or not moves from [fromPx] to [toPx] (left negative), on a row
+     * [widthPx] wide whose reveal point is [revealPx].
+     */
+    fun step(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): TabSwipeStep
+}
+
+/** The core's swipe rule ([io.github.yhzion.velo.core.VeloCore.tabSwipe]). */
+object NativeTabSwipeRules : TabSwipeRules {
+    override fun step(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float) =
+        tabSwipeStep(io.github.yhzion.velo.core.VeloCore.tabSwipe(shown, fromPx, toPx, revealPx, widthPx))
 }
 
 // The buttons of a row repeat on every row, so a screen reader needs the row's name in each of

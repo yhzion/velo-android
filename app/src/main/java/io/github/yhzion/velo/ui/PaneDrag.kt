@@ -939,13 +939,14 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
 
 /**
  * A notice in a glass capsule over the panes: its [text], and a [button] that runs [onClick] where it has one. The
- * notice of a pane move ([UndoNotice]) and of a close ([UndoCloseNotice]) share it.
+ * notice of a pane move ([UndoNotice]) and of a close ([UndoCloseNotice]) share it. Its text is a polite live region
+ * while [live]: not where it only moved, and was read where it first showed ([liveNotice]).
  */
 @Composable
-internal fun NoticeRow(modifier: Modifier, text: String, button: String?, onClick: () -> Unit) {
+internal fun NoticeRow(modifier: Modifier, text: String, button: String?, live: Boolean = true, onClick: () -> Unit) {
     val sizes = VeloTheme.sizes
     Row(modifier.height(sizes.capsule).glass(), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f, fill = false).padding(horizontal = sizes.rowPadding).semantics { liveRegion = LiveRegionMode.Polite },
+        Text(text, Modifier.weight(1f, fill = false).padding(horizontal = sizes.rowPadding).semantics { if (live) liveRegion = LiveRegionMode.Polite },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
     }

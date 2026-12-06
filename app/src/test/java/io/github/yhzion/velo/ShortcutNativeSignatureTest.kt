@@ -33,8 +33,9 @@ class ShortcutNativeSignatureTest {
 
     @Test fun everyFunctionIsRead() {
         val kotlin = kotlinExternals()
-        assertEquals(setOf("address", "parse", "open", "lateMs"), kotlin.keys)
+        assertEquals(setOf("address", "newTabAddress", "parse", "open", "lateMs"), kotlin.keys)
         assertEquals(listOf("remote", "session", "tab"), kotlin.getValue("address").names)
+        assertEquals(listOf("remote", "session"), kotlin.getValue("newTabAddress").names)
         val exports = Regex("""export fn ${Regex.escape(EXPORT_PREFIX)}""")
         assertEquals(exports.findAll(zigSource()).count(), zigExports().size)
     }
@@ -43,13 +44,15 @@ class ShortcutNativeSignatureTest {
         // The exports are thin: what they pass on is read here, since a JVM test cannot call them.
         val zig = zigSource()
         assertTrue(zig.contains("shortcut.address(gpa, .{ .remote = r, .session = s, .tab = t })"))
+        assertTrue(zig.contains("shortcut.address(gpa, .{ .remote = r, .session = s, .new_tab = true })"))
         assertTrue(zig.contains("const target = shortcut.parse(text) orelse return null;"))
         assertTrue(zig.contains("shortcut.open(gpa, text)"))
         assertTrue(zig.contains("return @intCast(shortcut.late_ms);"))
         val rule = source("../native/src/rex/Shortcut.zig", "native/src/rex/Shortcut.zig")
-        // The target the address names crosses with the field names ShortcutTarget reads.
-        assertTrue(rule.contains("pub const Target = struct {\n    remote: []const u8,\n    session: []const u8,"))
-        assertTrue(rule.contains("    tab: ?[]const u8 = null,\n};"))
+        // The target the address names crosses with the field names ShortcutTarget reads (#671 adds new_tab).
+        val target = Regex("""pub const Target = struct \{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL).find(rule)!!.groupValues[1]
+        assertEquals(listOf("remote: []const u8", "session: ?[]const u8 = null", "tab: ?[]const u8 = null", "new_tab: bool = false"),
+            Regex("""^ {4}(\w+: [^\n]*),$""", RegexOption.MULTILINE).findAll(target).map { it.groupValues[1] }.toList())
         // The library exports this class's functions.
         val build = source("../native/build.zig", "native/build.zig")
         assertTrue(build.contains("Java_io_github_yhzion_velo_ShortcutNative_*;"))
