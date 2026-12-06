@@ -3,6 +3,7 @@ const std = @import("std");
 const ep = @import("Endpoint.zig");
 const Endpoint = ep.Endpoint;
 const Kind = ep.Kind;
+const ep_ports = @import("Ports.zig");
 
 const testing = std.testing;
 
@@ -73,6 +74,7 @@ test "hostHeader omits default ports and brackets IPv6" {
     const rows = [_]struct { input: []const u8, header: []const u8 }{
         .{ .input = "https://h", .header = "h" },
         .{ .input = "https://h:8443", .header = "h:8443" },
+        .{ .input = "https://h:7297", .header = "h:7297" },
         .{ .input = "http://h", .header = "h" },
         .{ .input = "https://[fd7a::1]:8443", .header = "[fd7a::1]:8443" },
         .{ .input = "/tmp/rex.sock", .header = "localhost" },
@@ -101,4 +103,29 @@ test "joinHostPort brackets IPv6 hosts so Go can split them again" {
 test "same compares hosts without case" {
     try testing.expect(Endpoint.same(try ep.parse("https://REX.example"), try ep.parse("rex.example:443")));
     try testing.expect(!Endpoint.same(try ep.parse("/tmp/a.sock"), try ep.parse("/tmp/A.sock")));
+}
+
+test "a locator says whether it names its port; one that does not has the first tried one" {
+    const Parsed = struct { input: []const u8, named: bool, port: u16 };
+    const rows = [_]Parsed{
+        .{ .input = "https://rex.example.ts.net", .named = false, .port = 443 },
+        .{ .input = "rex.example.ts.net", .named = false, .port = 443 },
+        .{ .input = "https://[2001:db8::1]", .named = false, .port = 443 },
+        // An explicit 443 is named: it is dialed as it is, like any other named port.
+        .{ .input = "https://rex.example.ts.net:443", .named = true, .port = 443 },
+        .{ .input = "https://rex.example.ts.net:7297", .named = true, .port = 7297 },
+        .{ .input = "https://rex.example.ts.net:8443", .named = true, .port = 8443 },
+        .{ .input = "http://host", .named = false, .port = 80 },
+        .{ .input = "http://127.0.0.1:7890", .named = true, .port = 7890 },
+        .{ .input = "ssh://me@host", .named = false, .port = 22 },
+        .{ .input = "ssh://me@host:2222", .named = true, .port = 2222 },
+        // A socket path has no port.
+        .{ .input = "/tmp/rex.sock", .named = false, .port = 0 },
+    };
+    for (rows) |row| {
+        const got = try ep.parse(row.input);
+        try testing.expectEqual(row.named, got.port_named);
+        try testing.expectEqual(row.port, got.port);
+        if (!row.named) try testing.expectEqual(ep_ports.primary(got.kind), got.port);
+    }
 }

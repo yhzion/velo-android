@@ -1,9 +1,11 @@
 package rexssh
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -118,4 +120,66 @@ func TestHostNoticeDuringAuthentication(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Hold Ask immediately after publication, before its select can run cancellation cleanup.
+type heldWait struct {
+	context.Context
+	release chan struct{}
+}
+
+func (c heldWait) Done() <-chan struct{} {
+	<-c.release
+	return c.Context.Done()
+}
+
+func TestForgetImmediatelyRetiresQuestionsAndNotices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const locator = "ssh://tester@studio.invalid"
+		target, err := ParseTarget(locator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := NewQueue()
+		p := NewPool("", nil, q) // only construct target state; never open a connection
+		defer p.CloseAll()
+		old := p.target(target).ctx
+		l := &login{p: p, t: target, ctx: old}
+		l.notice("Old notice")
+		defer l.clearNotice()
+		held := heldWait{old, make(chan struct{})}
+		defer close(held.release)
+		prompt := Question{Kind: "prompt", Target: locator, Text: "Code?"}
+		go func() {
+			if _, ok := q.Ask(held, prompt); ok {
+				t.Error("forgotten question received an answer")
+			}
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second) // advance the virtual clock past the notice delay
+		live := q.Pending()
+		if len(live) != 2 || live[0].Kind != "notice" || live[1].Kind != "prompt" {
+			t.Fatalf("before forget: %+v", live)
+		}
+		p.Forget(locator)
+		if stale := q.Pending(); len(stale) != 0 {
+			t.Fatalf("visible after forget: %+v", stale)
+		}
+		if q.Answer(live[1].ID, "old", true) {
+			t.Fatal("accepted answer after forget")
+		}
+		fresh := p.target(target).ctx
+		answer := make(chan string, 1)
+		go func() { text, _ := q.Ask(fresh, prompt); answer <- text }()
+		synctest.Wait()
+		l.notice("Late old notice")
+		if _, ok := q.Ask(old, prompt); ok {
+			t.Fatal("late old question was answered")
+		}
+		time.Sleep(time.Second)
+		live = q.Pending()
+		if len(live) != 1 || live[0].Kind != "prompt" || !q.Answer(live[0].ID, "fresh", true) || <-answer != "fresh" {
+			t.Fatalf("replacement login did not receive its own answer: %+v", live)
+		}
+	})
 }

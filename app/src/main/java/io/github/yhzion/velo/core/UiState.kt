@@ -29,6 +29,11 @@ data class UiState(
     /** The remote's ports this phone forwards (#226), in the order they were made. */
     val forwards: List<ForwardInfo> = emptyList(),
     val canTransferWindow: Boolean = false,
+    /** True while Undo Close can ask the server for what a person closed last back (#631): the server holds it still, on this connection. */
+    val undoCloseAvailable: Boolean = false,
+    val undoCloseId: Long = 0,
+    val settledCloseId: Long = 0,
+    val confirmedCloseId: Long = 0,
     val serverVersion: String? = null,
     val controlApiRevision: Long? = null,
     /** What the server's `server.version` names besides its version (#620): its commit, its own API revision, its platform. */
@@ -129,6 +134,10 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var server = base?.server
         var account = base?.account
         var canTransferWindow = base?.canTransferWindow
+        var undoCloseAvailable = base?.undoCloseAvailable
+        var undoCloseId = base?.undoCloseId
+        var settledCloseId = base?.settledCloseId
+        var confirmedCloseId = base?.confirmedCloseId
         var serverVersion = base?.serverVersion
         var controlApiRevision = base?.controlApiRevision
         var serverCommit = base?.serverCommit
@@ -153,6 +162,10 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "server" -> server = decodeStringElement(descriptor, i)
                 "account" -> account = decodeStringElement(descriptor, i)
                 "canTransferWindow" -> canTransferWindow = decodeBooleanElement(descriptor, i)
+                "undoCloseAvailable" -> undoCloseAvailable = decodeBooleanElement(descriptor, i)
+                "undoCloseId" -> undoCloseId = decodeLongElement(descriptor, i)
+                "settledCloseId" -> settledCloseId = decodeLongElement(descriptor, i)
+                "confirmedCloseId" -> confirmedCloseId = decodeLongElement(descriptor, i)
                 "serverVersion" -> serverVersion = decodeSerializableElement(descriptor, i, idSerializer)
                 "controlApiRevision" -> controlApiRevision = decodeSerializableElement(descriptor, i, revisionSerializer)
                 "serverCommit" -> serverCommit = decodeSerializableElement(descriptor, i, idSerializer)
@@ -176,6 +189,10 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         UiState(status = requireNotNull(status), server = requireNotNull(server),
             account = requireNotNull(account), session = session, window = window, focused = focused,
             canTransferWindow = requireNotNull(canTransferWindow),
+            undoCloseAvailable = requireNotNull(undoCloseAvailable),
+            undoCloseId = requireNotNull(undoCloseId),
+            settledCloseId = requireNotNull(settledCloseId),
+            confirmedCloseId = requireNotNull(confirmedCloseId),
             serverVersion = serverVersion, controlApiRevision = controlApiRevision,
             serverCommit = serverCommit, serverApiRevision = serverApiRevision, serverPlatform = serverPlatform,
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
@@ -192,6 +209,10 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
         private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow",
+            "undoCloseAvailable",
+            "undoCloseId",
+            "settledCloseId",
+            "confirmedCloseId",
             "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }

@@ -344,7 +344,7 @@ class PaneReplyService : Service() {
             ReplyCheck.Changed, ReplyCheck.NotBlocked -> return finish(CHANGED)
             ReplyCheck.Same, ReplyCheck.Unknown -> {}
         }
-        val conn = app.savedConnection(target.remote) ?: return finish("Not sent: the remote is no longer saved on this phone.")
+        val conn = app.savedConnection(target.remote) ?: return finish(replyWithoutConnection(app.saved, target.remote))
         val deadline = SystemClock.uptimeMillis() + CONNECT_WAIT_MS
         fun write(step: Int) {
             var settled = false

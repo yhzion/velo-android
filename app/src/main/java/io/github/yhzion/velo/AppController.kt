@@ -41,6 +41,7 @@ import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.PlaceMemory
 import io.github.yhzion.velo.ui.theme.UiSize
 import kotlinx.serialization.json.Json
 import io.github.yhzion.velo.ui.TapKey
@@ -62,6 +63,9 @@ class Settings(
     var fontSize by mutableStateOf(prefs.getFloat("fontSize", 13f))
         private set
     var font by mutableStateOf(findFont(prefs.getString("font", null)) ?: TerminalFont.JETBRAINS)
+        private set
+    /** Improve text contrast (Appearance → Terminal): text too close to its background in contrast is drawn in a color that reads. On, as in Rex (#653). */
+    var textContrast by mutableStateOf(prefs.getBoolean("textContrast", true))
         private set
     var styleFaces by mutableStateOf(buildMap<FontSlot, TerminalFace> {
         for (slot in FontSlot.entries) {
@@ -219,6 +223,7 @@ class Settings(
 
     fun saveFontSize(v: Float) { fontSize = v; prefs.edit().putFloat("fontSize", v).apply() }
     fun saveFont(v: TerminalFont) { font = v; prefs.edit().putString("font", v.id).apply() }
+    fun saveTextContrast(on: Boolean) { textContrast = on; prefs.edit().putBoolean("textContrast", on).apply() }
     fun saveFace(slot: FontSlot, face: TerminalFace?) {
         styleFaces = if (face == null) styleFaces - slot else styleFaces + (slot to face)
         prefs.edit().putString(slot.preference, face?.id).apply()
@@ -348,8 +353,8 @@ private fun withoutGridKeys(saved: String, remove: (String) -> Boolean): String?
 /**
  * The app-level owner: the global [Settings], the shared [GlyphRasterizer], the [HostStore],
  * the app's Tailscale node (This Device), the SSH pool's secrets and questions, and one
- * [HostConnection] per remote saved on the phone. One remote is active and drawn by the
- * workspace. Main thread only.
+ * [HostConnection] per remote saved on the phone that the user did not disconnect (#630). One remote
+ * is active and drawn by the workspace. Main thread only.
  */
 class AppController(
     context: Context,
@@ -366,6 +371,7 @@ class AppController(
     /** Whether a remote's Rex server is older than the latest Stable (#620): the core's (`native/src/rex/ServerVersion.zig`); a JVM test passes its own. */
     serverVersionRules: ServerVersionRules = NativeServerVersionRules,
 ) {
+    internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
     // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it runs on
@@ -461,7 +467,7 @@ class AppController(
 
     /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
     internal fun updateBackground() =
-        background.update(settings.stayConnected, resumedActivities > 0, saved.size, remotes.all.sumOf { it.state.forwards.size })
+        background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.state.forwards.size })
     init {
         rasterizer.font = settings.font
         rasterizer.setStyleFaces(settings.styleFaces)
@@ -528,6 +534,8 @@ class AppController(
         background = { sshReads.execute(it) },
         post = { main.post(it) },
         handle = sshQuestions::handle,
+        loginsNow = sshQuestions::loginsNow,
+        handleOf = { live, logins -> sshQuestions.handle(live, logins) },
     )
 
     /** [SshNative.init] succeeded: a change of the keys goes to the pool. Set on the setup thread. */
@@ -557,6 +565,19 @@ class AppController(
         if (settings.tailnet && Tailnet.state == TailnetState.Off) startTailnet()
     }
 
+    /**
+     * The places the person visited (#634), with what Compose reads of them. The app's own, as [remotes] is: it lives
+     * through every reconnect and whoever's workspace is drawn, and is saved nowhere. Before [remotes]: each
+     * connection is told of it as it is made.
+     */
+    internal val places = PlaceMemory()
+
+    /**
+     * The ssh logins whose connection the pool is still dropping ([sshLoginClosed]), each with what runs on main once
+     * it ended: a remote is not opened again before that, so the drop cannot reach its new login (#630).
+     */
+    private val sshClosing = HashMap<String, MutableList<() -> Unit>>()
+
     // A node that never ran (no login yet) is not waited for: the system network is the only way.
     private val remotes = RemoteConnections(store) { url, initiallyParked, onConnectivityChanged ->
         val remote = store.remotes().first { it.url == url }
@@ -565,6 +586,7 @@ class AppController(
         // its first status may be the one it starts with, so the poll is not left to a change.
         if (isSshLocator(url)) {
             startSsh()
+            sshQuestions.opened(url)
             main.post { pollSshQuestions() }
         }
         HostConnection(
@@ -580,6 +602,7 @@ class AppController(
                 }
             },
             onForwardsChanged = ::updateBackground,
+            onCloseSettled = closeOffers::settled,
             onServerSaid = { state -> rexServers.seen(remote.id, state, System.currentTimeMillis()) },
             updateActivityTargets = update@{ conn, state ->
                 val targets = activityTargets.update(state.sessions) ?: return@update
@@ -588,6 +611,7 @@ class AppController(
                 conn.watchPanes(targets)
             },
         ).also { conn ->
+            conn.placeVisits = places.visits
             conn.receivePaneReport = { c, report ->
                 val label = saved.firstOrNull { it.id == remote.id }?.label ?: remote.label
                 val alerts = activityTargets.receive(label, c.state.sessions, report)
@@ -598,6 +622,11 @@ class AppController(
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
             conn.receiveUrlOpen = ::receiveUrlOpen
         }
+    }
+
+    init {
+        // Before any sweep can run: the machines of the remotes the user disconnected are not probed (#630).
+        Tailnet.quiet(remotes.saved)
     }
 
     private fun deliver(alerts: List<PaneAlert>, conn: HostConnection) {
@@ -680,11 +709,24 @@ class AppController(
     /** The connection of the row [remote]: a saved remote's, or the removed active one's. */
     fun connectionOf(remote: Remote): HostConnection? = remotes.connectionOf(remote)
 
-    /** The connection of the saved remote [id], for an answer from a notification ([PaneReplyService]); null when it is not saved. */
+    /** The connection of the saved remote [id], for an answer from a notification ([PaneReplyService]); null when it is not saved, or is disconnected (#630). */
     internal fun savedConnection(id: String): HostConnection? = saved.firstOrNull { it.id == id }?.let(::connectionOf)
 
-    /** Make the saved remote at [url] the one the workspace draws. */
-    fun activate(url: String) = remotes.activate(url)
+    /**
+     * Make the saved remote at [url] the one the workspace draws. One the user disconnected is not opened for that:
+     * [connectOffer] asks instead (#630), so nothing is sent to it until the person connects it.
+     */
+    fun activate(url: String) {
+        val remote = remoteWithUrl(saved, url)
+        if (remote?.disconnected == true) {
+            connectOffer = remote
+            return
+        }
+        val before = activeRemote
+        remotes.activate(url)
+        // Another remote became the one drawn: the person went to it, and the place it shows is a visit when it shows (#634).
+        if (activeRemote != before) places.visits.wentToRemote(hostKey(url))
+    }
 
     /** Move the saved remote [id] just before the row [before], or to the end for null (#317). No server is told. */
     fun moveRemote(id: String, before: String?) = remotes.move(id, before)
@@ -694,7 +736,12 @@ class AppController(
      * URL or a scanned QR code. Returns the label of the saved remote that already has [url]
      * (nothing changes), else null. No server is told.
      */
-    fun addRemote(label: String, url: String): String? = remotes.add(label, url)
+    fun addRemote(label: String, url: String): String? {
+        val taken = remotes.add(label, url)
+        // It became the active remote: the person is at its place (#634).
+        if (taken == null && activeRemote?.let { hostKey(it.url) == hostKey(url) } == true) places.visits.wentToRemote(hostKey(url))
+        return taken
+    }
 
     /** The remote just saved by an address form, while its first connection or login finishes. */
     var pairingRemoteId by mutableStateOf(prefs.getString("pairingRemoteId", null))
@@ -733,6 +780,7 @@ class AppController(
         if (pairingRemoteId == id) finishPairing()
         val url = saved.firstOrNull { it.id == id }?.url
         remotes.remove(id)
+        Tailnet.quiet(remotes.saved)
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)
         paneAlerts.removeRemote(id)
         rexServers.forget(id)
@@ -744,6 +792,76 @@ class AppController(
             sshQuestions.removed(url)
             sshReconnectingSince.remove(url)
         }
+    }
+
+    /**
+     * The saved remote that is disconnected and was asked for (#630): its row was tapped, or the palette named it.
+     * While it is set the offer to connect it is on screen ([io.github.yhzion.velo.ui.ConnectRemoteDialog]);
+     * "Not now" clears it ([dismissConnectOffer]). Nothing is sent to the remote meanwhile.
+     */
+    var connectOffer by mutableStateOf<Remote?>(null)
+        private set
+
+    fun dismissConnectOffer() {
+        connectOffer = null
+    }
+
+    /**
+     * Close the connection of the saved remote [id] and keep it on this phone (#630): its row, its name and icon, its
+     * reconnect token, its last session and what the phone remembers for its SSH login stay, and Velo sends nothing to
+     * it until [connectRemote]. It asks nothing, as it loses nothing. An ssh remote's login under way goes with its
+     * questions. Was it the remote the workspace draws, another one is, or the start screen shows. An unknown [id],
+     * or a remote already disconnected, changes nothing: its login is not dropped a second time. No server is told.
+     */
+    fun disconnectRemote(id: String) {
+        val remote = saved.firstOrNull { it.id == id && !it.disconnected } ?: return
+        if (pairingRemoteId == id) finishPairing()
+        if (connectOffer?.id == id) connectOffer = null
+        remotes.disconnect(id)
+        Tailnet.quiet(remotes.saved)
+        if (isSshLocator(remote.url)) sshLoginClosed(remote.url)
+        updateBackground()
+    }
+
+    /**
+     * Open the saved remote [id] again after a Disconnect, with the token the phone kept for it (#630). It becomes
+     * the remote the workspace draws when [makeActive] (the person chose Connect in the offer, or on the start
+     * screen), or when no other remote is drawn. An unknown [id], or one that is not disconnected, changes nothing.
+     * No server is told.
+     */
+    fun connectRemote(id: String, makeActive: Boolean = false) {
+        if (connectOffer?.id == id) connectOffer = null
+        val url = saved.firstOrNull { it.id == id }?.url ?: return
+        val closing = sshClosing[url]
+        if (closing != null) {
+            // The pool is still dropping the login Disconnect closed (#630): the remote opens once that ended, so the
+            // drop cannot reach the new login, and never before.
+            closing += { connectRemote(id, makeActive) }
+            return
+        }
+        remotes.connect(id, makeActive)
+        Tailnet.quiet(remotes.saved)
+        updateBackground()
+    }
+
+    /**
+     * The connection of the ssh remote [url] was closed on purpose ([disconnectRemote]): the pool drops its login
+     * under way, with the questions it asked, and its remembered socket, which the next login probes again. A list of
+     * the pool's questions read before now is not that login's ([SshQuestions.disconnected]), and it installs no phone
+     * key. What the phone remembers for the login stays: its trusted host key and a saved password.
+     */
+    private fun sshLoginClosed(url: String) {
+        sshQuestions.disconnected(url)
+        sshReconnectingSince.remove(url)
+        pollSshQuestions()
+        // No pool ran when this remote's connection was made, so it holds no login of it.
+        if (!sshInitDone) return
+        // On a thread of its own: closing the pool's connection and writing host-endpoints.json (fsync) is disk and
+        // network work. What waits for it runs on main once it ended.
+        sshClosing.getOrPut(url) { mutableListOf() }
+        Thread({
+            try { SshNative.forget(url) } finally { main.post { sshClosing.remove(url)?.forEach { it() } } }
+        }, "ssh-forget").start()
     }
 
     /**
@@ -977,6 +1095,8 @@ class AppController(
         Tailnet.removeStateListener(onTailnetState)
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.
+        // No remote is opened again by a cleanup of this controller: what waited for it is dropped with the controller.
+        sshClosing.clear()
         sshKeys.close()
         // Nor a read of its questions, and no list it read is given later.
         sshQuestionReader.close()
