@@ -353,7 +353,7 @@ class PaneAlertsTest {
         var state = ready
         val gate = PaneNotificationGate(opened = true, opening = false, targetIsOpen = { target.isOpen(state) }, leave = {})
         val file = ComposerAttachment("result.txt", byteArrayOf(1))
-        val draft = ComposerDraft().apply { text = "Please check"; attachment = file }
+        val draft = ComposerDraft().apply { text = "Please check"; attach(file) }
         assertTrue(gate.canUsePane())
         state = ready.copy(status = "reconnecting")
         assertTrue(gate.opened)
@@ -365,7 +365,7 @@ class PaneAlertsTest {
         assertTrue(gate.canUsePane())
         assertFalse(draft.beginSend(gate.canUsePane()))
         assertEquals("Please check", draft.text)
-        assertSame(file, draft.attachment)
+        assertSame(file, draft.attachments.single())
     }
 
     /** The rule itself is the core's (`native/src/rex/PaneOpen.zig`), which has its cases; this is what it is asked. */

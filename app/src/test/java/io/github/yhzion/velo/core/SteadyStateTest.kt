@@ -37,7 +37,7 @@ class SteadyStateTest {
         assertNotEquals(state("x", activity = "working").steady(), state("x", activity = "idle").steady())
     }
 
-    private val scalars = """"status":"connected","server":"rex","url":"wss://rex","account":"me","hosts":[],"hostsHash":"","canTransferWindow":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","url":"wss://rex","account":"me","hosts":[],"hostsHash":"","canTransferWindow":false,"canNewFloating":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private fun delivery(title: String) = """{$scalars,"sessions":[{"id":"s","tabs":[{"id":"w","title":"$title"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"$title"}}}"""
 
     @Test fun aDeliveryCarriesTheSteadyCopyOfItsState() {
