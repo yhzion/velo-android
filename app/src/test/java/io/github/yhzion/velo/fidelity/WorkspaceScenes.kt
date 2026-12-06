@@ -148,6 +148,8 @@ val WorkspaceScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     // The sidebar boards of #313: a tap on a remote's row folds it (SbFold), and New Session under one with no session (SbEmpty).
     "sidebar-fold" to { BoardSidebar(folded = setOf("remote:build-server", "remote:fold8-rex")) },
     "sidebar-empty" to { BoardSidebar(folded = setOf("remote:studio-mac", "remote:build-server")) },
+    // No board draws this: the same sidebar with Activity on, its eye's cell in the accent (#660).
+    "sidebar-activity" to { BoardSidebar(folded = setOf("remote:build-server", "remote:fold8-rex"), activityOnly = true) },
     *WorkspaceScreenScenes.toList().toTypedArray(),
 )
 
@@ -705,9 +707,10 @@ private val BoardActions = SidebarActions(
  * The sidebar of the #313 boards (SbFold, SbEmpty) with the remotes of [folded] folded: studio-mac, active, with agents
  * unfolded and dev folded; build-server with two sessions whose tabs are not known; fold8-rex, connected with no session;
  * home-nas, whose connection failed with nothing listed. A remote row's tap is the core's rule's ([SceneRemoteTaps]).
+ * [activityOnly] turns Activity on.
  */
 @Composable
-internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
+internal fun BoardSidebar(folded: Set<String>, activityOnly: Boolean = false) = VeloTheme(UiSize.Medium) {
     val now = remember { System.currentTimeMillis() }
     fun tab(id: String, label: String, program: String, panes: Int, cwd: String, activity: String = "idle", ago: Long? = null, active: Boolean = false,
         kind: String? = null) =
@@ -748,7 +751,7 @@ internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),
                 hosts, sidebarSlot(SidebarPlace.Covers), BoardActions,
-                state = remember { SidebarState(setOf("session:dev")).apply { collapsed = folded } })
+                state = remember { SidebarState(setOf("session:dev")).apply { collapsed = folded; this.activityOnly = activityOnly } })
         }
     }
 }

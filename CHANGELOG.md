@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- The Activity eye at the top of the sidebar is filled in blue while Activity is on, like a switch that is on, so you can tell at a glance that the list shows only activity.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added

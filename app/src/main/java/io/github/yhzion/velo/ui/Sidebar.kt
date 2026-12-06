@@ -406,10 +406,10 @@ internal fun Sidebar(
             }
             Spacer(Modifier.weight(1f))
             GlassCapsule(Modifier.testTag("sidebar-actions")) {
-                // Rex for Mac draws eye while Activity is off and eye.fill while it is on.
+                // Rex for Mac draws eye while Activity is off and eye.fill while it is on; on, its cell is the accent (#660).
                 CapsuleIcon(painterResource(if (activityOnly) R.drawable.ic_toolbar_eye_fill else R.drawable.ic_toolbar_eye),
                     "Toggle Activity", { activityOnly = !activityOnly }, Modifier.testTag("activity-toggle"), selected = activityOnly,
-                    badge = anyUnread, stateDescription = if (activityOnly) "On" else "Off")
+                    accent = true, badge = anyUnread, stateDescription = if (activityOnly) "On" else "Off")
                 CapsuleIcon(painterResource(R.drawable.ic_toolbar_command), "Command Palette", actions.openPalette,
                     Modifier.testTag("command-palette-button"))
                 CapsuleIcon(painterResource(R.drawable.ic_toolbar_gear), "Settings", actions.openSettings, Modifier.testTag("settings-gear"),
