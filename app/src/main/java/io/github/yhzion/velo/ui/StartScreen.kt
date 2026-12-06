@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -60,6 +61,7 @@ import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.notYetRows
+import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.ui.theme.AppMark
 import io.github.yhzion.velo.ui.theme.AttentionBadge
 import io.github.yhzion.velo.ui.theme.ButtonKind
@@ -251,8 +253,11 @@ const val ComputersHeader = "COMPUTERS THAT RUN REX"
 /** The count after [ComputersHeader] once something is found, else null: it keeps its place when a narrow card cuts the heading. */
 fun computersCount(found: Int): String? = if (found > 0) "· $found" else null
 
-/** What TalkBack reads for a found computer's Connect: the button says only "Connect", so it names its computer. */
-fun connectLabel(server: DiscoveredServer): String = "Connect ${server.name}"
+/** What TalkBack reads for a computer's Connect: the button says only "Connect", so it names its computer. */
+fun connectLabel(server: DiscoveredServer): String = connectLabel(server.name)
+
+/** [connectLabel] for a computer named [name]. */
+internal fun connectLabel(name: String): String = "Connect $name"
 
 /** Where the start screen puts its steps, from the window's width ([startLayout]). */
 enum class StartLayout {
@@ -385,12 +390,18 @@ class StartCardModel(
     val openingProgress: Float = 0f,
     /** Stops opening the computer and forgets it: back to picking one. */
     val cancelOpening: () -> Unit = {},
+    /** The saved remotes the user disconnected (#630), which the screen offers again while no remote is connected. */
+    val disconnected: List<Remote> = emptyList(),
+    /** Connects one of [disconnected] again ([io.github.yhzion.velo.AppController.connectRemote]): it becomes the remote the workspace draws. */
+    val connectSaved: (Remote) -> Unit = {},
 )
 
 /**
- * Shown while no remote is saved, and while the first one opens. A node that is not logged in gets "Log in to Tailscale"
+ * Shown while no remote is connected (none is saved, or the user disconnected each, #630), and while the first one
+ * opens. A node that is not logged in gets "Log in to Tailscale"
  * (it starts the node when it is off, then opens the login page); a node on the tailnet lists the Rex servers found
- * there, one tap to save one ([onConnect]). A computer that takes a while to open shows step 3 ([opening]); [keep] is
+ * there, one tap to save one ([onConnect]). The remotes the user disconnected are listed with their Connect
+ * ([StartCardModel.connectSaved]). A computer that takes a while to open shows step 3 ([opening]); [keep] is
  * the one being opened, still listed until then. Every layout keeps "Add by QR code or address" and "Settings" reachable,
  * scrolling to them where the window is too low for all of it.
  */
@@ -426,6 +437,8 @@ fun StartScreen(
         connect = onConnect,
         getRex = { try { uri.openUri(RexInstallationUrl); true } catch (_: IllegalArgumentException) { false } },
         opening = opening?.name, openingProgress = progress, cancelOpening = onCancelOpening,
+        disconnected = remember(app.saved) { app.saved.filter { it.disconnected } },
+        connectSaved = { app.connectRemote(it.id, makeActive = true) },
     )
     StartScreenBody(model, onAddByQr, onSettings, settingsBadge = updateDot())
 }
@@ -635,6 +648,8 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
             OpeningCard(opening, model.openingProgress, model.cancelOpening)
             return@CssColumn
         }
+        // The saved remotes the user disconnected are offered before the tailnet's own step (#630).
+        if (model.disconnected.isNotEmpty()) SavedRemotesCard(model)
         when (val step = model.step) {
             is StartStep.LogIn -> when (loginCardView(model.waitingFor, step)) {
                 LoginCardView.Ask -> LoginCard(step, model)
@@ -752,10 +767,10 @@ private fun ConnectedAs(line: String) {
     }
 }
 
-/** The card's title over the computers found ([PickerCard], [NoComputerCard]). */
+/** A card's title over computers: the picker's ([PickerCard], [NoComputerCard]), or the saved ones' ([SavedRemotesCard]). */
 @Composable
-private fun PickerTitle() {
-    LineText("Pick a computer", 20f, VeloTheme.surface.text, Modifier.fillMaxWidth().testTag("computer-picker-title").semantics { heading() },
+private fun PickerTitle(text: String = "Pick a computer", tag: String = "computer-picker-title") {
+    LineText(text, 20f, VeloTheme.surface.text, Modifier.fillMaxWidth().testTag(tag).semantics { heading() },
         weight = FontWeight.SemiBold)
 }
 
@@ -802,25 +817,52 @@ private fun Modifier.topRule(color: Color, width: Dp): Modifier = drawBehind {
 }.padding(top = width)
 
 /**
- * A found computer: its icon, its name and address, and Connect, which saves it and connects to it. The text takes what
- * Connect leaves, so a long name or address is cut with "…" and Connect stays in the row.
+ * The saved remotes the user disconnected (#630), each with Connect, which opens it again
+ * ([StartCardModel.connectSaved]). The start screen shows while no remote is connected, and these are computers the
+ * person already has: the card stands above the card of the tailnet's own step. As the picker's, its rows run from
+ * border to border.
  */
 @Composable
-private fun ComputerRow(server: DiscoveredServer, onConnect: (DiscoveredServer) -> Unit) {
+private fun SavedRemotesCard(model: StartCardModel) {
+    StartCard(Modifier.testTag("saved-computers-card"), padding = 0.dp, spacing = 0.dp) {
+        Column(Modifier.fillMaxWidth().padding(start = VeloTheme.medium(20.dp), end = VeloTheme.medium(20.dp), top = VeloTheme.medium(18.dp), bottom = VeloTheme.medium(6.dp))) {
+            PickerTitle("Saved computers", tag = "saved-computers-title")
+        }
+        model.disconnected.forEach { ComputerRow(it, model.connectSaved) }
+    }
+}
+
+/** A computer found on the tailnet: Connect saves it and connects to it. */
+@Composable
+private fun ComputerRow(server: DiscoveredServer, onConnect: (DiscoveredServer) -> Unit) =
+    ComputerRow(server.name, server.url, painterResource(R.drawable.ic_start_computer), tag = "computer") { onConnect(server) }
+
+/** A saved remote the user disconnected (#630), with the icon its row shows: Connect opens it again. */
+@Composable
+private fun ComputerRow(remote: Remote, onConnect: (Remote) -> Unit) {
+    val name = remote.label.ifEmpty { "Remote" }
+    ComputerRow(name, remote.url, painterResource(remoteIconDrawable(remote.icon, forDevice = false)), tag = "saved") { onConnect(remote) }
+}
+
+/**
+ * A computer of a card's list: its icon, its name and address, and Connect, which [connect] opens. The text takes what
+ * Connect leaves, so a long name or address is cut with "…" and Connect stays in the row. [tag] names its parts.
+ */
+@Composable
+private fun ComputerRow(name: String, url: String, icon: Painter, tag: String, connect: () -> Unit) {
     val c = VeloTheme.surface
-    val label = connectLabel(server)
-    val connect = { onConnect(server) }
+    val label = connectLabel(name)
     // 68 under its 1 dp rule; the least height is given whole, so that the two do not round up one by one.
-    Row(Modifier.fillMaxWidth().testTag("computer-row-${server.name}").heightIn(min = VeloTheme.medium(69.dp)).topRule(c.divider, VeloTheme.sizes.edge)
+    Row(Modifier.fillMaxWidth().testTag("$tag-row-$name").heightIn(min = VeloTheme.medium(69.dp)).topRule(c.divider, VeloTheme.sizes.edge)
         .padding(start = VeloTheme.medium(20.dp), end = VeloTheme.medium(16.dp)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp))) {
-        Icon(painterResource(R.drawable.ic_start_computer), null, Modifier.size(VeloTheme.medium(24.dp)), tint = c.accent)
+        Icon(icon, null, Modifier.size(VeloTheme.medium(24.dp)), tint = c.accent)
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
-            LineText(server.name, 16f, c.text, Modifier.fillMaxWidth().testTag("computer-name-${server.name}"), weight = FontWeight.Medium)
-            LineText(server.url, 13f, c.secondary, Modifier.fillMaxWidth().testTag("computer-detail-${server.name}"))
+            LineText(name, 16f, c.text, Modifier.fillMaxWidth().testTag("$tag-name-$name"), weight = FontWeight.Medium)
+            LineText(url, 13f, c.secondary, Modifier.fillMaxWidth().testTag("$tag-detail-$name"))
         }
         // The clearing comes before VeloButton's own clickable, so it drops that click's action too: the button gets it back here.
-        VeloButton("Connect", connect, Modifier.testTag("computer-connect-${server.name}").clearAndSetSemantics {
+        VeloButton("Connect", connect, Modifier.testTag("$tag-connect-$name").clearAndSetSemantics {
             contentDescription = label
             role = Role.Button
             onClick { connect(); true }

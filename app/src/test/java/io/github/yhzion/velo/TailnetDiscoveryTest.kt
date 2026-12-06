@@ -17,7 +17,7 @@ private fun fixture(): String =
 class TailnetDiscoveryTest {
     @Test fun onlyTheOnlinePeerIsDiscovered() {
         val peers = parsePeers(fixture())
-        assertEquals(listOf(TailnetPeer("workstation", "workstation.tailnet.example")), peers)
+        assertEquals(listOf(TailnetPeer("workstation", "workstation.tailnet.example", listOf("198.51.100.10"))), peers)
     }
 
     @Test fun theFixtureIsRunning() = assertEquals(

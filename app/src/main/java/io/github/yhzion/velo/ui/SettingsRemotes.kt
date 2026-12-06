@@ -172,6 +172,8 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                             RemoteAction.Rename -> renamingId = remote.id
                             RemoteAction.Details -> detailsId = remote.id
                             RemoteAction.Remove -> removingId = remote.id
+                            RemoteAction.Disconnect -> host.disconnectRemote(remote.id)
+                            RemoteAction.Connect -> host.connectRemote(remote.id)
                             RemoteAction.NewSession, RemoteAction.MoveUp, RemoteAction.MoveDown -> Unit
                             RemoteAction.ChangeIcon -> iconId = remote.id
                         }
@@ -262,6 +264,8 @@ private fun PageRow(
 /**
  * A saved remote: its name over its address, and its "…" menu, which marks the row while open.
  * A line under it parts it from the next. Its Move Up and Move Down (#317) go where [steps] says, by [onMove].
+ * One the user disconnected (#630) is greyed out until it is connected again, and its menu offers Connect in place
+ * of Disconnect.
  */
 @Composable
 private fun SavedRemoteRow(
@@ -270,6 +274,8 @@ private fun SavedRemoteRow(
 ) {
     val c = VeloTheme.surface
     val name = remote.label.ifEmpty { "Remote" }
+    // As its sidebar row is: the disabled grey while it is disconnected.
+    val ink = if (remote.disconnected) c.disabled else c.text
     var menu by remember { mutableStateOf(menuOpen) }
     Row(
         // The row whose menu is open stays marked while the menu covers the page around it.
@@ -279,11 +285,11 @@ private fun SavedRemoteRow(
             .padding(start = VeloTheme.space.s16, end = VeloTheme.space.s4, top = VeloTheme.space.s8, bottom = VeloTheme.space.s8),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(14.dp)),
     ) {
-        Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(VeloTheme.medium(22.dp)).testTag("saved-remote-icon-$name"), tint = c.accent)
+        Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(VeloTheme.medium(22.dp)).testTag("saved-remote-icon-$name"), tint = if (remote.disconnected) c.disabled else c.accent)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
-            Text(name, Modifier.fillMaxWidth().testTag("saved-remote-name-$name"), style = VeloTheme.type.body, color = c.text,
+            Text(name, Modifier.fillMaxWidth().testTag("saved-remote-name-$name"), style = VeloTheme.type.body, color = ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(remote.url, Modifier.fillMaxWidth().testTag("saved-remote-address-$name"), style = VeloTheme.type.caption, color = c.secondary,
+            Text(remote.url, Modifier.fillMaxWidth().testTag("saved-remote-address-$name"), style = VeloTheme.type.caption, color = if (remote.disconnected) c.disabled else c.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (server != null) OlderServerLine(name, server, ago)
         }
@@ -293,7 +299,7 @@ private fun SavedRemoteRow(
                 // The details item matches the sidebar's menu; Remove stands apart.
                 val up = steps(true)
                 val down = steps(false)
-                for (item in savedRemoteMenu(isSshLocator(remote.url), up = up != null, down = down != null)) {
+                for (item in savedRemoteMenu(isSshLocator(remote.url), up = up != null, down = down != null, disconnected = remote.disconnected)) {
                     if (item.action == RemoteAction.Remove) MenuDivider()
                     MenuItem(item.label, onClick = {
                         menu = false
@@ -350,6 +356,8 @@ private fun remoteActionTag(action: RemoteAction) = when (action) {
     RemoteAction.Rename -> "rename"
     RemoteAction.Details -> "details"
     RemoteAction.Remove -> "remove"
+    RemoteAction.Disconnect -> "disconnect"
+    RemoteAction.Connect -> "connect"
     RemoteAction.NewSession -> "new-session"
     RemoteAction.ChangeIcon -> "change-icon"
     RemoteAction.MoveUp -> "move-up"

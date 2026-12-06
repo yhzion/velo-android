@@ -31,8 +31,8 @@ object SshNative {
     @JvmStatic external fun generateKey(comment: String): Array<String>?
     /** Open an imported key: 0 and pemOut[0] unencrypted; EACCES: passphrase missing or wrong; EINVAL: not a usable key. */
     @JvmStatic external fun decryptKey(pem: String, passphrase: String?, pemOut: Array<String?>): Int
-    /** Append [publicLine] to ~/.ssh/authorized_keys on [locator]'s host over the pool's connection. */
-    @JvmStatic external fun installKey(locator: String, publicLine: String, timeoutMs: Int): Int
+    /** Install only over the handshake that asked the password question. ENOTCONN if it is no longer connected. */
+    @JvmStatic external fun installKeyForLogin(locator: String, loginId: Long, publicLine: String, timeoutMs: Int): Int
     /**
      * What the pool remembers for [locator], as JSON: `{"socket": its server socket or "",
      * "refused_until": until when the host's refusal of the forward holds, in unix seconds, 0 for
@@ -67,7 +67,7 @@ internal fun identitiesLog(rc: Int): String? = when {
 object NativeSshPool : SshPool {
     override fun questions(): String? = SshNative.questions()
     override fun answer(id: Long, answer: String, ok: Boolean): Boolean = SshNative.answer(id, answer, ok)
-    override fun installKey(target: String, publicLine: String, timeoutMs: Int): Int = SshNative.installKey(target, publicLine, timeoutMs)
+    override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int = SshNative.installKeyForLogin(target, loginId, publicLine, timeoutMs)
 }
 
 /** [SshSecrets]' key functions: the native ones. */

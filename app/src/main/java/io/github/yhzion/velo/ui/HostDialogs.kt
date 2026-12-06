@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,13 +27,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.core.content.ContextCompat
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteLabel
+import io.github.yhzion.velo.ui.screenSafeDrawing
 
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
+import io.github.yhzion.velo.ui.theme.ButtonKind
+import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.rounded
 
 /**
@@ -124,5 +132,44 @@ fun RemoveRemoteDialog(remote: Remote, remove: () -> Unit, onDismiss: () -> Unit
         Text(remote.url, style = VeloTheme.type.body, color = VeloTheme.surface.text)
         Text("It is removed from this phone only. Its sessions keep running on the computer.",
             style = VeloTheme.type.body, color = VeloTheme.surface.secondary)
+    }
+}
+
+/** The words of the offer for a remote the user disconnected (#630). */
+fun disconnectedOfferText(label: String): String = "“${label.ifEmpty { "Remote" }}” is disconnected."
+
+/** The offer's other button: the remote stays disconnected. */
+const val NotNowCommand = "Not now"
+
+/**
+ * A remote the user disconnected (#630) was asked for, as by a tap on its row or from the palette. Nothing is sent
+ * to it. Connect opens it again and makes it the remote the workspace draws ([connect]); Not now, Back and a tap
+ * beside the dialog leave it as it is ([onDismiss]).
+ */
+@Composable
+fun ConnectRemoteDialog(remote: Remote, connect: () -> Unit, onDismiss: () -> Unit) {
+    VeloDialog(disconnectedOfferText(remote.label), onDismiss, confirmText = ConnectRemoteCommand, cancelText = NotNowCommand,
+        modifier = Modifier.testTag("connect-remote-dialog"), tagPrefix = "connect-remote", scrimTag = "dialog-scrim",
+        onConfirm = { connect(); onDismiss() }) {
+        Text("Velo sends nothing to it until you connect it again.", style = VeloTheme.type.body, color = VeloTheme.surface.secondary)
+    }
+}
+
+/**
+ * The same offer where a home-screen shortcut's or a pane notification's notice goes
+ * ([io.github.yhzion.velo.disconnectedLaunchGate]): the launch took the workspace's place, so the words stand alone,
+ * with Connect and Not now spaced as that notice's buttons are. Nothing is sent to the remote unless Connect is chosen.
+ */
+@Composable
+internal fun DisconnectedRemoteNotice(remote: Remote, connect: () -> Unit, leave: () -> Unit) {
+    BackHandler(onBack = leave)
+    val c = VeloTheme.surface
+    Column(Modifier.fillMaxSize().testTag("disconnected-notice").windowInsetsPadding(WindowInsets.screenSafeDrawing)
+        .padding(VeloTheme.sizes.overlayPadding),
+        verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.overlayPadding, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(disconnectedOfferText(remote.label), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.text, textAlign = TextAlign.Center)
+        VeloButton(ConnectRemoteCommand, connect, kind = ButtonKind.Primary, tag = "disconnected-connect")
+        VeloButton(NotNowCommand, leave, kind = ButtonKind.Secondary, tag = "disconnected-leave")
     }
 }

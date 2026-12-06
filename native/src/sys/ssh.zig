@@ -22,7 +22,7 @@ pub const Api = struct {
     set_identities: *const fn (json_array_of_pem: [*:0]const u8) callconv(.c) c_int,
     generate_key: *const fn (comment: ?[*:0]const u8, pem_out: *?[*:0]u8, public_out: *?[*:0]u8) callconv(.c) c_int,
     decrypt_key: *const fn (pem: [*:0]const u8, passphrase: ?[*:0]const u8, pem_out: *?[*:0]u8) callconv(.c) c_int,
-    install_key: *const fn (locator: [*:0]const u8, public_line: [*:0]const u8, timeout_ms: c_int) callconv(.c) c_int,
+    install_key_for_login: *const fn (locator: [*:0]const u8, login_id: c_longlong, public_line: [*:0]const u8, timeout_ms: c_int) callconv(.c) c_int,
     remembered: *const fn (locator: [*:0]const u8, json_out: *?[*:0]u8) callconv(.c) c_int,
     forget_socket: *const fn (locator: [*:0]const u8) callconv(.c) c_int,
     forget: *const fn (locator: [*:0]const u8) callconv(.c) c_int,
