@@ -1243,6 +1243,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_reconnectingSince(_: Env, _: 
     return ssh_poll.wire.timeCode(ssh_poll.reconnectingSince(ssh_poll.wire.time(previous), ssh_poll.wire.status(status), now));
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: what a scanned QR code holds (net/QrCode.zig, #659) ----
+
+const qr_code = @import("net/QrCode.zig");
+
+/// qrCodes(codes: Array<String>): Int
+/// What one camera frame's QR codes come to (#659): the index of the address to take, or below 0
+/// the refusal to show (`QrCode.wire`). A frame that cannot be read is refused as holding no address.
+export fn Java_io_github_yhzion_velo_core_VeloCore_qrCodes(env: Env, _: c.jclass, codes: c.jobjectArray) callconv(.c) c.jint {
+    const strings = readStringArray(env, codes) catch return qr_code.wire.other;
+    defer freeStrings(strings);
+    return qr_code.wire.code(qr_code.pick(strings));
+}
+
 // ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
 // The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the

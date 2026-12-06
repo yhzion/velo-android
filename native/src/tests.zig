@@ -4,6 +4,8 @@
 test {
     _ = @import("net/test_net.zig");
     _ = @import("net/test_endpoint.zig");
+    // What a scanned QR code holds: an address, a pairing link or an install link (#659).
+    _ = @import("net/QrCode.zig");
     _ = @import("net/test_tls.zig");
     // Its own tests: an import from Conn.zig alone does not run them.
     _ = @import("net/TlsClient.zig");

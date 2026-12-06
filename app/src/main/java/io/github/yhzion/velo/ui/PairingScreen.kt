@@ -135,10 +135,8 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
             Box(modifier.clip(rounded(VeloTheme.radii.card))) {
                 QrScanner(onUnavailable = { scanning = false; cameraUnavailable = true }) { payloads ->
                     scanning = false
-                    val scanned = address.scan(payloads)
-                    address = scanned
                     taken = null
-                    submit(scanned.acceptedUrl)
+                    address = scanAndSave(address, payloads, ::submit)
                 }
             }
         }
@@ -157,6 +155,14 @@ fun PairingScreen(add: (url: String) -> String?, onDone: () -> Unit, onBack: () 
         }
     }
 }
+
+/**
+ * One camera frame on the first-run screen: the field takes what [RemoteAddressInput.scan] made of
+ * [payloads], and only an address it accepted is [save]d. Rex's App Store code and a pairing link
+ * save nothing and leave their sentence in the field (#659).
+ */
+internal fun scanAndSave(address: RemoteAddressInput, payloads: List<String>, save: (String) -> Unit): RemoteAddressInput =
+    address.scan(payloads).also { scanned -> scanned.acceptedUrl?.let(save) }
 
 /** Only a failed route can be helped by joining a tailnet. An HTTP response already reached the host. */
 internal fun pairingOffersLogin(failure: ConnectionFailure?, state: TailnetState): Boolean =

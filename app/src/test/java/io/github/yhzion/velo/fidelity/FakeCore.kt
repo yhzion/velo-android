@@ -60,6 +60,9 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun reconnectingSince(previous: Long, status: Int, now: Long): Long =
             sshRules.reconnectingSince(previous, status, now)
 
+        /** The core's QR rule (`net/QrCode.zig`, #659), for the frames its stand-in rows hold ([QrCodesTable]). */
+        @JvmStatic @Implementation fun qrCodes(codes: Array<String>): Int = QrCodesTable.answer(codes)
+
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
         /** UI tests stop at JNI; test_pane exercises the same key codes on a real Ghostty history. */
