@@ -102,6 +102,9 @@ class PairingRecoveryTest {
         assertTrue(pairingOffersLogin(unreachable, TailnetState.Off))
         assertTrue(pairingOffersLogin(ConnectionFailure("unreachable", "unreachable"), TailnetState.LoggedOut))
         assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "refused (HTTP 403)"), TailnetState.Off))
+        // A login server answered: an account, not a tailnet, fixes these (#641).
+        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "the server refused the connection (HTTP 403): anonymous may not act as bob"), TailnetState.Off))
+        assertFalse(pairingOffersLogin(ConnectionFailure("connect_failed", "the server refused the connection (HTTP 400): it needs an account in the address, one of: nobody, user"), TailnetState.Off))
         assertFalse(pairingOffersLogin(unreachable, TailnetState.Running("device", emptyList())))
         assertFalse(pairingOffersLogin(null, TailnetState.Off))
     }

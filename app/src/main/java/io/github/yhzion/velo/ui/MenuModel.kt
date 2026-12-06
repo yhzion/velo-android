@@ -7,7 +7,9 @@ import io.github.yhzion.velo.core.WindowInfo
 
 /**
  * What each unit's menu holds, and what the command palette lists, as pure functions. One
- * rule: a menu acts on the unit it sits on, so none of them holds an item of another unit.
+ * rule: a menu acts on the unit it sits on, so none of them holds an item of another unit. The
+ * one exception is Close Other Tabs and Close Other Panes (#663), which keep the unit and close
+ * the other tabs of its session or the other panes of its tab.
  */
 
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
@@ -85,7 +87,7 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+enum class TabAction { Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close, CloseOthers }
 
 internal const val MarkUnreadCommand = "Mark as Unread"
 internal const val MarkReadCommand = "Mark as Read"
@@ -95,14 +97,19 @@ internal const val UnmuteTabCommand = "Unmute"
 const val MoveTabForwardCommand = "Move Tab Forward"
 const val MoveTabBackwardCommand = "Move Tab Backward"
 
+/** The tab menu's item that closes every other tab of the tab's session after one question (#663). */
+const val CloseOtherTabsCommand = "Close Other Tabs"
+/** The pane menu's item that closes every other pane of the pane's tab after one question (#663). */
+const val CloseOtherPanesCommand = "Close Other Panes"
+
 /**
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
  * Home Screen ([homeScreenItem]). When [unread], Mark as Read takes the place of Mark as Unread. [muted] switches Mute to
- * Unmute (#644).
+ * Unmute (#644). [others] lists Close Other Tabs after Close Tab, greyed out when the session has no other tab; null leaves it out.
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, unread: Boolean = false, muted: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, unread: Boolean = false, muted: Boolean = false, others: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
     if (unread) MenuItem(TabAction.MarkRead, MarkReadCommand) else MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) TabAction.Unmute else TabAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
@@ -111,6 +118,7 @@ fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: B
     if (transfer && connected) MenuItem(TabAction.Transfer, "Move to Session…", true) else null,
     homeScreenItem(TabAction.AddToHomeScreen, homeScreen),
     MenuItem(TabAction.Close, "Close Tab", connected),
+    others?.let { MenuItem(TabAction.CloseOthers, CloseOtherTabsCommand, connected && it) },
 )
 
 enum class PaneSplit(val label: String, val wireName: String) : PaneAction, PaletteAction {
@@ -135,6 +143,8 @@ sealed interface PaneAction {
     data object Float : PaneAction
     data object Dock : PaneAction
     data object RestoreInNewTab : PaneAction
+    /** Opens a shell in a new floating pane of the tab, started where this pane is (#664). */
+    data object NewFloating : PaneAction
     /** Stashes the pane: minimizes its floating layer, floating it first when it is tiled. */
     data object Minimize : PaneAction
     /** Opens the picker that asks which tab takes the pane. */
@@ -149,6 +159,10 @@ sealed interface PaneAction {
     data object Mute : PaneAction
     data object Unmute : PaneAction
     data object Copy : PaneAction
+    /** Puts the pane's block ID (`block:…`) on the clipboard, for telling an agent which pane to use (#665). */
+    data object CopyId : PaneAction
+    /** Opens the dialog that names the pane (#665). */
+    data object Rename : PaneAction
     data object Paste : PaneAction
     /** Asks which of the pane's ports to forward (#633). */
     data object ForwardPort : PaneAction
@@ -157,12 +171,20 @@ sealed interface PaneAction {
     data object TextSmaller : PaneAction
     data object TextReset : PaneAction
     data object Close : PaneAction
+    /** Closes every other pane of the tab, after one question (#663). */
+    data object CloseOthers : PaneAction
 }
 
 private const val DockPaneLabel = "Dock Pane in Split Layout"
 private const val RestoreInNewTabLabel = "Restore Pane in New Tab"
 private const val MoveToTabLabel = "Move Pane to Tab…"
 private const val MoveToNewTabLabel = "Move Pane to New Tab"
+/** The pane menu's and the palette's item that copies the pane's block ID (#665). */
+const val CopyPaneIdCommand = "Copy Pane ID"
+/** The pane menu's and the palette's item that names the pane (#665). */
+const val RenamePaneCommand = "Rename Pane…"
+/** The pane menu's and the palette's item that opens a shell in a new floating pane (#664). */
+const val NewFloatingPaneCommand = "New Floating Pane"
 
 /**
  * A pane's menu (long press on it, the rail's `…`). Closing its only pane also ends the tab.
@@ -177,19 +199,25 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
  * is not [zoomed] itself. `Forward Port…` follows Paste: it needs, as a forward does, a connected
  * server with tunnel blocks ([tunnels]). Without the connection it is disabled like the other
- * commands; a connected server that has none does not list it.
+ * commands; a connected server that has none does not list it. [otherPanes] (the tab's other panes,
+ * minimized ones too) lists Close Other Panes after the close, greyed out at 0; null leaves it out. [canRename] lists
+ * `Rename Pane…` (its caller has the dialog for it), which names the pane to the server. `Copy Pane ID`
+ * sends the server nothing; it is disabled without a connection only to match the items beside it (#665).
+ * [canNewFloating] (the server has `session.new_layer`) lists `New Floating Pane` right after the item
+ * that floats or docks the pane (Float, Dock, or Restore Pane in New Tab); a server without it has no such item at all (#664).
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
     tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, unread: Boolean = false, muted: Boolean = false,
-    tunnels: Boolean = true,
+    tunnels: Boolean = true, otherPanes: Int? = null, canRename: Boolean = false, canNewFloating: Boolean = false,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
         hasTiledPane -> MenuItem(PaneAction.Dock, DockPaneLabel, connected)
         else -> MenuItem(PaneAction.RestoreInNewTab, RestoreInNewTabLabel, connected)
     },
+    if (canNewFloating) MenuItem(PaneAction.NewFloating, NewFloatingPaneCommand, connected) else null,
     MenuItem(
         PaneAction.Minimize, if (floating) MinimizeFloatingLabel else FloatAndMinimizeLabel, connected && canStash,
         note = if (connected && !canStash) StashBlockedNote else null,
@@ -204,7 +232,9 @@ fun paneMenu(
     if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !tabZoomed) else null,
     if (unread) MenuItem(PaneAction.MarkRead, MarkReadCommand) else MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) PaneAction.Unmute else PaneAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
+    if (canRename) MenuItem(PaneAction.Rename, RenamePaneCommand, connected) else null,
     MenuItem(PaneAction.Copy, "Copy"),
+    MenuItem(PaneAction.CopyId, CopyPaneIdCommand, connected),
     MenuItem(PaneAction.Paste, "Paste", connected),
     if (connected && !tunnels) null else MenuItem(PaneAction.ForwardPort, ForwardPortCommand, connected && tunnels),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
@@ -216,6 +246,7 @@ fun paneMenu(
         paneCount == 1 && !minimized -> MenuItem(PaneAction.Close, "Close Tab", connected)
         else -> null
     },
+    otherPanes?.let { MenuItem(PaneAction.CloseOthers, CloseOtherPanesCommand, connected && it > 0) },
 ).filterNotNull()
 
 /** Panes drawn in the tab, in layout order followed by floating panes. */
@@ -242,6 +273,7 @@ internal fun runPaneLayoutAction(
         is PaneSplit -> send("split", arrayOf(target, "dir" to action.wireName))
         PaneAction.Float -> send("float", arrayOf(target))
         PaneAction.Dock -> send("dock", arrayOf(target))
+        PaneAction.NewFloating -> send("newFloating", arrayOf(target))
         PaneAction.RestoreInNewTab -> send("restoreInNewTab", arrayOf(target))
         PaneAction.Minimize -> send("minimizePane", arrayOf(target))
         PaneAction.Zoom -> send("zoom", arrayOf(target))
@@ -330,6 +362,8 @@ data class PaletteUnits(
     val nextPlace: Boolean = false,
     /** Across-remote session, tab and new-session commands matched for the palette's query (#645). */
     val acrossRemotes: List<MenuItem<PaletteAction>> = emptyList(),
+    /** The server has `session.new_layer` ([UiState.canNewFloating], #664). */
+    val canNewFloating: Boolean = false,
 )
 
 sealed interface PaletteAction {
@@ -340,8 +374,14 @@ sealed interface PaletteAction {
     data object RemoveRemote : PaletteAction
     data object NewSession : PaletteAction
     data object NewTab : PaletteAction
+    /** Open a shell in a new floating pane of the shown tab, started where the focused pane is (#664). */
+    data object NewFloatingPane : PaletteAction
     data object RenameSession : PaletteAction
     data object RenameTab : PaletteAction
+    /** Name the focused pane (#665). */
+    data object RenamePane : PaletteAction
+    /** Put the focused pane's block ID on the clipboard (#665). */
+    data object CopyPaneId : PaletteAction
     data object MoveTabForward : PaletteAction
     data object MoveTabBackward : PaletteAction
     data object CloseTab : PaletteAction
@@ -363,6 +403,9 @@ sealed interface PaletteAction {
     data object ClosePane : PaletteAction
     /** Ask the server for what a person closed last back, with its programs running (#631). */
     data object UndoClose : PaletteAction
+    /** Upload a photo, or any file, from the document picker to the focused pane's host and type its path there (#656). */
+    data object InsertPhoto : PaletteAction
+    data object InsertFile : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
     /** Open copy mode on the focused pane, as its menu's Copy mode does. */
@@ -388,6 +431,15 @@ const val AddRemoteCommand = "Add Remote…"
 const val RemoveRemoteCommand = "Remove Remote…"
 const val RenameSessionCommand = "Rename Session…"
 const val RenameTabCommand = "Rename Tab…"
+/** Rex for iOS's names for the same commands. */
+const val InsertPhotoCommand = "Insert Photo…"
+const val InsertFileCommand = "Insert File…"
+/** The type an insert command asks the document picker for: an image for Insert Photo…, any document for Insert File…; null for any other command. */
+internal fun insertMime(action: PaletteAction): String? = when (action) {
+    PaletteAction.InsertPhoto -> AttachAction.Image.mime
+    PaletteAction.InsertFile -> AttachAction.File.mime
+    else -> null
+}
 /** Rex for macOS's names for the same commands (`client.prompt.previous`, `client.prompt.next`, `client.scroll.top`, `client.scroll.bottom`). */
 fun jumpLabel(to: PaneJump): String = when (to) {
     PaneJump.PromptPrevious -> "Jump to Previous Prompt"
@@ -438,6 +490,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
             },
             pane,
         ),
+        if (u.canNewFloating) MenuItem(PaletteAction.NewFloatingPane, NewFloatingPaneCommand, tab) else null,
         MenuItem(
             PaletteAction.Minimize, if (u.floating) MinimizeFloatingLabel else FloatAndMinimizeLabel, pane && u.canStash,
             note = if (pane && !u.canStash) StashBlockedNote else null,
@@ -452,6 +505,10 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
         MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
         MenuItem(PaletteAction.CopyMode, "Copy Mode", pane),
+        MenuItem(PaletteAction.InsertPhoto, InsertPhotoCommand, pane),
+        MenuItem(PaletteAction.InsertFile, InsertFileCommand, pane),
+        MenuItem(PaletteAction.RenamePane, RenamePaneCommand, pane),
+        MenuItem(PaletteAction.CopyPaneId, CopyPaneIdCommand, pane),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

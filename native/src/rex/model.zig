@@ -445,6 +445,8 @@ pub const UiState = struct {
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     can_transfer_window: bool = false,
+    /// The server has `session.new_layer`: the menus offer New Floating Pane (#664).
+    can_new_floating: bool = false,
     /// The close request currently offered on this connection, or zero.
     undo_close_id: u64 = 0,
     /// The last close sent, once no close answer is outstanding.
@@ -482,7 +484,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, account, canTransferWindow, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
+/// {status, server, account, canTransferWindow, canNewFloating, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
@@ -575,6 +577,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.account);
     try jw.objectField("canTransferWindow");
     try jw.write(state.can_transfer_window);
+    try jw.objectField("canNewFloating");
+    try jw.write(state.can_new_floating);
     try jw.objectField("undoCloseAvailable");
     try jw.write(state.undo_close_id != 0);
     try jw.objectField("undoCloseId");
@@ -914,7 +918,10 @@ fn floatingBefore(w: *const Window, index: usize, id: Id) bool {
 }
 
 /// Write a block's display fields into an open object.
-/// Without a reported title the block's label stands in.
+/// A label someone gave the block ([givenLabel]) is its `givenName`, which names the pane while
+/// its program keeps titling the terminal (#665); `title` stays what the terminal reports,
+/// so the app still reads its signs (a Codex spinner). Without a reported title the label
+/// stands in, as `titleIsLabel`.
 fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) std.Io.Writer.Error!void {
     if (info.tab_report.title.len > 0) {
         try jw.objectField("statusTitle");
@@ -938,6 +945,10 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
     }
     const title = info.title orelse if (block) |b| b.title else "";
     const label = if (block) |b| b.label else "";
+    if (givenLabel(label)) {
+        try jw.objectField("givenName");
+        try writeString(jw, label);
+    }
     if (title.len == 0 and label.len > 0) {
         try jw.objectField("titleIsLabel");
         try jw.write(true);
@@ -958,6 +969,21 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
     }
 }
 
+/// Whether a block's `label` is a name someone gave it (`session.set_block_label`, a
+/// `--label`), not a default: Rex's "shell", which a new terminal block starts with (#236),
+/// or one the server makes from an ID, "Block 89abcdef" (which an empty label restores) or
+/// "Window 89abcdef" (#198). The app names a pane by it (`BlockInfo.givenName`).
+pub fn givenLabel(label: []const u8) bool {
+    if (label.len == 0 or std.mem.eql(u8, label, "shell")) return false;
+    const id = if (std.mem.startsWith(u8, label, "Block ")) label["Block ".len..] else if (std.mem.startsWith(u8, label, "Window ")) label["Window ".len..] else return true;
+    if (id.len != 8) return true;
+    for (id) |c| switch (c) {
+        '0'...'9', 'a'...'f' => {},
+        else => return true,
+    };
+    return false;
+}
+
 /// The view's active window, or its first window when the view names none.
 fn activeWindow(view: ?*const View) ?*const Window {
     const v = view orelse return null;
@@ -967,12 +993,15 @@ fn activeWindow(view: ?*const View) ?*const Window {
     return if (v.windows.len > 0) &v.windows[0] else null;
 }
 
-/// `path` with a leading `home` written as `~`, the way a shell prompt shows it. The
-/// result is `path` itself or lives in `buf`.
+/// `path` with a leading `home` written as `~`, the way a shell prompt shows it: `~/…` on
+/// a POSIX host, and `~\…` on Windows, where the home is `C:\Users\me` (#670). The
+/// separator after the home is kept as the host wrote it. The result is `path` itself or
+/// lives in `buf`.
 pub fn tildePath(buf: []u8, path: []const u8, home: []const u8) []const u8 {
-    if (home.len < 2 or !std.mem.startsWith(u8, path, home)) return path;
-    const rest = path[home.len..];
-    if (rest.len > 0 and rest[0] != '/') return path;
+    const dir = homeDir(home);
+    if (dir.len < 2 or !std.mem.startsWith(u8, path, dir)) return path;
+    const rest = path[dir.len..];
+    if (rest.len > 0 and !separates(rest[0], dir)) return path;
     if (rest.len + 1 > buf.len) return path;
     buf[0] = '~';
     @memcpy(buf[1 .. 1 + rest.len], rest);
@@ -980,18 +1009,44 @@ pub fn tildePath(buf: []u8, path: []const u8, home: []const u8) []const u8 {
 }
 
 /// The inverse of `tildePath`: `path` with a leading `~` read as `home`. A path that is
-/// empty, that is not `~` or `~/…`, or whose `home` is not an absolute path, has no form
-/// the server can start in, and gives null. The result is `path` itself or lives in `buf`.
+/// empty, that is not `~`, `~/…` or (on a Windows home) `~\…`, or whose `home` is not an
+/// absolute path, has no form the server can start in, and gives null. The result is
+/// `path` itself or lives in `buf`.
 pub fn absolutePath(buf: []u8, path: []const u8, home: []const u8) ?[]const u8 {
     if (path.len == 0) return null;
     if (path[0] != '~') return path;
     const rest = path[1..];
-    if (rest.len > 0 and rest[0] != '/') return null;
-    if (home.len == 0 or home[0] != '/') return null;
-    if (home.len + rest.len > buf.len) return null;
-    @memcpy(buf[0..home.len], home);
-    @memcpy(buf[home.len..][0..rest.len], rest);
-    return buf[0 .. home.len + rest.len];
+    const dir = homeDir(home);
+    if (rest.len > 0 and !separates(rest[0], dir)) return null;
+    if (!absoluteDir(dir)) return null;
+    if (dir.len + rest.len > buf.len) return null;
+    @memcpy(buf[0..dir.len], dir);
+    @memcpy(buf[dir.len..][0..rest.len], rest);
+    return buf[0 .. dir.len + rest.len];
+}
+
+/// Whether `path` is a Windows path: a drive (`C:`) or a share (`\\server`).
+fn windowsPath(path: []const u8) bool {
+    return (path.len >= 2 and path[1] == ':' and std.ascii.isAlphabetic(path[0])) or std.mem.startsWith(u8, path, "\\\\");
+}
+
+/// Whether `c` separates directories under `home`: `/`, and `\` too on a Windows home. On a
+/// POSIX host `\` is a character of a name.
+fn separates(c: u8, home: []const u8) bool {
+    return c == '/' or (c == '\\' and windowsPath(home));
+}
+
+/// `home` without a separator it ends in, unless that separator is the root's (`/`, `C:\`).
+fn homeDir(home: []const u8) []const u8 {
+    if (home.len < 2 or !separates(home[home.len - 1], home) or home[home.len - 2] == ':') return home;
+    return home[0 .. home.len - 1];
+}
+
+/// Whether `dir` names a directory from a root: `/…`, `C:\…`, `C:/…` or `\\server\…`.
+fn absoluteDir(dir: []const u8) bool {
+    if (dir.len == 0) return false;
+    if (dir[0] == '/' or std.mem.startsWith(u8, dir, "\\\\")) return true;
+    return windowsPath(dir) and dir.len >= 3 and separates(dir[2], dir);
 }
 
 /// The directory a `com.superlogical.terminal.pwd` answer names, as an absolute path. The
