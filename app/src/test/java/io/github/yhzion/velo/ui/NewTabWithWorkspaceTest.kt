@@ -141,7 +141,7 @@ class NewTabWithWorkspaceTest {
         settle()
         compose.onNodeWithText("Fish").performClick()
         settle()
-        assertEquals(listOf("""{"op":"newWindow","session":"s","shell":"fish"}"""), newWindows())
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"s","shell":"fish"}"""), newWindows())
     }
 
     @Test fun thePaletteStartsTheChosenCommandInTheSelectedSession() {
@@ -149,7 +149,7 @@ class NewTabWithWorkspaceTest {
         openPalette("New Tab with")
         compose.onNodeWithText("New Tab with: Dev server").performClick()
         settle()
-        assertEquals(listOf("""{"op":"newWindow","command":"npm run dev"}"""), newWindows())
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"command":"npm run dev"}"""), newWindows())
     }
 
     @Test fun withNoEntrySavedTheTabMenuHasNoNewTabWith() {
