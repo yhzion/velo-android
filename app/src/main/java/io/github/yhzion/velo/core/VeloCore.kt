@@ -101,6 +101,12 @@ interface CoreListener {
      * False when the listener cannot read [json]: the core answers the request itself then.
      */
     fun onUrlOpen(json: String): Boolean
+    /**
+     * A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}` when it ended
+     * without this phone's answer; the `promptAnswered` op answers it. False when the listener cannot read [json]:
+     * the core answers the server itself then.
+     */
+    fun onPrompt(json: String): Boolean
     fun onReconnectToken(token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
     fun onError(code: String, message: String, fix: String)

@@ -22,6 +22,9 @@ import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
+import io.github.yhzion.velo.ui.PromptAnswer
+import io.github.yhzion.velo.ui.PromptLink
+import io.github.yhzion.velo.ui.ScriptPrompt
 import io.github.yhzion.velo.ui.TerminalLink
 import io.github.yhzion.velo.ui.UrlOpenLink
 import io.github.yhzion.velo.ui.UrlOpenOutcome
@@ -671,6 +674,30 @@ class HostConnection(
     override fun onUrlOpen(json: String): Boolean {
         val request = UrlOpenRequest.parse(json) ?: return false
         main.post { if (!destroyed) receiveUrlOpen(this, request) }
+        return true
+    }
+
+    /**
+     * Receives each question a Rex action asks the person (#657), and the end of one, decoded, on the main
+     * thread ([onPrompt]). Its owner sets it; until then no screen shows a question.
+     */
+    internal var receivePrompt: (HostConnection, ScriptPrompt) -> Unit = { conn, prompt ->
+        if (!prompt.ended) conn.promptLink.declined(prompt.call)
+    }
+
+    /** This remote as the question on screen uses it ([io.github.yhzion.velo.ui.ScriptPromptHost]). */
+    internal val promptLink: PromptLink = object : PromptLink {
+        override val live get() = !destroyed
+        // The core checks the answer against the question (`Prompt.reply`) and drops one for a question that ended.
+        override fun answered(call: String, answer: PromptAnswer) { op("promptAnswered", "call" to call, "answer" to answer.json()) }
+        // Null leaves `busy` out: the core reads it as false.
+        override fun declined(call: String, busy: Boolean) { op("promptDeclined", "call" to call, "busy" to busy.takeIf { it }) }
+    }
+
+    // A question this build cannot read is not dropped: the core hears it and answers the server itself.
+    override fun onPrompt(json: String): Boolean {
+        val prompt = ScriptPrompt.parse(json) ?: return false
+        main.post { if (!destroyed) receivePrompt(this, prompt) }
         return true
     }
 

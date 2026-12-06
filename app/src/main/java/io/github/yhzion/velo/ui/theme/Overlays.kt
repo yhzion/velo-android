@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.rememberUpdatedState
@@ -325,17 +326,20 @@ fun MenuDivider(modifier: Modifier = Modifier) {
  * when it is the current value (Overlays board, select-menu). One that is not [enabled] is dimmed and
  * takes no tap; a [note] is a line under the words that says more of it, such as why it is not enabled,
  * and a screen reader reads the words, then the note, as a [MenuItem]'s. A [contentDescription] is what a
- * screen reader says in place of both, so it must hold the note too when there is one.
+ * screen reader says in place of both, so it must hold the note too when there is one. A [checkbox] is one of several
+ * that are checked each on its own: a screen reader hears a checkbox, not one choice of a group.
  */
 @Composable
 fun SelectMenuItem(
     text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, contentDescription: String? = null,
-    enabled: Boolean = true, note: String? = null, noteTag: String? = null,
+    enabled: Boolean = true, note: String? = null, noteTag: String? = null, checkbox: Boolean = false,
 ) {
     val c = VeloTheme.surface
     val color = if (enabled) c.text else c.disabled
     Row(
-        modifier.fillMaxWidth().heightIn(min = VeloTheme.sizes.menuItem).selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+        modifier.fillMaxWidth().heightIn(min = VeloTheme.sizes.menuItem)
+            .then(if (checkbox) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox) { onClick() }
+                else Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick))
             .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
             .padding(start = VeloTheme.space.s20, end = VeloTheme.space.s16),
         verticalAlignment = Alignment.CenterVertically,
@@ -572,28 +576,34 @@ fun ToastSurface(
 @Composable
 fun VeloPalette(
     query: String, onQueryChange: (String) -> Unit, onGo: () -> Unit, onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
-    placeholder: String = "Command Palette", content: LazyListScope.() -> Unit,
+    placeholder: String = "Command Palette",
+    /** As [VeloDialog]'s: given, the field is not focused on open and takes key focus only while it returns true. */
+    keyFocus: (() -> Boolean)? = null,
+    content: LazyListScope.() -> Unit,
 ) {
     OverlayHost(onDismissRequest, scrimTag = "palette-scrim") {
-        PaletteSurface(query, onQueryChange, onGo, modifier.align(Alignment.TopCenter).padding(VeloTheme.sizes.overlayMargin), placeholder, focus = true, content)
+        PaletteSurface(query, onQueryChange, onGo, modifier.align(Alignment.TopCenter).padding(VeloTheme.sizes.overlayMargin), placeholder,
+            focus = keyFocus == null, content = content, keyFocus = keyFocus)
     }
 }
 
 /**
- * The surface of the command palette, without its window. [focus] gives its field the keyboard at once. Its parts are
+ * The surface of the command palette, without its window. [focus] gives its field the keyboard at once; with
+ * [keyFocus] the field takes key focus only while it returns true. Its parts are
  * tagged as the design boards name them: `command-palette`, and `palette-field` and `palette-input` for its field.
  */
 @Composable
 fun PaletteSurface(
     query: String, onQueryChange: (String) -> Unit, onGo: () -> Unit, modifier: Modifier = Modifier,
-    placeholder: String = "Command Palette", focus: Boolean = false, content: LazyListScope.() -> Unit,
+    placeholder: String = "Command Palette", focus: Boolean = false, keyFocus: (() -> Boolean)? = null, content: LazyListScope.() -> Unit,
 ) {
     val s = VeloTheme.sizes
     val requester = remember { FocusRequester() }
     OverlaySurface(modifier.testTag("command-palette").width(s.paletteWidth).heightIn(max = s.paletteHeight)) {
         Column(Modifier.padding(s.overlayPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
             VeloTextField(
-                query, onQueryChange, Modifier.focusRequester(requester), placeholder = placeholder, icon = painterResource(R.drawable.ic_toolbar_command),
+                query, onQueryChange, Modifier.focusRequester(requester).then(if (keyFocus != null) Modifier.focusProperties { canFocus = keyFocus() } else Modifier),
+                placeholder = placeholder, icon = painterResource(R.drawable.ic_toolbar_command),
                 tagPrefix = "palette",
                 // Without an explicit action the field reports none, and Enter does nothing.
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { onGo() }),

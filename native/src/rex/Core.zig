@@ -23,6 +23,7 @@ const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
 const url_open = @import("UrlOpen.zig");
+const script_prompt = @import("Prompt.zig");
 const log = std.log.scoped(.forward);
 const action_log = std.log.scoped(.action);
 
@@ -143,6 +144,10 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     /// asks the person, and answers with the intent `urlOpened`. False: the host did not
     /// take it, and the core answers the request itself.
     onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
+    /// A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}`
+    /// when it ended without this phone's answer. The host shows it and answers with the intent
+    /// `promptAnswered`. False: the host did not take a question, and the core answers it itself.
+    onPrompt: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
     onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
     /// `fix`: a one-line command that fixes the failure, for the user to copy (from the
     /// SSH pool); "" when there is none.
@@ -1242,6 +1247,9 @@ const Note = union(enum) {
     err: struct { code: []u8, message: []u8, fix: []u8 },
     /// The call of a request the host opens (the first `call_len` bytes), then its `UrlOpen.handoff`.
     url_open: struct { text: []u8, call_len: usize },
+    /// For the host's `onPrompt`: the call (the first `call_len` bytes), then the question's
+    /// handoff, or the notice that it ended (`ask` false).
+    prompt: struct { text: []u8, call_len: usize, ask: bool },
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
@@ -1424,6 +1432,9 @@ pub const Core = struct {
     event_seq: i64 = 0,
     /// The request the core read and keeps until the server answers the mark sent after it.
     url_kept: ?UrlKept = null,
+    /// The question the host shows and the person has not answered (#657). The server asks a
+    /// client one question at a time.
+    prompt_open: ?script_prompt.Open = null,
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
     track_creations: bool = false,
@@ -1531,6 +1542,7 @@ pub const Core = struct {
         gpa.free(self.fence_prefix);
         if (self.url_call) |call| gpa.free(call);
         if (self.url_kept) |kept| kept.free(gpa);
+        if (self.prompt_open) |open| open.deinit(gpa);
         var made = self.made.keyIterator();
         while (made.next()) |id| gpa.free(id.*);
         self.made.deinit(gpa);
@@ -1879,6 +1891,8 @@ pub const Core = struct {
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),
             .url_opened => |o| self.urlOpened(o.call, o.outcome, o.detail),
+            .prompt_answered => |p| self.promptAnswered(p.call, p.answer),
+            .prompt_declined => |d| self.promptDeclined(d.call, d.busy),
             .undo_close => |request| self.undoClose(request),
         }
     }
@@ -3722,6 +3736,9 @@ pub const Core = struct {
         // The call of a link the host did not take, answered once `host_lock` is free again.
         var untaken: ?[]const u8 = null;
         defer if (untaken) |call| self.urlUntaken(call);
+        // The same for a question.
+        var prompt_untaken: ?[]const u8 = null;
+        defer if (prompt_untaken) |call| self.promptUntaken(call);
         self.host_lock.lock();
         defer self.host_lock.unlock();
         const host = self.host;
@@ -3733,6 +3750,9 @@ pub const Core = struct {
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
             .url_open => |u| if (host.onUrlOpen) |callback| {
                 if (!callback(host.ctx, u.text[u.call_len..])) untaken = u.text[0..u.call_len];
+            },
+            .prompt => |p| if (host.onPrompt) |callback| {
+                if (!callback(host.ctx, p.text[p.call_len..]) and p.ask) prompt_untaken = p.text[0..p.call_len];
             },
         };
         if (state) |snapshot| self.publishState(snapshot, seq, full_from);
@@ -3826,6 +3846,7 @@ pub const Core = struct {
                 gpa.free(e.fix);
             },
             .url_open => |u| gpa.free(u.text),
+            .prompt => |p| gpa.free(p.text),
         };
         notes.deinit(gpa);
         notes.* = .empty;
@@ -3901,6 +3922,11 @@ pub const Core = struct {
             // `not_supported`: the server keeps a declared list until the client ends.
             self.remote_control = model.boolean(value) orelse return;
             self.declareActions();
+            // A question the phone shows leaves it: the other apps keep showing it.
+            if (!self.remote_control) if (self.prompt_open) |open| {
+                self.refusePrompt(open.call, script_prompt.turned_off);
+                self.closePrompt();
+            };
         } else if (std.mem.eql(u8, name, "onScreen")) {
             // Velo came to the phone's screen or left it (#559). Coming there over a link that is
             // up, the core sends a mark: what the server sent while Velo was away is read before
@@ -4286,6 +4312,8 @@ pub const Core = struct {
         if (quiet >= link_dead_ms) return .drop;
         // The hold on a kept close is over and nothing said so (#631): said now, once.
         if (self.undoHoldOver(now)) return .deliver;
+        // The server stopped waiting for the question the app shows: it closes, once.
+        if (self.promptOver(now)) return .deliver;
         if (quiet >= link_probe_ms and self.ready and !self.probed) {
             self.probed = true;
             self.requestList();
@@ -4298,6 +4326,10 @@ pub const Core = struct {
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
         // And until the hold on a kept close ends, for the writer to wake once.
         if (self.undoHoldLeft(now)) |left| next = @min(next, left);
+        // And until the question the app shows is over.
+        if (self.prompt_open) |open| if (script_prompt.left(open, now)) |left| {
+            next = @min(next, left);
+        };
         // Only while a request is awaited: at its time, and once the server read it.
         if (self.awaitedLostIn(now)) |left| next = @min(next, left);
         // And while a layer's box is on its way: the state draws it until its answer is lost (#675).
@@ -4336,6 +4368,8 @@ pub const Core = struct {
         self.actions_declared = false;
         self.dropUrlCall();
         self.dropUrlKept();
+        // The server takes this client out of the question it shows, and sends no end for it.
+        self.closePrompt();
         self.url_gate.linkLost();
         self.event_seq = 0;
         self.gpa.free(self.server_version);
@@ -5309,6 +5343,8 @@ pub const Core = struct {
         // Asked of this client, whatever it shows: answered before anything else is read.
         if (std.mem.eql(u8, kind_name, "client_perform_requested")) return self.performRequested(payload);
         if (std.mem.eql(u8, kind_name, "client_performed")) return self.performEnded(payload);
+        if (std.mem.eql(u8, kind_name, "client_prompt_requested")) return self.promptRequested(payload);
+        if (std.mem.eql(u8, kind_name, "client_prompt_ended")) return self.promptEnded(payload);
         // Scope `all` also brings the client events and kinds a newer server adds: none of
         // them is a reason to ask the server anything.
         const Kind = enum {
@@ -5867,6 +5903,116 @@ pub const Core = struct {
         const failure: ?protocol.ReplyError = if (refusal) |r| .{ .code = @tagName(r.code), .message = r.message } else null;
         action_log.info("call {s}: {s}", .{ call, if (refusal) |r| @tagName(r.code) else "performed" });
         const payload = protocol.clientReply(self.gpa, call, failure) catch return;
+        _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
+    }
+
+    // ------------------------------------------------------------- questions (#657)
+
+    /// A `client_prompt_requested` event: a Rex action asks the person a question. The host shows
+    /// it, or the core answers `not_supported` at once (`Prompt.read`).
+    fn promptRequested(self: *Core, payload: json.Value) void {
+        const call = model.str(model.get(payload, "call_id")) orelse return;
+        const verdict = script_prompt.read(self.gpa, payload, .{
+            .enabled = self.remote_control,
+            .listening = self.host.onPrompt != null,
+            .there = self.url_gate.there(self.event_seq),
+            .now_ms = ds.nowMs(self.io),
+        }) catch return self.refusePrompt(call, script_prompt.untaken);
+        switch (verdict) {
+            .ignore => {},
+            .refuse => |message| self.refusePrompt(call, message),
+            .show => |s| self.showPrompt(s.open, s.handoff),
+        }
+    }
+
+    /// Hands the question to the host and keeps it for the person's answer. Takes both.
+    fn showPrompt(self: *Core, open: script_prompt.Open, handoff: []u8) void {
+        const gpa = self.gpa;
+        defer gpa.free(handoff);
+        // The server asks one question at a time: one the host still shows is over.
+        self.closePrompt();
+        const text = std.mem.concat(gpa, u8, &.{ open.call, handoff }) catch {
+            defer open.deinit(gpa);
+            return self.refusePrompt(open.call, script_prompt.untaken);
+        };
+        self.notes.append(gpa, .{ .prompt = .{ .text = text, .call_len = open.call.len, .ask = true } }) catch {
+            gpa.free(text);
+            defer open.deinit(gpa);
+            return self.refusePrompt(open.call, script_prompt.untaken);
+        };
+        self.prompt_open = open;
+        action_log.info("question {s}: handed to the app", .{open.call});
+    }
+
+    /// A `client_prompt_ended` event: the question ended without this phone's answer, as when
+    /// another device answered it first. The host closes it, whatever the reason.
+    fn promptEnded(self: *Core, payload: json.Value) void {
+        const call = model.str(model.get(payload, "call_id")) orelse return;
+        const open = self.prompt_open orelse return;
+        if (!std.mem.eql(u8, open.call, call)) return;
+        action_log.info("question {s}: ended ({s})", .{ call, model.str(model.get(payload, "reason")) orelse "" });
+        self.closePrompt();
+    }
+
+    /// The question the host shows is over without its answer: the host hears that it ended.
+    fn closePrompt(self: *Core) void {
+        const gpa = self.gpa;
+        const open = self.prompt_open orelse return;
+        self.prompt_open = null;
+        defer open.deinit(gpa);
+        const text = script_prompt.ended(gpa, open.call) catch return;
+        self.notes.append(gpa, .{ .prompt = .{ .text = text, .call_len = 0, .ask = false } }) catch gpa.free(text);
+    }
+
+    /// The question the host shows is over at `now`: the server stopped waiting for it (its
+    /// `timeout_ms`). The host closes it, and a later answer is not sent; nothing goes to the
+    /// server, which ended it itself.
+    fn promptOver(self: *Core, now: i64) bool {
+        const open = self.prompt_open orelse return false;
+        if ((script_prompt.left(open, now) orelse return false) > 0) return false;
+        action_log.info("question {s}: its time is over", .{open.call});
+        self.closePrompt();
+        return true;
+    }
+
+    /// The person's answer to the question `call` (intent `promptAnswered`). An answer to a
+    /// question that ended goes nowhere, and one the question does not take is not sent: it stays open.
+    fn promptAnswered(self: *Core, call: []const u8, answer: json.Value) void {
+        const open = self.prompt_open orelse return;
+        if (!std.mem.eql(u8, open.call, call)) return;
+        const payload = (script_prompt.reply(self.gpa, open, answer) catch return) orelse {
+            action_log.info("question {s}: an answer it does not take", .{call});
+            return;
+        };
+        self.prompt_open = null;
+        defer open.deinit(self.gpa);
+        action_log.info("question {s}: answered", .{open.call});
+        _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
+    }
+
+    /// The host did not take the question `call` (`Host.onPrompt` said so). Called without `lock`.
+    fn promptUntaken(self: *Core, call: []const u8) void {
+        self.lock.lock();
+        defer self.release();
+        self.promptDeclined(call, false);
+    }
+
+    /// The app does not show the question `call` (intent `promptDeclined`, or the host did not
+    /// take it): this phone leaves it, and the other apps keep showing it. `busy`: the phone shows
+    /// another remote's question, which a new one does not replace.
+    fn promptDeclined(self: *Core, call: []const u8, busy: bool) void {
+        const open = self.prompt_open orelse return;
+        if (!std.mem.eql(u8, open.call, call)) return;
+        self.prompt_open = null;
+        defer open.deinit(self.gpa);
+        self.refusePrompt(open.call, if (busy) script_prompt.busy else script_prompt.untaken);
+    }
+
+    /// `client.reply` for the question `call` that this phone does not show: `not_supported`
+    /// takes only this phone out of it.
+    fn refusePrompt(self: *Core, call: []const u8, message: []const u8) void {
+        action_log.info("question {s}: not_supported", .{call});
+        const payload = protocol.clientReply(self.gpa, call, .{ .code = "not_supported", .message = message }) catch return;
         _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
     }
 

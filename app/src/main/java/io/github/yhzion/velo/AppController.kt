@@ -460,6 +460,30 @@ class AppController(
         else taker(conn, request)
     }
 
+    /** The question a Rex action asks the person (#657), shown over the workspace ([io.github.yhzion.velo.ui.ScriptPromptHost]). */
+    internal var scriptPrompt by mutableStateOf<io.github.yhzion.velo.ui.HeldPrompt?>(null)
+    /** The workspaces on screen that show questions. */
+    internal var promptHosts = 0
+    /** The remotes connected now: with more than one, a question names the remote that asks. */
+    internal val connectedRemotes: Int get() = remotes.all.count { it.state.status == "connected" }
+
+    /**
+     * A question from [conn]'s core, or the end of one ([io.github.yhzion.velo.ui.promptStep]). As for a link: with
+     * the switch off, off screen, or with no workspace to show it in, the app declines it, and the server keeps it on
+     * the other devices. The phone shows one question: another remote's is refused as busy. [remote] is the name of
+     * [conn]'s remote.
+     */
+    private fun receivePrompt(conn: HostConnection, prompt: io.github.yhzion.velo.ui.ScriptPrompt, remote: String) {
+        val held = scriptPrompt
+        when (io.github.yhzion.velo.ui.promptStep(prompt, conn.promptLink, held, settings.remoteControl, resumedActivities > 0, promptHosts)) {
+            io.github.yhzion.velo.ui.PromptStep.Show -> scriptPrompt = io.github.yhzion.velo.ui.HeldPrompt(conn.promptLink, prompt, remote)
+            io.github.yhzion.velo.ui.PromptStep.Decline -> conn.promptLink.declined(prompt.call)
+            io.github.yhzion.velo.ui.PromptStep.Busy -> conn.promptLink.declined(prompt.call, busy = true)
+            io.github.yhzion.velo.ui.PromptStep.Close -> scriptPrompt = null
+            io.github.yhzion.velo.ui.PromptStep.Ignore -> {}
+        }
+    }
+
     /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
     internal fun updateBackground() =
         background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.state.forwards.size })
@@ -608,6 +632,8 @@ class AppController(
             }
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
             conn.receiveUrlOpen = ::receiveUrlOpen
+            // The name the pane alerts give this remote.
+            conn.receivePrompt = { c, prompt -> receivePrompt(c, prompt, saved.firstOrNull { it.id == remote.id }?.label ?: remote.label) }
         }
     }
 

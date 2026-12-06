@@ -939,6 +939,40 @@ pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Alloc
     return b.finish();
 }
 
+/// The answer to a `client_prompt_requested` question (#657), as `client.reply`'s `result` holds it.
+pub const PromptResult = union(enum) {
+    /// Typed text: an `input` question, or a `pick` that allows other text.
+    text: []const u8,
+    /// The chosen items of a `pick`, in the order the question listed them.
+    ids: []const []const u8,
+    /// The person closed the question.
+    cancelled,
+};
+
+/// `client.reply` to the `client_prompt_requested` event `call`: `{"result":{"text":…}}`,
+/// `{"result":{"ids":[…]}}` or `{"result":{"cancelled":true}}`.
+pub fn clientPromptReply(gpa: Allocator, call: []const u8, result: PromptResult) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("call_id", call);
+    b.key("result");
+    b.begin();
+    switch (result) {
+        .text => |text| b.field("text", text),
+        .ids => |ids| {
+            b.key("ids");
+            b.beginArray();
+            for (ids) |id| b.string(id);
+            b.endArray();
+        },
+        .cancelled => b.fieldValue("cancelled", true),
+    }
+    b.end();
+    b.end();
+    return b.finish();
+}
+
 /// Which of a terminal's text `terminalFormat` asks for.
 pub const FormatArea = enum {
     /// The scrollback and the screen.
@@ -1228,6 +1262,13 @@ pub const Intent = union(enum) {
     move_session: struct { session: Id, before: ?Id },
     /// The app's answer to the `client.url.open` request `call` (`UrlOpen.outcome`).
     url_opened: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
+    /// The person's answer to the question `call` (#657): `answer` is `{"text"}`, `{"ids"}` or
+    /// `{"cancelled":true}`, and the core checks it against the question (`Prompt.reply`).
+    prompt_answered: struct { call: []const u8, answer: json.Value },
+    /// The app does not show the question `call`, as when no workspace is on the phone's
+    /// screen: the core answers it `not_supported`, which takes only this phone out of it.
+    /// `busy`: the phone shows another remote's question, which a new one does not replace.
+    prompt_declined: struct { call: []const u8, busy: bool },
     unknown,
 };
 
@@ -1258,7 +1299,8 @@ pub const UndoMove = union(enum) {
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
-/// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
+/// moveSession{session,before?}, urlOpened{call,outcome,detail?},
+/// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
 /// and y or with one that is not finite, and a resizeLayer to a
@@ -1272,7 +1314,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1450,6 +1492,14 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
             .detail = model.str(model.get(root, "detail")) orelse "",
+        } },
+        .promptAnswered => return .{ .prompt_answered = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .answer = model.get(root, "answer") orelse return .unknown,
+        } },
+        .promptDeclined => return .{ .prompt_declined = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .busy = model.boolean(model.get(root, "busy")) orelse false,
         } },
     }
 }

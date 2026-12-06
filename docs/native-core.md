@@ -2274,6 +2274,55 @@ could not be passed on, or the app could not read it): the core answers `interna
 (`untaken`). The core holds one call: a newer request takes its place, and a dropped link
 ends it, since the server answers for a client that went away.
 
+## `rex/Prompt.zig` (Questions from Rex actions)
+
+The rules for a question a Rex action puts to the person (#657): an action from the server's
+configuration file (`rex.action{…}`) that calls `rex.ui.input` or `rex.ui.pick` waits for the
+answer. Pure decisions, no I/O; its tests are in `rex/test_core.zig`
+(`zig build test -Dtest-filter=question`).
+
+The server asks every connected client whose `kind` is `app`, that offers revision 17 or later
+and shows no other question, with a `client_prompt_requested` event (`call_id`, `action`,
+`timeout_ms`, `prompt{kind,title,placeholder,value,confirm,multiple,allow_other,items[{id,title,
+subtitle,icon,detail,selected}]}`). Velo's hello says `app`, so it is asked whatever the switch
+says. `Core.promptRequested` answers or hands on every question (`Prompt.read`):
+
+- Off (setting `remoteControl`, Settings → Remotes → Links and questions from Rex), off the
+  phone's screen (`UrlOpen.Gate.there`), a kind other than `input` and `pick`, a question it
+  cannot read, or a host without `onPrompt`:
+  `client.reply` with `error.code` `not_supported`, at once. That takes only this phone out of
+  the question; the other apps keep showing it.
+- Else the app gets it (`Host.onPrompt`, JSON: `call`, `action`, `kind`, `title`,
+  `placeholder`, `value`, `confirm`, `multiple`, `allowOther`, `items[{id,title,subtitle,icon,
+  detail,selected}]`), and the core keeps the question (`Prompt.Open`), due `timeout_ms` after
+  it came. The app shows it in the command palette (`ui/ScriptPrompts.kt`) and answers with the intent
+  `promptAnswered{call,answer}`, where `answer` is `{"text"}`, `{"ids":[…]}` or
+  `{"cancelled":true}`. `Prompt.reply` checks it as the server does and sends `client.reply`
+  with that `result`: one id of a single pick, any of a multiple pick in the question's order,
+  text only for an input or a pick with `allow_other`. An answer that does not fit is not sent,
+  and the question stays open. Closing the palette answers `{"cancelled":true}`, which ends the
+  question on every device.
+- The app declines a question it has no workspace on screen to show in (intent
+  `promptDeclined{call}`, or `Host.onPrompt` returning false): `not_supported`. While the phone
+  shows another remote's question, it declines a new one as busy (`promptDeclined{call,busy:true}`,
+  `Prompt.busy`): a question is not replaced while the person may be answering it.
+- `client_prompt_ended` (`call_id`, `reason`) for the kept question, as when another device
+  answered it first: the app hears `{"call","ended":true}` and closes it, and a later answer is
+  not sent. So does its due time (`Prompt.left`, checked by the writer in `Core.watchLink`, which
+  wakes for it), turning the switch off, which also answers `not_supported`, and a dropped link:
+  the server takes a client that went away out of the question and sends no end for it.
+
+Measured against Rex 1.0.1 (API 31) and 1.0.2-preview.1 (API 37), at hello 31 and 37, with two
+apps and an action run by `client.action` (`probe/prompt-657.ts` in the #629 campaign): each
+app gets the question with a `call_id` of its connection's own count (both read `"1"`); the
+first `{"ids":["b"]}` returns `"b"` to the script, and the
+other app gets `client_prompt_ended` `{"reason":"answered"}`; a reply after that fails
+`not_found`; `{"text"}` returns the text; `{"cancelled":true}` returns nothing to the script;
+an id the question did not offer, or two ids or none for a single pick, fails `bad_request`
+and leaves the question open; `not_supported` from one app leaves it with the other. An
+action that a client loads with `client.set_script` is not offered, and `rex.ui.pick` in a
+script run by `rex do` returns `nil, "unsupported"`: only the configuration file's actions ask.
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -2282,6 +2331,7 @@ paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
 `onReconnectToken(String)`, `onError(String,String,String)` (code, message, fix),
+`onUrlOpen(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`, `rex/Prompt.zig`),
 `rasterizeGlyph([BZZIII)[B`. Callbacks attach the calling native thread
 (`AttachCurrentThread`, detach via a pthread key destructor). `paneSurface`,
 `panePreview` and `paneResume` convert `Surface` with `ANativeWindow_fromSurface` (Pane owns and releases
