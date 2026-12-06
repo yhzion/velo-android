@@ -8,6 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
@@ -28,6 +30,7 @@ import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -91,7 +94,7 @@ class RemoteServerRowTest {
     @Test fun onlyAnOlderServerHasAThirdLineWithBothVersionsReadAsOne() {
         show()
         compose.onNodeWithTag("saved-remote-server-workstation", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("saved-remote-server-text-workstation", useUnmergedTree = true).assertTextEquals("Rex 1.0.0-snapshot.2913 · 1.0.1 available")
+        compose.onNodeWithTag("saved-remote-server-text-workstation", useUnmergedTree = true).assertTextEquals("Rex 1.0.0-snapshot.2913 · 1.0.1\u00A0available")
         assertEquals("Rex server 1.0.0-snapshot.2913, 1.0.1 available", spoken("saved-remote-server-workstation"))
         compose.onAllNodesWithTag("saved-remote-server-macbook-pro-rex", useUnmergedTree = true).assertCountEquals(0)
         compose.onAllNodesWithTag("saved-remote-server-velvet", useUnmergedTree = true).assertCountEquals(0)
@@ -101,8 +104,22 @@ class RemoteServerRowTest {
 
     @Test fun aRemoteNotConnectedSaysTheVersionLastSeen() {
         show()
-        compose.onNodeWithTag("saved-remote-server-text-fold8", useUnmergedTree = true).assertTextEquals("Rex 1.0.0 (last seen 2 days ago) · 1.0.1 available")
+        compose.onNodeWithTag("saved-remote-server-text-fold8", useUnmergedTree = true).assertTextEquals("Rex 1.0.0 (last seen 2 days ago) · 1.0.1\u00A0available")
         assertEquals("Rex server 1.0.0, last seen 2 days ago, 1.0.1 available", spoken("saved-remote-server-fold8"))
+    }
+
+    /** As the mockup: on a narrow phone the line goes on to a second, whole, with the Stable kept in one piece. */
+    @Config(qualifiers = "w340dp-h740dp-420dpi")
+    @Test fun onANarrowPhoneTheLineWrapsAndIsNotCut() {
+        show()
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("saved-remote-server-text-fold8", useUnmergedTree = true)
+            .fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+        val layout = results.single()
+        assertEquals(2, layout.lineCount)
+        assertFalse(layout.hasVisualOverflow)
+        val text = layout.layoutInput.text.text
+        assert(text.substring(layout.getLineStart(1), layout.getLineEnd(1)).trim().endsWith("· 1.0.1\u00A0available"))
     }
 
     @Test fun aRowWithoutTheLineKeepsItsHeight() {

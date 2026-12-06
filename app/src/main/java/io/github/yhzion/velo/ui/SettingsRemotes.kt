@@ -338,9 +338,10 @@ private fun OlderServerLine(name: String, server: RemoteServer, ago: (Long) -> S
             append("Rex $version")
             if (lastSeen != null) append(" ($lastSeen)")
             append(" · ")
-            withStyle(SpanStyle(color = warning)) { append("${latest.version} available") }
+            // Kept in one piece: on a narrow phone the line goes on to a second, as the mockup's does.
+            withStyle(SpanStyle(color = warning)) { append("${latest.version}\u00A0available") }
         }, Modifier.weight(1f).testTag("saved-remote-server-text-$name"), style = VeloTheme.type.caption,
-            color = if (server.live) c.text else c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = if (server.live) c.text else c.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
