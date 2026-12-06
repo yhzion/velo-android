@@ -82,12 +82,9 @@ Both release jobs run on `velo-ws-release`, a self-hosted runner on the yhzion w
 | `velo-ws` | `self-hosted`, `Linux`, `X64` | `~/actions-runner-velo` | `actions-runner-velo.service` | `runs-on: [self-hosted, linux]`: the pull request checks |
 | `velo-ws-release` | `self-hosted`, `release` | `~/actions-runner-velo-release` | `actions-runner-velo-release.service` | `runs-on: [self-hosted, release]`: `release.yml` |
 
-`velo-ws-release` has no `linux` label, so no check lands on it, and `velo-ws` has no `release` label, so no release lands there. Both units set the same variable names. `velo-ws-release` gets its own copies of two things:
+`velo-ws-release` has no `linux` label, so no check lands on it, and `velo-ws` has no `release` label, so no release lands there. Both units set the same variable names, and the runner's `.env` and `.path` are copies of `velo-ws`'s. `ANDROID_HOME` differs: `velo-ws-release` uses `~/Android/Sdk-release`, an SDK holding only what `release.yml` installs, because two `sdkmanager --install` runs must not write to one SDK at the same time.
 
-- `ANDROID_HOME=~/Android/Sdk-release`, an SDK holding only what `release.yml` installs. Two `sdkmanager --install` runs must not write to one SDK at the same time.
-- `HOME=~/actions-runner-velo-release/home`, which holds its Gradle, Zig and Go caches. The release job restores the dependency cache into `~/.gradle/caches/modules-2`, lock file included, and must not do that under a Gradle a check is running. `actions/cache` keys on the literal `~/` path, so the cache that pushes to `main` saved still restores.
-
-The runner's `.env` and `.path` are copies of `velo-ws`'s.
+Both runners share the user's home and its Gradle, Zig and Go caches. Do not give the release runner its own `HOME`. `actions/cache` stores the dependency cache relative to the work folder, as `../../../../.gradle/caches/modules-2`, and restores it the same way. It lands in `/home/<user>/.gradle` whatever `HOME` is, and a Gradle reading another home would miss it. For the same reason, keep the work folder at `~/<runner folder>/_work`.
 
 To register or replace it, stop the unit, then run in its folder:
 
