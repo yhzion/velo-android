@@ -2035,13 +2035,12 @@ pub const Core = struct {
             if (kept.wait.lost(ds.nowMs(self.io))) kept.next = null;
             kept.wait.request = null;
             kept.wait.revision = model.int(model.get(payload orelse .null, "revision"));
-            if (self.heldFloats(layer)) {
-                if (kept.next) |next| {
-                    // The held view floats the layer, so the session it is of is the one shown.
-                    const session = self.selected orelse return self.forgetAsked(layer);
-                    return self.sendLayerBox(session, layer, next);
-                }
-            } else kept.next = null;
+            // A box waits only while the held view floats the layer: any other view drops it (`settleAsked`).
+            if (kept.next) |next| {
+                // The held view floats the layer, so the session it is of is the one shown.
+                const session = self.selected orelse return self.forgetAsked(layer);
+                return self.sendLayerBox(session, layer, next);
+            }
             if (self.askedOver(layer, kept.*)) self.forgetAsked(layer);
             return;
         }
