@@ -61,14 +61,21 @@ internal class CloseOffers<C : Any> {
 
 /**
  * What the notice says about [target], from [state] as it was when the close was sent and still named it: the pane's
- * name, its tab's (the last pane of a tab closes the tab), or the session's label.
+ * name, its tab's (the last pane of a tab closes the tab), or the session's label. Close Other Tabs or Panes (#663)
+ * that closes one tab or pane is named as that close; one that closes more is null, and no undo is offered for it:
+ * Undo Close would bring back only the last of them.
  */
-internal fun closedNoticeText(state: UiState, target: CloseTarget): String = when (target) {
-    is CloseTarget.Pane -> "Closed “${named(paneName(state.blocks[target.block]), "pane")}”."
+internal fun closedNoticeText(state: UiState, target: CloseTarget): String? = when (target) {
+    is CloseTarget.Pane -> closedPane(state, target.block)
     is CloseTarget.LastPane -> closedTab(state, target.session, target.tab)
     is CloseTarget.Tab -> closedTab(state, target.session, target.tab)
     is CloseTarget.Session -> "Closed session “${named(state.sessions.firstOrNull { it.id == target.session }?.label, "Session")}”."
+    is CloseTarget.OtherTabs -> otherTabs(state, target.session, target.tab)?.singleOrNull()?.let { closedTab(state, it.session, it.tab) }
+    is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }
+        ?.let { otherPanes(it, target.block) }?.singleOrNull()?.let { closedPane(state, it) }
 }
+
+private fun closedPane(state: UiState, block: String) = "Closed “${named(paneName(state.blocks[block]), "pane")}”."
 
 private fun closedTab(state: UiState, session: String, tab: String) = "Closed “${named(tabOf(state, session, tab)?.name)}”."
 

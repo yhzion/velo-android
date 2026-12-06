@@ -7,7 +7,9 @@ import io.github.yhzion.velo.core.WindowInfo
 
 /**
  * What each unit's menu holds, and what the command palette lists, as pure functions. One
- * rule: a menu acts on the unit it sits on, so none of them holds an item of another unit.
+ * rule: a menu acts on the unit it sits on, so none of them holds an item of another unit. The
+ * one exception is Close Other Tabs and Close Other Panes (#663), which keep the unit and close
+ * the other tabs of its session or the other panes of its tab.
  */
 
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
@@ -85,7 +87,7 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+enum class TabAction { Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close, CloseOthers }
 
 internal const val MarkUnreadCommand = "Mark as Unread"
 internal const val MarkReadCommand = "Mark as Read"
@@ -95,14 +97,19 @@ internal const val UnmuteTabCommand = "Unmute"
 const val MoveTabForwardCommand = "Move Tab Forward"
 const val MoveTabBackwardCommand = "Move Tab Backward"
 
+/** The tab menu's item that closes every other tab of the tab's session after one question (#663). */
+const val CloseOtherTabsCommand = "Close Other Tabs"
+/** The pane menu's item that closes every other pane of the pane's tab after one question (#663). */
+const val CloseOtherPanesCommand = "Close Other Panes"
+
 /**
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
  * Home Screen ([homeScreenItem]). When [unread], Mark as Read takes the place of Mark as Unread. [muted] switches Mute to
- * Unmute (#644).
+ * Unmute (#644). [others] lists Close Other Tabs after Close Tab, greyed out when the session has no other tab; null leaves it out.
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, unread: Boolean = false, muted: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, unread: Boolean = false, muted: Boolean = false, others: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
     if (unread) MenuItem(TabAction.MarkRead, MarkReadCommand) else MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) TabAction.Unmute else TabAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
@@ -111,6 +118,7 @@ fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: B
     if (transfer && connected) MenuItem(TabAction.Transfer, "Move to Session…", true) else null,
     homeScreenItem(TabAction.AddToHomeScreen, homeScreen),
     MenuItem(TabAction.Close, "Close Tab", connected),
+    others?.let { MenuItem(TabAction.CloseOthers, CloseOtherTabsCommand, connected && it) },
 )
 
 enum class PaneSplit(val label: String, val wireName: String) : PaneAction, PaletteAction {
@@ -157,6 +165,8 @@ sealed interface PaneAction {
     data object TextSmaller : PaneAction
     data object TextReset : PaneAction
     data object Close : PaneAction
+    /** Closes every other pane of the tab, after one question (#663). */
+    data object CloseOthers : PaneAction
 }
 
 private const val DockPaneLabel = "Dock Pane in Split Layout"
@@ -177,13 +187,14 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
  * is not [zoomed] itself. `Forward Port…` follows Paste: it needs, as a forward does, a connected
  * server with tunnel blocks ([tunnels]). Without the connection it is disabled like the other
- * commands; a connected server that has none does not list it.
+ * commands; a connected server that has none does not list it. [otherPanes] (the tab's other panes,
+ * minimized ones too) lists Close Other Panes after the close, greyed out at 0; null leaves it out.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
     tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, unread: Boolean = false, muted: Boolean = false,
-    tunnels: Boolean = true,
+    tunnels: Boolean = true, otherPanes: Int? = null,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -216,6 +227,7 @@ fun paneMenu(
         paneCount == 1 && !minimized -> MenuItem(PaneAction.Close, "Close Tab", connected)
         else -> null
     },
+    otherPanes?.let { MenuItem(PaneAction.CloseOthers, CloseOtherPanesCommand, connected && it > 0) },
 ).filterNotNull()
 
 /** Panes drawn in the tab, in layout order followed by floating panes. */

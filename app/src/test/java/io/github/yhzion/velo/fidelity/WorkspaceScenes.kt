@@ -380,7 +380,7 @@ internal fun WorkspaceFrame(
             menu = {
                 PaneMenu(window, focused, onDismiss = { menuOpen = false }, conn = conn, onAutoSplit = {}, onFind = {}, onNotifications = {},
                     onCopyMode = {},
-                    onClose = {}, onCompose = { session, block -> composer = ComposerTarget(conn, session, block, 1L, composerTargetLabel(Host, panes)) },
+                    onClose = {}, onCloseOthers = { _, _ -> }, onCompose = { session, block -> composer = ComposerTarget(conn, session, block, 1L, composerTargetLabel(Host, panes)) },
                     showing = { it }, expanded = menuOpen, onMoveToTab = {}, onMoveToNewTab = {}, onForwardPort = {})
             },
             page = page, railOnLeft = railOnLeft, icon = "", strip = strip)

@@ -205,6 +205,8 @@ class SidebarActions(
      * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
      */
     val closeTab: (Remote, TabRow) -> Unit,
+    /** "Close Other Tabs": every other tab of the row's session, after asking ([closeOtherTabsQuestion], #663). */
+    val closeOtherTabs: (Remote, TabRow) -> Unit = { _, _ -> },
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},
     /** Remote: "Change Icon…" saved the icon [icon] (its id) for the remote on this phone ([RemoteIconDialog]). */
@@ -633,7 +635,8 @@ internal fun Sidebar(
                             muted = host.mutedTabs?.isMuted(remote.url, row.tab) == true,
                             onSetMuted = { mute -> host.mutedTabs?.setMuted(remote.url, row.tab, mute) },
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
-                            onClose = { revealed = null; actions.closeTab(remote, row) })
+                            onClose = { revealed = null; actions.closeTab(remote, row) },
+                            others = order.size > 1, onCloseOthers = { revealed = null; actions.closeOtherTabs(remote, row) })
                     }
                     if (expanded) {
                         // The server's order, the one held after a move until the server lists it, or the one a drag shows.
@@ -920,6 +923,8 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                 onMarkRead = { host.readState.markRead(row, connected = true) },
                 onClose = { actions.closeTab(host.remote, row) },
+                // As the session list's row: the session's whole order, whatever the Activity list shows of it.
+                others = sessionTabOrder(host.state, row.session).size > 1, onCloseOthers = { actions.closeOtherTabs(host.remote, row) },
                 homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(host.remote, row.session, row) })
         }
     }
@@ -1088,6 +1093,8 @@ private fun TabRowView(
     onMarkRead: () -> Unit,
     muted: Boolean = false,
     onSetMuted: (Boolean) -> Unit = {},
+    /** Close Other Tabs ([tabMenu]'s others: the session has another tab) and what it does. */
+    others: Boolean = false, onCloseOthers: () -> Unit = {},
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -1188,8 +1195,8 @@ private fun TabRowView(
             }
         }
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null, muted = muted)) {
-                val close = item.action == TabAction.Close
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null, muted = muted, others = others)) {
+                val close = item.action == TabAction.Close || item.action == TabAction.CloseOthers
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
                     TabAction.Rename -> Icons.Default.Edit
@@ -1201,7 +1208,7 @@ private fun TabRowView(
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
-                    TabAction.Close -> Icons.Default.Close
+                    TabAction.Close, TabAction.CloseOthers -> Icons.Default.Close
                 }
                 val spoken = item.label.takeIf { item.action == TabAction.MarkUnread || item.action == TabAction.MarkRead }
                 VeloMenuItem(item.label, {
@@ -1217,6 +1224,7 @@ private fun TabRowView(
                         TabAction.Transfer -> onTransfer()
                         TabAction.AddToHomeScreen -> onAddToHomeScreen()
                         TabAction.Close -> onClose()
+                        TabAction.CloseOthers -> onCloseOthers()
                     }
                 }, icon = icon, enabled = item.enabled, destructive = close, note = item.note, contentDescription = spoken)
             }

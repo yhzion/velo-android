@@ -409,13 +409,15 @@ internal fun Workspace(
 
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
-     * it can be asked for (#631). When that changes what the panes show ([closeChangesThePanes]: the shown tab, the
-     * shown session, a pane) the rule of [showing] applies; closing anything else edits the sidebar's list, which stays
-     * open.
+     * it can be asked for (#631); after Close Other Tabs or Panes only when it closed one tab or pane, since an undo
+     * would bring back only the last of several ([closedNoticeText], #663). When that changes what the panes show
+     * ([closeChangesThePanes]: the shown tab, the shown session, a pane) the rule of [showing] applies; closing
+     * anything else edits the sidebar's list, which stays open.
      */
     fun close(c: HostConnection, target: CloseTarget) {
-        if ((target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
-        // Named while the state still holds what closes.
+        val batch = target is CloseTarget.OtherTabs || target is CloseTarget.OtherPanes
+        if ((batch || target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
+        // Named while the state still holds what closes; null for a close of several, which offers no undo.
         val noticeText = closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
         val receipt = when (target) {
@@ -423,8 +425,10 @@ internal fun Workspace(
             is CloseTarget.LastPane -> c.op("closeLastPane", "session" to target.session, "window" to target.tab, "block" to target.block)
             is CloseTarget.Tab -> c.op("closeWindow", "session" to target.session, "window" to target.tab)
             is CloseTarget.Session -> c.op("closeSession", "session" to target.session)
+            is CloseTarget.OtherTabs -> c.op("closeOtherTabs", "session" to target.session, "window" to target.tab)
+            is CloseTarget.OtherPanes -> c.op("closeOtherPanes", "session" to target.session, "window" to target.tab, "block" to target.block)
         }
-        closeOffers.closed(c, receipt, noticeText)?.let { closeNotice = it }
+        noticeText?.let { closeOffers.closed(c, receipt, it) }?.let { closeNotice = it }
         if (seen) showing {}()
     }
 
@@ -446,6 +450,10 @@ internal fun Workspace(
         if (session != null && tab != null) askToClose(tabCloseTarget(current, session, tab.id, s.lastTabClose).takeIf { it is CloseTarget.Session }
             ?: CloseTarget.LastPane(session, tab.id, block))
         else askToClosePane(block)
+    }
+    /** Close Other Panes of [block]'s tab [tab] in the shown session, after asking ([closeOtherPanesQuestion]). */
+    fun askToCloseOtherPanes(tab: String, block: String) {
+        conn.state.session?.let { askToClose(CloseTarget.OtherPanes(it, tab, block)) }
     }
 
     /**
@@ -1027,6 +1035,7 @@ internal fun Workspace(
                 moveTab = { remote, row, forward -> app.connectionOf(remote)?.let { moveTabOnePlace(it, row.session, row.tab, forward) } },
                 transferTab = { remote, row -> app.connectionOf(remote)?.let { transferring = TabTransfer(remote, it, row) } },
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
+                closeOtherTabs = { remote, row -> app.connectionOf(remote)?.let { confirm = Confirm(it, CloseTarget.OtherTabs(row.session, row.tab)) } },
                 toggleDock = ::toggleDock,
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
                 disconnectRemote = { remote -> app.disconnectRemote(remote.id) },
@@ -1234,7 +1243,7 @@ internal fun Workspace(
                         PaneMenu(window, b, onDismiss = { menuFor = null }, conn = conn,
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
-                            onClose = ::askToCloseFromPaneMenu, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
+                            onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
                             beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
                     }
                 }
@@ -1370,7 +1379,7 @@ internal fun Workspace(
                     PaneMenu(window, railTarget ?: focused, onDismiss = { railMenuFor = null }, conn = conn,
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
-                        onClose = ::askToCloseFromPaneMenu, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
+                        onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
                         onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
                 }
             },
@@ -1603,6 +1612,8 @@ internal fun Workspace(
             is CloseTarget.Pane -> "Close Pane"
             is CloseTarget.LastPane, is CloseTarget.Tab -> "Close Tab"
             is CloseTarget.Session -> "Close Session"
+            is CloseTarget.OtherTabs -> CloseOtherTabsCommand
+            is CloseTarget.OtherPanes -> CloseOtherPanesCommand
         }, onConfirm = {
             c.closed()
             close(c.conn, c.target)
