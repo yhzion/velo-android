@@ -48,7 +48,8 @@ internal class ActivitySource(
  * [enteredAt] is when it came into its [priority] ([ActivityEntered]), null when that is not known. [sessionLabel]
  * names its session for the second line. [message] is the third line (#248, #249): for a working tab its program's
  * words, else its title ([workingMessage]); for a waiting or failed one the words it waits or failed with
- * ([tabWords]); null for a finished one, and whenever there are none.
+ * ([tabWords]); null for a finished one, and whenever there are none. The ID of the pane that reported is its
+ * [TabActivity.block] (#642), null when no pane is named.
  */
 internal data class ActivityEntry(
     val host: String, val row: TabRow, val drawn: TabActivity, val priority: ActivityPriority, val enteredAt: Long?,

@@ -210,6 +210,8 @@ class SidebarActions(
     val disconnectRemote: (Remote) -> Unit = {},
     /** Remote: "Connect" opens one the user disconnected again ([RemoteAction.Connect], #630). */
     val connectRemote: (Remote) -> Unit = {},
+    /** Activity: open the tab and the pane whose ID is given, the one that reported (#642), as a notification opens a pane. */
+    val selectActivity: (Remote, TabRow, block: String?) -> Unit = { remote, row, _ -> selectTab(remote, row) },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -790,7 +792,7 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
             val host = byId.getValue(entry.host)
             val row = entry.row
             ActivityRow(entry, motion, Modifier.zIndex(if (rememberLifted(entry.priority, motion)) 1f else 0f).activityItem(this, motion),
-                onSelect = { actions.selectTab(host.remote, row) },
+                onSelect = { actions.selectActivity(host.remote, row, entry.drawn.block) },
                 onTransfer = if (canTransferTab(host.state, row.session, row.tab)) ({ actions.transferTab(host.remote, row) }) else null,
                 onRename = { actions.renameTab(host.remote, row) },
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
