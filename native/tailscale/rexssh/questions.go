@@ -52,6 +52,7 @@ const answerCancel = "cancel"
 // the login that tells of that refusal is the user's as well.
 type Question struct {
 	ID          int64  `json:"id"`
+	LoginID     int64  `json:"loginId,omitempty"` // handshake that asked the question, not a target identifier
 	Kind        string `json:"kind"`
 	Target      string `json:"target"`
 	Text        string `json:"text"`
@@ -77,6 +78,7 @@ type Queue struct {
 }
 
 type waiting struct {
+	ctx       context.Context // cancellation takes effect even before the publisher runs its cleanup
 	q         Question
 	answer    chan answer
 	visibleAt time.Time // notices only: don't flash a banner immediately followed by a verdict or question
@@ -91,11 +93,15 @@ func NewQueue() *Queue { return &Queue{waiting: map[int64]*waiting{}} }
 
 // showNotice publishes host text without parking the SSH callback. Only its owning
 // login withdraws it; an Answer, including a decline, must never consume it.
-func (q *Queue) showNotice(target, text string) (withdraw func()) {
+func (q *Queue) showNotice(ctx context.Context, target, text string) (withdraw func()) {
 	q.mu.Lock()
+	if ctx.Err() != nil {
+		q.mu.Unlock()
+		return nil
+	}
 	q.last++
 	id := q.last
-	q.waiting[id] = &waiting{q: Question{ID: id, Kind: "notice", Target: target, Text: text}, visibleAt: time.Now().Add(time.Second)}
+	q.waiting[id] = &waiting{ctx: ctx, q: Question{ID: id, Kind: "notice", Target: target, Text: text}, visibleAt: time.Now().Add(time.Second)}
 	q.mu.Unlock()
 	return func() {
 		q.mu.Lock()
@@ -106,8 +112,12 @@ func (q *Queue) showNotice(target, text string) (withdraw func()) {
 
 // Ask gives q a fresh ID and waits for its answer.
 func (q *Queue) Ask(ctx context.Context, question Question) (string, bool) {
-	w := &waiting{answer: make(chan answer, 1)}
+	w := &waiting{ctx: ctx, answer: make(chan answer, 1)}
 	q.mu.Lock()
+	if ctx.Err() != nil {
+		q.mu.Unlock()
+		return "", false
+	}
 	q.last++
 	question.ID = q.last
 	w.q = question
@@ -141,7 +151,7 @@ func (q *Queue) Pending() []Question {
 	defer q.mu.Unlock()
 	out := make([]Question, 0, len(q.waiting))
 	for _, w := range q.waiting {
-		if w.answer == nil && time.Now().Before(w.visibleAt) {
+		if w.ctx.Err() != nil || (w.answer == nil && time.Now().Before(w.visibleAt)) {
 			continue
 		}
 		out = append(out, w.q)
@@ -157,7 +167,7 @@ func (q *Queue) Answer(id int64, text string, ok bool) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	w := q.waiting[id]
-	if w == nil || w.answer == nil {
+	if w == nil || w.answer == nil || w.ctx.Err() != nil {
 		return false
 	}
 	delete(q.waiting, id)
