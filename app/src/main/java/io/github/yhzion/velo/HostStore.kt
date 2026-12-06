@@ -7,11 +7,16 @@ import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.remoteWithUrl
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 
 /**
  * What the app remembers about the computers it reaches: the remotes saved on the phone, and
- * each one's reconnect token and last session (stored by URL), and the active row. Only
+ * each one's reconnect tokens and last session (stored by URL), and the active row. Only
  * [SharedPreferences], so the JVM tests run it on a fake.
  */
 class HostStore(private val prefs: SharedPreferences) {
@@ -94,8 +99,44 @@ class HostStore(private val prefs: SharedPreferences) {
             .apply()
     }
 
-    fun token(url: String): String? = prefs.getString(TOKEN + key(url), null)
-    fun saveToken(url: String, token: String?) = prefs.edit().putString(TOKEN + key(url), token).apply()
+    /** The reconnect token the server at [url] itself issued: [token] with the remote's own address. */
+    fun token(url: String): String? = token(url, ownAddress(url))
+    fun saveToken(url: String, token: String?) = saveToken(url, ownAddress(url), token)
+
+    /**
+     * The reconnect token the server at [address] issued to the remote [url]: null when it issued none. A remote
+     * whose address names no port is tried on more than one (`native/src/net/Reach.zig`), and what one server
+     * issued is sent to that address alone. A token of a version that kept one is the token of the remote's own
+     * address, the only one then.
+     */
+    fun token(url: String, address: String): String? =
+        keptTokens(url)[address]?.jsonPrimitive?.contentOrNull
+
+    /** Keep [token] as the one the server at [address] issued to the remote [url]; null forgets it. */
+    fun saveToken(url: String, address: String, token: String?) {
+        val tokens = keptTokens(url).toMutableMap()
+        if (token == null) tokens.remove(address) else tokens[address] = JsonPrimitive(token)
+        prefs.edit().putString(TOKEN + key(url), json.encodeToString(JsonObject.serializer(), JsonObject(tokens))).apply()
+    }
+
+    /**
+     * The reconnect tokens of the remote [url] as the core takes them (`VeloCore.connect`): a JSON object of the
+     * address that issued each. Null when it has none.
+     */
+    fun tokens(url: String): String? {
+        if (prefs.getString(TOKEN + key(url), null) == null) return null
+        return json.encodeToString(JsonObject.serializer(), keptTokens(url))
+    }
+
+    /**
+     * The tokens kept for the remote [url], by the address that issued each: none, or those a JSON object holds,
+     * or the one a version that kept holds for the remote's own address, the only one then.
+     */
+    private fun keptTokens(url: String): JsonObject {
+        val kept = prefs.getString(TOKEN + key(url), null) ?: return JsonObject(emptyMap())
+        return runCatching { json.parseToJsonElement(kept).jsonObject }
+            .getOrElse { JsonObject(mapOf(ownAddress(url) to JsonPrimitive(kept))) }
+    }
 
     internal fun activityReadReceipts(url: String): String? = prefs.getString(ACTIVITY_READ + key(url), null)
     internal fun saveActivityReadReceipts(url: String, value: String) =
@@ -121,7 +162,8 @@ class HostStore(private val prefs: SharedPreferences) {
         if (prefs.contains(REMOTES) && old.isEmpty()) return
         val edit = prefs.edit()
         if (!prefs.contains(REMOTES)) {
-            val url = prefs.getString(HOME, null) ?: prefs.getString(OLD_URL, null)
+            // An address an earlier version saved named the server's one port: it is saved as then, without a typed `:443`.
+            val url = (prefs.getString(HOME, null) ?: prefs.getString(OLD_URL, null))?.let(::earlierHostKey)
             val remotes = url?.let { listOf(Remote(id = "remote:${UUID.randomUUID()}", label = remoteLabel(it), url = hostKey(it))) } ?: emptyList()
             edit.putString(REMOTES, json.encodeToString(remoteList, remotes))
             val token = prefs.getString(OLD_TOKEN, null)
@@ -151,6 +193,12 @@ class HostStore(private val prefs: SharedPreferences) {
 
         /** One machine, one key, however the URL is spelled. */
         fun key(url: String) = hostKey(url)
+
+        /** The remote's own address, as the core dials it first: the locator, trimmed. */
+        fun ownAddress(url: String): String = url.trim()
+
+        /** [hostKey] as versions before #632 made it, which left a typed `:443` out of an `https` address. */
+        private fun earlierHostKey(url: String): String = hostKey(url).let { if (it.startsWith("https://") && it.endsWith(":443")) it.dropLast(4) else it }
     }
 }
 

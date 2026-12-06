@@ -37,6 +37,8 @@ A coding agent can also open its own pane for a job and close it when the job is
 
 Tap a `localhost` or `127.0.0.1` address that a server printed. Velo asks first, forwards that port from the Rex server to the phone, and opens the page in your browser. While the forward is open, other apps on the phone can reach that port too. Stop it in **Settings → Remotes**.
 
+When a server never prints its address, choose **Forward Port…** in the pane's menu (tap the rail's `…` or the pane's handle) or in the command palette. With a complete port list, Velo shows up to eight local listeners and their programs. Tap a listener, or enter a port number. If the list is incomplete or unavailable, enter the port manually. Confirm the port before Velo forwards it.
+
 Tap a file path, and Velo copies that file from the server and hands it to the app your phone uses for its type.
 
 <p align="center">
@@ -63,6 +65,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - Pick an icon for each remote (**Change Icon…** in its `…` menu) or for This Device (**Sidebar icon** under Settings → Remotes → This Device → Tailscale).
 - Closed a pane, tab or session by mistake? **Undo Close** brings it back with its programs still running: in the notice over the panes right after the close, in the command palette, or with **Ctrl+Shift+Z**. The palette and shortcut also work after closing the last session or returning from This Device, while the same connection still holds the close (about a minute).
 - With a hardware keyboard, the command palette moves focus or full screen to any pane.
+- **Previous place** and **Next place** in the palette, or **Ctrl+Shift+,** and **Ctrl+Shift+.** with a hardware keyboard, step back and forward through the tabs, sessions and remotes you opened, also from a notification's tap. A place you open after going back drops the way forward; the list lasts while Velo is running.
 - To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight and **Home / End** to reach either end of the history; hold **Shift** with any of them to extend it. Press **Ctrl+C** to copy and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
 - A screen reader names each pane, key and tab state.
 - Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).

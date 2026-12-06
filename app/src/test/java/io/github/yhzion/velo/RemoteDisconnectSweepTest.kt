@@ -84,7 +84,7 @@ class RemoteDisconnectSweepTest {
         await("the sweep's end") { Tailnet.sweepsFinished == 1 }
 
         // The remote's peer was not probed; the one after it, which the plan also held, still was, and is found.
-        assertEquals(listOf("https://alpha.ts.net/llms.txt", "https://lab.ts.net/llms.txt"), ProbingTailnet.gets.toList())
+        assertEquals(listOf("https://alpha.ts.net/llms.txt", "https://alpha.ts.net:7297/llms.txt", "https://lab.ts.net/llms.txt"), ProbingTailnet.gets.toList())
         assertEquals(listOf(DiscoveredServer("lab", "https://lab.ts.net")), Tailnet.discovered)
     }
 
@@ -166,6 +166,8 @@ class ProbingTailnet {
 
         /** When set, the next probe waits on it before it goes on, and clears it. */
         @Volatile var hold: CountDownLatch? = null
+
+        @JvmStatic @Implementation fun candidatePorts(scheme: String): IntArray? = intArrayOf(443, 7297)
 
         @JvmStatic @Implementation fun get200(url: String, timeoutMs: Int): String? {
             gets += url

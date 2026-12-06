@@ -6,7 +6,21 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- When a tailnet requires logs that Velo does not send, Settings › Tailscale and the sign-in screen now show a reason you can copy.
+- Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
+
+## 2.30.0 - 2026-12-06
+
+### Added
+
+- A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
+- Settings › Appearance › Improve text contrast, on by default: text too close to its background in color is lightened or darkened until it reads.
+- Previous place and Next place in the palette, or Ctrl+Shift+, and Ctrl+Shift+. with a hardware keyboard, step back and forward through the tabs, sessions and remotes you visited.
+
+### Changed
+
+- An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.
 
 ## 2.29.0 - 2026-12-06
 

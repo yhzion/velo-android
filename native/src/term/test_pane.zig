@@ -69,6 +69,48 @@ test "snapshot restore from captured Rex stream" {
     try std.testing.expect(std.mem.indexOf(u8, t2, "REPLACED-ME") == null);
 }
 
+test "a restored snapshot keeps the chosen cursor style where the program asked for none" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setCursorStyle(.bar, false);
+    _ = try p.restoreSnapshot(stream);
+    var state: c.GhosttyRenderState = null;
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_new(null, &state));
+    defer c.ghostty_render_state_free(state);
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_update(state, p.term));
+    var cur: c.GhosttyRenderStateCursor = .{ .size = @sizeOf(c.GhosttyRenderStateCursor) };
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_get(state, c.GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur));
+    try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BAR), cur.visual_style);
+}
+
+fn drawnCursorStyle(p: *Pane) !c.GhosttyCursorStyle {
+    var state: c.GhosttyRenderState = null;
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_new(null, &state));
+    defer c.ghostty_render_state_free(state);
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_update(state, p.term));
+    var cur: c.GhosttyRenderStateCursor = .{ .size = @sizeOf(c.GhosttyRenderStateCursor) };
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_get(state, c.GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur));
+    return cur.visual_style;
+}
+
+test "a cursor style chosen on the alternate screen shows on the primary screen after it" {
+    const p = try newPane();
+    defer p.destroy();
+    p.write("\x1b[?1049h");
+    p.setCursorStyle(.bar, false);
+    p.write("\x1b[?1049l");
+    try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BAR), try drawnCursorStyle(p));
+}
+
+test "a cursor shape the program chose stays after a screen switch with a new chosen style" {
+    const p = try newPane();
+    defer p.destroy();
+    p.write("\x1b[2 q\x1b[?1049h");
+    p.setCursorStyle(.bar, false);
+    p.write("\x1b[?1049l");
+    try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BLOCK), try drawnCursorStyle(p));
+}
+
 test "write after restore, title, copyText" {
     const p = try newPane();
     defer p.destroy();
@@ -2538,6 +2580,8 @@ test {
     _ = Renderer;
     _ = @import("Trace.zig");
     _ = @import("GlyphCache.zig");
+    // The colour text too close to its background is drawn in, and its tests (#653).
+    _ = @import("Contrast.zig");
 }
 
 /// A 20×3 grid of 6×12 px cells. `tapCell` taps the middle of a cell.
