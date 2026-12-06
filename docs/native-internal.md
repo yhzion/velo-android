@@ -161,6 +161,14 @@ in `ui/TerminalViews.kt`, `Surface.setFrameRate`): a hint to the system, not a c
 still draws only when the pane changed. Without it a 120 Hz screen draws a pane that prints fast output at up
 to 120 frames a second.
 
+While a finger drags the history or a fling carries it on, the surface asks for the display's full rate instead:
+the fastest mode of the display's current size (`fullFrameRate`), read as each move starts (#655). The finger
+lifting without a fling, the fling ending, or a press catching it asks for 60 again. `PaneFrameRate` asks only when
+the rate changes, never per frame. Rates less than half a frame a second apart are one rate, so a 60 Hz display is
+asked nothing more, even where it reports 60.00002. A program that redraws without a scroll keeps 60. The system
+may pace the app's own vsync by the vote as well (it did on an API 37 emulator: 60 while still, 120 during a
+fling), so the fling's steps (`postOnAnimation`) follow the same rate.
+
 Attach in place. `attachStep(current, alive, wanted)` is the whole decision of what an
 attach does with the renderer, and `attachRefs(action, started, given_up)` the whole
 decision of what it does with the window references; both are pure functions tested on
