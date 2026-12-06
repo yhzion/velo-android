@@ -72,6 +72,12 @@ object VeloCore {
     @JvmStatic external fun paneSelectWord(core: Long, block: String, x: Float, y: Float)
     /** Blocking: moves one end of the selection to pane-local pixel (x, y); answers the range it left. */
     @JvmStatic external fun paneMoveSelectionHandle(core: Long, block: String, start: Boolean, x: Float, y: Float): IntArray?
+    /**
+     * A step of a mouse's or a trackpad's selection over the pane ([step]: 0 press, 1 drag, 2 release, 3 a row's scroll
+     * while held past an edge), at pane-local pixel (x, y); [clicks] of the press choose cell, word or line. Answers bit 0:
+     * the pointer made or extended the selection, bit 1 or 2: it is held past the top or the bottom. Local only.
+     */
+    @JvmStatic external fun panePointerSelect(core: Long, block: String, step: Int, x: Float, y: Float, clicks: Int, extend: Boolean): Int
     @JvmStatic external fun paneSelectionBounds(core: Long, block: String): IntArray?
     @JvmStatic external fun paneSelectedText(core: Long, block: String): String
     @JvmStatic external fun paneHasSelection(core: Long, block: String): Boolean
@@ -118,3 +124,15 @@ interface CoreListener {
  * order): a prompt is one the shell marked (OSC 133), and with none that way the viewport stays where it is.
  */
 enum class PaneJump { PromptPrevious, PromptNext, Top, Bottom }
+
+/** A step of a mouse's or a trackpad's selection over a pane, in the core's order (`Pane.PointerStep`). */
+enum class PointerStep { Press, Drag, Release, Scroll }
+
+/** What a pointer's step left, as the core answers it (`Pane.PointerAnswer.bits`). */
+@JvmInline
+value class PointerAnswer(private val bits: Int) {
+    /** The pointer now down made or extended the selection; at the release, whether it did: a release without one is a click. */
+    val selected: Boolean get() = bits and 1 != 0
+    /** The pointer is held past the pane's top or bottom: [PointerStep.Scroll] moves the view a row and selects on. */
+    val scrolls: Boolean get() = bits and 6 != 0
+}

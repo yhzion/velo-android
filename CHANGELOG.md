@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
+- With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
 
 ## 2.29.0 - 2026-12-06
 

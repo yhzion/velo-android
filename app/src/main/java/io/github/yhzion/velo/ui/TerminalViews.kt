@@ -24,6 +24,8 @@ import android.view.inputmethod.InputContentInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import io.github.yhzion.velo.HostConnection
+import io.github.yhzion.velo.core.PointerAnswer
+import io.github.yhzion.velo.core.PointerStep
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -32,6 +34,9 @@ import kotlin.math.roundToInt
  * Render surface for one pane. One finger pans or taps; a long press opens Android's text
  * tools in place. Let go at a flick, the pan keeps the finger's speed and coasts (#384): a
  * press, the gesture not this pane's, the pane becoming a preview or the view leaving stops it.
+ * A mouse or a trackpad selects instead (#651): a drag from the press's cell, two clicks a word, three a line, Shift a
+ * click extends the selection, and a drag held past the top or the bottom scrolls into the history. A secondary click
+ * opens the text tools at the pointer. None of it reaches the program; a plain click is a tap, as a finger's.
  * Its selection and adjustable grips belong to this view, never the pane menu.
  * Bound for its whole life to the core it was made for ([conn]): its blocks belong to that
  * core, so its surface teardown goes there even after another host is shown.
@@ -189,7 +194,7 @@ class PaneSurfaceView(
     /** The surface went away with the app (screen off, another app in front), not with the pane. */
     private var away = false
     private val selection = PaneSelection(this, conn)
-    private enum class FingerMode { Normal, Word, Grip, Ignored }
+    private enum class FingerMode { Normal, Word, Grip, Pointer, Ignored }
     private var fingerMode = FingerMode.Ignored
     private var surfaceW = 0
     private var surfaceH = 0
@@ -197,6 +202,19 @@ class PaneSurfaceView(
     private var fingerX = 0f
     private var fingerY = 0f
     private val finger = FirstFinger()
+    /** Counts a mouse's or a trackpad's presses into clicks: two a word, three a line. */
+    private val clicks = ClickCount(ViewConfiguration.getDoubleTapTimeout().toLong()) { ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat() }
+    /** The clicks of the pointer's press now down. */
+    private var pointerClicks = 1
+    /** A drag held past the top or the bottom scrolls a row at a time ([edgeScroll]) while this is set. */
+    private var edgeScrolling = false
+    /** One row of a drag held past an edge: the view moves into the history and the selection goes on where the pointer is. */
+    private val edgeScroll: Runnable = Runnable {
+        if (fingerMode != FingerMode.Pointer || block.isEmpty()) return@Runnable stopEdgeScroll()
+        if (follow(conn.pointerSelect(block, PointerStep.Scroll, fingerX, fingerY, pointerClicks, false)).scrolls)
+            postDelayed(edgeScroll, EDGE_SCROLL_MS)
+        else edgeScrolling = false
+    }
     private val fingerAlone = Runnable { useFinger() }
     /** What a tap does with the link the finger now down went down on; null off a link. */
     private var pressedLink: LinkTap? = null
@@ -402,6 +420,7 @@ class PaneSurfaceView(
         taps?.cancel()
         fingerMode = FingerMode.Ignored
         cancelDetector()
+        stopEdgeScroll()
         selection.close()
     }
 
@@ -541,14 +560,114 @@ class PaneSurfaceView(
         gestures = GestureDetector(context, gestureListener)
     }
 
+    /** A secondary click: the text tools at the pointer, over the selection as it is. The program gets nothing. */
+    private fun pointerMenu(event: MotionEvent): Boolean {
+        onFinger()
+        stopFling()
+        taps?.cancel()
+        releaseLink()
+        clicks.reset()
+        fingerMode = FingerMode.Ignored
+        selection.menu(event.x, event.y)
+        return true
+    }
+
+    /** The primary button of a mouse or a trackpad went down: a selection begins, or a click when it moves no further than a tap. */
+    private fun pointerPress(event: MotionEvent): Boolean {
+        onFinger()
+        stopFling()
+        removeCallbacks(fingerAlone)
+        taps?.cancel()
+        cancelDetector()
+        downX = event.x
+        downY = event.y
+        movedOff = false
+        fingerMode = FingerMode.Pointer
+        // A click on a link opens it, as a tap does; a click while the text tools are open only closes them.
+        if (selection.active) releaseLink() else pressLink(event.x, event.y)
+        pointerClicks = clicks.press(event.eventTime, event.x, event.y)
+        val shift = event.metaState and KeyEvent.META_SHIFT_ON != 0
+        val answer = conn.pointerSelect(block, PointerStep.Press, event.x, event.y, pointerClicks, shift)
+        if (answer.selected) {
+            releaseLink()
+            selection.adopt()
+        }
+        return true
+    }
+
+    /** The pointer's moves and release after [pointerPress]. */
+    private fun pointerMoves(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                // Within a tap's reach it is still a click: no drag is made of it.
+                if (!movedOff && !offTap(event.x, event.y)) return true
+                if (!movedOff) {
+                    movedOff = true
+                    releaseLink()
+                    clicks.reset()
+                }
+                val answer = follow(conn.pointerSelect(block, PointerStep.Drag, event.x, event.y, pointerClicks, false))
+                if (!answer.scrolls) stopEdgeScroll()
+                else if (!edgeScrolling) {
+                    edgeScrolling = true
+                    postDelayed(edgeScroll, EDGE_SCROLL_MS)
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                stopEdgeScroll()
+                fingerMode = FingerMode.Ignored
+                val answer = conn.pointerSelect(block, PointerStep.Release, event.x, event.y, pointerClicks, false)
+                when {
+                    answer.selected -> {
+                        releaseLink()
+                        selection.adopt()
+                    }
+                    // A plain click: a tap, as a finger's, and the terminal follows this device.
+                    !movedOff -> {
+                        conn.touched(block)
+                        tapped(event)
+                    }
+                    // A drag that ended on its press's cell selects nothing, and ends a selection there was.
+                    else -> selection.close()
+                }
+            }
+        }
+        return true
+    }
+
+    /** The selection a pointer's step made is the text tools' range; one that left none ends it. */
+    private fun follow(answer: PointerAnswer): PointerAnswer {
+        if (answer.selected) selection.adopt() else if (selection.active) selection.close()
+        return answer
+    }
+
+    private fun stopEdgeScroll() {
+        edgeScrolling = false
+        removeCallbacks(edgeScroll)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (preview || block.isEmpty() || !attached) return false
         if (event.actionMasked == MotionEvent.ACTION_CANCEL || event.pointerCount > 1) {
+            // A press after a gesture taken away starts a new run of clicks. Only here: a resize also drops the
+            // finger, and the soft keyboard a double click's first click shows must not split that double click.
+            clicks.reset()
             dropFinger()
             return true
         }
         if (fingerMode == FingerMode.Ignored && event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) when (pointerButton(event)) {
+            PointerButton.Secondary -> return pointerMenu(event)
+            // A press on a grip moves it, as a finger's does.
+            PointerButton.Primary -> if (!selection.hits(event.x, event.y)) return pointerPress(event)
+            null -> Unit
+        }
+        if (fingerMode == FingerMode.Pointer) {
+            fingerX = event.x
+            fingerY = event.y
+            return pointerMoves(event)
+        }
         fingerX = event.x
         fingerY = event.y
         when (event.actionMasked) {
@@ -607,7 +726,7 @@ class PaneSurfaceView(
      * the keys does not change, and nothing tells the server this device is the one in use ([HostConnection.touched]).
      * As a finger's drag, it stops a fling, closes the text tools and ends a run of taps unsent: the program has moved
      * before a waiting single would click.
-     * While a long press or a grip is choosing text the wheel moves nothing: the range keeps the rows it was chosen on.
+     * While a long press, a grip or a mouse's drag is choosing text the wheel moves nothing: the range keeps the rows it was chosen on.
      */
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER))
@@ -616,7 +735,7 @@ class PaneSurfaceView(
         val dy = pointerScrollPx(event.getAxisValue(MotionEvent.AXIS_VSCROLL),
             ViewConfiguration.get(context).scaledVerticalScrollFactor, height.toFloat())
         if (dy == 0f) return false
-        if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip) return true
+        if (fingerMode == FingerMode.Word || fingerMode == FingerMode.Grip || fingerMode == FingerMode.Pointer) return true
         stopFling()
         selection.close()
         taps?.cancel()
@@ -631,6 +750,49 @@ class PaneSurfaceView(
         const val LINK_MARK_MS = 400L
         /** How late the server's "no file there" may come for a tap on a path to still be the pane's. */
         const val LATE_TAP_MS = 2000L
+        /** How often a drag held past the top or the bottom scrolls a row. */
+        const val EDGE_SCROLL_MS = 50L
+    }
+}
+
+/** The button of a mouse or a trackpad that pressed (#651); null for a finger, a stylus, or another button alone. */
+internal enum class PointerButton { Primary, Secondary }
+
+internal fun pointerButton(event: MotionEvent): PointerButton? {
+    if (event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE && !event.isFromSource(InputDevice.SOURCE_MOUSE)) return null
+    val buttons = event.buttonState
+    return when {
+        buttons and MotionEvent.BUTTON_SECONDARY != 0 -> PointerButton.Secondary
+        // A trackpad's tap may come with no button at all: it is the primary one's.
+        buttons and MotionEvent.BUTTON_PRIMARY != 0 || buttons == 0 -> PointerButton.Primary
+        else -> null
+    }
+}
+
+/**
+ * Counts a pointer's presses into clicks (#651): a press within [timeoutMs] of the one before and [slopPx] of its place is
+ * the run's next click, up to three (a line); any other press, or one after [reset], starts a new run at one.
+ */
+internal class ClickCount(private val timeoutMs: Long, private val slopPx: () -> Float) {
+    private var count = 0
+    private var lastAt = 0L
+    private var lastX = 0f
+    private var lastY = 0f
+
+    fun press(at: Long, x: Float, y: Float): Int {
+        val slop = slopPx()
+        val dx = x - lastX
+        val dy = y - lastY
+        val next = count > 0 && at - lastAt in 0..timeoutMs && dx * dx + dy * dy <= slop * slop
+        count = if (next) minOf(count + 1, 3) else 1
+        lastAt = at
+        lastX = x
+        lastY = y
+        return count
+    }
+
+    fun reset() {
+        count = 0
     }
 }
 

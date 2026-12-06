@@ -2979,6 +2979,37 @@ test "range edits and selection-only copy stay on the requested block" {
     try testing.expectEqualStrings("", empty);
 }
 
+test "Core: a pointer's selection sends the program nothing, also one that takes the mouse" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    // A live stream and mouse reporting on: a wheel here would be the program's (below).
+    entry.stream.?.live_snapshot.store(true, .release);
+    entry.pane.setPaddingPx(0);
+    entry.pane.setFontSizePx(10); // cell 6x12
+    entry.pane.resize(12, 4, 1, 1);
+    entry.pane.surface_w = 72;
+    entry.pane.surface_h = 48;
+    entry.pane.write("\x1b[?1000h\x1b[2J\x1b[Halpha one\r\nbeta two\r\ngamma");
+    // Press, drag over three lines, release; then a double click's word.
+    try testing.expectEqual(@as(i32, 0), core.panePointerSelect(term_block, 0, 1, 6, 1, false));
+    try testing.expectEqual(@as(i32, 1), core.panePointerSelect(term_block, 1, 4 * 6 + 5, 2 * 12 + 6, 1, false));
+    try testing.expectEqual(@as(i32, 1), core.panePointerSelect(term_block, 2, 4 * 6 + 5, 2 * 12 + 6, 1, false));
+    const text = try core.paneSelectedText(testing.allocator, term_block);
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("alpha one\nbeta two\ngamma", text);
+    try testing.expectEqual(@as(i32, 1), core.panePointerSelect(term_block, 0, 7, 18, 2, false));
+    try testing.expectEqual(@as(i32, 1), core.panePointerSelect(term_block, 2, 7, 18, 2, false));
+    try testing.expectError(error.NothingQueued, lastQueued(core, protocol.methods.blockEvent));
+    try testing.expectError(error.NothingQueued, lastQueued(core, protocol.methods.terminalWrite));
+    // The same pane does send the program a mouse report: a wheel's.
+    core.panePointerScroll(term_block, 24, 30, 30);
+    const wheel = try lastQueued(core, protocol.methods.blockEvent);
+    testing.allocator.free(wheel);
+}
+
 /// Stands in for an ANativeWindow: host builds never touch it.
 var fake_window: u8 = 0;
 

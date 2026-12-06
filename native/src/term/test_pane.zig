@@ -2819,3 +2819,186 @@ test "a pane scrolled back into history has no cell for a click" {
     // The program counts rows from the bottom; the rows on screen are older ones.
     try std.testing.expect(p.mouseCell(tapCell(1, 1)[0], tapCell(1, 1)[1]) == null);
 }
+
+/// A pane of `cols` × `rows` cells of 6 × 12 px, its surface just the grid, showing `text`.
+fn pointerPane(cols: u16, rows: u16, text: []const u8) !*Pane {
+    const p = try newPane();
+    errdefer p.destroy();
+    p.resize(cols, rows, 1, 1);
+    p.setFontSizePx(10); // cell 6x12
+    p.surface_w = @as(u32, cols) * 6;
+    p.surface_h = @as(u32, rows) * 12;
+    p.write(text);
+    return p;
+}
+
+/// The surface point in the middle of cell (col, row) of a 6 × 12 px grid at the surface's corner.
+fn cellAt(col: f32, row: f32) [2]f32 {
+    return .{ col * 6 + 3, row * 12 + 6 };
+}
+
+test "pointer select: a press alone selects nothing, and its drag selects from its cell over three lines" {
+    // A program that takes the mouse: what the pointer selects stays in the pane all the same.
+    const p = try pointerPane(12, 4, "\x1b[?1000halpha one\r\nbeta two\r\ngamma\r\ndelta");
+    defer p.destroy();
+    const a = cellAt(0, 0);
+    try std.testing.expectEqual(Pane.PointerAnswer{}, p.pointerSelect(.press, a[0], a[1], 1, false));
+    try std.testing.expect(!p.hasSelection());
+    // Over the last cell of "gamma", past its middle.
+    try std.testing.expect(p.pointerSelect(.drag, 4 * 6 + 5, 2 * 12 + 6, 1, false).selected);
+    try expectSelected(p, "alpha one\nbeta two\ngamma");
+    // Back up a line, then on: the press's cell is the anchor all along.
+    _ = p.pointerSelect(.drag, 4 * 6 + 5, 1 * 12 + 6, 1, false);
+    try expectSelected(p, "alpha one\nbeta ");
+    _ = p.pointerSelect(.drag, 4 * 6 + 5, 2 * 12 + 6, 1, false);
+    try expectSelected(p, "alpha one\nbeta two\ngamma");
+    const done = p.pointerSelect(.release, 4 * 6 + 5, 2 * 12 + 6, 1, false);
+    try std.testing.expect(done.selected);
+    try std.testing.expect(done.scroll == null);
+    try expectSelected(p, "alpha one\nbeta two\ngamma");
+    // A press and a release where it went down are a click: nothing selected, the release says so.
+    const b = cellAt(2, 3);
+    _ = p.pointerSelect(.press, b[0], b[1], 1, false);
+    try std.testing.expect(!p.pointerSelect(.release, b[0], b[1], 1, false).selected);
+}
+
+test "pointer select: two clicks select the word and drag by words, three the line and drag by lines" {
+    const p = try pointerPane(12, 4, "alpha one\r\nbeta two\r\ngamma\r\ndelta");
+    defer p.destroy();
+    const beta = cellAt(1, 1);
+    try std.testing.expect(p.pointerSelect(.press, beta[0], beta[1], 2, false).selected);
+    try expectSelected(p, "beta");
+    const two = cellAt(6, 1);
+    _ = p.pointerSelect(.drag, two[0], two[1], 2, false);
+    try expectSelected(p, "beta two");
+    try std.testing.expect(p.pointerSelect(.release, two[0], two[1], 2, false).selected);
+
+    const gamma = cellAt(2, 2);
+    try std.testing.expect(p.pointerSelect(.press, gamma[0], gamma[1], 3, false).selected);
+    try expectSelected(p, "gamma");
+    const delta = cellAt(1, 3);
+    _ = p.pointerSelect(.drag, delta[0], delta[1], 3, false);
+    try expectSelected(p, "gamma\ndelta");
+    try std.testing.expect(p.pointerSelect(.release, delta[0], delta[1], 3, false).selected);
+}
+
+test "pointer select: Shift moves the selection's end on the clicked side to the cell, and its drag moves it on" {
+    const p = try pointerPane(12, 4, "alpha one\r\nbeta two\r\ngamma\r\ndelta");
+    defer p.destroy();
+    // Without a selection Shift selects nothing: a press as any other.
+    const g = cellAt(0, 2);
+    try std.testing.expect(!p.pointerSelect(.press, g[0], g[1], 1, true).selected);
+    _ = p.pointerSelect(.release, g[0], g[1], 1, true);
+    try std.testing.expect(!p.hasSelection());
+
+    p.selectWord(cellAt(6, 1)[0], cellAt(6, 1)[1]); // "two"
+    try expectSelected(p, "two");
+    const after = cellAt(2, 3);
+    try std.testing.expect(p.pointerSelect(.press, after[0], after[1], 1, true).selected);
+    try expectSelected(p, "two\ngamma\ndel");
+    const further = cellAt(4, 3);
+    _ = p.pointerSelect(.drag, further[0], further[1], 1, true);
+    try expectSelected(p, "two\ngamma\ndelta");
+    try std.testing.expect(p.pointerSelect(.release, further[0], further[1], 1, true).selected);
+
+    // Before the selection: its last cell stays and its first goes to the cell.
+    const before = cellAt(6, 0);
+    try std.testing.expect(p.pointerSelect(.press, before[0], before[1], 1, true).selected);
+    try expectSelected(p, "one\nbeta two\ngamma\ndelta");
+    _ = p.pointerSelect(.release, before[0], before[1], 1, true);
+}
+
+test "pointer select: held past the top, the view moves a row a step into the history and the press's cell stays the anchor" {
+    const p = try pointerPane(12, 2, "first\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth");
+    defer p.destroy();
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    // From the end of "sixth" to the first cell of "fifth": no scroll yet.
+    _ = p.pointerSelect(.press, 4 * 6 + 5, 1 * 12 + 6, 1, false);
+    const inside = p.pointerSelect(.drag, 1, 6, 1, false);
+    try std.testing.expect(inside.selected and inside.scroll == null);
+    try expectSelected(p, "fifth\nsixth");
+    // Above the pane: it asks to scroll up, and each step moves the view a row and selects on.
+    const above = p.pointerSelect(.drag, 1, -20, 1, false);
+    try std.testing.expect(above.scroll.? == .up);
+    try std.testing.expectEqual(@as(i32, 3), above.bits());
+    _ = p.pointerSelect(.scroll, 1, -20, 1, false);
+    try std.testing.expectEqual(@as(u64, 3), scrollOffset(p));
+    try expectSelected(p, "fourth\nfifth\nsixth");
+    const step = p.pointerSelect(.scroll, 1, -20, 1, false);
+    try std.testing.expectEqual(@as(u64, 2), scrollOffset(p));
+    try std.testing.expect(step.scroll.? == .up);
+    try expectSelected(p, "third\nfourth\nfifth\nsixth");
+    // The anchor is off the screen now, and the selection still ends on it.
+    try std.testing.expect(p.selectionBounds() == null);
+    // Back inside, the scroll stops and the selection stays the view's.
+    const back = p.pointerSelect(.drag, 1, 6, 1, false);
+    try std.testing.expect(back.scroll == null);
+    try std.testing.expect(p.pointerSelect(.release, 1, 6, 1, false).selected);
+    try expectSelected(p, "third\nfourth\nfifth\nsixth");
+    // Past the bottom it asks to scroll down.
+    _ = p.pointerSelect(.press, 1, 6, 1, false);
+    try std.testing.expect(p.pointerSelect(.drag, 1, 40, 1, false).scroll.? == .down);
+    try std.testing.expectEqual(@as(i32, 5), (Pane.PointerAnswer{ .selected = true, .scroll = .down }).bits());
+}
+
+test "pointer select: within a pixel of the bottom the drag asks to scroll down, as within a pixel of the top it asks up" {
+    const p = try pointerPane(12, 2, "first\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth");
+    defer p.destroy();
+    const h: f32 = 2 * 12;
+    _ = p.pointerSelect(.press, 4 * 6 + 5, 1 * 12 + 6, 1, false);
+    // The top band: on the first row, a pixel from the top scrolls; a pixel and a half does not.
+    try std.testing.expect(p.pointerSelect(.drag, 1, 1, 1, false).scroll.? == .up);
+    try std.testing.expect(p.pointerSelect(.drag, 1, 1.5, 1, false).scroll == null);
+    _ = p.pointerSelect(.drag, 1, 1, 1, false);
+    _ = p.pointerSelect(.scroll, 1, 1, 1, false);
+    try std.testing.expectEqual(@as(u64, 3), scrollOffset(p));
+    // The bottom band is the same: on the last row, inside the pane, a pixel from the bottom scrolls.
+    try std.testing.expect(p.pointerSelect(.drag, 1, h - 1.5, 1, false).scroll == null);
+    try expectSelected(p, "fifth\nsixth");
+    try std.testing.expect(p.pointerSelect(.drag, 1, h - 1, 1, false).scroll.? == .down);
+    // Its step moves the view a row down and selects there, and the hold goes on asking.
+    const step = p.pointerSelect(.scroll, 1, h - 1, 1, false);
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    try std.testing.expect(step.selected and step.scroll.? == .down);
+    try expectSelected(p, "sixth");
+    try std.testing.expect(p.pointerSelect(.release, 1, h - 1, 1, false).selected);
+}
+
+test "pointer select: the program switching screens mid-drag ends the drag, and no selection of the old screen shows" {
+    const p = try pointerPane(12, 2, "first\r\nsecond\r\nthird\r\nfourth");
+    defer p.destroy();
+    _ = p.pointerSelect(.press, 5 * 6 + 5, 1 * 12 + 6, 1, false);
+    try std.testing.expect(p.pointerSelect(.drag, 1, 6, 1, false).selected);
+    try expectSelected(p, "third\nfourth");
+    try std.testing.expect(p.pointerSelect(.drag, 1, -20, 1, false).scroll.? == .up);
+    // The program enters the alternate screen between two moves of a drag held past the top.
+    p.write("\x1b[?1049h\x1b[Halt one\r\nalt two");
+    try std.testing.expect(!p.hasSelection());
+    try std.testing.expect(!p.pointerSelect(.drag, cellAt(3, 1)[0], cellAt(3, 1)[1], 1, false).selected);
+    try std.testing.expect(!p.hasSelection());
+    // The edge timer's next step finds the drag over: no row, no more steps asked for.
+    const tick = p.pointerSelect(.scroll, 1, -20, 1, false);
+    try std.testing.expect(!tick.selected and tick.scroll == null);
+    try std.testing.expect(!p.hasSelection());
+    try std.testing.expectEqual(Pane.PointerAnswer{}, p.pointerSelect(.drag, cellAt(5, 1)[0], cellAt(5, 1)[1], 1, false));
+    try std.testing.expect(!p.pointerSelect(.release, cellAt(5, 1)[0], cellAt(5, 1)[1], 1, false).selected);
+    // Back on the main screen, nothing of the drag is selected there either.
+    p.write("\x1b[?1049l");
+    try std.testing.expect(!p.hasSelection());
+
+    // The other way: a drag on the alternate screen, which the program leaves mid-drag.
+    p.write("\x1b[?1049h\x1b[2J\x1b[Halt one\r\nalt two");
+    _ = p.pointerSelect(.press, cellAt(0, 0)[0], cellAt(0, 0)[1], 1, false);
+    try std.testing.expect(p.pointerSelect(.drag, 2 * 6 + 5, 1 * 12 + 6, 1, false).selected);
+    try expectSelected(p, "alt one\nalt");
+    p.write("\x1b[?1049l");
+    try std.testing.expect(!p.hasSelection());
+    try std.testing.expectEqual(Pane.PointerAnswer{}, p.pointerSelect(.drag, 4 * 6 + 5, 1 * 12 + 6, 1, false));
+    try std.testing.expect(!p.hasSelection());
+    try std.testing.expect(!p.pointerSelect(.release, 4 * 6 + 5, 1 * 12 + 6, 1, false).selected);
+    // A new press there selects as ever.
+    _ = p.pointerSelect(.press, 5 * 6 + 5, 1 * 12 + 6, 1, false);
+    try std.testing.expect(p.pointerSelect(.drag, 1, 6, 1, false).selected);
+    try expectSelected(p, "third\nfourth");
+    _ = p.pointerSelect(.release, 1, 6, 1, false);
+}

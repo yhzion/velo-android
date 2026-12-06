@@ -2994,6 +2994,16 @@ pub const Core = struct {
         return entry.pane.moveSelectionHandle(start, x, y);
     }
 
+    /// A step of a mouse's or a trackpad's selection over the pane (`Pane.pointerSelect`), as
+    /// `Pane.PointerAnswer.bits`; 0 for no such pane or step. Local: the program gets nothing.
+    pub fn panePointerSelect(self: *Core, block: []const u8, step: i32, x: f32, y: f32, clicks: i32, extend: bool) i32 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        const entry = self.entries.get(block) orelse return 0;
+        const at = std.enums.fromInt(pane.Pane.PointerStep, step) orelse return 0;
+        return entry.pane.pointerSelect(at, x, y, @intCast(std.math.clamp(clicks, 0, 3)), extend).bits();
+    }
+
     pub fn paneSelectionBounds(self: *Core, block: []const u8) ?[4]i32 {
         self.lock.lock();
         defer self.lock.unlock();

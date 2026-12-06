@@ -469,6 +469,7 @@ pub const Core = struct {
     pub fn paneScale(self: *Core, block: []const u8, scale: f32, live: bool) void; // live: a pinch is still changing it
     pub fn panePan(self: *Core, block: []const u8, dx: f32, dy: f32, x: f32, y: f32) void;
     pub fn paneTouch(self: *Core, block: []const u8, action: u8, x: f32, y: f32) void;
+    pub fn panePointerSelect(self: *Core, block: []const u8, step: i32, x: f32, y: f32, clicks: i32, extend: bool) i32; // a mouse's selection step (Pane.pointerSelect); local only
     pub fn paneCopy(self: *Core, gpa: std.mem.Allocator, block: []const u8) ![]u8;
     pub fn paneBracketedPaste(self: *Core, block: []const u8) bool; // would a paste be framed now
     pub fn paneHasSelection(self: *Core, block: []const u8) bool; // would paneCopy copy a selection

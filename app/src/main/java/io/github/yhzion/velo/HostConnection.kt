@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.CoreListener
 import io.github.yhzion.velo.core.PaneJump
+import io.github.yhzion.velo.core.PointerAnswer
+import io.github.yhzion.velo.core.PointerStep
 import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.StateAccumulator
 import io.github.yhzion.velo.core.StateDelivery
@@ -558,6 +560,12 @@ class HostConnection(
     /** Move the start or end handle to pane-local pixel (x, y); answers the range it left, in the shape of [selectionBounds]. */
     fun moveSelectionHandle(block: String, start: Boolean, x: Float, y: Float): IntArray? =
         if (destroyed) null else VeloCore.paneMoveSelectionHandle(core, block, start, x, y)
+    /**
+     * A step of a mouse's or a trackpad's selection at pane-local pixel ([x], [y]): [clicks] of the press choose a cell, a
+     * word or a line, and [extend] (Shift) moves the selection's end there. The core keeps it; the program gets nothing.
+     */
+    fun pointerSelect(block: String, step: PointerStep, x: Float, y: Float, clicks: Int, extend: Boolean): PointerAnswer =
+        PointerAnswer(if (destroyed) 0 else VeloCore.panePointerSelect(core, block, step.ordinal, x, y, clicks, extend))
     /** Visible handle anchors in pane-local pixels: start left/bottom, end right/bottom; null when none is on the surface. */
     fun selectionBounds(block: String): IntArray? = if (destroyed) null else VeloCore.paneSelectionBounds(core, block)
     /** Atomic selection-only copy: an absent range never falls back to screen contents. */

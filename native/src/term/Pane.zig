@@ -606,6 +606,13 @@ pub const Pane = struct {
     copy_mode: bool = false,
     /// The cursor's column before a whole-line extension put it at a row's edge; the next copy-mode move starts there.
     copy_line_x: ?u16 = null,
+    /// Ghostty's state for a mouse's or a trackpad's selection (`pointerSelect`): the press's
+    /// cell, tracked while the view scrolls, and the unit it selects by. Made at the first press.
+    gesture: c.GhosttySelectionGesture = null,
+    /// The pointer now down made or extended the selection: its release is no click.
+    pointer_selected: bool = false,
+    /// The pointer now down went down with Shift on a selection: its drag moves that selection's end.
+    pointer_extends: bool = false,
     /// The link a finger is on, underlined while it is down (screen coordinates).
     link_mark: ?SearchHit = null,
     search_gen: u64 = 0,
@@ -715,6 +722,8 @@ pub const Pane = struct {
         c.ghostty_search_free(self.search);
         if (self.key_event != null) c.ghostty_key_event_free(self.key_event);
         if (self.encoder != null) c.ghostty_key_encoder_free(self.encoder);
+        // Its tracked press cell belongs to the terminal: it goes first.
+        c.ghostty_selection_gesture_free(self.gesture, self.term);
         c.ghostty_terminal_free(self.term);
     }
 
@@ -790,6 +799,10 @@ pub const Pane = struct {
         self.scroll_off = 0;
         self.pointer_off = null;
         self.wheel_rem = 0;
+        // A pointer's press cell was the old terminal's: its gesture starts again.
+        c.ghostty_selection_gesture_reset(self.gesture, self.term);
+        self.pointer_selected = false;
+        self.pointer_extends = false;
         c.ghostty_terminal_free(self.term);
         self.term = term;
         // FINISH neither cancels an unseen READY nor re-arms a reveal after a pan.
@@ -1705,6 +1718,195 @@ pub const Pane = struct {
             target.* = self.glyphEdge(if (start) sel.end else sel.start, start) orelse return self.selectionBoundsLocked();
         self.setSelectionLocked(&sel);
         return self.selectionBoundsLocked();
+    }
+
+    /// A step of a mouse's or a trackpad's selection (`pointerSelect`). The values are the ones the JNI caller sends.
+    pub const PointerStep = enum(i32) {
+        /// The primary button went down.
+        press = 0,
+        /// The pointer moved with the button down.
+        drag = 1,
+        /// The button went up.
+        release = 2,
+        /// The pointer is held past the pane's top or bottom (`PointerAnswer.scroll`): the view moves a row.
+        scroll = 3,
+    };
+
+    /// What the app does after a pointer's step.
+    pub const PointerAnswer = struct {
+        /// The pointer now down made or extended the selection; at the release, whether it did. A
+        /// release without one is a plain click, which the app takes as a tap.
+        selected: bool = false,
+        /// The pointer is held past the pane's top or bottom: the app sends `.scroll` steps, at a
+        /// pace of its own, while this says a way.
+        scroll: ?enum { up, down } = null,
+
+        /// As the JNI caller reads it: bit 0 `selected`, bit 1 a scroll up, bit 2 a scroll down.
+        pub fn bits(a: PointerAnswer) i32 {
+            var out: i32 = @intFromBool(a.selected);
+            if (a.scroll) |way| out |= if (way == .up) 2 else 4;
+            return out;
+        }
+    };
+
+    /// A mouse's or a trackpad's selection, a step at a time, at (x, y) px of the surface. The
+    /// press's `clicks` (the app counts them) choose the unit: one a cell, two a word, three a line.
+    /// A press of one click selects nothing; its drag selects from the press's cell to the pointer's.
+    /// A word's or a line's press selects that word or line, and its drag goes on by whole words or
+    /// lines. Held past the top or the bottom, the drag asks for `.scroll` steps, each of which moves
+    /// the view a row over the local history and goes on selecting there; the press's cell stays the
+    /// anchor wherever the view goes. With `extend` (Shift) a press on a pane with a selection moves
+    /// the selection's end on the cell's side to the cell, and its drag moves that end on.
+    /// Nothing reaches the program, also one that takes the mouse.
+    pub fn pointerSelect(self: *Pane, step: PointerStep, x: f32, y: f32, clicks: u8, extend: bool) PointerAnswer {
+        if (!std.math.isFinite(x) or !std.math.isFinite(y)) return .{};
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (self.gesture == null and c.ghostty_selection_gesture_new(null, &self.gesture) != c.GHOSTTY_SUCCESS) return .{};
+        switch (step) {
+            .press => {
+                self.pointer_selected = false;
+                self.pointer_extends = false;
+                c.ghostty_selection_gesture_reset(self.gesture, self.term);
+                if (extend and self.extendSelectionLocked(x, y, true)) {
+                    self.pointer_extends = true;
+                    self.pointer_selected = true;
+                    return .{ .selected = true };
+                }
+                const ref = self.hitLocked(x, y, true) orelse return .{};
+                const unit: c.GhosttySelectionGestureBehavior = switch (clicks) {
+                    0, 1 => c.GHOSTTY_SELECTION_GESTURE_BEHAVIOR_CELL,
+                    2 => c.GHOSTTY_SELECTION_GESTURE_BEHAVIOR_WORD,
+                    else => c.GHOSTTY_SELECTION_GESTURE_BEHAVIOR_LINE,
+                };
+                // The app counts the clicks: whatever Ghostty would count, each count takes this unit.
+                const units: c.GhosttySelectionGestureBehaviors = .{ .single_click = unit, .double_click = unit, .triple_click = unit };
+                _ = self.gestureStepLocked(c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, ref, x, y, &units, null);
+            },
+            .drag => if (self.pointer_extends) {
+                _ = self.extendSelectionLocked(x, y, false);
+            } else {
+                const ref = self.hitLocked(x, y, true) orelse return self.pointerAnswerLocked();
+                // Back on the press's cell the drag selects nothing again: what it selected goes.
+                if (!self.gestureStepLocked(c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG, ref, x, y, null, null) and self.pointer_selected) {
+                    self.pointer_selected = false;
+                    self.setSelectionLocked(null);
+                }
+            },
+            .scroll => if (!self.pointer_extends) {
+                const at = self.viewportCellLocked(x, y) orelse return self.pointerAnswerLocked();
+                var bar: c.GhosttyTerminalScrollbar = .{};
+                _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+                _ = self.gestureStepLocked(c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK, null, x, y, null, &at);
+                var after: c.GhosttyTerminalScrollbar = .{};
+                _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &after);
+                if (after.offset != bar.offset) {
+                    // The view is on other rows: nothing of an offset or a pointer's scroll is theirs.
+                    self.scrollRestLocked();
+                    self.pointer_off = null;
+                }
+            },
+            .release => {
+                _ = self.gestureStepLocked(c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE, self.hitLocked(x, y, true), x, y, null, null);
+                const selected = self.pointer_selected;
+                self.pointer_selected = false;
+                self.pointer_extends = false;
+                return .{ .selected = selected };
+            },
+        }
+        return self.pointerAnswerLocked();
+    }
+
+    /// Hands one step to the gesture and makes what it selects the terminal's selection: false
+    /// when it selects nothing. Caller holds the pane mutex.
+    fn gestureStepLocked(
+        self: *Pane,
+        kind: c.GhosttySelectionGestureEventType,
+        ref: ?c.GhosttyGridRef,
+        x: f32,
+        y: f32,
+        units: ?*const c.GhosttySelectionGestureBehaviors,
+        viewport: ?*const c.GhosttyPointCoordinate,
+    ) bool {
+        var event: c.GhosttySelectionGestureEvent = null;
+        if (c.ghostty_selection_gesture_event_new(null, &event, kind) != c.GHOSTTY_SUCCESS) return false;
+        defer c.ghostty_selection_gesture_event_free(event);
+        if (ref) |*at| _ = c.ghostty_selection_gesture_event_set(event, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, at);
+        if (units) |u| _ = c.ghostty_selection_gesture_event_set(event, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS, u);
+        if (viewport) |v| _ = c.ghostty_selection_gesture_event_set(event, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT, v);
+        const moves = kind == c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG or kind == c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK;
+        if (kind != c.GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE) {
+            // The grid's own left edge is 0: a grid panned sideways has its first column off the surface.
+            const o = self.originLocked();
+            // Ghostty scrolls up within a pixel of the top (y <= 1) but down only past the bottom's last
+            // pixel (y > height - 1). The bottom band mirrors the top's: within a pixel of the bottom edge
+            // counts as past it, so a drag held on a pane that ends where the screen does scrolls down too.
+            const h: f32 = @floatFromInt(@max(self.surface_h, 1));
+            const edge_y = if (moves and h - y <= 1) @max(y, h) else y;
+            const position: c.GhosttySurfacePosition = .{ .x = x - o.x, .y = edge_y };
+            _ = c.ghostty_selection_gesture_event_set(event, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &position);
+        }
+        if (moves) {
+            const geometry: c.GhosttySelectionGestureGeometry = .{
+                .columns = @max(self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS), 1),
+                .cell_width = self.cellSizeLocked().w,
+                .padding_left = 0,
+                .screen_height = @max(self.surface_h, 1),
+            };
+            _ = c.ghostty_selection_gesture_event_set(event, c.GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY, &geometry);
+        }
+        var sel: c.GhosttySelection = .{};
+        if (c.ghostty_selection_gesture_event(self.gesture, self.term, event, &sel) != c.GHOSTTY_SUCCESS) return false;
+        self.setSelectionLocked(&sel);
+        self.pointer_selected = true;
+        return true;
+    }
+
+    /// The pointer's selection as the app reads it after a step. Caller holds the pane mutex.
+    fn pointerAnswerLocked(self: *Pane) PointerAnswer {
+        var way: c.GhosttySelectionGestureAutoscroll = c.GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_NONE;
+        _ = c.ghostty_selection_gesture_get(self.gesture, self.term, c.GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL, &way);
+        return .{ .selected = self.pointer_selected, .scroll = switch (way) {
+            c.GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_UP => .up,
+            c.GHOSTTY_SELECTION_GESTURE_AUTOSCROLL_DOWN => .down,
+            else => null,
+        } };
+    }
+
+    /// The viewport cell nearest the surface point (x, y): past an edge, the edge's. Caller holds the pane mutex.
+    fn viewportCellLocked(self: *Pane, x: f32, y: f32) ?c.GhosttyPointCoordinate {
+        const o = self.originLocked();
+        const cs = self.cellSizeLocked();
+        const cols: f32 = @floatFromInt(self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS));
+        const rows: f32 = @floatFromInt(self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS));
+        if (cols == 0 or rows == 0) return null;
+        return .{
+            .x = @intFromFloat(std.math.clamp(@floor((x - o.x) / @as(f32, @floatFromInt(cs.w))), 0, cols - 1)),
+            .y = @intFromFloat(std.math.clamp(@floor((y - o.y) / @as(f32, @floatFromInt(cs.h))), 0, rows - 1)),
+        };
+    }
+
+    /// Moves an end of the selection to the glyph at (x, y), whole: its first cell before the
+    /// other end, its last after it. A Shift press (`far`) keeps the end on the far side of the cell
+    /// and moves the other; its drag moves the end it moved. False without a selection or a cell.
+    /// Caller holds the pane mutex.
+    fn extendSelectionLocked(self: *Pane, x: f32, y: f32, far: bool) bool {
+        const hit = self.hitLocked(x, y, true) orelse return false;
+        var sel: c.GhosttySelection = .{};
+        var order: c.GhosttySelectionOrder = undefined;
+        if (far) {
+            const ordered = self.orderedSelectionLocked() orelse return false;
+            sel = .{ .start = ordered.start, .end = hit };
+            if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return false;
+            if (order == c.GHOSTTY_SELECTION_ORDER_REVERSE) sel.start = ordered.end;
+        } else {
+            if (c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != c.GHOSTTY_SUCCESS) return false;
+            sel.end = hit;
+        }
+        if (c.ghostty_terminal_selection_order(self.term, &sel, &order) != c.GHOSTTY_SUCCESS) return false;
+        sel.end = self.glyphEdge(hit, order == c.GHOSTTY_SELECTION_ORDER_REVERSE) orelse return false;
+        self.setSelectionLocked(&sel);
+        return true;
     }
 
     /// Pane-local pixel anchors, not a rectangle: on a soft wrap end.x can

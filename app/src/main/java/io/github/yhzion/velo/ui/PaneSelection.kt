@@ -35,14 +35,22 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     private var grabbed: SelectionEnd? = null
     /** Select All chose the range: it may reach past the screen, so it lasts without grips while the pane keeps a selection. */
     private var all = false
+    /** A mouse or a trackpad chose the range ([adopt]): its drag may have taken its start into the history, so it lasts as [all] does. */
+    private var pointer = false
+    /** The tools stand where the secondary click that opened them was ([menu]), not over the range. */
+    private var atPointer = false
+    /** The clipboard and Back are listened to: once for the range, however its tools come and go. */
+    private var listening = false
     val active get() = owner != null
+    /** Copy has a range to take. */
+    private fun copies() = bounds != null || all || pointer
 
     private val back = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = close()
     }
     private fun canPaste() = clipboard?.hasPrimaryClip() == true
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
-        if (bounds == null && !all && !canPaste() && link == null) close() else mode?.invalidate()
+        if (bounds == null && !all && !pointer && !canPaste() && link == null) close() else mode?.invalidate()
     }
 
     fun open(x: Float, y: Float): Boolean {
@@ -66,9 +74,82 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
             close()
             return false
         }
+        listen()
+        if (bounds != null) view.postDelayed(checkRange, CHECK_RANGE_MS)
+        return true
+    }
+
+    private fun listen() {
+        if (listening) return
+        listening = true
         clipboard?.addPrimaryClipChangedListener(clipChanged)
         view.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.addCallback(back)
-        if (bounds != null) view.postDelayed(checkRange, CHECK_RANGE_MS)
+    }
+
+    /** Whether a pane's text tools are for [block] now: the pane still shows it, shown and on the window. */
+    private fun usable(block: String) = block.isNotEmpty() && view.block == block && !view.preview && view.isAttachedToWindow
+
+    /** The tools' range is the pane's from now on ([owner]): the pane takes the keys for it. False when it went meanwhile. */
+    private fun own(block: String): Boolean {
+        if (owner == block) return true
+        view.onTextFocus()
+        if (!usable(block)) return false
+        owner = block
+        listen()
+        return true
+    }
+
+    /** Tools that were open go without ending the range: they stood over another one, or will stand elsewhere. */
+    private fun dropTools() {
+        val old = mode ?: return
+        mode = null
+        old.finish()
+    }
+
+    /**
+     * The pane's selection as a mouse or a trackpad made it ([HostConnection.pointerSelect]) is the tools' range: its grips
+     * show, Copy takes it, and Back or a tap ends it, as a long press's. The tools themselves wait for a secondary click
+     * ([menu]). A pane left with no selection (the drag went back to its press) has no range.
+     */
+    fun adopt() {
+        val block = view.block
+        if (!usable(block)) return
+        if (!conn.hasSelection(block)) return close()
+        if (!own(block)) return
+        dropTools()
+        link = null
+        all = false
+        pointer = true
+        view.removeCallbacks(checkRange)
+        if (refreshRange()) view.postDelayed(checkRange, CHECK_RANGE_MS)
+    }
+
+    /**
+     * A secondary click at ([x], [y]): the tools where it is, over the pane's selection as it is, made by a pointer or a
+     * finger (Copy, Paste, Select All, and a link's items for a link there). It selects nothing: with no selection there is
+     * no Copy. False when no tools could open.
+     */
+    fun menu(x: Float, y: Float): Boolean {
+        val block = view.block
+        if (!usable(block)) return false
+        if (owner == null) {
+            if (!own(block)) return false
+            // A selection the pane holds already is the range the tools act on.
+            pointer = conn.hasSelection(block)
+            place(conn.selectionBounds(block))
+        }
+        dropTools()
+        pointX = x.roundToInt()
+        pointY = y.roundToInt()
+        atPointer = true
+        link = conn.linkAt(block, x, y)
+        mode = view.startActionMode(actions, ActionMode.TYPE_FLOATING)
+        if (mode == null) {
+            close()
+            return false
+        }
+        view.removeCallbacks(checkRange)
+        if (bounds != null || pointer) view.postDelayed(checkRange, CHECK_RANGE_MS)
         return true
     }
 
@@ -84,7 +165,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     }
     private fun applyRange(fresh: IntArray?): Boolean {
         if (fresh == null) {
-            if (all && owner?.let(conn::hasSelection) == true) {
+            if ((all || pointer) && owner?.let(conn::hasSelection) == true) {
                 if (bounds != null) {
                     place(null)
                     mode?.invalidateContentRect()
@@ -113,6 +194,8 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
         handles.grab(end, x, y)
         return true
     }
+    /** A press at ([x], [y]) is on a grip ([grab] would take it). */
+    fun hits(x: Float, y: Float) = bounds != null && handles.hit(x, y) != null
     fun move(x: Float, y: Float) {
         val end = grabbed ?: return
         moveCell(end, handles.cellX(x), handles.cellY(y))
@@ -156,6 +239,9 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
         owner = null
         link = null
         all = false
+        pointer = false
+        atPointer = false
+        listening = false
         val old = mode
         mode = null
         release()
@@ -174,7 +260,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
             if (open != null) menu.add(Menu.NONE, R.id.open_terminal_link, 0, if (open.file != null) "Open file" else "Open link")
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy).apply {
-                isVisible = bounds != null
+                isVisible = copies()
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
             menu.add(Menu.NONE, android.R.id.paste, 1, android.R.string.paste).apply {
@@ -194,7 +280,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
                 item.isVisible = visible
                 changed = true
             }
-            show(android.R.id.copy, bounds != null || all)
+            show(android.R.id.copy, copies())
             show(android.R.id.paste, canPaste())
             show(android.R.id.selectAll, !all)
             return changed
@@ -202,7 +288,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             if (mode !== this@PaneSelection.mode || owner != view.block) return false
             when (item.itemId) {
-                android.R.id.copy -> if (bounds != null || all) view.onCopySelection()
+                android.R.id.copy -> if (copies()) view.onCopySelection()
                 android.R.id.selectAll -> {
                     // The whole kept history with the screen (the core's Select All); Copy then takes it all.
                     if (conn.selectAll(view.block)) {
@@ -231,7 +317,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
         }
         override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
             val b = bounds
-            if (b == null) outRect.set(pointX, pointY, pointX + 1, pointY + 1)
+            if (b == null || atPointer) outRect.set(pointX, pointY, pointX + 1, pointY + 1)
             else {
                 // For wrapped text the start can be to the right of the end.
                 val top = b[1] - conn.terminalFontPx(this@PaneSelection.view.block).roundToInt()
