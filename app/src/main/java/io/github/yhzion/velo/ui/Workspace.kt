@@ -61,6 +61,7 @@ import io.github.yhzion.velo.ShortcutTarget
 import io.github.yhzion.velo.newTabShortcut
 import io.github.yhzion.velo.shortcutLabels
 import io.github.yhzion.velo.PaneAddress
+import io.github.yhzion.velo.LocalPaneOpenRules
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.WindowInfo
@@ -120,6 +121,11 @@ internal fun Workspace(
     val s = app.settings
     val view = LocalView.current
     var sidebar by remember { mutableStateOf(false) }
+    // An Activity row's pane opens in steps, each once the remote's state shows the last (#642): that outlives the tap
+    // and the sidebar closing over it, and a row chosen meanwhile ends it.
+    val scope = rememberCoroutineScope()
+    val openRules = LocalPaneOpenRules.current
+    val activityOpener = remember(scope, openRules) { ActivityOpener(scope, openRules) }
     // State that names a tab or pane belongs to one host: a host switch starts it afresh. Only a switch
     // made on the overview's strip hands the next host's overview what it opens with (#236).
     val overviewCarry = remember { OverviewCarry() }
@@ -1036,6 +1042,13 @@ internal fun Workspace(
                         if (it.connected) showing {
                             if (it.state.session != row.session || it.state.window != row.tab) notification?.leave?.invoke()
                             it.op("selectWindow", "session" to row.session, "window" to row.tab)
+                        }()
+                    }
+                },
+                selectActivity = { remote, row, drawn ->
+                    on(remote) {
+                        if (it.connected) showing {
+                            if (activityOpener.open(it, row.session, row.tab, drawn)) notification?.leave?.invoke()
                         }()
                     }
                 },

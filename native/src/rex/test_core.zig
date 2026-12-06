@@ -5930,6 +5930,55 @@ test "Core: the session intents without a connection report not_connected" {
     try testing.expectEqual(@as(usize, 0), recorder.states.items.len);
 }
 
+test "Core: an Activity row selects the tab then focuses its reporting second pane" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const windows =
+        \\"windows":[{"window_id":"window:shell","layers":[{"kind":"tiled","layer_id":"layer:shell",
+        \\"layout":{"block_id":"block:shell"},"blocks":[{"block_id":"block:shell"}]}]},
+        \\{"window_id":"window:agents","focused_block_id":"block:3","layers":[{"kind":"tiled","layer_id":"layer:agents",
+        \\"layout":{"split":{"direction":"horizontal","before":{"block_id":"block:1"},"after":{"split":{
+        \\"direction":"vertical","before":{"block_id":"block:2"},"after":{"block_id":"block:3"}}}}},
+        \\"blocks":[{"block_id":"block:1"},{"block_id":"block:2","creator_name":"com.superlogical.terminal"},{"block_id":"block:3"}]}]}]}
+    ;
+    try answer(core, try shownAttachId(core), "{\"view\":" ++ comptime moveView("1", "\"active_window_id\":\"window:shell\"," ++ windows) ++ "}");
+    try testing.expectEqualStrings("window:shell", try recorder.lastString(a, "window"));
+
+    // The second pane's question is the only report the Activity list has to show.
+    core.command(
+        \\{"op":"paneWatches","panes":[{"session":"session:a","window":"window:agents","block":"block:2"}]}
+    );
+    try answer(core, (try pendingId(core, .pane_baseline)).?, "{\"records\":[]}");
+    try blockEvent(core, "session:a", "block:2", "program_status_changed",
+        \\{"id":"agent","record":{"state":"blocked","kind":"question"}}
+    );
+    try testing.expectEqual(2, recorder.reports.items.len); // baseline, then the question
+    const question = try std.json.parseFromSliceLeaky(std.json.Value, a, recorder.reports.items[1], .{});
+    try testing.expectEqualStrings("question", field(question, "kind"));
+    const target = model.get(question, "target").?;
+
+    // Send openPane's two commands with the address delivered to the app. Between them the
+    // server shows the selected tab with its last-focused pane, not the one that reported.
+    core.command(try std.json.Stringify.valueAlloc(a, .{ .op = "selectWindow", .session = field(target, "session"), .window = field(target, "window") }, .{}));
+    try expectRequest(core, "session.focus_window",
+        \\{"session_id":"session:a","window_id":"window:agents"}
+    );
+    try testing.expectEqual(0, queued(core, "session.focus_block"));
+    try viewChanged(core, "2", "\"active_window_id\":\"window:agents\"," ++ windows);
+    try testing.expectEqualStrings("window:agents", try recorder.lastString(a, "window"));
+    try testing.expectEqualStrings("block:3", try recorder.lastString(a, "focused"));
+    core.command(try std.json.Stringify.valueAlloc(a, .{ .op = "focus", .block = field(target, "block") }, .{}));
+    try expectRequest(core, "session.focus_block",
+        \\{"session_id":"session:a","block_id":"block:2"}
+    );
+    try testing.expectEqual(1, queued(core, "session.focus_block"));
+}
+
 test "Core: selectWindow in another session ends on that tab, whichever the server runs first" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
