@@ -105,6 +105,8 @@ enum class TabIndicator(val description: String) {
     Done("Completed"), Error("Error"), Idle("Idle"), Offline("Disconnected"), Unread("Unread");
 
     val animates: Boolean get() = this == Working || this == CodexActive
+    /** A report that waits for the user's answer. */
+    val waits: Boolean get() = this == Waiting || this == Permission || this == Question || this == Auth
 }
 
 internal fun TabRow.indicatorWhile(connected: Boolean): TabIndicator? =
@@ -477,27 +479,56 @@ private val Shells = setOf("sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "t
 fun isShell(program: String): Boolean = program.substringAfterLast('/').removePrefix("-").lowercase() in Shells
 
 /**
+ * Why a tab may hold output nobody has read, as far as the app knows: the read state follows
+ * program reports, not every byte. It was marked unread by hand ([marked]), or a report in it
+ * waits for an answer ([waiting]).
+ */
+data class UnreadOutput(val marked: Boolean = false, val waiting: Boolean = false)
+
+/** [UnreadOutput] of [row] as [readState] knows it on a remote that is [connected] or not. */
+internal fun unreadOutput(row: TabRow, readState: ActivityReadState, connected: Boolean) = UnreadOutput(
+    marked = readState.manual.includes(row),
+    waiting = row.activity == "blocked" || readState.activity(row, connected).indicator?.waits == true,
+)
+
+/** [closeTabQuestion] of [row], with what [readState] knows of its unread output. */
+internal fun closeTabQuestion(row: TabRow, readState: ActivityReadState, connected: Boolean): String? =
+    closeTabQuestion(row.name, row.program, row.panes, row.minimized, row.others, unreadOutput(row, readState, connected))
+
+/** [names] as a sentence's list: "vim", "vim and htop", "vim, python3 and htop". */
+private fun spoken(names: List<String>): String =
+    if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+
+/**
  * What to ask before closing the tab [name], whose lead pane runs [program], which draws
  * [panes] panes and may have [minimized] ones besides; null when it closes at once. That is
- * only when it is known to hold nothing but a shell: one drawn pane, none minimized, a shell.
- * It asks when the lead pane runs anything else, when what it runs is not known ("": the core
- * has not learned it, or could not), when there are more panes (only the lead pane's program
- * is known) and when a pane is minimized (it runs unseen). With a minimized pane no number of
- * panes is named: how many are minimized is not known. A tab that draws nothing and has
- * nothing minimized is asked about too: what it holds is not known.
+ * only when it is known to hold nothing but a shell: one drawn pane, none minimized, a shell,
+ * and no sign of output nobody has read ([unread]). It asks when the lead pane runs anything
+ * else, when what it runs is not known ("": the core has not learned it, or could not), when
+ * there are more panes and when a pane is minimized (it runs unseen). The programs of the
+ * lead pane and of the [others] it draws are named, but not a shell, and not one that is not
+ * known (null). With a minimized pane no number of panes is named: how many are minimized is
+ * not known. A tab that draws nothing and has nothing minimized is asked about too: what it
+ * holds is not known.
  */
-fun closeTabQuestion(name: String, program: String, panes: Int, minimized: Boolean): String? {
+fun closeTabQuestion(name: String, program: String, panes: Int, minimized: Boolean,
+    others: List<String?> = emptyList(), unread: UnreadOutput = UnreadOutput(),
+): String? {
+    val programs = (listOf(program) + others.filterNotNull()).filter { it.isNotEmpty() && !isShell(it) }.distinct()
     val running = when {
-        program.isEmpty() || isShell(program) -> null
-        name == program -> "It is still running"
-        else -> "$program is still running"
+        programs.isEmpty() -> null
+        programs.size > 1 -> "${spoken(programs)} are still running"
+        name == program && programs == listOf(program) -> "It is still running"
+        else -> "${programs[0]} is still running"
     }
+    val unseen = listOfNotNull("marked unread".takeIf { unread.marked }, "waiting for an answer".takeIf { unread.waiting })
     return when {
         minimized -> if (running != null) "Close $name? $running, and so are its minimized panes." else "Close $name? Its minimized panes are still running."
         panes <= 0 -> "Close $name? It may be running a program."
         running != null -> if (panes > 1) "Close $name? $running, and its $panes panes will end." else "Close $name? $running."
         panes > 1 -> "Close $name? Its $panes panes will end."
         program.isEmpty() -> "Close $name? It may be running a program."
+        unseen.isNotEmpty() -> "Close $name? It is ${unseen.joinToString(" and ")}, and its shell will end."
         else -> null
     }
 }
@@ -526,9 +557,10 @@ sealed interface CloseTarget {
  * programs follow what other clients do while it is open. The dialog closes by itself when
  * the target is gone, becomes the last pane of its tab, or (a pane) its connection is lost:
  * nothing could be closed then. A tab that would now close unasked ([closeTabQuestion]) is
- * still asked about, since the dialog is open, with nothing claimed.
+ * still asked about, since the dialog is open, with nothing claimed. [unread] says what may
+ * be unread in a tab's row ([unreadOutput]).
  */
-fun closeQuestion(state: UiState, target: CloseTarget): String? = when (target) {
+fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> UnreadOutput = { UnreadOutput() }): String? = when (target) {
     is CloseTarget.Pane -> state.blocks[target.block]
         ?.takeIf {
             state.status == "connected" && state.windows.any { window ->
@@ -544,7 +576,7 @@ fun closeQuestion(state: UiState, target: CloseTarget): String? = when (target) 
         }
         ?.let { "Close this tab? Its pane and process will end." }
     is CloseTarget.Tab -> tabOf(state, target.session, target.tab)
-        ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized) ?: "Close ${it.name}?" }
+        ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized, it.others, unread(it)) ?: "Close ${it.name}?" }
     is CloseTarget.Session -> state.sessions.firstOrNull { it.id == target.session }
         ?.let { closeSessionQuestion(it.label.ifEmpty { "Session" }, sessionTabs(state, it.id)) }
 }
