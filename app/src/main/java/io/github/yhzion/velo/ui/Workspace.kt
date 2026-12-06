@@ -1389,6 +1389,18 @@ internal fun Workspace(
     }
 
     if (palette) {
+        var paletteQuery by remember { mutableStateOf("") }
+        val connectedPaletteRemotes = app.saved.mapNotNull { remote ->
+            val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+            PaletteRemote(remote, UiState(status = "connected"), active = c === conn, connected = true)
+        }
+        val acrossRemotes = if (paletteQuery.isNotBlank()) {
+            val snapshot = app.saved.mapNotNull { remote ->
+                val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+                PaletteRemote(remote, c.state, active = c === conn, connected = c.connected)
+            }
+            acrossRemoteCommands(snapshot, paletteQuery)
+        } else emptyList()
         // The commands name panes and tabs by their titles. The workspace reads them while the palette is open.
         val live = conn.state
         val pane = focused
@@ -1411,8 +1423,33 @@ internal fun Workspace(
             } else emptySet(),
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
+            acrossRemotes = acrossRemotes,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
+        fun runAcrossRemote(action: PaletteAction) = runAcrossRemoteAction(
+            action,
+            activate = { remote ->
+                val target = app.connectionOf(remote)?.takeIf { it.connected }
+                if (target == null) false else {
+                    if (remote != activeRemote) notification?.leave?.invoke()
+                    app.activate(remote.url)
+                    app.active === target && target.connected
+                }
+            },
+            selectSession = { remote, targetSession ->
+                app.connectionOf(remote)?.let { c ->
+                    if (c.state.session != targetSession) notification?.leave?.invoke()
+                    c.selectSession(targetSession)
+                }
+            },
+            selectTab = { remote, targetSession, targetTab ->
+                app.connectionOf(remote)?.let { c ->
+                    if (c.state.session != targetSession || c.state.window != targetTab) notification?.leave?.invoke()
+                    c.op("selectWindow", "session" to targetSession, "window" to targetTab)
+                }
+            },
+            newSession = { remote -> app.connectionOf(remote)?.op("newSession") },
+        )
         fun run(action: PaletteAction) {
             when (action) {
                 is PaletteAction.GoToRemote -> {
@@ -1471,9 +1508,13 @@ internal fun Workspace(
                 }
                 PaletteAction.PreviousPlace -> stepPlace(forward = false)
                 PaletteAction.NextPlace -> stepPlace(forward = true)
+                is PaletteAction.GoToSession -> runAcrossRemote(action)
+                is PaletteAction.GoToTab -> runAcrossRemote(action)
+                is PaletteAction.NewSessionOn -> runAcrossRemote(action)
             }
         }
-        val commands = paletteItems(units).map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(
+        val (unitItems, acrossItems) = paletteItems(units).partition { !it.action.isAcrossRemotes() }
+        val commands = unitItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(
             PaletteCommand(ToggleSidebarCommand) { sidebar = !sidebar },
         ) + listOfNotNull(dockCommand(dockable, s.sidebarDocked)?.let { title ->
             PaletteCommand(title, run = ::toggleDock)
@@ -1498,10 +1539,17 @@ internal fun Workspace(
             PaletteCommand("Switch to Session: ${s.label.ifEmpty { "Session" }}") { notification?.leave?.invoke(); conn.selectSession(s.id) }
         } + state.windows.filter { it.id != state.window }.map { w ->
             PaletteCommand("Go to Tab: ${tabTitle(live, w)}", connected) { notification?.leave?.invoke(); conn.op("selectWindow", "window" to w.id) }
-        }
+        } + acrossItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } }
         CommandPalette(
+            query = paletteQuery,
+            onQueryChange = { paletteQuery = it },
             // A sidebar that covers the panes hides what commands change: they close it.
-            if (covers) closingSidebarAfter(commands) { sidebar = false } else commands,
+            commands = if (covers) closingSidebarAfter(commands) { sidebar = false } else commands,
+            connectedRemotes = connectedPaletteRemotes,
+            onNewSessionOn = { remote ->
+                run(PaletteAction.NewSessionOn(remote))
+                if (covers) sidebar = false
+            },
             onDismiss = { palette = false },
         )
     }

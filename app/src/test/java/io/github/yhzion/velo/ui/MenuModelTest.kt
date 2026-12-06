@@ -1222,4 +1222,20 @@ class MenuModelTest {
             offlineUnreadPane.filter { it.enabled }.map { it.action }.toSet(),
         )
     }
+
+    @Test
+    fun thePaletteAppendsAcrossRemoteCommandsAfterSettingsOnlyWhenPresent() {
+        // Empty acrossRemotes leaves the palette's list unchanged, ending with Settings….
+        assertEquals(PaletteAction.Settings, paletteItems(full).last().action)
+
+        val extra = listOf(
+            MenuItem<PaletteAction>(PaletteAction.GoToSession(mac, "session:m1"), "Go to Session: api · mac"),
+            MenuItem<PaletteAction>(PaletteAction.GoToTab(mac, "session:m1", "window:m1"), "Go to Tab: deploy · mac"),
+            MenuItem<PaletteAction>(PaletteAction.NewSessionOn(mac), "New Session on › mac"),
+        )
+        val withAcross = paletteItems(full.copy(acrossRemotes = extra))
+        assertEquals(paletteItems(full) + extra, withAcross)
+        val settingsAt = withAcross.indexOfLast { it.action == PaletteAction.Settings }
+        assertEquals(extra, withAcross.drop(settingsAt + 1))
+    }
 }
