@@ -58,6 +58,27 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.RemoteServer
+import io.github.yhzion.velo.ServerMark
+import io.github.yhzion.velo.StableRex
+import io.github.yhzion.velo.ui.theme.Capsule
+import io.github.yhzion.velo.ui.theme.Status
+import io.github.yhzion.velo.ui.theme.rounded
+import io.github.yhzion.velo.ui.theme.statusColor
 
 /*
  * "SSH details": what the phone remembers for an ssh remote's login, each with a Forget. The
@@ -339,7 +360,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 Text(if (ssh) SSH_DETAILS else REMOTE_DETAILS, Modifier.semantics { heading() }, style = VeloTheme.type.overlayTitle, color = c.text)
                 Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     style = VeloTheme.type.caption, color = c.secondary)
-                ServerDiagnostics(state)
+                ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable)
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
             }
@@ -347,23 +368,77 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
     }
 }
 
-/** The panel's two lines about the running server: [NOT_KNOWN_YET] for what it has not said, or while [state] is null (no connection). */
+/** The name of the Details line that shows the latest Stable (#620). */
+internal const val LATEST_STABLE = "Latest Stable"
+
+/** When [epochMs] was, as the phone says a past time ("2 days ago"); "just now" within the last minute. */
+internal fun agoText(epochMs: Long, now: Long = System.currentTimeMillis()): String =
+    if (now - epochMs in 0 until DateUtils.MINUTE_IN_MILLIS) "just now"
+    else DateUtils.getRelativeTimeSpanString(epochMs, now, DateUtils.MINUTE_IN_MILLIS).toString()
+
+/**
+ * The panel's lines about the remote's server (#544, #620): the Rex Server version it runs, the latest Stable it is
+ * compared with ([stable]), and the server's own API revision ([io.github.yhzion.velo.ServerSeen.apiRevision], from
+ * `server.version`: the welcome's is the revision Velo asked for). A remote that is not connected shows what its server
+ * said when it last was, and when ([ago]). [NOT_KNOWN_YET] for what is not known. A server older than the latest Stable
+ * has a caution dot and a note on how to update it on that device: no button, since Rex cannot update a server from afar.
+ */
 @Composable
-internal fun ServerDiagnostics(state: UiState?) {
-    ServerDetail("Rex Server version", state?.serverVersion ?: NOT_KNOWN_YET)
-    ServerDetail("Control API revision", state?.controlApiRevision?.toString() ?: NOT_KNOWN_YET)
+internal fun ServerDiagnostics(server: RemoteServer?, stable: StableRex?, ago: (Long) -> String = { agoText(it) }) {
+    // Shown after a " · ", said after a comma.
+    val lastSeen = server?.takeIf { !it.live }?.let { "last seen ${ago(it.seen.seenAt)}" }
+    fun line(value: Any?) = value?.let { listOfNotNull("$it", lastSeen) } ?: listOf(NOT_KNOWN_YET)
+    val older = server?.mark == ServerMark.Older
+    ServerDetail("Rex Server version", line(server?.seen?.version), if (older) "older than the latest Stable" else null, marked = older)
+    ServerDetail(LATEST_STABLE, listOf(stable?.version ?: NOT_KNOWN_YET))
+    ServerDetail("Control API revision", line(server?.seen?.apiRevision))
+    if (server != null && older) UpdateNote(server)
 }
 
-/** One of [ServerDiagnostics]' lines: a name over its value, read as "name, value" like a [DetailRow], and centred in its height like one. */
+/** The Rex app's own place for its bundled server: a Mac's server is updated there. */
+private const val MAC_UPDATE = "This server runs with the Rex app on that Mac: update it there, in " +
+    "Rex › Settings › Server › Rex Server. Programs running on it stop when it restarts."
+
+/** How to update an older [server] on its device: in the Rex app on a Mac, else by Rex's install guide. */
 @Composable
-private fun ServerDetail(label: String, value: String) {
+private fun UpdateNote(server: RemoteServer) {
+    val c = VeloTheme.surface
+    val s = VeloTheme.sizes
+    val lead = if (server.live) "A newer Rex server is out. "
+        else "When this remote was last connected, its server was older than the latest Stable. "
+    val text = buildAnnotatedString {
+        append(lead)
+        if (server.onMac) append(MAC_UPDATE)
+        else {
+            append("Update it on that device: ")
+            withLink(LinkAnnotation.Url(RexInstallationUrl, TextLinkStyles(SpanStyle(color = c.accent)))) { append("Rex install guide") }
+            append(".")
+        }
+    }
+    Row(Modifier.fillMaxWidth().clip(rounded(VeloTheme.radii.card)).background(c.glass)
+        .padding(VeloTheme.space.s12), horizontalArrangement = Arrangement.spacedBy(s.cellInset * 3)) {
+        Icon(Icons.Outlined.Info, null, Modifier.size(s.iconSmall), tint = statusColor(Status.Warning))
+        Text(text, Modifier.weight(1f).testTag("server-update-note"), style = VeloTheme.type.caption, color = c.text)
+    }
+}
+
+/**
+ * One of [ServerDiagnostics]' lines: a name over its value's parts, shown apart by " · " and read as "name, value"
+ * like a [DetailRow] (and [said] after them), and centred in its height like one. A [marked] value has a caution dot
+ * before it.
+ */
+@Composable
+private fun ServerDetail(label: String, value: List<String>, said: String? = null, marked: Boolean = false) {
     val s = VeloTheme.sizes
     val c = VeloTheme.surface
     GroupDivider()
     Column(Modifier.fillMaxWidth().heightIn(min = s.row).padding(vertical = s.cellInset)
-        .clearAndSetSemantics { contentDescription = "$label, $value" }, verticalArrangement = Arrangement.Center) {
+        .clearAndSetSemantics { contentDescription = (listOf(label) + value + listOfNotNull(said)).joinToString(", ") }, verticalArrangement = Arrangement.Center) {
         Text(label, style = VeloTheme.type.bodyStrong, color = c.text)
-        Text(value, style = VeloTheme.type.caption, color = c.secondary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp))) {
+            if (marked) Box(Modifier.testTag("server-older-mark").size(s.mark).clip(Capsule).background(statusColor(Status.Warning)))
+            Text(value.joinToString(" · "), style = VeloTheme.type.caption, color = c.secondary)
+        }
     }
 }
 

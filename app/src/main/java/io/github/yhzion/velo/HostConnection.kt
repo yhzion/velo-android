@@ -95,6 +95,8 @@ class HostConnection(
     private val onReconnect: (HostConnection) -> Unit = {},
     /** The number of forwards changed: the background service may be needed now, or no more. */
     private val onForwardsChanged: () -> Unit = {},
+    /** The server said what it runs (#620), and the state while connected and as the link goes down: on the main thread. */
+    private val onServerSaid: (UiState) -> Unit = {},
 ) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
     private var waiting = waitForNode
@@ -797,6 +799,8 @@ class HostConnection(
         val wasParked = parked
         val wasStatus = state.status
         val previousForwards = state.forwards.size
+        val serverSaid = next.serverVersion != null && (next.serverVersion != state.serverVersion ||
+            next.serverCommit != state.serverCommit || next.serverApiRevision != state.serverApiRevision || next.serverPlatform != state.serverPlatform)
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
         publish(next, if (waiting) next.steady() else delivery.steady)
         if (connected) updateActivityTargets(this, next)
@@ -804,6 +808,8 @@ class HostConnection(
         failure = keptFailure(failure, next.status)
         if (connected) stoppedOn = stoppedAfter(stoppedOn, DialEvent.Connected)
         if (next.forwards.size != previousForwards) onForwardsChanged()
+        // While connected, and once as the link goes down: last seen is kept as when it went down.
+        if (serverSaid || connected || wasConnected) onServerSaid(next)
         if (connected != wasConnected) {
             if (connected) {
                 restoring = null

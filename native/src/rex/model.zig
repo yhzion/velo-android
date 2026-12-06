@@ -452,6 +452,11 @@ pub const UiState = struct {
     server_version: ?[]const u8 = null,
     /// The control API revision negotiated with the server; null until known, and while not connected.
     control_api_revision: ?i64 = null,
+    /// What the running server's `server.version` names besides its version (#620): its commit,
+    /// its platform and its own API revision; null until it says, and while not connected.
+    server_commit: ?[]const u8 = null,
+    server_platform: ?[]const u8 = null,
+    server_api_revision: ?i64 = null,
     pane_watches: []const PaneAddress = &.{},
     sessions: []const Session,
     session: ?Id,
@@ -573,6 +578,12 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeOptString(jw, state.server_version);
     try jw.objectField("controlApiRevision");
     try jw.write(state.control_api_revision);
+    try jw.objectField("serverCommit");
+    try writeOptString(jw, state.server_commit);
+    try jw.objectField("serverApiRevision");
+    try jw.write(state.server_api_revision);
+    try jw.objectField("serverPlatform");
+    try writeOptString(jw, state.server_platform);
 
     try jw.objectField("session");
     try writeOptString(jw, state.session);

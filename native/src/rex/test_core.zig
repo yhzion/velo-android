@@ -1709,6 +1709,30 @@ fn bootstrapped(recorder: *Recorder) !*Core {
     return core;
 }
 
+test "window transfer needs a connection at revision 22, whatever Velo announces (#624)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    const bootstrap = "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}}";
+    // The welcome is lowered to the server's revision: 21 below the gate, 22 on it, 31 and 37 above.
+    for ([_]struct { i64, bool }{ .{ 21, false }, .{ 22, true }, .{ 31, true }, .{ 37, true } }) |case| {
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+        try receiveFmt(core,
+            \\{{"type":"welcome","protocol":"rex.control.v1","client":{{"id":"client:me"}},"api_revision":{d},"api_server_revision":{d}}}
+        , .{ case[0], case[0] });
+        try answer(core, registerBootstrap(core), bootstrap);
+        try testing.expectEqual(case[0], (try recorder.lastValue(a, "controlApiRevision")).integer);
+        try testing.expectEqual(case[1], (try recorder.lastValue(a, "canTransferWindow")).bool);
+    }
+}
+
 /// Register a `session.bootstrap` request the way `serve` does; returns its id.
 fn registerBootstrap(core: *Core) u64 {
     core.lock.lock();
@@ -1736,10 +1760,18 @@ test "server diagnostics follow the current welcome and never require a version 
     try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
     try testing.expectEqual(@as(i64, 22), (try recorder.lastValue(a, "controlApiRevision")).integer);
     try testing.expect(try recorder.lastValue(a, "serverVersion") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverCommit") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverApiRevision") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverPlatform") == .null);
+    // What every server checked answers (#620): its commit, its own API revision and its platform too.
     try answer(core, try requestId(core, protocol.methods.serverVersion, ""),
-        \\{"rex_version":"1.0.1","api_revision":31}
+        \\{"rex_version":"1.0.1","platform":"darwin_arm64","commit":"fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0","built_at":"2026-12-03T16:50:04Z","dirty":false,"api_revision":31}
     );
     try testing.expectEqualStrings("1.0.1", try recorder.lastString(a, "serverVersion"));
+    try testing.expectEqualStrings("fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0", try recorder.lastString(a, "serverCommit"));
+    try testing.expectEqualStrings("darwin_arm64", try recorder.lastString(a, "serverPlatform"));
+    try testing.expectEqual(@as(i64, 31), (try recorder.lastValue(a, "serverApiRevision")).integer);
+    // The negotiated revision is the one Velo sent, not the server's.
     try testing.expectEqual(@as(i64, 22), (try recorder.lastValue(a, "controlApiRevision")).integer);
 
     core.lock.lock();
@@ -1752,6 +1784,9 @@ test "server diagnostics follow the current welcome and never require a version 
     const version_request = try requestId(core, protocol.methods.serverVersion, "");
     try answerError(core, version_request, "method_not_found");
     try testing.expect(try recorder.lastValue(a, "serverVersion") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverCommit") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverApiRevision") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverPlatform") == .null);
     try testing.expect(try recorder.lastValue(a, "controlApiRevision") == .null);
     try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
     try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
@@ -10106,7 +10141,8 @@ test "an answer that has not come while a silent link would have been dropped is
     try testing.expectEqual(1, queued(core, resize_layer));
     try testing.expectEqual(1, askedBoxes(core));
     // That long, on a link that still talks: the server answers every request, so this answer is lost. What waited
-    // goes with it (the screen went back to the server's box long ago), and the next box builds on the view and goes.
+    // goes with it (the screen went back to the server's box when it was counted as lost, #675), and the next box builds
+    // on the view and goes.
     ageBoxF(core, 5_000);
     core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.3,\"y\":0.3}");
     try expectBoxF(core, "0.3,0.3,0.7,0.7");
@@ -10771,6 +10807,219 @@ test "the box that waits behind a request is dropped away, and the answer that c
     core.selectSession("session:a");
     core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.4,\"h\":0.4}");
     try expectBoxF(core, "0.05,0.25,0.4,0.4");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+/// One turn of the writer with nothing to send (`writerMain`), and the release of the lock that follows it: what
+/// the turn changed is published, and nothing else is asked for. A message this client does not read stands in for
+/// the release the writer makes after `.deliver`, which publishes only a state that changed.
+fn writerTurn(core: *Core) core_mod.Watch {
+    core.lock.lock();
+    const step = core.watchLink(ds.nowMs(core.io));
+    core.lock.unlock();
+    chatter(core) catch unreachable;
+    return step;
+}
+
+/// Where the state published last draws the pane `block` of tab `w` (`x,y,w,h`), and its layer's box: `box`, else
+/// the pane's own.
+const Drawn = struct { pane: [4]f64, layer: [4]f64 };
+
+fn drawnPane(recorder: *Recorder, block: []const u8) !Drawn {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const root = try lastState(recorder, arena.allocator());
+    for (model.items(model.get(root, "windows"))) |w| {
+        if (!std.mem.eql(u8, model.str(model.get(w, "id")) orelse "", "w")) continue;
+        for (model.items(model.get(w, "floating"))) |f| {
+            if (!std.mem.eql(u8, model.str(model.get(f, "block")) orelse "", block)) continue;
+            var own: [4]f64 = undefined;
+            inline for (.{ "x", "y", "w", "h" }, 0..) |name, i| own[i] = model.num(model.get(f, name)) orelse return error.NoPlace;
+            var layer = own;
+            const box = model.items(model.get(f, "box"));
+            if (box.len == 4) for (box, 0..) |v, i| {
+                layer[i] = model.num(v) orelse return error.NoPlace;
+            };
+            return .{ .pane = own, .layer = layer };
+        }
+    }
+    return error.NotDrawn;
+}
+
+/// The state published last draws `layer:f`, a layer of pane `b` alone, at `want`.
+fn expectDrawnF(recorder: *Recorder, want: [4]f64) !void {
+    const drawn = try drawnPane(recorder, "b");
+    for (want, drawn.layer) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+    for (want, drawn.pane) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+}
+
+test "back on its session's older view, a layer is drawn at the box a move answered away asked, and its view changes nothing (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    // The view held is the follow's, with the layer at 0.15,0.15: the layer is drawn where the move put it.
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    // The resize right away grows it from there, and it is drawn so while its request is on its way.
+    core.command(resize_f);
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    // Answered, and then the view of it: the state draws the same box, and is published no more for it.
+    try answerBox(core, "[0.05,0.25,0.5,0.4]", "{\"revision\":3}");
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try floatViewAt(core, "3", stash_tiled_a ++ "," ++ comptime floatF("0.05,0.25,0.5,0.4"));
+    try testing.expectEqual(0, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "back on its session's older view, a layer is drawn at the size a resize asked before leaving, and a move keeps it (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(resize_f);
+    try answerBox(core, "[0.15,0.15,0.5,0.4]", "{\"revision\":2}");
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.5, 0.4 });
+    core.command(move_f);
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try answerBox(core, "[0.05,0.25,0.5,0.4]", "{\"revision\":3}");
+    try floatViewAt(core, "3", stash_tiled_a ++ "," ++ comptime floatF("0.05,0.25,0.5,0.4"));
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "back on its session before the answer, a layer is drawn at the box on its way, and the server's when it is refused (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    try answerError(core, try requestId(core, resize_layer, "[0.05,0.25,0.7,0.7]"), "bad_request");
+    try testing.expectEqual(0, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+    // The refusal is told, as any is.
+    try testing.expectEqual(1, recorder.errors.items.len);
+}
+
+test "a box refused away, or kept no more, is not drawn back on its session (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        // Refused while session:b is shown.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        try answerError(core, try requestId(core, resize_layer, "[0.05,0.25,0.7,0.7]"), "bad_request");
+        core.selectSession("session:a");
+        try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+    }
+    {
+        // Its answer lost: the writer wakes at that time, and its turn draws the server's box again. Nothing else
+        // tells of it on a quiet session, and a resize begun on the box drawn would build on the view's.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        core.selectSession("session:a");
+        ageBoxF(core, core_mod.link_dead_ms - 5_000);
+        const step = writerTurn(core);
+        try testing.expect(step == .wait and step.wait <= 5_000);
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+        ageBoxF(core, 6_000);
+        // The link talking says nothing of the box: the box asked is still drawn until the writer's turn.
+        try chatter(core);
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+        try testing.expect(writerTurn(core) == .deliver);
+        try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+        try testing.expectEqual(0, askedBoxes(core));
+    }
+    {
+        // Another client moved the layer since the answer: the view as new as it draws the server's box.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        core.selectSession("session:a");
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+        try floatViewAt(core, "4", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.3,0.6,0.6"));
+        try expectDrawnF(&recorder, .{ 0.3, 0.3, 0.6, 0.6 });
+    }
+    {
+        // A view older than the answer draws the box still.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":3}");
+        core.selectSession("session:a");
+        try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.15,0.15,0.7,0.7"));
+        try testing.expectEqual(1, askedBoxes(core));
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    }
+    // The refusal of the first is told, as any is.
+    try testing.expectEqual(1, recorder.errors.items.len);
+}
+
+test "a layer moved on its session is drawn at the box asked while its request is on its way (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    // A resize let go meanwhile waits behind the move, and is drawn already: it is what the layer's next request builds on.
+    core.command(resize_f);
+    try testing.expectEqual(1, queued(core, resize_layer));
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a layer whose tab went to the session shown is drawn at that session's box while a move of the other is on its way (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    // Revisions are each session's own: session:b's view is drawn as it is, the move of session:a on its way or not.
+    try layerWentToB(core, "5", "0.3,0.3,0.6,0.6");
+    try testing.expectEqual(1, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.3, 0.3, 0.6, 0.6 });
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":6}");
+    try testing.expectEqual(0, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.3, 0.3, 0.6, 0.6 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "the panes of a layer with a split are drawn in the box asked, each where it is in the layer (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const split = "{\"kind\":\"floating\",\"layer_id\":\"layer:f\",\"bounds\":[0.1,0.1,0.6,0.6],\"layout\":{\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5," ++
+        "\"before\":{\"block_id\":\"b\",\"rect\":[0.1,0.1,0.3,0.6]},\"after\":{\"block_id\":\"c\",\"rect\":[0.4,0.1,0.3,0.6]}}},\"blocks\":[{\"block_id\":\"b\"},{\"block_id\":\"c\"}]}";
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ split);
+    defer core.destroy();
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.2,\"y\":0.3}");
+    try expectBoxF(core, "0.2,0.3,0.6,0.6");
+    try showSessionB(core);
+    try answerBox(core, "[0.2,0.3,0.6,0.6]", "{\"revision\":2}");
+    core.selectSession("session:a");
+    for ([_][]const u8{ "b", "c" }, [_][4]f64{ .{ 0.2, 0.3, 0.3, 0.6 }, .{ 0.5, 0.3, 0.3, 0.6 } }) |block, want| {
+        const drawn = try drawnPane(&recorder, block);
+        for ([4]f64{ 0.2, 0.3, 0.6, 0.6 }, drawn.layer) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+        for (want, drawn.pane) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+    }
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
@@ -11654,9 +11903,7 @@ test "paneScreen reads the last lines of a pane no view shows, in a session that
 
     // All of the text fits in the answer: its last lines, without the blank ones.
     core.command(screen_request);
-    try expectRequest(core, protocol.methods.terminalFormat,
-        \\{"session_id":"session:b","block_id":"block:b2","args":{"trim":true,"max_bytes":8192}}
-    );
+    try expectRequest(core, protocol.methods.terminalFormat, live_screen_format);
     try answer(core, (try pendingId(core, .pane_screen)).?,
         \\{"content":"$ make\n\nDo you want to proceed?\n  1. Yes\n  2. No\n\n\n","total":50,"eof":true}
     );
@@ -11675,6 +11922,52 @@ test "paneScreen reads the last lines of a pane no view shows, in a session that
         \\{"id":7,"data":"f a cut line\nDo you want to proceed?\n  1. Yes\n","total":20000,"eof":true}
     );
     try recorder.expectPaneScreen("s", "Do you want to proceed?\n1. Yes");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+/// The `terminal.format` of a `paneScreen`: only the live screen (#624). A server below API
+/// revision 37 ignores `area` and answers with the scrollback and the screen.
+const live_screen_format =
+    \\{"session_id":"session:b","block_id":"block:b2","args":{"trim":true,"max_bytes":8192,"area":{"from":{"tag":"active","x":0,"y":0}}}}
+;
+
+/// Ask for the screen of `screen_request`, answer it with `content` (all of the text), and
+/// expect `lines`.
+fn expectScreenOf(core: *Core, recorder: *Recorder, content: []const u8, lines: []const u8) !void {
+    core.command(screen_request);
+    try expectRequest(core, protocol.methods.terminalFormat, live_screen_format);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var reply: std.Io.Writer.Allocating = .init(arena.allocator());
+    try std.json.Stringify.value(.{ .content = content, .total = content.len, .eof = true }, .{}, &reply.writer);
+    try answer(core, (try pendingId(core, .pane_screen)).?, reply.written());
+    try recorder.expectPaneScreen("s", lines);
+}
+
+test "paneScreen asks for the live screen and reads the answer the same way whether area was honoured or not (#624)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // A full screen of a program that draws its choices below the cursor. It has more lines
+    // with text than a notification shows, so the screen alone (API 37) and the scrollback
+    // with the screen (an older server) give the same lines.
+    const tui = "$ claude\n● Update(main.zig)\n╭───────────────╮\n│ Edit main.zig │\n╰───────────────╯\n" ++
+        "Do you want to make this edit?\n❯ 1. Yes\n  2. Yes, allow all edits\n  3. No\n\nEsc to cancel\n\n";
+    const tui_lines = "$ claude\n● Update(main.zig)\nEdit main.zig\nDo you want to make this edit?\n" ++
+        "❯ 1. Yes\n2. Yes, allow all edits\n3. No\nEsc to cancel";
+    try expectScreenOf(core, &recorder, tui, tui_lines);
+    try expectScreenOf(core, &recorder, "$ seq 1 3\n1\n2\n3\n" ++ tui, tui_lines);
+
+    // Just after `clear`, the screen holds two lines. With area honoured only those two are
+    // left; an older server still sends the lines above them, which no longer show.
+    const cleared = "$ make\nDo you want to proceed?\n\n\n\n\n\n\n";
+    try expectScreenOf(core, &recorder, cleared, "$ make\nDo you want to proceed?");
+    try expectScreenOf(core, &recorder, "old 1\nold 2\n" ++ cleared, "old 1\nold 2\n$ make\nDo you want to proceed?");
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
