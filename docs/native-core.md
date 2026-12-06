@@ -433,6 +433,7 @@ pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell 
 pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, layout one shell block (options.cwd as newWindow's), focus true
 pub fn newLayerCheck(gpa, bounds: [4]f64) ![]u8;       // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
 pub fn methodOffered(err: ?ResponseError) bool;          // false only for `method_not_found`: the server lacks the method
+pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -463,7 +464,7 @@ pub const Intent = union(enum) {
         retab: struct { block: Id, label: ?[]const u8, before: ?Id }, // null label = the server's name, null before = the end
     },
     close: Id, focus: Id, new_session: struct { label: ?[]const u8 },
-    new_window: struct { session: ?Id },                 // null = the selected session
+    new_window: struct { session: ?Id, start: ?TabStart = null }, // null session = the selected one; start = a saved shell or command (#672)
     new_floating: ?Id,                                   // #664; the pane whose tab gets the layer and whose directory the shell starts in, null = the active tab's focused pane
     select_window: struct { session: ?Id, window: Id },  // null = the selected session
     close_window: struct { session: Id, window: Id }, close_session: Id,
@@ -483,7 +484,7 @@ pub const Intent = union(enum) {
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newFloating{block?}, newSession{label?,tag?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?,shell?|command?}, newFloating{block?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
 /// closeOtherTabs{session,window}, closeOtherPanes{session,window,block},
@@ -770,7 +771,9 @@ Behaviour:
   zoom/unzoom → `session.zoom_block`; close → `block.close` with the negotiated hold; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
-  directory the tab shows (#351, #354); newFloating (#664) → the same question of the named pane, else the focused
+  directory the tab shows (#351, #354), its block running the intent's `shell` (`options.shell`) or
+  `command` (`options.command` `["sh", "-c", line]`, which the login shell runs after its startup files)
+  when given (#672; both, or a blank one, is unknown); newFloating (#664) → the same question of the named pane, else the focused
   one, then `session.new_layer` in the tab that pane is in (named when the intent comes, so a tab picked before the
   answer does not get it; the active tab when no tab holds the pane), at the usual floating bounds (`FloatMove.floated`),
   with that directory and `focus: true`; refused with `unsupported` while `canNewFloating` is false; newSession →

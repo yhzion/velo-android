@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.TabStart
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
@@ -87,7 +88,24 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close, CloseOthers }
+enum class TabAction { NewTabWith, Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close, CloseOthers }
+
+/** The tab menu's item that offers the remote's saved shells and commands ([io.github.yhzion.velo.TabStart], #672). */
+const val NewTabWithCommand = "New Tab with…"
+
+/** Whether another of [all] has [start]'s name (`npm run dev` saved once as a shell and once as a command). */
+private fun tabStartNameRepeats(start: TabStart, all: List<TabStart>): Boolean = all.count { it.name == start.name } > 1
+
+/**
+ * The line under [start] in New Tab with…'s list of [all] (#672): its kind and value ("Shell · npm run dev", as Details
+ * shows it) when its name repeats, else its value when that differs from the name, else nothing.
+ */
+fun tabStartNote(start: TabStart, all: List<TabStart>): String? =
+    if (tabStartNameRepeats(start, all)) "${tabStartKindLabel(start.kind)} · ${start.value}" else start.value.takeIf { it != start.name }
+
+/** The palette's command for [start] among [all] (#672): its name, and its kind after it when the name repeats. */
+fun tabStartPaletteLabel(start: TabStart, all: List<TabStart>): String =
+    "New Tab with: ${start.name}" + if (tabStartNameRepeats(start, all)) " (${tabStartKindLabel(start.kind)})" else ""
 
 internal const val MarkUnreadCommand = "Mark as Unread"
 internal const val MarkReadCommand = "Mark as Read"
@@ -108,8 +126,13 @@ const val CloseOtherPanesCommand = "Close Other Panes"
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
  * Home Screen ([homeScreenItem]). When [unread], Mark as Read takes the place of Mark as Unread. [muted] switches Mute to
  * Unmute (#644). [others] lists Close Other Tabs after Close Tab, greyed out when the session has no other tab; null leaves it out.
+ * [newTabWith] lists New Tab with… first, for a remote with saved shells or commands (#672); without them the menu has nothing new.
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, unread: Boolean = false, muted: Boolean = false, others: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(
+    connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null,
+    unread: Boolean = false, muted: Boolean = false, others: Boolean? = null, newTabWith: Boolean = false,
+): List<MenuItem<TabAction>> = listOfNotNull(
+    if (newTabWith) MenuItem(TabAction.NewTabWith, NewTabWithCommand, connected) else null,
     MenuItem(TabAction.Rename, "Rename…", connected),
     if (unread) MenuItem(TabAction.MarkRead, MarkReadCommand) else MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) TabAction.Unmute else TabAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
@@ -364,6 +387,8 @@ data class PaletteUnits(
     val acrossRemotes: List<MenuItem<PaletteAction>> = emptyList(),
     /** The server has `session.new_layer` ([UiState.canNewFloating], #664). */
     val canNewFloating: Boolean = false,
+    /** The active remote's saved shells and commands (#672), each a `New Tab with` command after New Tab. */
+    val tabStarts: List<TabStart> = emptyList(),
 )
 
 sealed interface PaletteAction {
@@ -376,6 +401,8 @@ sealed interface PaletteAction {
     data object NewTab : PaletteAction
     /** Open a shell in a new floating pane of the shown tab, started where the focused pane is (#664). */
     data object NewFloatingPane : PaletteAction
+    /** A new tab in the selected session running a saved shell or command (#672). */
+    data class NewTabWith(val start: TabStart) : PaletteAction
     data object RenameSession : PaletteAction
     data object RenameTab : PaletteAction
     /** Name the focused pane (#665). */
@@ -470,6 +497,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         MenuItem(PaletteAction.Reconnect, "Reconnect", u.canReconnect),
         MenuItem(PaletteAction.NewSession, "New Session", u.connected),
         MenuItem(PaletteAction.NewTab, "New Tab", session),
+    ) + u.tabStarts.map { MenuItem<PaletteAction>(PaletteAction.NewTabWith(it), tabStartPaletteLabel(it, u.tabStarts), session) } + listOf<MenuItem<PaletteAction>>(
         MenuItem(PaletteAction.RenameSession, RenameSessionCommand, session),
         MenuItem(PaletteAction.RenameTab, RenameTabCommand, tab),
         MenuItem(PaletteAction.MoveTabForward, MoveTabForwardCommand, tab && u.tabForward),

@@ -4,6 +4,7 @@ import io.github.yhzion.velo.PaneNotificationGate
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.PaneNotificationNotice
 import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.newTabWithArgs
 import io.github.yhzion.velo.notYetRows
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -1021,6 +1022,9 @@ internal fun Workspace(
                 selectSession = { remote, session -> showing { on(remote) { if (it.state.session != session) notification?.leave?.invoke(); it.selectSession(session) } }() },
                 // The core shows the new tab (it selects the tab's session when another was shown), so this is a row action like New Session.
                 newTab = { remote, session -> showing { on(remote) { it.op("newWindow", "session" to session) } }() },
+                // The same session's New Tab, running a shell or command saved for the remote (#672).
+                tabStarts = { remote -> app.store.tabStarts(remote.id) },
+                newTabWith = { remote, session, start -> showing { on(remote) { it.op("newWindow", *newTabWithArgs(session, start)) } }() },
                 renameSession = { remote, group -> app.connectionOf(remote)?.let { rename(it, RenameTarget.OfSession(group.id)) } },
                 closeSession = { remote, group -> app.connectionOf(remote)?.let { confirm = Confirm(it, CloseTarget.Session(group.id)) } },
                 // The row's remote becomes the active one; while it is down its tab cannot be selected,
@@ -1475,6 +1479,7 @@ internal fun Workspace(
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
             acrossRemotes = acrossRemotes, canNewFloating = state.canNewFloating,
+            tabStarts = activeRemote?.let { app.store.tabStarts(it.id) }.orEmpty(),
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun runAcrossRemote(action: PaletteAction) = runAcrossRemoteAction(
@@ -1514,6 +1519,7 @@ internal fun Workspace(
                 PaletteAction.NewTab -> conn.op("newWindow")
                 // The shell starts where the focused pane is; without one the core takes the tab's focused pane.
                 PaletteAction.NewFloatingPane -> conn.op("newFloating", "block" to pane)
+                is PaletteAction.NewTabWith -> conn.op("newWindow", *newTabWithArgs(null, action.start))
                 PaletteAction.RenameSession -> session?.let { rename(conn, RenameTarget.OfSession(it)) }
                 PaletteAction.RenameTab -> tab?.let { rename(conn, RenameTarget.OfTab(it.session, it.tab)) }
                 PaletteAction.RenamePane -> pane?.let(::renamePane)

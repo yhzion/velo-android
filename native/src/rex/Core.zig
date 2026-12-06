@@ -921,8 +921,9 @@ const Pending = union(enum) {
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there, or `session.new_layer` a floating pane in tab `window` when `floating`
     /// (#664; "": the active tab). `cwd` is the directory the pane's tab shows, sent when the
-    /// answer names none; `tag` is the number the intent was sent with (#634). Owned.
-    new_tab_pwd: struct { session: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8 },
+    /// answer names none; `tag` is the number the intent was sent with (#634); `start` is what
+    /// the tab runs in place of the default shell (#672). Owned.
+    new_tab_pwd: struct { session: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8, start: ?protocol.TabStart },
     /// `session.new_window` of the intent `newWindow`: the tab it makes is told to the app by the id its answer
     /// names, for the number `tag` the intent was sent with (`Host.onCreated`). Owned.
     new_tab: struct { session: []u8, tag: ?i64 },
@@ -2135,7 +2136,7 @@ pub const Core = struct {
                 const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
                 if (self.sessionFor(n.session)) |session| {
                     // A pane the core does not know gets its tab at once, in the home directory.
-                    if (focused) |block| self.askNewTab(session, block, cwd, n.tag, false, null) else self.sendNewTab(session, null, n.tag);
+                    if (focused) |block| self.askNewTab(session, block, cwd, n.tag, false, null, n.start) else self.sendNewTab(session, null, n.tag, n.start);
                 }
             },
             .new_floating => |named| {
@@ -2147,7 +2148,7 @@ pub const Core = struct {
                 const tab = self.floatingTab(session, asked);
                 // Without a pane the core knows, the floating pane comes at once, in the home directory.
                 if (asked) |block|
-                    self.askNewTab(session, block, self.newTabCwd(block, &buf), null, true, tab)
+                    self.askNewTab(session, block, self.newTabCwd(block, &buf), null, true, tab, null)
                 else
                     self.sendCommand(protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null));
             },
@@ -3586,8 +3587,8 @@ pub const Core = struct {
     /// Make a tab of `session`, or a floating pane in tab `window` (null: the active tab) when
     /// `floating`, where the shell of `block` last reported it was, as the desktop app does:
     /// the pane is asked first, and `session.new_window` or `session.new_layer` follows with
-    /// that directory, or with `cwd` when the answer names none.
-    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8) void {
+    /// that directory, or with `cwd` when the answer names none. A new tab runs `start` when given (#672).
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8, start: ?protocol.TabStart) void {
         const gpa = self.gpa;
         const owner = gpa.dupe(u8, session) catch return;
         const shown = gpa.dupe(u8, cwd orelse "") catch {
@@ -3599,13 +3600,21 @@ pub const Core = struct {
             gpa.free(owner);
             return;
         };
+        const runs: ?protocol.TabStart = if (start) |s| s.dupe(gpa) catch {
+            gpa.free(tab);
+            gpa.free(shown);
+            gpa.free(owner);
+            return;
+        } else null;
         const payload = protocol.blockCall(gpa, session, block) catch {
+            if (runs) |s| s.free(gpa);
             gpa.free(tab);
             gpa.free(shown);
             gpa.free(owner);
             return;
         };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .tag = tag, .floating = floating, .window = tab } })) {
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .tag = tag, .floating = floating, .window = tab, .start = runs } })) {
+            if (runs) |s| s.free(gpa);
             gpa.free(tab);
             gpa.free(shown);
             gpa.free(owner);
@@ -3615,9 +3624,9 @@ pub const Core = struct {
     /// `session.new_window` of the intent `newWindow`: a tab the person asked for, told to the app by the id its
     /// answer names for the number `tag` the intent was sent with (`Host.onCreated`, #634). A tab made for another
     /// purpose, as a pane moved out to one is (`startDockTab`), is asked as any command.
-    fn sendNewTab(self: *Core, session: []const u8, cwd: ?[]const u8, tag: ?i64) void {
+    fn sendNewTab(self: *Core, session: []const u8, cwd: ?[]const u8, tag: ?i64, start: ?protocol.TabStart) void {
         const asked: Pending = if (self.gpa.dupe(u8, session)) |copy| .{ .new_tab = .{ .session = copy, .tag = tag } } else |_| .command;
-        self.sendFor(session, protocol.methods.newWindow, protocol.newWindow(self.gpa, session, cwd), asked);
+        self.sendFor(session, protocol.methods.newWindow, protocol.newWindowWith(self.gpa, session, cwd, start), asked);
     }
 
     /// Split `block` of `session` on `direction` where the shell of `block` last reported it
@@ -5084,6 +5093,7 @@ pub const Core = struct {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
                 gpa.free(question.window);
+                if (question.start) |s| s.free(gpa);
             },
             .new_split_pwd => |question| {
                 gpa.free(question.session);
@@ -5980,7 +5990,7 @@ pub const Core = struct {
                     const tab = if (question.window.len > 0) question.window else null;
                     self.sendFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, tab, float_move.floated, cwd), .command);
                 } else {
-                    self.sendNewTab(question.session, cwd, question.tag);
+                    self.sendNewTab(question.session, cwd, question.tag, question.start);
                 }
             },
             .new_split_pwd => |question| {
