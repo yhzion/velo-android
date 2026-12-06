@@ -17106,3 +17106,158 @@ test "undo close history: success is published while a newer close waits and sur
         try testing.expectEqual(false, try undoOffered(&recorder, a));
     }
 }
+
+// ---------------------------------------------------------- close the others (#663)
+
+const close_window_method = "session.close_window";
+
+test "close others (#663): closeOtherTabs sends one session.close_window per other tab and keeps the chosen one" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    undoWelcome(core, 31);
+
+    // `session:b` has three tabs; the middle one stays. It is not the selected session.
+    const receipt = core.commandWithReceipt("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\",\"window\":\"window:b2\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, close_window_method, "window:b2"));
+    const first = try requestId(core, close_window_method, "\"window_id\":\"window:b1\"");
+    const last = try requestId(core, close_window_method, "\"window_id\":\"window:b3\"");
+    // Each is the close a person's Close Tab sends, with its hold; the receipt is the last one's.
+    try expectRequest(core, close_window_method,
+        \\{"session_id":"session:b","window_id":"window:b3","undoable":true}
+    );
+    try testing.expectEqual(last, receipt);
+
+    // The first tab was closed by another client meanwhile: nothing is said, and the other still closes.
+    try answerError(core, first, "not_found");
+    try answer(core, last, "{}");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectKept(core, a, "session:b", &.{"block:b4"});
+    // Nothing more went out for the answers.
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+}
+
+test "close others (#663): a refused tab close does not cancel the other, and the kept tab gone sends nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    undoWelcome(core, 31);
+
+    core.command("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, close_window_method, "window:b1"));
+    // The later close is refused first; the earlier one still closes, and is what an undo brings back.
+    try answerError(core, try requestId(core, close_window_method, "\"window_id\":\"window:b3\""), "conflict");
+    try answer(core, try requestId(core, close_window_method, "\"window_id\":\"window:b2\""), "{}");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("conflict", recorder.errors.items[0]);
+    try expectKept(core, a, "session:b", &.{ "block:b2", "block:b3" });
+
+    // A tab the view does not hold is no tab to keep: closing every tab is never what was asked.
+    core.command("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\",\"window\":\"window:gone\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+    // A request missing its tab is unknown, and sends nothing either.
+    core.command("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+}
+
+/// `following`, with the tab `window:b2` of `session:b` holding three panes: `block:b2`,
+/// `block:b3` (focused) and `block:b5`.
+fn followingThreePanes(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    const attach_id = try requestId(core, "session.attach", "\"session:a\"");
+    const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\",\"view\":{s}}}}}", .{ attach_id, own });
+    const followed = try tabsView(a, "session:b", 7, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .blocks = &.{ "block:b2", "block:b3", "block:b5" }, .focused = "block:b3" },
+    }, true);
+    try answerAttach(core, followed);
+    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
+    return core;
+}
+
+test "close others (#663): closeOtherPanes sends one block.close per other pane of the tab, and one failure cancels nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingThreePanes(&recorder, a);
+    defer core.destroy();
+    undoWelcome(core, 31);
+
+    const receipt = core.commandWithReceipt("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:b3\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.closeBlock));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b3"));
+    // The other tab's pane is not this tab's.
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b1"));
+    const first = try requestId(core, protocol.methods.closeBlock, "\"block_id\":\"block:b2\"");
+    // A person's Close Pane: the tab's last pane is never closed by it, and the hold is asked for.
+    try expectRequest(core, protocol.methods.closeBlock,
+        \\{"session_id":"session:b","block_id":"block:b5","keep_last":true,"undoable":true}
+    );
+    try testing.expectEqual(try requestId(core, protocol.methods.closeBlock, "\"block_id\":\"block:b5\""), receipt);
+
+    // The first was refused; the other still closes.
+    try answerError(core, first, "conflict");
+    try answer(core, receipt, "{}");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectKept(core, a, "session:b", &.{"block:b5"});
+
+    // A pane no longer in the tab is no pane to keep.
+    core.command("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:b1\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.closeBlock));
+}
+
+test "close others (#663): closeOtherPanes closes the tab's minimized panes too, and keeps a kept minimized pane" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const attach_id = try requestId(core, "session.attach", "\"session:a\"");
+    const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\",\"view\":{s}}}}}", .{ attach_id, own });
+    // `window:b2` draws `block:b2` and `block:b3`; `block:m1` and `block:m2` sit in a minimized layer.
+    const followed =
+        \\{"session_id":"session:b","label":"x","revision":7,"active_window_id":"window:b2","windows":[
+        \\{"window_id":"window:b1","label":"w","layers":[{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":null,"blocks":[{"block_id":"block:b1","label":"shell"}]}]},
+        \\{"window_id":"window:b2","label":"w","focused_block_id":"block:b3","layers":[
+        \\{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":null,"blocks":[{"block_id":"block:b2","label":"shell"},{"block_id":"block:b3","label":"shell"}]},
+        \\{"layer_id":"layer:m","kind":"floating","state":"minimized","bounds":[0,0,0.5,0.5],"layout":null,"blocks":[{"block_id":"block:m1","label":"shell"},{"block_id":"block:m2","label":"shell"}]}]}]}
+    ;
+    try answerAttach(core, followed);
+    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
+    undoWelcome(core, 31);
+
+    // Keeping a pane on screen closes the other one on screen and both minimized ones.
+    core.command("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:b3\"}");
+    try testing.expectEqual(@as(usize, 3), queued(core, protocol.methods.closeBlock));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:b2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:m1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:m2"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b3"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b1"));
+
+    // Keeping a minimized pane: it is a pane of the tab, so the others close and it does not.
+    core.command("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:m1\"}");
+    try testing.expectEqual(@as(usize, 6), queued(core, protocol.methods.closeBlock));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:m1"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, protocol.methods.closeBlock, "block:b2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:b3"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, protocol.methods.closeBlock, "block:m2"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}

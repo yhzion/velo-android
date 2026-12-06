@@ -91,6 +91,8 @@ internal fun ActivityRow(
     onSelect: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
     onTransfer: (() -> Unit)? = null,
     onMarkUnread: () -> Unit,
+    /** Close Other Tabs ([tabMenu]'s others: the session has another tab) and what it does. */
+    others: Boolean = false, onCloseOthers: () -> Unit = {},
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -166,16 +168,18 @@ internal fun ActivityRow(
         }
         VeloMenu(menu, onDismissRequest = { menu = false }) {
             // Reordering is meaningful only in the session list; transferring is meaningful here too.
-            for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null, homeScreen = homeScreen)) {
+            for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null, homeScreen = homeScreen, others = others)) {
                 val (icon, run) = when (item.action) {
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread to onMarkUnread
                     TabAction.Rename -> Icons.Default.Edit to onRename
                     TabAction.Transfer -> Icons.Default.DriveFileMove to (onTransfer ?: continue)
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen to onAddToHomeScreen
                     TabAction.Close -> Icons.Default.Close to onClose
+                    TabAction.CloseOthers -> Icons.Default.Close to onCloseOthers
                     else -> continue
                 }
-                VeloMenuItem(item.label, { menu = false; run() }, icon = icon, enabled = item.enabled, destructive = item.action == TabAction.Close,
+                VeloMenuItem(item.label, { menu = false; run() }, icon = icon, enabled = item.enabled,
+                    destructive = item.action == TabAction.Close || item.action == TabAction.CloseOthers,
                     note = item.note)
             }
         }

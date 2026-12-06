@@ -533,6 +533,75 @@ fun closeTabQuestion(name: String, program: String, panes: Int, minimized: Boole
     }
 }
 
+/** [names] as [spoken] says them, or its first three and how many more: "vim, htop, less and 2 more". */
+private fun spokenShort(names: List<String>): String =
+    if (names.size <= 3) spoken(names) else names.take(3).joinToString(", ") + " and ${names.size - 3} more"
+
+/** What [programs] still run, as [closeTabQuestion] names them: not a shell, and not one not known (null or ""). */
+private fun stillRunning(programs: List<String?>): String? {
+    val named = programs.filterNotNull().filter { it.isNotEmpty() && !isShell(it) }.distinct()
+    return when {
+        named.isEmpty() -> null
+        named.size == 1 -> "${named[0]} is still running"
+        else -> "${spokenShort(named)} are still running"
+    }
+}
+
+/**
+ * What to ask before Close Other Tabs closes the tabs [others] (#663): them by name, each in “ ” (a name is free text
+ * and may hold a comma or "and"), and the programs they still run and their minimized panes as [closeTabQuestion]
+ * names them. Null when there is no other tab.
+ */
+fun closeOtherTabsQuestion(others: List<TabRow>): String? {
+    if (others.isEmpty()) return null
+    val names = spokenShort(others.map { "“${it.name}”" })
+    val what = if (others.size == 1) "the other tab, $names" else "the ${others.size} other tabs, $names"
+    val running = stillRunning(others.flatMap { listOf(it.program) + it.others })
+    val minimized = if (others.size == 1) "its minimized panes" else "their minimized panes"
+    return when {
+        others.none { it.minimized } -> if (running != null) "Close $what? $running." else "Close $what?"
+        running != null -> "Close $what? $running, and so are $minimized."
+        else -> "Close $what? ${minimized.replaceFirstChar(Char::uppercase)} are still running."
+    }
+}
+
+/**
+ * What to ask before Close Other Panes closes the other panes of a tab (#663), given what each of them runs
+ * ([programs], one per pane, null where it is not known): how many, and the programs still running, a shell not
+ * among them. [minimized] of them sit in minimized layers and run unseen: how many is said, as [closeOtherTabsQuestion]
+ * says a tab's minimized panes. Null when there is no other pane.
+ */
+fun closeOtherPanesQuestion(programs: List<String?>, minimized: Int = 0): String? {
+    if (programs.isEmpty()) return null
+    val one = programs.size == 1
+    val what = if (one) "the other pane" else "the ${programs.size} other panes"
+    val running = stillRunning(programs)
+    val end = if (one) "its process will end" else "their processes will end"
+    val unseen = when {
+        minimized <= 0 -> null
+        one -> "it is minimized"
+        minimized == 1 -> "1 of them is minimized"
+        else -> "$minimized of them are minimized"
+    }
+    return when {
+        unseen == null -> "Close $what? ${running ?: end.replaceFirstChar(Char::uppercase)}."
+        running != null -> "Close $what? $running, and $unseen."
+        else -> "Close $what? ${unseen.replaceFirstChar(Char::uppercase)}, and $end."
+    }
+}
+
+/** The tabs of [session] but [keep], in the session's order; null when [keep] is not one of them. */
+internal fun otherTabs(state: UiState, session: String, keep: String): List<TabRow>? {
+    val ids = sessionTabOrder(state, session).ifEmpty { if (session == state.session) state.windows.map { it.id } else emptyList() }
+    return if (keep in ids) ids.filter { it != keep }.mapNotNull { tabOf(state, session, it) } else null
+}
+
+/** The panes of [w] but [keep], drawn or minimized; null when [keep] is not one of them. */
+internal fun otherPanes(w: WindowInfo, keep: String): List<String>? {
+    val blocks = (tabBlocks(w) + w.minimizedBlocks).distinct()
+    return if (keep in blocks) blocks - keep else null
+}
+
 /**
  * What to ask before closing a session, always: how many tabs end with it. [tabs] null means
  * they are not known, so no number is claimed; 0 is a session that really has none.
@@ -550,6 +619,10 @@ sealed interface CloseTarget {
     data class LastPane(val session: String, val tab: String, val block: String) : CloseTarget
     data class Tab(val session: String, val tab: String) : CloseTarget
     data class Session(val session: String) : CloseTarget
+    /** Every tab of [session] but [tab] (#663). */
+    data class OtherTabs(val session: String, val tab: String) : CloseTarget
+    /** Every pane of the tab [tab] of [session] but [block] (#663). */
+    data class OtherPanes(val session: String, val tab: String, val block: String) : CloseTarget
 }
 
 /**
@@ -579,6 +652,17 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
         ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized, it.others, unread(it)) ?: "Close ${it.name}?" }
     is CloseTarget.Session -> state.sessions.firstOrNull { it.id == target.session }
         ?.let { closeSessionQuestion(it.label.ifEmpty { "Session" }, sessionTabs(state, it.id)) }
+    is CloseTarget.OtherTabs -> state.takeIf { it.status == "connected" }
+        ?.let { otherTabs(it, target.session, target.tab) }
+        ?.let(::closeOtherTabsQuestion)
+    is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }
+        ?.takeIf { state.status == "connected" && state.session == target.session }
+        ?.let { w ->
+            otherPanes(w, target.block)?.let { others ->
+                val drawn = tabBlocks(w)
+                closeOtherPanesQuestion(others.map { b -> state.blocks[b]?.let { programHint(it.icon, it.program) } }, others.count { it !in drawn })
+            }
+        }
 }
 
 /**
@@ -587,10 +671,11 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
  * draws ([active]). Closing any other tab or session only edits the list, and the sidebar stays.
  */
 fun closeChangesThePanes(state: UiState, active: Boolean, target: CloseTarget): Boolean = active && when (target) {
-    is CloseTarget.Pane -> true
+    is CloseTarget.Pane, is CloseTarget.OtherPanes -> true
     is CloseTarget.LastPane -> state.session == target.session && shownTabId(state) == target.tab
     is CloseTarget.Tab -> state.session == target.session && shownTabId(state) == target.tab
     is CloseTarget.Session -> state.session == target.session
+    is CloseTarget.OtherTabs -> state.session == target.session && shownTabId(state) != target.tab
 }
 
 /** What a rename acts on, by its ids. */

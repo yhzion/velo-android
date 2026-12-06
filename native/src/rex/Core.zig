@@ -1717,7 +1717,7 @@ pub const Core = struct {
     fn commandLocked(self: *Core, intent: protocol.Intent) void {
         const gpa = self.gpa;
         switch (intent) {
-            .focus, .select_window, .new_window, .new_session, .split, .close, .close_last_pane, .close_window, .close_session => self.invalidateComposerLocked(),
+            .focus, .select_window, .new_window, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => self.invalidateComposerLocked(),
             else => {},
         }
         switch (intent) {
@@ -1816,6 +1816,7 @@ pub const Core = struct {
                     break;
                 }
             },
+            .close_other_panes => |target| self.closeOtherPanes(target),
             .focus => |block| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.focusBlock, protocol.focusBlock(gpa, session, block)),
             .new_session => |s| {
@@ -1865,6 +1866,7 @@ pub const Core = struct {
                 self.keepPicked();
             },
             .close_window => |c| self.sendClose(c.session, protocol.methods.closeWindow, protocol.windowClose(gpa, c.session, c.window, self.closeHold()), .close, .{ .tab = c.window }),
+            .close_other_windows => |c| self.closeOtherWindows(c.session, c.window),
             // The answer's revision tells whether the tab strip changed, so the view is
             // read at once instead of waiting for the server's event (see `sessionRevision`).
             .move_window => |m| {
@@ -4551,6 +4553,50 @@ pub const Core = struct {
             self.clearPendingCloses();
             self.endUndoClose();
         };
+    }
+
+    // The server has no call that closes several tabs or panes (#663): each other one gets the
+    // close a person's own close sends, all queued at once. So the answer of one, `not_found` for
+    // one another client closed meanwhile or a refusal, neither holds back nor cancels the rest,
+    // and each is kept for an undo as it alone would be: an undo brings back the last that closed.
+
+    /// Intent `closeOtherTabs`: `session.close_window` for each tab of `session` but `keep`, in
+    /// the order the core's view of the session holds them. Nothing goes when `keep` is gone.
+    fn closeOtherWindows(self: *Core, session: []const u8, keep: []const u8) void {
+        if (!self.ready) return self.noteError("not_connected", "not connected to the server");
+        const view = self.viewOf(session) orelse return;
+        for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, keep)) break;
+        } else return;
+        for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, keep)) continue;
+            self.sendClose(session, protocol.methods.closeWindow, protocol.windowClose(self.gpa, session, w.id, self.closeHold()), .close, .{ .tab = w.id });
+        }
+    }
+
+    /// Intent `closeOtherPanes`: `block.close` for each pane of the tab but the kept one, drawn or
+    /// minimized. Nothing goes when the tab or the kept pane is gone.
+    fn closeOtherPanes(self: *Core, target: model.PaneAddress) void {
+        if (!self.ready) return self.noteError("not_connected", "not connected to the server");
+        const view = self.viewOf(target.session) orelse return;
+        for (view.windows) |w| {
+            if (!std.mem.eql(u8, w.id, target.window)) continue;
+            const drawn = for (w.blocks) |b| {
+                if (std.mem.eql(u8, b.id, target.block)) break true;
+            } else false;
+            const hidden = for (w.hidden) |b| {
+                if (std.mem.eql(u8, b.id, target.block)) break true;
+            } else false;
+            if (!drawn and !hidden) return;
+            for (w.blocks) |b| self.closeOtherPane(target, b.id);
+            for (w.hidden) |b| self.closeOtherPane(target, b.id);
+            return;
+        }
+    }
+
+    fn closeOtherPane(self: *Core, target: model.PaneAddress, block: []const u8) void {
+        if (std.mem.eql(u8, block, target.block)) return;
+        self.sendClose(target.session, protocol.methods.closeBlock, protocol.blockClose(self.gpa, target.session, block, true, self.closeHold()), .close, .{ .pane = block });
     }
 
     fn transferWindow(self: *Core, from: []const u8, window: []const u8, to: []const u8) Allocator.Error!void {

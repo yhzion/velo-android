@@ -7,7 +7,9 @@ import io.github.yhzion.velo.core.WindowInfo
 
 /**
  * What each unit's menu holds, and what the command palette lists, as pure functions. One
- * rule: a menu acts on the unit it sits on, so none of them holds an item of another unit.
+ * rule: a menu acts on the unit it sits on, so none of them holds an item of another unit. The
+ * one exception is Close Other Tabs and Close Other Panes (#663), which keep the unit and close
+ * the other tabs of its session or the other panes of its tab.
  */
 
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
@@ -85,20 +87,26 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+enum class TabAction { Rename, MarkUnread, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close, CloseOthers }
 
 internal const val MarkUnreadCommand = "Mark as Unread"
 
 const val MoveTabForwardCommand = "Move Tab Forward"
 const val MoveTabBackwardCommand = "Move Tab Backward"
 
+/** The tab menu's item that closes every other tab of the tab's session after one question (#663). */
+const val CloseOtherTabsCommand = "Close Other Tabs"
+/** The pane menu's item that closes every other pane of the pane's tab after one question (#663). */
+const val CloseOtherPanesCommand = "Close Other Panes"
+
 /**
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
- * Home Screen ([homeScreenItem]).
+ * Home Screen ([homeScreenItem]). [others] lists Close Other Tabs after Close Tab, greyed out
+ * when the session has no other tab; null leaves it out.
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, others: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
     MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(TabAction.MoveForward, MoveTabForwardCommand, connected && forward),
@@ -106,6 +114,7 @@ fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: B
     if (transfer && connected) MenuItem(TabAction.Transfer, "Move to Session…", true) else null,
     homeScreenItem(TabAction.AddToHomeScreen, homeScreen),
     MenuItem(TabAction.Close, "Close Tab", connected),
+    others?.let { MenuItem(TabAction.CloseOthers, CloseOtherTabsCommand, connected && it) },
 )
 
 enum class PaneSplit(val label: String, val wireName: String) : PaneAction, PaletteAction {
@@ -147,6 +156,8 @@ sealed interface PaneAction {
     data object TextSmaller : PaneAction
     data object TextReset : PaneAction
     data object Close : PaneAction
+    /** Closes every other pane of the tab, after one question (#663). */
+    data object CloseOthers : PaneAction
 }
 
 private const val DockPaneLabel = "Dock Pane in Split Layout"
@@ -165,12 +176,13 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * enabled when the pane can be [canStash]ed, and a connected menu that cannot says why in a note.
  * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]. A [tabZoomed] tab shows one
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
- * is not [zoomed] itself.
+ * is not [zoomed] itself. [otherPanes] (the tab's other panes, minimized ones too) lists
+ * Close Other Panes after the close, greyed out at 0; null leaves it out.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
-    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
+    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, otherPanes: Int? = null,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -201,6 +213,7 @@ fun paneMenu(
         paneCount == 1 && !minimized -> MenuItem(PaneAction.Close, "Close Tab", connected)
         else -> null
     },
+    otherPanes?.let { MenuItem(PaneAction.CloseOthers, CloseOtherPanesCommand, connected && it > 0) },
 ).filterNotNull()
 
 /** Panes drawn in the tab, in layout order followed by floating panes. */

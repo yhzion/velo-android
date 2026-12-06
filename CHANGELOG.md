@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Close Other Tabs in a tab's menu and Close Other Panes in a pane's menu close the rest after one question that names what closes.
+
 ### Changed
 
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.

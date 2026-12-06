@@ -49,7 +49,7 @@ class PaneCopyModeTest {
             VeloTheme {
                 Box {
                     PaneMenu(window, block, { menu = false }, conn, onCopyMode = { target = it }, onAutoSplit = {}, onFind = {},
-                        onNotifications = {}, onClose = {}, onCompose = { _, _ -> }, showing = { it }, keyboard = true,
+                        onNotifications = {}, onClose = {}, onCloseOthers = { _, _ -> }, onCompose = { _, _ -> }, showing = { it }, keyboard = true,
                         expanded = menu, onMoveToNewTab = {})
                     target?.let { PaneCopyMode(conn, it, "Pane 1") { target = null } }
                 }

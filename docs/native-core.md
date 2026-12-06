@@ -338,6 +338,7 @@ pub const Intent = union(enum) {
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
+/// closeOtherTabs{session,window}, closeOtherPanes{session,window,block},
 /// renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// hostsPut{id,label,url}, hostsRemove{id}, park, fence{prefix?}. An unknown op, or one
@@ -548,7 +549,10 @@ Behaviour:
   directory the tab shows (#351, #354); newSession →
   `session.create` (one shell window) then `session.attach` to its answer;
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
-  both with the negotiated hold; renameSession → `session.set_label`; renameWindow →
+  both with the negotiated hold; closeOtherTabs and closeOtherPanes (#663) → that `session.close_window`, or a
+  person's `block.close` (`keep_last`), for each other tab of the session or pane of the tab (minimized ones too),
+  all queued at once, as the server has no call that closes several: one answered with an error stops none of the
+  others. Nothing goes when the kept tab or pane is not in the view the core holds; renameSession → `session.set_label`; renameWindow →
   `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
   sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes. The Android
   appearance preference is local to the UI; the core receives no setting or server request when it
@@ -700,7 +704,8 @@ Behaviour:
     `ratio`; retab → the new tab flow, then `session.set_window_label` with `label` and
     `session.move_window` before `before`, each when given. An Undo, and the next move,
     end what can be undone: an Undo has no redo.
-- Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, the core uses
+- Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, and each close that
+  `closeOtherTabs` and `closeOtherPanes` send, the core uses
   `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
   running outside the view. `client.undo_close` on the same control connection restores the original IDs.
   The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
@@ -725,6 +730,8 @@ Behaviour:
     workspace only dismisses the notice. `{"op":"undoClose","request":42}` asks for close 42 only if
     it is still held under the core lock. The ID is local: `client.undo_close` still sends `{}`. The
     offer is consumed once (there is no redo). A successful answer names the session, window and block that came back.
+    Android offers no undo after a `closeOtherTabs` or `closeOtherPanes` that closes more than one tab or pane, as
+    the undo would bring back only the last of them; one that closes a single tab or pane is offered like that close.
     A destroyed session comes back attached to no client, and at revision 22 no event says it is back: the
     core asks for the list again, whose answer attaches it, and shows it again when it was the session
     shown and the person chose no session or tab since (`Core.explicit_selects`, `Core.undo_show`). The
@@ -766,7 +773,7 @@ Behaviour:
 - Terminal size: see "Terminal size" below. Failed `session.own_block` and
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or
-  `closeSession` answered `not_found` or `session_not_found` (the target is gone, which
+  `closeSession`, or a close of `closeOtherTabs` or `closeOtherPanes`, answered `not_found` or `session_not_found` (the target is gone, which
   is what was asked for); a `client.undo_close` answered `not_found` (#631, nothing is held);
   a `session.attach` answered `session_not_found` (the session
   went while this client did not see it: its row goes and the core picks, see below);

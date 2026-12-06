@@ -184,6 +184,8 @@ class SidebarActions(
     val moveTab: (Remote, TabRow, forward: Boolean) -> Unit,
     /** Close the tab: at once when it is known to hold only a shell, else after asking ([closeTabQuestion]). */
     val closeTab: (Remote, TabRow) -> Unit,
+    /** "Close Other Tabs": every other tab of the row's session, after asking ([closeOtherTabsQuestion], #663). */
+    val closeOtherTabs: (Remote, TabRow) -> Unit = { _, _ -> },
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},
     /** Remote: "Change Icon…" saved the icon [icon] (its id) for the remote on this phone ([RemoteIconDialog]). */
@@ -500,7 +502,8 @@ internal fun Sidebar(
                             onRename = { actions.renameTab(remote, row) },
                             onMarkUnread = { readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
-                            onClose = { revealed = null; actions.closeTab(remote, row) })
+                            onClose = { revealed = null; actions.closeTab(remote, row) },
+                            others = order.size > 1, onCloseOthers = { revealed = null; actions.closeOtherTabs(remote, row) })
                     }
                     if (expanded) {
                         // The server's order, the one held after a move until the server lists it, or the one a drag shows.
@@ -786,6 +789,8 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
                 onRename = { actions.renameTab(host.remote, row) },
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                 onClose = { actions.closeTab(host.remote, row) },
+                // As the session list's row: the session's whole order, whatever the Activity list shows of it.
+                others = sessionTabOrder(host.state, row.session).size > 1, onCloseOthers = { actions.closeOtherTabs(host.remote, row) },
                 homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(host.remote, row.session, row) })
         }
     }
@@ -949,6 +954,8 @@ private fun TabRowView(
     transfer: Boolean, onTransfer: () -> Unit,
     onSelect: () -> Unit, onRename: () -> Unit, onMove: (forward: Boolean) -> Unit, onClose: () -> Unit,
     onMarkUnread: () -> Unit,
+    /** Close Other Tabs ([tabMenu]'s others: the session has another tab) and what it does. */
+    others: Boolean = false, onCloseOthers: () -> Unit = {},
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -1015,8 +1022,8 @@ private fun TabRowView(
                 }
             })
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer, homeScreen)) {
-                val close = item.action == TabAction.Close
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, others)) {
+                val close = item.action == TabAction.Close || item.action == TabAction.CloseOthers
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
                     TabAction.Rename -> Icons.Default.Edit
@@ -1025,7 +1032,7 @@ private fun TabRowView(
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
-                    TabAction.Close -> Icons.Default.Close
+                    TabAction.Close, TabAction.CloseOthers -> Icons.Default.Close
                 }
                 VeloMenuItem(item.label, {
                     menu = false
@@ -1037,6 +1044,7 @@ private fun TabRowView(
                         TabAction.Transfer -> onTransfer()
                         TabAction.AddToHomeScreen -> onAddToHomeScreen()
                         TabAction.Close -> onClose()
+                        TabAction.CloseOthers -> onCloseOthers()
                     }
                 }, icon = icon, enabled = item.enabled, destructive = close, note = item.note)
             }

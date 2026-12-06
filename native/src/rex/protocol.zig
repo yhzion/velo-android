@@ -1188,6 +1188,8 @@ pub const Intent = union(enum) {
     unzoom: Id,
     close: Id,
     close_last_pane: model.PaneAddress,
+    /// Close every pane of tab `window` of `session` but `block`, minimized ones too (#663).
+    close_other_panes: model.PaneAddress,
     focus: Id,
     new_session: struct { label: ?[]const u8 },
     /// A new tab in `session`; null is the selected session.
@@ -1195,6 +1197,8 @@ pub const Intent = union(enum) {
     /// Show tab `window` of `session`; null is the selected session.
     select_window: struct { session: ?Id, window: Id },
     close_window: struct { session: Id, window: Id },
+    /// Close every tab of `session` but `window` (#663).
+    close_other_windows: struct { session: Id, window: Id },
     /// Put tab `window` of `session` before tab `before`; null puts it at the end.
     move_window: struct { session: Id, window: Id, before: ?Id },
     transfer_window: struct { session: Id, window: Id, to: Id },
@@ -1253,7 +1257,8 @@ pub const UndoMove = union(enum) {
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// closeSession{session}, undoClose{request},
-/// closeLastPane{session,window,block},
+/// closeLastPane{session,window,block}, closeOtherTabs{session,window},
+/// closeOtherPanes{session,window,block},
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
@@ -1272,7 +1277,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1369,6 +1374,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .window = window orelse return .unknown,
             .block = block orelse return .unknown,
         } },
+        .closeOtherPanes => return .{ .close_other_panes = .{
+            .session = session orelse return .unknown,
+            .window = window orelse return .unknown,
+            .block = block orelse return .unknown,
+        } },
         .focus => return .{ .focus = block orelse return .unknown },
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
@@ -1376,6 +1386,10 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .newWindow => return .{ .new_window = .{ .session = session } },
         .selectWindow => return .{ .select_window = .{ .session = session, .window = window orelse return .unknown } },
         .closeWindow => return .{ .close_window = .{
+            .session = session orelse return .unknown,
+            .window = window orelse return .unknown,
+        } },
+        .closeOtherTabs => return .{ .close_other_windows = .{
             .session = session orelse return .unknown,
             .window = window orelse return .unknown,
         } },
