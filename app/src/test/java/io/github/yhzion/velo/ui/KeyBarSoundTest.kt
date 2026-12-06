@@ -4,6 +4,7 @@ import android.app.Application
 import android.media.AudioManager
 import android.os.Looper
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
@@ -61,6 +62,8 @@ class KeyBarSoundTest {
     private var conn: HostConnection? = null
     private lateinit var app: AppController
     private val core = FakeKeySoundCore()
+    /** The time on the clock the touches are told by ([LocalUptimeMillis]). */
+    private var now = 10_000L
     private val strokes = FakeKeyStrokeRules()
     /** What reached the two senses, in order: "feel" as the haptics are told to play, "sound" as the core is. */
     private val order = mutableListOf<String>()
@@ -83,7 +86,8 @@ class KeyBarSoundTest {
      * The workspace with the default keys (`/`, Ctrl, Esc, Tab, the arrows, Backspace) of an app that is in front on a
      * phone that rings, unless [inFront] or [ringerMode] say otherwise.
      */
-    private fun workspace(inFront: Boolean = true, ringerMode: Int = AudioManager.RINGER_MODE_NORMAL, keySounds: Boolean = true) {
+    private fun workspace(inFront: Boolean = true, ringerMode: Int = AudioManager.RINGER_MODE_NORMAL, keySounds: Boolean = true,
+                          lockRules: ModifierLockRules = FakeModifierLockRules()) {
         context.getSystemService(AudioManager::class.java).ringerMode = ringerMode
         val c = fakeConnection(context, state).also { conn = it }
         app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), core, FakeGlobalTabRules())
@@ -101,6 +105,7 @@ class KeyBarSoundTest {
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalKeyFeelRules provides FakeKeyFeelRules(), LocalKeyStrokeRules provides strokes, LocalHapticOutput provides haptics,
+                LocalModifierLockRules provides lockRules, LocalUptimeMillis provides { now },
             ) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = false, onSettings = {}, onTailscale = {})
@@ -162,17 +167,27 @@ class KeyBarSoundTest {
         says("Ctrl", KeyMoment.Up, KeySoundAnswer.Play(KeyVoice.ModifierLatch))
         says("Ctrl", KeyMoment.Down, KeySoundAnswer.Play(KeyVoice.ModifierDown), latched = true)
         says("Ctrl", KeyMoment.Up, KeySoundAnswer.Play(KeyVoice.ModifierUnlatch), latched = true)
-        workspace()
+        workspace(lockRules = FakeModifierLockRules(timed = true))
+        val past = ViewConfiguration.getDoubleTapTimeout() + 100L
 
         tap("Esc")
         tap("Ctrl")
+        now += past
         tap("Ctrl")
-        // Esc's lift has no answer here, so it is silent; Ctrl latches as its first finger leaves and lets go as its second does.
+        // Esc's lift has no answer here, so it is silent; Ctrl latches as its first finger leaves and, after the double-tap
+        // timeout, lets go as its second does.
         assertEquals(
             listOf(KeyVoice.Escape, KeyVoice.ModifierDown, KeyVoice.ModifierLatch, KeyVoice.ModifierDown, KeyVoice.ModifierUnlatch),
             core.played.map { it.first },
         )
         assertEquals(FakeKeySoundCore.Moment("Ctrl", KeyMoment.Up, latched = true), core.soundAsks.last())
+        // Tapped twice within the timeout, Ctrl locks: the second finger's leaving is heard as the latch, not the release.
+        now += past
+        tap("Ctrl")
+        tap("Ctrl")
+        assertEquals(listOf(KeyVoice.ModifierDown, KeyVoice.ModifierLatch, KeyVoice.ModifierDown, KeyVoice.ModifierLatch),
+            core.played.drop(5).map { it.first })
+        assertEquals(FakeKeySoundCore.Moment("Ctrl", KeyMoment.Up), core.soundAsks.last())
     }
 
     /** A finger lands on [k] and its touch is taken away: one moment that is heard, and no key sent. */
