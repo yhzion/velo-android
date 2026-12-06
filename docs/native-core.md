@@ -763,6 +763,15 @@ Behaviour:
   `paneBracketedPaste` answers the same test for the app, which asks the user before it
   sends; the core reads the mode again when the command runs, so a mode that changed in
   between lets no unconfirmed line break through.
+- Composer send (`Core.sendComposer`, the app's Compose and the palette's Insert Photo… and
+  Insert File…, #656): the draft's files go one after another, each as a
+  `com.superlogical.terminal.upload_begin` (`ref`, `name`, `size`) and its `rex.data.bytes.v1`
+  stream; the server types each file's path, then a space, once the file has arrived. The
+  text goes last as one terminal write (bracketed when the pane has bracketed paste), with no
+  Enter. Every name, size and the text are checked before the first file goes. A failure stops
+  the send there, and the app gets how many files went and which one failed. Upload batches
+  (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1 take at revision 22) are
+  not used: a batch types no path until its last file has arrived.
 - Terminal size: see "Terminal size" below. Failed `session.own_block` and
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or

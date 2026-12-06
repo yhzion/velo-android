@@ -2732,17 +2732,17 @@ test "Core: a jump moves the local viewport and writes nothing; Home and Shift+E
     try testing.expectEqualStrings("\x1b[1;2F", entry.input.items);
 }
 
-test "composer accepts literal Unicode, separates a file, and frames LF/tab only in paste mode" {
+test "composer accepts literal Unicode and frames LF/tab only in paste mode" {
     const gpa = testing.allocator;
-    const plain = try protocol.composerInput(gpa, "look Ω", true, false);
+    const plain = try protocol.composerInput(gpa, "look Ω", false);
     defer gpa.free(plain);
-    try testing.expectEqualStrings("look Ω ", plain);
-    const paste = try protocol.composerInput(gpa, "line\n\ttwo", false, true);
+    try testing.expectEqualStrings("look Ω", plain);
+    const paste = try protocol.composerInput(gpa, "line\n\ttwo", true);
     defer gpa.free(paste);
     try testing.expectEqualStrings("\x1b[200~line\n\ttwo\x1b[201~", paste);
-    try testing.expectError(error.PasteModeRequired, protocol.composerInput(gpa, "line\ntwo", false, false));
+    try testing.expectError(error.PasteModeRequired, protocol.composerInput(gpa, "line\ntwo", false));
     for ([_][]const u8{ "\r", "\x00", "\x7f", "\u{9b}201~", "end\x1b[201~" }) |bad|
-        try testing.expectError(error.ControlCharacter, protocol.composerInput(gpa, bad, false, true));
+        try testing.expectError(error.ControlCharacter, protocol.composerInput(gpa, bad, true));
 }
 
 test "composer reads the terminal's current paste mode and rejects a superseded target" {
@@ -2766,8 +2766,9 @@ test "composer reads the terminal's current paste mode and rejects a superseded 
     core.linkEnded();
     core.lock.unlock();
     // Found before anything is written: a name of its own, so the app need not warn of a partial write.
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", null, null));
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", null, null));
+    var progress: Core.ComposerProgress = .{};
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", &.{}, &progress));
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", &.{}, &progress));
 }
 
 test "composer upload_begin uses one canonical ref, basename and exact size under args" {
@@ -2781,7 +2782,8 @@ test "composer confirms only an exact matching write; a dropped link abandons th
     const Worker = struct {
         err: ?anyerror = null,
         fn send(w: *@This(), core: *Core, generation: u64) void {
-            core.sendComposer(generation, "session:a", term_block, "ok", null, null) catch |err| {
+            var progress: Core.ComposerProgress = .{};
+            core.sendComposer(generation, "session:a", term_block, "ok", &.{}, &progress) catch |err| {
                 w.err = err;
             };
         }
@@ -2800,7 +2802,8 @@ test "composer confirms only an exact matching write; a dropped link abandons th
                 if (try pendingId(core, .composer)) |id| break id;
                 try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
             } else return error.NoComposerRequest;
-            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", null, null));
+            var progress: Core.ComposerProgress = .{};
+            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", &.{}, &progress));
             switch (i) {
                 0 => try answer(core, id, "{\"bytes_written\":2}"),
                 1 => try answer(core, id, "{\"bytes_written\":1}"),
@@ -17375,3 +17378,267 @@ test "Core: a question closes on the phone when the server stops waiting for it,
 }
 
 const script_prompt = @import("Prompt.zig");
+
+// ------------------------------------------- composer: several files (#656)
+
+/// Plays the server for composer uploads: each dial gets one end of a socket pair, and a thread
+/// on the other end takes one upload the way the server's data endpoint does. Upload `drop`
+/// (counted from 0) loses its connection after the file's bytes, with no close: it is never
+/// confirmed. `received` holds the bytes of each confirmed file, in arrival order. The core's
+/// own control connection, which a server locator starts, is held unanswered until `release`,
+/// so the link the test set up stays as it was.
+const UploadFake = struct {
+    lock: pane.Lock = .{},
+    uploads: usize = 0,
+    drop: ?usize = null,
+    released: bool = false,
+    received: std.ArrayList([]u8) = .empty,
+    threads: std.ArrayList(std.Thread) = .empty,
+
+    fn net(self: *UploadFake) core_mod.Net {
+        return .{ .dialer = .{ .ctx = self, .dial = dial } };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16) anyerror!?std.posix.fd_t {
+        const self: *UploadFake = @ptrCast(@alignCast(ctx.?));
+        self.lock.lock();
+        defer self.lock.unlock();
+        const fds = try socketPair();
+        try self.threads.append(testing.allocator, try std.Thread.spawn(.{}, serve, .{ self, fds[1] }));
+        return fds[0];
+    }
+
+    fn serve(self: *UploadFake, fd: std.posix.fd_t) void {
+        defer _ = std.c.close(fd);
+        self.take(fd) catch {};
+    }
+
+    fn take(self: *UploadFake, fd: std.posix.fd_t) !void {
+        var wire: RexWire = .{ .fd = fd };
+        while (std.mem.find(u8, wire.buf[0..wire.len], "\r\n\r\n") == null) try wire.fill();
+        const head_len = std.mem.find(u8, wire.buf[0..wire.len], "\r\n\r\n").? + 4;
+        if (!std.mem.startsWith(u8, wire.buf[0..head_len], "GET /api/data ")) {
+            self.lock.lock();
+            defer self.lock.unlock();
+            while (!self.released) self.lock.wait();
+            return;
+        }
+        const dropped = blk: {
+            self.lock.lock();
+            defer self.lock.unlock();
+            self.uploads += 1;
+            break :blk self.drop == self.uploads - 1;
+        };
+        var key: []const u8 = "";
+        var lines = std.mem.splitSequence(u8, wire.buf[0..head_len], "\r\n");
+        while (lines.next()) |line| {
+            const name = "Sec-WebSocket-Key:";
+            if (std.ascii.startsWithIgnoreCase(line, name)) key = std.mem.trim(u8, line[name.len..], " ");
+        }
+        var accept: [28]u8 = undefined;
+        ws_mod.acceptKey(key, &accept);
+        wire.drop(head_len);
+        var response: [256]u8 = undefined;
+        try wire.writeAll(try std.fmt.bufPrint(&response, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" ++
+            "Connection: Upgrade\r\nSec-WebSocket-Accept: {s}\r\nSec-WebSocket-Protocol: rex.data.bytes.v1\r\n\r\n", .{&accept}));
+        var frame: [1024]u8 = undefined;
+        _ = try wire.frame(&frame); // HELLO and the ticket
+        const zero8 = "\x00\x00\x00\x00\x00\x00\x00\x00";
+        try wire.writeAll("\x82\x20\x81" ++ zero8 ++ zero8 ++ "\x00\x00\x00" ++ "\x60\xea\x00\x00" ++ "\x01\x00\x00\x00\x00\x00\x00\x00");
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(testing.allocator);
+        while (true) {
+            const chunk = try wire.frame(&frame);
+            if (chunk.len == 0) break; // EOF commits the file
+            try bytes.appendSlice(testing.allocator, chunk);
+        }
+        if (dropped) return;
+        {
+            self.lock.lock();
+            defer self.lock.unlock();
+            try self.received.append(testing.allocator, try bytes.toOwnedSlice(testing.allocator));
+        }
+        try wire.writeAll("\x88\x02\x03\xe8");
+    }
+
+    fn receivedCount(self: *UploadFake) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.received.items.len;
+    }
+
+    /// Lets the held control connection go. Before the core goes: it waits for that connection.
+    fn release(self: *UploadFake) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.released = true;
+        self.lock.signal();
+    }
+
+    fn uploadCount(self: *UploadFake) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.uploads;
+    }
+
+    /// Joins the threads, once the core is gone.
+    fn deinit(self: *UploadFake) void {
+        self.release();
+        for (self.threads.items) |t| t.join();
+        self.threads.deinit(testing.allocator);
+        for (self.received.items) |b| testing.allocator.free(b);
+        self.received.deinit(testing.allocator);
+    }
+};
+
+/// A core of `withTerminal` whose uploads go to `fake`.
+fn uploadingCore(recorder: *Recorder, fake: *UploadFake) !*Core {
+    const core = try withTerminal(recorder, me);
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.gpa.free(core.server);
+    core.server = try core.gpa.dupe(u8, "http://rex.test:4000");
+    core.net = fake.net();
+    return core;
+}
+
+/// The answer to an upload_begin: a ticket of 16 zero bytes.
+const upload_ticket = "{\"ticket\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"expires_in_ms\":60000}";
+
+const ComposerWorker = struct {
+    text: []const u8,
+    files: []const Core.ComposerFile,
+    progress: Core.ComposerProgress = .{},
+    err: ?anyerror = null,
+
+    fn send(w: *ComposerWorker, core: *Core, generation: u64) void {
+        core.sendComposer(generation, "session:a", term_block, w.text, w.files, &w.progress) catch |err| {
+            w.err = err;
+        };
+    }
+};
+
+/// The id of the composer's request after `after`, once it waits for its answer; its frame
+/// must hold `method` and `part`. Fails when the send ends first.
+fn composerAsks(core: *Core, after: u64, method: []const u8, part: []const u8) !u64 {
+    for (0..1000) |_| {
+        if (try pendingId(core, .composer)) |id| if (id != after) {
+            core.lock.lock();
+            defer core.lock.unlock();
+            const frame = (core.composer orelse return error.NoComposer).unsent orelse return error.NoFrame;
+            if (std.mem.find(u8, frame, method) == null or std.mem.find(u8, frame, part) == null) {
+                std.debug.print("{s} lacks {s} or {s}\n", .{ frame, method, part });
+                return error.TestUnexpectedResult;
+            }
+            return id;
+        };
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    return error.NoComposerRequest;
+}
+
+test "composer files: two files and a sentence go as two uploads in order, each finished before the next, then the text" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "compare these", .files = &.{
+        .{ .name = "one.png", .data = "first image" },
+        .{ .name = "two.png", .data = "second image" },
+    } };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\",\"size\":11");
+        try answer(core, first, upload_ticket);
+        // The second file is asked for once the first one's path is typed: its upload is confirmed.
+        const second = try composerAsks(core, first, protocol.methods.uploadBegin, "\"name\":\"two.png\",\"size\":12");
+        try testing.expectEqual(1, fake.receivedCount());
+        try answer(core, second, upload_ticket);
+        // The text goes last, as it is: the server typed each path with a space after it.
+        const text = try composerAsks(core, second, protocol.methods.terminalWrite, "\"data\":\"compare these\"}");
+        try testing.expectEqual(2, fake.receivedCount());
+        try answer(core, text, "{\"bytes_written\":13}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(2, worker.progress.sent);
+    try testing.expectEqual(null, worker.progress.failed);
+    try testing.expectEqualStrings("first image", fake.received.items[0]);
+    try testing.expectEqualStrings("second image", fake.received.items[1]);
+}
+
+test "composer files: a failed second upload stops before the text and names that file" {
+    var fake: UploadFake = .{ .drop = 1 };
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "compare these", .files = &.{
+        .{ .name = "one.png", .data = "first image" },
+        .{ .name = "two.png", .data = "second image" },
+    } };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\"");
+        try answer(core, first, upload_ticket);
+        const second = try composerAsks(core, first, protocol.methods.uploadBegin, "\"name\":\"two.png\"");
+        try answer(core, second, upload_ticket);
+    }
+    // The send ended with the second upload unconfirmed: no text was asked for.
+    try testing.expect(worker.err != null);
+    try testing.expectEqual(1, worker.progress.sent);
+    try testing.expectEqual(1, worker.progress.failed);
+    try testing.expectEqual(1, fake.receivedCount());
+    try testing.expectEqual(null, try pendingId(core, .composer));
+    try testing.expectEqual(2, fake.uploadCount());
+}
+
+test "composer files: a file that cannot go fails the send before anything is asked, and names it" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    const generation = core.composerTarget("session:a", term_block, false);
+    const big = try testing.allocator.alloc(u8, 8 * 1024 * 1024 + 1);
+    defer testing.allocator.free(big);
+    var progress: Core.ComposerProgress = .{};
+    try testing.expectError(error.FileTooLarge, core.sendComposer(generation, "session:a", term_block, "hi", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "b.bin", .data = big } }, &progress));
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
+    try testing.expectError(error.BadFileName, core.sendComposer(generation, "session:a", term_block, "", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "../b", .data = "b" } }, &progress));
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
+    // A text the pane cannot take (a line break with no bracketed paste) sends no file either.
+    try testing.expectError(error.PasteModeRequired, core.sendComposer(generation, "session:a", term_block, "two\nlines", &.{.{ .name = "a.png", .data = "a" }}, &progress));
+    try testing.expectEqual(Core.ComposerProgress{}, progress);
+    try testing.expectError(error.EmptyDraft, core.sendComposer(generation, "session:a", term_block, "", &.{}, &progress));
+    try testing.expectEqual(0, fake.uploadCount());
+    try testing.expectEqual(null, try pendingId(core, .composer));
+}
+
+test "composer files: with no file a text goes as today, alone and with nothing after it" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "just words", .files = &.{} };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const text = try composerAsks(core, 0, protocol.methods.terminalWrite, "\"data\":\"just words\"}");
+        try answer(core, text, "{\"bytes_written\":10}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
+    try testing.expectEqual(0, fake.uploadCount());
+}

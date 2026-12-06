@@ -8,6 +8,9 @@ import io.github.yhzion.velo.notYetRows
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -176,6 +179,29 @@ internal fun Workspace(
                 launches.draftOpened()
                 composer = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
             } else conn.error = "The pane is no longer available. Reopen its menu."
+        }
+    }
+    // Insert Photo… and Insert File… of the palette (#656): the pane they were chosen for, taken as Compose takes it,
+    // until the document picker answers. What it picks goes there as a draft of that one file, with no draft opened.
+    var inserting by remember(conn) { mutableStateOf<ComposerTarget?>(null) }
+    val insertContext = LocalContext.current.applicationContext
+    val insertPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = inserting
+        inserting = null
+        if (uri != null && target != null) insertDocument(insertContext.contentResolver, target, uri)
+    }
+    fun insert(mime: String?, session: String?, block: String?) {
+        if (mime == null) return
+        if (session == null || block == null) return
+        val epoch = conn.composerTarget(session, block)
+        if (epoch == 0L) {
+            conn.error = "The pane is no longer available."
+            return
+        }
+        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        try { insertPicker.launch(arrayOf(mime)) } catch (_: ActivityNotFoundException) {
+            inserting = null
+            conn.error = "No document picker is available."
         }
     }
     var renaming by remember { mutableStateOf<Renaming?>(null) }
@@ -1388,6 +1414,7 @@ internal fun Workspace(
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
                 PaletteAction.UndoClose -> undo?.let(::undoClose)
+                PaletteAction.InsertPhoto, PaletteAction.InsertFile -> insert(insertMime(action), session, pane)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }

@@ -435,13 +435,13 @@ private fun ComposeScene() = VeloTheme(UiSize.Medium) {
 }
 
 /**
- * The attach control of a draft with a file attached ([AttachControl]), whose menu also offers
- * Remove. The dialog cannot be given a file without the document picker, so the control is drawn
+ * The attach control of a draft with a file attached ([AttachControl]): the file's row with its
+ * own Remove, then "Attach…". The dialog cannot be given a file without the document picker, so the control is drawn
  * alone, as ReadOnceTest draws it.
  */
 @Composable
 private fun AttachmentScene() = VeloTheme(UiSize.Medium) {
-    val draft = remember { ComposerDraft().apply { attachment = ComposerAttachment("report.pdf", byteArrayOf(1)) } }
+    val draft = remember { ComposerDraft().apply { attach(ComposerAttachment("report.pdf", byteArrayOf(1))) } }
     val layer = remember { OverlayLayer() }
     OverlayLayerBox(layer, Modifier.testTag("screen-compose-attachment").fillMaxSize().background(VeloTheme.colors.backdrop.surface)) {
         Box(Modifier.fillMaxSize().padding(VeloTheme.sizes.overlayMargin), contentAlignment = Alignment.Center) {

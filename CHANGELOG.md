@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Turn on Links and questions from Rex in Settings → Remotes to answer a Rex action's `rex.ui.pick` or `rex.ui.input` question in the command palette; it closes when another device answers first.
+- Attach several files to one Compose draft, each with its own Remove, or use Insert Photo… and Insert File… in the palette to upload one and type its path into the focused pane.
 
 ## 2.29.0 - 2026-12-06
 

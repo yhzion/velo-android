@@ -3608,12 +3608,29 @@ pub const Core = struct {
         return error.Refused;
     }
 
-    /// A blocking, one-shot send. The caller holds the Core alive and supplies immutable
-    /// arguments until return. No network I/O takes the core lock or runs on the UI thread.
-    pub fn sendComposer(self: *Core, generation: u64, session: []const u8, block: []const u8, text: []const u8, name: ?[]const u8, data: ?[]const u8) !void {
-        if ((name == null) != (data == null) or (data == null and text.len == 0)) return error.EmptyDraft;
-        if (name) |n| try protocol.validateUploadName(n);
-        if (data) |bytes| if (bytes.len > upload.max_bytes) return error.FileTooLarge;
+    /// One file of a composer send: its name on the remote and its bytes.
+    pub const ComposerFile = struct { name: []const u8, data: []const u8 };
+
+    /// How far a composer send got. `sent`: the files uploaded, whose paths the server typed.
+    /// `failed`: the file whose step failed, or null when the failure is no one file's (the
+    /// text, the target, another send).
+    pub const ComposerProgress = struct { sent: usize = 0, failed: ?usize = null };
+
+    /// A blocking send of a draft: each file in turn through `upload_begin` and its data stream,
+    /// whose path the server types followed by a space once the file has arrived, then the
+    /// text, without Enter. A failure stops there: the files before it are sent (`progress`).
+    /// Every name and size, and the text, is checked before anything goes. The caller holds
+    /// the Core alive and supplies immutable arguments until return. No network I/O takes
+    /// the core lock or runs on the UI thread.
+    pub fn sendComposer(self: *Core, generation: u64, session: []const u8, block: []const u8, text: []const u8, files: []const ComposerFile, progress: *ComposerProgress) !void {
+        progress.* = .{};
+        if (files.len == 0 and text.len == 0) return error.EmptyDraft;
+        for (files, 0..) |file, i| {
+            progress.failed = i;
+            try protocol.validateUploadName(file.name);
+            if (file.data.len > upload.max_bytes) return error.FileTooLarge;
+        }
+        progress.failed = null;
 
         self.lock.lock();
         defer self.lock.unlock();
@@ -3630,25 +3647,31 @@ pub const Core = struct {
             }
         }
 
-        if (text.len != 0) {
+        // Made before the first file goes, so a text the pane cannot take sends nothing at all.
+        const input: ?[]u8 = if (text.len == 0) null else blk: {
             op.paste = pasteMode(entry);
-            const input = try protocol.composerInput(self.gpa, text, data != null, op.paste);
-            defer self.gpa.free(input);
-            op.expected_bytes = input.len;
-            try self.composerRequest(&op, protocol.methods.terminalWrite, try protocol.terminalWrite(self.gpa, session, block, input));
-        }
-        if (data) |bytes| {
+            break :blk try protocol.composerInput(self.gpa, text, op.paste);
+        };
+        defer if (input) |bytes| self.gpa.free(bytes);
+        for (files, 0..) |file, i| {
+            progress.failed = i;
             var random: [16]u8 = undefined;
             self.io.random(&random);
             op.expected_bytes = null;
-            try self.composerRequest(&op, protocol.methods.uploadBegin, try protocol.uploadBegin(self.gpa, session, block, random, name.?, bytes.len));
+            try self.composerRequest(&op, protocol.methods.uploadBegin, try protocol.uploadBegin(self.gpa, session, block, random, file.name, file.data.len));
             const server = try self.gpa.dupe(u8, self.server);
             defer self.gpa.free(server);
             self.lock.unlock();
-            const sent = upload.send(self.gpa, self.io, server, self.net, op.ticket[0..op.ticket_len], bytes, .{ .ctx = &op, .active = Composer.active });
+            const sent = upload.send(self.gpa, self.io, server, self.net, op.ticket[0..op.ticket_len], file.data, .{ .ctx = &op, .active = Composer.active });
             self.lock.lock();
             if (generation != self.composerGeneration(session, block)) return error.TargetChanged;
             try sent;
+            progress.sent = i + 1;
+        }
+        progress.failed = null;
+        if (input) |bytes| {
+            op.expected_bytes = bytes.len;
+            try self.composerRequest(&op, protocol.methods.terminalWrite, try protocol.terminalWrite(self.gpa, session, block, bytes));
         }
     }
 
