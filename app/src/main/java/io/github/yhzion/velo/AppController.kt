@@ -973,6 +973,7 @@ class AppController(
 
     fun destroy() {
         background.update(enabled = false, foreground = false, remotes = 0)
+        rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.

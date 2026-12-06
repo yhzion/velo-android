@@ -13,6 +13,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.IOException
+import android.os.Looper
+import androidx.compose.runtime.snapshots.Snapshot
+import org.robolectric.Shadows.shadowOf
 
 /**
  * What the phone keeps of each remote's Rex server and of the latest Stable (#620): the last version each server
@@ -79,8 +82,46 @@ class RexServersTest {
         servers.seen("remote-a", connected("1.0.0"), at = 1_000L)
         servers.seen("remote-a", connected("1.0.0"), at = 1_000L + 59_000L)
         assertEquals(1_000L, RexServers(prefs, FakeRules()).kept("remote-a")?.seenAt)
+        // Only the phone's copy moves: the screens, which show a connected server as it is now, are not told again.
+        var told = 0
+        val watching = Snapshot.registerGlobalWriteObserver { told++ }
         servers.seen("remote-a", connected("1.0.0"), at = 1_000L + 60_000L)
+        watching.dispose()
+        assertEquals(0, told)
         assertEquals(61_000L, RexServers(prefs, FakeRules()).kept("remote-a")?.seenAt)
+        servers.seen("remote-a", connected("1.0.0"), at = 1_000L + 119_000L)
+        assertEquals(61_000L, RexServers(prefs, FakeRules()).kept("remote-a")?.seenAt)
+        servers.seen("remote-a", UiState(status = "reconnecting"), at = 200_000L)
+        assertEquals(200_000L, servers.kept("remote-a")?.seenAt)
+    }
+
+    @Test fun aReadThatFailedWaitsItsRetryWhenVeloIsLeftAndOpenedAgain() {
+        // Leaving Velo ends its controller, and opening it makes another: the wait after a failed read is the phone's.
+        var now = 1_000_000L
+        var reads = 0
+        val first = RexStableCheck(RexServers(prefs, FakeRules()), automatic = { true }, clock = { now }, read = { reads++; throw IOException("offline") })
+        first.runNow()
+        assertEquals(1, reads)
+        now += 60_000L
+        val again = RexStableCheck(RexServers(prefs, FakeRules()), automatic = { true }, clock = { now }, read = { reads++; LIST })
+        again.runNow()
+        assertEquals(1, reads)
+        now += retryInterval
+        again.runNow()
+        assertEquals(2, reads)
+    }
+
+    @Test fun aListReadWhileVeloIsLeftAndOpenedAgainReachesTheNewScreens() {
+        // The read outlives the controller that started it: what it keeps is what the next one shows.
+        var next: RexServers? = null
+        val check = RexStableCheck(RexServers(prefs, FakeRules()), automatic = { true }, clock = { 1_000_000L }, read = {
+            next = RexServers(prefs, FakeRules())
+            LIST
+        })
+        check.runNow()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(StableRex("1.0.1", "fd6318a"), next!!.stable)
+        next!!.close()
     }
 
     @Test fun removingARemoteForgetsItsServer() {
@@ -106,6 +147,15 @@ class RexServersTest {
         assertEquals(1_000L, away.seen.seenAt)
         assertEquals(ServerMark.Older, away.mark)
         assertNull(servers.server("remote-b", null))
+    }
+
+    @Test fun aConnectedServerThatHasNotSaidItsVersionShowsNothing() {
+        // Just connected again, before `server.version` answers, or a server that never does: it is not away.
+        val servers = RexServers(prefs, FakeRules())
+        servers.keepList(LIST, at = 5L)
+        servers.seen("remote-a", connected("1.0.0"), at = 1_000L)
+        assertNull(servers.server("remote-a", connected(null)))
+        assertFalse(servers.server("remote-a", UiState(status = "reconnecting"))!!.live)
     }
 
     @Test fun withoutAStableNothingIsMarkedAndTheRuleIsNotAsked() {

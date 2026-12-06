@@ -71,7 +71,9 @@ object NativeServerVersionRules : ServerVersionRules {
  * What the phone keeps in [prefs] of each saved remote's Rex server ([kept], by the remote's id) and of the latest
  * Stable ([stable]), and what the two say together ([server]). Its own preferences: the saved remotes' file is not
  * changed, so an older install starts with nothing kept. Main thread only; [stable] and the kept servers are
- * Compose state, so the screens that read them follow them.
+ * Compose state, so the screens that read them follow them. Velo makes one for each controller, and a controller
+ * ends when Velo is left: [prefs] is what they share, so a Stable read for one is the next one's too, and the wait
+ * after a read ([lastRead], [lastTried]) is the phone's. [close] when its controller ends.
  */
 class RexServers(private val prefs: SharedPreferences, private val rules: ServerVersionRules) {
     private var kept by mutableStateOf(readKept())
@@ -82,6 +84,25 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
 
     /** When the list was last read (epoch ms); 0 before. */
     val lastRead: Long get() = prefs.getLong(STABLE_READ, 0L)
+
+    /** When a read of the list was last started, whether or not it was read (epoch ms); 0 before. */
+    var lastTried: Long
+        get() = prefs.getLong(STABLE_TRIED, 0L)
+        set(value) = prefs.edit().putLong(STABLE_TRIED, value).apply()
+
+    // A read started for another controller keeps its Stable here: this one shows it.
+    private val stableKept = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == STABLE) stable = readStable()
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(stableKept)
+    }
+
+    /** Its controller ended. */
+    fun close() {
+        prefs.unregisterOnSharedPreferenceChangeListener(stableKept)
+    }
 
     private fun readKept(): Map<String, ServerSeen> = prefs.all.mapNotNull { (key, value) ->
         if (!key.startsWith(SEEN) || value !is String) return@mapNotNull null
@@ -96,10 +117,14 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
     /** The remotes whose server was seen connected in this run, and not since gone. */
     private val up = mutableSetOf<String>()
 
+    /** When each remote's server was last written to [prefs] while connected. */
+    private val written = mutableMapOf<String, Long>()
+
     /**
      * The remote [remote]'s connection published [state] at [at]. A version it says is kept, with [at]: last seen is
-     * when the link went down, so the time is kept again then, and at most once a [STAMP_EVERY] while it is up (Velo
-     * can be stopped while connected).
+     * when the link went down, so the time is kept again then. While it is up, the time is written at most once a
+     * [STAMP_EVERY] (Velo can be stopped while connected), and only to [prefs]: the screens show a connected server
+     * as it is now, so they are not told again.
      */
     fun seen(remote: String, state: UiState, at: Long) {
         val before = kept[remote]
@@ -110,19 +135,28 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
         val version = state.serverVersion ?: return
         up += remote
         val now = ServerSeen(version, state.serverCommit.orEmpty(), state.serverApiRevision, state.serverPlatform.orEmpty(), at)
-        // The same server again is not written: a state comes many times a second.
-        if (before != null && before.copy(seenAt = at) == now && at - before.seenAt < STAMP_EVERY) return
+        if (before != null && before.copy(seenAt = at) == now) {
+            // The same server again: a state comes many times a second.
+            if (at - (written[remote] ?: before.seenAt) >= STAMP_EVERY) write(remote, now)
+            return
+        }
         keep(remote, now)
     }
 
     private fun keep(remote: String, server: ServerSeen) {
         kept = kept + (remote to server)
+        write(remote, server)
+    }
+
+    private fun write(remote: String, server: ServerSeen) {
+        written[remote] = server.seenAt
         prefs.edit().putString(SEEN + remote, serverJson.encodeToString(ServerSeen.serializer(), server)).apply()
     }
 
     /** The remote [remote] was removed: what its server said goes with it. */
     fun forget(remote: String) {
         up -= remote
+        written -= remote
         if (remote !in kept && !prefs.contains(SEEN + remote)) return
         kept = kept - remote
         prefs.edit().remove(SEEN + remote).apply()
@@ -138,11 +172,12 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
 
     /**
      * The remote [remote]'s server, as [state] (its connection's, null without one) says it now, else as last seen;
-     * null when it never said. Without a Stable it is not marked, and the rule is not asked.
+     * null when it never said, and while it is connected but has not said (it is not away). Without a Stable it is
+     * not marked, and the rule is not asked.
      */
     fun server(remote: String, state: UiState?): RemoteServer? {
-        val live = state?.serverVersion?.takeIf { state.status == "connected" }?.let {
-            ServerSeen(it, state.serverCommit.orEmpty(), state.serverApiRevision, state.serverPlatform.orEmpty())
+        val live = if (state?.status != "connected") null else {
+            ServerSeen(state.serverVersion ?: return null, state.serverCommit.orEmpty(), state.serverApiRevision, state.serverPlatform.orEmpty())
         }
         val seen = live ?: kept[remote] ?: return null
         val latest = stable
@@ -154,6 +189,7 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
         const val SEEN = "seen."
         const val STABLE = "stable"
         const val STABLE_READ = "stableRead"
+        const val STABLE_TRIED = "stableTried"
         const val STAMP_EVERY = 60_000L
     }
 }
@@ -170,18 +206,18 @@ class RexStableCheck(
     private val clock: () -> Long = System::currentTimeMillis,
     private val read: () -> String = ::readStableList,
 ) {
+    // Not ended with its controller: a read that started keeps its Stable for the next one ([RexServers.close]).
     private val scope = MainScope()
     private var running = false
-    private var lastAttempt = 0L
 
-    private fun due(now: Long) = !running && foregroundCheckDue(automatic(), servers.lastRead, lastAttempt, now)
+    private fun due(now: Long) = !running && foregroundCheckDue(automatic(), servers.lastRead, servers.lastTried, now)
 
     /** Velo came to the foreground: the list is read off the main thread if a read is due. */
     fun onForeground() {
         val now = clock()
         if (!due(now)) return
         running = true
-        lastAttempt = now
+        servers.lastTried = now
         scope.launch {
             try {
                 val text = runInterruptible(Dispatchers.IO) { read() }
@@ -200,7 +236,7 @@ class RexStableCheck(
     internal fun runNow() {
         val now = clock()
         if (!due(now)) return
-        lastAttempt = now
+        servers.lastTried = now
         try {
             servers.keepList(read(), now)
         } catch (_: IOException) {
