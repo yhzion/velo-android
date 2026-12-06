@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Tabs on a Windows computer show the home folder as `~\Projects`, and titles in the sidebar, the overview and the pane caption show their Nerd Font icons, omp's task icon among them.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added

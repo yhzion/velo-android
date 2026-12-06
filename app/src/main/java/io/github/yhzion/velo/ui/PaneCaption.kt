@@ -22,6 +22,7 @@ import io.github.yhzion.velo.ui.theme.TabTile
 import io.github.yhzion.velo.ui.theme.VeloSurface
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.naturalLines
+import io.github.yhzion.velo.ui.theme.rememberTitleText
 import io.github.yhzion.velo.ui.theme.tileBox
 
 /** The caption's tile, the board's 18. */
@@ -52,11 +53,13 @@ internal fun PaneCaption(
         tile != null -> VeloTheme.medium(tileBox(CaptionTile).dp)
         else -> 0.dp
     }
+    fun titled(name: String?) = listOf(host, name.orEmpty()).filter(String::isNotEmpty).joinToString(" · ")
     TabCaption(
-        tile, activity, listOf(host, row?.name.orEmpty()).filter(String::isNotEmpty).joinToString(" · "),
+        tile, activity, titled(row?.name),
         VeloTheme.colors.textOnRaised, VeloTheme.type.caption.naturalLines(), tag = "pane-caption",
         modifier.testTag("pane-caption").fillMaxWidth().heightIn(min = least)
             .padding(horizontal = VeloTheme.medium(8.dp)),
+        drawnTitle = titled(row?.title),
         // The board's name for the caption's tile, which the fidelity tool pairs with the boards' elements.
         tileTag = "caption-tab-tile",
         dotsBackdrop = VeloTheme.colors.backdrop.surface,
@@ -85,13 +88,14 @@ private const val MinimapHeight = 30f
  * The tile, the gap after it and the marks are the board's beside its caption type, grown with [style]'s size, so
  * a larger name has larger ones. With [fill] the title takes what the row leaves and the marks sit at the row's
  * end; without it they follow the title. [tag] names its parts for tests: `-title`, `-working` and `-attention`
- * after it; the tile is tagged [tileTag]. [trailing] follows the marks, the same gap apart.
+ * after it; the tile is tagged [tileTag]. [trailing] follows the marks, the same gap apart. The title is drawn as
+ * [drawnTitle], a tab's title with its Nerd Font icons ([rememberTitleText]); [title] is what is said (#670).
  */
 @Composable
 internal fun TabCaption(
     tile: TabTileLook?, activity: TabActivity?, title: String, color: Color, style: TextStyle, tag: String,
     modifier: Modifier = Modifier, fill: Boolean = true, tileTag: String = "$tag-tile",
-    dotsBackdrop: Color? = null,
+    dotsBackdrop: Color? = null, drawnTitle: String = title,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     // One board unit beside this text: the caption type's, or more for a larger name.
@@ -110,9 +114,10 @@ internal fun TabCaption(
                     ?: activity?.indicator?.description?.takeIf { tile.progress != null },
                 progress = tile.progress)
         }
-        // The pie's percent is said with the title and drawn nowhere, so a new percent is quiet (#251).
-        val titleSaid = tile?.let { progressSaid(it, title, PercentAt.Last) }
-        Text(title, Modifier.weight(1f, fill).testTag("$tag-title")
+        // The pie's percent is said with the title and drawn nowhere, so a new percent is quiet (#251). The title is
+        // said without the icons it is drawn with (#670).
+        val titleSaid = tile?.let { progressSaid(it, title, PercentAt.Last) } ?: title.takeIf { it != drawnTitle }
+        Text(rememberTitleText(drawnTitle), Modifier.weight(1f, fill).testTag("$tag-title")
             .then(if (titleSaid != null) Modifier.clearAndSetSemantics { text = AnnotatedString(titleSaid) } else Modifier), color = color, style = style, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         CaptionActivityMark(

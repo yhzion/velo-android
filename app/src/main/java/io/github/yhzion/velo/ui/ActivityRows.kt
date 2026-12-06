@@ -136,7 +136,7 @@ internal fun ActivityRow(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.bd)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // The row says the name, unless it only says again what the tile says (#150).
-                        Text(row.name, Modifier.weight(1f).testTag("activity-title-$id").semantics { hideFromAccessibility() },
+                        Text(io.github.yhzion.velo.ui.theme.rememberTitleText(row.title), Modifier.weight(1f).testTag("activity-title-$id").semantics { hideFromAccessibility() },
                             style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         // A tile with a progress pie already shows the work (#250): no dots then.
                         if (rowMark(activity.indicator, tile) == RowMark.Working) {

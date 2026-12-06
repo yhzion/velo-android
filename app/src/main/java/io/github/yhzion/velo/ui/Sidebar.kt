@@ -586,7 +586,7 @@ internal fun Sidebar(
             lift?.takeIf { it.group != REMOTES_GROUP }?.let { l ->
                 val label = hosts.firstOrNull { it.remote.id == l.group }?.state?.sessions?.firstOrNull { it.id == l.id }?.label?.ifEmpty { "Session" }.orEmpty()
                 LiftedRow(l, 44.bd, Modifier.testTag("lifted-$label")) {
-                    Text(label, Modifier.weight(1f), style = VeloTheme.type.header.naturalLines(), color = c.text, maxLines = 1,
+                    Text(rememberTitleText(label), Modifier.weight(1f), style = VeloTheme.type.header.naturalLines(), color = c.text, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -897,7 +897,7 @@ private fun SessionHeader(
             .padding(start = 20.bd, end = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.bd),
     ) {
-        Text(label, Modifier.weight(1f).testTag("session-name-$label").saidBy(label), style = VeloTheme.type.header.naturalLines(),
+        Text(rememberTitleText(label), Modifier.weight(1f).testTag("session-name-$label").saidBy(label), style = VeloTheme.type.header.naturalLines(),
             color = VeloTheme.colors.textOnRaised, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // The chevron says what a tap on the header does; the header takes the tap.
         if (folds) Box(button.testTag("session-collapse-$label"), contentAlignment = Alignment.Center) {
@@ -990,9 +990,9 @@ private fun TabRowView(
             }
         }, subtitle = subtitle, subtitleSaid = progressSaid(tile, subtitle, PercentAt.AfterState), selected = row.shown, onLongClick = { menu = true }, id = id, titleSaid = said.nameSaid,
             // The row says the tile's words, so they stay with it half under the Filter field (#238).
-            tileSaid = listOfNotNull(said.description, said.state),
+            tileSaid = listOfNotNull(said.description, said.state), drawnTitle = row.title,
             titleContent = if (ticker != null) {
-                { TitleTicker(row.name, ticker, type.body.naturalLines(), VeloTheme.surface.text, motion) }
+                { TitleTicker(row.title, ticker, type.body.naturalLines(), VeloTheme.surface.text, motion) }
             } else null,
             tile = {
                 BouncingMark(connected && bouncesIcon(activity.badge), motion) {
