@@ -58,6 +58,7 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.DiscoveredServer
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Tailnet
+import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.notYetRows
 import io.github.yhzion.velo.ui.theme.AppMark
@@ -82,6 +83,7 @@ sealed interface StartStep {
     data class LogIn(val url: String?) : StartStep
     /** The node is starting: nothing to tap yet. */
     data object Starting : StartStep
+    data object NeedsLogs : StartStep
     /** The node cannot run: say why and offer to try again. */
     data class Failed(val message: String) : StartStep
     /** On the tailnet: the Rex servers found on it. */
@@ -92,6 +94,7 @@ fun startStep(state: TailnetState): StartStep = when (state) {
     TailnetState.Off, TailnetState.LoggedOut -> StartStep.LogIn(null)
     is TailnetState.NeedsLogin -> StartStep.LogIn(state.url)
     TailnetState.Starting -> StartStep.Starting
+    TailnetState.NeedsLogs -> StartStep.NeedsLogs
     is TailnetState.Error -> StartStep.Failed(state.message)
     is TailnetState.Running -> StartStep.Found
 }
@@ -194,6 +197,7 @@ sealed interface TailnetLoginStep {
  */
 fun tailnetLoginStep(wanted: Boolean, state: TailnetState): TailnetLoginStep = if (!wanted) TailnetLoginStep.Keep else when (state) {
     is TailnetState.NeedsLogin -> TailnetLoginStep.Open(state.url)
+    TailnetState.NeedsLogs -> TailnetLoginStep.Drop
     is TailnetState.Running, TailnetState.Off, is TailnetState.Error -> TailnetLoginStep.Drop
     TailnetState.Starting, TailnetState.LoggedOut -> TailnetLoginStep.Keep
 }
@@ -642,6 +646,13 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
             }
             StartStep.Starting -> StartCard {
                 CardHeading("Starting Tailscale…", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Spinner(VeloTheme.medium(28.dp), c.accent) }
+            }
+            StartStep.NeedsLogs -> StartCard {
+                CardHeading("Log in to Tailscale") { TailscaleLogo() }
+                SelectionContainer {
+                    Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-sheet-text").semantics { liveRegion = LiveRegionMode.Polite },
+                        style = paragraph(16f), color = c.dangerText)
+                }
             }
             is StartStep.Failed -> StartCard {
                 CardHeading("Log in to Tailscale") { TailscaleLogo() }

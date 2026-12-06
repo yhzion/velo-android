@@ -25,10 +25,17 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+internal const val NeedsLogsReason = "This tailnet needs Tailscale's logs, and Velo does not send them."
+
+private fun loggingRequired(health: JsonArray?): Boolean = health?.any {
+    it is JsonPrimitive && it.isString && "tailnet requires logging to be enabled" in it.content
+} == true
+
 /** What the app's Tailscale node is doing. */
 sealed interface TailnetState {
     data object Off : TailnetState
     data object Starting : TailnetState
+    data object NeedsLogs : TailnetState
     /** The node needs its owner to log in at [url] (in a browser). */
     data class NeedsLogin(val url: String) : TailnetState
     /** The node was logged in since it started and needs a login again (its key expired or was removed); it has no login page yet. */
@@ -293,7 +300,7 @@ fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false): TailnetSt
             else -> TailnetState.Starting
         }
         "NeedsMachineAuth" -> TailnetState.Error("waiting for the tailnet admin to approve this device")
-        "Stopped" -> TailnetState.Error("the node is stopped")
+        "Stopped" -> if (loggingRequired(status["Health"] as? JsonArray)) TailnetState.NeedsLogs else TailnetState.Error("the node is stopped")
         else -> TailnetState.Starting
     }
 }

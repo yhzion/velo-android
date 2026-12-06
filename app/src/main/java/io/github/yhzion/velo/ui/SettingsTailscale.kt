@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.R
+import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.GroupCard
@@ -76,6 +77,7 @@ fun tailnetChip(state: TailnetState, paused: Boolean): TailnetChip = when {
     state == TailnetState.Starting -> TailnetChip("Starting", Status.Active)
     state is TailnetState.NeedsLogin -> TailnetChip("Needs login", Status.Warning)
     state == TailnetState.LoggedOut -> TailnetChip("Logged out", Status.Off)
+    state == TailnetState.NeedsLogs -> TailnetChip("Needs logs", Status.Danger)
     state is TailnetState.Error -> TailnetChip("Error", Status.Danger)
     else -> TailnetChip("Off", Status.Off)
 }
@@ -121,6 +123,10 @@ internal fun DeviceSettings(host: SettingsHost) {
             }
             Box(Modifier.fillMaxWidth().height(hairline()).background(c.divider))
             NodeSwitch(s.tailnet, host::setTailnet, nodeCaption(state, host.tailnetPaused))
+            if (state == TailnetState.NeedsLogs) SelectionContainer {
+                Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-text"),
+                    style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
+            }
             if (state is TailnetState.NeedsLogin) {
                 // Through the app's login, so the start screen shows the wait for this page too.
                 VeloButton("Log in", { login.open(uri, state.url) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
