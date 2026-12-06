@@ -56,6 +56,7 @@ internal fun nodeAtEnd(url: String, state: TailnetState, paused: Boolean): Strin
     return when (state) {
         TailnetState.Off -> "Off"
         TailnetState.Starting -> "Starting"
+        TailnetState.NeedsLogs -> "Needs logs"
         TailnetState.LoggedOut, is TailnetState.NeedsLogin -> "Needs login"
         is TailnetState.Running -> "Paused"
         is TailnetState.Error -> when (state.message) {
