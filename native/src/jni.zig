@@ -1361,6 +1361,21 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_tabSwipe(_: Env, _: c.jclass,
     return tab_swipe.code(tab_swipe.step(row, from_px, to_px));
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: the key bar's Arrows key (input/ArrowStick.zig, #669) ----
+//
+// A pure decision with no state; it needs no core. The key crosses as the Long `ArrowStick.pack`
+// gives: its state, what to send and to stop now, and when to ask again.
+
+const arrow_stick = @import("input/ArrowStick.zig");
+
+/// arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
+/// The Arrows key after `event` (down 0, move 1, up 2, cancel 3, due 4) at `nowMillis`, the finger
+/// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and a long-press timeout of
+/// `holdMillis`.
+export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_ms: c.jlong, hold_ms: c.jlong) callconv(.c) c.jlong {
+    return arrow_stick.stepCode(state, event, dx, dy, slop, now_ms, hold_ms);
+}
+
 // ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
 // The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the

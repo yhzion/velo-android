@@ -48,6 +48,14 @@ object VeloCore {
      * off 2). A pure rule that needs no core: use it through io.github.yhzion.velo.ui's NativeTabSwipeRules.
      */
     @JvmStatic external fun tabSwipe(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): Int
+    // The key bar's Arrows key (`native/src/input/ArrowStick.zig`, #669): a pure rule that needs no core. Use it through
+    // io.github.yhzion.velo.ui's NativeArrowStickRules, which reads the Long it crosses as (`ArrowStick.pack`).
+    /**
+     * The Arrows key [state] after [event] (down 0, move 1, up 2, cancel 3, due 4) at [nowMillis] (uptime ms), the finger
+     * [dx], [dy] px from where it landed, with a dead zone of [slop] px and a long-press timeout of [holdMillis]: the key's
+     * next state, the arrow to send and the one whose sends end now, and when to ask again if nothing else comes.
+     */
+    @JvmStatic external fun arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
