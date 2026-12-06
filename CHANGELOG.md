@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Settings › Appearance › Improve text contrast, on by default: text too close to its background in color is lightened or darkened until it reads.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added
