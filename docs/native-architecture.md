@@ -77,7 +77,7 @@ run separately in Kotlin.
 - WebSocket (RFC 6455) client in Zig: HTTP/1.1 upgrade, masked client frames,
   text/binary/ping/pong/close, fragmentation, no compression.
 - Control: `wss://rex.example.ts.net/api/control`, subprotocol `rex.control.v1`, one JSON object per
-  text message. Hello (< 512 bytes): `{"type":"hello","api_revision":22,"client":{"kind":
+  text message. Hello (< 512 bytes): `{"type":"hello","api_revision":37,"client":{"kind":
   "app","platform":"other","name":"Velo","version":"…"}}` plus `reconnect_token` when
   resuming. First request `session.bootstrap` with `event_scope:"all"` and
   `data_tickets:[{creator_name:"com.superlogical.terminal",data_ref_id:"terminal",

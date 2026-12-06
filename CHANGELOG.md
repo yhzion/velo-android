@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Settings › Remotes marks a remote whose Rex server is older than the latest Stable, with both versions. Its Details shows the Latest Stable and how to update it there, even while not connected.
 
+### Changed
+
+- With Rex 1.0.2 or later on the remote, a prompt notification reads only the pane's screen: it fetches less and no longer shows lines from before a clear.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed
