@@ -78,6 +78,11 @@ pub const methods = struct {
     pub const terminalBlobRead = "com.superlogical.terminal.blob_read";
     /// Takes `blockCall`. The TCP ports the programs of the terminal listen on (#633); revision 15.
     pub const terminalPorts = "com.superlogical.terminal.ports";
+    /// Takes `blockCall`. Clears the screen and scrollback except for the current line.
+    pub const terminalClear = "com.superlogical.terminal.clear";
+    /// Takes `blockCall`. Puts the terminal's modes back and clears its screen and scrollback;
+    /// the program in it keeps running (#647).
+    pub const terminalReset = "com.superlogical.terminal.reset";
     /// Takes `blockCall`. Whether the terminal echoes typed input; not_found on Windows.
     pub const terminalInputMode = "com.superlogical.terminal.input_mode";
     pub const terminalResize = "com.superlogical.terminal.resize";
@@ -85,6 +90,9 @@ pub const methods = struct {
     pub const whoami = "server.whoami";
     /// Takes no payload. The reply names the running server's version.
     pub const serverVersion = "server.version";
+    /// Takes no payload. The creators the server makes blocks with, and the methods each gives
+    /// its blocks: read before a terminal action is offered (#647).
+    pub const listCreators = "block_creator.list";
     pub const moveSession = "session.move";
     /// Takes `UrlOpen.keymap_payload`: the actions this client performs itself (#546).
     pub const clientKeymap = "client.keymap";
@@ -114,7 +122,7 @@ pub fn hello(gpa: Allocator, version: []const u8, reconnect_token: ?[]const u8, 
         // Budget for the actual JSON string, including escaping, before committing the field.
         var scratch: [max_hello_bytes]u8 = undefined;
         const overhead = b.aw.written().len + ",\"label\":}}".len;
-        var encoded: std.Io.Writer = .fixed(scratch[0 .. max_hello_bytes -| overhead]);
+        var encoded: std.Io.Writer = .fixed(scratch[0..max_hello_bytes -| overhead]);
         if (json.Stringify.encodeJsonString(s, .{}, &encoded)) {
             b.key("label");
             b.raw(encoded.buffered());
@@ -780,6 +788,20 @@ pub fn undoCloseAnswer(payload: json.Value) ?UndoClose {
         .window = model.str(model.get(payload, "window_id")) orelse return null,
         .block = model.str(model.get(payload, "block_id")) orelse return null,
     };
+}
+
+/// Whether a `block_creator.list` answer says the terminal creator gives its blocks `method`
+/// (`creators[].api.methods`), as `reset` for Reset Terminal (#647). False for an answer that
+/// does not: a server without the method.
+pub fn terminalHasMethod(payload: json.Value, method: []const u8) bool {
+    for (model.items(model.get(payload, "creators"))) |creator| {
+        const name = model.str(model.get(creator, "name")) orelse continue;
+        if (!std.mem.eql(u8, name, terminal_creator)) continue;
+        const given = model.get(model.get(creator, "api") orelse .null, "methods") orelse return false;
+        const named = model.get(given, method) orelse return false;
+        return named == .object;
+    }
+    return false;
 }
 
 pub fn focusWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8 {
@@ -1515,6 +1537,9 @@ pub const Intent = union(enum) {
     fit: Id,
     /// A finger went down on this pane.
     touch: Id,
+    clear_terminal: Id,
+    /// Ask the server to reset the terminal `block` of the selected session (#647).
+    reset_terminal: Id,
     setting: struct { key: []const u8, value: json.Value },
     /// Show no session: the panes and their streams go; every attachment and the control
     /// connection stay.
@@ -1553,7 +1578,7 @@ pub const UndoMove = union(enum) {
 /// ops: restorePane{session,window,block,focus?}, minimizePane{block}, minimizeFloating{window,minimize},
 /// moveLayer{layer,x,y}, resizeLayer{layer,w,h},
 /// split{block,dir:"left"|"right"|"above"|"below"}, float{block,x?,y?}, dock, zoom, unzoom, close,
-/// focus, fit, touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
+/// focus, fit, touch, clearTerminal, resetTerminal (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?,shell?|command?}, newFloating{block?}, newSession{label?,tag?},
@@ -1581,7 +1606,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1686,6 +1711,8 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .focus => return .{ .focus = block orelse return .unknown },
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
+        .clearTerminal => return .{ .clear_terminal = block orelse return .unknown },
+        .resetTerminal => return .{ .reset_terminal = block orelse return .unknown },
         .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")), .tag = model.int(model.get(root, "tag")) } },
         .newWindow => {
             const shell = model.str(model.get(root, "shell"));

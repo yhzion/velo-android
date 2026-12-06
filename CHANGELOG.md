@@ -31,6 +31,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Add New Tab to Home Screen in a remote's or a session's `…` menu pins a shortcut that connects and opens a new tab there. It keeps working after a rename.
 - Turn on Terminal notifications in Settings → Notifications to see a program's notification or hear its bell. A bell marks its tab without adding a notification.
 - Rex's client list shows the name Tailscale assigned your phone when its built-in node is running. Otherwise it shows the Android device name, or the model if no name is set.
+- In the palette, **Clear Terminal** keeps only the current line at the top and does nothing in full-screen programs. **Reset Terminal** asks first, clears all lines and restores modes.
 
 ### Changed
 

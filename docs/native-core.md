@@ -440,10 +440,11 @@ pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
 pub fn setSessionLabel(gpa, session: Id, label: []const u8) ![]u8; // session.set_label; "" restores the server's name
 pub fn setWindowLabel(gpa, session: Id, window: Id, label: []const u8) ![]u8; // session.set_window_label; "" restores `Window 89abcdef`
 pub fn setBlockLabel(gpa, session: Id, block: Id, label: []const u8) ![]u8; // session.set_block_label; "" restores `Block 89abcdef`
-pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports)
+pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports, reset)
 pub fn terminalWrite(gpa, session: Id, block: Id, data: []const u8) ![]u8; // method com.superlogical.terminal.write, args {data}
 pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" }; // a port of a ports answer: its bind, the loopback a forward connects to, and the program that holds it
 pub fn portsAnswer(arena, payload: ?std.json.Value) PortsAnswer; // a com.superlogical.terminal.ports answer read for the app (`Core.panePorts`)
+pub fn terminalHasMethod(payload: std.json.Value, method: []const u8) bool; // a block_creator.list answer says the terminal creator gives its blocks `method` (`creators[].api.methods`), as `reset` (#647)
 pub const methods = struct { pub const bootstrap = "session.bootstrap"; /* … one const per method above */ };
 
 // Data connection handshake:
@@ -604,6 +605,28 @@ with competing owners is omitted rather than attributed to the first process. `s
 stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
 the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
 (`zig build test -Dtest-filter=ports`).
+
+### Clear or reset a terminal (#647)
+
+**Reset Terminal** asks the server. Intent `resetTerminal{block}` → `com.superlogical.terminal.reset`
+with `blockCall`, pending `reset_terminal`. The server resets its terminal and sends `CAN RIS`
+(`18 1B 63`) on the pane's data stream (measured on Stable 1.0.1 and Preview 1.0.2-preview.1): the
+pane follows by what it receives, its modes back and its screen and scrollback empty, while the
+program keeps running (the same pid answers the next command). The app asks first
+(`ui/Workspace.kt`, `ResetTerminalDialog`).
+
+**Clear Terminal** sends `clearTerminal{block}` → `com.superlogical.terminal.clear` with the same
+`blockCall` payload, without confirmation. The pane follows the stream. On the normal screen,
+only the current line remains, at the top; the program and its modes are unchanged. Clear does
+nothing while a full-screen program such as an editor is running.
+
+After bootstrap, `block_creator.list` (pending `creators`) determines `canClearTerminal` and
+`canResetTerminal` independently from the terminal creator's `api.methods`. A failed list offers
+neither. A `method_not_found` or `revision_too_low` reply retires just that command, without an
+error message; `not_found` means the pane has gone. Both flags expire when the link ends.
+
+Tests: `zig build test -Dtest-filter=647`; set `VELO_URL` to a disposable server to run the
+Clear and Reset live tests as well.
 
 ## `rex/StreamFilter.zig` (Model)
 
@@ -794,6 +817,7 @@ Behaviour:
   background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
   Android appearance preference is local to the UI; the core receives no setting or server
   request when it changes.
+- Clear and Reset Terminal (#647; see "Clear or reset a terminal"): both ask the server by block ID.
 - Stashing panes. A stashed pane is a block of a minimized floating layer: hidden, still
   running. Each request is checked against the held view of the selected session right
   before it is sent, like a pane move. The app never sends what the server would refuse

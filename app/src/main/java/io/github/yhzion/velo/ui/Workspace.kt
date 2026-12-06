@@ -103,6 +103,23 @@ internal fun TransferTabDialog(tabName: String, destinations: List<SessionInfo>,
     }
 }
 
+/** The question Reset Terminal asks first (#647): Cancel sends nothing, and Reset asks the server for the focused pane. */
+@Composable
+internal fun ResetTerminalDialog(onDismiss: () -> Unit, onReset: () -> Unit) {
+    VeloDialog(
+        title = ResetTerminalTitle,
+        onDismissRequest = onDismiss,
+        confirmText = ResetTerminalConfirm,
+        focusCancel = true,
+        text = ResetTerminalText,
+        tagPrefix = "reset-terminal",
+        onConfirm = {
+            onReset()
+            onDismiss()
+        },
+    )
+}
+
 /**
  * The active remote's session: [conn] is the connection the panes, key bar and palette act on.
  * [onSettings] opens the app's settings (the sidebar's gear, the palette) and [onTailscale]
@@ -207,6 +224,8 @@ internal fun Workspace(
         palette = true
     }
     var confirm by remember(conn) { mutableStateOf<Confirm?>(null) }
+    // The pane Reset Terminal was chosen for in the palette; the question is asked while it is set.
+    var resetting by remember(conn) { mutableStateOf<String?>(null) }
     // However a close dialog ends (Cancel, Back, another dialog, its target gone, another host), it
     // tells whoever asked. Watched here and not where it is drawn: a screen that covers the panes
     // (a notification) leaves the dialog out for a while, and it is still open.
@@ -807,6 +826,7 @@ internal fun Workspace(
     val overlayOpen = openLocalView != null || pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
         copyModeFor != null ||
         confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
+        resetting != null ||
         linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
     // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
@@ -939,6 +959,7 @@ internal fun Workspace(
             renaming != null -> renaming = null
             transferring != null -> transferring = null
             confirm != null -> confirm = null
+            resetting != null -> resetting = null
             // A sidebar that covers the panes goes before what is open behind it.
             panesHidden -> sidebar = false
             overview.isOpen -> overview.close()
@@ -1496,6 +1517,8 @@ internal fun Workspace(
             previousPlace = canGoBack, nextPlace = canGoForward,
             acrossRemotes = acrossRemotes, canNewFloating = state.canNewFloating,
             tabStarts = activeRemote?.let { app.store.tabStarts(it.id) }.orEmpty(),
+            canClearTerminal = live.canClearTerminal,
+            canResetTerminal = live.canResetTerminal,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun runAcrossRemote(action: PaletteAction) = runAcrossRemoteAction(
@@ -1576,6 +1599,8 @@ internal fun Workspace(
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
+                PaletteAction.ClearTerminal -> pane?.let { conn.op("clearTerminal", "block" to it) }
+                PaletteAction.ResetTerminal -> pane?.let { resetting = it }
                 PaletteAction.ForwardPort -> pane?.let(::forwardPortFor)
                 PaletteAction.Settings -> {
                     // The palette's window has the focus here, so the input method ignores the hide
@@ -1649,6 +1674,15 @@ internal fun Workspace(
             c.closed()
             close(c.conn, c.target)
         }, onDismiss = { confirm = null })
+    }
+    resetting?.let { block ->
+        // Asked about the pane chosen in the palette. Once that pane is gone from the shown tab, the
+        // remote is down or its server cannot reset after all, the question ends unsent.
+        if (block !in visiblePanes || !connected || !conn.state.canResetTerminal) {
+            LaunchedEffect(block) { if (resetting == block) resetting = null }
+        } else {
+            ResetTerminalDialog(onDismiss = { resetting = null }) { conn.op("resetTerminal", "block" to block) }
+        }
     }
     files.download?.takeIf { it.shown }?.let { d ->
         val got = Formatter.formatShortFileSize(fileContext, d.received)
