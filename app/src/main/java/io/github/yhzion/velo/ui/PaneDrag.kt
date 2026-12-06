@@ -2,6 +2,7 @@ package io.github.yhzion.velo.ui
 
 import android.view.HapticFeedbackConstants
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.absoluteOffset
@@ -44,6 +46,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -81,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -118,6 +123,29 @@ internal class PaneMoveSession(val block: String, val sourceTab: String, val pic
      * out as the finger is written ([PaneMoves.shownPlace], #373), not as this is: [PaneMoves.follow] writes this first.
      */
     var aimed by mutableStateOf(pick)
+
+    /**
+     * The ghost's still of the dragged pane (#673): taken once, as the drag starts, from the pane's overview card
+     * ([PaneStills]); null until it comes, and for a pane that no card gives one of. [release] lets it go.
+     */
+    var still by mutableStateOf<ImageBitmap?>(null)
+        private set
+    private var taking: Job? = null
+
+    /** Takes the pane's still from [stills], [width] wide, for the ghost; the move starts at once, whether one comes or not. */
+    fun takeStill(stills: PaneStills, width: Dp) {
+        taking = stills.take(block, width) { still = it }
+    }
+
+    /**
+     * The move has ended, landed or cancelled: the ghost's still goes. A copy still on its way is no longer waited for, and
+     * its result is dropped when it comes; a copy already submitted is not withdrawn, it runs to its end.
+     */
+    fun release() {
+        taking?.cancel()
+        taking = null
+        still = null
+    }
 }
 
 /**
@@ -130,7 +158,11 @@ internal fun OverviewState.startPaneMove(windows: List<WindowInfo>, connected: B
     val source = windows.firstOrNull { block in tabBlocks(it) } ?: return false
     val box = stageBox?.takeIf { it.isAttached }
     paneFinger = if (root != null && box != null) box.localPositionOf(box.findRootCoordinates(), root) else null
-    beginPaneMove(PaneMoveSession(block, source.id, pick = root == null))
+    val move = PaneMoveSession(block, source.id, pick = root == null)
+    beginPaneMove(move)
+    // A drag's ghost shows the pane's still, taken once the drag has begun, in this turn, while the pane is still on its
+    // card; pick mode draws no ghost.
+    if (root != null) move.takeStill(stills, GhostWidth)
     return true
 }
 
@@ -821,13 +853,15 @@ private fun PickNodes(
     }
 }
 
-/** The ghost of the pane being dragged, above the finger: its place and its name ([paneName]), then its first lines, on a raised surface. */
+/** The ghost of the pane being dragged, above the finger: its place and its name ([paneName]), then its still or its first lines, on a raised surface. */
 @Composable
 private fun BoxScope.Ghost(conn: HostConnection, overview: OverviewState, move: PaneMoveSession, stage: Stage, name: (String) -> String) {
     val overlay = VeloTheme.colors.overlay
     val sizes = VeloTheme.sizes
     val shape = rounded(VeloTheme.radii.card)
-    val lines = remember(move) {
+    // The pane's text only for a ghost with no still, read once: a still that comes later leaves it unread again.
+    val still = move.still
+    val lines = if (still != null) emptyList() else remember(move) {
         conn.viewportText(move.block).lines().map(String::trimEnd).filter(String::isNotEmpty).take(GhostLines)
     }
     // Named from the live state, as every other place names a pane (#208): the overlay's state is the steady one, without titles.
@@ -835,10 +869,14 @@ private fun BoxScope.Ghost(conn: HostConnection, overview: OverviewState, move: 
     Column(
         Modifier.align(AbsoluteAlignment.TopLeft)
             .layout { measurable, constraints ->
-                val placeable = measurable.measure(Constraints(maxWidth = minOf(GhostWidth.roundToPx(), constraints.maxWidth)))
+                // Read while measuring and placing: the ghost follows the finger without a recomposition. A still fits
+                // between the stage's top and the finger, less the lift, so it covers neither the place under the finger
+                // nor more than the stage; lines are short and keep the old measure.
+                val at = overview.paneFinger
+                val room = if (move.still == null) Constraints.Infinity
+                else ((at?.y ?: stage.height) - GhostLift.toPx()).roundToInt().coerceIn(0, stage.height.roundToInt())
+                val placeable = measurable.measure(Constraints(maxWidth = minOf(GhostWidth.roundToPx(), constraints.maxWidth), maxHeight = room))
                 layout(placeable.width, placeable.height) {
-                    // Read while placing: the ghost follows the finger without a recomposition.
-                    val at = overview.paneFinger
                     if (at != null) placeable.place(
                         (at.x - placeable.width / 2f).roundToInt().coerceIn(0, (stage.width.roundToInt() - placeable.width).coerceAtLeast(0)),
                         (at.y - GhostLift.toPx() - placeable.height).roundToInt().coerceAtLeast(0),
@@ -852,11 +890,26 @@ private fun BoxScope.Ghost(conn: HostConnection, overview: OverviewState, move: 
             .border(sizes.edge, overlay.glassEdge, shape)
             .padding(horizontal = sizes.rowGap, vertical = sizes.menuPadding),
     ) {
-        Text(header, color = overlay.text, style = VeloTheme.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        for (line in lines) {
-            Text(line, color = overlay.secondary, style = VeloTheme.type.caption.merge(TextStyle(fontFamily = FontFamily.Monospace)),
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
-        }
+        GhostContent(header, lines, still)
+    }
+}
+
+/** The tag of the still in the ghost ([GhostContent]). */
+internal const val GhostStillTag = "pane-ghost-still"
+
+/**
+ * What the ghost shows: its [header], then the pane's [still], at most as wide as the ghost and as high as the room left,
+ * in the pane's proportions, when its card gave one ([PaneMoveSession.still]); else the pane's first [lines].
+ */
+@Composable
+internal fun GhostContent(header: String, lines: List<String>, still: ImageBitmap?) {
+    val overlay = VeloTheme.colors.overlay
+    Text(header, color = overlay.text, style = VeloTheme.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (still != null) {
+        Image(still, null, Modifier.testTag(GhostStillTag).aspectRatio(still.width.toFloat() / still.height))
+    } else for (line in lines) {
+        Text(line, color = overlay.secondary, style = VeloTheme.type.caption.merge(TextStyle(fontFamily = FontFamily.Monospace)),
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
     }
 }
 

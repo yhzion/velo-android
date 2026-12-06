@@ -78,6 +78,12 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun panePorts(core: Long, block: String): String? =
             ports.takeIf { core == 1L && block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
 
+        /** Each pane's text, by block, as a test sets it; a test that sets it clears it. */
+        val paneText = mutableMapOf<String, String>()
+
+        /** A pane's text, as a drag's ghost reads its first lines ([HostConnection.viewportText]): none for a pane no test gave one. */
+        @JvmStatic @Implementation fun paneCopy(core: Long, block: String, viewport: Boolean): String = paneText[block] ?: ""
+
         /** UI tests stop at JNI; test_pane exercises the same key codes on a real Ghostty history. */
         @JvmStatic @Implementation fun paneCopyModeKey(core: Long, block: String, key: Int, extend: Boolean): Boolean {
             events += "copy-mode $block $key $extend"

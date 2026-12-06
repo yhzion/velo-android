@@ -545,8 +545,12 @@ internal class OverviewState(
         }
     var stageBox: LayoutCoordinates? = null
 
-    /** The pane being moved, if any, stays where it is: nothing is sent. */
+    /** The panes whose cards can give a still of them now, for the ghost of a dragged pane ([PaneMoveSession.still], #673). */
+    val stills = PaneStills(scope)
+
+    /** The pane being moved, if any, stays where it is: nothing is sent. Its ghost's still goes ([PaneMoveSession.release]). */
     fun endPaneMove() {
+        paneMove?.release()
         paneMove = null
         paneFinger = null
     }
@@ -2517,7 +2521,7 @@ internal fun TabStage(
                         // Its panes are stills while the row moves, as large as the card is drawn ([PaneStill]).
                         val still = remember(overview, w.id, slot, anchor, stage) {
                             PaneStill({ overview.rowStill }, { transform(slot, overview.progress, overview.scroll).scale },
-                                { inView(overview.placed(w.id, boxAt(slot, overview.progress, overview.scroll)), stage) })
+                                { inView(overview.placed(w.id, boxAt(slot, overview.progress, overview.scroll)), stage) }, overview.stills)
                         }
                         CompositionLocalProvider(LocalPaneStill provides still) {
                             WindowPanes(conn, drawn, focused, gap, radius, input, preview = role == PaneRole.Preview, controls = controls, haptics = haptics, handles = handles.takeIf { controls && role == PaneRole.Shown && !showing }, returning = returning,
