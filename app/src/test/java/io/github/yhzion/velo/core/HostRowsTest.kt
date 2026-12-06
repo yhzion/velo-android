@@ -159,7 +159,7 @@ class HostRowsTest {
         for (raw in listOf(
             "https://host:0", "https://host:65536", "https://host:x", "https://host:", "https://host:80:80",
             "https://[::1", "https://[::1]x", "https://[::1]:", "https://[nothex::1]", "https://[1234]",
-            "https://me@host", "http://me@host", "ssh://me@host/path", "ssh://me@host?x=1",
+            "ssh://me@host/path", "ssh://me@host?x=1",
             // As the core: a bad host or port is named before a missing user.
             "ssh://bad!host", "ssh://[", "ssh://h:99999",
             // The SSH pool's rule: a user or host that would read as an ssh option.

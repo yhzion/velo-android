@@ -28,11 +28,15 @@ import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.CURSOR_SETTING
 import io.github.yhzion.velo.ui.cursorSetting
+import io.github.yhzion.velo.ui.ComposerAttachment
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
+import io.github.yhzion.velo.ui.PromptAnswer
+import io.github.yhzion.velo.ui.PromptLink
+import io.github.yhzion.velo.ui.ScriptPrompt
 import io.github.yhzion.velo.ui.TerminalLink
 import io.github.yhzion.velo.ui.UrlOpenLink
 import io.github.yhzion.velo.ui.UrlOpenOutcome
@@ -226,11 +230,13 @@ class HostConnection(
     internal var composerRunning = false
         private set
     /**
-     * The upload toast's text while a clipboard file is read and sent ([io.github.yhzion.velo.ui.pasteClipboardFile]);
-     * null hides it. Main thread. It is set before [composerRunning], so it also refuses a second Paste during the read.
+     * The upload toast's text while a clipboard file ([io.github.yhzion.velo.ui.pasteClipboardFile]) or a
+     * palette Insert File… or Insert Photo… ([io.github.yhzion.velo.ui.insertDocument]) is read and sent;
+     * null hides it. Main thread. It is set before [composerRunning], so it also refuses a second Paste or
+     * Insert during the read.
      */
     internal var uploading: String? by mutableStateOf(null)
-    /** The paste that owns [uploading]; a step of any other paste does nothing. Main thread. */
+    /** The paste or insert that owns [uploading]; a step of any other does nothing. Main thread. */
     internal var uploadOwner: Any? = null
     // Owned on main, as composerRunning: a download thread holds the core until it ends.
     private var downloadRunning = false
@@ -423,6 +429,7 @@ class HostConnection(
         setting("remoteControl", env.settings.remoteControl)
         // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
         setting("programCopy", env.settings.programCopy)
+        setting("autoBalanceSplits", env.settings.autoBalanceSplits)
         setting("onScreen", env.onScreen)
     }
 
@@ -446,10 +453,16 @@ class HostConnection(
         if (!destroyed) VeloCore.invalidateComposer(core)
     }
 
-    /** Main-thread API. Keep data immutable until done, which runs once on main; null
-     * means confirmed. A failure can be partial ([ComposerFailure.wroteNothing] is false then):
-     * never automatically retry it. */
-    fun sendComposer(session: String, block: String, text: String, name: String?, data: ByteArray?, epoch: Long, done: (ComposerFailure?) -> Unit): Boolean {
+    /** [sendComposer] of at most one file: [name] and [data] together, or neither. */
+    fun sendComposer(session: String, block: String, text: String, name: String?, data: ByteArray?, epoch: Long, done: (ComposerFailure?) -> Unit): Boolean =
+        sendComposer(session, block, text, if (name != null && data != null) listOf(ComposerAttachment(name, data)) else emptyList(), epoch, done)
+
+    /** Main-thread API. The [files] go one after another, each path typed once its upload is
+     * done, then the [text]. Keep the data immutable until done, which runs once on main; null
+     * means confirmed. A failure can be partial ([ComposerFailure.sent] files went, and
+     * [ComposerFailure.wroteNothing] is false when the failed step may have written): never
+     * automatically retry it. */
+    internal fun sendComposer(session: String, block: String, text: String, files: List<ComposerAttachment>, epoch: Long, done: (ComposerFailure?) -> Unit): Boolean {
         fun reject(failure: ComposerFailure): Boolean {
             done(failure)
             return false
@@ -457,18 +470,22 @@ class HostConnection(
         // These checks run before the core is called: nothing of the draft has been written.
         if (epoch == 0L || destroyed || parked) return reject(ComposerFailure(TARGET_CHANGED, wroteNothing = true, targetGone = true))
         if (composerRunning) return reject(ComposerFailure("Another send is still in progress.", wroteNothing = true))
-        if (data != null && data.size > 8 * 1024 * 1024) return reject(ComposerFailure("Choose a file of 8 MiB or less.", wroteNothing = true))
+        val tooLarge = files.indexOfFirst { it.bytes.size > 8 * 1024 * 1024 }
+        if (tooLarge >= 0) return reject(ComposerFailure("Choose a file of 8 MiB or less.", wroteNothing = true, failedFile = tooLarge))
         if (text.length > 65523 || text.toByteArray().size > 65523) return reject(ComposerFailure("Shorten the draft to 65,523 UTF-8 bytes or less.", wroteNothing = true))
         composerRunning = true
+        val names = Array(files.size) { files[it].name }
+        val data = Array(files.size) { files[it].bytes }
         val worker = Runnable {
-            val code = runCatching { VeloCore.sendComposer(core, epoch, session, block, text, name, data) }.getOrNull()
+            val code = runCatching { VeloCore.sendComposer(core, epoch, session, block, text, names, data) }.getOrNull()
             main.post {
                 composerRunning = false
                 if (destroyed && idle()) destroyCore()
-                val result = composerFailure(code)
+                val result = composerResult(code)
                 // The core went with the connection, so no later send reaches this pane. What the
                 // send wrote before that is still what its own code says.
-                done(if (destroyed) ComposerFailure(TARGET_CHANGED, wroteNothing = result?.wroteNothing == true, targetGone = true) else result)
+                done(if (destroyed) ComposerFailure(TARGET_CHANGED, wroteNothing = result?.wroteNothing == true, targetGone = true,
+                    sent = result?.sent ?: files.size, failedFile = result?.failedFile) else result)
             }
         }
         try {
@@ -747,6 +764,30 @@ class HostConnection(
     override fun onUrlOpen(json: String): Boolean {
         val request = UrlOpenRequest.parse(json) ?: return false
         main.post { if (!destroyed) receiveUrlOpen(this, request) }
+        return true
+    }
+
+    /**
+     * Receives each question a Rex action asks the person (#657), and the end of one, decoded, on the main
+     * thread ([onPrompt]). Its owner sets it; until then no screen shows a question.
+     */
+    internal var receivePrompt: (HostConnection, ScriptPrompt) -> Unit = { conn, prompt ->
+        if (!prompt.ended) conn.promptLink.declined(prompt.call)
+    }
+
+    /** This remote as the question on screen uses it ([io.github.yhzion.velo.ui.ScriptPromptHost]). */
+    internal val promptLink: PromptLink = object : PromptLink {
+        override val live get() = !destroyed
+        // The core checks the answer against the question (`Prompt.reply`) and drops one for a question that ended.
+        override fun answered(call: String, answer: PromptAnswer) { op("promptAnswered", "call" to call, "answer" to answer.json()) }
+        // Null leaves `busy` out: the core reads it as false.
+        override fun declined(call: String, busy: Boolean) { op("promptDeclined", "call" to call, "busy" to busy.takeIf { it }) }
+    }
+
+    // A question this build cannot read is not dropped: the core hears it and answers the server itself.
+    override fun onPrompt(json: String): Boolean {
+        val prompt = ScriptPrompt.parse(json) ?: return false
+        main.post { if (!destroyed) receivePrompt(this, prompt) }
         return true
     }
 
@@ -1033,11 +1074,25 @@ class HostConnection(
         const val CAS_LOG = "velo.cas"
 
         /**
-         * The failure that a code of [VeloCore.sendComposer] stands for; null for "OK". Only the
-         * codes that `Core.sendComposer` and `protocol.composerInput` return before the first
+         * The failure that an answer of [VeloCore.sendComposer] stands for; null for "OK". A failure
+         * is "<code> <files sent> <file that failed>" ([composerFailure] of the code), the file -1
+         * when the failure is no one file's. No answer at all is a send that may have written.
+         */
+        internal fun composerResult(answer: String?): ComposerFailure? {
+            val parts = answer?.split(' ')
+            if (parts?.size != 3) return composerFailure(answer)
+            val failure = composerFailure(parts[0]) ?: return null
+            val sent = parts[1].toIntOrNull() ?: 0
+            val file = parts[2].toIntOrNull()?.takeIf { it >= 0 }
+            return ComposerFailure(failure.message, failure.wroteNothing, failure.targetGone, sent, file)
+        }
+
+        /**
+         * The failure that a code of `Core.sendComposer` stands for; null for "OK". Only the
+         * codes that `Core.sendComposer` and `protocol.composerInput` return before the step's
          * request goes to the writer count as nothing written. Every other code, and no code at
          * all, can come after a write: TargetChanged, for one, also ends the wait for a write's
-         * confirmation, and Canceled stops an upload that follows the text. TargetChangedBeforeWrite
+         * confirmation, and Canceled stops an upload under way. TargetChangedBeforeWrite
          * is the same change found before anything was written.
          */
         internal fun composerFailure(code: String?): ComposerFailure? = when (code) {
@@ -1074,12 +1129,16 @@ class HostConnection(
 }
 
 /**
- * Why a composer send was not confirmed. [wroteNothing]: the send stopped before its first
- * write, so none of the draft reached the pane and the same draft can be sent again. Otherwise
+ * Why a composer send was not confirmed. The first [sent] files went, and their paths are in
+ * the pane; [failedFile] is the file whose step failed, null when the failure is no one file's
+ * (the text, the pane, another send). [wroteNothing]: the failed step wrote nothing, so the rest
+ * of the draft (its other files and the text) reached nothing and can be sent again. Otherwise
  * part of it may be there, and a second send could type that part twice. [targetGone]: the pane
  * the draft was opened for can no longer be sent to.
  */
-class ComposerFailure(val message: String, val wroteNothing: Boolean, val targetGone: Boolean = false)
+class ComposerFailure(
+    val message: String, val wroteNothing: Boolean, val targetGone: Boolean = false, val sent: Int = 0, val failedFile: Int? = null,
+)
 
 /**
  * A connection failure as `onError` reported it: [code], the [text] the app shows

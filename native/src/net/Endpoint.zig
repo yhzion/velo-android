@@ -1,6 +1,10 @@
 //! Server locators as the desktop app accepts them: `https` (any port, DNS name or IP),
 //! `http`, a Unix socket path, and `ssh`. Parsing is pure and depends on std only.
 //! Whether a kind can be connected to is the caller's decision, not the parser's.
+//!
+//! An `https` or `http` locator may name an account before its host (`https://alice@host`),
+//! as the official clients take it: a login server hands the connection to that account's
+//! Rex server. Each connection offers it as a second WebSocket protocol (`WebSocket.zig`).
 const std = @import("std");
 const ports_mod = @import("Ports.zig");
 
@@ -15,6 +19,8 @@ pub const ParseError = error{
     NotAbsolute,
     UnsupportedScheme,
     Malformed,
+    /// The account of an `https` or `http` locator is not a passwd-style name (`validAccount`).
+    BadAccount,
 };
 
 pub const Endpoint = struct {
@@ -29,7 +35,7 @@ pub const Endpoint = struct {
     port_named: bool = false,
     /// unix only, verbatim.
     path: []const u8 = "",
-    /// ssh only.
+    /// ssh: the login. https and http: the account, "" for none (`validAccount`).
     user: []const u8 = "",
 
     /// Room for the longest `hostHeader`: 253-byte name or 45-byte IPv6 in brackets, plus `:65535`.
@@ -49,15 +55,16 @@ pub const Endpoint = struct {
         return w.buffered();
     }
 
-    /// Room for the longest `atPort` writes: the scheme, a 253-byte name or a 45-byte IPv6
-    /// address in brackets, and `:65535`.
-    pub const max_address = 270;
+    /// Room for the longest `atPort` writes: the scheme, an account and `@`, a 253-byte name
+    /// or a 45-byte IPv6 address in brackets, and `:65535`.
+    pub const max_address = 270 + max_account + 1;
 
-    /// The endpoint as a locator that names `port`: `https://h:7297`, `http://[v6]:8080`.
-    /// For `https` and `http`, the kinds whose port is part of the address.
+    /// The endpoint as a locator that names `port`: `https://h:7297`, `http://[v6]:8080`,
+    /// `https://alice@h:7297`. For `https` and `http`, the kinds whose port is part of the address.
     pub fn atPort(self: Endpoint, buf: []u8, port: u16) []const u8 {
         var w: std.Io.Writer = .fixed(buf);
         w.print("{s}://", .{@tagName(self.kind)}) catch unreachable;
+        if (self.user.len > 0) w.print("{s}@", .{self.user}) catch unreachable;
         const v6 = std.mem.findScalar(u8, self.host, ':') != null;
         if (v6) w.writeByte('[') catch unreachable;
         w.writeAll(self.host) catch unreachable;
@@ -88,6 +95,8 @@ pub fn joinHostPort(buf: []u8, host: []const u8, port: u16) error{NoSpaceLeft}![
 
 const max_name = 253;
 const max_v6 = 45;
+/// The longest account: a login name of the systems Rex runs on (`LOGIN_NAME_MAX` less its NUL).
+pub const max_account = 255;
 
 /// Parse one locator. The result points into `text`.
 pub fn parse(text: []const u8) ParseError!Endpoint {
@@ -126,7 +135,7 @@ pub fn parse(text: []const u8) ParseError!Endpoint {
     if (std.mem.findScalar(u8, authority, '@')) |at| {
         const info = authority[0..at];
         if (std.mem.findScalar(u8, info, ':') != null) return error.Password;
-        if (kind != .ssh) return error.Malformed;
+        if (kind != .ssh and !validAccount(info)) return error.BadAccount;
         user = info;
         authority = authority[at + 1 ..];
     }
@@ -171,6 +180,16 @@ fn parsePort(text: []const u8) ParseError!u16 {
 fn validName(host: []const u8) bool {
     if (host.len > max_name) return false;
     for (host) |ch| {
+        if (!std.ascii.isAlphanumeric(ch) and ch != '.' and ch != '-' and ch != '_') return false;
+    }
+    return true;
+}
+
+/// An account as the official CLI takes it: a passwd-style name of ASCII letters, digits, `_`,
+/// `-` and `.`, not empty, not starting with `-`. Its case is kept.
+pub fn validAccount(account: []const u8) bool {
+    if (account.len == 0 or account.len > max_account or account[0] == '-') return false;
+    for (account) |ch| {
         if (!std.ascii.isAlphanumeric(ch) and ch != '.' and ch != '-' and ch != '_') return false;
     }
     return true;

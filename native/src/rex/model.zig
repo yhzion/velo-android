@@ -445,6 +445,8 @@ pub const UiState = struct {
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     can_transfer_window: bool = false,
+    /// The server has `session.new_layer`: the menus offer New Floating Pane (#664).
+    can_new_floating: bool = false,
     /// The close request currently offered on this connection, or zero.
     undo_close_id: u64 = 0,
     /// The last close sent, once no close answer is outstanding.
@@ -482,7 +484,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, account, canTransferWindow, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
+/// {status, server, account, canTransferWindow, canNewFloating, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
@@ -575,6 +577,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.account);
     try jw.objectField("canTransferWindow");
     try jw.write(state.can_transfer_window);
+    try jw.objectField("canNewFloating");
+    try jw.write(state.can_new_floating);
     try jw.objectField("undoCloseAvailable");
     try jw.write(state.undo_close_id != 0);
     try jw.objectField("undoCloseId");
@@ -914,7 +918,10 @@ fn floatingBefore(w: *const Window, index: usize, id: Id) bool {
 }
 
 /// Write a block's display fields into an open object.
-/// Without a reported title the block's label stands in.
+/// A label someone gave the block ([givenLabel]) is its `givenName`, which names the pane while
+/// its program keeps titling the terminal (#665); `title` stays what the terminal reports,
+/// so the app still reads its signs (a Codex spinner). Without a reported title the label
+/// stands in, as `titleIsLabel`.
 fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) std.Io.Writer.Error!void {
     if (info.tab_report.title.len > 0) {
         try jw.objectField("statusTitle");
@@ -938,6 +945,10 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
     }
     const title = info.title orelse if (block) |b| b.title else "";
     const label = if (block) |b| b.label else "";
+    if (givenLabel(label)) {
+        try jw.objectField("givenName");
+        try writeString(jw, label);
+    }
     if (title.len == 0 and label.len > 0) {
         try jw.objectField("titleIsLabel");
         try jw.write(true);
@@ -956,6 +967,21 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
             try jw.write(ms);
         }
     }
+}
+
+/// Whether a block's `label` is a name someone gave it (`session.set_block_label`, a
+/// `--label`), not a default: Rex's "shell", which a new terminal block starts with (#236),
+/// or one the server makes from an ID, "Block 89abcdef" (which an empty label restores) or
+/// "Window 89abcdef" (#198). The app names a pane by it (`BlockInfo.givenName`).
+pub fn givenLabel(label: []const u8) bool {
+    if (label.len == 0 or std.mem.eql(u8, label, "shell")) return false;
+    const id = if (std.mem.startsWith(u8, label, "Block ")) label["Block ".len..] else if (std.mem.startsWith(u8, label, "Window ")) label["Window ".len..] else return true;
+    if (id.len != 8) return true;
+    for (id) |c| switch (c) {
+        '0'...'9', 'a'...'f' => {},
+        else => return true,
+    };
+    return false;
 }
 
 /// The view's active window, or its first window when the view names none.

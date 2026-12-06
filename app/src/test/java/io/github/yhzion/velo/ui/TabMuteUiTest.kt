@@ -234,7 +234,7 @@ class TabMuteUiTest {
                         Box {
                             PaneMenu(window, activeBlock, onDismiss = { menuOpen = false }, conn = conn,
                                 onCopyMode = {}, onAutoSplit = {}, onFind = {}, onNotifications = {}, onClose = {},
-                                onCompose = { _, _ -> }, showing = { it }, expanded = menuOpen, onMoveToNewTab = {}, onForwardPort = {})
+                                onCloseOthers = { _, _ -> }, onCompose = { _, _ -> }, showing = { it }, expanded = menuOpen, onMoveToNewTab = {}, onForwardPort = {})
                         }
                     }
                 }

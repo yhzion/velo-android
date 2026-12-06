@@ -25,6 +25,7 @@ const upload = @import("Upload.zig");
 const download = @import("Download.zig");
 const tunnel = @import("Tunnel.zig");
 const url_open = @import("UrlOpen.zig");
+const script_prompt = @import("Prompt.zig");
 const log = std.log.scoped(.forward);
 const action_log = std.log.scoped(.action);
 
@@ -150,6 +151,10 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     /// asks the person, and answers with the intent `urlOpened`. False: the host did not
     /// take it, and the core answers the request itself.
     onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
+    /// A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}`
+    /// when it ended without this phone's answer. The host shows it and answers with the intent
+    /// `promptAnswered`. False: the host did not take a question, and the core answers it itself.
+    onPrompt: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
     /// The token the server at `address` issued for this client (its `welcome`). The host
     /// keeps it for that address: it is sent to that server alone (`Tokens.zig`).
     onReconnectToken: *const fn (ctx: *anyopaque, address: []const u8, token: []const u8) void,
@@ -202,6 +207,7 @@ pub const Refusal = struct {
             error.NoUser => return w.print("Missing SSH username in {s}. For example: ssh://user@{s}.", .{ self.locator, sshHost(self.locator) }),
             error.NotAbsolute => "Use a full Unix socket path starting with /, for example /tmp/rex.sock.",
             error.Malformed => "Check the format of the server address.",
+            error.BadAccount => "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -.",
             error.UnsupportedScheme => {
                 const scheme = self.locator[0 .. std.mem.find(u8, self.locator, "://") orelse 0];
                 try w.writeAll("Velo doesn't support ");
@@ -257,6 +263,43 @@ fn sshHost(locator: []const u8) []const u8 {
         return authority[0 .. close + 1];
     }
     return authority[0 .. std.mem.findScalar(u8, authority, ':') orelse authority.len];
+}
+
+/// The sentence for an upgrade the server answered with `status` instead of `101`, and with
+/// `body`. A login server's body is JSON: `{"error": …, "code": …, "accounts": […]}`; its
+/// `error` is told after the status, and for `account_required` the accounts it offers. A
+/// body that says nothing of the kind keeps the status alone. Written into `buf`.
+pub fn upgradeRefusal(buf: []u8, status: u16, body: []const u8) []const u8 {
+    const Said = struct {
+        @"error": []const u8 = "",
+        code: []const u8 = "",
+        accounts: []const []const u8 = &.{},
+    };
+    var memory: [ws_mod.Refusal.max_body * 2]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&memory);
+    const said = std.json.parseFromSliceLeaky(Said, fixed.allocator(), body, .{ .ignore_unknown_fields = true }) catch
+        return plainRefusal(buf, status);
+    var w: std.Io.Writer = .fixed(buf);
+    const told = if (std.mem.eql(u8, said.code, "account_required") and said.accounts.len > 0)
+        writeAccountsNeeded(&w, status, said.accounts)
+    else if (said.@"error".len > 0)
+        w.print("the server refused the connection (HTTP {d}): {s}", .{ status, said.@"error" })
+    else
+        return plainRefusal(buf, status);
+    told catch return plainRefusal(buf, status);
+    return w.buffered();
+}
+
+/// The sentence of a login server that needs an account named in the address, with the ones it
+/// offers. It keeps the status marker `(HTTP N)` that the app reads as "the host was reached".
+fn writeAccountsNeeded(w: *std.Io.Writer, status: u16, accounts: []const []const u8) std.Io.Writer.Error!void {
+    try w.print("the server refused the connection (HTTP {d}): it needs an account in the address, one of: ", .{status});
+    for (accounts, 0..) |account, i| try w.print("{s}{s}", .{ if (i == 0) "" else ", ", account });
+}
+
+/// A refused upgrade told by its status alone.
+fn plainRefusal(buf: []u8, status: u16) []const u8 {
+    return std.fmt.bufPrint(buf, "the server refused the connection (HTTP {d})", .{status}) catch "the server refused the connection";
 }
 
 /// Android `KeyEvent` action → Pane key action (0 down, 1 up, 2 repeat).
@@ -777,6 +820,30 @@ const AskedBox = struct {
 /// A pane move or an Undo that is one request: on success `block` is focused.
 const PaneMove = struct { session: []u8, block: []u8, select_gen: u64, serial: u64 };
 
+/// A tab whose tiled panes this device split or closed one of while `Core.balance_after` is
+/// on (#666): balanced once the request succeeded and the held view shows its new layout
+/// (`Core.settleBalance`). Owned.
+const BalanceNote = struct {
+    /// The `session.new_split` or `block.close` that changes the layout.
+    request: u64,
+    session: []u8,
+    window: []u8,
+    /// A close's pane, gone from the tab when the close took effect. A split's new pane,
+    /// there when it took effect: null until the answer names it.
+    block: ?[]u8,
+    split: bool,
+    /// The server answered the request with success. A view can show the change before the
+    /// answer, and a refused close can meet a view without its pane (closed elsewhere first):
+    /// only an answered note is balanced.
+    answered: bool = false,
+
+    fn free(n: BalanceNote, gpa: Allocator) void {
+        gpa.free(n.session);
+        gpa.free(n.window);
+        if (n.block) |b| gpa.free(b);
+    }
+};
+
 const Pending = union(enum) {
     bootstrap,
     pane_baseline: u64,
@@ -816,6 +883,9 @@ const Pending = union(enum) {
     whoami,
     /// `server.version`: the running server's version, for the details panel.
     server_version,
+    /// `protocol.newLayerCheck`, sent after the bootstrap: its answer says whether the
+    /// server has `session.new_layer` (`protocol.methodOffered`, #664).
+    new_layer_check,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
     /// Entry serial: `com.superlogical.terminal.process`, for the pane's composition.
@@ -849,9 +919,10 @@ const Pending = union(enum) {
     /// view shows the pane floating (`Core.floating`).
     float_sent,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
-    /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
-    /// none; `tag` is the number the intent was sent with. Owned.
-    new_tab_pwd: struct { session: []u8, cwd: []u8, tag: ?i64 },
+    /// a tab there, or `session.new_layer` a floating pane in tab `window` when `floating`
+    /// (#664; "": the active tab). `cwd` is the directory the pane's tab shows, sent when the
+    /// answer names none; `tag` is the number the intent was sent with (#634). Owned.
+    new_tab_pwd: struct { session: []u8, cwd: []u8, tag: ?i64, floating: bool, window: []u8 },
     /// `session.new_window` of the intent `newWindow`: the tab it makes is told to the app by the id its answer
     /// names, for the number `tag` the intent was sent with (`Host.onCreated`). Owned.
     new_tab: struct { session: []u8, tag: ?i64 },
@@ -1314,6 +1385,9 @@ const Note = union(enum) {
     /// A session, or a tab, made for a `newSession` or `newWindow` intent: its id, then the tab's ("" for a session),
     /// and the number the intent was sent with.
     created: struct { text: []u8, session_len: usize, tag: ?i64 },
+    /// For the host's `onPrompt`: the call (the first `call_len` bytes), then the question's
+    /// handoff, or the notice that it ended (`ask` false).
+    prompt: struct { text: []u8, call_len: usize, ask: bool },
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
@@ -1458,6 +1532,9 @@ pub const Core = struct {
     server_commit: []u8 = &.{},
     server_platform: []u8 = &.{},
     server_api_revision: ?i64 = null,
+    /// Whether the server has `session.new_layer`, from its answer to `new_layer_check`; null
+    /// until it answers, and while not connected (#664).
+    new_layer_offered: ?bool = null,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -1591,6 +1668,11 @@ pub const Core = struct {
     /// The copy without its text that is being read (`programCopied`). A newer copy in the
     /// shown, focused pane replaces it; a copy from any other pane leaves it alone.
     clipboard_read: ?pane_events.ClipboardRead = null,
+    /// The person has the tab balanced after a split or a close made on this phone (setting
+    /// `autoBalanceSplits`, #666). Off, nothing is balanced but by Balance Splits.
+    balance_after: bool = false,
+    /// The splits and closes of this device that wait to be balanced (`settleBalance`).
+    balance_notes: std.ArrayList(BalanceNote) = .empty,
     /// This connection declared the client's actions (`declareActions`).
     actions_declared: bool = false,
     /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
@@ -1604,6 +1686,9 @@ pub const Core = struct {
     event_seq: i64 = 0,
     /// The request the core read and keeps until the server answers the mark sent after it.
     url_kept: ?UrlKept = null,
+    /// The question the host shows and the person has not answered (#657). The server asks a
+    /// client one question at a time.
+    prompt_open: ?script_prompt.Open = null,
     /// The first fence command opts in, even if its prefix is empty. Lifting the fence
     /// does not stop tracking: a later prefix must still recognize our earlier creates.
     track_creations: bool = false,
@@ -1710,6 +1795,7 @@ pub const Core = struct {
         self.attached.deinit(gpa);
         self.dropPicked();
         self.asked.deinit(gpa);
+        self.balance_notes.deinit(gpa);
         self.forgetAllFloating();
         self.floating.deinit(gpa);
         self.follows.deinit(gpa);
@@ -1719,6 +1805,7 @@ pub const Core = struct {
         gpa.free(self.fence_prefix);
         if (self.url_call) |call| gpa.free(call);
         if (self.url_kept) |kept| kept.free(gpa);
+        if (self.prompt_open) |open| open.deinit(gpa);
         var made = self.made.keyIterator();
         while (made.next()) |id| gpa.free(id.*);
         self.made.deinit(gpa);
@@ -1919,7 +2006,7 @@ pub const Core = struct {
     fn commandLocked(self: *Core, intent: protocol.Intent) void {
         const gpa = self.gpa;
         switch (intent) {
-            .focus, .select_window, .new_window, .new_session, .split, .close, .close_last_pane, .close_window, .close_session => self.invalidateComposerLocked(),
+            .focus, .select_window, .new_window, .new_floating, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => self.invalidateComposerLocked(),
             else => {},
         }
         switch (intent) {
@@ -1987,7 +2074,9 @@ pub const Core = struct {
                     self.askNewSplit(session, s.block, s.direction, cwd);
                 } else {
                     // A pane the core does not know gets its split at once, in the home directory.
+                    const request = self.next_id;
                     self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction, null));
+                    self.expectBalance(request, s.block, true);
                 }
             },
             // With a place, the pane was torn off its layout by its handle (#573): its box starts
@@ -2013,19 +2102,25 @@ pub const Core = struct {
             .unzoom => |block| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.zoomBlock, protocol.zoomBlock(gpa, session, block, false)),
             // A person's close is kept by the server for an undo (#631).
-            .close => |block| if (self.sessionForCommand()) |session|
-                self.sendClose(session, protocol.methods.closeBlock, protocol.blockClose(gpa, session, block, true, self.closeHold()), .command, .{ .pane = block }),
+            .close => |block| if (self.sessionForCommand()) |session| {
+                const request = self.next_id;
+                self.sendClose(session, protocol.methods.closeBlock, protocol.blockClose(gpa, session, block, true, self.closeHold()), .command, .{ .pane = block });
+                self.expectBalance(request, block, false);
+            },
             .close_last_pane => |target| {
                 if (!self.isSelected(target.session)) return;
                 const view = self.view orelse return;
                 for (view.windows) |w| {
                     if (!std.mem.eql(u8, w.id, target.window)) continue;
                     if (!w.minimized and w.blocks.len == 1 and std.mem.eql(u8, w.blocks[0].id, target.block)) {
+                        const request = self.next_id;
                         self.sendClose(target.session, protocol.methods.closeBlock, protocol.blockClose(gpa, target.session, target.block, false, self.closeHold()), .close, .{ .pane = target.block });
+                        self.expectBalance(request, target.block, false);
                     }
                     break;
                 }
             },
+            .close_other_panes => |target| self.closeOtherPanes(target),
             .focus => |block| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.focusBlock, protocol.focusBlock(gpa, session, block)),
             .new_session => |s| {
@@ -2040,8 +2135,21 @@ pub const Core = struct {
                 const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
                 if (self.sessionFor(n.session)) |session| {
                     // A pane the core does not know gets its tab at once, in the home directory.
-                    if (focused) |block| self.askNewTab(session, block, cwd, n.tag) else self.sendNewTab(session, null, n.tag);
+                    if (focused) |block| self.askNewTab(session, block, cwd, n.tag, false, null) else self.sendNewTab(session, null, n.tag);
                 }
+            },
+            .new_floating => |named| {
+                const session = self.sessionForCommand() orelse return;
+                if (self.new_layer_offered != true) return self.noteError("unsupported", "this server cannot open a new floating pane");
+                var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
+                const asked = named orelse self.newTabPane(session);
+                // The tab is named now: one picked before the pane answers does not get the layer.
+                const tab = self.floatingTab(session, asked);
+                // Without a pane the core knows, the floating pane comes at once, in the home directory.
+                if (asked) |block|
+                    self.askNewTab(session, block, self.newTabCwd(block, &buf), null, true, tab)
+                else
+                    self.sendCommand(protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null));
             },
             // Sent with the `session.view` that showing another session asks, not after its
             // answer: whichever the server runs first, the view this core ends on is the one
@@ -2075,6 +2183,7 @@ pub const Core = struct {
                 self.keepPicked();
             },
             .close_window => |c| self.sendClose(c.session, protocol.methods.closeWindow, protocol.windowClose(gpa, c.session, c.window, self.closeHold()), .close, .{ .tab = c.window }),
+            .close_other_windows => |c| self.closeOtherWindows(c.session, c.window),
             // The answer's revision tells whether the tab strip changed, so the view is
             // read at once instead of waiting for the server's event (see `sessionRevision`).
             .move_window => |m| {
@@ -2085,10 +2194,13 @@ pub const Core = struct {
             .close_session => |session| self.sendClose(session, protocol.methods.destroySession, protocol.sessionDestroy(gpa, session, self.closeHold()), .close, .session),
             .rename_session => |r| self.sendFor(r.session, protocol.methods.setSessionLabel, protocol.setSessionLabel(gpa, r.session, r.label), .command),
             .rename_window => |r| self.sendFor(r.session, protocol.methods.setWindowLabel, protocol.setWindowLabel(gpa, r.session, r.window, r.label), .command),
+            .rename_block => |r| self.sendFor(r.session, protocol.methods.setBlockLabel, protocol.setBlockLabel(gpa, r.session, r.block, r.label), .command),
             // Any session, selected or not: the bootstrap's event scope lets this connection
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),
             .url_opened => |o| self.urlOpened(o.call, o.outcome, o.detail),
+            .prompt_answered => |p| self.promptAnswered(p.call, p.answer),
+            .prompt_declined => |d| self.promptDeclined(d.call, d.busy),
             .undo_close => |request| self.undoClose(request),
         }
     }
@@ -2746,6 +2858,104 @@ pub const Core = struct {
         }
     }
 
+    /// A split or close of `block` was sent as request `request` (if `next_id` moved past it):
+    /// with `balance_after` on, the tab whose tiled layout holds `block` is noted, to be
+    /// balanced once the request succeeded and the change is in the held view
+    /// (`settleBalance`). A floating pane's split or close leaves the tiled layout as it is:
+    /// nothing is noted.
+    fn expectBalance(self: *Core, request: u64, block: []const u8, split: bool) void {
+        if (!self.balance_after or self.next_id == request) return;
+        const view = self.view orelse return;
+        const window = for (view.windows) |w| {
+            const layout = w.layout orelse continue;
+            if (layoutHas(layout, block)) break w.id;
+        } else return;
+        const gpa = self.gpa;
+        const session = gpa.dupe(u8, view.session) catch return;
+        const window_copy = gpa.dupe(u8, window) catch return gpa.free(session);
+        const closed: ?[]u8 = if (split) null else gpa.dupe(u8, block) catch {
+            gpa.free(session);
+            gpa.free(window_copy);
+            return;
+        };
+        const note: BalanceNote = .{ .request = request, .session = session, .window = window_copy, .block = closed, .split = split };
+        self.balance_notes.append(gpa, note) catch note.free(gpa);
+    }
+
+    /// The answer to request `request`, which may be a noted split or close: a refusal drops
+    /// its note, and a success marks it answered (a split's answer also names the new pane its
+    /// layout waits for). The view may have shown the change before the answer came: it is
+    /// looked at again.
+    fn balanceAnswered(self: *Core, request: u64, payload: ?json.Value, refused: bool) void {
+        for (self.balance_notes.items, 0..) |*n, i| {
+            if (n.request != request) continue;
+            if (refused) {
+                n.free(self.gpa);
+                _ = self.balance_notes.orderedRemove(i);
+                return;
+            }
+            if (n.split) {
+                const ids = model.items(model.get(payload orelse .null, "block_ids"));
+                const made = if (ids.len == 0) null else model.str(ids[0]);
+                n.block = if (made) |id| self.gpa.dupe(u8, id) catch null else null;
+                if (n.block == null) {
+                    n.free(self.gpa);
+                    _ = self.balance_notes.orderedRemove(i);
+                    return;
+                }
+            }
+            n.answered = true;
+            return self.settleBalance();
+        }
+    }
+
+    /// Balance each noted tab whose split or close the held view shows done, once, and drop
+    /// the notes of tabs that are gone or of another session than the one shown.
+    fn settleBalance(self: *Core) void {
+        const view = self.view orelse return;
+        var i: usize = 0;
+        while (i < self.balance_notes.items.len) {
+            const n = self.balance_notes.items[i];
+            const state = balanceState(&view, n);
+            if (state == .waiting) {
+                i += 1;
+                continue;
+            }
+            _ = self.balance_notes.orderedRemove(i);
+            defer n.free(self.gpa);
+            if (state == .gone) continue;
+            // Two changes of the tab in one view are balanced once.
+            var j = i;
+            while (j < self.balance_notes.items.len) {
+                const other = self.balance_notes.items[j];
+                if (std.mem.eql(u8, other.window, n.window) and balanceState(&view, other) == .ready) {
+                    _ = self.balance_notes.orderedRemove(j);
+                    other.free(self.gpa);
+                } else j += 1;
+            }
+            self.balanceSplits(view.session, n.window);
+        }
+    }
+
+    const BalanceState = enum { waiting, ready, gone };
+
+    fn balanceState(view: *const model.View, n: BalanceNote) BalanceState {
+        if (!std.mem.eql(u8, view.session, n.session)) return .gone;
+        const w = for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, n.window)) break w;
+        } else return .gone;
+        if (!n.answered) return .waiting;
+        const block = n.block orelse return .waiting;
+        // A close that leaves no tiled pane leaves nothing to balance.
+        const layout = w.layout orelse return if (n.split) .waiting else .gone;
+        return if (layoutHas(layout, block) == n.split) .ready else .waiting;
+    }
+
+    fn forgetBalance(self: *Core) void {
+        for (self.balance_notes.items) |n| n.free(self.gpa);
+        self.balance_notes.clearRetainingCapacity();
+    }
+
     /// Intent `minimizeFloating`: one request per floating layer of tab `window` (`minimize`),
     /// which needs a tiled pane to stay, or per minimized layer of it (else).
     fn minimizeFloating(self: *Core, session: []const u8, window: []const u8, minimize: bool) void {
@@ -3359,22 +3569,44 @@ pub const Core = struct {
         return model.absolutePath(buf, cwd, self.home);
     }
 
-    /// Make a tab of `session` where the shell of `block` last reported it was, as the
-    /// desktop app does: the pane is asked first, and `session.new_window` follows with that
-    /// directory, or with `cwd` when the answer names none.
-    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, tag: ?i64) void {
+    /// The tab a new floating pane of `session` goes to (#664): the tab holding pane `block`,
+    /// else the active tab; null without a view of the session.
+    fn floatingTab(self: *const Core, session: []const u8, block: ?[]const u8) ?[]const u8 {
+        const view = self.viewOf(session) orelse return null;
+        if (block) |id| {
+            for (view.windows) |w| {
+                for (w.blocks) |b| if (std.mem.eql(u8, b.id, id)) return w.id;
+                for (w.hidden) |h| if (std.mem.eql(u8, h.id, id)) return w.id;
+            }
+        }
+        for (view.windows) |w| if (std.mem.eql(u8, view.active_window orelse "", w.id)) return w.id;
+        return if (view.windows.len > 0) view.windows[0].id else null;
+    }
+
+    /// Make a tab of `session`, or a floating pane in tab `window` (null: the active tab) when
+    /// `floating`, where the shell of `block` last reported it was, as the desktop app does:
+    /// the pane is asked first, and `session.new_window` or `session.new_layer` follows with
+    /// that directory, or with `cwd` when the answer names none.
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, tag: ?i64, floating: bool, window: ?[]const u8) void {
         const gpa = self.gpa;
         const owner = gpa.dupe(u8, session) catch return;
         const shown = gpa.dupe(u8, cwd orelse "") catch {
             gpa.free(owner);
             return;
         };
-        const payload = protocol.blockCall(gpa, session, block) catch {
+        const tab = gpa.dupe(u8, window orelse "") catch {
             gpa.free(shown);
             gpa.free(owner);
             return;
         };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .tag = tag } })) {
+        const payload = protocol.blockCall(gpa, session, block) catch {
+            gpa.free(tab);
+            gpa.free(shown);
+            gpa.free(owner);
+            return;
+        };
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .tag = tag, .floating = floating, .window = tab } })) {
+            gpa.free(tab);
             gpa.free(shown);
             gpa.free(owner);
         }
@@ -3910,12 +4142,29 @@ pub const Core = struct {
         return error.Refused;
     }
 
-    /// A blocking, one-shot send. The caller holds the Core alive and supplies immutable
-    /// arguments until return. No network I/O takes the core lock or runs on the UI thread.
-    pub fn sendComposer(self: *Core, generation: u64, session: []const u8, block: []const u8, text: []const u8, name: ?[]const u8, data: ?[]const u8) !void {
-        if ((name == null) != (data == null) or (data == null and text.len == 0)) return error.EmptyDraft;
-        if (name) |n| try protocol.validateUploadName(n);
-        if (data) |bytes| if (bytes.len > upload.max_bytes) return error.FileTooLarge;
+    /// One file of a composer send: its name on the remote and its bytes.
+    pub const ComposerFile = struct { name: []const u8, data: []const u8 };
+
+    /// How far a composer send got. `sent`: the files uploaded, whose paths the server typed.
+    /// `failed`: the file whose step failed, or null when the failure is no one file's (the
+    /// text, the target, another send).
+    pub const ComposerProgress = struct { sent: usize = 0, failed: ?usize = null };
+
+    /// A blocking send of a draft: each file in turn through `upload_begin` and its data stream,
+    /// whose path the server types followed by a space once the file has arrived, then the
+    /// text, without Enter. A failure stops there: the files before it are sent (`progress`).
+    /// Every name and size, and the text, is checked before anything goes. The caller holds
+    /// the Core alive and supplies immutable arguments until return. No network I/O takes
+    /// the core lock or runs on the UI thread.
+    pub fn sendComposer(self: *Core, generation: u64, session: []const u8, block: []const u8, text: []const u8, files: []const ComposerFile, progress: *ComposerProgress) !void {
+        progress.* = .{};
+        if (files.len == 0 and text.len == 0) return error.EmptyDraft;
+        for (files, 0..) |file, i| {
+            progress.failed = i;
+            try protocol.validateUploadName(file.name);
+            if (file.data.len > upload.max_bytes) return error.FileTooLarge;
+        }
+        progress.failed = null;
 
         self.lock.lock();
         defer self.lock.unlock();
@@ -3933,26 +4182,32 @@ pub const Core = struct {
             }
         }
 
-        if (text.len != 0) {
+        // Made before the first file goes, so a text the pane cannot take sends nothing at all.
+        const input: ?[]u8 = if (text.len == 0) null else blk: {
             op.paste = pasteMode(entry);
-            const input = try protocol.composerInput(self.gpa, text, data != null, op.paste);
-            defer self.gpa.free(input);
-            op.expected_bytes = input.len;
-            try self.composerRequest(&op, protocol.methods.terminalWrite, try protocol.terminalWrite(self.gpa, session, block, input));
-        }
-        if (data) |bytes| {
+            break :blk try protocol.composerInput(self.gpa, text, op.paste);
+        };
+        defer if (input) |bytes| self.gpa.free(bytes);
+        for (files, 0..) |file, i| {
+            progress.failed = i;
             var random: [16]u8 = undefined;
             self.io.random(&random);
             op.expected_bytes = null;
-            try self.composerRequest(&op, protocol.methods.uploadBegin, try protocol.uploadBegin(self.gpa, session, block, random, name.?, bytes.len));
+            try self.composerRequest(&op, protocol.methods.uploadBegin, try protocol.uploadBegin(self.gpa, session, block, random, file.name, file.data.len));
             // The file goes to the address that issued the ticket, kept with it: without
             // that address (not kept for want of memory) it is not sent.
             const server = op.issued.address orelse return error.TargetChanged;
             self.lock.unlock();
-            const sent = upload.send(self.gpa, self.io, server, self.net, op.issued.ticket().?, bytes, .{ .ctx = &op, .active = Composer.active });
+            const sent = upload.send(self.gpa, self.io, server, self.net, op.issued.ticket().?, file.data, .{ .ctx = &op, .active = Composer.active });
             self.lock.lock();
             if (generation != self.composerGeneration(session, block)) return error.TargetChanged;
             try sent;
+            progress.sent = i + 1;
+        }
+        progress.failed = null;
+        if (input) |bytes| {
+            op.expected_bytes = bytes.len;
+            try self.composerRequest(&op, protocol.methods.terminalWrite, try protocol.terminalWrite(self.gpa, session, block, bytes));
         }
     }
 
@@ -4040,6 +4295,9 @@ pub const Core = struct {
         // The call of a link the host did not take, answered once `host_lock` is free again.
         var untaken: ?[]const u8 = null;
         defer if (untaken) |call| self.urlUntaken(call);
+        // The same for a question.
+        var prompt_untaken: ?[]const u8 = null;
+        defer if (prompt_untaken) |call| self.promptUntaken(call);
         self.host_lock.lock();
         defer self.host_lock.unlock();
         const host = self.host;
@@ -4052,6 +4310,9 @@ pub const Core = struct {
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
             .url_open => |u| if (host.onUrlOpen) |callback| {
                 if (!callback(host.ctx, u.text[u.call_len..])) untaken = u.text[0..u.call_len];
+            },
+            .prompt => |p| if (host.onPrompt) |callback| {
+                if (!callback(host.ctx, p.text[p.call_len..]) and p.ask) prompt_untaken = p.text[0..p.call_len];
             },
         };
         if (state) |snapshot| self.publishState(snapshot, seq, full_from);
@@ -4114,6 +4375,7 @@ pub const Core = struct {
             .server = self.server,
             .account = self.account,
             .can_transfer_window = self.ready and self.canTransferWindow(),
+            .can_new_floating = self.ready and self.new_layer_offered == true,
             .confirmed_close_id = self.last_close_confirmed,
             .undo_close_id = self.undoCloseId(),
             .settled_close_id = if (self.pending_closes.items.len == 0) self.last_close_sent else 0,
@@ -4149,6 +4411,7 @@ pub const Core = struct {
                 gpa.free(e.fix);
             },
             .url_open => |u| gpa.free(u.text),
+            .prompt => |p| gpa.free(p.text),
         };
         notes.deinit(gpa);
         notes.* = .empty;
@@ -4238,6 +4501,11 @@ pub const Core = struct {
             // `not_supported`: the server keeps a declared list until the client ends.
             self.remote_control = model.boolean(value) orelse return;
             self.declareActions();
+            // A question the phone shows leaves it: the other apps keep showing it.
+            if (!self.remote_control) if (self.prompt_open) |open| {
+                self.refusePrompt(open.call, script_prompt.turned_off);
+                self.closePrompt();
+            };
         } else if (std.mem.eql(u8, name, "programCopy")) {
             self.program_copy = model.boolean(value) orelse return;
             if (!self.program_copy) self.dropClipboardRead();
@@ -4247,6 +4515,11 @@ pub const Core = struct {
             // the mark's answer, and a request among it is refused (`UrlOpen.Gate`).
             const shown = model.boolean(value) orelse return;
             if (self.url_gate.screen(shown, self.ready)) |mark| self.sendScreenMark(mark);
+        } else if (std.mem.eql(u8, name, "autoBalanceSplits")) {
+            // Balance a tab after a split or a close made on this phone (#666). Off, the
+            // splits and closes on their way are balanced no more.
+            self.balance_after = model.boolean(value) orelse return;
+            if (!self.balance_after) self.forgetBalance();
         }
     }
 
@@ -4460,11 +4733,11 @@ pub const Core = struct {
             return if (stop) .stopped else .failed;
         }
         const err = failure.err;
-        var buf: [128]u8 = undefined;
+        var buf: [ws_mod.Refusal.max_body + 128]u8 = undefined;
         const message = if (failure.in_greet and err != error.Timeout)
             reason
         else if (err == error.UpgradeRejected)
-            std.fmt.bufPrint(&buf, "the server refused the connection (HTTP {d})", .{failure.http_status}) catch "the server refused the connection"
+            upgradeRefusal(&buf, failure.http_status, failure.refusal.body())
         else if (err == error.NameTooLong)
             // Only a Unix socket path gives it (`UnixAddress.init`).
             socket_path_too_long
@@ -4685,6 +4958,8 @@ pub const Core = struct {
         if (quiet >= link_dead_ms) return .drop;
         // The hold on a kept close is over and nothing said so (#631): said now, once.
         if (self.undoHoldOver(now)) return .deliver;
+        // The server stopped waiting for the question the app shows: it closes, once.
+        if (self.promptOver(now)) return .deliver;
         if (quiet >= link_probe_ms and self.ready and !self.probed) {
             self.probed = true;
             self.requestList();
@@ -4697,6 +4972,10 @@ pub const Core = struct {
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
         // And until the hold on a kept close ends, for the writer to wake once.
         if (self.undoHoldLeft(now)) |left| next = @min(next, left);
+        // And until the question the app shows is over.
+        if (self.prompt_open) |open| if (script_prompt.left(open, now)) |left| {
+            next = @min(next, left);
+        };
         // Only while a request is awaited: at its time, and once the server read it.
         if (self.awaitedLostIn(now)) |left| next = @min(next, left);
         // And while a layer's box is on its way: the state draws it until its answer is lost (#675).
@@ -4736,6 +5015,8 @@ pub const Core = struct {
         self.dropUrlCall();
         self.dropUrlKept();
         self.dropClipboardRead();
+        // The server takes this client out of the question it shows, and sends no end for it.
+        self.closePrompt();
         self.url_gate.linkLost();
         self.event_seq = 0;
         self.gpa.free(self.server_version);
@@ -4746,6 +5027,7 @@ pub const Core = struct {
         self.server_platform = &.{};
         self.server_api_revision = null;
         self.control_api_revision = null;
+        self.new_layer_offered = null;
         self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
@@ -4757,6 +5039,8 @@ pub const Core = struct {
         self.last_undo_shown = 0;
         // Their answers come no more, and the server may never have had them.
         self.forgetAllAsked();
+        // Whether the server ran the splits and closes on their way is not known.
+        self.forgetBalance();
         self.awaited.clearRetainingCapacity();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
@@ -4799,6 +5083,7 @@ pub const Core = struct {
             .new_tab_pwd => |question| {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
+                gpa.free(question.window);
             },
             .new_split_pwd => |question| {
                 gpa.free(question.session);
@@ -4957,6 +5242,50 @@ pub const Core = struct {
             self.clearPendingCloses();
             self.endUndoClose();
         };
+    }
+
+    // The server has no call that closes several tabs or panes (#663): each other one gets the
+    // close a person's own close sends, all queued at once. So the answer of one, `not_found` for
+    // one another client closed meanwhile or a refusal, neither holds back nor cancels the rest,
+    // and each is kept for an undo as it alone would be: an undo brings back the last that closed.
+
+    /// Intent `closeOtherTabs`: `session.close_window` for each tab of `session` but `keep`, in
+    /// the order the core's view of the session holds them. Nothing goes when `keep` is gone.
+    fn closeOtherWindows(self: *Core, session: []const u8, keep: []const u8) void {
+        if (!self.ready) return self.noteError("not_connected", "not connected to the server");
+        const view = self.viewOf(session) orelse return;
+        for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, keep)) break;
+        } else return;
+        for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, keep)) continue;
+            self.sendClose(session, protocol.methods.closeWindow, protocol.windowClose(self.gpa, session, w.id, self.closeHold()), .close, .{ .tab = w.id });
+        }
+    }
+
+    /// Intent `closeOtherPanes`: `block.close` for each pane of the tab but the kept one, drawn or
+    /// minimized. Nothing goes when the tab or the kept pane is gone.
+    fn closeOtherPanes(self: *Core, target: model.PaneAddress) void {
+        if (!self.ready) return self.noteError("not_connected", "not connected to the server");
+        const view = self.viewOf(target.session) orelse return;
+        for (view.windows) |w| {
+            if (!std.mem.eql(u8, w.id, target.window)) continue;
+            const drawn = for (w.blocks) |b| {
+                if (std.mem.eql(u8, b.id, target.block)) break true;
+            } else false;
+            const hidden = for (w.hidden) |b| {
+                if (std.mem.eql(u8, b.id, target.block)) break true;
+            } else false;
+            if (!drawn and !hidden) return;
+            for (w.blocks) |b| self.closeOtherPane(target, b.id);
+            for (w.hidden) |b| self.closeOtherPane(target, b.id);
+            return;
+        }
+    }
+
+    fn closeOtherPane(self: *Core, target: model.PaneAddress, block: []const u8) void {
+        if (std.mem.eql(u8, block, target.block)) return;
+        self.sendClose(target.session, protocol.methods.closeBlock, protocol.blockClose(self.gpa, target.session, block, true, self.closeHold()), .close, .{ .pane = block });
     }
 
     fn transferWindow(self: *Core, from: []const u8, window: []const u8, to: []const u8) Allocator.Error!void {
@@ -5439,6 +5768,13 @@ pub const Core = struct {
                 if (err != null) return;
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
+            .new_layer_check => {
+                const offered = protocol.methodOffered(err);
+                if (self.new_layer_offered != offered) {
+                    self.new_layer_offered = offered;
+                    self.dirty = true;
+                }
+            },
             .server_version => {
                 if (err != null) return;
                 const build = protocol.serverBuild(payload orelse .null);
@@ -5575,6 +5911,7 @@ pub const Core = struct {
             // A close that failed closed nothing: nothing is held for an undo (#631).
             .close, .command => {
                 self.closeAnswered(request_id, err == null);
+                self.balanceAnswered(request_id, payload, err != null);
                 if (err) |e| {
                     if (pending == .close) self.noteCloseError(e) else self.noteResponseError(e);
                 }
@@ -5639,7 +5976,12 @@ pub const Core = struct {
                 else
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
-                self.sendNewTab(question.session, cwd, question.tag);
+                if (question.floating) {
+                    const tab = if (question.window.len > 0) question.window else null;
+                    self.sendFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, tab, float_move.floated, cwd), .command);
+                } else {
+                    self.sendNewTab(question.session, cwd, question.tag);
+                }
             },
             .new_split_pwd => |question| {
                 // The directory the shell reported, else the one the pane shows.
@@ -5649,7 +5991,11 @@ pub const Core = struct {
                 else
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
+                const request = self.next_id;
                 self.sendFor(question.session, protocol.methods.newSplit, protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd), .command);
+                if (self.view) |v| if (std.mem.eql(u8, v.session, question.session)) {
+                    self.expectBalance(request, question.anchor, true);
+                };
             },
             // `handleIncoming` takes a mark's answer: it knows the answer's count.
             .url_mark => {},
@@ -5736,6 +6082,10 @@ pub const Core = struct {
         }
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
+        // Whether the server has `session.new_layer`: a request it cannot act on (#664).
+        if (protocol.newLayerCheck(self.gpa, float_move.floated)) |check| {
+            _ = self.sendRequest(protocol.methods.newLayer, check, .new_layer_check);
+        } else |_| {}
     }
 
     /// With no session selected, show the first one, unless the core is parked.
@@ -5754,6 +6104,8 @@ pub const Core = struct {
         // Asked of this client, whatever it shows: answered before anything else is read.
         if (std.mem.eql(u8, kind_name, "client_perform_requested")) return self.performRequested(payload);
         if (std.mem.eql(u8, kind_name, "client_performed")) return self.performEnded(payload);
+        if (std.mem.eql(u8, kind_name, "client_prompt_requested")) return self.promptRequested(payload);
+        if (std.mem.eql(u8, kind_name, "client_prompt_ended")) return self.promptEnded(payload);
         // Scope `all` also brings the client events and kinds a newer server adds: none of
         // them is a reason to ask the server anything.
         const Kind = enum {
@@ -6312,6 +6664,116 @@ pub const Core = struct {
         const failure: ?protocol.ReplyError = if (refusal) |r| .{ .code = @tagName(r.code), .message = r.message } else null;
         action_log.info("call {s}: {s}", .{ call, if (refusal) |r| @tagName(r.code) else "performed" });
         const payload = protocol.clientReply(self.gpa, call, failure) catch return;
+        _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
+    }
+
+    // ------------------------------------------------------------- questions (#657)
+
+    /// A `client_prompt_requested` event: a Rex action asks the person a question. The host shows
+    /// it, or the core answers `not_supported` at once (`Prompt.read`).
+    fn promptRequested(self: *Core, payload: json.Value) void {
+        const call = model.str(model.get(payload, "call_id")) orelse return;
+        const verdict = script_prompt.read(self.gpa, payload, .{
+            .enabled = self.remote_control,
+            .listening = self.host.onPrompt != null,
+            .there = self.url_gate.there(self.event_seq),
+            .now_ms = ds.nowMs(self.io),
+        }) catch return self.refusePrompt(call, script_prompt.untaken);
+        switch (verdict) {
+            .ignore => {},
+            .refuse => |message| self.refusePrompt(call, message),
+            .show => |s| self.showPrompt(s.open, s.handoff),
+        }
+    }
+
+    /// Hands the question to the host and keeps it for the person's answer. Takes both.
+    fn showPrompt(self: *Core, open: script_prompt.Open, handoff: []u8) void {
+        const gpa = self.gpa;
+        defer gpa.free(handoff);
+        // The server asks one question at a time: one the host still shows is over.
+        self.closePrompt();
+        const text = std.mem.concat(gpa, u8, &.{ open.call, handoff }) catch {
+            defer open.deinit(gpa);
+            return self.refusePrompt(open.call, script_prompt.untaken);
+        };
+        self.notes.append(gpa, .{ .prompt = .{ .text = text, .call_len = open.call.len, .ask = true } }) catch {
+            gpa.free(text);
+            defer open.deinit(gpa);
+            return self.refusePrompt(open.call, script_prompt.untaken);
+        };
+        self.prompt_open = open;
+        action_log.info("question {s}: handed to the app", .{open.call});
+    }
+
+    /// A `client_prompt_ended` event: the question ended without this phone's answer, as when
+    /// another device answered it first. The host closes it, whatever the reason.
+    fn promptEnded(self: *Core, payload: json.Value) void {
+        const call = model.str(model.get(payload, "call_id")) orelse return;
+        const open = self.prompt_open orelse return;
+        if (!std.mem.eql(u8, open.call, call)) return;
+        action_log.info("question {s}: ended ({s})", .{ call, model.str(model.get(payload, "reason")) orelse "" });
+        self.closePrompt();
+    }
+
+    /// The question the host shows is over without its answer: the host hears that it ended.
+    fn closePrompt(self: *Core) void {
+        const gpa = self.gpa;
+        const open = self.prompt_open orelse return;
+        self.prompt_open = null;
+        defer open.deinit(gpa);
+        const text = script_prompt.ended(gpa, open.call) catch return;
+        self.notes.append(gpa, .{ .prompt = .{ .text = text, .call_len = 0, .ask = false } }) catch gpa.free(text);
+    }
+
+    /// The question the host shows is over at `now`: the server stopped waiting for it (its
+    /// `timeout_ms`). The host closes it, and a later answer is not sent; nothing goes to the
+    /// server, which ended it itself.
+    fn promptOver(self: *Core, now: i64) bool {
+        const open = self.prompt_open orelse return false;
+        if ((script_prompt.left(open, now) orelse return false) > 0) return false;
+        action_log.info("question {s}: its time is over", .{open.call});
+        self.closePrompt();
+        return true;
+    }
+
+    /// The person's answer to the question `call` (intent `promptAnswered`). An answer to a
+    /// question that ended goes nowhere, and one the question does not take is not sent: it stays open.
+    fn promptAnswered(self: *Core, call: []const u8, answer: json.Value) void {
+        const open = self.prompt_open orelse return;
+        if (!std.mem.eql(u8, open.call, call)) return;
+        const payload = (script_prompt.reply(self.gpa, open, answer) catch return) orelse {
+            action_log.info("question {s}: an answer it does not take", .{call});
+            return;
+        };
+        self.prompt_open = null;
+        defer open.deinit(self.gpa);
+        action_log.info("question {s}: answered", .{open.call});
+        _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
+    }
+
+    /// The host did not take the question `call` (`Host.onPrompt` said so). Called without `lock`.
+    fn promptUntaken(self: *Core, call: []const u8) void {
+        self.lock.lock();
+        defer self.release();
+        self.promptDeclined(call, false);
+    }
+
+    /// The app does not show the question `call` (intent `promptDeclined`, or the host did not
+    /// take it): this phone leaves it, and the other apps keep showing it. `busy`: the phone shows
+    /// another remote's question, which a new one does not replace.
+    fn promptDeclined(self: *Core, call: []const u8, busy: bool) void {
+        const open = self.prompt_open orelse return;
+        if (!std.mem.eql(u8, open.call, call)) return;
+        self.prompt_open = null;
+        defer open.deinit(self.gpa);
+        self.refusePrompt(open.call, if (busy) script_prompt.busy else script_prompt.untaken);
+    }
+
+    /// `client.reply` for the question `call` that this phone does not show: `not_supported`
+    /// takes only this phone out of it.
+    fn refusePrompt(self: *Core, call: []const u8, message: []const u8) void {
+        action_log.info("question {s}: not_supported", .{call});
+        const payload = protocol.clientReply(self.gpa, call, .{ .code = "not_supported", .message = message }) catch return;
         _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
     }
 
@@ -7141,6 +7603,7 @@ pub const Core = struct {
         self.dirty = true;
         self.settleFloating();
         self.settleAsked();
+        self.settleBalance();
         // A new view: its active tab is the server's word, until a pick is written over it.
         if (self.picked) |*p| {
             p.written = false;

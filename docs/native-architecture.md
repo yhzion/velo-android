@@ -189,15 +189,18 @@ Settings → Appearance changes interface sizing and pane presentation, not the 
 Velo's interface uses a dark palette independently of the system's appearance.
 
 **Pane menu → Compose…** pins a draft to the original host, session and focused pane. Send
-types text without adding Enter. It accepts one document or image up to 8 MiB from Android's
-document picker. With an attachment the core writes any draft text and a space first, then
-uses `com.superlogical.terminal.upload_begin` and the `rex.data.bytes.v1` stream. The server
-pastes the resulting file path into the pane. These operations are not atomic: after an error,
+types text without adding Enter. It accepts several documents or images, each up to 8 MiB, from
+Android's document picker. The core uploads the files one after another, each through
+`com.superlogical.terminal.upload_begin` and the `rex.data.bytes.v1` stream, and writes any
+draft text after the last file. The server pastes each file's path, followed by a space, into
+the pane once that file has arrived. These operations are not atomic: after an error,
 check the pane before opening another draft. No write or upload is automatically retried.
 An error that the core or the app reports before the first write leaves the draft editable,
 to send again. After any other error the draft stays read-only. A draft whose pane changed
-or disconnected can be copied to the clipboard.
-`Attach…` opens the image or file picker and lets the user remove the current attachment.
+or disconnected can be copied to the clipboard. A failed upload stops the send: the files
+already sent leave the draft, and the draft names the file that failed.
+Each attachment has its own row with its name and Remove. `Attach…` opens the image or file
+picker and adds the chosen file after the others.
 Only a confirmed send replaces the Send button with a check mark. The dialog then closes.
 Closing a draft that holds text or an attachment asks first, with `Keep` and `Discard`.
 The key bar groups the saved keys into Modifiers, Editing and Navigation without changing

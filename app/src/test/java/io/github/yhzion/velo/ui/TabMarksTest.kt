@@ -167,7 +167,7 @@ class TabMarksTest {
     fun statusSummaryIsOneLineAndYieldsToManualAndConversationTitles() {
         val tab = TabInfo("w", icon = "claude", statusSummary = "Checking\npatch")
         assertEquals("Checking patch", row(tab).name)
-        assertEquals("Checking patch", row(tab.copy(title = "Shell", titleIsLabel = true)).name)
+        assertEquals("Checking patch", row(tab.copy(title = "shell", titleIsLabel = true)).name)
         assertEquals("Checking patch", row(tab.copy(icon = "codex", title = "⠋ codex")).name)
         assertEquals("OSC thread", row(tab.copy(title = "OSC thread")).name)
         assertEquals("Reported thread", row(tab.copy(statusTitle = "Reported thread")).name)
@@ -191,10 +191,10 @@ class TabMarksTest {
     fun aStatusTitleChangeReachesBothRowsTheCaptionAndSearch() {
         fun snapshot(topic: String) = UiState.decode("""{
             "status":"connected","session":"active","window":"w","focused":"b",
-            "sessions":[{"id":"active","tabs":[{"id":"w","block":"b","icon":"claude","program":"2.1.329","title":"Shell","statusTitle":"$topic"}]},
+            "sessions":[{"id":"active","tabs":[{"id":"w","block":"b","icon":"claude","program":"2.1.329","title":"shell","statusTitle":"$topic"}]},
                 {"id":"other","tabs":[{"id":"v","icon":"claude","program":"2.1.329","statusTitle":"$topic"}]}],
             "windows":[{"id":"w","icon":"claude","layout":{"block":"b"}}],
-            "blocks":{"b":{"program":"2.1.329","title":"Shell","statusTitle":"$topic"}}}""")
+            "blocks":{"b":{"program":"2.1.329","title":"shell","statusTitle":"$topic"}}}""")
         for (topic in listOf("QA64 Claude thread · 배포 점검", "Renamed thread")) {
             val state = snapshot(topic)
             val rows = sessionGroups(state, true, emptySet(), false, topic).flatMap { it.rows }
