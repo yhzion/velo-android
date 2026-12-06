@@ -34,7 +34,8 @@ private val PaneStyles = listOf("comfortable", "compact")
 /**
  * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
  * rail sits, where minimized windows sit and keeping the screen on; the active pane's highlight; the terminal's
- * font, which opens Terminal Font ([openFont]), and its size with a sample.
+ * font, which opens Terminal Font ([openFont]), its size with a sample, and improving the contrast of text that
+ * is hard to read.
  */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
@@ -69,9 +70,20 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             NavigationRow("Font", openFont, value = s.font.label, tag = "appearance-font")
             GroupDivider()
             FontSizeSetting(host)
+            GroupDivider()
+            SwitchRow(TEXT_CONTRAST, s.textContrast, { on ->
+                s.saveTextContrast(on)
+                // Every remote's core draws its text by it.
+                host.pushSetting("textContrast", on)
+            }, subtitle = TEXT_CONTRAST_LINE, tag = "appearance-text-contrast")
         }
     }
 }
+
+internal const val TEXT_CONTRAST = "Improve text contrast"
+/** What the switch does: the core's rule for a cell's text against its background (#653). */
+internal const val TEXT_CONTRAST_LINE =
+    "Text whose color is too close to its background is lightened or darkened until it reads."
 
 /**
  * The terminal's font size: its value beside its name, a slider under them that has the row's width, and the sample.

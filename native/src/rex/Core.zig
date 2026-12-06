@@ -1617,6 +1617,9 @@ pub const Core = struct {
     line_height: f32 = 1.2,
     /// Margin around each terminal grid in px (setting `panePaddingPx`).
     pad_px: f32 = 0,
+    /// Text too close to its background in contrast is drawn in a colour that reads (setting
+    /// `textContrast`, #653). On, as the app's switch is by default.
+    text_contrast: bool = true,
 
     pane_watches: ?pane_events.Watches = null,
 
@@ -4119,6 +4122,12 @@ pub const Core = struct {
                 entry.*.pane.setFont(self.line_height);
                 self.sizeStep(entry.*, .fit);
             }
+        } else if (std.mem.eql(u8, name, "textContrast")) {
+            // Every pane draws its rows again: the colours they were built with depend on it (#653).
+            const on = model.boolean(value) orelse return;
+            self.text_contrast = on;
+            var it = self.entries.valueIterator();
+            while (it.next()) |entry| entry.*.pane.setTextContrast(on);
         } else if (std.mem.eql(u8, name, "remoteControl")) {
             // Off, nothing is declared again, and each request from here on is answered
             // `not_supported`: the server keeps a declared list until the client ends.
@@ -7653,6 +7662,7 @@ pub const Core = struct {
         p.setFontSizePx(self.font_sp * self.px_per_sp);
         p.setFont(self.line_height);
         p.setPaddingPx(self.pad_px);
+        p.setTextContrast(self.text_contrast);
         const entry = gpa.create(Entry) catch return p.destroy();
         const id = gpa.dupe(u8, block) catch {
             gpa.destroy(entry);
