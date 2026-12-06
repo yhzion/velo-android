@@ -668,6 +668,9 @@ const FloatNote = struct {
     /// app's picture of the tear (`FloatTears`) is gone then, and the state draws the pane
     /// floating until a view of its session does (#680, `drawnView`).
     left: bool = false,
+    /// The id of the request the note was made with, which counts up: the order the panes
+    /// were asked to float in, which is the order the server puts their layers on top.
+    asked: u64 = 0,
 };
 
 /// What the core keeps of the `session.resize_layer` requests of one floating layer
@@ -1826,7 +1829,7 @@ pub const Core = struct {
         const noted = gpa.dupe(u8, block) catch return;
         const in = gpa.dupe(u8, session) catch return gpa.free(noted);
         self.forgetFloating(block);
-        self.floating.put(gpa, noted, .{ .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) }, .session = in, .bounds = bounds }) catch {
+        self.floating.put(gpa, noted, .{ .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) }, .session = in, .bounds = bounds, .asked = request }) catch {
             gpa.free(noted);
             gpa.free(in);
         };
@@ -2214,7 +2217,8 @@ pub const Core = struct {
     /// So is a pane torn off in the view's session, once another session or none was shown
     /// meanwhile (`FloatNote.left`), while the view tiles it still (#680): it leaves its
     /// layout as the server makes it leave (`withoutLeaf`) and floats in the box it was
-    /// asked to float in, on top, with no layer named, which nothing moves or resizes
+    /// asked to float in, on top in the order they were asked, its tab zoomed no more if it
+    /// was the pane zoomed, with no layer named, which nothing moves or resizes
     /// before the view names it. Else, back on the session, the follow's older view draws
     /// it tiled until the new view, which jumps it to its place. On its session the app
     /// draws the tear itself until the view (`FloatTears`), and the state does not.
@@ -2230,29 +2234,38 @@ pub const Core = struct {
             const view = try copied(a, held, &copy);
             view.windows[wi].floating[fi] = refitted(f, from, to);
         };
+        // The panes drawn torn off, in the order they were asked: each later one on top.
+        var torn: std.ArrayList(Torn) = .empty;
         var notes = self.floating.iterator();
         while (notes.next()) |kv| {
             const note = kv.value_ptr.*;
             const box = note.bounds orelse continue;
             if (!note.left or note.wait.lost(now)) continue;
             if (!std.mem.eql(u8, note.session, held.session)) continue;
-            const block = kv.key_ptr.*;
-            for (held.windows, 0..) |w, wi| {
+            try torn.append(a, .{ .block = kv.key_ptr.*, .box = box, .asked = note.asked });
+        }
+        std.mem.sort(Torn, torn.items, {}, Torn.before);
+        for (torn.items) |t| {
+            const view = if (copy) |v| v else held;
+            for (view.windows, 0..) |w, wi| {
                 const layout = w.layout orelse continue;
-                if (!layoutHas(layout, block)) continue;
-                const view = try copied(a, held, &copy);
-                const win = &view.windows[wi];
-                win.layout = try withoutLeaf(a, layout, block);
+                if (!layoutHas(layout, t.block)) continue;
+                const win = &(try copied(a, held, &copy)).windows[wi];
+                win.layout = try withoutLeaf(a, layout, t.block);
+                // The server unzooms a tab whose zoomed pane floats, and keeps another pane zoomed.
+                if (win.zoomed) |z| if (std.mem.eql(u8, z, t.block)) {
+                    win.zoomed = null;
+                };
                 const floating = try a.alloc(model.Floating, win.floating.len + 1);
                 @memcpy(floating[0..win.floating.len], win.floating);
                 floating[win.floating.len] = .{
-                    .block = block,
+                    .block = t.block,
                     .layer = "",
-                    .x = @floatCast(box[0]),
-                    .y = @floatCast(box[1]),
-                    .w = @floatCast(box[2]),
-                    .h = @floatCast(box[3]),
-                    .bounds = box,
+                    .x = @floatCast(t.box[0]),
+                    .y = @floatCast(t.box[1]),
+                    .w = @floatCast(t.box[2]),
+                    .h = @floatCast(t.box[3]),
+                    .bounds = t.box,
                 };
                 win.floating = floating;
                 break;
@@ -2260,6 +2273,18 @@ pub const Core = struct {
         }
         return copy orelse held;
     }
+
+    /// A pane `drawnView` draws torn off: its block, the box it was asked to float in, and
+    /// the id of that request.
+    const Torn = struct {
+        block: []const u8,
+        box: [4]f64,
+        asked: u64,
+
+        fn before(_: void, x: Torn, y: Torn) bool {
+            return x.asked < y.asked;
+        }
+    };
 
     /// `held` copied in `a` for the state to draw otherwise, once (`copy`): its tabs and
     /// their floating panes are its own, the rest is shared.
