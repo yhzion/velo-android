@@ -20,10 +20,9 @@ import kotlinx.serialization.Serializable
 data class Remote(val id: String, val label: String, val url: String, val icon: String = "", val disconnected: Boolean = false)
 
 /**
- * An endpoint as a grouping key: lower-case, `https://` added to a bare host, the scheme's
- * default port (`:443`, `:80`) and a trailing `/` removed. A socket path is case-sensitive and
- * stays as it is. Two endpoints of one machine normalize alike whatever spelling the server or
- * the user used.
+ * An endpoint as a grouping key: lower-case, `https://` added to a bare host, the port an
+ * `http` or ssh address has without naming any ([portLeftOut]) and a trailing `/` removed. An
+ * `https` address keeps a typed port. A socket path is case-sensitive and stays as it is.
  */
 fun normalizeEndpoint(raw: String): String {
     val trimmed = raw.trim { it in whitespace }
@@ -33,8 +32,8 @@ fun normalizeEndpoint(raw: String): String {
     val withScheme = if (value.contains("://")) value else "https://$value"
     val path = withScheme.indexOfAny(charArrayOf('/', '?', '#'), withScheme.indexOf("://") + 3)
     val authority = if (path < 0) withScheme else withScheme.substring(0, path)
-    val defaultPort = if (authority.startsWith("http://")) ":80" else ":443"
-    val host = if (authority.endsWith(defaultPort)) authority.dropLast(defaultPort.length) else authority
+    val leftOut = portLeftOut(authority.substringBefore("://"))?.let { ":$it" }
+    val host = if (leftOut != null && authority.endsWith(leftOut)) authority.dropLast(leftOut.length) else authority
     val tail = if (path < 0) "" else withScheme.substring(path).removeSuffix("/")
     return host + tail
 }
@@ -47,6 +46,14 @@ private const val whitespace = " \t\r\n"
  * reads as more than a word, since the login goes into commands the user copies into one.
  */
 private const val userMarks = "-._"
+
+/**
+ * The port a canonical address leaves out although it was typed, because an address of the scheme without one
+ * means it and no other port: 80 for `http`, 22 for ssh. An `https` address keeps its typed port: without one the
+ * core tries it on more than one (`native/src/net/Reach.zig`), so `https://NAME:443` says what it means, and
+ * `https://NAME` is another address. No port is decided here.
+ */
+private fun portLeftOut(scheme: String): Int? = when (scheme) { "http" -> 80; "ssh" -> 22; else -> null }
 
 /** Why a locator is refused: the reasons of `Endpoint.parse`. */
 enum class LocatorProblem { Empty, Whitespace, Password, NoHost, NoUser, NotAbsolute, UnsupportedScheme, Malformed }
@@ -75,9 +82,10 @@ private fun isAsciiAlphanumeric(ch: Char) = isAsciiDigit(ch) || ch in 'a'..'z' |
  * `ssh://USER@HOST[:PORT]` with nothing after it. An ssh locator without a user is
  * [LocatorProblem.NoUser] once its host and port are good (`Core.locate`), and a user or host
  * that starts with `-` (it would read as an ssh option), or a user outside [userMarks], is
- * malformed, as the SSH pool has it. The [LocatorCheck.url] is canonical: the host in lower
- * case, the scheme's default port left out (22 for ssh, the SSH pool's own form of the
- * login), the user as typed, a socket path verbatim.
+ * case, the port typed kept unless an `http` or ssh address means it without one ([portLeftOut]:
+ * 22 for ssh, the SSH pool's own form of the login), the user as typed, a socket path verbatim.
+ * An `https` address keeps a typed port, 443 too: only one without a port is tried on more
+ * than one (`native/src/net/Reach.zig`), which is the core's rule alone; nothing here decides it.
  */
 fun checkLocator(raw: String): LocatorCheck {
     val trimmed = raw.trim { it in whitespace }
@@ -143,12 +151,12 @@ fun checkLocator(raw: String): LocatorCheck {
         if (!name) return refused(LocatorProblem.Malformed)
     }
 
-    val defaultPort = when (scheme) { "http" -> 80; "ssh" -> 22; else -> 443 }
-    val port = if (portText == null) defaultPort else {
+    // The port as typed, when there is one; a bad one is named before a missing user, as the core does.
+    val number = if (portText == null) null else {
         val valid = portText.length in 1..5 && portText.all(::isAsciiDigit)
-        val number = if (valid) portText.toInt() else 0
-        if (number !in 1..65535) return refused(LocatorProblem.Malformed)
-        number
+        val parsed = if (valid) portText.toInt() else 0
+        if (parsed !in 1..65535) return refused(LocatorProblem.Malformed)
+        parsed
     }
     if (ssh && user.isEmpty()) {
         val written = if (host.contains(':')) "[$host]" else host
@@ -159,7 +167,8 @@ fun checkLocator(raw: String): LocatorCheck {
     }
 
     val shownHost = if (host.contains(':')) "[${host.lowercase()}]" else host.lowercase()
-    val shownPort = if (port == defaultPort) "" else ":$port"
+    // The port as typed, unless an http or ssh address means it without one.
+    val shownPort = if (number == null || number == portLeftOut(scheme)) "" else ":$number"
     val login = if (ssh) "$user@" else ""
     return LocatorCheck("$scheme://$login$shownHost$shownPort", null)
 }

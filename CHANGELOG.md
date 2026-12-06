@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Settings › Appearance › Improve text contrast, on by default: text too close to its background in color is lightened or darkened until it reads.
 
+### Changed
+
+- An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added

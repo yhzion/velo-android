@@ -38,7 +38,11 @@ class ShadowVeloCore {
          */
         var onConnect: ((url: String) -> Unit)? = null
 
-        @JvmStatic @Implementation fun connect(core: Long, url: String, reconnectToken: String?) {
+        /** The tokens the last `connect` was given, as the app kept them; null when it was given none. */
+        var lastTokens: String? = null
+
+        @JvmStatic @Implementation fun connect(core: Long, url: String, reconnectTokens: String?) {
+            lastTokens = reconnectTokens
             onConnect?.invoke(url)
         }
 
