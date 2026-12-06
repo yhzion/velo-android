@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
+
 ### Changed
 
 - An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.

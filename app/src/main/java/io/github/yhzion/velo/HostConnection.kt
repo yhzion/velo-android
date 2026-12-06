@@ -19,6 +19,7 @@ import io.github.yhzion.velo.core.StateDelivery
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.ui.ForwardAnswer
+import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
@@ -117,10 +118,14 @@ class HostConnection(
     /** Receives each report the core delivers, decoded, on the main thread ([onPaneReport]). Its owner sets it before the panes are watched. */
     internal var receivePaneReport: (HostConnection, PaneReport) -> Unit = { _, _ -> }
 
+    internal var linkGeneration by mutableStateOf(0)
+        private set
+
     /** The core's state. [publish] sets [steady] with it; the setter sets [connected]. */
     var state: UiState
         get() = liveState
         private set(value) {
+            if (connectedNow && value.status != "connected") linkGeneration++
             liveState = value
             connectedNow = value.status == "connected"
         }
@@ -643,8 +648,14 @@ class HostConnection(
         if (destroyed) return done(ForwardAnswer(code = "NotConnected"))
         forwardWork("forward-open", ForwardAnswer(code = "internal"), { ForwardAnswer.parse(VeloCore.forwardOpen(core, block, link.remoteHost, link.port)) }) { answer ->
             Log.i(FORWARD_LOG, "forward of ${link.label}: ${answer.status} ${answer.port} ${answer.code}")
-            done(answer)
+            done(if (destroyed) ForwardAnswer(code = "NotConnected") else answer)
         }
+    }
+
+    /** Read and decode the one-shot reply on the worker; deliver only the picker model on main. */
+    internal fun panePorts(block: String, done: (PortsAnswer) -> Unit) {
+        if (destroyed) return done(PortsAnswer(code = "NotConnected"))
+        forwardWork("pane-ports", PortsAnswer(code = "unreadable"), { PortsAnswer.parse(VeloCore.panePorts(core, block)) }, done)
     }
 
     /**
