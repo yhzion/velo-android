@@ -142,7 +142,10 @@ test "versions compare by number, not by text" {
 
 test "a list that cannot be read, or a server that says no version, marks nothing" {
     try testing.expectEqual(Verdict.unknown, verdict("1.0.0", "", "", ""));
+    // Without a Stable version a commit alone says nothing, even one that matches.
+    try testing.expectEqual(Verdict.unknown, verdict("1.0.0", stable_commit_1_0_1, "", stable_commit_1_0_1));
     try testing.expectEqual(Verdict.unknown, verdict("", "", "1.0.1", stable_commit_1_0_1));
+    try testing.expectEqual(Verdict.unknown, verdict("", stable_commit_1_0_1, "1.0.1", stable_commit_1_0_1));
     // Not a version: nothing is said rather than a guess.
     try testing.expectEqual(Verdict.unknown, verdict("dev", "", "1.0.1", stable_commit_1_0_1));
     try testing.expectEqual(Verdict.unknown, verdict("1.0", "", "1.0.1", stable_commit_1_0_1));
