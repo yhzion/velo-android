@@ -2049,6 +2049,36 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) 
     return @intCast(shortcut.late_ms);
 }
 
+// ---- io.github.yhzion.velo.ServerVersionNative: a remote's server against the latest Stable (rex/ServerVersion.zig, #620) ----
+//
+// The release list and the versions cross as their text, the Stable as JSON, the verdict as its number.
+
+const server_version_rules = @import("rex/ServerVersion.zig");
+
+/// ServerVersionNative.stable(list: String): String?  The latest Stable in Rex's release list, as
+/// {"version":…,"commit":…}; null for text that is not that list, or without memory.
+export fn Java_io_github_yhzion_velo_ServerVersionNative_stable(env: Env, _: c.jclass, list_text: c.jstring) callconv(.c) c.jstring {
+    const list = jni.stringToUtf8(gpa, env, list_text) catch return null;
+    defer gpa.free(list);
+    const out = (server_version_rules.stable(gpa, list) catch return null) orelse return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// ServerVersionNative.verdict(serverVersion, serverCommit, stableVersion, stableCommit: String): Int
+/// 0 unknown, 1 current, 2 older (`ServerVersion.Verdict`); unknown without memory.
+export fn Java_io_github_yhzion_velo_ServerVersionNative_verdict(env: Env, _: c.jclass, server_version: c.jstring, server_commit: c.jstring, stable_version: c.jstring, stable_commit: c.jstring) callconv(.c) c.jint {
+    const sv = jni.stringToUtf8(gpa, env, server_version) catch return 0;
+    defer gpa.free(sv);
+    const sc = jni.stringToUtf8(gpa, env, server_commit) catch return 0;
+    defer gpa.free(sc);
+    const lv = jni.stringToUtf8(gpa, env, stable_version) catch return 0;
+    defer gpa.free(lv);
+    const lc = jni.stringToUtf8(gpa, env, stable_commit) catch return 0;
+    defer gpa.free(lc);
+    return @intFromEnum(server_version_rules.verdict(sv, sc, lv, lc));
+}
+
 // ---- io.github.yhzion.velo.PaneOpenNative: opening a pane from its notification (rex/PaneOpen.zig, #603) ----
 //
 // The input and the answer cross as JSON (the shapes are in PaneOpen.zig).

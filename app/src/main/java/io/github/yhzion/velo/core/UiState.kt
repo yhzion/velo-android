@@ -31,6 +31,10 @@ data class UiState(
     val canTransferWindow: Boolean = false,
     val serverVersion: String? = null,
     val controlApiRevision: Long? = null,
+    /** What the server's `server.version` names besides its version (#620): its commit, its own API revision, its platform. */
+    val serverCommit: String? = null,
+    val serverApiRevision: Long? = null,
+    val serverPlatform: String? = null,
 ) {
     /**
      * What the UI derives from this state and keeps with it ([StateMemo], #358): not on the wire. Main thread only.
@@ -127,6 +131,9 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var canTransferWindow = base?.canTransferWindow
         var serverVersion = base?.serverVersion
         var controlApiRevision = base?.controlApiRevision
+        var serverCommit = base?.serverCommit
+        var serverApiRevision = base?.serverApiRevision
+        var serverPlatform = base?.serverPlatform
         var session = base?.session
         var window = base?.window
         var focused = base?.focused
@@ -148,6 +155,9 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "canTransferWindow" -> canTransferWindow = decodeBooleanElement(descriptor, i)
                 "serverVersion" -> serverVersion = decodeSerializableElement(descriptor, i, idSerializer)
                 "controlApiRevision" -> controlApiRevision = decodeSerializableElement(descriptor, i, revisionSerializer)
+                "serverCommit" -> serverCommit = decodeSerializableElement(descriptor, i, idSerializer)
+                "serverApiRevision" -> serverApiRevision = decodeSerializableElement(descriptor, i, revisionSerializer)
+                "serverPlatform" -> serverPlatform = decodeSerializableElement(descriptor, i, idSerializer)
                 "session" -> session = decodeSerializableElement(descriptor, i, idSerializer)
                 "window" -> window = decodeSerializableElement(descriptor, i, idSerializer)
                 "focused" -> focused = decodeSerializableElement(descriptor, i, idSerializer)
@@ -167,6 +177,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
             account = requireNotNull(account), session = session, window = window, focused = focused,
             canTransferWindow = requireNotNull(canTransferWindow),
             serverVersion = serverVersion, controlApiRevision = controlApiRevision,
+            serverCommit = serverCommit, serverApiRevision = serverApiRevision, serverPlatform = serverPlatform,
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
             forwards = requireNotNull(forwards))
     }
@@ -181,7 +192,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
         private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow",
-            "serverVersion", "controlApiRevision")
+            "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }
 }

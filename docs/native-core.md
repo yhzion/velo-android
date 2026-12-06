@@ -260,7 +260,9 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 ## `rex/protocol.zig` (Model) — message builders/parsers, no I/O
 
 ```zig
-pub const api_revision = 22;
+pub const transfer_revision = 22; // session.transfer_window
+pub const format_area_revision = 37; // terminal.format honours area (#624)
+pub const api_revision = format_area_revision; // what the hello announces
 pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8) ![]u8; // < 512 bytes
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
 pub const Incoming = union(enum) {
@@ -363,7 +365,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 - The welcome carries two numbers. `api_revision` is the revision this connection runs at: the lower of the revision
   the hello announced and the newest the server supports. `api_server_revision` is the newest the server supports.
-  Velo announces 22 (`protocol.api_revision`), so a 22 in Details is Velo's own announcement, not the server's.
+  Velo announces 37 (`protocol.api_revision`, since #624; 22 before), so the welcome's `api_revision` is 37 on an
+  API 37 server and the server's own revision on an older one.
   A hello above the server's revision is lowered to the server's (37 and 99 on the API 31 server both gave 31).
 - `server.version` and `server.status` report the server's own `api_revision` (and `api_min_revision`). They do not
   depend on what the hello announced.
@@ -395,7 +398,12 @@ Consequences for Velo:
   need `server.version` or `help.all` to tell servers apart.
 - The composer's single `terminal.input` call (#625) needs 35. Reading only the live screen with `area` (#624) needs 37.
   Announce the highest revision a shipped feature uses and no higher: a revision Velo announces but does not handle
-  changes what the server sends. 36 adds fields to `block_created` and `block_closed`; `Core.handleEvent` drops both kinds (the view follows `session_view_changed`), so nothing Velo reads changes.
+  changes what the server sends. Announcing 37 (#624) brings two such changes, and neither reaches what Velo reads:
+  30 adds `pairing` to `server_status`, which Velo does not read, and 36 adds fields to `block_created` and
+  `block_closed`, which `Core.handleEvent` drops (the view follows `session_view_changed`).
+- `Core.paneScreen` asks `terminal.format` for the live screen only (`area` from `active` 0,0) and does not gate it:
+  a server below 37 ignores `area` and sends the scrollback too, and the answer is read the same way. The
+  notification's lines are then those on the screen; below 37 lines from the scrollback can still fill in.
 - Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
   followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
 - The Forward Port… dialog (`Core.panePorts`, #633) needs 15 for its list, and 14 for the tunnel blocks the
@@ -663,14 +671,31 @@ Behaviour:
     its answer asks nothing of a layer the held view does not float. The end of the link:
     everything, and nothing is asked again on the next one. An answer that has not come for `link_dead_ms` (50 s, after
     which a silent link is dropped; this one still talks, and the server answers every
-    request): the layer's next `moveLayer` or `resizeLayer` finds it lost, keeps nothing
-    of the layer, builds on the view and is sent at once. Should the answer come that
-    late before either does, it is taken as any answer, but the box that waited is
-    dropped and not asked: the screen went back to the server's box long ago, and a size
-    let go a minute before would be the layer's out of nowhere. A box let go just before
-    the 50 s are over is dropped the same way, by the late answer or by the layer's next
-    move or resize: the core does not keep when a box was let go, and the pane goes back
-    to the server's box a wait later (#597). Nothing of this reaches the state.
+    request): the writer wakes at that time and forgets everything of the layer
+    (`loseAsked`, #675), and the state draws the view's box again. Should the layer's
+    next `moveLayer` or `resizeLayer` come first, it finds the answer lost the same way,
+    keeps nothing of the layer, builds on the view and is sent at once. Should the
+    answer come that late, it is taken as any answer, but the box that waited is not
+    asked: the screen went back to the server's box when the answer was counted as lost,
+    and a size let go a minute before would be the layer's out of nowhere. A box let go
+    just before the 50 s are over is dropped the same way, by the writer, the late
+    answer or the layer's next move or resize: the core does not keep when a box was
+    let go.
+  - What is drawn (#675). The state draws a layer whose box is kept at the box its next
+    request builds on (the box that waits, else the box asked), each of its panes where
+    it is in the layer, while the held view is of the box's session and the answer is
+    not lost. The held view itself is not changed: it stays the server's word, which
+    ends what is kept. Without this, back on a session whose follow held a view older
+    than the answer, the layer was drawn at its old box until the new view, a move or a
+    resize preview started there, and the layer jumped when the view came. A view as new
+    as the answer ends the box, and it draws the same box unless another client changed
+    it since: the server's is drawn then. A refusal, a lost answer, or anything else that
+    ends the box draws the view's box again. In the session it was asked in, the box is
+    drawn while its request is on its way too, until the answer comes or is lost (up to
+    50 s): the app's own place or size of the pane (#567, #571, #597) is over as soon as
+    the state shows the box. Another session's view is drawn as it is:
+    revisions are each session's own. The cards of other sessions draw their follows'
+    views as they are.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it

@@ -1196,6 +1196,11 @@ pub const Core = struct {
     control_api_revision: ?i64 = null,
     /// The running server's version from `server.version`; "" until it says.
     server_version: []u8 = &.{},
+    /// The commit, the platform and the API revision of its own that `server.version` names
+    /// (#620): ""/null until it says, or when it does not.
+    server_commit: []u8 = &.{},
+    server_platform: []u8 = &.{},
+    server_api_revision: ?i64 = null,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -1944,7 +1949,9 @@ pub const Core = struct {
     // move or a resize made meanwhile changes the box that waits (`AskedBox.next`), which
     // is built on like one that was asked, and the answer, a refusal too, sends it.
     //
-    // Nothing of this reaches the state. What is kept ends so:
+    // The state draws what is kept: the box that waits, else the box asked, while the held
+    // view is of the box's session (#675, `drawnView`), also while its request is on its way.
+    // What is kept ends so, and the state then draws the view's box again:
     //   - The answer: the box that waits is asked. With none, the box asked is kept until
     //     a view of its session as new as the answer (it shows the box, or what another
     //     client made of it since), and not at all when the server refused it or named no
@@ -1959,12 +1966,14 @@ pub const Core = struct {
     //     is, whatever the view.
     //   - The box's session gone from the list: over, once the answer came.
     //   - The link: everything. Its answers come no more, and nothing is asked again.
-    //   - An answer that is lost (`Wait.lost`): everything of the layer, when its next
-    //     move or resize finds it so. Should the answer come that late before either does,
-    //     the box that waits is dropped and not asked: the screen went back to the server's
-    //     box long ago, and a size let go a minute before would be the layer's out of nowhere.
-    //     A box let go just before the answer counted as lost goes the same way, by either
-    //     door: the core does not keep when a box was let go.
+    //   - An answer that is lost (`Wait.lost`): everything of the layer, at the writer's
+    //     turn at that time (`loseAsked`), or when the layer's next move or resize finds it
+    //     so first. Until then the box asked is drawn (up to `link_dead_ms`), and from then
+    //     the view's. Should the answer come that late, the box that waits is not asked: the
+    //     screen went back to the server's box when the answer was counted as lost, and a
+    //     size let go a minute before would be the layer's out of nowhere. A box let go just
+    //     before the answer counted as lost goes the same way, by any door: the core does
+    //     not keep when a box was let go.
 
     /// What is kept of `layer`, unless the answer it waits for is lost.
     fn askedOf(self: *Core, layer: []const u8) ?*AskedBox {
@@ -1988,6 +1997,8 @@ pub const Core = struct {
     fn askLayerBox(self: *Core, session: []const u8, layer: []const u8, to: [4]f64) void {
         if (self.askedOf(layer)) |kept| if (kept.wait.request != null) {
             kept.next = if (std.mem.eql(f64, &to, &kept.bounds)) null else to;
+            // The state draws the box that waits (#675).
+            self.dirty = true;
             return;
         };
         self.sendLayerBox(session, layer, to);
@@ -2022,6 +2033,8 @@ pub const Core = struct {
             }
             gpa.free(slot.value_ptr.session);
             slot.value_ptr.* = .{ .bounds = to, .session = in, .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) } };
+            // The state draws the box asked (#675).
+            self.dirty = true;
             break :kept slot.value_ptr;
         };
         if (kept == null) self.forgetAsked(layer);
@@ -2113,7 +2126,103 @@ pub const Core = struct {
         if (self.asked.fetchRemove(layer)) |kv| {
             self.gpa.free(kv.key);
             self.gpa.free(kv.value.session);
+            // The state draws the view's box again (#675).
+            self.dirty = true;
         }
+    }
+
+    /// How long from `now` until the answer of a layer's box on its way is lost (`Wait.lost`):
+    /// the soonest of them. Null with none on its way.
+    fn askedLostIn(self: *const Core, now: i64) ?i64 {
+        var soonest: ?i64 = null;
+        var all = self.asked.valueIterator();
+        while (all.next()) |kept| if (kept.wait.request != null) {
+            const left = @max(0, link_dead_ms - (now - kept.wait.sent_ms));
+            soonest = if (soonest) |s| @min(s, left) else left;
+        };
+        return soonest;
+    }
+
+    /// Forget every layer whose box's answer is lost at `now`, as its next move or resize
+    /// would (`askedOf`): the state draws the view's box again (#675). Else the box asked
+    /// would be drawn until something else published the state, on a quiet session for
+    /// good, and a resize begun on it would build on the view's box. Whether one was.
+    fn loseAsked(self: *Core, now: i64) bool {
+        var lost = false;
+        again: while (true) {
+            var all = self.asked.iterator();
+            while (all.next()) |kv| {
+                if (!kv.value_ptr.wait.lost(now)) continue;
+                self.forgetAsked(kv.key_ptr.*);
+                lost = true;
+                continue :again;
+            }
+            return lost;
+        }
+    }
+
+    /// The held view as the state draws it (#675): a floating layer whose box this device
+    /// asked, and the view may not show yet, is drawn at the box its next request builds on
+    /// (`layerBase`), each of its panes where it is in the layer. Else, back on a session
+    /// whose follow held a view older than the answer, the layer is drawn at its old box
+    /// until the new view, and a move or a resize preview starts there: the box asked is
+    /// what is sent, so the layer jumps when that view comes. The view itself stays the
+    /// server's word: what is kept is ended by it (`askedOver`). Null without a view; the
+    /// view itself when no layer is drawn otherwise. Made in `a`.
+    fn drawnView(self: *const Core, a: Allocator) Allocator.Error!?*const model.View {
+        const held = if (self.view) |*v| v else return null;
+        if (self.asked.count() == 0) return held;
+        const now = ds.nowMs(self.io);
+        var copy: ?*model.View = null;
+        for (held.windows, 0..) |w, wi| for (w.floating, 0..) |f, fi| {
+            const from = f.bounds orelse continue;
+            const to = self.drawnBox(held, f.layer, now) orelse continue;
+            if (std.mem.eql(f64, &from, &to)) continue;
+            const view = copy orelse made: {
+                const out = try a.create(model.View);
+                out.* = held.*;
+                out.windows = try a.dupe(model.Window, held.windows);
+                for (out.windows) |*win| win.floating = try a.dupe(model.Floating, win.floating);
+                copy = out;
+                break :made out;
+            };
+            view.windows[wi].floating[fi] = refitted(f, from, to);
+        };
+        return copy orelse held;
+    }
+
+    /// The box `layer` is drawn at in `view` instead of the view's, at `now`: the one this
+    /// device asked in the view's session, unless its answer is lost. Revisions are each
+    /// session's own, so another session's view is drawn as it is. A view of the session as
+    /// new as the answer, a refusal, or anything else that ends the box (`askedOver`), has
+    /// taken it away already.
+    fn drawnBox(self: *const Core, view: *const model.View, layer: []const u8, now: i64) ?[4]f64 {
+        const kept = self.asked.get(layer) orelse return null;
+        if (kept.wait.lost(now)) return null;
+        if (!std.mem.eql(u8, kept.session, view.session)) return null;
+        return kept.next orelse kept.bounds;
+    }
+
+    /// Pane `f` of a layer at `from`, with the layer at `to`: where it is in the layer stays.
+    /// The pane of a layer of one pane is the layer's box.
+    fn refitted(f: model.Floating, from: [4]f64, to: [4]f64) model.Floating {
+        var out = f;
+        out.bounds = to;
+        const own = [4]f64{ f.x, f.y, f.w, f.h };
+        const whole = for (own, from) |p, b| {
+            if (p != @as(f32, @floatCast(b))) break false;
+        } else true;
+        const box: [4]f64 = if (whole or from[2] <= 0 or from[3] <= 0) to else .{
+            to[0] + (own[0] - from[0]) * to[2] / from[2],
+            to[1] + (own[1] - from[1]) * to[3] / from[3],
+            own[2] * to[2] / from[2],
+            own[3] * to[3] / from[3],
+        };
+        out.x = @floatCast(box[0]);
+        out.y = @floatCast(box[1]);
+        out.w = @floatCast(box[2]);
+        out.h = @floatCast(box[3]);
+        return out;
     }
 
     /// Nothing is kept: the link the requests were sent on is gone.
@@ -2308,8 +2417,10 @@ pub const Core = struct {
         self.notes.append(self.gpa, .{ .pane_write = .{ .text = text, .tag_len = tag.len, .result = result } }) catch self.gpa.free(text);
     }
 
-    /// Intent `paneScreen`: read the last lines of the pane's text from the server
-    /// (`screenTail`), for the notification of a prompt (#32). The server keeps a terminal's
+    /// Intent `paneScreen`: read the last lines of the pane's screen from the server
+    /// (`screenTail`), for the notification of a prompt (#32). Only the live screen is asked
+    /// for (#624): a server below revision 37 sends the scrollback too, and the answer is
+    /// read the same way. The server keeps a terminal's
     /// text whether or not a client shows it, so this works for a pane that has no view, in
     /// a session that is not selected, and for a parked core; the core's own copy of a pane
     /// exists only for the selected session's. Nothing is queued while the link is down. One
@@ -2318,7 +2429,7 @@ pub const Core = struct {
         if (!self.ready or !self.exists(s.session)) return self.notePaneScreen(s.tag, "");
         const gpa = self.gpa;
         const op = PaneScreenOp.create(gpa, s.tag, s.session, s.block) catch return self.notePaneScreen(s.tag, "");
-        const payload = protocol.terminalFormat(gpa, s.session, s.block, screen_tail_bytes) catch {
+        const payload = protocol.terminalFormat(gpa, s.session, s.block, screen_tail_bytes, .live_screen) catch {
             op.free(gpa);
             return self.notePaneScreen(s.tag, "");
         };
@@ -2329,8 +2440,8 @@ pub const Core = struct {
     }
 
     /// The answer to a `paneScreen` format: all of the text, or its start. The text is the
-    /// scrollback and then the screen, so only its end is wanted: when more remains, the
-    /// last `screen_tail_bytes` of it are read.
+    /// screen, or from an older server the scrollback and then the screen, so only its end is
+    /// wanted: when more remains, the last `screen_tail_bytes` of it are read.
     fn paneScreenFormatted(self: *Core, op: PaneScreenOp, payload: ?json.Value, err: ?protocol.ResponseError) void {
         const result = payload orelse .null;
         const content = model.str(model.get(result, "content"));
@@ -3476,9 +3587,12 @@ pub const Core = struct {
             .can_transfer_window = self.ready and self.canTransferWindow(),
             .server_version = if (self.status == .connected and self.ready and self.server_version.len > 0) self.server_version else null,
             .control_api_revision = if (self.status == .connected and self.ready) self.control_api_revision else null,
+            .server_commit = if (self.status == .connected and self.ready and self.server_commit.len > 0) self.server_commit else null,
+            .server_platform = if (self.status == .connected and self.ready and self.server_platform.len > 0) self.server_platform else null,
+            .server_api_revision = if (self.status == .connected and self.ready) self.server_api_revision else null,
             .sessions = sessions,
             .session = self.selected,
-            .view = if (self.view) |*v| v else null,
+            .view = try self.drawnView(a),
             .blocks = &self.blocks,
             .leads = &leads,
             .pane_watches = if (self.pane_watches) |watches| watches.targets.value else &.{},
@@ -3963,10 +4077,13 @@ pub const Core = struct {
             return .sent;
         }
         if (self.loseAwaited(now)) return .deliver;
+        if (self.loseAsked(now)) return .deliver;
         if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
         // Only while a request is awaited: at its time, and once the server read it.
         if (self.awaitedLostIn(now)) |left| next = @min(next, left);
+        // And while a layer's box is on its way: the state draws it until its answer is lost (#675).
+        if (self.askedLostIn(now)) |left| next = @min(next, left);
         return .{ .wait = next };
     }
 
@@ -4003,6 +4120,11 @@ pub const Core = struct {
         self.event_seq = 0;
         self.gpa.free(self.server_version);
         self.server_version = &.{};
+        self.gpa.free(self.server_commit);
+        self.server_commit = &.{};
+        self.gpa.free(self.server_platform);
+        self.server_platform = &.{};
+        self.server_api_revision = null;
         self.control_api_revision = null;
         self.forgetAllFloating();
         self.clearDockTab();
@@ -4639,7 +4761,15 @@ pub const Core = struct {
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
             .server_version => {
-                if (err == null) self.setText(&self.server_version, protocol.serverVersion(payload orelse .null));
+                if (err != null) return;
+                const build = protocol.serverBuild(payload orelse .null);
+                self.setText(&self.server_version, build.version);
+                self.setText(&self.server_commit, build.commit);
+                self.setText(&self.server_platform, build.platform);
+                if (self.server_api_revision != build.api_revision) {
+                    self.server_api_revision = build.api_revision;
+                    self.dirty = true;
+                }
             },
             .input_mode => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;

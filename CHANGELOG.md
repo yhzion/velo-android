@@ -8,6 +8,20 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
 
+## 2.28.0 - 2026-12-06
+
+### Added
+
+- Settings › Remotes marks a remote whose Rex server is older than the latest Stable, with both versions. Its Details shows the Latest Stable and how to update it there, even while not connected.
+
+### Changed
+
+- With Rex 1.0.2 or later on the remote, a prompt notification reads only the pane's screen: it fetches less and no longer shows lines from before a clear.
+
+### Fixed
+
+- A floating pane you moved or resized, then left for another session and came back to, is now drawn where you put it right away, instead of jumping there a moment later.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed
