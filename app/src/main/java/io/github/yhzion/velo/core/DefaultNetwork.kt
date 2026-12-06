@@ -14,6 +14,11 @@ import io.github.yhzion.velo.SystemCalls
 /** Presence of the app's default route, with its transport when known. Only Absent means offline. */
 internal enum class DefaultRoute { Unknown, Absent, Other, Wifi, Ethernet, Cellular }
 
+/**
+ * The route of [network] given [caps]. Only onAvailable, whose capabilities have not arrived yet, is [DefaultRoute.Other]
+ * from missing capabilities: a synchronous read whose capabilities query returns null has named a network the system
+ * no longer describes, and readDefault publishes [DefaultRoute.Absent] for that instead of consulting this mapping.
+ */
 internal fun defaultRoute(network: Network?, caps: NetworkCapabilities?): DefaultRoute = when {
     network == null -> DefaultRoute.Absent
     caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> DefaultRoute.Wifi
@@ -42,13 +47,21 @@ internal class DefaultNetwork(context: Context, private val returned: () -> Unit
 
     // Android may already have a replacement default before delivering its onAvailable. Don't publish
     // a transient loss, or let this asynchronous read overwrite a newer callback (including at startup).
-    private fun readDefault() {
+    // The system also delivers a loss before it stops reporting that network as the default, and stops
+    // describing it (null capabilities) before that, so a read can name a network it no longer describes.
+    // A network the read cannot describe, or the one just lost, is not a present default: drop it
+    // (current = null) and publish Absent, so the state never rests on a network being torn down.
+    private fun readDefault(lost: Network? = null) {
         val manager = cm ?: return
         val requested = revision
         SystemCalls.submit {
-            val network = manager.activeNetwork
-            val next = defaultRoute(network, network?.let(manager::getNetworkCapabilities))
-            main.post { if (!closed && requested == revision) publish(network, next) }
+            val network = manager.activeNetwork?.takeUnless { it == lost }
+            val caps = network?.let(manager::getNetworkCapabilities)
+            main.post {
+                if (!closed && requested == revision) {
+                    if (caps == null) publish(null, DefaultRoute.Absent) else publish(network, defaultRoute(network, caps))
+                }
+            }
         }
     }
 
@@ -66,7 +79,7 @@ internal class DefaultNetwork(context: Context, private val returned: () -> Unit
         override fun onLost(network: Network) {
             if (closed || (current != network && route != DefaultRoute.Unknown)) return
             revision++
-            readDefault()
+            readDefault(network)
         }
     }
 

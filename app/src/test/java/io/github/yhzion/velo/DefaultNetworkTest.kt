@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
 import java.util.concurrent.CountDownLatch
@@ -124,6 +125,63 @@ class DefaultNetworkTest {
             main.idle()
             assertEquals(DefaultRoute.Ethernet, watcher.route)
             assertEquals(0, wakes)
+        } finally {
+            watcher.close()
+            flushSystem()
+        }
+    }
+
+    // The service delivers a loss while it still reports that network as the default, and stops describing
+    // the network (null capabilities) before it stops reporting it: the read that follows the loss must not
+    // rest on a network the system no longer describes, or a later return can never dial.
+    @Test fun aLossThatStillNamesAnUndescribedNetworkReadsOffline() {
+        val wifi = active(ConnectivityManager.TYPE_WIFI)
+        system.setNetworkCapabilities(wifi, caps(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        var wakes = 0
+        val watcher = DefaultNetwork(context) { wakes++ }
+        try {
+            flushSystem()
+            assertEquals(DefaultRoute.Wifi, watcher.route)
+            val callback = system.networkCallbacks.single()
+            system.setNetworkCapabilities(wifi, null) // The teardown drops the description first.
+            callback.onLost(wifi)
+            flushSystem()
+            assertEquals(DefaultRoute.Absent, watcher.route)
+            assertTrue(watcher.noNetwork)
+            assertEquals(0, wakes)
+            val newWifi = ShadowNetwork.newInstance(101)
+            callback.onAvailable(newWifi)
+            assertEquals(DefaultRoute.Other, watcher.route)
+            assertEquals(1, wakes)
+            callback.onLost(wifi) // Late: this loss belongs to the old default.
+            callback.onAvailable(newWifi)
+            flushSystem()
+            assertEquals(DefaultRoute.Other, watcher.route)
+            assertFalse(watcher.noNetwork)
+            assertEquals(1, wakes)
+        } finally {
+            watcher.close()
+            flushSystem()
+        }
+        assertTrue(system.networkCallbacks.isEmpty())
+    }
+
+    @Test fun aLostButStillDescribedNetworkReadsOffline() {
+        val wifi = active(ConnectivityManager.TYPE_WIFI)
+        system.setNetworkCapabilities(wifi, caps(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        var wakes = 0
+        val watcher = DefaultNetwork(context) { wakes++ }
+        try {
+            flushSystem()
+            assertEquals(DefaultRoute.Wifi, watcher.route)
+            val callback = system.networkCallbacks.single()
+            callback.onLost(wifi) // Still named and described while the service clears its default.
+            flushSystem()
+            assertEquals(DefaultRoute.Absent, watcher.route)
+            assertTrue(watcher.noNetwork)
+            assertEquals(0, wakes)
+            callback.onAvailable(ShadowNetwork.newInstance(101))
+            assertEquals(1, wakes)
         } finally {
             watcher.close()
             flushSystem()
