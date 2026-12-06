@@ -315,21 +315,35 @@ internal fun Workspace(
         return taken
     }
 
+    val closeOffers = app.closeOffers
+    var closeNotice by remember { mutableStateOf<ClosedNotice<HostConnection>?>(null) }
+
     /**
-     * Close [target] on [c] now. When that changes what the panes show ([closeChangesThePanes]:
-     * the shown tab, the shown session, a pane) the rule of [showing] applies; closing anything else
-     * edits the sidebar's list, which stays open.
+     * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
+     * it can be asked for (#631). When that changes what the panes show ([closeChangesThePanes]: the shown tab, the
+     * shown session, a pane) the rule of [showing] applies; closing anything else edits the sidebar's list, which stays
+     * open.
      */
     fun close(c: HostConnection, target: CloseTarget) {
         if ((target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
+        // Named while the state still holds what closes.
+        val noticeText = closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
-        when (target) {
+        val receipt = when (target) {
             is CloseTarget.Pane -> c.op("close", "block" to target.block)
             is CloseTarget.LastPane -> c.op("closeLastPane", "session" to target.session, "window" to target.tab, "block" to target.block)
             is CloseTarget.Tab -> c.op("closeWindow", "session" to target.session, "window" to target.tab)
             is CloseTarget.Session -> c.op("closeSession", "session" to target.session)
         }
+        closeOffers.closed(c, receipt, noticeText)?.let { closeNotice = it }
         if (seen) showing {}()
+    }
+
+    // Read the owner and capability at dispatch, not at the last composition.
+    fun activeCloseId() = if (app.active === conn && app.removed == null && conn.connected) conn.state.undoCloseId else 0L
+    fun activeUndo() = closeOffers.offered(conn, activeCloseId())
+    fun undoClose(offer: ClosedNotice<HostConnection>) {
+        if (offer.conn === conn) closeOffers.undo(offer, activeCloseId()) { c, id -> c.op("undoClose", "request" to id) }
     }
     fun askToClose(target: CloseTarget) {
         if (closeQuestion(conn.state, target) != null) confirm = Confirm(conn, target)
@@ -358,8 +372,8 @@ internal fun Workspace(
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
-     * other close control, unasked when it holds only a shell (after a while for Undo, #228), else
-     * after asking ([closeTabQuestion]). When nothing closes, the card comes back.
+     * other close control, unasked when it holds only a shell, else after asking
+     * ([closeTabQuestion]). When nothing closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
         val session = conn.state.session
@@ -367,7 +381,7 @@ internal fun Workspace(
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
         val target = CloseTarget.Tab(row.session, row.tab)
         if (closeTabQuestion(row.name, row.program, row.panes, row.minimized) == null) {
-            // Nobody is asked, so the close waits a while for Undo before it is sent (#228).
+            // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
                 // Asked again when it is sent: meanwhile a program may have started in the tab.
                 val now = tabOf(conn.state, row.session, id)
@@ -745,6 +759,13 @@ internal fun Workspace(
                 { focused?.let { movePaneToward(it, direction) } }
             } else null
         }
+        // Ctrl+Shift+Z asks for what was closed last back (#631). Only while an undo can be asked for: else the key is
+        // not claimed, and Z follows its usual route.
+        input.onUndoCloseShortcut = {
+            val offer = activeUndo()
+            if (undoCloseChord(overlayOpen || settingsOpen || panesHidden, conn.connected, offer != null) && offer != null)
+                offer to { undoClose(offer) } else null
+        }
         input.onPasteQuestion = { keyboardPaste = it }
         // A key a tap gesture sends is felt as a key bar key is (#309).
         input.onTapKey = { haptic() }
@@ -1054,7 +1075,7 @@ internal fun Workspace(
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
                                     grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
-                                    // A card flown away replaces the move's notice: its own Undo (#228) shows in the same place.
+                                    // A card flown away replaces the move's notice: what comes next is its close's.
                                     onDismiss = { id ->
                                         moveNotice = null
                                         closeFlownTab(id)
@@ -1180,6 +1201,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
+                UndoCloseNotice(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1278,7 +1300,7 @@ internal fun Workspace(
                     },
                     onOpen = { overview.openWheel(windows.map { it.slot })?.let { drumWindows(it, windows) } },
                     onTurn = overview::turnWheel,
-                    onPick = { w -> overview.pickWheel(w.slot, select = w.id != state.window) },
+                    onPick = { w -> overview.pickWheel(w.slot, select = true) },
                     // A screen reader's step shows the window at once: a tab of the shown session as before, another one
                     // with its session and its remote ([OverviewState.land]).
                     onSelect = { w ->
@@ -1307,8 +1329,10 @@ internal fun Workspace(
         val zoomed = pane != null && window?.zoomed == pane
         val tab = shownTab(state)
         val session = state.session
+        val undo = activeUndo()
         val units = PaletteUnits(
             saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected,
+            canUndoClose = undo != null,
             session = state.session != null, tab = tab != null, pane = pane != null, paneCount = paneCount, floating = floating, zoomed = zoomed,
             hasTiledPane = window?.layout != null, canReconnect = mark.canReconnect, capsuleCorner = shownCorner(s.capsuleCorner),
             tabForward = tab?.let { tabStep(sessionTabOrder(state, it.session), it.tab, true) } != null,
@@ -1363,6 +1387,7 @@ internal fun Workspace(
                 is PaletteAction.MoveCapsules -> s.saveCapsuleCorner(action.corner)
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
+                PaletteAction.UndoClose -> undo?.let(::undoClose)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }

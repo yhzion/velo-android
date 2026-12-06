@@ -9,6 +9,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
+- Undo Close brings back your last closed pane, tab or session with its programs running. The palette and Ctrl+Shift+Z still work when you return to the workspace, even after closing the last session.
 
 ## 2.28.0 - 2026-12-06
 

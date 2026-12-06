@@ -604,6 +604,80 @@ const DockTab = struct {
     before: ?[]u8 = null,
 };
 
+/// A close a person made on this control connection, which the server keeps running, out
+/// of every view, so that `client.undo_close` brings it back with the same ids (#631). The
+/// server's history holds the closes before it too; Velo keeps the last one alone.
+const KeptClose = struct {
+    /// The session of what was closed. Owned.
+    session: []u8,
+    /// The blocks the server holds, as the core's view of the session drew them: a pane's,
+    /// a tab's, or none of a destroyed session (the server sends no `block_closed` for
+    /// what it held). Each `block_closed` of one takes it out, and the last ends what can
+    /// be undone (`blockClosed`). Owned.
+    blocks: std.ArrayList([]u8) = .empty,
+    /// The request that closed: answered with an error, nothing was closed.
+    request: u64,
+    /// A session was destroyed. Its `session_destroyed` came with the destroy, and the
+    /// session it brings back is attached to no client (`sessionBack`).
+    destroyed: bool = false,
+    /// The session destroyed was shown: shown again when the undo brings it back.
+    shown: bool = false,
+    /// When the close was queued (`ds.nowMs`): the server's hold ends a fixed time after it,
+    /// also where nothing says so (`undoHoldOver`).
+    sent_ms: i64,
+    /// The sessions a person chose before the close (`Core.explicit_selects`): one chosen since
+    /// means they moved away from the session the close destroyed.
+    selects: u64,
+    /// The request of `client.undo_close` sent for this close, once asked; 0 before. Asked for
+    /// no more, whatever its answer.
+    undo_request: u64 = 0,
+    invalid: bool = false, // Its blocks or session went before the close answer.
+
+    fn deinit(self: *KeptClose, gpa: Allocator) void {
+        for (self.blocks.items) |id| gpa.free(id);
+        self.blocks.deinit(gpa);
+        gpa.free(self.session);
+    }
+};
+
+/// What a person closed, for `KeptClose.blocks`: a pane, a tab (each block it holds), or a
+/// whole session (no block is followed).
+const Closed = union(enum) { pane: model.Id, tab: model.Id, session };
+
+/// How long the server holds a close for an undo (#631): 60 s measured on 1.0.1 and 1.0.2-preview.1,
+/// and a second for the close's way there. Where nothing says the hold ended (a destroyed session,
+/// a tab whose blocks the core does not know) the kept close ends by it.
+pub const undo_hold_ms: i64 = 61_000;
+
+/// An undo asked for, the pending entry of its request (`Pending.undo_close`): all its answer
+/// needs, whatever became of the close it is for (#631). A close made after it replaces the kept
+/// one, so the answer must not read that. Owned by its pending entry.
+const UndoAsk = struct {
+    /// The request of the close this asks for, which names the kept close that is still its own.
+    close: u64,
+    /// The session what was closed is of. Owned.
+    session: []u8,
+    /// A destroyed session comes back attached to no client, and at revision 22 no event says so.
+    destroyed: bool,
+    /// The session was shown when it was destroyed, and the sessions a person chose then: shown
+    /// again unless they chose another since.
+    shown: bool,
+    selects: u64,
+
+    fn create(gpa: Allocator, kept: *const KeptClose) Allocator.Error!*UndoAsk {
+        const session = try gpa.dupe(u8, kept.session);
+        errdefer gpa.free(session);
+        const sent = try gpa.create(UndoAsk);
+        sent.* = .{ .close = kept.request, .session = session, .destroyed = kept.destroyed, .shown = kept.shown, .selects = kept.selects };
+        return sent;
+    }
+
+    fn free(self: *UndoAsk, gpa: Allocator) void {
+        gpa.free(self.session);
+        gpa.destroy(self);
+    }
+};
+
 /// A `client.url.open` request the core keeps until it knows that its caller still waits
 /// (`UrlOpen.Gate.check`). Owned.
 const UrlKept = struct {
@@ -753,6 +827,8 @@ const Pending = union(enum) {
     entry_title: TitleRequest,
     /// A close or destroy: a target that is already gone is no error.
     close,
+    /// `client.undo_close` of intent `undoClose` (#631): a `not_found` is no error either. Owned.
+    undo_close: *UndoAsk,
     /// A user intent: only its error matters.
     command,
     /// `session.resize_layer` of a floating layer's move or resize: its answer sends the box
@@ -1243,6 +1319,24 @@ pub const Core = struct {
     /// once the session is newer (`undoMove`). Null until a move completes on this
     /// connection and selection, and again from the next move or Undo: an Undo has no redo.
     undo_revision: ?i64 = null,
+    /// The close a person made last on this control connection, which the server keeps for
+    /// `client.undo_close` (#631), and `undoCloseAvailable` says is kept: null once nothing
+    /// can be asked for. A new connection's history is empty (`clearLink`).
+    kept_close: ?KeptClose = null,
+    // Captured at send time, not offers until the server answers. Request order, not answer order,
+    // determines the latest successful close on this control connection.
+    pending_closes: std.ArrayList(KeptClose) = .empty,
+    last_close_sent: u64 = 0,
+    last_close_confirmed: u64 = 0,
+    /// The destroyed session `client.undo_close` brought back, which was shown when it went:
+    /// shown again by the list answer that names it (`showUndone`). Owned.
+    undo_show: ?[]u8 = null,
+    /// Ignore a pre-restore session list delivered after a fresher list.
+    last_list_answer: u64 = 0,
+    last_undo_shown: u64 = 0,
+    /// The sessions a person chose, one count for all (`showAsked`). A close remembers it, so
+    /// that an undo shows its session again only while nobody chose another since.
+    explicit_selects: u64 = 0,
     /// What is kept of the `session.resize_layer` requests of a floating layer, by layer id
     /// (owned keys): the box this device asked last while the held view may not show it,
     /// which the layer's next move or resize builds on, and the one request of the layer
@@ -1499,11 +1593,14 @@ pub const Core = struct {
         self.lock.lock();
         defer self.release();
         if (self.quit or session.len == 0) return;
-        if (self.isSelected(session)) return self.askShownAgain();
+        if (self.isSelected(session)) {
+            self.selectionAsked();
+            return self.askShownAgain();
+        }
         // Before the list is known this is a wish; the bootstrap answer decides.
         if (self.ready and !self.exists(session)) return;
         self.auto_pick = true;
-        self.show(session);
+        self.showAsked(session);
     }
 
     /// The blocks of sessions the core does not show that the app draws now, as
@@ -1599,13 +1696,25 @@ pub const Core = struct {
 
     /// A user intent as JSON (see `protocol.parseIntent`).
     pub fn command(self: *Core, text: []const u8) void {
+        _ = self.commandWithReceipt(text);
+    }
+
+    /// The request ID of the undoable close queued by this command, or zero. Read under the
+    /// command lock: another command or link cannot intervene. next_id never resets on reconnect.
+    pub fn commandWithReceipt(self: *Core, text: []const u8) u64 {
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
         const intent = protocol.parseIntent(arena.allocator(), text) catch .unknown;
 
         self.lock.lock();
         defer self.release();
-        if (self.quit) return;
+        if (self.quit) return 0;
+        const first_request = self.next_id;
+        self.commandLocked(intent);
+        return if (self.last_close_sent >= first_request) self.last_close_sent else 0;
+    }
+
+    fn commandLocked(self: *Core, intent: protocol.Intent) void {
         const gpa = self.gpa;
         switch (intent) {
             .focus, .select_window, .new_window, .new_session, .split, .close, .close_last_pane, .close_window, .close_session => self.invalidateComposerLocked(),
@@ -1637,6 +1746,7 @@ pub const Core = struct {
                 while (pending.next()) |p| {
                     if (p.* == .create_session) p.create_session = false;
                 }
+                self.selectionAsked();
                 self.auto_pick = false;
                 // Parked: with no session selected the only panes and streams left are
                 // those of demanded blocks. Every attachment stays (#505), and every
@@ -1646,6 +1756,7 @@ pub const Core = struct {
             .resume_session => |preferred| {
                 // Choose under the same lock as session_destroyed and session.list.
                 if (self.selected != null) return;
+                self.selectionAsked();
                 self.auto_pick = true;
                 if (preferred) |id| {
                     if (!self.ready or self.listed(id)) return self.show(id);
@@ -1691,15 +1802,16 @@ pub const Core = struct {
                 self.sendCommand(protocol.methods.zoomBlock, protocol.zoomBlock(gpa, session, block, true)),
             .unzoom => |block| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.zoomBlock, protocol.zoomBlock(gpa, session, block, false)),
+            // A person's close is kept by the server for an undo (#631).
             .close => |block| if (self.sessionForCommand()) |session|
-                self.sendCommand(protocol.methods.closeBlock, protocol.closeBlock(gpa, session, block)),
+                self.sendClose(session, protocol.methods.closeBlock, protocol.blockClose(gpa, session, block, true, self.closeHold()), .command, .{ .pane = block }),
             .close_last_pane => |target| {
                 if (!self.isSelected(target.session)) return;
                 const view = self.view orelse return;
                 for (view.windows) |w| {
                     if (!std.mem.eql(u8, w.id, target.window)) continue;
                     if (!w.minimized and w.blocks.len == 1 and std.mem.eql(u8, w.blocks[0].id, target.block)) {
-                        self.sendFor(target.session, protocol.methods.closeBlock, protocol.closeBlockAllowLast(gpa, target.session, target.block), .close);
+                        self.sendClose(target.session, protocol.methods.closeBlock, protocol.blockClose(gpa, target.session, target.block, false, self.closeHold()), .close, .{ .pane = target.block });
                     }
                     break;
                 }
@@ -1733,7 +1845,10 @@ pub const Core = struct {
                 // is shown first (`sessionFor`), which asks for its screen.
                 const shown = if (s.session) |named| self.isSelected(named) else true;
                 const session = self.sessionFor(s.session) orelse return;
-                if (shown) self.askShownAgain();
+                if (shown) {
+                    self.selectionAsked();
+                    self.askShownAgain();
+                }
                 const call = protocol.focusWindow(gpa, session, s.window) catch return;
                 if (!pick) return self.sendCommand(protocol.methods.focusWindow, call);
                 self.picked_serial += 1;
@@ -1749,7 +1864,7 @@ pub const Core = struct {
                 self.picked = next;
                 self.keepPicked();
             },
-            .close_window => |c| self.sendFor(c.session, protocol.methods.closeWindow, protocol.closeWindow(gpa, c.session, c.window), .close),
+            .close_window => |c| self.sendClose(c.session, protocol.methods.closeWindow, protocol.windowClose(gpa, c.session, c.window, self.closeHold()), .close, .{ .tab = c.window }),
             // The answer's revision tells whether the tab strip changed, so the view is
             // read at once instead of waiting for the server's event (see `sessionRevision`).
             .move_window => |m| {
@@ -1757,13 +1872,14 @@ pub const Core = struct {
                 self.sendFor(m.session, protocol.methods.moveWindow, protocol.moveWindow(gpa, m.session, m.window, m.before), .{ .window_moved = owned });
             },
             .transfer_window => |m| self.transferWindow(m.session, m.window, m.to) catch self.noteError("internal", "could not send the tab move"),
-            .close_session => |session| self.sendFor(session, protocol.methods.destroySession, protocol.destroySession(gpa, session), .close),
+            .close_session => |session| self.sendClose(session, protocol.methods.destroySession, protocol.sessionDestroy(gpa, session, self.closeHold()), .close, .session),
             .rename_session => |r| self.sendFor(r.session, protocol.methods.setSessionLabel, protocol.setSessionLabel(gpa, r.session, r.label), .command),
             .rename_window => |r| self.sendFor(r.session, protocol.methods.setWindowLabel, protocol.setWindowLabel(gpa, r.session, r.window, r.label), .command),
             // Any session, selected or not: the bootstrap's event scope lets this connection
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),
             .url_opened => |o| self.urlOpened(o.call, o.outcome, o.detail),
+            .undo_close => |request| self.undoClose(request),
         }
     }
 
@@ -3679,6 +3795,9 @@ pub const Core = struct {
             .server = self.server,
             .account = self.account,
             .can_transfer_window = self.ready and self.canTransferWindow(),
+            .confirmed_close_id = self.last_close_confirmed,
+            .undo_close_id = self.undoCloseId(),
+            .settled_close_id = if (self.pending_closes.items.len == 0) self.last_close_sent else 0,
             .server_version = if (self.status == .connected and self.ready and self.server_version.len > 0) self.server_version else null,
             .control_api_revision = if (self.status == .connected and self.ready) self.control_api_revision else null,
             .server_commit = if (self.status == .connected and self.ready and self.server_commit.len > 0) self.server_commit else null,
@@ -4165,6 +4284,8 @@ pub const Core = struct {
     pub fn watchLink(self: *Core, now: i64) Watch {
         const quiet = now - self.last_rx_ms;
         if (quiet >= link_dead_ms) return .drop;
+        // The hold on a kept close is over and nothing said so (#631): said now, once.
+        if (self.undoHoldOver(now)) return .deliver;
         if (quiet >= link_probe_ms and self.ready and !self.probed) {
             self.probed = true;
             self.requestList();
@@ -4175,6 +4296,8 @@ pub const Core = struct {
         if (self.loseFloating(now)) return .deliver;
         if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
+        // And until the hold on a kept close ends, for the writer to wake once.
+        if (self.undoHoldLeft(now)) |left| next = @min(next, left);
         // Only while a request is awaited: at its time, and once the server read it.
         if (self.awaitedLostIn(now)) |left| next = @min(next, left);
         // And while a layer's box is on its way: the state draws it until its answer is lost (#675).
@@ -4226,6 +4349,12 @@ pub const Core = struct {
         self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
+        // A new connection has an empty history of closes (#631).
+        self.clearPendingCloses();
+        self.endUndoClose();
+        self.freeUndoShow();
+        self.last_list_answer = 0;
+        self.last_undo_shown = 0;
         // Their answers come no more, and the server may never have had them.
         self.forgetAllAsked();
         self.awaited.clearRetainingCapacity();
@@ -4272,6 +4401,7 @@ pub const Core = struct {
                 gpa.free(question.cwd);
             },
             .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
+            .undo_close => |sent| sent.free(gpa),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -4379,7 +4509,7 @@ pub const Core = struct {
         if (!self.exists(session)) return null;
         if (!self.isSelected(session)) {
             self.auto_pick = true;
-            self.show(session);
+            self.showAsked(session);
         }
         return self.selected;
     }
@@ -4389,16 +4519,38 @@ pub const Core = struct {
     /// `pending` may own memory: it is freed here whenever nothing is sent.
     fn sendFor(self: *Core, session: []const u8, method: []const u8, payload: Allocator.Error![]u8, pending: Pending) void {
         const text = payload catch return freePending(self.gpa, pending);
+        if (!self.sendForText(session, method, text, pending)) freePending(self.gpa, pending);
+    }
+
+    /// `sendFor` with the payload built: `text` (owned) goes out as `pending` once `session`
+    /// exists for this core, else it is freed. Whether it was queued.
+    fn sendForText(self: *Core, session: []const u8, method: []const u8, text: []u8, pending: Pending) bool {
         if (!self.ready) {
             self.gpa.free(text);
-            freePending(self.gpa, pending);
-            return self.noteError("not_connected", "not connected to the server");
+            self.noteError("not_connected", "not connected to the server");
+            return false;
         }
         if (!self.exists(session)) {
             self.gpa.free(text);
-            return freePending(self.gpa, pending);
+            return false;
         }
-        if (!self.sendRequest(method, text, pending)) freePending(self.gpa, pending);
+        return self.sendRequest(method, text, pending);
+    }
+
+    fn closeHold(self: *const Core) protocol.CloseHold {
+        return .negotiated(self.control_api_revision);
+    }
+
+    /// Older connections still close normally, without an unknown payload field or an undo offer.
+    fn sendClose(self: *Core, session: []const u8, method: []const u8, payload: Allocator.Error![]u8, pending: Pending, closed: Closed) void {
+        if (self.closeHold() == .none) return self.sendFor(session, method, payload, pending);
+        const text = payload catch return;
+        const request = self.next_id;
+        if (self.sendForText(session, method, text, pending)) self.keptForUndo(request, session, closed) catch {
+            // The wire call is already queued. If we cannot track it, no older close is safe.
+            self.clearPendingCloses();
+            self.endUndoClose();
+        };
     }
 
     fn transferWindow(self: *Core, from: []const u8, window: []const u8, to: []const u8) Allocator.Error!void {
@@ -4733,11 +4885,15 @@ pub const Core = struct {
             },
             .list => {
                 if (err) |e| return self.noteResponseError(e);
+                if (request_id < self.last_list_answer) return;
+                self.last_list_answer = request_id;
                 self.setSessions(model.get(payload orelse .null, "sessions"));
                 self.pickSession();
                 self.syncAttachments();
                 // A view asked for on this connection is not asked for again.
                 self.syncFollows();
+                // The list names the session an undo brought back, if that is the one to show again (#631).
+                self.showUndone();
             },
             .view => |gen| {
                 // Of a session shown before: the flag is the newer request's (`clearView`).
@@ -4845,7 +5001,7 @@ pub const Core = struct {
                 // Its `session_created` attaches one that is not shown.
                 if (attach_on_success) {
                     self.auto_pick = true;
-                    self.show(id);
+                    self.showAsked(id);
                 }
                 // A fenced core let the `session_created` of this session pass unread.
                 if (self.fence_prefix.len > 0) self.requestList();
@@ -4987,8 +5143,35 @@ pub const Core = struct {
                 if (err != null or q.revision != lead.title_revision) return;
                 if (model.str(model.get(payload orelse .null, "title"))) |title| _ = self.setTitle(&lead.title, title);
             },
-            .close => if (err) |e| self.noteCloseError(e),
-            .command => if (err) |e| self.noteResponseError(e),
+            // A close that failed closed nothing: nothing is held for an undo (#631).
+            .close, .command => {
+                self.closeAnswered(request_id, err == null);
+                if (err) |e| {
+                    if (pending == .close) self.noteCloseError(e) else self.noteResponseError(e);
+                }
+            },
+            // The answer of an undo carries all it needs (`UndoAsk`): it is for the close it asked
+            // for. One made after that replaced the kept close, and is left as it is (#631).
+            .undo_close => |sent| {
+                const own = if (self.kept_close) |kept| kept.undo_request == request_id else false;
+                // `not_found`: nothing was held, so nothing changed and nothing is said.
+                if (err) |e| {
+                    if (!std.mem.eql(u8, e.code, "not_found")) self.noteResponseError(e);
+                    if (own) self.endUndoClose();
+                    return;
+                }
+                // The answer names what came back. A destroyed session comes back attached to
+                // no client, and at revision 22 no event says it is back: it is asked for
+                // again (`sessionBack`), and shown again when it was the session shown and the
+                // person chose no other since.
+                if (sent.destroyed) {
+                    const back = protocol.undoCloseAnswer(payload orelse .null);
+                    const session = if (back) |b| b.session else sent.session;
+                    if (std.mem.eql(u8, session, sent.session))
+                        self.sessionBack(session, sent.shown and sent.selects == self.explicit_selects, sent.close);
+                }
+                if (own) self.endUndoClose();
+            },
             .layer_box => {
                 self.layerBoxAnswered(request_id, payload);
                 if (err) |e| self.noteResponseError(e);
@@ -5137,6 +5320,7 @@ pub const Core = struct {
             session_view_changed,
             block_owner_changed,
             block_event,
+            block_closed,
             event_dropped,
         };
         const kind = std.meta.stringToEnum(Kind, kind_name) orelse return;
@@ -5176,6 +5360,10 @@ pub const Core = struct {
             .session_moved => self.requestList(),
             .session_destroyed => {
                 const gone = session orelse return self.requestList();
+                // What the server kept of this session for an undo is freed with it, a session
+                // it keeps for an undo excepted: to every client that one is destroyed all the
+                // same (#631).
+                self.keptSessionGone(gone);
                 // Shown here at once; the list answer confirms it.
                 const next = if (mine and self.auto_pick) neighbour(self.sessions.items, gone) else null;
                 // Forgotten: there is nothing left to detach from.
@@ -5207,6 +5395,9 @@ pub const Core = struct {
                 };
                 self.sessionRevision(session orelse return, revision);
             },
+            // The server freed a block. One it kept for an undo sends this only at the end of
+            // its hold (#631).
+            .block_closed => self.blockClosed(session, payload),
             .event_dropped => if (session == null) {
                 if (!std.mem.eql(u8, model.str(model.get(payload, "event_type")) orelse "", "hosts_changed"))
                     self.requestList();
@@ -5245,6 +5436,200 @@ pub const Core = struct {
             // brings the view, and `installView` compares it with `want_revision`.
             self.adopt();
         }
+    }
+
+    // ---------------------------------------------------------- undo a close (#631)
+    //
+    // A person's close requests a 60-second hold using the negotiated revision's field. The
+    // server keeps the programs running outside the view. `client.undo_close` restores the same
+    // IDs. The history belongs to the control connection: a new connection has none.
+    // The core keeps the last such close (`kept_close`) and the state says whether an
+    // undo can be asked for now (`undoCloseAvailable`); Velo offers no redo.
+
+    /// Capture the target while the view still contains it. Queueing the request suspends Undo;
+    /// it does not commit the close or discard the previous successful hold.
+    fn keptForUndo(self: *Core, request: u64, session: []const u8, closed: Closed) Allocator.Error!void {
+        const gpa = self.gpa;
+        const owner = try gpa.dupe(u8, session);
+        errdefer gpa.free(owner);
+        var blocks: std.ArrayList([]u8) = .empty;
+        errdefer {
+            for (blocks.items) |id| gpa.free(id);
+            blocks.deinit(gpa);
+        }
+        switch (closed) {
+            .pane => |block| {
+                try blocks.ensureUnusedCapacity(gpa, 1);
+                blocks.appendAssumeCapacity(try gpa.dupe(u8, block));
+            },
+            .tab => |window| if (self.viewOf(session)) |view| for (view.windows) |w| {
+                if (!std.mem.eql(u8, w.id, window)) continue;
+                try blocks.ensureUnusedCapacity(gpa, w.blocks.len + w.hidden.len);
+                for (w.blocks) |b| blocks.appendAssumeCapacity(try gpa.dupe(u8, b.id));
+                for (w.hidden) |b| blocks.appendAssumeCapacity(try gpa.dupe(u8, b.id));
+            },
+            .session => {},
+        }
+        const destroyed = closed == .session;
+        try self.pending_closes.append(gpa, .{
+            .session = owner,
+            .blocks = blocks,
+            .request = request,
+            .destroyed = destroyed,
+            .shown = destroyed and self.isSelected(session),
+            .sent_ms = ds.nowMs(self.io),
+            .selects = self.explicit_selects,
+        });
+        self.last_close_sent = request;
+        self.dirty = true;
+    }
+
+    /// Nothing is kept for `client.undo_close` any more: the undo was answered, nothing was
+    /// closed, the hold ended, or the session or the link went (#631).
+    fn endUndoClose(self: *Core) void {
+        if (self.kept_close) |*kept| kept.deinit(self.gpa);
+        self.kept_close = null;
+        self.dirty = true;
+    }
+
+    /// The Android owner is being destroyed. Stop accepting close answers and return its final
+    /// success watermark under the same lock, even if its last state has not reached main.
+    pub fn retireCloses(self: *Core) u64 {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.clearPendingCloses();
+        self.endUndoClose();
+        return self.last_close_confirmed;
+    }
+
+    fn clearPendingCloses(self: *Core) void {
+        for (self.pending_closes.items) |*k| k.deinit(self.gpa);
+        self.pending_closes.deinit(self.gpa);
+        self.pending_closes = .empty;
+    }
+
+    fn undoCloseId(self: *const Core) u64 {
+        if (self.pending_closes.items.len != 0) return 0;
+        const kept = self.kept_close orelse return 0;
+        return if (kept.undo_request == 0) kept.request else 0;
+    }
+
+    /// Intent `undoClose`: `client.undo_close`, on the connection that made the close. From
+    /// here nothing is asked for, whatever the answer: the closes the server's history holds
+    /// before this one stay there.
+    fn undoClose(self: *Core, request: u64) void {
+        _ = self.undoHoldOver(ds.nowMs(self.io));
+        if (self.undoCloseId() != request) return;
+        const kept = &self.kept_close.?;
+        const sent = UndoAsk.create(self.gpa, kept) catch return;
+        const payload = protocol.clientUndoClose(self.gpa) catch return sent.free(self.gpa);
+        kept.undo_request = self.next_id;
+        if (!self.sendRequest(protocol.methods.clientUndoClose, payload, .{ .undo_close = sent })) {
+            kept.undo_request = 0;
+            return sent.free(self.gpa);
+        }
+        self.dirty = true;
+    }
+
+    /// The hold on the kept close is over at `now` and nothing else ended it: a destroyed
+    /// session and a tab of unknown blocks send no `block_closed` (#631). It is let go, and
+    /// the state says so.
+    fn undoHoldOver(self: *Core, now: i64) bool {
+        var ended = false;
+        if (self.kept_close) |k| if (now - k.sent_ms >= undo_hold_ms) {
+            self.endUndoClose();
+            ended = true;
+        };
+        // Entries are in send order: by this deadline all older fallback holds expired too.
+        while (self.pending_closes.items.len != 0 and now - self.pending_closes.items[0].sent_ms >= undo_hold_ms) {
+            var expired = self.pending_closes.orderedRemove(0);
+            expired.deinit(self.gpa);
+            self.dirty = true;
+            ended = true;
+        }
+        return ended;
+    }
+
+    fn undoHoldLeft(self: *const Core, now: i64) ?i64 {
+        const oldest = if (self.pending_closes.items.len > 0) self.pending_closes.items[0].sent_ms else std.math.maxInt(i64);
+        const start = if (self.kept_close) |k| @min(k.sent_ms, oldest) else oldest;
+        return if (start == std.math.maxInt(i64)) null else @max(0, start + undo_hold_ms - now);
+    }
+
+    fn closeAnswered(self: *Core, request: u64, success: bool) void {
+        for (self.pending_closes.items, 0..) |k, i| {
+            if (k.request != request) continue;
+            var answered = self.pending_closes.orderedRemove(i);
+            if (success and request > self.last_close_confirmed) {
+                self.last_close_confirmed = request;
+                self.endUndoClose();
+                if (!answered.invalid) self.kept_close = answered else answered.deinit(self.gpa);
+            } else answered.deinit(self.gpa);
+            _ = self.undoHoldOver(ds.nowMs(self.io));
+            self.dirty = true;
+            return;
+        }
+    }
+
+    /// `client.undo_close` brought the destroyed session `session` back (#631). To every
+    /// client it was destroyed, so none is attached to it, and at revision 22 no event says it
+    /// is back. It is asked for as a session that appears: the list, whose answer attaches it
+    /// again, and shows it again when it was the session shown (`shown`).
+    fn sessionBack(self: *Core, session: []const u8, shown: bool, request: u64) void {
+        self.requestList();
+        if (shown and request > self.last_undo_shown) {
+            self.last_undo_shown = request;
+            const copy = self.gpa.dupe(u8, session) catch return;
+            if (self.undo_show) |old| self.gpa.free(old);
+            self.undo_show = copy;
+        }
+    }
+
+    /// The list answer names the session an undo brought back, to show again (#631): shown
+    /// now, as it was when it was destroyed. A list that does not name it leaves the wish,
+    /// as one read before the undo may.
+    fn showUndone(self: *Core) void {
+        const session = self.undo_show orelse return;
+        if (!self.listed(session)) return;
+        // `show` reads the id, so the wish is let go once it has run.
+        defer self.freeUndoShow();
+        if (!self.isSelected(session)) self.show(session);
+    }
+
+    fn freeUndoShow(self: *Core) void {
+        if (self.undo_show) |old| self.gpa.free(old);
+        self.undo_show = null;
+    }
+
+    /// The server freed a block (`block_closed`) (#631). While it holds a block for
+    /// `client.undo_close` it sends none for it, so this ends the hold of a block it kept:
+    /// the last of them ends what can be undone.
+    fn blockClosed(self: *Core, session: ?[]const u8, payload: json.Value) void {
+        const owner = session orelse return;
+        const block = model.str(model.get(payload, "block_id")) orelse return;
+        for (self.pending_closes.items) |*k| removeHeldBlock(self.gpa, k, owner, block);
+        if (self.kept_close) |*k| {
+            removeHeldBlock(self.gpa, k, owner, block);
+            if (k.invalid) self.endUndoClose();
+        }
+    }
+
+    fn removeHeldBlock(gpa: Allocator, kept: *KeptClose, owner: []const u8, block: []const u8) void {
+        if (!std.mem.eql(u8, owner, kept.session)) return;
+        for (kept.blocks.items, 0..) |id, i| {
+            if (!std.mem.eql(u8, id, block)) continue;
+            gpa.free(kept.blocks.orderedRemove(i));
+            if (kept.blocks.items.len == 0) kept.invalid = true;
+            return;
+        }
+    }
+
+    fn keptSessionGone(self: *Core, session: []const u8) void {
+        for (self.pending_closes.items) |*k| {
+            if (!k.destroyed and std.mem.eql(u8, k.session, session)) k.invalid = true;
+        }
+        const kept = self.kept_close orelse return;
+        if (!kept.destroyed and std.mem.eql(u8, kept.session, session)) self.endUndoClose();
     }
 
     // ------------------------------------------------------- client actions (#546)
@@ -5788,6 +6173,18 @@ pub const Core = struct {
         } else if (v.revision < self.want_revision and !self.view_inflight) {
             self.requestView();
         }
+    }
+
+    /// A session the person chose (`selectSession`, an intent that names another session): counted,
+    /// so that an undo does not take its place again (`KeptClose.selects`).
+    fn showAsked(self: *Core, session: []const u8) void {
+        self.selectionAsked();
+        self.show(session);
+    }
+
+    fn selectionAsked(self: *Core) void {
+        self.explicit_selects += 1;
+        self.freeUndoShow();
     }
 
     /// Select `session` and show it. Not connected: the next bootstrap attaches it first.

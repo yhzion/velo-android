@@ -952,32 +952,6 @@ fun rowAnchor(tabs: List<String>, closing: Set<String>, anchor: String): Int {
 }
 
 /**
- * Whether a tab's close waits a while for Undo before it is sent (#228): only while the overview
- * is [inSight] to show the Undo note. Not the [lastTab]'s, whose close takes the overview away with
- * it, unless the overview [stays] after it (with the session strip, #247).
- */
-fun undoable(lastTab: Boolean, inSight: Boolean, stays: Boolean = false): Boolean =
-    (!lastTab || stays) && inSight
-
-/**
- * The close that waits for Undo, one at a time: another close, leaving the overview or the end of
- * its time sends it, and Undo takes it back. [T] is what would be sent.
- */
-class UndoSlot<T : Any> {
-    var waiting: T? = null
-        private set
-
-    /** [next] waits now: the close that waited before, to be sent at once. */
-    fun hold(next: T): T? = waiting.also { waiting = next }
-
-    /** The waiting close, to be sent or taken back; null when none waits. */
-    fun take(): T? = waiting.also { waiting = null }
-
-    /** The waiting close when it is the one [mine] picks out, else nothing. */
-    fun takeIf(mine: (T) -> Boolean): T? = waiting?.takeIf(mine)?.also { waiting = null }
-}
-
-/**
  * The places of a row of [tabs] cards: one more at its end for the new-tab card (#230), which
  * scrolls, centres and is tapped as a card is. Its place is the one after the last tab's.
  */

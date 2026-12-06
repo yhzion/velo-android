@@ -25,9 +25,10 @@ object VeloCore {
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
     @JvmStatic external fun requestState(core: Long)
+    @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
     @JvmStatic external fun selectSession(core: Long, sessionId: String)
-    @JvmStatic external fun command(core: Long, json: String)
+    @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)
     @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, name: String?, data: ByteArray?): String?
