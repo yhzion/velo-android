@@ -72,12 +72,12 @@ internal fun readComposerBytes(input: InputStream, reportedSize: Long?): ByteArr
     }
 }
 
-/** What the attach control's menu does: open the document picker for [mime], or take the attachment away. */
+/** What the attach control's menu does: open the document picker for [mime], or take a failed load away. */
 internal enum class AttachAction(val mime: String?) { Image("image/*"), File("*/*"), Remove(null) }
 
 /**
- * The attach control's menu. A draft holds one attachment, so choosing again replaces it;
- * Remove is there once a file is attached or its load failed ([ComposerDraft.removable]).
+ * The attach control's menu. A draft holds several attachments, so choosing again adds one;
+ * each attachment has its own Remove. Remove is here only for a load that failed ([ComposerDraft.removable]).
  */
 internal fun attachMenu(removable: Boolean): List<MenuItem<AttachAction>> = listOfNotNull(
     MenuItem(AttachAction.Image, "Image…"),
@@ -85,15 +85,21 @@ internal fun attachMenu(removable: Boolean): List<MenuItem<AttachAction>> = list
     if (removable) MenuItem(AttachAction.Remove, "Remove") else null,
 )
 
+/** [failure] of the send of [file], with the file's name said first. */
+internal fun failureOf(file: ComposerAttachment, failure: ComposerFailure): ComposerFailure =
+    ComposerFailure("${file.name} was not sent. ${failure.message}", failure.wroteNothing, failure.targetGone, failure.sent, failure.failedFile)
+
 /**
  * Main-thread state for one opening. A tap claims the draft synchronously, before calling the
  * transport. It ends [sent] (confirmed, shown for a moment), [stale], cancelled, or with a
- * [failure] that [mayHaveWritten]; none of these can be edited or sent again. A failure that
- * wrote nothing leaves the draft as it was, to edit and send again.
+ * [failure] that [mayHaveWritten]; none of these can be edited or sent again. A failure whose
+ * step wrote nothing leaves the rest of the draft, without the files sent before it, to edit and send again.
  */
 internal class ComposerDraft {
     var text by mutableStateOf("")
-    var attachment by mutableStateOf<ComposerAttachment?>(null)
+    /** The files, sent in this order before the text. */
+    var attachments by mutableStateOf<List<ComposerAttachment>>(emptyList())
+        private set
     var loading by mutableStateOf(false)
     var loadError by mutableStateOf<String?>(null)
     var stale by mutableStateOf(false)
@@ -114,9 +120,9 @@ internal class ComposerDraft {
     val mayHaveWritten get() = failure?.wroteNothing == false
     val editable get() = !closed && !sending && !sent && !mayHaveWritten && !stale
     val textProblem by androidx.compose.runtime.derivedStateOf { draftProblem(text) }
-    val ready get() = editable && !loading && loadError == null && textProblem == null && (text.isNotEmpty() || attachment != null)
-    /** There is a file, or a failed load that blocks Send, to take away. */
-    val removable get() = attachment != null || loadError != null
+    val ready get() = editable && !loading && loadError == null && textProblem == null && (text.isNotEmpty() || attachments.isNotEmpty())
+    /** A failed load, which blocks Send, to take away. */
+    val removable get() = loadError != null
     /** The pane cannot get the draft any more, but its text can still go to the clipboard. */
     val copyable get() = stale && !sent && !sending && text.isNotEmpty()
 
@@ -131,17 +137,22 @@ internal class ComposerDraft {
         return true
     }
 
-    /** The one result of a send: null confirms it, and only then is the draft cleared. */
+    /**
+     * The one result of a send: null confirms it, and only then is the draft cleared. A failure
+     * takes the files that went before it out of the draft, and names the file it failed on.
+     */
     fun finish(failure: ComposerFailure?) {
         if (!sending) return
         sending = false
         if (failure != null) {
-            this.failure = failure
+            val file = failure.failedFile?.let(attachments::getOrNull)
+            this.failure = if (file != null) failureOf(file, failure) else failure
+            attachments = attachments.drop(failure.sent)
             if (failure.targetGone) invalidate()
             return
         }
         sent = true
-        attachment = null
+        attachments = emptyList()
         text = ""
     }
 
@@ -172,7 +183,7 @@ internal class ComposerDraft {
             keep()
             return false
         }
-        if (sent || text.isEmpty() && attachment == null) {
+        if (sent || text.isEmpty() && attachments.isEmpty()) {
             cancel()
             return true
         }
@@ -191,17 +202,27 @@ internal class ComposerDraft {
         return true
     }
 
-    /** Takes the attachment or its failed load away. Not while it is loading or on its way. */
-    fun removeAttachment() {
+    /** Adds [file] after the others. Not once the draft can no longer change. */
+    fun attach(file: ComposerAttachment) {
+        if (editable) attachments += file
+    }
+
+    /** Takes [file] out of the draft. Not while a file is loading or the draft is on its way. */
+    fun removeAttachment(file: ComposerAttachment) {
         if (!editable || loading) return
-        attachment = null
+        attachments = attachments.filter { it !== file }
+    }
+
+    /** Takes a failed load away. Not while a file is loading or the draft is on its way. */
+    fun removeLoadError() {
+        if (!editable || loading) return
         loadError = null
     }
 
     fun cancel() {
         if (sending) return
         closed = true
-        attachment = null
+        attachments = emptyList()
         text = ""
     }
 }

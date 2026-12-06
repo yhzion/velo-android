@@ -50,7 +50,7 @@ data class TabRow(
     /** A pane-only row must not inherit a reminder on the enclosing tab. */
     val pane: Boolean = false,
 ) {
-    /** The shown tab's row carries an X; any other row shows Close after a left swipe. */
+    /** The shown tab's row carries an X; any other row shows Rename and Close after a left swipe ([TabSwipeRules]). */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
 }
 
@@ -533,6 +533,75 @@ fun closeTabQuestion(name: String, program: String, panes: Int, minimized: Boole
     }
 }
 
+/** [names] as [spoken] says them, or its first three and how many more: "vim, htop, less and 2 more". */
+private fun spokenShort(names: List<String>): String =
+    if (names.size <= 3) spoken(names) else names.take(3).joinToString(", ") + " and ${names.size - 3} more"
+
+/** What [programs] still run, as [closeTabQuestion] names them: not a shell, and not one not known (null or ""). */
+private fun stillRunning(programs: List<String?>): String? {
+    val named = programs.filterNotNull().filter { it.isNotEmpty() && !isShell(it) }.distinct()
+    return when {
+        named.isEmpty() -> null
+        named.size == 1 -> "${named[0]} is still running"
+        else -> "${spokenShort(named)} are still running"
+    }
+}
+
+/**
+ * What to ask before Close Other Tabs closes the tabs [others] (#663): them by name, each in “ ” (a name is free text
+ * and may hold a comma or "and"), and the programs they still run and their minimized panes as [closeTabQuestion]
+ * names them. Null when there is no other tab.
+ */
+fun closeOtherTabsQuestion(others: List<TabRow>): String? {
+    if (others.isEmpty()) return null
+    val names = spokenShort(others.map { "“${it.name}”" })
+    val what = if (others.size == 1) "the other tab, $names" else "the ${others.size} other tabs, $names"
+    val running = stillRunning(others.flatMap { listOf(it.program) + it.others })
+    val minimized = if (others.size == 1) "its minimized panes" else "their minimized panes"
+    return when {
+        others.none { it.minimized } -> if (running != null) "Close $what? $running." else "Close $what?"
+        running != null -> "Close $what? $running, and so are $minimized."
+        else -> "Close $what? ${minimized.replaceFirstChar(Char::uppercase)} are still running."
+    }
+}
+
+/**
+ * What to ask before Close Other Panes closes the other panes of a tab (#663), given what each of them runs
+ * ([programs], one per pane, null where it is not known): how many, and the programs still running, a shell not
+ * among them. [minimized] of them sit in minimized layers and run unseen: how many is said, as [closeOtherTabsQuestion]
+ * says a tab's minimized panes. Null when there is no other pane.
+ */
+fun closeOtherPanesQuestion(programs: List<String?>, minimized: Int = 0): String? {
+    if (programs.isEmpty()) return null
+    val one = programs.size == 1
+    val what = if (one) "the other pane" else "the ${programs.size} other panes"
+    val running = stillRunning(programs)
+    val end = if (one) "its process will end" else "their processes will end"
+    val unseen = when {
+        minimized <= 0 -> null
+        one -> "it is minimized"
+        minimized == 1 -> "1 of them is minimized"
+        else -> "$minimized of them are minimized"
+    }
+    return when {
+        unseen == null -> "Close $what? ${running ?: end.replaceFirstChar(Char::uppercase)}."
+        running != null -> "Close $what? $running, and $unseen."
+        else -> "Close $what? ${unseen.replaceFirstChar(Char::uppercase)}, and $end."
+    }
+}
+
+/** The tabs of [session] but [keep], in the session's order; null when [keep] is not one of them. */
+internal fun otherTabs(state: UiState, session: String, keep: String): List<TabRow>? {
+    val ids = sessionTabOrder(state, session).ifEmpty { if (session == state.session) state.windows.map { it.id } else emptyList() }
+    return if (keep in ids) ids.filter { it != keep }.mapNotNull { tabOf(state, session, it) } else null
+}
+
+/** The panes of [w] but [keep], drawn or minimized; null when [keep] is not one of them. */
+internal fun otherPanes(w: WindowInfo, keep: String): List<String>? {
+    val blocks = (tabBlocks(w) + w.minimizedBlocks).distinct()
+    return if (keep in blocks) blocks - keep else null
+}
+
 /**
  * What to ask before closing a session, always: how many tabs end with it. [tabs] null means
  * they are not known, so no number is claimed; 0 is a session that really has none.
@@ -544,12 +613,46 @@ fun closeSessionQuestion(label: String, tabs: Int?): String = when (tabs) {
     else -> "Close $label? $tabs tabs will end."
 }
 
+/** What closing a session's last tab does (Appearance › Interface › Closing last tab, #661); kept on this phone only. */
+enum class LastTabClose(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label on the control. */
+    val label: String,
+) {
+    KeepSession("keep", "Keep the session"), CloseSession("close", "Close the session");
+
+    companion object {
+        /** The choice a saved value stands for; a missing or unknown one is [KeepSession]. */
+        fun parse(value: String?): LastTabClose = entries.firstOrNull { it.saved == value } ?: KeepSession
+    }
+}
+
+/**
+ * What a person's close of the tab [tab] of [session] acts on. With [lastTab] at [LastTabClose.CloseSession] the
+ * session's only tab, as the state knows it now, stands for its session: the close asks the session's question
+ * ([closeSessionQuestion]) first, always, since another device may have added a tab meanwhile. Otherwise, and when
+ * the session's tabs are not known, it is the tab, asked about or not by [closeTabQuestion].
+ */
+fun tabCloseTarget(state: UiState, session: String, tab: String, lastTab: LastTabClose): CloseTarget {
+    if (lastTab == LastTabClose.CloseSession) {
+        val s = state.sessions.firstOrNull { it.id == session }
+        val tabs = s?.tabs?.map { it.id } ?: if (s != null && session == state.session) state.windows.map { it.id } else null
+        if (tabs == listOf(tab)) return CloseTarget.Session(session)
+    }
+    return CloseTarget.Tab(session, tab)
+}
+
 /** What a close acts on, by its ids: a pane, a tab of a session, or a session. */
 sealed interface CloseTarget {
     data class Pane(val block: String) : CloseTarget
     data class LastPane(val session: String, val tab: String, val block: String) : CloseTarget
     data class Tab(val session: String, val tab: String) : CloseTarget
     data class Session(val session: String) : CloseTarget
+    /** Every tab of [session] but [tab] (#663). */
+    data class OtherTabs(val session: String, val tab: String) : CloseTarget
+    /** Every pane of the tab [tab] of [session] but [block] (#663). */
+    data class OtherPanes(val session: String, val tab: String, val block: String) : CloseTarget
 }
 
 /**
@@ -579,6 +682,17 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
         ?.let { closeTabQuestion(it.name, it.program, it.panes, it.minimized, it.others, unread(it)) ?: "Close ${it.name}?" }
     is CloseTarget.Session -> state.sessions.firstOrNull { it.id == target.session }
         ?.let { closeSessionQuestion(it.label.ifEmpty { "Session" }, sessionTabs(state, it.id)) }
+    is CloseTarget.OtherTabs -> state.takeIf { it.status == "connected" }
+        ?.let { otherTabs(it, target.session, target.tab) }
+        ?.let(::closeOtherTabsQuestion)
+    is CloseTarget.OtherPanes -> state.windows.firstOrNull { it.id == target.tab }
+        ?.takeIf { state.status == "connected" && state.session == target.session }
+        ?.let { w ->
+            otherPanes(w, target.block)?.let { others ->
+                val drawn = tabBlocks(w)
+                closeOtherPanesQuestion(others.map { b -> state.blocks[b]?.let { programHint(it.icon, it.program) } }, others.count { it !in drawn })
+            }
+        }
 }
 
 /**
@@ -587,10 +701,11 @@ fun closeQuestion(state: UiState, target: CloseTarget, unread: (TabRow) -> Unrea
  * draws ([active]). Closing any other tab or session only edits the list, and the sidebar stays.
  */
 fun closeChangesThePanes(state: UiState, active: Boolean, target: CloseTarget): Boolean = active && when (target) {
-    is CloseTarget.Pane -> true
+    is CloseTarget.Pane, is CloseTarget.OtherPanes -> true
     is CloseTarget.LastPane -> state.session == target.session && shownTabId(state) == target.tab
     is CloseTarget.Tab -> state.session == target.session && shownTabId(state) == target.tab
     is CloseTarget.Session -> state.session == target.session
+    is CloseTarget.OtherTabs -> state.session == target.session && shownTabId(state) != target.tab
 }
 
 /** What a rename acts on, by its ids. */
@@ -612,28 +727,48 @@ fun renameText(target: RenameTarget, saved: List<Remote>, state: UiState): Strin
     is RenameTarget.OfTab -> tabOf(state, target.session, target.tab)?.ownLabel
 }.orEmpty()
 
-/**
- * Whether a tab row shows Close after a horizontal drag of [dragPx] (left is negative): a
- * left swipe past [thresholdPx] shows it, a right swipe past it hides it, less changes nothing.
- */
-fun closeRevealed(shown: Boolean, dragPx: Float, thresholdPx: Float): Boolean = when {
-    dragPx <= -thresholdPx -> true
-    dragPx >= thresholdPx -> false
-    else -> shown
+/** Where a tab row's drag leaves it if it is let go now ([TabSwipeRules.step]). [code] is what crosses JNI (`Place` in `sidebar/TabSwipe.zig`). */
+enum class TabSwipe(val code: Int) {
+    /** No buttons. */
+    Hidden(0),
+    /** Rename and Close at the row's end. */
+    Buttons(1),
+    /** Letting go closes the tab. */
+    Close(2);
+
+    companion object {
+        /** The place a code stands for; an unknown one is [Hidden]. */
+        fun ofCode(code: Int) = entries.firstOrNull { it.code == code } ?: Hidden
+    }
 }
 
+/** A tab row's drag moving on: where letting go would leave the row ([place]), and what the finger feels ([feel]; null for nothing). */
+data class TabSwipeStep(val place: TabSwipe, val feel: Feel?)
+
+/** The step in the core's code ([io.github.yhzion.velo.core.VeloCore.tabSwipe]): the place's code plus four times the feel's. */
+fun tabSwipeStep(code: Int): TabSwipeStep = TabSwipeStep(TabSwipe.ofCode(code and 3), when (code shr 2) {
+    1 -> Feel.ThresholdOn
+    2 -> Feel.ThresholdOff
+    else -> null
+})
+
 /**
- * What a finger feels as a tab row's swipe goes from [beforePx] to [afterPx]: the place where letting go would
- * change whether Close shows ([closeRevealed]), crossed one way or back (#309).
+ * The rule of a tab row's swipe (#309, #662; `native/src/sidebar/TabSwipe.zig`): a left swipe past the reveal point shows
+ * Rename and Close, one that goes on past the full point closes the tab when it is let go there, a right swipe hides the
+ * buttons. The app's is the core's ([NativeTabSwipeRules]); a JVM test, which cannot load the core, gives its own.
  */
-fun revealFeel(shown: Boolean, beforePx: Float, afterPx: Float, thresholdPx: Float): Feel? {
-    val was = closeRevealed(shown, beforePx, thresholdPx)
-    val now = closeRevealed(shown, afterPx, thresholdPx)
-    return when {
-        !was && now -> Feel.ThresholdOn
-        was && !now -> Feel.ThresholdOff
-        else -> null
-    }
+interface TabSwipeRules {
+    /**
+     * The drag of a row that shows its buttons ([shown]) or not moves from [fromPx] to [toPx] (left negative), on a row
+     * [widthPx] wide whose reveal point is [revealPx].
+     */
+    fun step(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): TabSwipeStep
+}
+
+/** The core's swipe rule ([io.github.yhzion.velo.core.VeloCore.tabSwipe]). */
+object NativeTabSwipeRules : TabSwipeRules {
+    override fun step(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float) =
+        tabSwipeStep(io.github.yhzion.velo.core.VeloCore.tabSwipe(shown, fromPx, toPx, revealPx, widthPx))
 }
 
 // The buttons of a row repeat on every row, so a screen reader needs the row's name in each of

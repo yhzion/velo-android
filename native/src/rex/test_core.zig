@@ -873,7 +873,8 @@ test "Core: a refused locator explains why it was refused" {
         .{ .locator = "FTP://h", .code = "bad_url", .message = "Velo doesn't support ftp:// server addresses." },
         .{ .locator = "wss://rex.example.ts.net", .code = "bad_url", .message = "Velo doesn't support wss:// server addresses." },
         .{ .locator = "https://rex.example.ts.net:0", .code = "bad_url", .message = "Check the format of the server address." },
-        .{ .locator = "https://user@rex.example.ts.net", .code = "bad_url", .message = "Check the format of the server address." },
+        .{ .locator = "https://-user@rex.example.ts.net", .code = "bad_url", .message = "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -." },
+        .{ .locator = "https://@rex.example.ts.net", .code = "bad_url", .message = "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -." },
         .{ .locator = "ssh://h", .code = "no_user", .message = "Missing SSH username in ssh://h. For example: ssh://user@h." },
         // An ssh locator without a host lacks the host first.
         .{ .locator = "ssh://", .code = "bad_url", .message = "Enter the hostname or IP address of the server." },
@@ -3745,17 +3746,17 @@ test "Core: a jump moves the local viewport and writes nothing; Home and Shift+E
     try testing.expectEqualStrings("\x1b[1;2F", entry.input.items);
 }
 
-test "composer accepts literal Unicode, separates a file, and frames LF/tab only in paste mode" {
+test "composer accepts literal Unicode and frames LF/tab only in paste mode" {
     const gpa = testing.allocator;
-    const plain = try protocol.composerInput(gpa, "look Ω", true, false);
+    const plain = try protocol.composerInput(gpa, "look Ω", false);
     defer gpa.free(plain);
-    try testing.expectEqualStrings("look Ω ", plain);
-    const paste = try protocol.composerInput(gpa, "line\n\ttwo", false, true);
+    try testing.expectEqualStrings("look Ω", plain);
+    const paste = try protocol.composerInput(gpa, "line\n\ttwo", true);
     defer gpa.free(paste);
     try testing.expectEqualStrings("\x1b[200~line\n\ttwo\x1b[201~", paste);
-    try testing.expectError(error.PasteModeRequired, protocol.composerInput(gpa, "line\ntwo", false, false));
+    try testing.expectError(error.PasteModeRequired, protocol.composerInput(gpa, "line\ntwo", false));
     for ([_][]const u8{ "\r", "\x00", "\x7f", "\u{9b}201~", "end\x1b[201~" }) |bad|
-        try testing.expectError(error.ControlCharacter, protocol.composerInput(gpa, bad, false, true));
+        try testing.expectError(error.ControlCharacter, protocol.composerInput(gpa, bad, true));
 }
 
 test "composer reads the terminal's current paste mode and rejects a superseded target" {
@@ -3779,8 +3780,9 @@ test "composer reads the terminal's current paste mode and rejects a superseded 
     core.linkEnded();
     core.lock.unlock();
     // Found before anything is written: a name of its own, so the app need not warn of a partial write.
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", null, null));
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", null, null));
+    var progress: Core.ComposerProgress = .{};
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", &.{}, &progress));
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", &.{}, &progress));
 }
 
 test "composer upload_begin uses one canonical ref, basename and exact size under args" {
@@ -3794,7 +3796,8 @@ test "composer confirms only an exact matching write; a dropped link abandons th
     const Worker = struct {
         err: ?anyerror = null,
         fn send(w: *@This(), core: *Core, generation: u64) void {
-            core.sendComposer(generation, "session:a", term_block, "ok", null, null) catch |err| {
+            var progress: Core.ComposerProgress = .{};
+            core.sendComposer(generation, "session:a", term_block, "ok", &.{}, &progress) catch |err| {
                 w.err = err;
             };
         }
@@ -3813,7 +3816,8 @@ test "composer confirms only an exact matching write; a dropped link abandons th
                 if (try pendingId(core, .composer)) |id| break id;
                 try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
             } else return error.NoComposerRequest;
-            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", null, null));
+            var progress: Core.ComposerProgress = .{};
+            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", &.{}, &progress));
             switch (i) {
                 0 => try answer(core, id, "{\"bytes_written\":2}"),
                 1 => try answer(core, id, "{\"bytes_written\":1}"),
@@ -18856,5 +18860,972 @@ test "Core: a split uses an unfocused or floating anchor's directory and skips p
     try reconnect(core, me);
     try answer(core, stale_id, "{\"pwd\":\"/tmp\"}");
     try testing.expectEqual(@as(usize, 0), queued(core, split_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+// ------------------------------------------------------- questions from Rex actions (#657)
+
+/// What the core handed its host about questions, in order. One test at a time uses it.
+const PromptTaker = struct {
+    var handed: std.ArrayList([]u8) = .empty;
+    /// False: the host takes no question, as an app that cannot read the handoff.
+    var takes: bool = true;
+
+    fn take(_: *anyopaque, text: []const u8) bool {
+        const gpa = testing.allocator;
+        if (!takes) return false;
+        handed.append(gpa, gpa.dupe(u8, text) catch @panic("out of memory")) catch @panic("out of memory");
+        return true;
+    }
+
+    fn reset() void {
+        for (handed.items) |text| testing.allocator.free(text);
+        handed.deinit(testing.allocator);
+        handed = .empty;
+        takes = true;
+    }
+
+    fn last() ?[]const u8 {
+        return if (handed.items.len == 0) null else handed.items[handed.items.len - 1];
+    }
+};
+
+/// A core whose host shows questions, with Velo on the phone's screen. With `on` the person
+/// turned Remote Control on.
+fn withPromptTaker(recorder: *Recorder, on: bool) !*Core {
+    PromptTaker.reset();
+    const core = try withTerminal(recorder, me);
+    core.host.onPrompt = PromptTaker.take;
+    if (on) core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try onScreen(core, true);
+    return core;
+}
+
+/// The single pick the server sent in the measurement (`probe/prompt-657.ts`), for the call `call`.
+const fruit_pick =
+    \\{"title":"Pick a fruit","confirm":"Use","kind":"pick","items":[{"id":"a","title":"Apple","subtitle":"red","icon":"star","detail":"1"},{"id":"b","title":"Banana"}]}
+;
+const branch_input =
+    \\{"kind":"input","title":"Branch name","placeholder":"feature/...","value":"main","confirm":"Create"}
+;
+const stage_pick =
+    \\{"kind":"pick","title":"Stage files","confirm":"Stage","multiple":true,"items":[
+    \\{"id":"stream.go","title":"stream.go","subtitle":"internal/server","icon":"document","detail":"M","selected":true},
+    \\{"id":"notes.txt","title":"notes.txt","icon":"document","detail":"??"},{"id":"go.mod","title":"go.mod"}]}
+;
+
+/// A `client_prompt_requested` event, the server's event 20, as the server sends it.
+fn promptRequested(core: *Core, call: []const u8, prompt: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":20,"payload":{{"type":"client_prompt_requested","payload":{{"call_id":"{s}",
+        \\"action":"p2_pick","prompt":{s},"timeout_ms":300000}}}}}}
+    , .{ call, prompt });
+}
+
+fn promptEnded(core: *Core, call: []const u8, reason: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":21,"payload":{{"type":"client_prompt_ended","payload":{{"call_id":"{s}","reason":"{s}"}}}}}}
+    , .{ call, reason });
+}
+
+/// The newest `client.reply` has a payload that starts with `part`.
+fn expectPromptReply(core: *Core, comptime part: []const u8) !void {
+    try expectQueued(core, reply_method, "\"payload\":{" ++ part);
+}
+
+test "Core: a pick question goes to the app, and the chosen item goes back with client.reply" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "7", fruit_pick);
+    try testing.expectEqualStrings(
+        \\{"call":"7","action":"p2_pick","kind":"pick","title":"Pick a fruit","confirm":"Use","multiple":false,"allowOther":false,"items":[{"id":"a","title":"Apple","subtitle":"red","icon":"star","detail":"1","selected":false},{"id":"b","title":"Banana","selected":false}]}
+    , PromptTaker.last().?);
+    // The server waits for the person.
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    // An id the question did not offer, two ids for a single pick, typed text for a pick that
+    // takes none, two answers at once: none is sent, and the question stays open.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"zzz\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\",\"b\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"text\":\"Cherry\"}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"],\"cancelled\":true}}");
+    // An answer to another call goes nowhere.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"8\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"b\"]}}");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"result\":{\"ids\":[\"b\"]}");
+    // One answer for one question.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+}
+
+test "Core: an input question is answered with text, a multiple pick with ids in its order, and a closed one cancelled" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", branch_input);
+    try testing.expectEqualStrings(
+        \\{"call":"1","action":"p2_pick","kind":"input","title":"Branch name","placeholder":"feature/...","value":"main","confirm":"Create","multiple":false,"allowOther":false,"items":[]}
+    , PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"main\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"text\":\"feature/\\\"p2\\\"\"}}");
+    try expectPromptReply(core, "\"call_id\":\"1\",\"result\":{\"text\":\"feature/\\\"p2\\\"\"}");
+
+    // Chosen out of order and with none of the ones it started with: sent in the question's order.
+    try promptRequested(core, "2", stage_pick);
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"multiple\":true") != null);
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"detail\":\"M\",\"selected\":true") != null);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"go.mod\",\"go.mod\"]}}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"go.mod\",\"stream.go\"]}}");
+    try expectPromptReply(core, "\"call_id\":\"2\",\"result\":{\"ids\":[\"stream.go\",\"go.mod\"]}");
+
+    // A multiple pick takes none.
+    try promptRequested(core, "3", stage_pick);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"3\",\"answer\":{\"ids\":[]}}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"result\":{\"ids\":[]}");
+
+    // The person closed the question.
+    try promptRequested(core, "4", fruit_pick);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"4\",\"answer\":{\"cancelled\":false}}");
+    try testing.expectEqual(@as(usize, 3), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"4\",\"answer\":{\"cancelled\":true}}");
+    try expectPromptReply(core, "\"call_id\":\"4\",\"result\":{\"cancelled\":true}");
+
+    // A pick that allows other text takes it.
+    try promptRequested(core, "5", "{\"kind\":\"pick\",\"title\":\"Pick or type\",\"allow_other\":true,\"items\":[{\"id\":\"a\",\"title\":\"Apple\"}]}");
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"allowOther\":true") != null);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"5\",\"answer\":{\"text\":\"Cherry\"}}");
+    try expectPromptReply(core, "\"call_id\":\"5\",\"result\":{\"text\":\"Cherry\"}");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+}
+
+test "Core: a question another device answered first closes on the phone, and a late answer is not sent" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    // The end of another call is not this question's.
+    try promptEnded(core, "9", "answered");
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+    try promptEnded(core, "1", "answered");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"a\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"cancelled\":true}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    // Told once.
+    try promptEnded(core, "1", "timeout");
+    try testing.expectEqual(@as(usize, 2), PromptTaker.handed.items.len);
+
+    // The link drops under a question: the server takes the phone out of it and sends no end.
+    try promptRequested(core, "2", fruit_pick);
+    try reconnect(core, me);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+}
+
+test "Core: with Remote Control off, off screen, or for a question Velo cannot show, the server hears not_supported" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, false);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"1\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
+    // Without a call there is nothing to answer.
+    try receiveFmt(core, "{{\"type\":\"event\",\"seq\":20,\"payload\":{{\"type\":\"client_prompt_requested\",\"payload\":{{\"prompt\":{s}}}}}}}", .{fruit_pick});
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    // A kind Velo does not know, and one it cannot read.
+    try promptRequested(core, "2", "{\"kind\":\"date\",\"title\":\"When\"}");
+    try expectPromptReply(core, "\"call_id\":\"2\",\"error\":{\"code\":\"not_supported\"");
+    try promptRequested(core, "3", "{\"kind\":\"pick\",\"title\":\"T\",\"items\":[{\"title\":\"no id\"}]}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"error\":{\"code\":\"not_supported\"");
+    // Velo left the phone's screen.
+    try onScreen(core, false);
+    try promptRequested(core, "4", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"4\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.away ++ "\"");
+    try onScreen(core, true);
+    // The app cannot read the question.
+    PromptTaker.takes = false;
+    try promptRequested(core, "5", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"5\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+    try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
+
+    // Turned off under a question: the phone leaves it, and the app closes it.
+    PromptTaker.takes = true;
+    try promptRequested(core, "6", fruit_pick);
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    try expectPromptReply(core, "\"call_id\":\"6\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try testing.expectEqualStrings("{\"call\":\"6\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"6\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
+
+    // The app has no workspace on screen to show it in: it declines, and the phone leaves the question.
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try promptRequested(core, "7", fruit_pick);
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"8\"}");
+    try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"7\"}");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 7), queued(core, reply_method));
+
+    // Another remote's question is on the phone: the app does not replace it, and this one is refused as busy.
+    try promptRequested(core, "9", fruit_pick);
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"9\",\"busy\":true}");
+    try expectPromptReply(core, "\"call_id\":\"9\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.busy ++ "\"");
+    try testing.expectEqual(@as(usize, 8), queued(core, reply_method));
+}
+
+test "Core: a question closes on the phone when the server stops waiting for it, once, and a late answer is not sent" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    const now = ds.nowMs(core.io);
+    // Due `timeout_ms` (300000) after it came.
+    const due = core.prompt_open.?.due_ms.?;
+    try testing.expect(due <= now + 300_000 and due > now + 299_000);
+    // Before its end the writer only waits for it, and the app hears nothing.
+    core.lock.lock();
+    core.prompt_open.?.due_ms = now + 500;
+    core.lock.unlock();
+    try testing.expectEqual(@as(i64, 500), core.watchLink(now).wait);
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+
+    core.lock.lock();
+    core.prompt_open.?.due_ms = now;
+    core.lock.unlock();
+    try testing.expect(core.watchLink(now) == .deliver);
+    // What the writer collected is delivered as a core call does.
+    core.requestState();
+    try testing.expectEqualStrings("{\"call\":\"1\",\"ended\":true}", PromptTaker.last().?);
+    try testing.expect(core.watchLink(now) == .wait);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"a\"]}}");
+    // The server's own end of it changes nothing, and the server hears nothing from the phone.
+    try promptEnded(core, "1", "timeout");
+    try testing.expectEqual(@as(usize, 2), PromptTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+}
+
+const script_prompt = @import("Prompt.zig");
+
+// ------------------------------------------- composer: several files (#656)
+
+/// Plays the server for composer uploads: each dial gets one end of a socket pair, and a thread
+/// on the other end takes one upload the way the server's data endpoint does. Upload `drop`
+/// (counted from 0) loses its connection after the file's bytes, with no close: it is never
+/// confirmed. `received` holds the bytes of each confirmed file, in arrival order. The core's
+/// own control connection, which a server locator starts, is held unanswered until `release`,
+/// so the link the test set up stays as it was.
+const UploadFake = struct {
+    lock: pane.Lock = .{},
+    uploads: usize = 0,
+    drop: ?usize = null,
+    released: bool = false,
+    received: std.ArrayList([]u8) = .empty,
+    threads: std.ArrayList(std.Thread) = .empty,
+
+    fn net(self: *UploadFake) core_mod.Net {
+        return .{ .dialer = .{ .ctx = self, .dial = dial } };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16, _: u32) anyerror!?std.posix.fd_t {
+        const self: *UploadFake = @ptrCast(@alignCast(ctx.?));
+        self.lock.lock();
+        defer self.lock.unlock();
+        const fds = try socketPair();
+        try self.threads.append(testing.allocator, try std.Thread.spawn(.{}, serve, .{ self, fds[1] }));
+        return fds[0];
+    }
+
+    fn serve(self: *UploadFake, fd: std.posix.fd_t) void {
+        defer _ = std.c.close(fd);
+        self.take(fd) catch {};
+    }
+
+    fn take(self: *UploadFake, fd: std.posix.fd_t) !void {
+        var wire: RexWire = .{ .fd = fd };
+        while (std.mem.find(u8, wire.buf[0..wire.len], "\r\n\r\n") == null) try wire.fill();
+        const head_len = std.mem.find(u8, wire.buf[0..wire.len], "\r\n\r\n").? + 4;
+        if (!std.mem.startsWith(u8, wire.buf[0..head_len], "GET /api/data ")) {
+            self.lock.lock();
+            defer self.lock.unlock();
+            while (!self.released) self.lock.wait();
+            return;
+        }
+        const dropped = blk: {
+            self.lock.lock();
+            defer self.lock.unlock();
+            self.uploads += 1;
+            break :blk self.drop == self.uploads - 1;
+        };
+        var key: []const u8 = "";
+        var lines = std.mem.splitSequence(u8, wire.buf[0..head_len], "\r\n");
+        while (lines.next()) |line| {
+            const name = "Sec-WebSocket-Key:";
+            if (std.ascii.startsWithIgnoreCase(line, name)) key = std.mem.trim(u8, line[name.len..], " ");
+        }
+        var accept: [28]u8 = undefined;
+        ws_mod.acceptKey(key, &accept);
+        wire.drop(head_len);
+        var response: [256]u8 = undefined;
+        try wire.writeAll(try std.fmt.bufPrint(&response, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" ++
+            "Connection: Upgrade\r\nSec-WebSocket-Accept: {s}\r\nSec-WebSocket-Protocol: rex.data.bytes.v1\r\n\r\n", .{&accept}));
+        var frame: [1024]u8 = undefined;
+        _ = try wire.frame(&frame); // HELLO and the ticket
+        const zero8 = "\x00\x00\x00\x00\x00\x00\x00\x00";
+        try wire.writeAll("\x82\x20\x81" ++ zero8 ++ zero8 ++ "\x00\x00\x00" ++ "\x60\xea\x00\x00" ++ "\x01\x00\x00\x00\x00\x00\x00\x00");
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(testing.allocator);
+        while (true) {
+            const chunk = try wire.frame(&frame);
+            if (chunk.len == 0) break; // EOF commits the file
+            try bytes.appendSlice(testing.allocator, chunk);
+        }
+        if (dropped) return;
+        {
+            self.lock.lock();
+            defer self.lock.unlock();
+            try self.received.append(testing.allocator, try bytes.toOwnedSlice(testing.allocator));
+        }
+        try wire.writeAll("\x88\x02\x03\xe8");
+    }
+
+    fn receivedCount(self: *UploadFake) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.received.items.len;
+    }
+
+    /// Lets the held control connection go. Before the core goes: it waits for that connection.
+    fn release(self: *UploadFake) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.released = true;
+        self.lock.signal();
+    }
+
+    fn uploadCount(self: *UploadFake) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.uploads;
+    }
+
+    /// Joins the threads, once the core is gone.
+    fn deinit(self: *UploadFake) void {
+        self.release();
+        for (self.threads.items) |t| t.join();
+        self.threads.deinit(testing.allocator);
+        for (self.received.items) |b| testing.allocator.free(b);
+        self.received.deinit(testing.allocator);
+    }
+};
+
+/// A core of `withTerminal` whose uploads go to `fake`: its control connection reached the
+/// fake's address, which the upload tickets are kept with (`Issued`).
+fn uploadingCore(recorder: *Recorder, fake: *UploadFake) !*Core {
+    const core = try withTerminal(recorder, me);
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.gpa.free(core.server);
+    core.server = try core.gpa.dupe(u8, "http://rex.test:4000");
+    if (core.reached) |old| core.gpa.free(old);
+    core.reached = try core.gpa.dupe(u8, "http://rex.test:4000");
+    core.net = fake.net();
+    return core;
+}
+
+/// The answer to an upload_begin: a ticket of 16 zero bytes.
+const upload_ticket = "{\"ticket\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"expires_in_ms\":60000}";
+
+const ComposerWorker = struct {
+    text: []const u8,
+    files: []const Core.ComposerFile,
+    progress: Core.ComposerProgress = .{},
+    err: ?anyerror = null,
+
+    fn send(w: *ComposerWorker, core: *Core, generation: u64) void {
+        core.sendComposer(generation, "session:a", term_block, w.text, w.files, &w.progress) catch |err| {
+            w.err = err;
+        };
+    }
+};
+
+/// The id of the composer's request after `after`, once it waits for its answer; its frame
+/// must hold `method` and `part`. Fails when the send ends first.
+fn composerAsks(core: *Core, after: u64, method: []const u8, part: []const u8) !u64 {
+    for (0..1000) |_| {
+        if (try pendingId(core, .composer)) |id| if (id != after) {
+            core.lock.lock();
+            defer core.lock.unlock();
+            const frame = (core.composer orelse return error.NoComposer).unsent orelse return error.NoFrame;
+            if (std.mem.find(u8, frame, method) == null or std.mem.find(u8, frame, part) == null) {
+                std.debug.print("{s} lacks {s} or {s}\n", .{ frame, method, part });
+                return error.TestUnexpectedResult;
+            }
+            return id;
+        };
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    return error.NoComposerRequest;
+}
+
+test "composer files: two files and a sentence go as two uploads in order, each finished before the next, then the text" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "compare these", .files = &.{
+        .{ .name = "one.png", .data = "first image" },
+        .{ .name = "two.png", .data = "second image" },
+    } };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\",\"size\":11");
+        try answer(core, first, upload_ticket);
+        // The second file is asked for once the first one's path is typed: its upload is confirmed.
+        const second = try composerAsks(core, first, protocol.methods.uploadBegin, "\"name\":\"two.png\",\"size\":12");
+        try testing.expectEqual(1, fake.receivedCount());
+        try answer(core, second, upload_ticket);
+        // The text goes last, as it is: the server typed each path with a space after it.
+        const text = try composerAsks(core, second, protocol.methods.terminalWrite, "\"data\":\"compare these\"}");
+        try testing.expectEqual(2, fake.receivedCount());
+        try answer(core, text, "{\"bytes_written\":13}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(2, worker.progress.sent);
+    try testing.expectEqual(null, worker.progress.failed);
+    try testing.expectEqualStrings("first image", fake.received.items[0]);
+    try testing.expectEqualStrings("second image", fake.received.items[1]);
+}
+
+test "composer files: a failed second upload stops before the text and names that file" {
+    var fake: UploadFake = .{ .drop = 1 };
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "compare these", .files = &.{
+        .{ .name = "one.png", .data = "first image" },
+        .{ .name = "two.png", .data = "second image" },
+    } };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\"");
+        try answer(core, first, upload_ticket);
+        const second = try composerAsks(core, first, protocol.methods.uploadBegin, "\"name\":\"two.png\"");
+        try answer(core, second, upload_ticket);
+    }
+    // The send ended with the second upload unconfirmed: no text was asked for.
+    try testing.expect(worker.err != null);
+    try testing.expectEqual(1, worker.progress.sent);
+    try testing.expectEqual(1, worker.progress.failed);
+    try testing.expectEqual(1, fake.receivedCount());
+    try testing.expectEqual(null, try pendingId(core, .composer));
+    try testing.expectEqual(2, fake.uploadCount());
+}
+
+test "composer files: a file that cannot go fails the send before anything is asked, and names it" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    const generation = core.composerTarget("session:a", term_block, false);
+    const big = try testing.allocator.alloc(u8, 8 * 1024 * 1024 + 1);
+    defer testing.allocator.free(big);
+    var progress: Core.ComposerProgress = .{};
+    try testing.expectError(error.FileTooLarge, core.sendComposer(generation, "session:a", term_block, "hi", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "b.bin", .data = big } }, &progress));
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
+    try testing.expectError(error.BadFileName, core.sendComposer(generation, "session:a", term_block, "", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "../b", .data = "b" } }, &progress));
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
+    // A text the pane cannot take (a line break with no bracketed paste) sends no file either.
+    try testing.expectError(error.PasteModeRequired, core.sendComposer(generation, "session:a", term_block, "two\nlines", &.{.{ .name = "a.png", .data = "a" }}, &progress));
+    try testing.expectEqual(Core.ComposerProgress{}, progress);
+    try testing.expectError(error.EmptyDraft, core.sendComposer(generation, "session:a", term_block, "", &.{}, &progress));
+    try testing.expectEqual(0, fake.uploadCount());
+    try testing.expectEqual(null, try pendingId(core, .composer));
+}
+
+test "composer files: with no file a text goes as today, alone and with nothing after it" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "just words", .files = &.{} };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const text = try composerAsks(core, 0, protocol.methods.terminalWrite, "\"data\":\"just words\"}");
+        try answer(core, text, "{\"bytes_written\":10}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
+    try testing.expectEqual(0, fake.uploadCount());
+}
+
+// ---- An account in the address (#641) ----
+
+const test_account = @import("../net/test_account.zig");
+const tunnel_mod = @import("Tunnel.zig");
+
+test "account: a refused upgrade is told in the server's own words" {
+    var buf: [ws_mod.Refusal.max_body + 128]u8 = undefined;
+    const cases = [_]struct { status: u16, body: []const u8, message: []const u8 }{
+        .{ .status = 403, .body = "{\"error\":\"anonymous may not act as bob\",\"code\":\"account_not_permitted\"}\n", .message = "the server refused the connection (HTTP 403): anonymous may not act as bob" },
+        .{ .status = 400, .body = "{\"error\":\"no account named alice\",\"code\":\"account_unknown\"}\n", .message = "the server refused the connection (HTTP 400): no account named alice" },
+        .{ .status = 403, .body = "{\"error\":\"account nobody is not available for login\",\"code\":\"account_unavailable\"}", .message = "the server refused the connection (HTTP 403): account nobody is not available for login" },
+        .{ .status = 502, .body = "{\"error\":\"account server for user is unavailable\"}", .message = "the server refused the connection (HTTP 502): account server for user is unavailable" },
+        // A server that needs an account names the ones it offers.
+        .{ .status = 400, .body = "{\"error\":\"choose an account: nobody, user\",\"code\":\"account_required\",\"accounts\":[\"nobody\",\"user\"]}\n", .message = "the server refused the connection (HTTP 400): it needs an account in the address, one of: nobody, user" },
+        .{ .status = 400, .body = "{\"error\":\"choose an account\",\"code\":\"account_required\",\"accounts\":[]}", .message = "the server refused the connection (HTTP 400): choose an account" },
+        // A body that says nothing of the kind: the status alone, as before.
+        .{ .status = 403, .body = "", .message = "the server refused the connection (HTTP 403)" },
+        .{ .status = 404, .body = "404 page not found\n", .message = "the server refused the connection (HTTP 404)" },
+        .{ .status = 403, .body = "{\"code\":\"account_not_listed\"}", .message = "the server refused the connection (HTTP 403)" },
+        .{ .status = 403, .body = "[\"anonymous\"]", .message = "the server refused the connection (HTTP 403)" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("body '{s}'\n", .{case.body});
+        try testing.expectEqualStrings(case.message, core_mod.upgradeRefusal(&buf, case.status, case.body));
+    }
+    // Words that do not fit are left out, not cut.
+    var small: [60]u8 = undefined;
+    try testing.expectEqualStrings("the server refused the connection (HTTP 403)", core_mod.upgradeRefusal(&small, 403, cases[0].body));
+}
+
+test "Core: an account the server refuses is named in the error note" {
+    var server: test_account.Recorder = undefined;
+    try server.start(.{ .refuse = .{ .status = "403 Forbidden", .body = "{\"error\":\"anonymous may not act as bob\",\"code\":\"account_not_permitted\"}\n" } });
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var text: [64]u8 = undefined;
+    const locator = try std.fmt.bufPrint(&text, "http://bob@127.0.0.1:{d}", .{server.port()});
+    const first = firstConnectError(arena.allocator(), locator);
+    const head = server.finish();
+    const note = try first;
+    try testing.expectEqualStrings("connect_failed", note.code);
+    try testing.expectEqualStrings("the server refused the connection (HTTP 403): anonymous may not act as bob", note.message);
+    try testing.expectEqualStrings("rex.control.v1,rex.as.bob", test_account.header(head, "Sec-WebSocket-Protocol").?);
+}
+
+test "account: a forwarded connection's data stream offers the account" {
+    var server: test_account.Recorder = undefined;
+    try server.start(.hang_up);
+    var text: [64]u8 = undefined;
+    const locator = try std.fmt.bufPrint(&text, "http://alice@127.0.0.1:{d}", .{server.port()});
+    const result = tunnel_mod.open(testing.allocator, testing.io, locator, .{}, own_ticket);
+    const head = server.finish();
+    if (result) |sock| sock.deinit() else |_| {}
+    try testing.expectStringStartsWith(head, "GET /api/data HTTP/1.1\r\n");
+    try testing.expectEqualStrings("rex.data.bytes.v1,rex.as.alice", test_account.header(head, "Sec-WebSocket-Protocol").?);
+}
+
+// --- Balance splits after opening or closing (#666) -------------------------------------
+
+/// `A | B | C`, a third each.
+const thirds_layout =
+    \\{"split":{"direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:c"}}}}}
+;
+
+/// `A | C` as the server leaves `A | B | C` without B: the outer split keeps its third.
+const without_middle_layout =
+    \\{"split":{"direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":{"block_id":"block:c"}}}
+;
+
+const auto_balance_on = "{\"op\":\"setting\",\"key\":\"autoBalanceSplits\",\"value\":true}";
+const auto_balance_off = "{\"op\":\"setting\",\"key\":\"autoBalanceSplits\",\"value\":false}";
+
+/// The server says `session:a` changed, and answers the view request that follows with tab
+/// `window` alone, holding `layout`.
+fn answerChangedView(core: *Core, revision: i64, window: []const u8, layout: []const u8) !void {
+    var buf: [32]u8 = undefined;
+    try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.bufPrint(&buf, "{{\"revision\":{d}}}", .{revision}));
+    const id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"session_id":"session:a","label":"a","revision":{d},
+        \\"active_window_id":"{s}","windows":[{{"window_id":"{s}","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}}]}}}}
+    , .{ id, revision, window, window, layout });
+}
+
+test "Core: autoBalanceSplits on: closing the middle of three panes leaves two equal panes" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    for ([_]bool{ false, true }) |view_first| {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        const close_id = try requestId(core, protocol.methods.closeBlock, "\"block:b\"");
+        if (view_first) {
+            // The layout alone changes nothing: the close may yet be refused.
+            try answerChangedView(core, 2, "window:w", without_middle_layout);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answer(core, close_id, "{\"block_id\":\"block:b\",\"revision\":2}");
+        } else {
+            try answer(core, close_id, "{\"block_id\":\"block:b\",\"revision\":2}");
+            // The answer alone changes nothing: the layout it left is not known yet.
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answerChangedView(core, 2, "window:w", without_middle_layout);
+        }
+
+        const sent_now = try sentResizes(core, arena.allocator());
+        try testing.expectEqual(@as(usize, 1), sent_now.len);
+        try testing.expectEqualStrings("block:a", sent_now[0].before);
+        try testing.expectEqualStrings("block:c", sent_now[0].after);
+        try testing.expectEqualStrings("horizontal", sent_now[0].direction);
+        try testing.expectApproxEqAbs(@as(f64, 0.5), sent_now[0].ratio, 1e-9);
+        // Once: the next view of the tab is not balanced again.
+        try answerChangedView(core, 3, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+    }
+}
+
+test "Core: autoBalanceSplits off, or turned off before the close took effect: a close is not balanced" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:b\""), "{}");
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        core.command(auto_balance_off);
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+}
+
+test "Core: autoBalanceSplits on: a layout change this phone did not ask for is not balanced, nor a divider it dragged" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBalanceView(&recorder, thirds_layout, "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    // Another device closed B: the tab is uneven, and stays so.
+    try answerChangedView(core, 2, "window:w", without_middle_layout);
+    // Another device split C: still nothing.
+    try answerChangedView(core, 3, "window:w",
+        \\{"split":{"direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"direction":"vertical","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:d"}}}}}
+    );
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    // A divider this phone dragged is sent as it is, and its new layout is left alone.
+    core.command("{\"op\":\"resizePane\",\"before\":\"block:a\",\"after\":\"block:c\",\"direction\":\"horizontal\",\"ratio\":0.8}");
+    try answerChangedView(core, 4, "window:w",
+        \\{"split":{"direction":"horizontal","ratio":0.8,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"direction":"vertical","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:d"}}}}}
+    );
+    try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+    try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+}
+
+test "Core: autoBalanceSplits on: a split on this phone is balanced once its new pane is in the view" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const halves =
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:c"}}}
+    ;
+    // C split in two: A keeps its half, C and N a quarter each.
+    const split_layout =
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:n"}}}}}
+    ;
+    for ([_]bool{ true, false }) |view_first| {
+        const core = try withBalanceView(&recorder, halves, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"split\",\"block\":\"block:c\",\"dir\":\"right\"}");
+        const split_id = try requestId(core, protocol.methods.newSplit, "\"block:c\"");
+        const answered = "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[],\"revision\":2}";
+        if (view_first) {
+            // Which pane is new is not known before the answer: nothing yet.
+            try answerChangedView(core, 2, "window:w", split_layout);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answer(core, split_id, answered);
+        } else {
+            try answer(core, split_id, answered);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answerChangedView(core, 2, "window:w", split_layout);
+        }
+        const sent_now = try sentResizes(core, arena.allocator());
+        try testing.expectEqual(@as(usize, 1), sent_now.len);
+        try testing.expectEqualStrings("block:a", sent_now[0].before);
+        try testing.expectEqualStrings("block:c", sent_now[0].after);
+        try testing.expectApproxEqAbs(@as(f64, 1.0 / 3.0), sent_now[0].ratio, 1e-9);
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+    }
+}
+
+test "Core: autoBalanceSplits on: a pending balance is dropped when its tab goes away or its close is refused" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        try testing.expectEqual(@as(usize, 1), core.balance_notes.items.len);
+        // The tab went before the close took effect (closed elsewhere): its note goes too.
+        try answerChangedView(core, 2, "window:x", thirds_layout);
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        try answerError(core, try requestId(core, protocol.methods.closeBlock, "\"block:b\""), "conflict");
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+        // B goes later, closed by another device: nothing is balanced.
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        // Another device closed B first: its layout comes before this phone's close is
+        // refused (`not_found`). The tab was not changed by this phone, and is not balanced.
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        const close_id = try requestId(core, protocol.methods.closeBlock, "\"block:b\"");
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+        try answerError(core, close_id, "not_found");
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+}
+
+test "Core: autoBalanceSplits on: a pending balance is dropped when the link ends" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBalanceView(&recorder, thirds_layout, "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+    // The close succeeded, but its layout has not come yet when the link drops.
+    try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:b\""), "{\"block_id\":\"block:b\",\"revision\":2}");
+    try testing.expectEqual(@as(usize, 1), core.balance_notes.items.len);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+    // The new link's first view of the tab, without B, is left as it is.
+    const id = registerBootstrap(core);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":
+        \\{{"session_id":"session:a","label":"a","revision":2,"active_window_id":"window:w","windows":[
+        \\{{"window_id":"window:w","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}}]}}}}],"data_tickets":[]}}}}
+    , .{ id, without_middle_layout });
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+}
+
+// ---------------------------------------------------------- close the others (#663)
+
+const close_window_method = "session.close_window";
+
+test "close others (#663): closeOtherTabs sends one session.close_window per other tab and keeps the chosen one" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    undoWelcome(core, 31);
+
+    // `session:b` has three tabs; the middle one stays. It is not the selected session.
+    const receipt = core.commandWithReceipt("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\",\"window\":\"window:b2\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, close_window_method, "window:b2"));
+    const first = try requestId(core, close_window_method, "\"window_id\":\"window:b1\"");
+    const last = try requestId(core, close_window_method, "\"window_id\":\"window:b3\"");
+    // Each is the close a person's Close Tab sends, with its hold; the receipt is the last one's.
+    try expectRequest(core, close_window_method,
+        \\{"session_id":"session:b","window_id":"window:b3","undoable":true}
+    );
+    try testing.expectEqual(last, receipt);
+
+    // The first tab was closed by another client meanwhile: nothing is said, and the other still closes.
+    try answerError(core, first, "not_found");
+    try answer(core, last, "{}");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectKept(core, a, "session:b", &.{"block:b4"});
+    // Nothing more went out for the answers.
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+}
+
+test "close others (#663): a refused tab close does not cancel the other, and the kept tab gone sends nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+    undoWelcome(core, 31);
+
+    core.command("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, close_window_method, "window:b1"));
+    // The later close is refused first; the earlier one still closes, and is what an undo brings back.
+    try answerError(core, try requestId(core, close_window_method, "\"window_id\":\"window:b3\""), "conflict");
+    try answer(core, try requestId(core, close_window_method, "\"window_id\":\"window:b2\""), "{}");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("conflict", recorder.errors.items[0]);
+    try expectKept(core, a, "session:b", &.{ "block:b2", "block:b3" });
+
+    // A tab the view does not hold is no tab to keep: closing every tab is never what was asked.
+    core.command("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\",\"window\":\"window:gone\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+    // A request missing its tab is unknown, and sends nothing either.
+    core.command("{\"op\":\"closeOtherTabs\",\"session\":\"session:b\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, close_window_method));
+}
+
+/// `following`, with the tab `window:b2` of `session:b` holding three panes: `block:b2`,
+/// `block:b3` (focused) and `block:b5`.
+fn followingThreePanes(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    const attach_id = try requestId(core, "session.attach", "\"session:a\"");
+    const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\",\"view\":{s}}}}}", .{ attach_id, own });
+    const followed = try tabsView(a, "session:b", 7, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .blocks = &.{ "block:b2", "block:b3", "block:b5" }, .focused = "block:b3" },
+    }, true);
+    try answerAttach(core, followed);
+    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
+    return core;
+}
+
+test "close others (#663): closeOtherPanes sends one block.close per other pane of the tab, and one failure cancels nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try followingThreePanes(&recorder, a);
+    defer core.destroy();
+    undoWelcome(core, 31);
+
+    const receipt = core.commandWithReceipt("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:b3\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.closeBlock));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b3"));
+    // The other tab's pane is not this tab's.
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b1"));
+    const first = try requestId(core, protocol.methods.closeBlock, "\"block_id\":\"block:b2\"");
+    // A person's Close Pane: the tab's last pane is never closed by it, and the hold is asked for.
+    try expectRequest(core, protocol.methods.closeBlock,
+        \\{"session_id":"session:b","block_id":"block:b5","keep_last":true,"undoable":true}
+    );
+    try testing.expectEqual(try requestId(core, protocol.methods.closeBlock, "\"block_id\":\"block:b5\""), receipt);
+
+    // The first was refused; the other still closes.
+    try answerError(core, first, "conflict");
+    try answer(core, receipt, "{}");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try expectKept(core, a, "session:b", &.{"block:b5"});
+
+    // A pane no longer in the tab is no pane to keep.
+    core.command("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:b1\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.closeBlock));
+}
+
+test "close others (#663): closeOtherPanes closes the tab's minimized panes too, and keeps a kept minimized pane" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const attach_id = try requestId(core, "session.attach", "\"session:a\"");
+    const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\",\"view\":{s}}}}}", .{ attach_id, own });
+    // `window:b2` draws `block:b2` and `block:b3`; `block:m1` and `block:m2` sit in a minimized layer.
+    const followed =
+        \\{"session_id":"session:b","label":"x","revision":7,"active_window_id":"window:b2","windows":[
+        \\{"window_id":"window:b1","label":"w","layers":[{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":null,"blocks":[{"block_id":"block:b1","label":"shell"}]}]},
+        \\{"window_id":"window:b2","label":"w","focused_block_id":"block:b3","layers":[
+        \\{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":null,"blocks":[{"block_id":"block:b2","label":"shell"},{"block_id":"block:b3","label":"shell"}]},
+        \\{"layer_id":"layer:m","kind":"floating","state":"minimized","bounds":[0,0,0.5,0.5],"layout":null,"blocks":[{"block_id":"block:m1","label":"shell"},{"block_id":"block:m2","label":"shell"}]}]}]}
+    ;
+    try answerAttach(core, followed);
+    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
+    undoWelcome(core, 31);
+
+    // Keeping a pane on screen closes the other one on screen and both minimized ones.
+    core.command("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:b3\"}");
+    try testing.expectEqual(@as(usize, 3), queued(core, protocol.methods.closeBlock));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:b2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:m1"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:m2"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b3"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, protocol.methods.closeBlock, "block:b1"));
+
+    // Keeping a minimized pane: it is a pane of the tab, so the others close and it does not.
+    core.command("{\"op\":\"closeOtherPanes\",\"session\":\"session:b\",\"window\":\"window:b2\",\"block\":\"block:m1\"}");
+    try testing.expectEqual(@as(usize, 6), queued(core, protocol.methods.closeBlock));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:m1"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, protocol.methods.closeBlock, "block:b2"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, protocol.methods.closeBlock, "block:b3"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, protocol.methods.closeBlock, "block:m2"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
