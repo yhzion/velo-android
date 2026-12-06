@@ -111,6 +111,10 @@ pub const Pane = struct {
     pub fn setFontSizePx(self: *Pane, px: f32) void;
     /// Margin in px around the grid (keeps text clear of rounded pane corners).
     pub fn setPaddingPx(self: *Pane, px: f32) void;
+    /// Whether text too close to its background in contrast is drawn in a color that reads
+    /// (`Contrast.text`, setting `textContrast`). On until told otherwise; a change draws
+    /// every row again.
+    pub fn setTextContrast(self: *Pane, on: bool) void;
     /// Drag the view by (dx, dy) px: a grid larger than the surface moves first; what is
     /// left of a vertical drag scrolls through scrollback one row per cell height.
     pub fn pan(self: *Pane, dx: f32, dy: f32) void;
@@ -135,7 +139,10 @@ Rendering: OpenGL ES 3, instanced cells from libghostty-vt render state (dirty r
 A8/RGBA glyph atlas (kept through a live pinch, its glyphs stretched to the cells and
 sampled LINEAR, and drawn again once the scale settles), box drawing U+2500–U+259F as
 geometry spanning the full cell,
-cursor, selection, Kitty images from the render state image iterator.
+cursor, selection, Kitty images from the render state image iterator. A cell's text is drawn
+in its own color, or, with setting `textContrast`, in the nearest color that contrasts with
+the cell's background by 4.5 to 1 (`term/Contrast.zig`): lightened or darkened, whichever
+change is smaller, for text too close to its background to read.
 The [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/#the-graphics-escape-code)
 transports RGB (`f=24`), RGBA (`f=32`), or PNG (`f=100`). Other source formats
 such as SVG or JPEG must first be rasterized by the sending program. Remote

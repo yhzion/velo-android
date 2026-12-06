@@ -2654,6 +2654,38 @@ test "Core: commands without a connection report errors and settings apply" {
     try testing.expectEqualStrings("bad_request", recorder.errors.items[3]);
 }
 
+test "Core: the text contrast setting reaches every pane, and a pane made later takes it (#653)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTwoTerminals(&recorder);
+    defer core.destroy();
+
+    // On, as the app's switch is by default; off, every pane hears it.
+    for ([_][]const u8{ term_block, "block:u" }) |block| try testing.expect(core.entries.get(block).?.pane.text_contrast);
+    core.command("{\"op\":\"setting\",\"key\":\"textContrast\",\"value\":false}");
+    for ([_][]const u8{ term_block, "block:u" }) |block| try testing.expect(!core.entries.get(block).?.pane.text_contrast);
+
+    // Session b is attached and followed; shown, each of its blocks is a pane made now.
+    try answerAttach(core, try viewOfB(a, 3));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try viewOfB(a, 3));
+    core.selectSession("session:b");
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| {
+        try testing.expect(hasPane(core, block));
+        try testing.expect(!core.entries.get(block).?.pane.text_contrast);
+    }
+
+    // A value that is not a yes or a no changes nothing; on again, every pane hears it.
+    core.command("{\"op\":\"setting\",\"key\":\"textContrast\",\"value\":\"off\"}");
+    try testing.expect(!core.text_contrast);
+    core.command("{\"op\":\"setting\",\"key\":\"textContrast\",\"value\":true}");
+    try testing.expect(core.text_contrast);
+    for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| try testing.expect(core.entries.get(block).?.pane.text_contrast);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: detach without a connection clears the selection" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

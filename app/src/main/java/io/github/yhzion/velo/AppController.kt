@@ -64,6 +64,9 @@ class Settings(
         private set
     var font by mutableStateOf(findFont(prefs.getString("font", null)) ?: TerminalFont.JETBRAINS)
         private set
+    /** Improve text contrast (Appearance → Terminal): text too close to its background in contrast is drawn in a color that reads. On, as in Rex (#653). */
+    var textContrast by mutableStateOf(prefs.getBoolean("textContrast", true))
+        private set
     var styleFaces by mutableStateOf(buildMap<FontSlot, TerminalFace> {
         for (slot in FontSlot.entries) {
             val id = try { prefs.getString(slot.preference, null) } catch (_: ClassCastException) { null }
@@ -220,6 +223,7 @@ class Settings(
 
     fun saveFontSize(v: Float) { fontSize = v; prefs.edit().putFloat("fontSize", v).apply() }
     fun saveFont(v: TerminalFont) { font = v; prefs.edit().putString("font", v.id).apply() }
+    fun saveTextContrast(on: Boolean) { textContrast = on; prefs.edit().putBoolean("textContrast", on).apply() }
     fun saveFace(slot: FontSlot, face: TerminalFace?) {
         styleFaces = if (face == null) styleFaces - slot else styleFaces + (slot to face)
         prefs.edit().putString(slot.preference, face?.id).apply()

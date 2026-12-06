@@ -383,6 +383,7 @@ class HostConnection(
         pushDisplay()
         setting("fontSize", env.settings.fontSize)
         pushLineHeight()
+        setting("textContrast", env.settings.textContrast)
         // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
         setting("remoteControl", env.settings.remoteControl)
         setting("onScreen", env.onScreen)

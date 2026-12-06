@@ -737,9 +737,11 @@ Behaviour:
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
   both with the negotiated hold; renameSession → `session.set_label`; renameWindow →
   `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
-  sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes. The Android
-  appearance preference is local to the UI; the core receives no setting or server request when it
-  changes.
+  sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes; setting
+  `textContrast` (true or false) → `setTextContrast` on all panes (#653: text too close to its
+  background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
+  Android appearance preference is local to the UI; the core receives no setting or server
+  request when it changes.
 - Stashing panes. A stashed pane is a block of a minimized floating layer: hidden, still
   running. Each request is checked against the held view of the selected session right
   before it is sent, like a pane move. The app never sends what the server would refuse
