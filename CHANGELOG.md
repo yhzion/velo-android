@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
 
+### Changed
+
+- Scrolling the history with a finger or a fling is drawn at your display's full rate, such as 120 Hz, and goes back to 60 Hz when it stops.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added
