@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -94,8 +95,10 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
             }
         }.focusRequester(focus).focusable()) {
             Row(Modifier.padding(horizontal = VeloTheme.sizes.overlayPadding), verticalAlignment = Alignment.CenterVertically) {
-                Text("$label · Copy mode\nArrows move, Shift+arrows select. Ctrl+A all, / find, Ctrl+C copy, Esc exit.",
-                    Modifier.weight(1f), style = VeloTheme.type.caption, color = VeloTheme.surface.text)
+                // Two lines at most, so the bar keeps its height on a phone: the buttons beside it name Find, Select all,
+                // Copy and Exit, so the hint names only what no button shows.
+                Text("$label · Copy mode\nShift+arrows select", Modifier.weight(1f), style = VeloTheme.type.caption,
+                    color = VeloTheme.surface.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 RowIconButton(Icons.Default.Search, "Find in pane", { searching = true })
                 RowIconButton(Icons.Default.SelectAll, "Select all", ::selectAll)
                 RowIconButton(Icons.Default.ContentCopy, "Copy selection", ::copy)
