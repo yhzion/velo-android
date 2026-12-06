@@ -292,7 +292,7 @@ pub fn createSession(gpa: Allocator, label: ?[]const u8) Allocator.Error![]u8 {
     b.beginArray();
     b.begin();
     b.key("layout");
-    shellLayout(&b, null);
+    shellLayout(&b, null, null);
     b.end();
     b.endArray();
     b.end();
@@ -379,7 +379,7 @@ pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitD
     b.field("direction", splitAxis(direction));
     b.field("side", splitSide(direction));
     b.key("layout");
-    shellLayout(&b, null);
+    shellLayout(&b, null, null);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
@@ -532,16 +532,45 @@ pub fn focusBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
 /// `session.new_window` holding one shell, started in `cwd` when it is given. Without one
 /// the server starts the shell in the account's home directory.
 pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8) Allocator.Error![]u8 {
+    return newWindowWith(gpa, session, cwd, null);
+}
+
+/// `newWindow` whose block runs `start` in place of the host's default shell (#672).
+pub fn newWindowWith(gpa: Allocator, session: Id, cwd: ?[]const u8, start: ?TabStart) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.key("layout");
-    shellLayout(&b, cwd);
+    shellLayout(&b, cwd, start);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
 }
+
+/// What a new tab runs in place of the host's default shell (#672): an entry the person saved
+/// for the remote. Measured at hello 22: the shell form starts that shell, and the command form
+/// runs through the login shell, which reads the startup files first.
+pub const TabStart = union(enum) {
+    /// A shell by name or path (`fish`, `wsl.exe`), sent as `options.shell`.
+    shell: []const u8,
+    /// A command line (`npm run dev`), sent as `options.command` `["sh", "-c", line]`: the
+    /// server runs it through the login shell, which reads the startup files first.
+    command: []const u8,
+
+    pub fn dupe(s: TabStart, gpa: Allocator) Allocator.Error!TabStart {
+        return switch (s) {
+            .shell => |v| .{ .shell = try gpa.dupe(u8, v) },
+            .command => |v| .{ .command = try gpa.dupe(u8, v) },
+        };
+    }
+
+    pub fn free(s: TabStart, gpa: Allocator) void {
+        switch (s) {
+            inline else => |v| gpa.free(v),
+        }
+    }
+};
 
 /// An unfocused tab with one temporary tiled anchor. The program exits on its own
 /// so a lost connection cannot leave the anchor running indefinitely.
@@ -996,16 +1025,28 @@ pub fn terminalBlobRead(gpa: Allocator, session: Id, block: Id, id: i64, offset:
 }
 
 /// The shell starts in `cwd` when it is given. The server takes an absolute path only: it
-/// does not expand `~`, and any other path starts the shell in the home directory.
-fn shellLayout(b: *Builder, cwd: ?[]const u8) void {
+/// does not expand `~`, and any other path starts the shell in the home directory. With
+/// `start` the block runs that shell or command line ([TabStart]) in place of the default one.
+fn shellLayout(b: *Builder, cwd: ?[]const u8, start: ?TabStart) void {
     b.begin();
     b.key("block");
     b.begin();
     b.field("flavor", shell_flavor);
-    if (cwd) |dir| {
+    if (cwd != null or start != null) {
         b.key("options");
         b.begin();
-        b.field("cwd", dir);
+        if (cwd) |dir| b.field("cwd", dir);
+        if (start) |s| switch (s) {
+            .shell => |name| b.field("shell", name),
+            .command => |line| {
+                b.key("command");
+                b.beginArray();
+                b.string("sh");
+                b.string("-c");
+                b.string(line);
+                b.endArray();
+            },
+        };
         b.end();
     }
     b.end();
@@ -1190,8 +1231,9 @@ pub const Intent = union(enum) {
     close_last_pane: model.PaneAddress,
     focus: Id,
     new_session: struct { label: ?[]const u8 },
-    /// A new tab in `session`; null is the selected session.
-    new_window: struct { session: ?Id },
+    /// A new tab in `session`; null is the selected session. `start` runs a saved shell or
+    /// command line in it (#672); null runs the host's default shell.
+    new_window: struct { session: ?Id, start: ?TabStart = null },
     /// Show tab `window` of `session`; null is the selected session.
     select_window: struct { session: ?Id, window: Id },
     close_window: struct { session: Id, window: Id },
@@ -1250,7 +1292,7 @@ pub const UndoMove = union(enum) {
 /// focus, fit, touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,shell?|command?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// closeSession{session}, undoClose{request},
 /// closeLastPane{session,window,block},
@@ -1259,7 +1301,8 @@ pub const UndoMove = union(enum) {
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
 /// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
-/// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
+/// An unknown op, or one missing a field, is `.unknown`, and so is a newWindow with both
+/// `shell` and `command` or with one that is blank, an undoMove beside with a
 /// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
 /// and y or with one that is not finite, and a resizeLayer to a
 /// w or h that is not finite or not above 0; a paste without
@@ -1373,7 +1416,16 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
         .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")) } },
-        .newWindow => return .{ .new_window = .{ .session = session } },
+        .newWindow => {
+            const shell = model.str(model.get(root, "shell"));
+            const command = model.str(model.get(root, "command"));
+            if (shell != null and command != null) return .unknown;
+            const start: ?TabStart = if (shell) |s| .{ .shell = s } else if (command) |c| .{ .command = c } else null;
+            if (start) |s| switch (s) {
+                inline else => |v| if (std.mem.trim(u8, v, " \t\r\n").len == 0) return .unknown,
+            };
+            return .{ .new_window = .{ .session = session, .start = start } };
+        },
         .selectWindow => return .{ .select_window = .{ .session = session, .window = window orelse return .unknown } },
         .closeWindow => return .{ .close_window = .{
             .session = session orelse return .unknown,

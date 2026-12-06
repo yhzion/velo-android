@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui
 
+import io.github.yhzion.velo.TabStart
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
@@ -85,7 +86,24 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+enum class TabAction { NewTabWith, Rename, MarkUnread, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+
+/** The tab menu's item that offers the remote's saved shells and commands ([io.github.yhzion.velo.TabStart], #672). */
+const val NewTabWithCommand = "New Tab with…"
+
+/** Whether another of [all] has [start]'s name (`npm run dev` saved once as a shell and once as a command). */
+private fun tabStartNameRepeats(start: TabStart, all: List<TabStart>): Boolean = all.count { it.name == start.name } > 1
+
+/**
+ * The line under [start] in New Tab with…'s list of [all] (#672): its kind and value ("Shell · npm run dev", as Details
+ * shows it) when its name repeats, else its value when that differs from the name, else nothing.
+ */
+fun tabStartNote(start: TabStart, all: List<TabStart>): String? =
+    if (tabStartNameRepeats(start, all)) "${tabStartKindLabel(start.kind)} · ${start.value}" else start.value.takeIf { it != start.name }
+
+/** The palette's command for [start] among [all] (#672): its name, and its kind after it when the name repeats. */
+fun tabStartPaletteLabel(start: TabStart, all: List<TabStart>): String =
+    "New Tab with: ${start.name}" + if (tabStartNameRepeats(start, all)) " (${tabStartKindLabel(start.kind)})" else ""
 
 internal const val MarkUnreadCommand = "Mark as Unread"
 
@@ -96,9 +114,13 @@ const val MoveTabBackwardCommand = "Move Tab Backward"
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
- * Home Screen ([homeScreenItem]).
+ * Home Screen ([homeScreenItem]). [newTabWith] lists New Tab with… first, for a remote with saved
+ * shells or commands (#672); without them the menu has nothing new.
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(
+    connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, newTabWith: Boolean = false,
+): List<MenuItem<TabAction>> = listOfNotNull(
+    if (newTabWith) MenuItem(TabAction.NewTabWith, NewTabWithCommand, connected) else null,
     MenuItem(TabAction.Rename, "Rename…", connected),
     MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(TabAction.MoveForward, MoveTabForwardCommand, connected && forward),
@@ -308,6 +330,8 @@ data class PaletteUnits(
     val tiledPanes: Int = 0,
     /** The shown tab is zoomed, whichever pane has the focus. */
     val tabZoomed: Boolean = zoomed,
+    /** The active remote's saved shells and commands (#672), each a `New Tab with` command after New Tab. */
+    val tabStarts: List<TabStart> = emptyList(),
 )
 
 sealed interface PaletteAction {
@@ -318,6 +342,8 @@ sealed interface PaletteAction {
     data object RemoveRemote : PaletteAction
     data object NewSession : PaletteAction
     data object NewTab : PaletteAction
+    /** A new tab in the selected session running a saved shell or command (#672). */
+    data class NewTabWith(val start: TabStart) : PaletteAction
     data object RenameSession : PaletteAction
     data object RenameTab : PaletteAction
     data object MoveTabForward : PaletteAction
@@ -380,6 +406,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         MenuItem(PaletteAction.Reconnect, "Reconnect", u.canReconnect),
         MenuItem(PaletteAction.NewSession, "New Session", u.connected),
         MenuItem(PaletteAction.NewTab, "New Tab", session),
+    ) + u.tabStarts.map { MenuItem<PaletteAction>(PaletteAction.NewTabWith(it), tabStartPaletteLabel(it, u.tabStarts), session) } + listOf<MenuItem<PaletteAction>>(
         MenuItem(PaletteAction.RenameSession, RenameSessionCommand, session),
         MenuItem(PaletteAction.RenameTab, RenameTabCommand, tab),
         MenuItem(PaletteAction.MoveTabForward, MoveTabForwardCommand, tab && u.tabForward),

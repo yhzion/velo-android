@@ -840,8 +840,8 @@ const Pending = union(enum) {
     float_sent,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
-    /// none. Owned.
-    new_tab_pwd: struct { session: []u8, cwd: []u8 },
+    /// none; `start` is what the tab runs in place of the default shell (#672). Owned.
+    new_tab_pwd: struct { session: []u8, cwd: []u8, start: ?protocol.TabStart },
     dock_tab_created,
     dock_tab_moved,
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
@@ -1830,7 +1830,7 @@ pub const Core = struct {
                 const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
                 if (self.sessionFor(n.session)) |session| {
                     // A pane the core does not know gets its tab at once, in the home directory.
-                    if (focused) |block| self.askNewTab(session, block, cwd) else self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, null));
+                    if (focused) |block| self.askNewTab(session, block, cwd, n.start) else self.sendCommand(protocol.methods.newWindow, protocol.newWindowWith(gpa, session, null, n.start));
                 }
             },
             // Sent with the `session.view` that showing another session asks, not after its
@@ -3132,20 +3132,27 @@ pub const Core = struct {
 
     /// Make a tab of `session` where the shell of `block` last reported it was, as the
     /// desktop app does: the pane is asked first, and `session.new_window` follows with that
-    /// directory, or with `cwd` when the answer names none.
-    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8) void {
+    /// directory, or with `cwd` when the answer names none. The tab runs `start` when given.
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, start: ?protocol.TabStart) void {
         const gpa = self.gpa;
         const owner = gpa.dupe(u8, session) catch return;
         const shown = gpa.dupe(u8, cwd orelse "") catch {
             gpa.free(owner);
             return;
         };
+        const runs: ?protocol.TabStart = if (start) |s| s.dupe(gpa) catch {
+            gpa.free(shown);
+            gpa.free(owner);
+            return;
+        } else null;
         const payload = protocol.blockCall(gpa, session, block) catch {
+            if (runs) |s| s.free(gpa);
             gpa.free(shown);
             gpa.free(owner);
             return;
         };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown } })) {
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .start = runs } })) {
+            if (runs) |s| s.free(gpa);
             gpa.free(shown);
             gpa.free(owner);
         }
@@ -4399,6 +4406,7 @@ pub const Core = struct {
             .new_tab_pwd => |question| {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
+                if (question.start) |s| s.free(gpa);
             },
             .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
             .undo_close => |sent| sent.free(gpa),
@@ -5205,7 +5213,7 @@ pub const Core = struct {
                 else
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
-                self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
+                self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindowWith(gpa, question.session, cwd, question.start), .command);
             },
             // `handleIncoming` takes a mark's answer: it knows the answer's count.
             .url_mark => {},

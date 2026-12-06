@@ -71,6 +71,7 @@ import io.github.yhzion.velo.DiscoveredServer
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.TabStart
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
@@ -204,6 +205,10 @@ class SidebarActions(
     val disconnectRemote: (Remote) -> Unit = {},
     /** Remote: "Connect" opens one the user disconnected again ([RemoteAction.Connect], #630). */
     val connectRemote: (Remote) -> Unit = {},
+    /** Remote: the shells and commands saved for it (#672), which a tab's New Tab with… offers; none leaves it out. */
+    val tabStarts: (Remote) -> List<TabStart> = { emptyList() },
+    /** Tab: New Tab with… picked [TabStart]: a new tab of the same session running it, where New Tab would start. */
+    val newTabWith: (Remote, session: String, TabStart) -> Unit = { _, _, _ -> },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -495,6 +500,7 @@ internal fun Sidebar(
                             forward = tabStep(order, row.tab, true) != null, backward = tabStep(order, row.tab, false) != null,
                             transfer = canTransferTab(state, row.session, row.tab), onTransfer = { actions.transferTab(remote, row) },
                             homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, row.session, row) },
+                            tabStarts = { actions.tabStarts(remote) }, onNewTabWith = { start -> actions.newTabWith(remote, row.session, start) },
                             onReveal = { show -> if (show) revealed = id else if (revealed == id) revealed = null },
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
                             onRename = { actions.renameTab(remote, row) },
@@ -951,8 +957,12 @@ private fun TabRowView(
     onMarkUnread: () -> Unit,
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
+    /** The remote's saved shells and commands, read as the menu opens, and New Tab with… one of them (#672). */
+    tabStarts: () -> List<TabStart> = { emptyList() }, onNewTabWith: (TabStart) -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
+    // New Tab with…: its menu lists the saved entries in the place of the tab menu.
+    var picking by remember { mutableStateOf(false) }
     val threshold = with(LocalDensity.current) { 40.dp.toPx() }
     val shown by rememberUpdatedState(revealed)
     val feel = rememberFeel()
@@ -1014,11 +1024,14 @@ private fun TabRowView(
                     CloseControl.Swipe -> if (revealed && connected) VeloButton("Close", onClose, kind = ButtonKind.Destructive)
                 }
             })
+        // The remote's entries are read from the store each time a menu opens, so one saved in Settings shows the next time.
+        val starts = if (menu || picking) tabStarts() else emptyList()
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer, homeScreen)) {
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, newTabWith = starts.isNotEmpty())) {
                 val close = item.action == TabAction.Close
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
+                    TabAction.NewTabWith -> Icons.Default.Add
                     TabAction.Rename -> Icons.Default.Edit
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread
                     TabAction.MoveForward -> Icons.Default.ArrowDownward
@@ -1030,6 +1043,7 @@ private fun TabRowView(
                 VeloMenuItem(item.label, {
                     menu = false
                     when (item.action) {
+                        TabAction.NewTabWith -> picking = true
                         TabAction.Rename -> onRename()
                         TabAction.MarkUnread -> onMarkUnread()
                         TabAction.MoveForward -> onMove(true)
@@ -1039,6 +1053,12 @@ private fun TabRowView(
                         TabAction.Close -> onClose()
                     }
                 }, icon = icon, enabled = item.enabled, destructive = close, note = item.note)
+            }
+        }
+        VeloMenu(picking && starts.isNotEmpty(), onDismissRequest = { picking = false }) {
+            for (start in starts) {
+                VeloMenuItem(start.name, { picking = false; onNewTabWith(start) }, icon = Icons.Default.Add, enabled = connected,
+                    note = tabStartNote(start, starts))
             }
         }
     }

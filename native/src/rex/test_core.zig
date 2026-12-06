@@ -17106,3 +17106,62 @@ test "undo close history: success is published while a newer close waits and sur
         try testing.expectEqual(false, try undoOffered(&recorder, a));
     }
 }
+
+test "Core: a new tab with a saved shell or command line runs it where New Tab would start" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const shell = "{\"session_id\":\"session:a\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+    const term = "\"" ++ term_block ++ "\"";
+
+    // A saved shell: the pane is asked first, as for New Tab, and the tab runs that shell there.
+    core.command("{\"op\":\"newWindow\",\"shell\":\"fish\"}");
+    try expectAsk(core, term, 0);
+    try answer(core, try requestId(core, pwd_method, term), "{\"pwd\":\"/srv/app\"}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/srv/app\",\"shell\":\"fish\"}}},\"focus\":true}");
+
+    // A saved command line goes through `sh -c`, which the login shell runs after its startup files.
+    core.command("{\"op\":\"newWindow\",\"command\":\"npm run dev\"}");
+    try expectAsk(core, term, 1);
+    try answer(core, try requestId(core, pwd_method, term), "{\"pwd\":\"/srv/app\"}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/srv/app\",\"command\":[\"sh\",\"-c\",\"npm run dev\"]}}},\"focus\":true}");
+
+    // No directory reported or shown: only the program is named, and the server starts it at home.
+    core.command("{\"op\":\"newWindow\",\"shell\":\"wsl.exe\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"shell\":\"wsl.exe\"}}},\"focus\":true}");
+
+    // Plain New Tab sends what it sent before.
+    core.command("{\"op\":\"newWindow\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{\"pwd\":\"/srv/app\"}");
+    try expectRequest(core, "session.new_window", shell ++ ",\"options\":{\"cwd\":\"/srv/app\"}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 4), queued(core, "session.new_window"));
+
+    // Both a shell and a command, or a blank one, is no entry: nothing is asked or made.
+    const asked = queued(core, pwd_method);
+    core.command("{\"op\":\"newWindow\",\"shell\":\"fish\",\"command\":\"ls\"}");
+    core.command("{\"op\":\"newWindow\",\"shell\":\" \"}");
+    core.command("{\"op\":\"newWindow\",\"command\":\"\"}");
+    try testing.expectEqual(asked, queued(core, pwd_method));
+    try testing.expectEqual(@as(usize, 4), queued(core, "session.new_window"));
+
+    // An ask still unanswered when the core goes holds its own copy of the entry, freed with it.
+    core.command("{\"op\":\"newWindow\",\"command\":\"htop\"}");
+    try testing.expectEqual(asked + 1, queued(core, pwd_method));
+}
+
+test "Core: a new tab with a saved shell is made at once where no pane is known" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try following(&recorder, arena.allocator());
+    defer core.destroy();
+
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:a\",\"shell\":\"fish\"}");
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:a\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"shell\":\"fish\"}}},\"focus\":true}");
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:a\",\"command\":\"npm run dev\"}");
+    try expectRequest(core, "session.new_window", "{\"session_id\":\"session:a\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"command\":[\"sh\",\"-c\",\"npm run dev\"]}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}

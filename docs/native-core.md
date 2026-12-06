@@ -290,6 +290,7 @@ pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
 pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
+pub fn newWindowWith(gpa, session: Id, cwd: ?[]const u8, start: ?TabStart) ![]u8; // newWindow running start: options.shell, or options.command ["sh","-c",line] (#672)
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -317,7 +318,7 @@ pub const Intent = union(enum) {
         retab: struct { block: Id, label: ?[]const u8, before: ?Id }, // null label = the server's name, null before = the end
     },
     close: Id, focus: Id, new_session: struct { label: ?[]const u8 },
-    new_window: struct { session: ?Id },                 // null = the selected session
+    new_window: struct { session: ?Id, start: ?TabStart = null }, // null session = the selected one; start = a saved shell or command (#672)
     select_window: struct { session: ?Id, window: Id },  // null = the selected session
     close_window: struct { session: Id, window: Id }, close_session: Id,
     move_window: struct { session: Id, window: Id, before: ?Id }, // null before = the end
@@ -335,7 +336,7 @@ pub const Intent = union(enum) {
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,shell?|command?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
 /// renameWindow{session,window,label},
@@ -545,7 +546,9 @@ Behaviour:
   zoom/unzoom → `session.zoom_block`; close → `block.close` with the negotiated hold; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
-  directory the tab shows (#351, #354); newSession →
+  directory the tab shows (#351, #354), its block running the intent's `shell` (`options.shell`) or
+  `command` (`options.command` `["sh", "-c", line]`, which the login shell runs after its startup files)
+  when given (#672; both, or a blank one, is unknown); newSession →
   `session.create` (one shell window) then `session.attach` to its answer;
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
   both with the negotiated hold; renameSession → `session.set_label`; renameWindow →

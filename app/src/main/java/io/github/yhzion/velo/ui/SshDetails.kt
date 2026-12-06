@@ -361,6 +361,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     style = VeloTheme.type.caption, color = c.secondary)
                 ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable)
+                TabStartsEditor(app.store, remote)
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
             }
