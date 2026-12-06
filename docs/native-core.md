@@ -647,7 +647,19 @@ Behaviour:
     let go a minute before would be the layer's out of nowhere. A box let go just before
     the 50 s are over is dropped the same way, by the late answer or by the layer's next
     move or resize: the core does not keep when a box was let go, and the pane goes back
-    to the server's box a wait later (#597). Nothing of this reaches the state.
+    to the server's box a wait later (#597).
+  - What is drawn (#675). The state draws a layer whose box is kept at the box its next
+    request builds on (the box that waits, else the box asked), each of its panes where
+    it is in the layer, while the held view is of the box's session and the answer is
+    not lost. The held view itself is not changed: it stays the server's word, which
+    ends what is kept. Without this, back on a session whose follow held a view older
+    than the answer, the layer was drawn at its old box until the new view, a move or a
+    resize preview started there, and the layer jumped when the view came. A view as new
+    as the answer ends the box, and it draws the same box unless another client changed
+    it since: the server's is drawn then. A refusal, a lost answer, or anything else that
+    ends the box draws the view's box again. Another session's view is drawn as it is:
+    revisions are each session's own. The cards of other sessions draw their follows'
+    views as they are.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
   core checks it against the held view right before it sends it. A move that fails the
   check sends nothing and reports one `conflict` error, "the layout changed; drag it
