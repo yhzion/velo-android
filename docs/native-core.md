@@ -569,7 +569,7 @@ stored whole copy is not read with `blob_read`). Only a complete inventory yield
 the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
 (`zig build test -Dtest-filter=ports`).
 
-### Reset a terminal (#647)
+### Clear or reset a terminal (#647)
 
 **Reset Terminal** asks the server. Intent `resetTerminal{block}` → `com.superlogical.terminal.reset`
 with `blockCall`, pending `reset_terminal`. The server resets its terminal and sends `CAN RIS`
@@ -578,15 +578,18 @@ pane follows by what it receives, its modes back and its screen and scrollback e
 program keeps running (the same pid answers the next command). The app asks first
 (`ui/Workspace.kt`, `ResetTerminalDialog`).
 
-Reset Terminal is offered only where the server can: after every bootstrap the core asks
-`block_creator.list` (pending `creators`), and `canResetTerminal` in the state is true while the
-terminal creator's `api.methods` has `reset` (`protocol.terminalHasMethod`). An answer that fails or
-names no `reset` keeps it false, and nothing is reported. A `method_not_found` or `revision_too_low`
-answer to the reset itself clears it, also unreported; its `not_found` is a pane that closed on the way.
-A link that ends sets it false until the next bootstrap's list. The pane menu is not changed.
+**Clear Terminal** sends `clearTerminal{block}` → `com.superlogical.terminal.clear` with the same
+`blockCall` payload, without confirmation. The pane follows the stream. On the normal screen,
+only the current line remains, at the top; the program and its modes are unchanged. Clear does
+nothing while a full-screen program such as an editor is running.
 
-Tests: `zig build test -Dtest-filter=647` (the end of `rex/test_core.zig`); with `VELO_URL` set to a
-disposable server, the live test "live: Reset Terminal puts the modes back…".
+After bootstrap, `block_creator.list` (pending `creators`) determines `canClearTerminal` and
+`canResetTerminal` independently from the terminal creator's `api.methods`. A failed list offers
+neither. A `method_not_found` or `revision_too_low` reply retires just that command, without an
+error message; `not_found` means the pane has gone. Both flags expire when the link ends.
+
+Tests: `zig build test -Dtest-filter=647`; set `VELO_URL` to a disposable server to run the
+Clear and Reset live tests as well.
 
 ## `rex/StreamFilter.zig` (Model)
 
@@ -765,8 +768,7 @@ Behaviour:
   background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
   Android appearance preference is local to the UI; the core receives no setting or server
   request when it changes.
-- Reset Terminal (#647; "Reset a terminal" in the protocol section): `resetTerminal` →
-  `com.superlogical.terminal.reset` with `blockCall`, and the server sends the reset on the stream.
+- Clear and Reset Terminal (#647; see "Clear or reset a terminal"): both ask the server by block ID.
 - Stashing panes. A stashed pane is a block of a minimized floating layer: hidden, still
   running. Each request is checked against the held view of the selected session right
   before it is sent, like a pane move. The app never sends what the server would refuse

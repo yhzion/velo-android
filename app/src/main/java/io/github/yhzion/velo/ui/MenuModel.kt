@@ -330,6 +330,8 @@ data class PaletteUnits(
     val nextPlace: Boolean = false,
     /** Across-remote session, tab and new-session commands matched for the palette's query (#645). */
     val acrossRemotes: List<MenuItem<PaletteAction>> = emptyList(),
+    /** Whether the connected server's terminal creator lists `clear`. */
+    val canClearTerminal: Boolean = false,
     /** The server's terminals can be reset, which `Reset Terminal` asks the server for. A server that cannot is not offered it (#647). */
     val canResetTerminal: Boolean = false,
 )
@@ -372,6 +374,7 @@ sealed interface PaletteAction {
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
+    data object ClearTerminal : PaletteAction
     /** Asks the server to reset the focused pane's terminal, after a question (#647). */
     data object ResetTerminal : PaletteAction
     /** Asks which of the focused pane's ports to forward (#633). */
@@ -401,6 +404,7 @@ fun jumpLabel(to: PaneJump): String = when (to) {
 }
 /** Rex for macOS's name for the same command (`pane.balance`). */
 const val BalanceSplitsCommand = "Balance Splits"
+const val ClearTerminalCommand = "Clear Terminal"
 /** The server's own title for the action behind `com.superlogical.terminal.reset` (`block_creator.list`): the command this item sends. */
 const val ResetTerminalCommand = "Reset Terminal"
 /** What Reset Terminal asks before it clears the screen and the scrollback of a terminal whose program goes on running (#647). */
@@ -415,8 +419,8 @@ const val ResetTerminalConfirm = "Reset"
  * a pane's history are local too, as are the two places (#634): each is enabled only where the history of the
  * places visited has such an entry. `Forward Port…` follows the text size: like a pane's split
  * commands it needs a connected remote, and one whose server has tunnel blocks ([PaletteUnits.tunnels]):
- * a connected remote whose server has none does not list it. `Reset Terminal` comes next, and is listed
- * only where the server's terminals can be reset ([PaletteUnits.canResetTerminal]).
+ * a connected remote whose server has none does not list it. Clear Terminal and Reset Terminal
+ * are each listed only if the server's terminal creator advertises the corresponding method.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -466,6 +470,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),
+        if (u.canClearTerminal) MenuItem(PaletteAction.ClearTerminal, ClearTerminalCommand, pane) else null,
         if (u.canResetTerminal) MenuItem(PaletteAction.ResetTerminal, ResetTerminalCommand, pane) else null,
         if (u.connected && !u.tunnels) null else MenuItem(PaletteAction.ForwardPort, ForwardPortCommand, pane && u.tunnels),
         MenuItem(PaletteAction.Settings, "Settings…"),

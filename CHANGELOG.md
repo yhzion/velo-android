@@ -17,7 +17,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
-- The command palette has **Reset Terminal** where the Rex server supports it. It clears the screen and the scrollback and puts the terminal's modes back, asking first; programs keep running.
+- In the palette, **Clear Terminal** keeps only the current line at the top and does nothing in full-screen programs. **Reset Terminal** asks first, clears all lines and restores modes.
 
 ### Changed
 

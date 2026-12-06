@@ -75,6 +75,8 @@ pub const methods = struct {
     pub const terminalBlobRead = "com.superlogical.terminal.blob_read";
     /// Takes `blockCall`. The TCP ports the programs of the terminal listen on (#633); revision 15.
     pub const terminalPorts = "com.superlogical.terminal.ports";
+    /// Takes `blockCall`. Clears the screen and scrollback except for the current line.
+    pub const terminalClear = "com.superlogical.terminal.clear";
     /// Takes `blockCall`. Puts the terminal's modes back and clears its screen and scrollback;
     /// the program in it keeps running (#647).
     pub const terminalReset = "com.superlogical.terminal.reset";
@@ -1367,6 +1369,7 @@ pub const Intent = union(enum) {
     fit: Id,
     /// A finger went down on this pane.
     touch: Id,
+    clear_terminal: Id,
     /// Ask the server to reset the terminal `block` of the selected session (#647).
     reset_terminal: Id,
     setting: struct { key: []const u8, value: json.Value },
@@ -1400,7 +1403,7 @@ pub const UndoMove = union(enum) {
 /// ops: restorePane{session,window,block,focus?}, minimizePane{block}, minimizeFloating{window,minimize},
 /// moveLayer{layer,x,y}, resizeLayer{layer,w,h},
 /// split{block,dir:"left"|"right"|"above"|"below"}, float{block,x?,y?}, dock, zoom, unzoom, close,
-/// focus, fit, touch, resetTerminal (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
+/// focus, fit, touch, clearTerminal, resetTerminal (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
@@ -1425,7 +1428,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, resetTerminal, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, clearTerminal, resetTerminal, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1525,6 +1528,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .focus => return .{ .focus = block orelse return .unknown },
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
+        .clearTerminal => return .{ .clear_terminal = block orelse return .unknown },
         .resetTerminal => return .{ .reset_terminal = block orelse return .unknown },
         .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")), .tag = model.int(model.get(root, "tag")) } },
         .newWindow => return .{ .new_window = .{ .session = session, .tag = model.int(model.get(root, "tag")) } },

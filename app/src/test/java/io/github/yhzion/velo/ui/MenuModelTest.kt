@@ -1249,6 +1249,20 @@ class MenuModelTest {
     }
 
     @Test
+    fun clearTerminalNeedsItsOwnMethodAndAFocusedPane() {
+        val clear = PaletteAction.ClearTerminal
+        assertFalse(clear in full.copy(canResetTerminal = true).listed())
+        val offered = full.copy(canClearTerminal = true)
+        assertEquals(MenuItem(clear, "Clear Terminal", enabled = true), paletteItems(offered).single { it.action == clear })
+        assertFalse(PaletteAction.ResetTerminal in offered.listed())
+        val both = offered.copy(canResetTerminal = true).listed()
+        assertEquals(listOf(clear, PaletteAction.ResetTerminal), both.drop(both.indexOf(PaletteAction.TextReset) + 1).take(2))
+        for (units in listOf(offered.copy(connected = false), offered.copy(session = false), offered.copy(tab = false), offered.copy(pane = false))) {
+            assertFalse(clear in units.enabled())
+        }
+    }
+
+    @Test
     fun resetTerminalFollowsTheTextSizeAndIsListedOnlyWhereTheServerCanReset() {
         val listed = full.listed()
         // Reset Terminal asks the server: a server whose terminals cannot be reset is not offered it.

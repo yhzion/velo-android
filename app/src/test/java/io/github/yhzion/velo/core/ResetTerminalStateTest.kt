@@ -6,10 +6,21 @@ import org.junit.Test
 
 /** `canResetTerminal`, the state's word on whether the server's terminals can be reset, so the palette offers it (#647). It travels with the other scalars. */
 class ResetTerminalStateTest {
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private val collections = """"sessions":[{"id":"s","tabs":[{"id":"w"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"old"}}"""
     private val full = "{$scalars,$collections}"
     private val offered = scalars.replace("\"canResetTerminal\":false", "\"canResetTerminal\":true")
+
+    @Test fun clearTravelsIndependentlyOfReset() {
+        val stream = StateAccumulator { error("unexpected resync") }
+        checkNotNull(stream.accept(1, true, full))
+        val clearOnly = scalars.replace("\"canClearTerminal\":false", "\"canClearTerminal\":true")
+        val state = checkNotNull(stream.accept(2, false, "{$clearOnly}")).state
+        assertEquals(true, state.canClearTerminal)
+        assertEquals(false, state.canResetTerminal)
+        assertEquals(true, checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).steady.canClearTerminal)
+        assertEquals(false, checkNotNull(stream.accept(4, false, "{$offered}")).state.canClearTerminal)
+    }
 
     @Test fun theFlagTravelsWithTheScalarsAndStaysThroughPatchesOfOtherGroups() {
         val stream = StateAccumulator { error("unexpected resync") }

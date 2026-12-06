@@ -18878,11 +18878,15 @@ const creators_without_reset =
 
 /// Wait up to 10 s for the published state to say whether Reset Terminal is offered.
 fn expectResetOffered(recorder: *Recorder, a: std.mem.Allocator, want: bool) !void {
+    try expectTerminalOffered(recorder, a, "canResetTerminal", want);
+}
+
+fn expectTerminalOffered(recorder: *Recorder, a: std.mem.Allocator, key: []const u8, want: bool) !void {
     for (0..200) |_| {
-        if ((model.boolean(try recorder.lastValue(a, "canResetTerminal")) orelse !want) == want) return;
+        if ((model.boolean(try recorder.lastValue(a, key)) orelse !want) == want) return;
         try std.Io.sleep(testing.io, .fromMilliseconds(50), .awake);
     }
-    std.debug.print("canResetTerminal never said {}\n", .{want});
+    std.debug.print("{s} never said {}\n", .{ key, want });
     return error.TestExpectedEqual;
 }
 
@@ -19088,10 +19092,56 @@ test "terminalHasMethod (#647): reads the terminal creator's methods, and nothin
     try std.testing.expect(!protocol.terminalHasMethod(try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"creators\":\"none\"}", .{}), "reset"));
 }
 
+test "clearTerminal (#647): queues only the server clear and retires its offer independently" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const both =
+        \\{"creators":[{"name":"com.superlogical.terminal","api":{"methods":{"clear":{},"reset":{}}}}]}
+    ;
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+    try answer(core, (try pendingId(core, .creators)).?, both);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", true);
+    try reconnect(core, me);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_reset);
+    try expectResetOffered(&recorder, a, true);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+
+    try reconnect(core, me);
+    try answer(core, (try pendingId(core, .creators)).?, both);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", true);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"clearTerminal\"}") == .unknown);
+    core.entries.get(term_block).?.pane.write("Only the stream changes this pane\r\nkeep");
+    const clear_op = "{\"op\":\"clearTerminal\",\"block\":\"block:t\"}";
+    core.command(clear_op);
+    try expectRequest(core, "com.superlogical.terminal.clear", "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    try answer(core, (try pendingId(core, .clear_terminal)).?, "{}");
+    const text = try core.paneCopy(a, term_block);
+    try testing.expect(std.mem.indexOf(u8, text, "Only the stream changes this pane\nkeep") != null);
+    core.command(clear_op);
+    try answerError(core, (try pendingId(core, .clear_terminal)).?, "method_not_found");
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+    try expectResetOffered(&recorder, a, true);
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
 /// Label prefix of the sessions the live test of #647 makes and destroys on a disposable server.
 const qa_prefix = "velo-qa-647-";
 
 test "live: Reset Terminal puts the modes back and clears the screen and the scrollback while the program goes on (#647)" {
+    try liveTerminalAction(.reset);
+}
+
+test "live: Clear Terminal keeps only the current line on server and pane while the same shell answers (#647)" {
+    try liveTerminalAction(.clear);
+}
+
+fn liveTerminalAction(action: enum { clear, reset }) !void {
     const url = try liveUrl();
     const gpa = testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -19103,7 +19153,7 @@ test "live: Reset Terminal puts the modes back and clears the screen and the scr
     defer desk.close();
     desk.prefix = qa_prefix;
     try desk.sweep();
-    const made = try desk.createLabelled(qa_prefix ++ "reset");
+    const made = try desk.createLabelled(if (action == .clear) qa_prefix ++ "clear" else qa_prefix ++ "reset");
     defer desk.remove(made.session);
 
     var recorder: Recorder = .{};
@@ -19124,8 +19174,7 @@ test "live: Reset Terminal puts the modes back and clears the screen and the scr
         if (core.paneReady(made.block)) break;
         try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
     } else return error.PaneNotReady;
-    // The server's terminal creator gives `reset` (1.0.1 and 1.0.2-preview.1 do): Reset Terminal is offered.
-    try expectResetOffered(&recorder, a, true);
+    try expectTerminalOffered(&recorder, a, if (action == .clear) "canClearTerminal" else "canResetTerminal", true);
     const shell = try shellPid(&desk, made.session, made.block);
     try std.testing.expect(shell != null);
 
@@ -19139,6 +19188,12 @@ test "live: Reset Terminal puts the modes back and clears the screen and the scr
         if (text.len > 0) break;
         try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
     } else return error.NoPrompt;
+
+    if (action == .clear) {
+        try liveClearTerminal(core, &desk, made, shell.?);
+        try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+        return;
+    }
 
     // As after `cat` of a long file: more lines than the screen has rows, then the prompt on its
     // last row. A program also left two modes changed: insert mode and mouse reporting.
@@ -19184,4 +19239,39 @@ test "live: Reset Terminal puts the modes back and clears the screen and the scr
         try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
     } else return error.ShellDidNotAnswer;
     try std.testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !void {
+    const gpa = testing.allocator;
+    const current = "VELO-CURRENT";
+    // read holds the shell on a known current line instead of an environment-dependent prompt.
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block,
+        "printf 'VELO-SENTINEL\\n'; seq 1 100; printf '\\033[?1000h" ++ current ++ "'; read reply; echo ANSWER-$reply-$$\r"));
+    const before = try waitQuiet(core, made.block);
+    defer gpa.free(before);
+    try testing.expect(std.mem.indexOf(u8, before, "VELO-SENTINEL\n1\n2\n") != null);
+    try testing.expect(std.mem.endsWith(u8, before, "\n99\n100\n" ++ current));
+    const facts = paneFacts(core, made.block);
+    try testing.expect(facts.scrollback > 0 and facts.mouse);
+    try testing.expect(facts.y > 0);
+
+    try liveCommand(core, desk, made.session, "{{\"op\":\"clearTerminal\",\"block\":\"{s}\"}}", .{made.block});
+    const after = try waitQuiet(core, made.block);
+    defer gpa.free(after);
+    try testing.expectEqualStrings(current, after);
+    const cleared = paneFacts(core, made.block);
+    try testing.expectEqual(@as(u16, 0), cleared.y);
+    try testing.expectEqual(@as(usize, 0), cleared.scrollback);
+    try testing.expect(cleared.mouse);
+    const capture = try desk.callOn(made.session, protocol.methods.terminalFormat, protocol.terminalFormat(gpa, made.session, made.block, 65536, .all));
+    try testing.expect(model.get(capture, "id") == null);
+    try testing.expectEqualStrings(current, model.str(model.get(capture, "content")) orelse return error.NoCapture);
+
+    try testing.expectEqual(shell, (try shellPid(desk, made.session, made.block)).?);
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block, "647\r"));
+    var buf: [64]u8 = undefined;
+    const expected = try std.fmt.bufPrint(&buf, "ANSWER-647-{d}", .{shell});
+    const reply = try waitQuiet(core, made.block);
+    defer gpa.free(reply);
+    try testing.expect(std.mem.indexOf(u8, reply, expected) != null);
 }

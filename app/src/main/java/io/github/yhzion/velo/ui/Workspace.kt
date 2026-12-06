@@ -1445,6 +1445,7 @@ internal fun Workspace(
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
             acrossRemotes = acrossRemotes,
+            canClearTerminal = live.canClearTerminal,
             canResetTerminal = live.canResetTerminal,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
@@ -1520,6 +1521,7 @@ internal fun Workspace(
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
+                PaletteAction.ClearTerminal -> pane?.let { conn.op("clearTerminal", "block" to it) }
                 PaletteAction.ResetTerminal -> pane?.let { resetting = it }
                 PaletteAction.ForwardPort -> pane?.let(::forwardPortFor)
                 PaletteAction.Settings -> {
