@@ -15,9 +15,11 @@ jobs:
     # Only yhzion/velo-android releases, by its repository ID: a fork or the private archive
     # (1462789754) has neither the signing key nor the update feed users follow.
     if: github.repository_id == '1470994129' && github.event.created && !github.event.deleted
-    # Runs on the yhzion workstation's self-hosted runner (velo-ws); its service unit sets
-    # ANDROID_HOME and JAVA_HOME_25_X64, the names the ubuntu-24.04 image used to export.
-    runs-on: [self-hosted, linux]
+    # Runs on the yhzion workstation's release runner (velo-ws-release, labels self-hosted and release),
+    # never on velo-ws, which runs the pull request checks: a release does not queue behind them.
+    # Its service unit sets ANDROID_HOME (its own SDK copy) and JAVA_HOME_25_X64, the names the
+    # ubuntu-24.04 image used to export. See docs/releasing.md#release-runner.
+    runs-on: [self-hosted, release]
     permissions:
       contents: read
     outputs:
@@ -171,8 +173,8 @@ jobs:
   publish:
     if: github.repository_id == '1470994129'
     needs: build
-    # Runs on the yhzion workstation's self-hosted runner (velo-ws).
-    runs-on: [self-hosted, linux]
+    # Runs on the yhzion workstation's release runner (velo-ws-release), as the build job does.
+    runs-on: [self-hosted, release]
     permissions:
       contents: write
     steps:

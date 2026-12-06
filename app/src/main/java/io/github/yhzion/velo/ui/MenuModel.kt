@@ -142,6 +142,8 @@ sealed interface PaneAction {
     data object MarkUnread : PaneAction
     data object Copy : PaneAction
     data object Paste : PaneAction
+    /** Asks which of the pane's ports to forward (#633). */
+    data object ForwardPort : PaneAction
     data object Compose : PaneAction
     data object TextLarger : PaneAction
     data object TextSmaller : PaneAction
@@ -165,12 +167,15 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * enabled when the pane can be [canStash]ed, and a connected menu that cannot says why in a note.
  * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]. A [tabZoomed] tab shows one
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
- * is not [zoomed] itself.
+ * is not [zoomed] itself. `Forward Port…` follows Paste: it needs, as a forward does, a connected
+ * server with tunnel blocks ([tunnels]). Without the connection it is disabled like the other
+ * commands; a connected server that has none does not list it.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
     tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
+    tunnels: Boolean = true,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -192,6 +197,7 @@ fun paneMenu(
     MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
+    if (connected && !tunnels) null else MenuItem(PaneAction.ForwardPort, ForwardPortCommand, connected && tunnels),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
     MenuItem(PaneAction.TextLarger, "Text Size Larger"),
     MenuItem(PaneAction.TextSmaller, "Text Size Smaller"),
@@ -284,8 +290,12 @@ data class PaletteUnits(
     val removable: Boolean,
     val connected: Boolean,
     val session: Boolean,
+    /** Undo Close can be asked for now: the server holds what a person closed last (#631). */
+    val canUndoClose: Boolean = false,
     val tab: Boolean,
     val pane: Boolean,
+    /** The server has tunnel blocks, which `Forward Port…` needs as a forward does. */
+    val tunnels: Boolean = true,
     val paneCount: Int,
     val floating: Boolean,
     val zoomed: Boolean,
@@ -306,6 +316,9 @@ data class PaletteUnits(
     val tiledPanes: Int = 0,
     /** The shown tab is zoomed, whichever pane has the focus. */
     val tabZoomed: Boolean = zoomed,
+    /** The way back, or on, through the places the person visited (#634) is open: an entry on that side is still there, and no navigation is on its way. */
+    val previousPlace: Boolean = false,
+    val nextPlace: Boolean = false,
     /** Across-remote session, tab and new-session commands matched for the palette's query (#645). */
     val acrossRemotes: List<MenuItem<PaletteAction>> = emptyList(),
 )
@@ -339,12 +352,19 @@ sealed interface PaletteAction {
     /** Swap the focused pane with its neighbour on that side. */
     data class MovePane(val direction: PaneDirection) : PaletteAction
     data object ClosePane : PaletteAction
+    /** Ask the server for what a person closed last back, with its programs running (#631). */
+    data object UndoClose : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
+    /** Asks which of the focused pane's ports to forward (#633). */
+    data object ForwardPort : PaletteAction
     data object Settings : PaletteAction
+    /** The entry before, or the one after, the current one among the places the person visited (#634). */
+    data object PreviousPlace : PaletteAction
+    data object NextPlace : PaletteAction
     /** Switch to [session] on [remote] (#645). */
     data class GoToSession(val remote: Remote, val session: String) : PaletteAction
     /** Switch to [tab] of [session] on [remote] (#645). */
@@ -371,7 +391,10 @@ const val BalanceSplitsCommand = "Balance Splits"
  * The palette's commands on the remotes and on the active remote's session, tab and pane.
  * A command whose unit is not there is disabled. A lone pane hides the command to enter full screen.
  * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection. The jumps over
- * a pane's history are local too.
+ * a pane's history are local too, as are the two places (#634): each is enabled only where the history of the
+ * places visited has such an entry. `Forward Port…` follows the text size: like a pane's split
+ * commands it needs a connected remote, and one whose server has tunnel blocks ([PaletteUnits.tunnels]):
+ * a connected remote whose server has none does not list it.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -413,11 +436,14 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         // They come after the jumps too: "top" and "bottom" are the ends of the history before they are corners (#543).
     ).filterNotNull() + PaneDirection.entries.map { MenuItem<PaletteAction>(PaletteAction.MovePane(it), it.label, pane && it in u.moves) } +
         PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } +
+        listOf(MenuItem(PaletteAction.PreviousPlace, "Previous place", u.previousPlace), MenuItem(PaletteAction.NextPlace, "Next place", u.nextPlace)) +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
+        MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),
+        if (u.connected && !u.tunnels) null else MenuItem(PaletteAction.ForwardPort, ForwardPortCommand, pane && u.tunnels),
         MenuItem(PaletteAction.Settings, "Settings…"),
     ).filterNotNull() + u.acrossRemotes
 }

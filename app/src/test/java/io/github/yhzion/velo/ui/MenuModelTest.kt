@@ -166,7 +166,7 @@ class MenuModelTest {
         assertEquals(
             listOf(
                 PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Copy, PaneAction.Paste,
-                PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
+                PaneAction.ForwardPort, PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
             ),
             menu.map { it.action },
         )
@@ -180,6 +180,45 @@ class MenuModelTest {
         assertTrue(menu.filter { it.action != PaneAction.Minimize }.all { it.enabled })
         assertFalse(menu.single { it.action == PaneAction.Minimize }.enabled)
         assertFalse(paneMenu(false, false, 2, canCompose = false).single { it.action == PaneAction.Compose }.enabled)
+    }
+
+    @Test
+    fun forwardPortFollowsPasteAndIsLeftOutOnAConnectedServerWithoutTunnels() {
+        val menu = paneMenu(floating = false, zoomed = false, paneCount = 2)
+        val item = menu.single { it.action == PaneAction.ForwardPort }
+        assertEquals("Forward Port…", item.label)
+        val actions = menu.map { it.action }
+        assertEquals(actions.indexOf(PaneAction.Paste) + 1, actions.indexOf(PaneAction.ForwardPort))
+        assertTrue(item.enabled)
+        assertNull(item.note)
+        // Not connected: listed and disabled, as every command that asks the server is.
+        val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false).single { it.action == PaneAction.ForwardPort }
+        assertFalse(offline.enabled)
+        assertNull(offline.note)
+        // Connected to a server below revision 14: it has no tunnel blocks, so no port can be forwarded. The item is left out.
+        val old = paneMenu(floating = false, zoomed = false, paneCount = 2, tunnels = false)
+        assertTrue(old.none { it.action == PaneAction.ForwardPort })
+        assertEquals(actions - PaneAction.ForwardPort, old.map { it.action })
+    }
+
+    @Test
+    fun thePaletteOffersForwardPortAfterTheTextSizeOnlyForAFocusedPaneOfAConnectedRemoteWithTunnels() {
+        val listed = full.listed()
+        assertEquals(listed.indexOf(PaletteAction.TextReset) + 1, listed.indexOf(PaletteAction.ForwardPort))
+        assertEquals("Forward Port…", paletteItems(full).single { it.action == PaletteAction.ForwardPort }.label)
+        assertTrue(PaletteAction.ForwardPort in full.enabled())
+        // Without a pane it stays listed and disabled, as every command does.
+        val noPane = full.copy(pane = false, paneCount = 0)
+        assertFalse(PaletteAction.ForwardPort in noPane.enabled())
+        assertEquals(listed, noPane.listed())
+        // Not connected, the server's revision is unknown: listed and disabled, as the remote's other commands are.
+        val offline = full.copy(connected = false)
+        assertFalse(PaletteAction.ForwardPort in offline.enabled())
+        assertEquals(listed, offline.listed())
+        // Connected to a server below revision 14: not listed.
+        val old = full.copy(tunnels = false)
+        assertTrue(PaletteAction.ForwardPort !in old.listed())
+        assertEquals(listed - PaletteAction.ForwardPort, old.listed())
     }
 
     @Test
@@ -327,14 +366,14 @@ class MenuModelTest {
     @Test
     fun theCapsuleCornerCommandsFollowThePaneMovesAndDisableTheShownCorner() {
         val items = paletteItems(full.copy(capsuleCorner = CapsuleCorner.TopRight))
-        // The jumps over the history stand between the two (#543).
+        // The jumps over the history and the two places (#634) stand between the two (#543).
         assertTrue(items.indexOfLast { it.action is PaletteAction.MovePane } < items.indexOfFirst { it.action is PaletteAction.Jump })
         val moves = items.indexOfLast { it.action is PaletteAction.Jump }
         assertEquals(
             CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label}", it != CapsuleCorner.TopRight) },
-            items.subList(moves + 1, moves + 5),
+            items.subList(moves + 3, moves + 7),
         )
-        assertEquals("Move Minimized Windows to Top Left", items[moves + 1].label)
+        assertEquals("Move Minimized Windows to Top Left", items[moves + 3].label)
         assertFalse(PaletteAction.MoveCapsules(CapsuleCorner.TopRight) in full.copy(capsuleCorner = CapsuleCorner.TopRight).enabled())
         assertTrue(PaletteAction.MoveCapsules(CapsuleCorner.TopLeft) in full.copy(capsuleCorner = CapsuleCorner.TopRight).enabled())
         // The unit's default is the app's default corner.
@@ -778,8 +817,9 @@ class MenuModelTest {
             PaletteAction.AddRemote, PaletteAction.RemoveRemote, PaletteAction.Reconnect, PaletteAction.NewSession, PaletteAction.NewTab,
             PaletteAction.RenameSession, PaletteAction.RenameTab, PaletteAction.MoveTabForward, PaletteAction.MoveTabBackward,
             PaletteAction.CloseTab, PaletteAction.CloseSession,
-            PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.Settings,
+            PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.ForwardPort, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
+            PaletteAction.UndoClose,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
         ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
         // Connected: every command runs, but Reconnect, which is for a remote that is down. A tab with
@@ -788,12 +828,12 @@ class MenuModelTest {
         // moves only toward a neighbour (`moves`).
         val moves = PaneDirection.entries.toSet()
         assertEquals(
-            listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner),
-            full.copy(tabForward = true, tabBackward = true, canStash = true, floatingToggle = true, moves = moves).enabled(),
+            listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner) - PaletteAction.UndoClose,
+            full.copy(tabForward = true, tabBackward = true, canStash = true, floatingToggle = true, moves = moves, previousPlace = true, nextPlace = true).enabled(),
         )
         assertEquals(
             setOf(PaletteAction.Minimize, PaletteAction.MinimizeAll, PaletteAction.MoveCapsules(DefaultCapsuleCorner)),
-            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves).enabled() - PaletteAction.Reconnect,
+            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves, previousPlace = true, nextPlace = true).enabled() - PaletteAction.Reconnect - PaletteAction.UndoClose,
         )
     }
 
@@ -847,6 +887,36 @@ class MenuModelTest {
         // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
         assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
         assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
+    }
+
+    @Test
+    fun thePaletteListsPreviousAndNextPlaceAfterTheJumpsEachEnabledWhereThereIsSuchAPlace() {
+        val items = paletteItems(full)
+        val jumps = items.indexOfLast { it.action is PaletteAction.Jump }
+        assertEquals(
+            listOf(MenuItem<PaletteAction>(PaletteAction.PreviousPlace, "Previous place", false), MenuItem<PaletteAction>(PaletteAction.NextPlace, "Next place", false)),
+            items.subList(jumps + 1, jumps + 3),
+        )
+        // Each only where the history of the places visited has such an entry.
+        assertEquals(setOf(PaletteAction.PreviousPlace), full.copy(previousPlace = true).enabled() - full.enabled())
+        assertEquals(setOf(PaletteAction.NextPlace), full.copy(nextPlace = true).enabled() - full.enabled())
+        // The places are this phone's own, as the jumps and the text size are: no session, pane or connection is needed.
+        val bare = full.copy(connected = false, session = false, tab = false, pane = false, paneCount = 0, previousPlace = true, nextPlace = true)
+        assertTrue(bare.enabled().containsAll(listOf(PaletteAction.PreviousPlace, PaletteAction.NextPlace)))
+        // Typing "place" finds the two and nothing else.
+        assertEquals(listOf("Previous place", "Next place"), items.filter { it.label.contains("place", true) }.map { it.label })
+    }
+
+    @Test
+    fun undoCloseFollowsClosePaneAndIsOfferedOnlyWhileTheRemoteCanBeAskedForIt() {
+        val listed = full.listed()
+        val at = listed.indexOf(PaletteAction.ClosePane) + 1
+        assertEquals(PaletteAction.UndoClose, listed[at])
+        assertEquals("Undo Close", paletteItems(full)[at].label)
+        // Nothing is held for an undo: listed and greyed out, with a pane shown and without one.
+        for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertFalse(PaletteAction.UndoClose in units.enabled())
+        // The state says the server holds what was closed last: offered then, also with no pane left to show.
+        for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertTrue(PaletteAction.UndoClose in units.copy(canUndoClose = true).enabled())
     }
 
     @Test
