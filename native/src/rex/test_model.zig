@@ -1129,7 +1129,7 @@ test "payload builders: documented field names" {
         .{ .left, "horizontal", "before" }, .{ .right, "horizontal", "after" },
         .{ .above, "vertical", "before" },  .{ .below, "vertical", "after" },
     }) |case| {
-        const p = try parseValue(a, try protocol.newSplit(a, session_id, block_a, case[0]));
+        const p = try parseValue(a, try protocol.newSplit(a, session_id, block_a, case[0], null));
         try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "layout", "focus" });
         try expectStr(p, "session_id", session_id);
         try expectStr(p, "anchor_id", block_a);
@@ -1139,6 +1139,29 @@ test "payload builders: documented field names" {
         const block = model.get(model.get(p, "layout").?, "block").?;
         try expectFields(block, &.{"flavor"});
         try expectStr(block, "flavor", "com.superlogical.terminal.shell");
+    }
+    {
+        // With a directory the shell starts there, keeping session, anchor, direction and side.
+        const with_cwd = try protocol.newSplit(a, session_id, block_a, .below, "/tmp");
+        try testing.expectEqualStrings(
+            "{\"session_id\":\"" ++ session_id ++ "\",\"anchor_id\":\"" ++ block_a ++
+                "\",\"direction\":\"vertical\",\"side\":\"after\"," ++
+                "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/tmp\"}}},\"focus\":true}",
+            with_cwd,
+        );
+        const p = try parseValue(a, with_cwd);
+        try expectFields(p, &.{ "session_id", "anchor_id", "direction", "side", "layout", "focus" });
+        const block = model.get(model.get(p, "layout").?, "block").?;
+        try expectFields(block, &.{ "flavor", "options" });
+        try expectStr(block, "flavor", "com.superlogical.terminal.shell");
+        try expectStr(model.get(block, "options").?, "cwd", "/tmp");
+        // Without a directory the payload is byte for byte the plain form.
+        try testing.expectEqualStrings(
+            "{\"session_id\":\"" ++ session_id ++ "\",\"anchor_id\":\"" ++ block_a ++
+                "\",\"direction\":\"vertical\",\"side\":\"after\"," ++
+                "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}},\"focus\":true}",
+            try protocol.newSplit(a, session_id, block_a, .below, null),
+        );
     }
     {
         const p = try parseValue(a, try protocol.floatBlock(a, session_id, block_a, float_move.floated));
@@ -1310,7 +1333,7 @@ test "builders survive allocation failure without leaking" {
 }
 
 fn buildAll(gpa: std.mem.Allocator) !void {
-    const payload = try protocol.newSplit(gpa, session_id, block_a, .below);
+    const payload = try protocol.newSplit(gpa, session_id, block_a, .below, "/tmp");
     defer gpa.free(payload);
     const req = try protocol.request(gpa, 3, protocol.methods.newSplit, payload);
     defer gpa.free(req);

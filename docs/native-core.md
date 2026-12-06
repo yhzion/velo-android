@@ -400,7 +400,7 @@ pub const Attach = union(enum) { pick, none, sessions: []const Id }; // the serv
 pub fn bootstrap(gpa, attach: Attach) ![]u8;            // event_scope "all" (every session's events, block events too); data_tickets terminal
 pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
-pub fn newSplit(gpa, session: Id, anchor_block: Id, below: bool) ![]u8; // direction vertical|horizontal, side "after", layout {block:{flavor:"com.superlogical.terminal.shell"}}, focus true
+pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) ![]u8; // direction vertical|horizontal, side before|after, layout one shell block (options.cwd = `cwd` when given), focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
 pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal; a move (#567) and a resize (#571) both send it
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
@@ -719,7 +719,9 @@ Behaviour:
   `pane.encodeKey` and sends `com.superlogical.terminal.write`. Touch actions from
   Android `MotionEvent`: 0 down, 1 up, 2 move, 3 cancel → Pane expects 0 down, 1 move,
   2 up: map 0→0, 2→1, 1/3→2.
-- Intents: split → `session.new_split`; float → `session.float_block` with bounds: the
+- Intents: split → `com.superlogical.terminal.pwd` of the anchor pane (when known as a
+  terminal), then `session.new_split` with the directory it names, else the absolute
+  directory Velo keeps for that pane (#646); float → `session.float_block` with bounds: the
   usual ones (`FloatMove.floated`, `[0.15, 0.15, 0.7, 0.7]`), or with `x` and `y` (a pane
   torn off its layout, #573) a box of that size starting there, fitted into the window
   (`FloatMove.tornTo`). An op with one of the two, or with one that is no finite number,

@@ -18,6 +18,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
+- Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
 ## 2.30.0 - 2026-12-06
 
 ### Added
