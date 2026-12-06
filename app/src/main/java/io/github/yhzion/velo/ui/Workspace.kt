@@ -955,7 +955,9 @@ internal fun Workspace(
                         UploadToast(conn, heard, waits = true)
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
                     }
-                } else null)
+                } else null,
+                // The folds are the app's: they outlive the sidebar's closing, and a restart (#668).
+                state = remember(s) { SidebarState(s.sidebarFolds) })
             if (!covers) Spacer(Modifier.width(gap))
         }
         if (!panesHidden) Box(paneColumnSlot()) {

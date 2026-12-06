@@ -11,6 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
+- Remotes and sessions you fold in the sidebar stay folded when you close the sidebar and after Velo restarts, until you unfold them.
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
 
 ## 2.29.0 - 2026-12-06

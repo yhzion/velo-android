@@ -24,6 +24,12 @@ object VeloCore {
     @JvmStatic external fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
+    /**
+     * Of the sidebar's folds in [input], the ones whose remote is still saved and whose session its remote still lists
+     * (`native/src/sidebar/Folds.zig`, #668), as JSON; null for input of another shape. A pure rule that needs no core:
+     * use it through io.github.yhzion.velo.ui's NativeSidebarFoldRules, which writes and reads the JSON.
+     */
+    @JvmStatic external fun keptFolds(input: String): String?
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)

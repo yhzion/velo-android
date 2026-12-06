@@ -42,6 +42,8 @@ import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.Folds
+import io.github.yhzion.velo.ui.SidebarFolds
 import io.github.yhzion.velo.ui.theme.UiSize
 import kotlinx.serialization.json.Json
 import io.github.yhzion.velo.ui.TapKey
@@ -217,6 +219,15 @@ class Settings(
      */
     var sidebarDocked by mutableStateOf(prefs.getBoolean("sidebarDocked", false))
         private set
+    /**
+     * The remotes and sessions folded in the sidebar (#668): read here at start and written on each change, so that they
+     * stay folded across the sidebar's closing and a restart until they are unfolded. `foldedSessions` keeps a session
+     * as its remote's id and the server's id with a space between them: a remote's id (`remote:` and a UUID) holds none.
+     */
+    internal val sidebarFolds = SidebarFolds(readSidebarFolds(prefs)) { folds ->
+        prefs.edit().putStringSet("foldedRemotes", folds.remotes)
+            .putStringSet("foldedSessions", folds.sessions.flatMap { (remote, ids) -> ids.map { "$remote $it" } }.toSet()).apply()
+    }
     /** The icon of the This Device row (an id of `native/src/sidebar/RemoteIcon.zig`), chosen on This Device's screen; the phone until then. */
     var deviceIcon by mutableStateOf(prefs.getString("deviceIcon", null) ?: DEFAULT_DEVICE_ICON)
         private set
@@ -324,6 +335,15 @@ class Settings(
         const val DEFAULT_TAILNET_NAME = "velo"
         const val DEFAULT_DEVICE_ICON = "phone"
     }
+}
+
+/** The sidebar's folds as [Settings.sidebarFolds] writes them; a session's entry without its remote's id is none. */
+private fun readSidebarFolds(prefs: SharedPreferences): Folds {
+    val sessions = prefs.getStringSet("foldedSessions", null).orEmpty().mapNotNull { entry ->
+        entry.indexOf(' ').takeIf { it > 0 }?.let { entry.substring(0, it) to entry.substring(it + 1) }
+    }
+    return Folds(prefs.getStringSet("foldedRemotes", null).orEmpty().toSet(),
+        sessions.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() })
 }
 
 /**
