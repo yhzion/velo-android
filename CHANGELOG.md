@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.30.0 - 2026-12-06
+
 ### Added
 
 - A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
