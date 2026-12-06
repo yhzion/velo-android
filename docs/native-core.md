@@ -353,6 +353,50 @@ pub fn ownBlock(gpa, session: Id, block: Id) ![]u8;
 pub fn terminalResize(gpa, session: Id, block: Id, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) ![]u8;
 ```
 
+### The announced control API revision (#626)
+
+What the hello announces decides what the server gives this connection. Measured on 2026-12-06 against the
+macbook-pro-rex server (1.0.2-preview.1, API 37) and the workstation server (1.0.0-snapshot.2913, API 31), with a
+throwaway client that sent each revision in its hello (evidence in #626).
+
+- The welcome carries two numbers. `api_revision` is the revision this connection runs at: the lower of the revision
+  the hello announced and the newest the server supports. `api_server_revision` is the newest the server supports.
+  Velo announces 22 (`protocol.api_revision`), so a 22 in Details is Velo's own announcement, not the server's.
+  A hello above the server's revision is lowered to the server's (37 and 99 on the API 31 server both gave 31).
+- `server.version` and `server.status` report the server's own `api_revision` (and `api_min_revision`). They do not
+  depend on what the hello announced.
+- The server holds a method or a field back from a connection at a lower revision. It does not look at the
+  server's own revision for that. `help.all` and `rex api describe` do not change with the announced revision and do
+  not name the revision a method needs.
+
+| Revision the connection runs at | What changes (API 37 server, same test session) |
+|---|---|
+| 22 to 29 | Nothing Velo reads differs from 31 in the answers and events measured. |
+| 30 | `server.status` (so `session.bootstrap`'s `server_status`) gains `pairing`. Seen on the API 31 server: 22 to 29 leave it out, 30 and 31 have it. |
+| 31 to 34 | `com.superlogical.terminal.input` fails: `revision_too_low`, status 400, "needs API revision 35" (a 31 server has no such method: `method_not_found`, 404). `terminal.format` ignores `area`. |
+| 35 | `terminal.input` works: `parts` `text` plus `key` `enter`, and `paste` plus `key` `enter`, each answer `{"bytes_written": N}`. A part of an unknown kind fails with `bad_request` and sends nothing. `area` is still ignored. |
+| 36 | `block_created` and `block_closed` gain `creator_name`, `flavor` and `label`. `block_closed` also gains `reason`: `request` (block.close), `exit` (the program ended), `session` (the session was destroyed). Below 36 `block_closed` is `{block_id}` only. |
+| 37 | `terminal.format` honours `area`: `{"from":{"tag":"active","x":0,"y":0}}` returned the 24 live rows (87 lines, 436 bytes without it). |
+
+Answers measured the same at every revision from 22 to 37: `server.version`, `session.create`, `session.attach`,
+`session.view`, `session.new_window`, `block.close`, `session.destroy`, `session.list`, `session.bootstrap` (shape).
+Between the API 31 and API 37 servers the other documented changes are additive (`tailscale.outbound`, `layer_id` on
+blocks and targets) apart from one rename: `block.close`, `session.close_window` and `session.destroy` take
+`undoable_for_secs` (0 to 600) in place of `undoable`. Velo sends neither. Whether a 37 server still takes `undoable`
+was not tried.
+
+Consequences for Velo:
+
+- A feature that needs a newer revision needs two things: Velo announces at least that revision, and the welcome's
+  `api_revision` (`Core.control_api_revision`, the same value `canTransferWindow` reads against 22) is at or above it.
+  That one check also covers an older server, because the welcome is lowered to the server's revision. Velo does not
+  need `server.version` or `help.all` to tell servers apart.
+- The composer's single `terminal.input` call (#625) needs 35. Reading only the live screen with `area` (#624) needs 37.
+  Announce the highest revision a shipped feature uses and no higher: a revision Velo announces but does not handle
+  changes what the server sends. 36 adds fields to `block_created` and `block_closed`; `Core.handleEvent` drops both kinds (the view follows `session_view_changed`), so nothing Velo reads changes.
+- Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
+  followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
+
 ## `rex/StreamFilter.zig` (Model)
 
 Splits a terminal data stream into the Ghostty snapshot, program bytes and Rex messages.
