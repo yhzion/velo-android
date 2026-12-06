@@ -1,24 +1,29 @@
 //! A home-screen shortcut to a session or a tab of a saved remote (#545, epic #538): Rex for Mac's
-//! Quick Terminal on Android. The address its intent carries (`address`, `parse`), and what opening
-//! it does at each state of its remote (`open`).
+//! Quick Terminal on Android; or one that opens a new tab on a saved remote (#671), in one of its
+//! sessions or where New Tab would. The address its intent carries (`address`, `parse`), and what
+//! opening it does at each state of its remote (`open`).
 //!
 //! The address names its target by ids alone: the saved remote's row id, the session's and, for a
 //! tab, the tab's. It holds no server address and no secret, so an intent that another app sends
-//! can only show a session or a tab of a remote saved on the phone, as the sidebar does; it never
-//! makes the app connect anywhere new.
+//! can only show a session or a tab of a remote saved on the phone, or open a tab on one, as the
+//! sidebar does; it never makes the app connect anywhere new. A rename changes no id, so a pinned
+//! shortcut still finds its remote and its session.
 //!   velo-shortcut://open/<remote>/<session>[/<tab>]
+//!   velo-shortcut://new/<remote>[/<session>]
 //! Each id is its kind's prefix (`remote:`, `session:`, `window:`) and then 1 to `id_max`
 //! characters of [A-Za-z0-9._~:-], which a URI path carries as they are.
 //!
 //! Pure: the app builds the input from the saved remotes and the remote's state, and asks again
-//! whenever one of them changes; nothing is kept between calls.
+//! whenever one of them changes; nothing is kept between calls. What a new tab's opening asked for
+//! (`asked`) the app keeps from the answer that asked for it, and hands back.
 //!
 //! Input of `open`:
-//!   {"target":{"remote":"remote:…","session":"session:…","tab":"window:…"|null},
+//!   {"target":{"remote":"remote:…","session":"session:…"|null,"tab":"window:…"|null,"new_tab":false},
 //!    "saved":["remote:…"],
 //!    "connected":true,"failure_dial":3|null,"since_dial":4,"waited_ms":1200,
 //!    "sessions":[{"session":"session:…","tabs":["window:…"]|null}],
-//!    "session":"session:…"|null,"tab":"window:…"|null,"screen":true}
+//!    "session":"session:…"|null,"tab":"window:…"|null,"screen":true,
+//!    "asked":{"session":"session:…"|null,"before":["…"]}|null}
 //! `saved` lists the remotes saved on the phone. `connected`, `sessions` and the shown `session` and
 //! `tab` are the target remote's; a session's `tabs` are null until its screen has come. `screen`
 //! is whether the shown session's own screen draws a tab (the workspace's tabs): a session's
@@ -26,28 +31,39 @@
 //! `failure_dial` is the dial of the failure the connection keeps (null: none), and `since_dial` the
 //! first dial of this attempt (0 takes any): a failure of an earlier dial that the app learns of late
 //! is no answer to a Try Again. `waited_ms` is how long this attempt has waited; at `late_ms` it is
-//! late.
+//! late. `asked` is the `asked` of this attempt's `newTab` or `newSession` answer (absent: none yet).
 //! Output:
-//!   {"step":"<Step>","choices":[{"session":"session:…","tab":"window:…"|null}]}
+//!   {"step":"<Step>","choices":[{"session":"session:…","tab":"window:…"|null}],
+//!    "session":"session:…"|null,"asked":{"session":"session:…"|null,"before":["…"]}|null}
 //! `choices` lists the other targets on the same remote a gone target offers, in the server's
-//! order; it is empty for every other step.
+//! order; it is empty for every other step. `session` is the session `selectSession`, `selectTab`
+//! and `newTab` name. `asked` is what a `newTab` or `newSession` asks for, which the app keeps for
+//! the rest of the attempt: the session a `newWindow` names and its tabs then, or no session and
+//! the remote's sessions then. The new tab is the one shown that is not among them.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-/// The scheme and host of every address, before its ids.
+/// The scheme and host of a session's or a tab's address, before its ids.
 pub const prefix = "velo-shortcut://open/";
+/// The scheme and host of a new tab's address (#671), before its ids.
+pub const new_tab_prefix = "velo-shortcut://new/";
 /// The most characters an id may have after its kind's prefix.
 pub const id_max = 100;
 /// How long an opening waits for its remote and its target before it offers to try again.
 pub const late_ms: u32 = 20_000;
 
-/// What a shortcut opens: a session of a saved remote, or one tab of that session.
+/// What a shortcut opens: a session of a saved remote, or one tab of that session; or, with
+/// `new_tab`, a new tab on the saved remote (#671).
 pub const Target = struct {
     remote: []const u8,
-    session: []const u8,
-    /// Null for the session itself: whichever tab it shows.
+    /// Null only for a new tab's shortcut that names no session: it opens where New Tab would.
+    session: ?[]const u8 = null,
+    /// Null for the session itself: whichever tab it shows. A new tab's shortcut names none.
     tab: ?[]const u8 = null,
+    /// A shortcut that opens a new tab in `session`, or without one in the session the remote
+    /// shows (a new session where it shows none), as the workspace's New Tab does.
+    new_tab: bool = false,
 };
 
 /// The kind of an id: the prefix it must start with.
@@ -79,20 +95,29 @@ pub fn validId(kind: Kind, text: []const u8) bool {
 }
 
 /// The address of `target`, which the caller frees with `gpa`. `error.InvalidTarget` when one of
-/// its ids is not one an address may carry (`validId`).
+/// its ids is not one an address may carry (`validId`), a session's or a tab's target names no
+/// session, or a new tab's names a tab.
 pub fn address(gpa: Allocator, target: Target) ![]u8 {
-    if (!validId(.remote, target.remote) or !validId(.session, target.session)) return error.InvalidTarget;
+    if (!validId(.remote, target.remote)) return error.InvalidTarget;
+    if (target.session) |s| if (!validId(.session, s)) return error.InvalidTarget;
+    if (target.new_tab) {
+        if (target.tab != null) return error.InvalidTarget;
+        const s = target.session orelse return std.mem.concat(gpa, u8, &.{ new_tab_prefix, target.remote });
+        return std.mem.concat(gpa, u8, &.{ new_tab_prefix, target.remote, "/", s });
+    }
+    const session = target.session orelse return error.InvalidTarget;
     if (target.tab) |t| {
         if (!validId(.tab, t)) return error.InvalidTarget;
-        return std.mem.concat(gpa, u8, &.{ prefix, target.remote, "/", target.session, "/", t });
+        return std.mem.concat(gpa, u8, &.{ prefix, target.remote, "/", session, "/", t });
     }
-    return std.mem.concat(gpa, u8, &.{ prefix, target.remote, "/", target.session });
+    return std.mem.concat(gpa, u8, &.{ prefix, target.remote, "/", session });
 }
 
 /// The target `text` names, its ids slices of `text`; null for anything that is not an address
 /// `address` makes: another scheme or host, a query or a fragment, a missing or extra part, or an
 /// id of the wrong kind.
 pub fn parse(text: []const u8) ?Target {
+    if (std.mem.startsWith(u8, text, new_tab_prefix)) return parseNewTab(text[new_tab_prefix.len..]);
     if (!std.mem.startsWith(u8, text, prefix)) return null;
     var parts = std.mem.splitScalar(u8, text[prefix.len..], '/');
     const remote = parts.next() orelse return null;
@@ -104,6 +129,17 @@ pub fn parse(text: []const u8) ?Target {
     return .{ .remote = remote, .session = session, .tab = tab };
 }
 
+/// A new tab's target from the ids after `new_tab_prefix`: the remote's, and maybe a session's.
+fn parseNewTab(ids: []const u8) ?Target {
+    var parts = std.mem.splitScalar(u8, ids, '/');
+    const remote = parts.next() orelse return null;
+    const session = parts.next();
+    if (parts.next() != null) return null;
+    if (!validId(.remote, remote)) return null;
+    if (session) |s| if (!validId(.session, s)) return null;
+    return .{ .remote = remote, .session = session, .new_tab = true };
+}
+
 /// What opening a shortcut does next. Its name is what crosses JNI.
 pub const Step = enum {
     /// Nothing to send: ask again when the remote's state changes.
@@ -112,6 +148,12 @@ pub const Step = enum {
     selectSession,
     /// Show the target tab, naming its session too (`selectWindow`), which shows that session first.
     selectTab,
+    /// Open a new tab in the answer's `session` (`newWindow` naming it), which shows that session
+    /// first and then the tab (#671).
+    newTab,
+    /// Open a new session, which comes with its first tab (`newSession`): a new tab's shortcut that
+    /// names no session, on a remote that shows none, as the workspace's New Tab does (#671).
+    newSession,
     /// The target is shown: the opening is over.
     ready,
     /// The remote is not connected, and it reported why or the opening is late: offer to try again.
@@ -138,6 +180,13 @@ const SessionIn = struct {
     tabs: ?[]const []const u8 = null,
 };
 
+/// What a new tab's opening asked for (#671): the session a `newWindow` named and its tabs then,
+/// or for a `newSession` no session and the remote's sessions then.
+const Asked = struct {
+    session: ?[]const u8 = null,
+    before: []const []const u8 = &.{},
+};
+
 const Input = struct {
     target: Target,
     saved: []const []const u8 = &.{},
@@ -149,35 +198,56 @@ const Input = struct {
     session: ?[]const u8 = null,
     tab: ?[]const u8 = null,
     screen: bool = true,
+    asked: ?Asked = null,
+};
+
+/// A step, the session it names, and what a new tab's step asks for.
+const Decision = struct {
+    step: Step,
+    session: ?[]const u8 = null,
+    asked: ?Asked = null,
 };
 
 /// The step and the choices of `input` (see the file's comment), as JSON the caller frees with
-/// `gpa`. A parse error for input that is not of that shape (JNI gives Kotlin null for it).
+/// `gpa`. A parse error for input that is not of that shape (JNI gives Kotlin null for it), and
+/// `error.InvalidTarget` for a session's or a tab's target with no session.
 pub fn open(gpa: Allocator, input: []const u8) ![]u8 {
     const parsed = try std.json.parseFromSlice(Input, gpa, input, .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const in = parsed.value;
 
+    // The choices and what a new session's step asks for live until the answer is written.
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
     var choices: std.ArrayList(Choice) = .empty;
-    defer choices.deinit(gpa);
-    const step = try decide(gpa, in, &choices);
-    return std.json.Stringify.valueAlloc(gpa, .{ .step = @tagName(step), .choices = choices.items }, .{});
+    const out = try decide(arena.allocator(), in, &choices);
+    return std.json.Stringify.valueAlloc(gpa, .{
+        .step = @tagName(out.step),
+        .choices = choices.items,
+        .session = out.session,
+        .asked = out.asked,
+    }, .{});
 }
 
-fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
+fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Decision {
     const target = in.target;
     // Only a saved remote is opened: an address names no server, so nothing else could be.
-    if (!contains(in.saved, target.remote)) return .remoteGone;
+    if (!contains(in.saved, target.remote)) return .{ .step = .remoteGone };
     const late = in.waited_ms >= late_ms;
-    if (!in.connected) return if (failedSince(in) or late) .offline else .wait;
+    if (!in.connected) return .{ .step = if (failedSince(in) or late) .offline else .wait };
+    if (target.new_tab) return decideNewTab(gpa, in, late, choices);
+    const id = target.session orelse return error.InvalidTarget;
+    return .{ .step = try decideShown(gpa, in, id, late, choices), .session = id };
+}
 
-    const session = for (in.sessions) |s| {
-        if (std.mem.eql(u8, s.session, target.session)) break s;
-    } else {
-        for (in.sessions) |s| try choices.append(gpa, .{ .session = s.session });
+/// A session's or a tab's opening on its connected remote: `id` is the target session.
+fn decideShown(gpa: Allocator, in: Input, id: []const u8, late: bool, choices: *std.ArrayList(Choice)) !Step {
+    const target = in.target;
+    const session = findSession(in.sessions, id) orelse {
+        try offerSessions(gpa, in, choices);
         return .sessionGone;
     };
-    const shown = eqlOpt(in.session, target.session);
+    const shown = eqlOpt(in.session, id);
 
     // The session's screen has not come: selecting the session asks for it, at each attempt, also
     // after its tab list failed to come. Selecting the shown one asks again only when its screen is
@@ -199,6 +269,61 @@ fn decide(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !Step {
     if (screenless) return if (late) .stalled else .selectSession;
     if (shown and eqlOpt(in.tab, want)) return .ready;
     return if (late) .stalled else .selectTab;
+}
+
+/// A new tab's opening on its connected remote (#671). It opens in the shortcut's session, else in
+/// the one the remote shows, else, on a remote that lists no session at all, in a new session, as
+/// the workspace's New Tab does. A remote that lists sessions but shows none (a parked one) is
+/// waited for: the gate's activation shows one of them, and the new tab opens there. That session's
+/// tabs are known first, selecting it as a session's shortcut does, so that the new tab can be told
+/// from them; then one `newWindow` names it. Once asked, the opening waits for a tab that was not
+/// there to show: an attempt asks once, and only a Try Again or a choice asks again.
+fn decideNewTab(gpa: Allocator, in: Input, late: bool, choices: *std.ArrayList(Choice)) !Decision {
+    if (in.asked) |asked| return awaitNewTab(gpa, in, asked, late, choices);
+    const id = in.target.session orelse in.session orelse {
+        if (late) return .{ .step = .stalled };
+        if (in.sessions.len > 0) return .{ .step = .wait };
+        // No session at all: the new session's, with its first tab, is the new tab.
+        return .{ .step = .newSession, .asked = .{} };
+    };
+    const session = findSession(in.sessions, id) orelse {
+        // The session the shortcut names is closed: its remote's others are offered, as a session's
+        // shortcut offers them, and a choice opens its new tab there.
+        if (in.target.session != null) {
+            try offerSessions(gpa, in, choices);
+            return .{ .step = .sessionGone };
+        }
+        // The shown one, not in the list yet: the list is on its way.
+        return .{ .step = if (late) .stalled else .wait };
+    };
+    const tabs = session.tabs orelse return .{ .step = if (late) .stalled else .selectSession, .session = id };
+    if (late) return .{ .step = .stalled };
+    return .{ .step = .newTab, .session = id, .asked = .{ .session = id, .before = tabs } };
+}
+
+/// A new tab's opening once it asked: ready when the remote shows a tab it did not have then, in the
+/// session it named (a new session's: in a session it did not have then).
+fn awaitNewTab(gpa: Allocator, in: Input, asked: Asked, late: bool, choices: *std.ArrayList(Choice)) !Decision {
+    if (asked.session) |id| {
+        if (findSession(in.sessions, id) == null) {
+            try offerSessions(gpa, in, choices);
+            return .{ .step = .sessionGone };
+        }
+        if (eqlOpt(in.session, id)) if (in.tab) |tab| if (!contains(asked.before, tab)) return .{ .step = .ready };
+    } else if (in.session) |shown| {
+        if (in.tab != null and !contains(asked.before, shown)) return .{ .step = .ready };
+    }
+    return .{ .step = if (late) .stalled else .wait };
+}
+
+fn findSession(sessions: []const SessionIn, id: []const u8) ?SessionIn {
+    for (sessions) |s| if (std.mem.eql(u8, s.session, id)) return s;
+    return null;
+}
+
+/// The remote's sessions, as the choices of a gone session.
+fn offerSessions(gpa: Allocator, in: Input, choices: *std.ArrayList(Choice)) !void {
+    for (in.sessions) |s| try choices.append(gpa, .{ .session = s.session });
 }
 
 /// Whether the remote reported why it is down for this attempt: a failure of the attempt's own dial
@@ -234,7 +359,7 @@ test "an address names the remote, the session and the tab" {
     try testing.expectEqualStrings(prefix ++ t_remote ++ "/" ++ session_a ++ "/" ++ tab_a1, text);
     const back = parse(text).?;
     try testing.expectEqualStrings(t_remote, back.remote);
-    try testing.expectEqualStrings(session_a, back.session);
+    try testing.expectEqualStrings(session_a, back.session.?);
     try testing.expectEqualStrings(tab_a1, back.tab.?);
 }
 
@@ -243,7 +368,7 @@ test "a session's address has no tab" {
     defer testing.allocator.free(text);
     try testing.expectEqualStrings(prefix ++ t_remote ++ "/" ++ session_b, text);
     const back = parse(text).?;
-    try testing.expectEqualStrings(session_b, back.session);
+    try testing.expectEqualStrings(session_b, back.session.?);
     try testing.expect(back.tab == null);
 }
 
@@ -296,6 +421,8 @@ test "parse takes only the addresses address makes" {
 const Out = struct {
     step: []const u8,
     choices: []const Choice,
+    session: ?[]const u8 = null,
+    asked: ?Asked = null,
 };
 
 fn openOf(input: []const u8) !std.json.Parsed(Out) {
@@ -574,4 +701,225 @@ test "a shown session with no tabs opens though it draws none" {
         \\{"target":{"remote":"remote:r","session":"session:b"},"saved":["remote:r"],"connected":true,
         \\ "sessions":[{"session":"session:b","tabs":[]}],"session":"session:b","screen":false}
     );
+}
+
+test "a new tab's address names the remote, and its session when it has one" {
+    const bare = try address(testing.allocator, .{ .remote = t_remote, .new_tab = true });
+    defer testing.allocator.free(bare);
+    try testing.expectEqualStrings(new_tab_prefix ++ t_remote, bare);
+    const back = parse(bare).?;
+    try testing.expect(back.new_tab);
+    try testing.expectEqualStrings(t_remote, back.remote);
+    try testing.expect(back.session == null and back.tab == null);
+
+    const named = try address(testing.allocator, .{ .remote = t_remote, .session = session_a, .new_tab = true });
+    defer testing.allocator.free(named);
+    try testing.expectEqualStrings(new_tab_prefix ++ t_remote ++ "/" ++ session_a, named);
+    const again = parse(named).?;
+    try testing.expect(again.new_tab);
+    try testing.expectEqualStrings(session_a, again.session.?);
+    try testing.expect(again.tab == null);
+}
+
+test "an old address still names a session or a tab, and no new tab" {
+    const tab = parse(prefix ++ t_remote ++ "/" ++ session_a ++ "/" ++ tab_a1).?;
+    try testing.expect(!tab.new_tab);
+    try testing.expectEqualStrings(tab_a1, tab.tab.?);
+    const session = parse(prefix ++ t_remote ++ "/" ++ session_a).?;
+    try testing.expect(!session.new_tab);
+    try testing.expectEqualStrings(session_a, session.session.?);
+    // A session's or a tab's target with no session has no address.
+    try testing.expectError(error.InvalidTarget, address(testing.allocator, .{ .remote = t_remote }));
+    try testing.expectError(error.InvalidTarget, address(testing.allocator, .{ .remote = t_remote, .tab = tab_a1 }));
+}
+
+test "a new tab's address takes no tab and no id of the wrong kind" {
+    const bad = [_]Target{
+        .{ .remote = t_remote, .session = session_a, .tab = tab_a1, .new_tab = true },
+        .{ .remote = t_remote, .tab = tab_a1, .new_tab = true },
+        .{ .remote = "https://rex.example.ts.net", .new_tab = true },
+        .{ .remote = t_remote, .session = tab_a1, .new_tab = true },
+        .{ .remote = t_remote, .session = "session:a/b", .new_tab = true },
+    };
+    for (bad) |t| try testing.expectError(error.InvalidTarget, address(testing.allocator, t));
+
+    const ok = new_tab_prefix ++ t_remote ++ "/" ++ session_a;
+    try testing.expect(parse(ok) != null);
+    const refused = [_][]const u8{
+        "velo-shortcut://new/",
+        "velo-shortcut://new",
+        "velo-shortcut://new" ++ t_remote,
+        new_tab_prefix ++ t_remote ++ "/",
+        ok ++ "/",
+        // A tab, or another part after the session.
+        ok ++ "/" ++ tab_a1,
+        new_tab_prefix ++ t_remote ++ "/" ++ tab_a1,
+        new_tab_prefix ++ session_a,
+        new_tab_prefix ++ session_a ++ "/" ++ t_remote,
+        ok ++ "?url=https://evil.example",
+        new_tab_prefix ++ t_remote ++ "#x",
+        "VELO-SHORTCUT://new/" ++ t_remote,
+        "velo-shortcut://New/" ++ t_remote,
+        "velo-shortcut://new/https:/rex.example.ts.net",
+    };
+    for (refused) |text| try testing.expect(parse(text) == null);
+}
+
+/// The input of a new tab's shortcut to `session` (empty: none) on `t_remote`, saved, whose
+/// sessions are `session_a` (tabs a1, a2) and `session_b` (no tabs), with `extra` for the state.
+fn newTabInput(comptime session: []const u8, comptime extra: []const u8) []const u8 {
+    const named = if (session.len == 0) "" else ",\"session\":\"" ++ session ++ "\"";
+    return "{\"target\":{\"remote\":\"" ++ t_remote ++ "\"" ++ named ++ ",\"new_tab\":true}," ++
+        "\"saved\":[\"" ++ t_remote ++ "\"]," ++
+        "\"sessions\":[{\"session\":\"" ++ session_a ++ "\",\"tabs\":[\"" ++ tab_a1 ++ "\",\"" ++ tab_a2 ++ "\"]}," ++
+        "{\"session\":\"" ++ session_b ++ "\",\"tabs\":[]}]," ++ extra ++ "}";
+}
+
+test "a new tab in its session asks one newWindow naming that session, with its tabs then" {
+    // The remote shows another session: the new tab's names the shortcut's, not the shown one.
+    const out = try openOf(newTabInput(session_a, "\"connected\":true,\"session\":\"" ++ session_b ++ "\""));
+    defer out.deinit();
+    try testing.expectEqualStrings("newTab", out.value.step);
+    try testing.expectEqualStrings(session_a, out.value.session.?);
+    const asked = out.value.asked.?;
+    try testing.expectEqualStrings(session_a, asked.session.?);
+    try testing.expectEqual(@as(usize, 2), asked.before.len);
+    try testing.expectEqualStrings(tab_a1, asked.before[0]);
+    try testing.expectEqualStrings(tab_a2, asked.before[1]);
+    try testing.expectEqual(@as(usize, 0), out.value.choices.len);
+    // Its remote on its way, or gone, as any shortcut's.
+    try expectStep(.wait, newTabInput(session_a, "\"connected\":false"));
+    try expectStep(.offline, newTabInput(session_a, "\"connected\":false,\"waited_ms\":20000"));
+    try expectStep(.remoteGone,
+        \\{"target":{"remote":"remote:gone","session":"session:a","new_tab":true},"saved":["remote:kept"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":[]}],"session":"session:a"}
+    );
+}
+
+test "a new tab reads ids alone, so a renamed remote or session opens it the same" {
+    const before = try open(testing.allocator, newTabInput(session_a, "\"connected\":true,\"session\":\"" ++ session_b ++ "\""));
+    defer testing.allocator.free(before);
+    // The names a rename changes are not the rule's to read: whatever they are, the answer is the same.
+    const renamed = try open(testing.allocator,
+        "{\"target\":{\"remote\":\"" ++ t_remote ++ "\",\"session\":\"" ++ session_a ++ "\",\"new_tab\":true,\"label\":\"Old\"}," ++
+            "\"saved\":[\"" ++ t_remote ++ "\"],\"labels\":[\"Studio 2\"]," ++
+            "\"sessions\":[{\"session\":\"" ++ session_a ++ "\",\"label\":\"build\",\"tabs\":[\"" ++ tab_a1 ++ "\",\"" ++ tab_a2 ++ "\"]}," ++
+            "{\"session\":\"" ++ session_b ++ "\",\"label\":\"renamed\",\"tabs\":[]}],\"connected\":true,\"session\":\"" ++ session_b ++ "\"}");
+    defer testing.allocator.free(renamed);
+    try testing.expectEqualStrings(before, renamed);
+}
+
+test "a new tab waits for its session's tabs, selecting it, before it asks" {
+    const input =
+        \\{"target":{"remote":"remote:r","session":"session:a","new_tab":true},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":null}],"session":"session:b"
+    ;
+    const out = try openOf(input ++ "}");
+    defer out.deinit();
+    try testing.expectEqualStrings("selectSession", out.value.step);
+    try testing.expectEqualStrings("session:a", out.value.session.?);
+    try testing.expect(out.value.asked == null);
+    try expectStep(.stalled, input ++ ",\"waited_ms\":20000}");
+    // Late with its tabs known, it asks nothing: Try Again starts a new attempt that does.
+    try expectStep(.stalled, newTabInput(session_a, "\"connected\":true,\"waited_ms\":20000"));
+}
+
+test "a new tab is ready once its session shows a tab that was not there" {
+    const asked = "\"connected\":true,\"asked\":{\"session\":\"" ++ session_a ++ "\",\"before\":[\"" ++ tab_a1 ++ "\",\"" ++ tab_a2 ++ "\"]}";
+    // Asked once: the tabs it had, or another session's new tab, are not it.
+    try expectStep(.wait, newTabInput(session_a, asked ++ ",\"session\":\"" ++ session_a ++ "\",\"tab\":\"" ++ tab_a2 ++ "\""));
+    try expectStep(.wait, newTabInput(session_a, asked ++ ",\"session\":\"" ++ session_b ++ "\",\"tab\":\"window:new\""));
+    try expectStep(.wait, newTabInput(session_a, asked ++ ",\"session\":\"" ++ session_a ++ "\""));
+    try expectStep(.ready, newTabInput(session_a, asked ++ ",\"session\":\"" ++ session_a ++ "\",\"tab\":\"window:new\""));
+    // Not shown in time: Try Again.
+    try expectStep(.stalled, newTabInput(session_a, asked ++ ",\"waited_ms\":20000,\"session\":\"" ++ session_a ++ "\",\"tab\":\"" ++ tab_a1 ++ "\""));
+    // Never a second newWindow in the same attempt, whatever the state.
+    const again = try openOf(newTabInput(session_a, asked ++ ",\"session\":\"" ++ session_b ++ "\""));
+    defer again.deinit();
+    try testing.expectEqualStrings("wait", again.value.step);
+    try testing.expect(again.value.asked == null);
+}
+
+test "a new tab without a session opens in the session the remote shows" {
+    const out = try openOf(newTabInput("", "\"connected\":true,\"session\":\"" ++ session_b ++ "\""));
+    defer out.deinit();
+    try testing.expectEqualStrings("newTab", out.value.step);
+    try testing.expectEqualStrings(session_b, out.value.session.?);
+    try testing.expectEqualStrings(session_b, out.value.asked.?.session.?);
+    try testing.expectEqual(@as(usize, 0), out.value.asked.?.before.len);
+    // Its tabs not known yet: it is selected, as the remote shows it.
+    try expectStep(.selectSession,
+        \\{"target":{"remote":"remote:r","new_tab":true},"saved":["remote:r"],"connected":true,
+        \\ "sessions":[{"session":"session:a","tabs":null}],"session":"session:a"}
+    );
+    // Shown but not listed yet: the list is on its way, and nothing is offered.
+    try expectStep(.wait,
+        \\{"target":{"remote":"remote:r","new_tab":true},"saved":["remote:r"],"connected":true,"sessions":[],"session":"session:a"}
+    );
+}
+
+test "a new tab without a session on a remote that lists none opens a new session" {
+    const out = try openOf(
+        \\{"target":{"remote":"remote:r","new_tab":true},"saved":["remote:r"],"connected":true,"sessions":[]}
+    );
+    defer out.deinit();
+    try testing.expectEqualStrings("newSession", out.value.step);
+    const asked = out.value.asked.?;
+    try testing.expect(asked.session == null);
+    try testing.expectEqual(@as(usize, 0), asked.before.len);
+    try expectStep(.stalled,
+        \\{"target":{"remote":"remote:r","new_tab":true},"saved":["remote:r"],"connected":true,"sessions":[],"waited_ms":20000}
+    );
+    // Ready once a session it did not have shows its tab.
+    const waiting = "\"connected\":true,\"asked\":{\"session\":null,\"before\":[\"" ++ session_a ++ "\",\"" ++ session_b ++ "\"]}";
+    try expectStep(.wait, newTabInput("", waiting ++ ",\"session\":\"" ++ session_a ++ "\",\"tab\":\"window:new\""));
+    try expectStep(.wait, newTabInput("", waiting ++ ",\"session\":\"session:new\""));
+    try expectStep(.ready, newTabInput("", waiting ++ ",\"session\":\"session:new\",\"tab\":\"window:new\""));
+    try expectStep(.stalled, newTabInput("", waiting ++ ",\"waited_ms\":20000"));
+}
+
+test "a new tab without a session waits on a remote that lists sessions but shows none, then opens in the shown one" {
+    // A parked remote: connected, its sessions listed, none shown. No new session is asked for.
+    const parked = try openOf(newTabInput("", "\"connected\":true"));
+    defer parked.deinit();
+    try testing.expectEqualStrings("wait", parked.value.step);
+    try testing.expect(parked.value.session == null);
+    try testing.expect(parked.value.asked == null);
+    try testing.expectEqual(@as(usize, 0), parked.value.choices.len);
+    // The gate's activation shows one: the new tab opens in it.
+    const shown = try openOf(newTabInput("", "\"connected\":true,\"session\":\"" ++ session_a ++ "\""));
+    defer shown.deinit();
+    try testing.expectEqualStrings("newTab", shown.value.step);
+    try testing.expectEqualStrings(session_a, shown.value.session.?);
+    try testing.expectEqualStrings(session_a, shown.value.asked.?.session.?);
+    try testing.expectEqual(@as(usize, 2), shown.value.asked.?.before.len);
+    // None shown in time: Try Again.
+    try expectStep(.stalled, newTabInput("", "\"connected\":true,\"waited_ms\":20000"));
+}
+
+test "a new tab's closed session offers the remote's others, before it asks or after" {
+    const gone = try openOf(newTabInput("session:gone", "\"connected\":true,\"session\":\"" ++ session_a ++ "\""));
+    defer gone.deinit();
+    try testing.expectEqualStrings("sessionGone", gone.value.step);
+    try testing.expectEqual(@as(usize, 2), gone.value.choices.len);
+    try testing.expectEqualStrings(session_a, gone.value.choices[0].session);
+    try testing.expect(gone.value.choices[0].tab == null);
+    try testing.expectEqualStrings(session_b, gone.value.choices[1].session);
+    // Closed while its new tab was on its way.
+    const after = try openOf(newTabInput("session:gone",
+        "\"connected\":true,\"asked\":{\"session\":\"session:gone\",\"before\":[]},\"session\":\"" ++ session_a ++ "\""));
+    defer after.deinit();
+    try testing.expectEqualStrings("sessionGone", after.value.step);
+    try testing.expectEqual(@as(usize, 2), after.value.choices.len);
+}
+
+test "an old shortcut's answer names its session, and one with no session is refused" {
+    const out = try openOf(tabInput("\"connected\":true,\"session\":\"" ++ session_b ++ "\""));
+    defer out.deinit();
+    try testing.expectEqualStrings("selectTab", out.value.step);
+    try testing.expectEqualStrings(session_a, out.value.session.?);
+    try testing.expect(out.value.asked == null);
+    try testing.expectError(error.InvalidTarget, open(testing.allocator,
+        \\{"target":{"remote":"remote:r"},"saved":["remote:r"],"connected":true,"sessions":[]}
+    ));
 }

@@ -1482,6 +1482,23 @@ screen reader's actions on the grip (Make Pane Wider, Narrower, Taller, Shorter)
 on their axis, and the grip says the pane's size as its share of the pane area ("70% wide,
 70% tall").
 
+### Home-screen shortcuts (`rex/Shortcut.zig`)
+
+A shortcut's address and what opening it does (#545, #671); pure, tests in the file
+(`zig build test -Dtest-filter=address`, `-Dtest-filter="new tab"`). The address names ids
+alone, so a renamed remote or session keeps its shortcuts: `velo-shortcut://open/<remote>/<session>[/<tab>]`
+shows a session or a tab, and `velo-shortcut://new/<remote>[/<session>]` opens a new tab.
+`open` answers one step for the remote's state. A new tab's goes to the shortcut's session,
+else the one the remote shows, else, on a remote that lists no session, a new session
+(`newSession`), as the workspace's New Tab does; a remote that lists sessions but shows none
+(a parked one) is waited for until one shows. It selects that session until its tabs are
+known, then answers `newTab` with what it asks for (`asked`: the session and its tabs then);
+the app keeps that for the attempt and sends one `{"op":"newWindow","session":S}`. The
+opening ends when S shows a tab that was not among them. Try Again and a choice of a closed
+session's others are new attempts, which ask again. JNI (`ShortcutNative`): `address`,
+`newTabAddress(remote, session?)`, `parse`, `open`,
+`lateMs`; the app reaches them through `ShortcutRules` (`HomeShortcuts.kt`).
+
 ## `input/RailSide.zig` (Input)
 
 The rail side rules (#297): where the workspace rail is and what moves it. Pure decisions,

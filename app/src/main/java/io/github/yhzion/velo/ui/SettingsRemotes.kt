@@ -174,7 +174,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                             RemoteAction.Remove -> removingId = remote.id
                             RemoteAction.Disconnect -> host.disconnectRemote(remote.id)
                             RemoteAction.Connect -> host.connectRemote(remote.id)
-                            RemoteAction.NewSession, RemoteAction.MoveUp, RemoteAction.MoveDown -> Unit
+                            RemoteAction.NewSession, RemoteAction.AddNewTabToHomeScreen, RemoteAction.MoveUp, RemoteAction.MoveDown -> Unit
                             RemoteAction.ChangeIcon -> iconId = remote.id
                         }
                     }
@@ -359,6 +359,7 @@ private fun remoteActionTag(action: RemoteAction) = when (action) {
     RemoteAction.Disconnect -> "disconnect"
     RemoteAction.Connect -> "connect"
     RemoteAction.NewSession -> "new-session"
+    RemoteAction.AddNewTabToHomeScreen -> "add-new-tab-to-home-screen"
     RemoteAction.ChangeIcon -> "change-icon"
     RemoteAction.MoveUp -> "move-up"
     RemoteAction.MoveDown -> "move-down"

@@ -2010,8 +2010,21 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_address(env: Env, _: c.jclas
     return jni.newString(gpa, env, out);
 }
 
+/// ShortcutNative.newTabAddress(remote: String, session: String?): String?  The address of a
+/// shortcut that opens a new tab on the remote (#671), in that session (a null session: where New
+/// Tab would); null when an id is not one an address may carry, or without memory.
+export fn Java_io_github_yhzion_velo_ShortcutNative_newTabAddress(env: Env, _: c.jclass, remote: c.jstring, session: c.jstring) callconv(.c) c.jstring {
+    const r = jni.stringToUtf8(gpa, env, remote) catch return null;
+    defer gpa.free(r);
+    const s: ?[]u8 = if (session == null) null else jni.stringToUtf8(gpa, env, session) catch return null;
+    defer if (s) |text| gpa.free(text);
+    const out = shortcut.address(gpa, .{ .remote = r, .session = s, .new_tab = true }) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
 /// ShortcutNative.parse(address: String): String?  The target the address names, as
-/// {"remote":…,"session":…,"tab":…|null}; null for text that is not such an address.
+/// {"remote":…,"session":…|null,"tab":…|null,"new_tab":…}; null for text that is not such an address.
 export fn Java_io_github_yhzion_velo_ShortcutNative_parse(env: Env, _: c.jclass, address: c.jstring) callconv(.c) c.jstring {
     const text = jni.stringToUtf8(gpa, env, address) catch return null;
     defer gpa.free(text);

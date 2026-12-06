@@ -180,7 +180,9 @@ class HomeShortcutsTest {
     }
 
     @Test fun onlyTheStepsThatWaitForTheRemoteGoOnByThemselves() {
-        assertEquals(setOf(ShortcutStep.Wait, ShortcutStep.SelectSession, ShortcutStep.SelectTab), ShortcutStep.entries.filter { it.opening }.toSet())
+        // A new tab's steps (#671) go on too: its tab comes by itself once asked for.
+        assertEquals(setOf(ShortcutStep.Wait, ShortcutStep.SelectSession, ShortcutStep.SelectTab, ShortcutStep.NewTab, ShortcutStep.NewSession),
+            ShortcutStep.entries.filter { it.opening }.toSet())
     }
 
     @Test fun theNoticeNamesTheTargetAsTheSidebarDoes() {
