@@ -84,7 +84,7 @@ class RenamePaneTest {
         assertEquals("Rename Pane…", RenamePaneCommand)
         // Beside what they copy and name the pane by.
         assertEquals(actions.indexOf(PaneAction.Copy) + 1, actions.indexOf(PaneAction.CopyId))
-        assertEquals(actions.indexOf(PaneAction.MarkUnread) + 1, actions.indexOf(PaneAction.Rename))
+        assertEquals(actions.indexOf(PaneAction.Mute) + 1, actions.indexOf(PaneAction.Rename))
         assertTrue(online.filter { it.action == PaneAction.CopyId || it.action == PaneAction.Rename }.all { it.enabled })
         val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false, canRename = true)
         assertFalse(offline.single { it.action == PaneAction.CopyId }.enabled)
