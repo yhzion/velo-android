@@ -369,11 +369,12 @@ class KeyCapLookTest {
     }
 
     @Test fun aModifierThatLatchesStaysDownAndRisesWhenItIsTakenBack() {
-        var armed by mutableStateOf(emptySet<String>())
+        // Held as the workspace holds them ([BarModifiers]), with rules that arm and let go as a single tap does.
+        val modifiers = BarModifiers(FakeModifierLockRules(), { 0L }, 300)
         compose.setContent {
             WithBoardKeyRules {
                 VeloTheme(UiSize.Medium) {
-                    KeyBar(listOf("Ctrl", "Tab"), armed, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+                    KeyBar(listOf("Ctrl", "Tab"), modifiers.latched, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) modifiers.state = modifiers.tapped(key) }
                 }
             }
         }
@@ -383,7 +384,7 @@ class KeyCapLookTest {
         compose.mainClock.advanceTimeByFrame()
         assertEquals(1f, faceInsets("Ctrl", KeyCapColors.modifier).second, 0.4f)
         key("Ctrl").performTouchInput { up() }
-        assertEquals(setOf("Ctrl"), armed)
+        assertEquals(setOf("Ctrl"), modifiers.latched)
         // Latched at the finger's leaving: the face never comes up, frame after frame. Its legend stands 1 under the cap's middle while it is down.
         fun middle(b: DpRect) = (b.top.value + b.bottom.value) / 2f
         repeat(8) {
@@ -397,7 +398,7 @@ class KeyCapLookTest {
         compose.mainClock.advanceTimeByFrame()
         key("Ctrl").performTouchInput { up() }
         compose.mainClock.advanceTimeBy(KeyReleaseMillis + 32L)
-        assertTrue(armed.isEmpty())
+        assertTrue(modifiers.latched.isEmpty())
         assertEquals(1f, faceInsets("Ctrl", KeyCapColors.modifier).first, 0.4f)
         assertEquals(4f, faceInsets("Ctrl", KeyCapColors.modifier).second, 0.4f)
     }
@@ -405,11 +406,11 @@ class KeyCapLookTest {
     @Test fun aModifierLetGoIsOnItsWayUpInTheFirstFrameAfterTheFingerLeaves() {
         // #386: a modifier's release is seen in the frame it is felt and heard in, as any key's: its way up starts from
         // the finger's leaving, not from the composition that sees it let go a frame later.
-        var armed by mutableStateOf(setOf("Ctrl"))
+        val modifiers = BarModifiers(FakeModifierLockRules(), { 0L }, 300).apply { state = modifierState(armed = setOf("Ctrl")) }
         compose.setContent {
             WithBoardKeyRules {
                 VeloTheme(UiSize.Medium) {
-                    KeyBar(listOf("Ctrl", "Tab"), armed, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) armed = toggleSticky(armed, key) }
+                    KeyBar(listOf("Ctrl", "Tab"), modifiers.latched, Modifier.width(300.dp), upright = false) { key, _ -> if (key in StickyKeys) modifiers.state = modifiers.tapped(key) }
                 }
             }
         }
@@ -422,7 +423,7 @@ class KeyCapLookTest {
         assertEquals(1f, faceInsets("Ctrl", KeyCapColors.latched).second, 0.4f)
         compose.mainClock.advanceTimeByFrame()
         key("Ctrl").performTouchInput { up() }
-        assertTrue(armed.isEmpty())
+        assertTrue(modifiers.latched.isEmpty())
         compose.mainClock.advanceTimeByFrame()
         assertTrue("${faceInsets("Ctrl", KeyCapColors.modifier)}", faceInsets("Ctrl", KeyCapColors.modifier).second > 2f)
     }

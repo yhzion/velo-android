@@ -19,6 +19,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
 - Rex's client list shows the name Tailscale assigned your phone when its built-in node is running. Otherwise it shows the Android device name, or the model if no name is set.
 - In the palette, **Clear Terminal** keeps only the current line at the top and does nothing in full-screen programs. **Reset Terminal** asks first, clears all lines and restores modes.
+- Double-tap Ctrl, Alt or Shift to lock it until tapped again. A macro between taps won't lock it. With Keyboard › Typing › Open keyboard from its button only, tapping a pane just selects it.
 
 ### Changed
 

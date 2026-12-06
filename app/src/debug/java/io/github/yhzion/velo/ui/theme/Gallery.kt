@@ -64,7 +64,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.ui.KeyBar
 import io.github.yhzion.velo.ui.StickyKeys
-import io.github.yhzion.velo.ui.toggleSticky
 
 private val Commands = listOf("New Tab", "New Session", "Split Right", "Split Down", "Rename Tab…", "Close Pane", "Toggle Sidebar", "Settings")
 
@@ -181,7 +180,7 @@ private fun ColumnScope.MenuItems(done: () -> Unit) {
 private fun KeySample() {
     var armed by remember { mutableStateOf(setOf("Ctrl")) }
     KeyBar(listOf("/", "Ctrl", "Alt", "Esc", "Tab", "Left", "Down", "Up", "Right", "Backspace"), armed, Modifier.fillMaxWidth()) { key, _ ->
-        armed = if (key in StickyKeys) toggleSticky(armed, key) else emptySet()
+        armed = if (key !in StickyKeys) emptySet() else if (key in armed) armed - key else armed + key
     }
 }
 

@@ -19,6 +19,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.ui.theme.KeyCap
 import io.github.yhzion.velo.ui.theme.KeyCapColors
 import io.github.yhzion.velo.ui.theme.KeyStrip
@@ -59,7 +62,7 @@ internal fun keyMeta(key: String): Int = when (key) {
 /** The key that pastes the clipboard into the pane, as the pane menu's Paste does (#219): it sends no key of its own. */
 internal const val PasteKey = "Paste"
 
-/** The key bar's modifiers: a tap arms one for the next key, another tap takes it back. */
+/** The key bar's modifiers: a tap arms one for the next key, a double tap locks it for every key (#654), another tap takes it back. */
 val StickyKeys = setOf("Ctrl", "Alt", "Shift")
 
 /**
@@ -93,14 +96,146 @@ fun spokenKeyName(key: String): String = when (key) {
     else -> key
 }
 
-/** [armed] after a tap on the sticky key [key]: armed when it was not, else not armed. The other one stays as it is. */
-fun toggleSticky(armed: Set<String>, key: String): Set<String> = if (key in armed) armed - key else armed + key
-
 /** The meta state the next key is sent with while [armed] waits. */
 fun stickyMeta(armed: Set<String>): Int =
     (if ("Ctrl" in armed) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0) or
         (if ("Alt" in armed) KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON else 0) or
         (if ("Shift" in armed) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0)
+
+/** Each modifier's code, as the core's `ModifierLock.Key` numbers it. */
+private val ModifierCodes = mapOf("Ctrl" to 0, "Alt" to 1, "Shift" to 2)
+
+/** What a screen reader hears of a locked modifier, in place of the "Selected" of an armed one (#654). */
+internal const val LockedKeyState = "Locked"
+
+/**
+ * The key bar's modifiers as the core keeps them (#654, `native/src/input/ModifierLock.zig`): whether each of Ctrl, Alt
+ * and Shift is armed for the next key or locked for every key, and the last tap, which a second one soon after makes a
+ * double tap. [code] is the core's value as it crosses JNI (`ModifierLock.pack`): the bar passes it back with each
+ * change, and reads only each modifier's hold from it, two bits from bit 2 × its code (idle 0, armed 1, locked 2).
+ */
+@JvmInline
+value class ModifierState(val code: Long) {
+    private fun hold(key: String): Long = ModifierCodes[key]?.let { (code shr (2 * it)) and 3L } ?: 0L
+
+    /** The modifiers the next key is sent with, armed or locked: each is drawn down, in the latched blue. */
+    val latched: Set<String> get() = StickyKeys.filterTo(LinkedHashSet()) { hold(it) == 1L || hold(it) == 2L }
+
+    /** The modifiers that stay for every key until a tap lets them go. */
+    val locked: Set<String> get() = StickyKeys.filterTo(LinkedHashSet()) { hold(it) == 2L }
+
+    companion object {
+        /** Nothing armed or locked, and no tap to make a double tap of. */
+        val None = ModifierState(0L)
+    }
+}
+
+/**
+ * The rules of the key bar's modifiers (#654). The app's are the core's ([NativeModifierLockRules]); a JVM test, which
+ * cannot load the core, provides its own through [LocalModifierLockRules].
+ */
+interface ModifierLockRules {
+    /**
+     * [state] after a tap on [key], its finger down at [downMillis] and up at [upMillis] (uptime ms): a tap on a locked
+     * modifier lets it go, a second tap on one that comes down within [doubleTapMillis] of the first's leaving locks it,
+     * and any other arms it or lets it go.
+     */
+    fun tap(state: ModifierState, key: String, downMillis: Long, upMillis: Long, doubleTapMillis: Long): ModifierState
+
+    /** [state] after a key used the modifiers: the armed ones let go, the locked ones stay. */
+    fun used(state: ModifierState): ModifierState
+
+    /** A key with its own modifiers was sent. Keep the holds, but end the double tap. */
+    fun intervened(state: ModifierState): ModifierState
+
+    /** [state] with only the modifiers of [keys] kept, armed or locked: a layout that no longer shows one lets it go (#380). */
+    fun only(state: ModifierState, keys: Set<String>): ModifierState
+}
+
+/** The core's modifier rules ([VeloCore.modifierTap], [VeloCore.modifierUsed], [VeloCore.modifierOnly]). */
+object NativeModifierLockRules : ModifierLockRules {
+    override fun tap(state: ModifierState, key: String, downMillis: Long, upMillis: Long, doubleTapMillis: Long) =
+        ModifierState(VeloCore.modifierTap(state.code, ModifierCodes[key] ?: -1, downMillis, upMillis, doubleTapMillis))
+
+    override fun used(state: ModifierState) = ModifierState(VeloCore.modifierUsed(state.code))
+
+    override fun intervened(state: ModifierState) = ModifierState(VeloCore.modifierIntervened(state.code))
+
+    override fun only(state: ModifierState, keys: Set<String>) =
+        ModifierState(VeloCore.modifierOnly(state.code, keys.fold(0) { bits, key -> ModifierCodes[key]?.let { bits or (1 shl it) } ?: bits }))
+}
+
+val LocalModifierLockRules = staticCompositionLocalOf<ModifierLockRules> { NativeModifierLockRules }
+
+/**
+ * The modifiers of one key bar (#654): the core's answers ([rules]) kept as the state the bar is drawn from. A tap is
+ * timed on [now] (uptime ms) as its finger lands on the key and as it leaves, and the tap the bar sends right after is
+ * judged at those times: the finger's leaving is heard as what the tap then does ([touched]). A click with no finger (a
+ * screen reader's, a keyboard's) is timed as it comes. [doubleTapMillis] is Android's double-tap timeout.
+ */
+internal class BarModifiers(private val rules: ModifierLockRules, private val now: () -> Long, private val doubleTapMillis: Long) {
+    /** The core's value, which the next change starts from. */
+    var state by mutableStateOf(ModifierState.None)
+
+    /** When a finger landed on each modifier it holds or has just left. */
+    private val pressed = HashMap<String, Long>()
+
+    /** When the finger left each modifier that the bar taps next. */
+    private val lifted = HashMap<String, Long>()
+
+    /** The modifiers the next key is sent with: armed or locked. */
+    val latched: Set<String> get() = state.latched
+
+    /** The modifiers that stay until they are tapped. */
+    val locked: Set<String> get() = state.locked
+
+    /**
+     * What [touch] on [key] is told as latched ([KeyStrokes.touch]): as a finger lands, whether the key is latched now;
+     * as it leaves a modifier, whether the tap that follows lets it go, so that a tap that locks a modifier is heard and
+     * felt as its latch, and one that unlocks it as its release. A key that is no modifier is never latched.
+     */
+    fun touched(key: String, touch: KeyTouch): Boolean {
+        if (key !in StickyKeys) return false
+        lifted -= key
+        when (touch) {
+            KeyTouch.Down -> pressed[key] = now()
+            KeyTouch.Cancel -> pressed -= key
+            KeyTouch.Up -> {
+                val up = now().also { lifted[key] = it }
+                return key !in rules.tap(state, key, pressed[key] ?: up, up, doubleTapMillis).latched
+            }
+        }
+        return key in latched
+    }
+
+    /**
+     * The modifiers after a tap on [key], at the times its finger landed and left; a tap no finger left (a click) lands
+     * and leaves now. The caller keeps them ([state]).
+     */
+    fun tapped(key: String): ModifierState {
+        val down = pressed.remove(key)
+        val up = lifted.remove(key) ?: return now().let { rules.tap(state, key, it, it, doubleTapMillis) }
+        return rules.tap(state, key, down ?: up, up, doubleTapMillis)
+    }
+
+    /** Apply the tap to both the bar and the live editor; send any earlier composition before arming. */
+    fun applyTap(tap: ModifierState, input: TerminalInputView) {
+        val meta = stickyMeta(tap.latched)
+        if (takesComposedKey(meta) && !takesComposedKey(input.stickyMeta)) input.finishBarComposition()
+        state = tap
+        input.stickyMeta = meta
+    }
+
+    /** A key used the modifiers: the armed ones let go, the locked ones stay. */
+    fun used() {
+        state = rules.used(state)
+    }
+
+    /** Only the modifiers of [keys] are kept. */
+    fun only(keys: Set<String>) {
+        state = rules.only(state, keys)
+    }
+}
 
 /** Categories in the settings picker. The first three also defined the order of the original fixed-order bar. */
 enum class KeyGroup(val caption: String) {
@@ -219,7 +354,8 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  * time it shows the grid it tells [onTwoRows] its width in dp, and whenever the keys it shows change, [onShown] gets
  * them (an armed modifier the new layout lacks then lets go, #380). A bar too narrow for its layout scrolls
  * sideways, two rows as one block, the edge with more keys beyond it fading out. A sticky key in
- * [armed] stays down, in the latched blue, until the next key uses it. While the bar is not [enabled]
+ * [armed] stays down, in the latched blue, until the next key uses it; one also in [locked] stays so until
+ * it is tapped again, and a screen reader hears it as [LockedKeyState] (#654). While the bar is not [enabled]
  * (the panes' input is paused: [paneInputPaused]) every key is drawn faded, whole, and takes no tap.
  * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
  * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
@@ -231,7 +367,7 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  */
 @Composable
 internal fun KeyBar(
-    keys: List<String>, armed: Set<String>, modifier: Modifier, enabled: Boolean = true,
+    keys: List<String>, armed: Set<String>, modifier: Modifier, enabled: Boolean = true, locked: Set<String> = emptySet(),
     radius: Dp = VeloTheme.radii.pane, upright: Boolean = LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp },
     grid: KeyGrid? = null, onTwoRows: (Float) -> Unit = {}, onShown: (List<String>) -> Unit = {},
     onTouch: (String, KeyTouch) -> Unit = { _, _ -> },
@@ -304,6 +440,7 @@ internal fun KeyBar(
                                 PaddingValues(start = start(i).toDp(), end = end(i).toDp(), top = top(i).toDp(), bottom = bottom(i).toDp())
                             }
                             KeyCap(key, { onKey(key, false) }, armed = key in armed,
+                                modifier = if (key in locked) Modifier.semantics { stateDescription = LockedKeyState } else Modifier,
                                 contentDescription = LocalMacroKeys.current.macroLabel(key) ?: spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
                                 capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)),

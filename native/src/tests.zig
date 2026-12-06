@@ -67,6 +67,8 @@ test {
     _ = @import("input/TypingFeel.zig");
     // When each sense of a key's moment starts: the face, the vibration and the sound together (#386).
     _ = @import("input/KeyOnset.zig");
+    // The key bar's modifiers: armed for the next key, or locked by a double tap (#654).
+    _ = @import("input/ModifierLock.zig");
     // One order of every tab of every connected remote, and the feel between two places (#507).
     _ = @import("rex/GlobalTabs.zig");
     // A home-screen shortcut's address and what opening it does next (#545).
