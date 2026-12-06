@@ -4,13 +4,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Fixed
-
-- Floating a pane, switching to another session before the remote answers, and coming back no longer lets Float be asked again for that pane, which the remote refused with an error.
-- Keys you type now keep reaching the terminal, a tap in a program that uses the mouse works again, and the sidebar's tabs keep updating when the remote drops a reply while connected.
-- A session's tabs that missed an update because the remote's reply came very late now catch up when that reply arrives.
-- Moving or resizing a floating pane right after you come back from another session no longer puts it back where it was before your last move or resize there.
-
 ## 2.27.0 - 2026-12-06
 
 ### Fixed
@@ -22,6 +15,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A floating pane's place or size that the remote did not take now goes back even while the pane keeps changing. A touch between the panes of a split floating pane no longer reaches the pane below.
 - A session no longer stays blank when the remote never answers the request to join it. Velo tells you after about 17 seconds, and selecting the session or one of its tabs asks again.
 - A home screen shortcut to a session whose join the remote never answered now offers Try Again instead of leaving it at "Loading…", and opening the shortcut again asks again.
+- Floating a pane, switching to another session before the remote answers, and coming back no longer lets Float be asked again for that pane, which the remote refused with an error.
+- Keys you type now keep reaching the terminal, a tap in a program that uses the mouse works again, and the sidebar's tabs keep updating when the remote drops a reply while connected.
+- A session's tabs that missed an update because the remote's reply came very late now catch up when that reply arrives.
+- Moving or resizing a floating pane right after you come back from another session no longer puts it back where it was before your last move or resize there.
 
 ## 2.26.0 - 2026-12-05
 
