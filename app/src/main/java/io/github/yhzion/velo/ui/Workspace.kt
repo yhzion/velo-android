@@ -1554,6 +1554,8 @@ internal fun Workspace(
             onDismiss = { palette = false },
         )
     }
+    // A question a Rex action asks the person (#657), over the command palette when that is open.
+    ScriptPromptHost(app)
 
     confirm?.let { c ->
         // The question is what closing would end now, not at the tap; an unavailable target ends the dialog.
