@@ -30,6 +30,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Save shells or commands such as `fish` or `npm run dev` in a remote's Details, then start a tab running one with New Tab with… in a tab's menu or the palette.
 - Add New Tab to Home Screen in a remote's or a session's `…` menu pins a shortcut that connects and opens a new tab there. It keeps working after a rename.
 - Turn on Terminal notifications in Settings → Notifications to see a program's notification or hear its bell. A bell marks its tab without adding a notification.
+- Rex's client list shows the name Tailscale assigned your phone when its built-in node is running. Otherwise it shows the Android device name, or the model if no name is set.
 
 ### Changed
 

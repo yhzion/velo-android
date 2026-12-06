@@ -1031,7 +1031,7 @@ test "hello: under 512 bytes, announces api_revision 37 (#624)" {
     // 37 for terminal.format's area (#624); window transfer still needs only 22.
     try testing.expectEqual(37, protocol.api_revision);
     try testing.expectEqual(22, protocol.transfer_revision);
-    const plain = try protocol.hello(a, "0.1.0", null);
+    const plain = try protocol.hello(a, "0.1.0", null, null);
     try testing.expect(plain.len < 512);
     try testing.expect(std.mem.find(u8, plain, "\"api_revision\":37") != null);
     const root = try parseValue(a, plain);
@@ -1045,7 +1045,7 @@ test "hello: under 512 bytes, announces api_revision 37 (#624)" {
     try expectStr(client, "name", "Velo");
     try expectStr(client, "version", "0.1.0");
 
-    const resumed = try protocol.hello(a, "0.1.0", "AAECAwQFBgcICQoLDA0ODw");
+    const resumed = try protocol.hello(a, "0.1.0", "AAECAwQFBgcICQoLDA0ODw", null);
     try testing.expect(resumed.len < 512);
     try expectStr(try parseValue(a, resumed), "reconnect_token", "AAECAwQFBgcICQoLDA0ODw");
 
@@ -1053,14 +1053,53 @@ test "hello: under 512 bytes, announces api_revision 37 (#624)" {
     var long_version: [801]u8 = undefined;
     long_version[0] = 'v';
     for (0..400) |i| long_version[1 + i * 2 ..][0..2].* = "\u{00e9}".*;
-    const long = try protocol.hello(a, &long_version, "tok");
+    const long = try protocol.hello(a, &long_version, "tok", null);
     try testing.expect(long.len < 512);
     const version = model.str(model.get(model.get(try parseValue(a, long), "client").?, "version")).?;
     try testing.expectEqual(@as(usize, 63), version.len);
     try testing.expect(std.unicode.utf8ValidateSlice(version));
 
     const huge_token: [500]u8 = @splat('t');
-    try testing.expectError(error.HelloTooLarge, protocol.hello(a, "0.1.0", &huge_token));
+    try testing.expectError(error.HelloTooLarge, protocol.hello(a, "0.1.0", &huge_token, "tablet"));
+}
+
+test "hello: omitted labels preserve the unlabeled wire bytes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original =
+        \\{"type":"hello","api_revision":37,"reconnect_token":"resume","client":{"kind":"app","platform":"other","name":"Velo","version":"fixture"}}
+    ;
+    const huge: [512]u8 = @splat('x');
+    for ([_]?[]const u8{ null, "", "line\nbreak", "tab\there", "nul\x00here", "del\x7f", "c1\u{85}", "broken\xff", &huge }) |label| {
+        try testing.expectEqualStrings(original, try protocol.hello(a, "fixture", "resume", label));
+    }
+}
+
+test "hello: escaped label and reconnect token fit at 511 bytes, not 512" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const token = "fixture\\resume";
+    const plain = try protocol.hello(a, "v", token, null);
+    const prefix = "  reader \"A\"\\";
+    const suffix = "📱";
+    const sample = try protocol.hello(a, "v", token, prefix ++ suffix);
+    var buf: [512]u8 = @splat('x');
+    const padding = 511 - sample.len;
+    @memcpy(buf[0..prefix.len], prefix);
+    const end = prefix.len + padding + suffix.len;
+    @memcpy(buf[end - suffix.len .. end], suffix);
+    const fits = try protocol.hello(a, "v", token, buf[0..end]);
+    try testing.expectEqual(@as(usize, 511), fits.len);
+    const root = try parseValue(a, fits);
+    try expectStr(root, "reconnect_token", token);
+    try expectStr(model.get(root, "client").?, "label", buf[0..end]);
+
+    // Move the four-byte character one byte later. Never send a partial prefix.
+    buf[end - suffix.len] = 'x';
+    @memcpy(buf[end + 1 - suffix.len .. end + 1], suffix);
+    try testing.expectEqualStrings(plain, try protocol.hello(a, "v", token, buf[0 .. end + 1]));
 }
 
 test "request: string id, method, raw payload" {
@@ -1337,7 +1376,7 @@ fn buildAll(gpa: std.mem.Allocator) !void {
     defer gpa.free(payload);
     const req = try protocol.request(gpa, 3, protocol.methods.newSplit, payload);
     defer gpa.free(req);
-    const hello = try protocol.hello(gpa, "0.1.0", "token");
+    const hello = try protocol.hello(gpa, "0.1.0", "token", "fixture");
     defer gpa.free(hello);
     const typed: [600]u8 = @splat('x');
     const write = try protocol.terminalWrite(gpa, session_id, block_a, &typed);
