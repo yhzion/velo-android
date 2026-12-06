@@ -11272,6 +11272,83 @@ test "a pane torn off whose tab went to another session is drawn there as that s
     try expectTiledB(&recorder);
 }
 
+/// The tab `w` of the state published last: its zoomed pane, and the blocks of its floating panes, in order (in `a`).
+fn drawnTab(recorder: *Recorder, a: std.mem.Allocator) !struct { zoomed: ?[]const u8, floating: []const []const u8, layout: std.json.Value } {
+    const root = try lastState(recorder, a);
+    for (model.items(model.get(root, "windows"))) |w| {
+        if (!std.mem.eql(u8, model.str(model.get(w, "id")) orelse "", "w")) continue;
+        var blocks: std.ArrayList([]const u8) = .empty;
+        for (model.items(model.get(w, "floating"))) |f| try blocks.append(a, model.str(model.get(f, "block")) orelse "");
+        return .{ .zoomed = model.str(model.get(w, "zoomed")), .floating = blocks.items, .layout = model.get(w, "layout") orelse .null };
+    }
+    return error.NoTab;
+}
+
+/// A bootstrapped core whose selected session `session:a` has one tab `w` of the tiled layer `tiled`, with `zoomed`
+/// zoomed in it.
+fn zoomedView(recorder: *Recorder, comptime tiled: []const u8, comptime zoomed: []const u8) !*Core {
+    const core = try bootstrapped(recorder);
+    errdefer core.destroy();
+    try answer(core, try shownAttachId(core), "{\"view\":{\"session_id\":\"session:a\",\"revision\":1,\"windows\":[{\"window_id\":\"w\",\"zoomed_block_id\":\"" ++ zoomed ++ "\",\"layers\":[" ++ tiled ++ "]}]}}");
+    return core;
+}
+
+test "a zoomed pane torn off is drawn floating back on its session, with its tab zoomed no more, as the server does (#680)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try zoomedView(&recorder, stash_tiled_ab, "b");
+    defer core.destroy();
+    core.command(float_b);
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try expectTornB(&recorder, .{ 0.15, 0.15, 0.7, 0.7 }, false);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const tab = try drawnTab(&recorder, arena.allocator());
+    try testing.expect(tab.zoomed == null);
+}
+
+test "a pane torn off a tab with another pane zoomed floats over it back on its session, as the server does (#680)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try zoomedView(&recorder, stash_tiled_ab, "a");
+    defer core.destroy();
+    core.command(float_b);
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try expectTornB(&recorder, .{ 0.15, 0.15, 0.7, 0.7 }, false);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const tab = try drawnTab(&recorder, arena.allocator());
+    try testing.expectEqualStrings("a", tab.zoomed.?);
+}
+
+test "two panes torn off one tab are drawn floating in the order they were asked, the later on top (#680)" {
+    const abc =
+        "{\"kind\":\"tiled\",\"layer_id\":\"layer:t\",\"layout\":{\"split\":{\"direction\":\"horizontal\",\"ratio\":0.4," ++
+        "\"before\":{\"block_id\":\"a\"},\"after\":{\"split\":{\"direction\":\"vertical\",\"ratio\":0.3,\"before\":{\"block_id\":\"b\"},\"after\":{\"block_id\":\"c\"}}}}}," ++
+        "\"blocks\":[{\"block_id\":\"a\"},{\"block_id\":\"b\"},{\"block_id\":\"c\"}]}";
+    const float_c = "{\"op\":\"float\",\"block\":\"c\",\"x\":0.1,\"y\":0.1}";
+    for ([_][2][]const u8{ .{ float_b_at, float_c }, .{ float_c, float_b_at } }, [_][2][]const u8{ .{ "b", "c" }, .{ "c", "b" } }) |ops, want| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        const core = try stashView(&recorder, abc);
+        defer core.destroy();
+        core.command(ops[0]);
+        core.command(ops[1]);
+        try showSessionB(core);
+        core.selectSession("session:a");
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const tab = try drawnTab(&recorder, arena.allocator());
+        try testing.expectEqual(2, tab.floating.len);
+        try testing.expectEqualStrings(want[0], tab.floating[0]);
+        try testing.expectEqualStrings(want[1], tab.floating[1]);
+        // Both left the layout: the pane beside them is the tab's.
+        try testing.expectEqualStrings("a", model.str(model.get(tab.layout, "block")) orelse "");
+    }
+}
+
 test "a pane floated to be stashed is drawn as the view has it back on its session (#680)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
