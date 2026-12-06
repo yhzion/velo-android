@@ -287,9 +287,24 @@ private fun QuestionDialog(
     confirmEnabled: Boolean = true,
     content: @Composable ColumnScope.(canFocus: () -> Boolean) -> Unit,
 ) {
+    val keys = rememberUninvitedKeys()
+    VeloDialog(title, onDismissRequest = { exitAnswer(q, QuestionExit.Cancel)?.let(send) }, confirmText = confirmText,
+        onConfirm = onConfirm, modifier = keys.touch, text = text, cancelText = cancelText, confirmEnabled = confirmEnabled,
+        closesOnBack = exitAnswer(q, QuestionExit.Back) != null, closesOnTapOutside = exitAnswer(q, QuestionExit.TapOutside) != null,
+        keyFocus = keys.canFocus, content = { content(keys.canFocus) })
+}
+
+/**
+ * The key rule of a question that comes up uninvited ([questionTakesKeys]), such as [QuestionDialog] or a Rex action's
+ * question ([ScriptPromptPalette]): [touch] goes on its surface and notes the user's first touch, and [canFocus] says
+ * whether its controls may take key focus now.
+ */
+internal class UninvitedKeys(val touch: Modifier, val canFocus: () -> Boolean)
+
+@Composable
+internal fun rememberUninvitedKeys(): UninvitedKeys {
     var touched by remember { mutableStateOf(false) }
     val accessibility = accessibilityServiceOn()
-    val canFocus = { questionTakesKeys(touched, accessibility.value) }
     // Seen before the controls see it (the initial pass), so a tap on the field focuses it.
     val touch = Modifier.pointerInput(Unit) {
         awaitEachGesture {
@@ -297,10 +312,7 @@ private fun QuestionDialog(
             touched = true
         }
     }
-    VeloDialog(title, onDismissRequest = { exitAnswer(q, QuestionExit.Cancel)?.let(send) }, confirmText = confirmText,
-        onConfirm = onConfirm, modifier = touch, text = text, cancelText = cancelText, confirmEnabled = confirmEnabled,
-        closesOnBack = exitAnswer(q, QuestionExit.Back) != null, closesOnTapOutside = exitAnswer(q, QuestionExit.TapOutside) != null,
-        keyFocus = canFocus, content = { content(canFocus) })
+    return UninvitedKeys(touch) { questionTakesKeys(touched, accessibility.value) }
 }
 
 /** Whether an accessibility service (TalkBack, Switch Access, Voice Access…) is on, kept up to date. */
@@ -317,8 +329,8 @@ private fun accessibilityServiceOn(): State<Boolean> {
     return on
 }
 
-/** A control of a question dialog takes key focus only once the dialog was touched, or with an accessibility service on ([QuestionDialog]). */
-private fun Modifier.keyFocusAfterTouch(canFocus: () -> Boolean): Modifier = focusProperties { this.canFocus = canFocus() }
+/** A control of a question takes key focus only once the question was touched, or with an accessibility service on ([UninvitedKeys]). */
+internal fun Modifier.keyFocusAfterTouch(canFocus: () -> Boolean): Modifier = focusProperties { this.canFocus = canFocus() }
 
 /** "Check the host key": the key the host showed, the command to compare it on the host, and Trust and connect. Nothing is focused when it opens. */
 @Composable

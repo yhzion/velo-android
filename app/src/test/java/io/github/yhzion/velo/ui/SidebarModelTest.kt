@@ -8,7 +8,6 @@ import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
-import io.github.yhzion.velo.ui.theme.Feel
 import io.github.yhzion.velo.ui.theme.TileBrand
 import io.github.yhzion.velo.ui.theme.tileBrand
 import org.junit.Assert.assertEquals
@@ -122,6 +121,9 @@ class SidebarModelTest {
         assertEquals("rex", hostName(UiState(server = "/data/user/0/io.github.yhzion.velo/files/rex.sock")))
         assertEquals("198.51.100.29", hostName(UiState(server = "http://198.51.100.29:7890")))
         assertEquals("Rex", hostName(UiState()))
+        // An address that already names the account names it once; another account is still told (#641).
+        assertEquals("alice@studio", hostName(UiState(server = "https://alice@studio.example", account = "alice")))
+        assertEquals("al@alice@studio", hostName(UiState(server = "https://alice@studio.example", account = "al")))
     }
 
     @Test
@@ -605,27 +607,6 @@ class SidebarModelTest {
         // Known to be empty, and nothing is shown.
         assertEquals(0, sessionTabs(unknown.copy(sessions = listOf(SessionInfo(savanna.id, "bold-savanna", emptyList()))), savanna.id))
         assertNull(sessionTabs(both, "session:gone"))
-    }
-
-    @Test
-    fun aLeftSwipePastTheThresholdShowsCloseAndARightSwipeHidesIt() {
-        assertTrue(closeRevealed(shown = false, dragPx = -120f, thresholdPx = 80f))
-        // Too short to be meant, either way.
-        assertFalse(closeRevealed(shown = false, dragPx = -40f, thresholdPx = 80f))
-        assertTrue(closeRevealed(shown = true, dragPx = 40f, thresholdPx = 80f))
-        assertFalse(closeRevealed(shown = true, dragPx = 120f, thresholdPx = 80f))
-        assertFalse(closeRevealed(shown = false, dragPx = 120f, thresholdPx = 80f))
-    }
-
-    @Test
-    fun aSwipeIsFeltWhereLettingGoWouldShowOrHideClose() {
-        assertEquals(Feel.ThresholdOn, revealFeel(shown = false, beforePx = -70f, afterPx = -90f, thresholdPx = 80f))
-        // Back short of the threshold before lifting: Close would not show, and that is felt too.
-        assertEquals(Feel.ThresholdOff, revealFeel(shown = false, beforePx = -90f, afterPx = -70f, thresholdPx = 80f))
-        assertNull(revealFeel(shown = false, beforePx = -10f, afterPx = -50f, thresholdPx = 80f))
-        assertNull(revealFeel(shown = false, beforePx = -90f, afterPx = -150f, thresholdPx = 80f))
-        // Shown: a right swipe past the threshold would hide it.
-        assertEquals(Feel.ThresholdOff, revealFeel(shown = true, beforePx = 70f, afterPx = 90f, thresholdPx = 80f))
     }
 
     @Test

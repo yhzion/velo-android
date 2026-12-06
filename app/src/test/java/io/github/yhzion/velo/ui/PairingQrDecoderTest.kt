@@ -1,13 +1,22 @@
 package io.github.yhzion.velo.ui
 
+import android.app.Application
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import java.nio.ByteBuffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/** A scan asks the core's QR rule (#659), which [ShadowVeloCore] answers here from the rule's own rows. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
 class PairingQrDecoderTest {
     private val decoder = PairingQrDecoder()
     private val valid = "https://workstation.example"

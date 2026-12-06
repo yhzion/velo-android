@@ -31,10 +31,10 @@ pub const Addresses = struct {
     }
 };
 
-/// `locator` and, when it is an `http(s)` address that names no port, the same scheme and
-/// host with each later port of its kind written out: `https://h`, `https://h:7297`. The
-/// ports are `of` when given, else `Ports.candidates`. error.BadLocator when it does not
-/// parse.
+/// `locator` and, when it is an `http(s)` address that names no port, the same scheme, account
+/// and host with each later port of its kind written out: `https://h`, `https://h:7297`,
+/// `https://alice@h:7297`. The ports are `of` when given, else `Ports.candidates`. error.BadLocator
+/// when it does not parse.
 pub fn addresses(locator: []const u8, of: ?*const fn (kind: endpoint_mod.Kind) []const u16, out: *Addresses) error{BadLocator}!void {
     const endpoint = endpoint_mod.parse(locator) catch return error.BadLocator;
     out.list[0] = locator;
@@ -83,6 +83,8 @@ pub const Failure = struct {
     err: anyerror,
     /// The HTTP status of an upgrade the address's server rejected (`error.UpgradeRejected`).
     http_status: u16 = 0,
+    /// What the server said with that rejection, when it said something (`WebSocket.Refusal`).
+    refusal: ws_mod.Refusal = .{},
     /// The address connected, and its greeting failed.
     in_greet: bool = false,
 };
@@ -117,12 +119,14 @@ pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, h
         const share = net.reach_timeout_ms / @as(u32, @intCast(list.len)) * @as(u32, @intCast(i + 1));
         try_net.limits = if (only) null else .{ .until = if (last) until else @min(until, conn_mod.afterMs(io, share)) };
         var status: u16 = 0;
+        var refusal: ws_mod.Refusal = .{};
         var scratch: SshProblem = .{};
         const failure: Failure = made: {
             const ws = WebSocket.connectWithOptions(gpa, io, address, handshake.path, handshake.subprotocol, try_net, .{
                 .status_out = &status,
                 .problem_out = if (only) problem else &scratch,
-            }) catch |err| break :made .{ .err = err, .http_status = status };
+                .refusal_out = &refusal,
+            }) catch |err| break :made .{ .err = err, .http_status = status, .refusal = refusal };
             if (handshake.connected) |take| take(handshake.ctx, ws);
             if (givenUp(handshake)) {
                 drop(handshake, ws);

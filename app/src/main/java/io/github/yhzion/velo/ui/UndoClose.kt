@@ -78,16 +78,30 @@ private fun named(name: String?, unnamed: String = "tab"): String = name?.takeIf
 /**
  * The notice after a person closed something (#631), "Closed “name”." with Undo Close, in the shape of a move's
  * notice ([NoticeRow]). It shows once the remote's state says the server holds what was closed
- * ([UiState.undoCloseId]); if the matching state does not arrive within [LandWaitMillis], nothing is shown.
- * It stays [UndoNoticeMillis] (longer with the accessibility timeout setting), until the state
- * says nothing is held any more (the hold ended, or the undo was asked for elsewhere), or until the next close, which
- * replaces [notice]. Undo Close asks for it back once, on the remote it was closed on, and hides the notice.
+ * ([UiState.undoCloseId]) and [UndoCloseNoticeTimer] keeps it. Undo Close asks for it back once, on the remote it was
+ * closed on, and hides the notice. It moves between the pane column and the sidebar that covers the panes (#662): a
+ * node made where [heard] knows the notice shows already is no live region, so a screen reader reads it once (#195).
  */
 @Composable
-internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, dismiss: (ClosedNotice<HostConnection>) -> Unit, modifier: Modifier = Modifier) {
+internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, heard: HeardNotices?, modifier: Modifier = Modifier) {
+    if (notice == null || !undoCloseShows(offers, notice)) return
+    NoticeRow(modifier, notice.text, UndoCloseCommand, live = liveNotice(heard, notice)) {
+        if (notice.conn.connected) offers.undo(notice, notice.conn.state.undoCloseId) { c, id -> c.op("undoClose", "request" to id) }
+    }
+}
+
+/**
+ * How long [notice] stays, apart from where [UndoCloseNotice] draws it, so that a move between the pane column and the
+ * sidebar does not start its time again (#662). If the matching state does not arrive within [LandWaitMillis], it is
+ * dismissed unseen. Once shown it stays [UndoNoticeMillis] (longer with the accessibility timeout setting), until the
+ * state says nothing is held any more (the hold ended, or the undo was asked for elsewhere), or until the next close,
+ * which replaces [notice].
+ */
+@Composable
+internal fun UndoCloseNoticeTimer(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, dismiss: (ClosedNotice<HostConnection>) -> Unit) {
     if (notice == null) return
     var held by remember(notice) { mutableStateOf(false) }
-    val available = notice.conn.connected && offers.offered(notice.conn, notice.conn.steady.undoCloseId) === notice
+    val available = undoCloseShows(offers, notice)
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(notice, available) {
         if (available) {
@@ -98,8 +112,8 @@ internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, notice: Closed
         }
         dismiss(notice)
     }
-    if (!available) return
-    NoticeRow(modifier, notice.text, UndoCloseCommand) {
-        if (notice.conn.connected) offers.undo(notice, notice.conn.state.undoCloseId) { c, id -> c.op("undoClose", "request" to id) }
-    }
 }
+
+/** Whether the notice of [notice] shows: its remote is connected and offers that close back. */
+private fun undoCloseShows(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>) =
+    notice.conn.connected && offers.offered(notice.conn, notice.conn.steady.undoCloseId) === notice
