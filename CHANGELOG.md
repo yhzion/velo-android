@@ -6,8 +6,18 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
 - A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
+
+### Changed
+
+- An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.
+
+## 2.29.0 - 2026-12-06
+
+### Added
+
+- Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
+- Undo Close brings back your last closed pane, tab or session with its programs running. The palette and Ctrl+Shift+Z still work when you return to the workspace, even after closing the last session.
 
 ## 2.28.0 - 2026-12-06
 

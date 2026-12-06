@@ -8,6 +8,8 @@ const model = @import("model.zig");
 
 pub const Id = model.Id;
 
+/// `client.undo_close` and the boolean hold flag were introduced at revision 20.
+pub const undo_close_revision = 20;
 /// session.transfer_window first shipped in server preview.24; the method requires negotiated revision 22.
 pub const transfer_revision = 22;
 /// `terminal.format` honours `area` from revision 37 and ignores it below (#624).
@@ -82,6 +84,8 @@ pub const methods = struct {
     /// Takes `UrlOpen.keymap_payload`: the actions this client performs itself (#546).
     pub const clientKeymap = "client.keymap";
     pub const clientReply = "client.reply";
+    /// Takes `clientUndoClose` (no fields): brings back what the person closed last on this connection (#631).
+    pub const clientUndoClose = "client.undo_close";
 };
 
 // --- control messages -----------------------------------------------------------------
@@ -498,14 +502,21 @@ pub fn zoomBlock(gpa: Allocator, session: Id, block: Id, zoom: bool) Allocator.E
     return b.finish();
 }
 
-/// `block.close`; never closes the last block of a window.
+/// `block.close`; never closes the last block of a window. Final: for a close Velo makes
+/// itself (a tunnel block, a dock tab's anchor), which no undo brings back.
 pub fn closeBlock(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
+    return blockClose(gpa, session, block, true, .none);
+}
+
+/// `keep_last` prevents closing a window's last block. Only a person's close requests a hold.
+pub fn blockClose(gpa: Allocator, session: Id, block: Id, keep_last: bool, hold: CloseHold) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
     b.field("session_id", session);
     b.field("block_id", block);
-    b.fieldValue("keep_last", true);
+    b.fieldValue("keep_last", keep_last);
+    hold.write(&b);
     b.end();
     return b.finish();
 }
@@ -589,9 +600,84 @@ pub fn moveSession(gpa: Allocator, session: Id, before: ?Id) Allocator.Error![]u
     return b.finish();
 }
 
-/// `block.close` which can close the tab if the named block is its last block.
+/// `block.close` which can close the tab if the named block is its last block. Final, as
+/// `closeBlock`.
 pub fn closeBlockAllowLast(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
-    return json.Stringify.valueAlloc(gpa, .{ .session_id = session, .block_id = block, .keep_last = false }, .{});
+    return blockClose(gpa, session, block, false, .none);
+}
+
+/// Revision 33 replaced the boolean hold flag with a duration; unknown fields are silently ignored.
+pub const CloseHold = enum {
+    none,
+    boolean,
+    seconds,
+
+    pub fn negotiated(revision: ?i64) CloseHold {
+        const rev = revision orelse return .none;
+        return if (rev < undo_close_revision) .none else if (rev < 33) .boolean else .seconds;
+    }
+
+    fn write(self: CloseHold, b: *Builder) void {
+        switch (self) {
+            .none => {},
+            .boolean => b.fieldValue("undoable", true),
+            .seconds => b.fieldValue("undoable_for_secs", 60),
+        }
+    }
+};
+
+/// `session.close_window`: the window and every block in it. Final, as `closeBlock`.
+pub fn closeWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8 {
+    return windowClose(gpa, session, window, .none);
+}
+
+pub fn windowClose(gpa: Allocator, session: Id, window: Id, hold: CloseHold) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("window_id", window);
+    hold.write(&b);
+    b.end();
+    return b.finish();
+}
+
+/// `session.destroy`: the session and every block in it. Final, as `closeBlock`.
+pub fn destroySession(gpa: Allocator, session: Id) Allocator.Error![]u8 {
+    return sessionView(gpa, session);
+}
+
+/// `session.destroy` of a session the person closed (#631): the server keeps the session,
+/// hidden, for an undo.
+pub fn sessionDestroy(gpa: Allocator, session: Id, hold: CloseHold) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    hold.write(&b);
+    b.end();
+    return b.finish();
+}
+
+/// `client.undo_close`: an empty object, as the server was asked in the measurement. It
+/// goes out on the control connection that sent the close: each connection has its own
+/// history of closes, and a new one has none.
+pub fn clientUndoClose(gpa: Allocator) Allocator.Error![]u8 {
+    return gpa.dupe(u8, "{}");
+}
+
+/// What `client.undo_close` brought back: the same session, window and block ids the close
+/// took, the block being the window's focused one.
+pub const UndoClose = struct { session: Id, window: Id, block: Id };
+
+/// The answer to `client.undo_close` (`UndoClose`); null when it names no one of the three.
+/// With nothing to undo the call fails with `not_found` instead of answering.
+pub fn undoCloseAnswer(payload: json.Value) ?UndoClose {
+    return .{
+        .session = model.str(model.get(payload, "session_id")) orelse return null,
+        .window = model.str(model.get(payload, "window_id")) orelse return null,
+        .block = model.str(model.get(payload, "block_id")) orelse return null,
+    };
 }
 
 pub fn focusWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8 {
@@ -602,16 +688,6 @@ pub fn focusWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8
     b.field("window_id", window);
     b.end();
     return b.finish();
-}
-
-/// `session.close_window`: the window and every block in it.
-pub fn closeWindow(gpa: Allocator, session: Id, window: Id) Allocator.Error![]u8 {
-    return focusWindow(gpa, session, window);
-}
-
-/// `session.destroy`: the session and every block in it.
-pub fn destroySession(gpa: Allocator, session: Id) Allocator.Error![]u8 {
-    return sessionView(gpa, session);
 }
 
 /// `session.set_label`. An empty label restores the name the server chose for the session.
@@ -1234,6 +1310,8 @@ pub const Intent = union(enum) {
     move_window: struct { session: Id, window: Id, before: ?Id },
     transfer_window: struct { session: Id, window: Id, to: Id },
     close_session: Id,
+    /// Ask the server for the last close a person made on this connection back (#631).
+    undo_close: u64,
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
     send_text: struct { block: Id, text: []const u8 },
@@ -1285,7 +1363,7 @@ pub const UndoMove = union(enum) {
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
-/// closeSession{session},
+/// closeSession{session}, undoClose{request},
 /// closeLastPane{session,window,block},
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
@@ -1305,7 +1383,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1423,6 +1501,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .before = model.str(model.get(root, "before")),
         } },
         .closeSession => return .{ .close_session = session orelse return .unknown },
+        .undoClose => {
+            const id = model.int(model.get(root, "request")) orelse return .unknown;
+            if (id <= 0) return .unknown;
+            return .{ .undo_close = @intCast(id) };
+        },
         .renameSession => return .{ .rename_session = .{
             .session = session orelse return .unknown,
             .label = model.str(model.get(root, "label")) orelse return .unknown,

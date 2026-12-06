@@ -3,7 +3,7 @@ package io.github.yhzion.velo.ui
 import android.view.KeyEvent
 import io.github.yhzion.velo.core.WindowInfo
 
-/** Ctrl+Shift: the chord of the local shortcuts that open the pane picker (F10) and the palette (P). */
+/** Ctrl+Shift: the chord of the local shortcuts that open the pane picker (F10), open the palette (P) and undo the last close (Z, #631). */
 internal const val PaneShortcutModifiers = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
 
 /** Ctrl+Alt+Shift: the chord that moves the focused pane with an arrow key. */
@@ -57,9 +57,18 @@ internal fun movePaneChord(
 ): Boolean =
     accepting && !overlayOpen && connected && (busy || (window != null && focused != null && paneToward(window, focused, direction, rtl) != null))
 
+/**
+ * Whether the app takes Ctrl+Shift+Z to undo the last close (#631). When this is false the chord is not claimed, so Z
+ * goes on to the terminal like any other key. Undo needs a matching offer, not an input pane: closing the last
+ * session leaves none. Overlays still own their keys.
+ */
+internal fun undoCloseChord(overlayOpen: Boolean, connected: Boolean, available: Boolean): Boolean =
+    !overlayOpen && connected && available
+
 /** Tracks the local F10 shortcut while the workspace offers it. */
 internal class PaneMenuShortcut {
     private var held: Pair<Int, Long>? = null
+    private var heldOwner: Any? = null
 
     /** Whether the press of ([deviceId], [downTime]) was claimed and its key up is still to come. */
     fun holds(deviceId: Int, downTime: Long): Boolean = held == deviceId to downTime
@@ -72,18 +81,22 @@ internal class PaneMenuShortcut {
         hasShortcutModifiers: Boolean,
         canceled: Boolean,
         open: (() -> Unit)?,
+        owner: Any? = null,
     ): Boolean {
         val press = deviceId to downTime
         if (held == press) {
             if (action == KeyEvent.ACTION_UP) {
                 held = null
                 // Open after release so the triggering key-up never reaches the dialog.
-                if (!canceled) open?.invoke()
+                val sameOwner = heldOwner === owner
+                heldOwner = null
+                if (!canceled && sameOwner) open?.invoke()
             }
             return true
         }
         if (action != KeyEvent.ACTION_DOWN || repeatCount != 0 || !hasShortcutModifiers || open == null) return false
         held = press
+        heldOwner = owner
         return true
     }
 }

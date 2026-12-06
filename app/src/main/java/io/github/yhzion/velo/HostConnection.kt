@@ -69,8 +69,8 @@ class CoreEnv(
 
 /**
  * One native core connected to one remote ([url]), mirroring its published state into Compose.
- * Keeps the remote's reconnect token and last session in [CoreEnv.store]. The core retries by
- * itself, so a remote that was off connects when it comes back. All methods are main-thread only.
+ * Keeps the remote's reconnect tokens, by the address that issued each, and its last session in [CoreEnv.store].
+ * The core retries by itself, so a remote that was off connects when it comes back. All methods are main-thread only.
  *
  * With [waitForNode] the first dial waits until the app's node, which is starting, runs: a
  * dial before that goes out on the system network, where a tailnet name may not resolve, and
@@ -98,6 +98,7 @@ class HostConnection(
     private val onForwardsChanged: () -> Unit = {},
     /** The server said what it runs (#620), and the state while connected and as the link goes down: on the main thread. */
     private val onServerSaid: (UiState) -> Unit = {},
+    private val onCloseSettled: (HostConnection, Long, Long, Long) -> Unit = { _, _, _, _ -> },
 ) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
     private var waiting = waitForNode
@@ -259,7 +260,7 @@ class HostConnection(
             synchronized(coreLock) {
                 if (!destroyed) {
                     dials++
-                    VeloCore.connect(core, url, env.store.token(url))
+                    VeloCore.connect(core, url, env.store.tokens(url))
                 }
             }
         }
@@ -338,8 +339,9 @@ class HostConnection(
         VeloCore.selectSession(core, id)
     }
 
-    fun op(op: String, vararg args: Pair<String, Any?>) {
-        if (destroyed) return
+    /** Returns the request ID only when this command queued an undoable close, otherwise zero. */
+    fun op(op: String, vararg args: Pair<String, Any?>): Long {
+        if (destroyed) return 0
         val json = buildJsonObject {
             put("op", op)
             for ((k, v) in args) when (v) {
@@ -352,7 +354,7 @@ class HostConnection(
             }
         }
         if (env.logSelections && (op == "focus" || op == "selectWindow")) Log.d(SELECTION_LOG, "op=$op connected=$connected")
-        VeloCore.command(core, json.toString())
+        return VeloCore.command(core, json.toString())
     }
 
     fun setting(key: String, value: Any) = op("setting", "key" to key, "value" to value)
@@ -770,6 +772,7 @@ class HostConnection(
         for (wanted in streams.sent) VeloCore.paneSurface(core, wanted.block, null, 0, 0)
         invalidateComposer()
         destroyed = true
+        onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
         val forwarded = state.forwards.isNotEmpty()
         publish(UiState(), UiState().steady())
         // The core ends the forwards as it goes.
@@ -813,6 +816,9 @@ class HostConnection(
         val serverSaid = next.serverVersion != null && (next.serverVersion != state.serverVersion ||
             next.serverCommit != state.serverCommit || next.serverApiRevision != state.serverApiRevision || next.serverPlatform != state.serverPlatform)
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
+        if (next.confirmedCloseId != state.confirmedCloseId || next.settledCloseId != state.settledCloseId || next.undoCloseId != state.undoCloseId) {
+            onCloseSettled(this, next.settledCloseId, next.undoCloseId, next.confirmedCloseId)
+        }
         publish(next, if (waiting) next.steady() else delivery.steady)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
@@ -896,8 +902,8 @@ class HostConnection(
         main.post { paneScreens.remove(tag)?.invoke(text.ifEmpty { null }) }
     }
 
-    override fun onReconnectToken(token: String) {
-        main.post { if (!destroyed) env.store.saveToken(url, token) }
+    override fun onReconnectToken(address: String, token: String) {
+        main.post { if (!destroyed) env.store.saveToken(url, address, token) }
     }
 
     override fun onError(code: String, message: String, fix: String) {

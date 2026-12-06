@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var input: TerminalInputView
     private var fold by mutableStateOf(FoldInfo())
     private val paneMenuShortcut = PaneMenuShortcut()
+    private val undoCloseShortcut = PaneMenuShortcut()
     /** Ctrl+Shift+P, which opens the palette, is followed like the pane picker's F10, by a tracker of its own. */
     private val paletteShortcut = PaneMenuShortcut()
     private val movePaneShortcut = PaneMenuShortcut()
@@ -274,7 +275,9 @@ class MainActivity : ComponentActivity() {
                 otherEditorFocused = focus != null && focus !== input && focus.onCheckIsTextEditor(),
             )
             if (fromHardware && !event.isSystem) {
+                val undo = if (activeWorkspace && event.keyCode == KeyEvent.KEYCODE_Z) input.onUndoCloseShortcut?.invoke() else null
                 if (dispatchShortcut(paneMenuShortcut, event, KeyEvent.KEYCODE_F10, if (activeWorkspace) input.onPaneMenuShortcut else null, PaneShortcutModifiers) ||
+                    dispatchShortcut(undoCloseShortcut, event, KeyEvent.KEYCODE_Z, undo?.second, PaneShortcutModifiers, owner = undo?.first) ||
                     dispatchShortcut(paletteShortcut, event, KeyEvent.KEYCODE_P, if (activeWorkspace) input.onPaletteShortcut else null, PaneShortcutModifiers) ||
                     dispatchMovePane(event, activeWorkspace)
                 ) return true
@@ -310,7 +313,7 @@ class MainActivity : ComponentActivity() {
      * With no callback the key is not claimed: it takes the usual route ([hardwareKeyRoute]),
      * where it may be forwarded, swallowed or passed on.
      */
-    private fun dispatchShortcut(shortcut: PaneMenuShortcut, event: KeyEvent, keyCode: Int, open: (() -> Unit)?, modifiers: Int): Boolean {
+    private fun dispatchShortcut(shortcut: PaneMenuShortcut, event: KeyEvent, keyCode: Int, open: (() -> Unit)?, modifiers: Int, owner: Any? = null): Boolean {
         if (event.keyCode != keyCode) return false
         return shortcut.dispatch(
             deviceId = event.deviceId,
@@ -320,6 +323,7 @@ class MainActivity : ComponentActivity() {
             hasShortcutModifiers = metaStateIs(event.metaState, modifiers),
             canceled = event.isCanceled,
             open = open,
+            owner = owner,
         )
     }
 

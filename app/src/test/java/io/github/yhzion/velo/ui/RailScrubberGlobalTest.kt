@@ -336,11 +336,11 @@ class RailScrubberGlobalTest {
         compose.drawn("other-card-c1").assertExists()
         // Turning sent nothing.
         assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
-        // Back to a2 and let go there: nothing is sent, the drum closes.
+        // Back to a2 and let go: the release explicitly picks a2, even though it was already shown.
         turn("rail-strip", -3f)
         assertEquals(listOf("Session alpha, 2 tabs"), selectedChips())
         letGo()
-        assertEquals(emptyList<String>(), sent("selectWindow"))
+        assertEquals(listOf("""{"op":"selectWindow","window":"a2"}"""), sent("selectWindow"))
         assertCounter(2, 5)
         // The wheel let go, the strip went with the drum.
         assertEquals(emptyList<Any>(), stripChips())

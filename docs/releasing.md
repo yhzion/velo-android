@@ -73,6 +73,35 @@ Run `python3 .github/scripts/test-verify-apk-notices.py` to test the font and no
 
 If a debug build uses the same package name as the release, Android will not install the release over it because the signatures differ. Record any settings you need before uninstalling the debug build; uninstalling erases its data. Subsequent releases signed with the same release key can update the installation in place.
 
+## Release runner
+
+Both release jobs run on `velo-ws-release`, a self-hosted runner on the yhzion workstation that runs nothing else. The pull request checks run on `velo-ws`. With one runner, a tag pushed while checks were running waited behind them (v2.29.0-edge.1 and v2.29.0 on 2026-12-06).
+
+| Runner | Labels | Folder | User service | Jobs |
+| --- | --- | --- | --- | --- |
+| `velo-ws` | `self-hosted`, `Linux`, `X64` | `~/actions-runner-velo` | `actions-runner-velo.service` | `runs-on: [self-hosted, linux]`: the pull request checks |
+| `velo-ws-release` | `self-hosted`, `release` | `~/actions-runner-velo-release` | `actions-runner-velo-release.service` | `runs-on: [self-hosted, release]`: `release.yml` |
+
+`velo-ws-release` has no `linux` label, so no check lands on it, and `velo-ws` has no `release` label, so no release lands there. Both units set the same variable names, and the runner's `.env` and `.path` are copies of `velo-ws`'s. `ANDROID_HOME` differs: `velo-ws-release` uses `~/Android/Sdk-release`, an SDK holding only what `release.yml` installs, because two `sdkmanager --install` runs must not write to one SDK at the same time.
+
+Both runners share the user's home and its Gradle, Zig and Go caches. Do not give the release runner its own `HOME`. `actions/cache` stores the dependency cache relative to the work folder, as `../../../../.gradle/caches/modules-2`, and restores it the same way. It lands in `/home/<user>/.gradle` whatever `HOME` is, and a Gradle reading another home would miss it. For the same reason, keep the work folder at `~/<runner folder>/_work`.
+
+To register or replace it, stop the unit, then run in its folder:
+
+```sh
+systemctl --user stop actions-runner-velo-release
+./config.sh remove --token "$(gh api -X POST repos/yhzion/velo-android/actions/runners/remove-token -q .token)"
+./config.sh --unattended --url https://github.com/yhzion/velo-android --name velo-ws-release --work _work \
+  --no-default-labels --labels release \
+  --token "$(gh api -X POST repos/yhzion/velo-android/actions/runners/registration-token -q .token)"
+cp ~/actions-runner-velo/.env ~/actions-runner-velo/.path .
+id=$(gh api repos/yhzion/velo-android/actions/runners -q '.runners[] | select(.name == "velo-ws-release").id')
+gh api -X POST "repos/yhzion/velo-android/actions/runners/$id/labels" -f 'labels[]=self-hosted'
+systemctl --user start actions-runner-velo-release
+```
+
+`--no-default-labels` drops `self-hosted` too, so the last API call adds it back. To check it, run `gh api repos/yhzion/velo-android/actions/runners -q '.runners[] | {name, status, busy, labels: [.labels[].name]}'`. It should show `online` with exactly `self-hosted` and `release`. A release job that waits with "Waiting for a runner to pick up this job" means the runner is offline or its labels changed.
+
 ## First public APK: verify privately before approval
 
 This is how v2.9.18 was built and published. Later releases come from the workflow; do not publish a local build, as its build number would collide with the workflow's run numbers.

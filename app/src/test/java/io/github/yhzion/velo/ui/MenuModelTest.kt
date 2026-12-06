@@ -819,6 +819,7 @@ class MenuModelTest {
             PaletteAction.CloseTab, PaletteAction.CloseSession,
             PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.ForwardPort, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
+            PaletteAction.UndoClose,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
         ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
         // Connected: every command runs, but Reconnect, which is for a remote that is down. A tab with
@@ -827,12 +828,12 @@ class MenuModelTest {
         // moves only toward a neighbour (`moves`).
         val moves = PaneDirection.entries.toSet()
         assertEquals(
-            listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner),
+            listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner) - PaletteAction.UndoClose,
             full.copy(tabForward = true, tabBackward = true, canStash = true, floatingToggle = true, moves = moves).enabled(),
         )
         assertEquals(
             setOf(PaletteAction.Minimize, PaletteAction.MinimizeAll, PaletteAction.MoveCapsules(DefaultCapsuleCorner)),
-            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves).enabled() - PaletteAction.Reconnect,
+            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves).enabled() - PaletteAction.Reconnect - PaletteAction.UndoClose,
         )
     }
 
@@ -886,6 +887,18 @@ class MenuModelTest {
         // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
         assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
         assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
+    }
+
+    @Test
+    fun undoCloseFollowsClosePaneAndIsOfferedOnlyWhileTheRemoteCanBeAskedForIt() {
+        val listed = full.listed()
+        val at = listed.indexOf(PaletteAction.ClosePane) + 1
+        assertEquals(PaletteAction.UndoClose, listed[at])
+        assertEquals("Undo Close", paletteItems(full)[at].label)
+        // Nothing is held for an undo: listed and greyed out, with a pane shown and without one.
+        for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertFalse(PaletteAction.UndoClose in units.enabled())
+        // The state says the server holds what was closed last: offered then, also with no pane left to show.
+        for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertTrue(PaletteAction.UndoClose in units.copy(canUndoClose = true).enabled())
     }
 
     @Test
