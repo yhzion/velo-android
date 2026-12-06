@@ -89,24 +89,24 @@ import kotlinx.coroutines.delay
  */
 internal class SidebarHost private constructor(
     val remote: Remote, private val stateNow: () -> UiState, val readState: ActivityReadState, val active: Boolean, val removed: Boolean,
-    val needsAnswer: Boolean, val disconnected: Boolean,
+    val needsAnswer: Boolean, val disconnected: Boolean, val noNetwork: Boolean,
 ) {
     /** Read where the sidebar draws it, so that a change of another remote's state redraws the sidebar, not the workspace. */
     val state: UiState get() = stateNow()
 
-    constructor(remote: Remote, conn: HostConnection, active: Boolean, removed: Boolean, needsAnswer: Boolean = false) :
-        this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, disconnected = false)
+    constructor(remote: Remote, conn: HostConnection, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
+        this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork)
 
     /** A remote of a fixed [state], such as a fidelity scene draws. */
-    constructor(remote: Remote, state: UiState, readState: ActivityReadState, active: Boolean, removed: Boolean, needsAnswer: Boolean = false) :
-        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false)
+    constructor(remote: Remote, state: UiState, readState: ActivityReadState, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
+        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork)
 
     /**
      * A saved remote without a connection, as the saved list says of it (#630): one the user disconnected has no
      * state and no reports, and shows "Disconnected" until they connect it again.
      */
     constructor(remote: Remote, active: Boolean) :
-        this(remote, { UiState() }, ActivityReadState(), active, removed = false, needsAnswer = false, disconnected = remote.disconnected)
+        this(remote, { UiState() }, ActivityReadState(), active, removed = false, needsAnswer = false, disconnected = remote.disconnected, noNetwork = false)
 }
 
 /**
@@ -223,8 +223,8 @@ internal const val DISCONNECTED_NOTE = "Disconnected"
  * An SSH login that [needsAnswer] says so instead: its question is on screen, or went
  * unanswered and waits for Reconnect, which the pool reports as a cancel the user never made.
  */
-fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false, disconnected: Boolean = false): String? =
-    if (disconnected) DISCONNECTED_NOTE else when (val phase = connectionPhase(status, removed)) {
+fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false, disconnected: Boolean = false, noNetwork: Boolean = false): String? =
+    if (disconnected) DISCONNECTED_NOTE else when (val phase = connectionPhase(status, removed, noNetwork)) {
         ConnectionPhase.Connected -> null
         ConnectionPhase.Removed -> phase.words
         else -> if (needsAnswer) NEEDS_ANSWER_NOTE else phase.words.lowercase()
@@ -1100,7 +1100,7 @@ private fun RemoteHeader(
 ) {
     val remote = host.remote
     val status = host.state.status
-    val note = remoteRowNote(status, host.removed, host.needsAnswer, host.disconnected)
+    val note = remoteRowNote(status, host.removed, host.needsAnswer, disconnected = host.disconnected, noNetwork = host.noNetwork)
     val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null, disconnected = host.disconnected)
     var choosingIcon by remember { mutableStateOf(false) }
     // A screen reader moves the remote as the menu does; a move past an end is left out (#317).
@@ -1113,7 +1113,7 @@ private fun RemoteHeader(
     val button = Modifier.size(40.bd, 48.bd)
     // The removed row and a disconnected one (#630) are written in the disabled grey, with no connection dot.
     val greyed = host.removed || host.disconnected
-    val dot = if (greyed) null else connectionMark(status, removed = false).word
+    val dot = if (greyed) null else connectionMark(status, removed = false, noNetwork = host.noNetwork)
     // The row's pill is for the tab the panes show; the active remote is marked by its icon's colour, and says so here.
     // The row says its words itself, its parts hidden, so that they stay with it half under the Filter field (#238).
     val folds = tap == RemoteTap.Collapse
@@ -1125,7 +1125,7 @@ private fun RemoteHeader(
                 RemoteTap.None -> Unit
             }
         }
-        .semantics { contentDescription = remoteRowDescription(name, note, dot); if (host.active) selected = true }
+        .semantics { contentDescription = remoteRowDescription(name, note, dot?.word); if (host.active) selected = true }
         .semantics { if (moves.isNotEmpty()) customActions = moves }
         .heightIn(min = 56.bd).padding(start = 18.bd, end = 4.bd, top = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
@@ -1145,7 +1145,7 @@ private fun RemoteHeader(
             if (note != null) Text(note, Modifier.saidBy(note), style = VeloTheme.type.caption.naturalLines(), color = if (greyed) c.disabled else c.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (!greyed) ConnectionDot(status, Modifier.testTag("remote-dot-$name"))
+        if (dot != null) ConnectionDot(dot, Modifier.testTag("remote-dot-$name"))
         // The chevron says what a tap on the row does; the row takes the tap.
         if (folds) Box(button.testTag("remote-collapse-$name"), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.ExpandMore, null, Modifier.size(20.bd).rotate(if (expanded) 0f else -90f), tint = c.secondary)
@@ -1221,8 +1221,7 @@ internal fun remoteActionGlyph(action: RemoteAction, remote: Remote): Painter =
  * ([remoteRowDescription]), so the dot is hidden from a screen reader.
  */
 @Composable
-private fun ConnectionDot(status: String, modifier: Modifier = Modifier) {
-    val mark = connectionMark(status, removed = false)
+private fun ConnectionDot(mark: ConnectionMark, modifier: Modifier = Modifier) {
     StatusMark(levelStatus(mark.level), mark.word, modifier.saidBy(mark.word))
 }
 

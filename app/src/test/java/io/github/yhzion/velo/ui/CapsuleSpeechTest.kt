@@ -51,6 +51,7 @@ class CapsuleSpeechTest {
     private val iconRules = FakeRemoteIconRules(parsed = FakeRemoteIconRules.DesignIcons.associate { it.id to it.id })
     private lateinit var view: View
     private var status by mutableStateOf("reconnecting")
+    private var noNetwork by mutableStateOf(false)
 
     /** A screen reader is on, before anything is composed. */
     @Before fun screenReaderOn() {
@@ -64,7 +65,7 @@ class CapsuleSpeechTest {
             view = LocalView.current
             CompositionLocalProvider(LocalRemoteIconRules provides iconRules) {
                 VeloTheme(UiSize.Medium) {
-                    Box(Modifier.size(393.dp, 400.dp)) { InputPausedCover(connectionMark(status, removed = false), status, 8.dp, "server") }
+                    Box(Modifier.size(393.dp, 400.dp)) { InputPausedCover(connectionMark(status, removed = false, noNetwork = noNetwork), 8.dp, "server") }
                 }
             }
         }
@@ -91,7 +92,7 @@ class CapsuleSpeechTest {
         val reconnecting = statusText("reconnecting")
         val saying = nodesSaying(reconnecting)
         assertEquals("one node says \"$reconnecting\": ${spoken().map { it.second }}", 1, saying.size)
-        assertEquals(listOf(inputPausedText("reconnecting")), saying.single().second)
+        assertEquals(listOf("Reconnecting… · Input is paused"), saying.single().second)
         assertEquals("no node says the mark's \"Connection: …\"", emptyList<Any>(), nodesSaying("Connection: "))
     }
 
@@ -106,6 +107,9 @@ class CapsuleSpeechTest {
         assertEquals("one node says \"$failed\": ${spoken().map { it.second }}", 1, after.size)
         assertEquals("the same node holds the new text", Speech.virtualId(before), Speech.virtualId(after.single().first))
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, after.single().first.liveRegion)
-        assertEquals(listOf(inputPausedText("error")), after.single().second)
+        assertEquals(listOf("Connection failed · Input is paused"), after.single().second)
+        noNetwork = true // No new status from the core.
+        compose.waitForIdle()
+        assertEquals(listOf("No network · Input is paused"), nodesSaying("No network").single().second)
     }
 }

@@ -195,6 +195,15 @@ class HostConnection(
     var stoppedOn: String? = null
         private set
 
+    /** A transport retry the return of a default network can help. HTTP access refusals don't stop
+     * the core's ordinary backoff, but a route change isn't a reason to accelerate those either. */
+    internal val retryOnNetworkReturn: Boolean get() {
+        if (state.status != "error" && state.status != "reconnecting") return false
+        if (!mayReconnectAutomatically(stoppedOn)) return false
+        val why = failure ?: return true
+        return why.code != "connect_failed" || ("(HTTP 401)" !in why.text && "(HTTP 403)" !in why.text)
+    }
+
     /** True while it shows no session, to save the panes (see [rowsToPark]); it stays attached to them all. */
     var parked = initiallyParked
         private set

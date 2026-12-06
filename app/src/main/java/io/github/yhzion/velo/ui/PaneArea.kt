@@ -52,12 +52,8 @@ import io.github.yhzion.velo.ui.theme.GlassCapsule
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.rounded
 
-/**
- * What the pane area says of the connection [status]: its phase's words ([connectionPhase]). The
- * empty pane area and the capsule over paused panes ([inputPausedText]) both read it, so the two
- * say what the rail and the sidebar say.
- */
-internal fun statusText(status: String) = connectionPhase(status, removed = false).words
+/** The empty pane area's words for a remote that is not connected. */
+internal fun statusText(status: String, noNetwork: Boolean = false) = connectionPhase(status, removed = false, noNetwork = noNetwork).words
 
 /** Why the pane area of a connected remote has no tab to draw. */
 private enum class EmptyPanes { Loading, NoTabs, NoneChosen, NoSessions }
@@ -78,14 +74,14 @@ private fun emptyPanes(state: UiState): EmptyPanes {
 }
 
 /** What the pane area says when it has no tab. [remote]: the label this phone saved the remote under. */
-internal fun emptyText(state: UiState, remote: String) = when (state.status) {
+internal fun emptyText(state: UiState, remote: String, noNetwork: Boolean = false) = when (state.status) {
     "connected" -> when (emptyPanes(state)) {
         EmptyPanes.Loading -> "Loading…"
         EmptyPanes.NoTabs -> "No tabs in this session"
         EmptyPanes.NoneChosen -> "Choose a session in the sidebar."
         EmptyPanes.NoSessions -> if (remote.isEmpty()) "No sessions" else "No sessions on $remote"
     }
-    else -> statusText(state.status)
+    else -> statusText(state.status, noNetwork)
 }
 
 /** A button of the empty pane area, with its [label]. */
@@ -105,8 +101,8 @@ internal enum class EmptyAction(val label: String) {
  * one-line fix ([copyCommand], [failureNotice]) offers Copy command beside Reconnect
  * (convenience C).
  */
-internal fun emptyActions(state: UiState, removed: Boolean, sidebar: Boolean, copyCommand: Boolean = false): List<EmptyAction> {
-    val phase = connectionPhase(state.status, removed)
+internal fun emptyActions(state: UiState, removed: Boolean, sidebar: Boolean, copyCommand: Boolean = false, noNetwork: Boolean = false): List<EmptyAction> {
+    val phase = connectionPhase(state.status, removed, noNetwork)
     val showRemotes = EmptyAction.ShowRemotes.takeIf { !sidebar }
     if (phase == ConnectionPhase.Connected) return when (emptyPanes(state)) {
         EmptyPanes.Loading -> emptyList()
@@ -119,7 +115,7 @@ internal fun emptyActions(state: UiState, removed: Boolean, sidebar: Boolean, co
 }
 
 /** What the capsule over the panes says while their input is paused ([paneInputPaused]). */
-internal fun inputPausedText(status: String) = "${statusText(status)} · Input is paused"
+internal fun inputPausedText(mark: ConnectionMark) = "${mark.word} · Input is paused"
 
 /**
  * The scrim leaves scrollback available. Only the notice and its reconnect button occupy
@@ -127,13 +123,13 @@ internal fun inputPausedText(status: String) = "${statusText(status)} · Input i
  */
 @Composable
 internal fun BoxScope.InputPausedCover(
-    mark: ConnectionMark, status: String, radius: Dp, icon: String, reason: String? = null, onReconnect: (() -> Unit)? = null,
+    mark: ConnectionMark, radius: Dp, icon: String, reason: String? = null, onReconnect: (() -> Unit)? = null,
 ) {
     val sizes = VeloTheme.sizes
     Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.colors.scrim))
     Column(Modifier.align(Alignment.TopCenter).padding(sizes.overlayMargin).widthIn(max = 360.dp)
         .glass(rounded(VeloTheme.radii.card)).pointerInput(Unit) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-        InputPausedCapsule(mark, icon, status)
+        InputPausedCapsule(mark, icon)
         if (!reason.isNullOrBlank()) Text(reason, Modifier.padding(horizontal = sizes.rowPadding),
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.caption)
         if (mark.canReconnect && onReconnect != null) VeloButton("Reconnect", onReconnect, kind = ButtonKind.Text)
@@ -141,11 +137,11 @@ internal fun BoxScope.InputPausedCover(
 }
 
 /**
- * The capsule of [InputPausedCover]: the connection's [mark] drawn as the remote's [icon], and [inputPausedText] for its
- * [status]. A screen reader hears the state once, from the text; the mark is only drawn.
+ * The capsule of [InputPausedCover]: [mark] supplies both the remote's [icon] state and the text. A screen reader
+ * hears the state once, from the text; the mark is only drawn.
  */
 @Composable
-internal fun InputPausedCapsule(mark: ConnectionMark, icon: String, status: String, modifier: Modifier = Modifier) {
+internal fun InputPausedCapsule(mark: ConnectionMark, icon: String, modifier: Modifier = Modifier) {
     val sizes = VeloTheme.sizes
     GlassCapsule(modifier) {
         Row(Modifier.padding(horizontal = sizes.rowPadding), verticalAlignment = Alignment.CenterVertically) {
@@ -153,7 +149,7 @@ internal fun InputPausedCapsule(mark: ConnectionMark, icon: String, status: Stri
             ConnectionMarkIcon(mark, icon, Modifier.testTag("input-paused-mark").clearAndSetSemantics {}, ink = VeloTheme.surface.onGlass)
             Spacer(Modifier.width(sizes.rowGap / 2))
             // A live region: a reader hears the status change (Reconnecting… to Connection failed) while the cover stays.
-            Text(inputPausedText(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Text(inputPausedText(mark), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

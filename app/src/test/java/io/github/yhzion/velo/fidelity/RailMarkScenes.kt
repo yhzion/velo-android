@@ -80,8 +80,8 @@ private fun RailMarkScene() = VeloTheme(UiSize.Medium) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(Modifier.testTag("capsule-states").weight(1f).clip(rounded(12.dp)).background(Color.Black).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    InputPausedCapsule(boardStates[1].second, "laptop", "reconnecting", Modifier.testTag("capsule-busy"))
-                    InputPausedCapsule(boardStates[2].second, "laptop", "error", Modifier.testTag("capsule-down"))
+                    InputPausedCapsule(boardStates[1].second, "laptop", Modifier.testTag("capsule-busy"))
+                    InputPausedCapsule(boardStates[2].second, "laptop", Modifier.testTag("capsule-down"))
                 }
                 Row(Modifier.testTag("overview-names").weight(1f).clip(rounded(12.dp)).background(Color.Black).padding(20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {

@@ -182,8 +182,8 @@ class ConnectionMarkIconTest {
 
     @Test fun theCapsuleDrawsTheChosenIconAtTheSmallIconSize() {
         show()
-        val laptop = drawn { InputPausedCapsule(busy, "laptop", "reconnecting") }
-        val server = drawn { InputPausedCapsule(busy, "server", "reconnecting") }
+        val laptop = drawn { InputPausedCapsule(busy, "laptop") }
+        val server = drawn { InputPausedCapsule(busy, "server") }
         assertFalse("the capsule's mark follows the remote's icon", laptop.argb().contentEquals(server.argb()))
         assertTrue("server" to false in iconRules.asked)
         compose.onNodeWithTag("input-paused-mark", useUnmergedTree = true).assertWidthIsEqualTo(17.dp).assertHeightIsEqualTo(17.dp)

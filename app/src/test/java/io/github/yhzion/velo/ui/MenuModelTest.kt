@@ -1006,11 +1006,11 @@ class MenuModelTest {
             assertEquals(status, ConnectionPhase.Removed, connectionPhase(status, removed = true))
         }
         assertEquals(
-            listOf("Connected", "Connecting…", "Reconnecting…", "Connection failed", "Offline", "Removed"),
+            listOf("Connected", "Connecting…", "Reconnecting…", "Connection failed", "Offline", "No network", "Removed"),
             ConnectionPhase.entries.map { it.words },
         )
         assertEquals(
-            listOf(ConnectionLevel.Up, ConnectionLevel.Busy, ConnectionLevel.Busy, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down),
+            listOf(ConnectionLevel.Up, ConnectionLevel.Busy, ConnectionLevel.Busy, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down),
             ConnectionPhase.entries.map { it.level },
         )
         assertEquals(
@@ -1030,13 +1030,24 @@ class MenuModelTest {
             if (phase == ConnectionPhase.Connected) continue
             // The empty pane area and the capsule's text, which are seen while the remote is down.
             assertEquals(status, phase.words, emptyText(UiState(status = status), "mac"))
-            assertEquals(status, "${phase.words} · Input is paused", inputPausedText(status))
+            assertEquals(status, "${phase.words} · Input is paused", inputPausedText(connectionMark(status, removed = false)))
         }
         // The removed remote has no dot, no capsule, and its own sentence in the empty pane area.
         for (status in listOf("connected", "idle", "error")) {
             assertEquals(status, ConnectionMark(ConnectionLevel.Down, "Removed", canReconnect = false), connectionMark(status, removed = true))
             assertEquals(status, "Removed", remoteRowNote(status, removed = true))
         }
+    }
+
+    @Test fun absentNetworkHasOneMarkAndNoReconnect() {
+        val mark = connectionMark("reconnecting", removed = false, noNetwork = true)
+        assertEquals(ConnectionMark(ConnectionLevel.Down, "No network", canReconnect = false), mark)
+        assertEquals("No network · Input is paused", inputPausedText(mark))
+        assertEquals("no network", remoteRowNote("error", removed = false, noNetwork = true))
+        assertEquals("No network", emptyText(UiState(status = "error"), "mac", noNetwork = true))
+        assertEquals(listOf(EmptyAction.ShowRemotes), emptyActions(UiState(status = "error"), false, false, noNetwork = true))
+        assertEquals(ConnectionPhase.Connected, connectionPhase("connected", false, noNetwork = true))
+        assertEquals(ConnectionPhase.Removed, connectionPhase("error", true, noNetwork = true))
     }
 
     @Test

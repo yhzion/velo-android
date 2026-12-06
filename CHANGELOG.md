@@ -11,6 +11,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - You can now sign in to Headscale or another self-hosted Tailscale control server from the sign-in card, and Velo lists the Rex servers on that tailnet.
 - You can now log out of Tailscale while Velo’s node is off, without switching it back on.
 - Remote Details shows when a connection last ended and why. Settings › About can copy version or debug info without remote names or addresses.
+
+### Changed
+
+- When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
 ## 2.30.0 - 2026-12-06
 
 ### Added

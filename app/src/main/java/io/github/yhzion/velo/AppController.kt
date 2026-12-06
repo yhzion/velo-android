@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.UriHandler
+import io.github.yhzion.velo.core.DefaultNetwork
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.Remote
@@ -687,6 +688,8 @@ class AppController(
         }
     }
 
+    internal val defaultNetwork = DefaultNetwork(context.applicationContext, ::retryAfterNetworkReturn)
+
     init {
         Tailnet.addStateListener(onTailnetState)
     }
@@ -1002,6 +1005,14 @@ class AppController(
         for (conn in conns) if (conn.url in urls) conn.reconnect(byUser = false)
     }
 
+    /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
+    private fun retryAfterNetworkReturn() {
+        for (conn in remotes.all) {
+            if (!conn.retryOnNetworkReturn || conn.url in sshQuestions.needsAnswer.value || conn.url in sshKeys.waiting) continue
+            conn.reconnect(byUser = false)
+        }
+    }
+
     /**
      * The user's Reconnect of [conn] (the rail, the empty pane area, the palette). An ssh login
      * while a key the Keystore could not open is left out first gives the pool the keys again,
@@ -1133,6 +1144,7 @@ class AppController(
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
+        defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.
         // No remote is opened again by a cleanup of this controller: what waited for it is dropped with the controller.
