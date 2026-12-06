@@ -105,3 +105,46 @@ pub fn contains(view: *const model.View, target: Target) bool {
     }
     return false;
 }
+
+// Keep even an all-ASCII copy comfortably below Android's Binder transaction budget
+// after conversion to UTF-16. Nothing over the limit reaches the phone, even in part.
+pub const max_copy_bytes = 256 * 1024;
+
+/// A program's copy without its text (`clipboard_written` with `id` and `bytes`), read with
+/// `clipboard_read` until its end. Offsets count the UTF-8 bytes the answers returned.
+pub const ClipboardRead = struct {
+    /// The serial of the entry the copy came from.
+    entry: u64,
+    id: i64,
+    total: usize,
+    data: std.ArrayList(u8) = .empty,
+    /// The `clipboard_read` on its way; null between answers.
+    request: ?u64 = null,
+
+    /// The read for a copy notice; null for one without a positive id, an empty one, or one
+    /// over `max_copy_bytes`.
+    pub fn notice(entry: u64, payload: json.Value) ?ClipboardRead {
+        const id = model.int(model.get(payload, "id")) orelse return null;
+        const total = model.int(model.get(payload, "bytes")) orelse return null;
+        if (id <= 0 or total <= 0 or total > max_copy_bytes) return null;
+        return .{ .entry = entry, .id = id, .total = @intCast(total) };
+    }
+
+    /// Take one answer. True at the end of the copy, with every byte read. An answer for
+    /// another copy, of another total, an empty or overlong chunk, or an end that does not
+    /// fall on the copy's last byte is an error: the copy is not to be written.
+    pub fn append(self: *ClipboardRead, gpa: std.mem.Allocator, reply: json.Value) !bool {
+        if (model.int(model.get(reply, "id")) != self.id or model.int(model.get(reply, "total")) != @as(i64, @intCast(self.total)))
+            return error.InvalidCopy;
+        const data = model.str(model.get(reply, "data")) orelse return error.InvalidCopy;
+        const eof = model.boolean(model.get(reply, "eof")) orelse return error.InvalidCopy;
+        if (data.len == 0 or data.len > self.total - self.data.items.len) return error.InvalidCopy;
+        if (eof != (self.data.items.len + data.len == self.total)) return error.InvalidCopy;
+        try self.data.appendSlice(gpa, data);
+        return eof;
+    }
+
+    pub fn deinit(self: *ClipboardRead, gpa: std.mem.Allocator) void {
+        self.data.deinit(gpa);
+    }
+};

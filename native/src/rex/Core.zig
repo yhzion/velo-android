@@ -884,6 +884,8 @@ const Pending = union(enum) {
     pane_screen_tail: PaneScreenOp,
     /// A mark (`UrlOpen.Gate`): a `server.whoami` sent for its place in what the server writes.
     url_mark: u64,
+    /// `com.superlogical.terminal.clipboard_read` of `Core.clipboard_read`, named by its request id.
+    clipboard_read,
     /// Nothing to do with the answer.
     silent,
 };
@@ -1584,6 +1586,11 @@ pub const Core = struct {
     /// The person lets Rex users open links on this phone (setting `remoteControl`, #546).
     /// Off, every `client_perform_requested` is answered `not_supported`.
     remote_control: bool = false,
+    /// Programs on this remote may copy to the phone's clipboard (setting `programCopy`, #650).
+    program_copy: bool = false,
+    /// The copy without its text that is being read (`programCopied`). A newer copy in the
+    /// shown, focused pane replaces it; a copy from any other pane leaves it alone.
+    clipboard_read: ?pane_events.ClipboardRead = null,
     /// This connection declared the client's actions (`declareActions`).
     actions_declared: bool = false,
     /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
@@ -4221,6 +4228,9 @@ pub const Core = struct {
             // `not_supported`: the server keeps a declared list until the client ends.
             self.remote_control = model.boolean(value) orelse return;
             self.declareActions();
+        } else if (std.mem.eql(u8, name, "programCopy")) {
+            self.program_copy = model.boolean(value) orelse return;
+            if (!self.program_copy) self.dropClipboardRead();
         } else if (std.mem.eql(u8, name, "onScreen")) {
             // Velo came to the phone's screen or left it (#559). Coming there over a link that is
             // up, the core sends a mark: what the server sent while Velo was away is read before
@@ -4715,6 +4725,7 @@ pub const Core = struct {
         self.actions_declared = false;
         self.dropUrlCall();
         self.dropUrlKept();
+        self.dropClipboardRead();
         self.url_gate.linkLost();
         self.event_seq = 0;
         self.gpa.free(self.server_version);
@@ -5632,6 +5643,7 @@ pub const Core = struct {
             },
             // `handleIncoming` takes a mark's answer: it knows the answer's count.
             .url_mark => {},
+            .clipboard_read => self.clipboardReadAnswered(request_id, payload, err),
             .silent => {},
         }
     }
@@ -6381,10 +6393,67 @@ pub const Core = struct {
             if (entry.pane.hidePreedit()) self.checkPreedit(entry);
         } else if (std.mem.eql(u8, name, "program_status_changed") or std.mem.eql(u8, name, "program_status_removed")) {
             self.requestProgramStatus(entry);
+        } else if (std.mem.eql(u8, name, "clipboard_written")) {
+            self.programCopied(entry, model.get(payload, "payload") orelse .null);
         } else if (std.mem.eql(u8, name, "title_changed")) {
             const title = model.str(model.get(model.get(payload, "payload") orelse .null, "title")) orelse return;
             self.setEntryTitle(entry, title);
         }
+    }
+
+    /// A program in `entry` copied (OSC 52). With the setting on and the pane the shown, focused
+    /// one, its text goes to the phone's clipboard: carried in the event, or read to its end.
+    /// Only such a copy ends the read of an earlier one; a copy from any other pane changes nothing.
+    fn programCopied(self: *Core, entry: *Entry, data: json.Value) void {
+        if (!self.program_copy or !self.copyShown(entry)) return;
+        self.dropClipboardRead();
+        if (model.str(model.get(data, "text"))) |text| {
+            if (text.len <= pane_events.max_copy_bytes) self.noteProgramCopy(text);
+            return;
+        }
+        self.clipboard_read = pane_events.ClipboardRead.notice(entry.serial, data) orelse return;
+        self.requestClipboardRead();
+    }
+
+    /// The pane is shown, not as a preview, and focused in the active tab.
+    fn copyShown(self: *const Core, entry: *const Entry) bool {
+        if (entry.watched or entry.minimized_preview or !entry.size.shown) return false;
+        return std.mem.eql(u8, focusedBlock(self.view) orelse "", entry.id);
+    }
+
+    fn requestClipboardRead(self: *Core) void {
+        const read = if (self.clipboard_read) |*r| r else return;
+        const entry = self.entryBySerial(read.entry) orelse return self.dropClipboardRead();
+        const session = self.selected orelse return self.dropClipboardRead();
+        const payload = protocol.clipboardRead(self.gpa, session, entry.id, read.id, read.data.items.len) catch return self.dropClipboardRead();
+        const id = self.next_id;
+        if (!self.sendRequest(protocol.methods.clipboardRead, payload, .clipboard_read)) return self.dropClipboardRead();
+        read.request = id;
+    }
+
+    fn clipboardReadAnswered(self: *Core, request_id: u64, payload: ?json.Value, err: ?protocol.ResponseError) void {
+        const read = if (self.clipboard_read) |*r| r else return;
+        // An answer for a copy that a newer one replaced.
+        if (read.request != request_id) return;
+        read.request = null;
+        if (err != null) return self.dropClipboardRead();
+        const done = read.append(self.gpa, payload orelse .null) catch return self.dropClipboardRead();
+        if (!done) return self.requestClipboardRead();
+        defer self.dropClipboardRead();
+        // The focus may have moved while the copy was read.
+        const entry = self.entryBySerial(read.entry) orelse return;
+        if (self.program_copy and self.copyShown(entry)) self.noteProgramCopy(read.data.items);
+    }
+
+    fn dropClipboardRead(self: *Core) void {
+        if (self.clipboard_read) |*read| read.deinit(self.gpa);
+        self.clipboard_read = null;
+    }
+
+    /// The copy for the app, as a pane report of its own (`{"copy":…}`).
+    fn noteProgramCopy(self: *Core, text: []const u8) void {
+        const report = json.Stringify.valueAlloc(self.gpa, .{ .copy = text }, .{}) catch return;
+        self.notes.append(self.gpa, .{ .pane_report = report }) catch self.gpa.free(report);
     }
 
     fn requestBlockInfo(self: *Core, entry: *Entry) void {

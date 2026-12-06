@@ -2369,6 +2369,29 @@ panes as previews: nothing is taken and no size is asked for. What it asked for 
 composes anew keeps its streams, and shows its tile until its panes have drawn on its new views. A JVM test passes
 `FakeGlobalTabRules`.
 
+## Program copy (`clipboard_written`, #650)
+
+A program that copies with OSC 52 (tmux, Neovim, Codex, Claude Code) makes the server send a
+`block_event` `clipboard_written` with `{id, bytes, text}`, or `{id, bytes}` alone for a copy
+above about 48 KB. `Core.handleBlockEvent` takes it for a pane of the selected session; the
+rules for reading a copy are `PaneEvents.ClipboardRead`.
+
+- Off (the default) nothing happens. On (setting `programCopy`, Settings → Remotes → Remote
+  Control): only a pane that is shown (not a preview, not minimized, not hidden) and is the
+  focused pane of the active tab counts. Copies from any other pane, tab or session change
+  nothing, not even a read in progress.
+- With `text`, the text goes to the app as a pane report of its own, `{"copy":…}`.
+- Without it, the core reads the copy with `com.superlogical.terminal.clipboard_read`
+  (`{session_id, block_id, args: {id, offset}}`), from offset 0, each next offset the UTF-8
+  byte count returned so far. An answer is `{id, data, total, eof}`; `id` and `total` must be
+  the event's `id` and `bytes`, and `eof` must come exactly with the last byte. A copy above
+  `max_copy_bytes` (256 KiB) is not read.
+- A failed or mismatched answer, a newer copy in the shown, focused pane, the switch going off
+  or the link dropping ends the read, and nothing is written. The switch and the pane's focus
+  are checked again when the last answer arrives. The app writes the clipboard only when the
+  switch is on, the remote is the one on screen and Velo is resumed: Velo writes nothing while
+  the person is not looking at it.
+
 ## `rex/UrlOpen.zig` (Open URL from Rex)
 
 The rules for `client.url.open` (#546): the action a Rex user performs to open a web link on
@@ -2490,7 +2513,8 @@ collections. The core still serializes the model once to compare group bytes. Ge
 count changes in callback order. A missing baseline or generation gap needs a new full
 snapshot; post `requestState` outside the callback, which holds the host delivery lock.
 The command-line probe continues to print full snapshots.
-`onPaneReport(String)` carries only watch reports. A write completion instead calls
+`onPaneReport(String)` carries watch reports and the core's program copy, `{"copy":…}` (#650).
+A write completion instead calls
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.
 The tab, or session, that the `newWindow` or `newSession` intent made is told as

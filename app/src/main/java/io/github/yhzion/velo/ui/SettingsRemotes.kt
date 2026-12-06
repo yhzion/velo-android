@@ -115,12 +115,17 @@ internal const val REMOTE_OPEN_LINKS = "Open links from Rex"
 /** What the switch lets a remote do, and what still asks: the forward question of a localhost link (#546). */
 internal const val REMOTE_OPEN_LINKS_LINE =
     "The rex open command on a remote opens web links on this phone. Velo asks before it forwards a port for a localhost link."
+internal const val REMOTE_PROGRAM_COPY = "Programs may copy to this phone"
+/** What the switch lets a program on a remote do: copy to the phone's clipboard, from the pane on screen only (#650). */
+internal const val REMOTE_PROGRAM_COPY_LINE =
+    "A program that copies in the pane you are looking at, such as tmux or Neovim, puts the text on this phone's clipboard."
 
 /**
  * Remotes (canvas SetRemotes block): This Device's Tailscale node and the phone's SSH key, each a
  * row that opens its page, then the saved remotes with their menus and forwarded ports, and Add
  * Remote… as the group's last row (owner decision: a row, not a button). Remote Control follows:
- * the switch that lets Rex users open links on this phone (#546), off until the person turns it on.
+ * the switch that lets Rex users open links on this phone (#546) and the switch that lets programs copy to its
+ * clipboard (#650), each off until the person turns it on.
  */
 @Composable
 internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshKey: () -> Unit) {
@@ -210,6 +215,11 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
                 // Every remote's core hears it: on, it declares the action; off, it answers each request itself.
                 host.pushSetting("remoteControl", on)
             }, subtitle = REMOTE_OPEN_LINKS_LINE, tag = "remotes-open-links", paragraph = true)
+            GroupDivider()
+            SwitchRow(REMOTE_PROGRAM_COPY, host.settings.programCopy, { on ->
+                host.settings.saveProgramCopy(on)
+                host.pushSetting("programCopy", on)
+            }, subtitle = REMOTE_PROGRAM_COPY_LINE, tag = "remotes-program-copy", paragraph = true)
         }
     }
     if (adding) {

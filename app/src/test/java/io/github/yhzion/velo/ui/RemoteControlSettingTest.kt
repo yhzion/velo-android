@@ -11,12 +11,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -79,5 +81,49 @@ class RemoteControlSettingTest {
         compose.onNodeWithTag("remotes-open-links-row").assertIsOff()
         assertFalse(fake.settings.remoteControl)
         assertEquals(listOf<Pair<String, Any>>("remoteControl" to true, "remoteControl" to false), pushed)
+    }
+
+    @Test fun programsMayCopyIsOffBesideOpenLinksIsKeptAndEveryCoreHearsIt() {
+        val pushed = mutableListOf<Pair<String, Any>>()
+        lateinit var fake: FakeSettingsHost
+        compose.setContent {
+            val context = LocalContext.current
+            val host = remember {
+                fake = FakeSettingsHost(context)
+                object : SettingsHost by fake {
+                    override fun pushSetting(key: String, value: Any) { pushed += key to value }
+                }
+            }
+            val layer = remember { OverlayLayer() }
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Remotes))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertFalse(fake.settings.programCopy)
+        val copy = compose.onNodeWithTag("remotes-program-copy-row").performScrollTo()
+        compose.onNodeWithTag("remotes-program-copy-label", useUnmergedTree = true).assertTextEquals(REMOTE_PROGRAM_COPY)
+        compose.onNodeWithTag("remotes-program-copy-caption", useUnmergedTree = true).assertTextEquals(REMOTE_PROGRAM_COPY_LINE)
+        // The next row of the Remote Control card, right under Open links from Rex.
+        val links = compose.onNodeWithTag("remotes-open-links-row").getUnclippedBoundsInRoot()
+        val copyBounds = copy.getUnclippedBoundsInRoot()
+        assertTrue(copyBounds.top >= links.bottom && copyBounds.top - links.bottom < links.bottom - links.top)
+        copy.assertIsOff().performClick()
+        compose.waitForIdle()
+        copy.assertIsOn()
+        compose.onNodeWithTag("remotes-open-links-row").assertIsOff()
+        assertEquals(listOf<Pair<String, Any>>("programCopy" to true), pushed)
+        // Kept: the next start reads it back.
+        assertTrue(Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).programCopy)
+
+        copy.performClick()
+        compose.waitForIdle()
+        copy.assertIsOff()
+        assertFalse(Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).programCopy)
+        assertEquals(listOf<Pair<String, Any>>("programCopy" to true, "programCopy" to false), pushed)
     }
 }

@@ -41,6 +41,8 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * What every core of the app shares: certificates, display scale and the glyph rasterizer. The
@@ -125,7 +127,7 @@ class HostConnection(
     val waitingToDial: Boolean get() = waiting
     /** The app's store of saved remotes ([CoreEnv.store]): the tabs muted on this remote are kept in it (#644). */
     val store: HostStore get() = env.store
-    /** Receives each report the core delivers, decoded, on the main thread ([onPaneReport]). Its owner sets it before the panes are watched. */
+    /** Receives each pane-watch report the core delivers, decoded, on the main thread ([onPaneReport]); a program's copy goes to [receiveProgramCopy]. Its owner sets it before the panes are watched. */
     internal var receivePaneReport: (HostConnection, PaneReport) -> Unit = { _, _ -> }
 
     internal var linkGeneration by mutableStateOf(0)
@@ -417,6 +419,8 @@ class HostConnection(
         setting(CURSOR_SETTING, cursorSetting(env.settings))
         // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
         setting("remoteControl", env.settings.remoteControl)
+        // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
+        setting("programCopy", env.settings.programCopy)
         setting("onScreen", env.onScreen)
     }
 
@@ -944,10 +948,17 @@ class HostConnection(
     }
 
     override fun onPaneReport(json: String) {
+        programCopy(json)?.let { text ->
+            main.post { if (!destroyed) receiveProgramCopy(this, text) }
+            return
+        }
         // Decoded here, on the core's thread, as the state is (StateDelivery): on the main thread it delayed what the user touched.
         val report = decodePaneReport(json) ?: return
         main.post { if (!destroyed) receivePaneReport(this, report) }
     }
+
+    /** Receives what a program on the shown, focused pane copied ([onPaneReport], #650), on the main thread. Its owner sets it. */
+    internal var receiveProgramCopy: (HostConnection, String) -> Unit = { _, _ -> }
 
     override fun onPaneWrite(tag: String, result: String, message: String) {
         main.post { paneWrites.remove(tag)?.invoke(PaneWriteResult.fromWire(result), message) }
@@ -1204,4 +1215,10 @@ sealed interface DialEvent {
 internal fun stoppedAfter(stoppedOn: String?, event: DialEvent): String? = when (event) {
     is DialEvent.Failed -> if (mayReconnectAutomatically(event.code)) stoppedOn else event.code
     DialEvent.Connected, DialEvent.UserReconnect -> null
+}
+
+/** The text of the core's report of a program's copy (`{"copy":…}`, #650); null for every other report. */
+internal fun programCopy(report: String): String? {
+    if (!report.startsWith("{\"copy\":")) return null
+    return runCatching { Json.parseToJsonElement(report).jsonObject["copy"]?.jsonPrimitive?.content }.getOrNull()
 }

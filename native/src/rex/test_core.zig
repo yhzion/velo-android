@@ -18542,6 +18542,147 @@ test "undo close history: success is published while a newer close waits and sur
     }
 }
 
+// A program's copy (OSC 52, #650): the phone's clipboard hears only the shown, focused pane.
+
+const clipboard_read = protocol.methods.clipboardRead;
+const program_copy_on = "{\"op\":\"setting\",\"key\":\"programCopy\",\"value\":true}";
+
+/// Two shown terminals, `block:t` focused, with `programCopy` as given.
+fn copying(recorder: *Recorder, on: bool) !*Core {
+    const core = try withTwoTerminals(recorder);
+    errdefer core.destroy();
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    core.paneSurface(other_block, &fake_window, 1000, 600);
+    if (on) core.command(program_copy_on);
+    return core;
+}
+
+fn expectCopies(recorder: *Recorder, copies: []const []const u8) !void {
+    try testing.expectEqual(copies.len, recorder.reports.items.len);
+    for (copies, recorder.reports.items) |text, got| {
+        const want = try std.json.Stringify.valueAlloc(testing.allocator, .{ .copy = text }, .{});
+        defer testing.allocator.free(want);
+        try testing.expectEqualStrings(want, got);
+    }
+}
+
+/// The newest `clipboard_read` asked for copy `id` from `offset`.
+fn readAt(core: *Core, id: u32, offset: usize) !u64 {
+    var buf: [96]u8 = undefined;
+    const needle = try std.fmt.bufPrint(&buf, "\"args\":{{\"id\":{d},\"offset\":{d}}}", .{ id, offset });
+    return requestId(core, clipboard_read, needle);
+}
+
+test "Core: a program's copy with its text reaches the phone from the shown, focused pane, and only with programCopy on" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try copying(&recorder, false);
+    defer core.destroy();
+    const hello = "{\"text\":\"Hello\",\"id\":1,\"bytes\":5}";
+
+    try blockEvent(core, "session:a", term_block, "clipboard_written", hello);
+    try expectCopies(&recorder, &.{});
+
+    core.command(program_copy_on);
+    try blockEvent(core, "session:a", term_block, "clipboard_written", hello);
+    try expectCopies(&recorder, &.{"Hello"});
+
+    // A pane on screen that is not focused.
+    try blockEvent(core, "session:a", other_block, "clipboard_written", "{\"text\":\"beside\",\"id\":2,\"bytes\":6}");
+    // A session this core does not show.
+    try blockEvent(core, "session:b", "block:b2", "clipboard_written", "{\"text\":\"away\",\"id\":3,\"bytes\":4}");
+    // The focused pane, no longer on screen.
+    core.paneSurface(term_block, null, 0, 0);
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"text\":\"hidden\",\"id\":4,\"bytes\":6}");
+    try expectCopies(&recorder, &.{"Hello"});
+    try testing.expectEqual(@as(usize, 0), queued(core, clipboard_read));
+
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    core.command("{\"op\":\"setting\",\"key\":\"programCopy\",\"value\":false}");
+    try blockEvent(core, "session:a", term_block, "clipboard_written", hello);
+    try expectCopies(&recorder, &.{"Hello"});
+}
+
+test "Core: a copy notice without text is read to its end by UTF-8 bytes before it reaches the phone" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try copying(&recorder, true);
+    defer core.destroy();
+
+    // 8 bytes: two three-byte characters, then two one-byte ones.
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":7,\"bytes\":8}");
+    try expectRequest(core, clipboard_read,
+        \\{"session_id":"session:a","block_id":"block:t","args":{"id":7,"offset":0}}
+    );
+    try answer(core, try readAt(core, 7, 0), "{\"id\":7,\"data\":\"日本\",\"total\":8,\"eof\":false}");
+    try expectCopies(&recorder, &.{});
+    // The next offset counts the bytes returned (6), not the characters (2).
+    try expectRequest(core, clipboard_read,
+        \\{"session_id":"session:a","block_id":"block:t","args":{"id":7,"offset":6}}
+    );
+    try answer(core, try readAt(core, 7, 6), "{\"id\":7,\"data\":\"ok\",\"total\":8,\"eof\":true}");
+    try expectCopies(&recorder, &.{"日本ok"});
+    try testing.expectEqual(@as(usize, 2), queued(core, clipboard_read));
+}
+
+test "Core: a copy read that fails, does not match, ends early, loses the pane or is replaced writes nothing; a background pane's copy leaves it alone" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try copying(&recorder, true);
+    defer core.destroy();
+    const Case = struct { id: u32, reply: []const u8 };
+    const bad = [_]Case{
+        .{ .id = 10, .reply = "{\"id\":99,\"data\":\"abcd\",\"total\":4,\"eof\":true}" },
+        .{ .id = 11, .reply = "{\"id\":11,\"data\":\"abcd\",\"total\":5,\"eof\":true}" },
+        .{ .id = 12, .reply = "{\"id\":12,\"data\":\"ab\",\"total\":4,\"eof\":true}" },
+        .{ .id = 13, .reply = "{\"id\":13,\"data\":\"abcd\",\"total\":4,\"eof\":false}" },
+    };
+    for (bad) |case| {
+        try receiveFmt(core,
+            \\{{"type":"event","seq":50,"payload":{{"type":"session_event","payload":{{"session_id":"session:a",
+            \\"event":{{"type":"block_event","payload":{{"block_id":"block:t","creator_name":"com.superlogical.terminal",
+            \\"name":"clipboard_written","payload":{{"id":{d},"bytes":4}}}}}}}}}}}}
+        , .{case.id});
+        const before = queued(core, clipboard_read);
+        try answer(core, try readAt(core, case.id, 0), case.reply);
+        try testing.expectEqual(before, queued(core, clipboard_read));
+    }
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":14,\"bytes\":4}");
+    try answerError(core, try readAt(core, 14, 0), "not_found");
+    try expectCopies(&recorder, &.{});
+
+    // The pane leaves the screen while its copy is read.
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":15,\"bytes\":4}");
+    core.paneSurface(term_block, null, 0, 0);
+    try answer(core, try readAt(core, 15, 0), "{\"id\":15,\"data\":\"abcd\",\"total\":4,\"eof\":true}");
+    core.paneSurface(term_block, &fake_window, 1000, 600);
+    // The switch goes off while a copy is read.
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":16,\"bytes\":4}");
+    core.command("{\"op\":\"setting\",\"key\":\"programCopy\",\"value\":false}");
+    try answer(core, try readAt(core, 16, 0), "{\"id\":16,\"data\":\"abcd\",\"total\":4,\"eof\":true}");
+    try expectCopies(&recorder, &.{});
+
+    // A newer copy arrives mid-read: the older one's answer is not written, the newer one is.
+    core.command(program_copy_on);
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":20,\"bytes\":4}");
+    const old = try readAt(core, 20, 0);
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":21,\"bytes\":3}");
+    try answer(core, old, "{\"id\":20,\"data\":\"abcd\",\"total\":4,\"eof\":true}");
+    try expectCopies(&recorder, &.{});
+    try answer(core, try readAt(core, 21, 0), "{\"id\":21,\"data\":\"new\",\"total\":3,\"eof\":true}");
+    try expectCopies(&recorder, &.{"new"});
+
+    // Copies from a pane that is not focused change nothing: the focused pane's read goes on and is written.
+    try blockEvent(core, "session:a", term_block, "clipboard_written", "{\"id\":30,\"bytes\":4}");
+    const focused = try readAt(core, 30, 0);
+    const reads = queued(core, clipboard_read);
+    try blockEvent(core, "session:a", other_block, "clipboard_written", "{\"text\":\"side\",\"id\":31,\"bytes\":4}");
+    try blockEvent(core, "session:a", other_block, "clipboard_written", "{\"id\":32,\"bytes\":4}");
+    try testing.expectEqual(reads, queued(core, clipboard_read));
+    try answer(core, focused, "{\"id\":30,\"data\":\"abcd\",\"total\":4,\"eof\":true}");
+    try expectCopies(&recorder, &.{ "new", "abcd" });
+}
+
 test "Core: a pane made after the cursor setting draws the chosen cursor style, forced" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

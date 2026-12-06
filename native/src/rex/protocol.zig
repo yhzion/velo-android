@@ -64,6 +64,8 @@ pub const methods = struct {
     /// Takes `blockCall`.
     pub const terminalTitle = "com.superlogical.terminal.title";
     pub const terminalProcess = "com.superlogical.terminal.process";
+    /// Takes `clipboardRead`. A program's copy that its `clipboard_written` did not carry.
+    pub const clipboardRead = "com.superlogical.terminal.clipboard_read";
     /// Takes `blockCall`. The directory a program in the terminal last reported.
     pub const terminalPwd = "com.superlogical.terminal.pwd";
     pub const terminalProgramStatus = "com.superlogical.terminal.program_status";
@@ -922,6 +924,21 @@ pub fn blockCall(gpa: Allocator, session: Id, block: Id) Allocator.Error![]u8 {
     return b.finish();
 }
 
+/// `com.superlogical.terminal.clipboard_read` of the copy `id`, from the UTF-8 byte `offset`.
+pub fn clipboardRead(gpa: Allocator, session: Id, block: Id, id: i64, offset: usize) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("block_id", block);
+    b.key("args");
+    b.begin();
+    b.fieldValue("id", id);
+    b.fieldValue("offset", offset);
+    b.end();
+    b.end();
+    return b.finish();
+}
 pub const ReplyError = struct { code: []const u8, message: []const u8 };
 
 /// `client.reply` to the `client_perform_requested` event `call`: the action returned nothing
