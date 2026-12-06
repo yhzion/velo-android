@@ -10135,7 +10135,8 @@ test "an answer that has not come while a silent link would have been dropped is
     try testing.expectEqual(1, queued(core, resize_layer));
     try testing.expectEqual(1, askedBoxes(core));
     // That long, on a link that still talks: the server answers every request, so this answer is lost. What waited
-    // goes with it (the screen went back to the server's box long ago), and the next box builds on the view and goes.
+    // goes with it (the screen went back to the server's box when it was counted as lost, #675), and the next box builds
+    // on the view and goes.
     ageBoxF(core, 5_000);
     core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.3,\"y\":0.3}");
     try expectBoxF(core, "0.3,0.3,0.7,0.7");

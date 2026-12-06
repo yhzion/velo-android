@@ -1939,7 +1939,9 @@ pub const Core = struct {
     // move or a resize made meanwhile changes the box that waits (`AskedBox.next`), which
     // is built on like one that was asked, and the answer, a refusal too, sends it.
     //
-    // Nothing of this reaches the state. What is kept ends so:
+    // The state draws what is kept: the box that waits, else the box asked, while the held
+    // view is of the box's session (#675, `drawnView`), also while its request is on its way.
+    // What is kept ends so, and the state then draws the view's box again:
     //   - The answer: the box that waits is asked. With none, the box asked is kept until
     //     a view of its session as new as the answer (it shows the box, or what another
     //     client made of it since), and not at all when the server refused it or named no
@@ -1954,12 +1956,14 @@ pub const Core = struct {
     //     is, whatever the view.
     //   - The box's session gone from the list: over, once the answer came.
     //   - The link: everything. Its answers come no more, and nothing is asked again.
-    //   - An answer that is lost (`Wait.lost`): everything of the layer, when its next
-    //     move or resize finds it so. Should the answer come that late before either does,
-    //     the box that waits is dropped and not asked: the screen went back to the server's
-    //     box long ago, and a size let go a minute before would be the layer's out of nowhere.
-    //     A box let go just before the answer counted as lost goes the same way, by either
-    //     door: the core does not keep when a box was let go.
+    //   - An answer that is lost (`Wait.lost`): everything of the layer, at the writer's
+    //     turn at that time (`loseAsked`), or when the layer's next move or resize finds it
+    //     so first. Until then the box asked is drawn (up to `link_dead_ms`), and from then
+    //     the view's. Should the answer come that late, the box that waits is not asked: the
+    //     screen went back to the server's box when the answer was counted as lost, and a
+    //     size let go a minute before would be the layer's out of nowhere. A box let go just
+    //     before the answer counted as lost goes the same way, by any door: the core does
+    //     not keep when a box was let go.
 
     /// What is kept of `layer`, unless the answer it waits for is lost.
     fn askedOf(self: *Core, layer: []const u8) ?*AskedBox {

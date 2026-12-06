@@ -640,14 +640,16 @@ Behaviour:
     its answer asks nothing of a layer the held view does not float. The end of the link:
     everything, and nothing is asked again on the next one. An answer that has not come for `link_dead_ms` (50 s, after
     which a silent link is dropped; this one still talks, and the server answers every
-    request): the layer's next `moveLayer` or `resizeLayer` finds it lost, keeps nothing
-    of the layer, builds on the view and is sent at once. Should the answer come that
-    late before either does, it is taken as any answer, but the box that waited is
-    dropped and not asked: the screen went back to the server's box long ago, and a size
-    let go a minute before would be the layer's out of nowhere. A box let go just before
-    the 50 s are over is dropped the same way, by the late answer or by the layer's next
-    move or resize: the core does not keep when a box was let go, and the pane goes back
-    to the server's box a wait later (#597).
+    request): the writer wakes at that time and forgets everything of the layer
+    (`loseAsked`, #675), and the state draws the view's box again. Should the layer's
+    next `moveLayer` or `resizeLayer` come first, it finds the answer lost the same way,
+    keeps nothing of the layer, builds on the view and is sent at once. Should the
+    answer come that late, it is taken as any answer, but the box that waited is not
+    asked: the screen went back to the server's box when the answer was counted as lost,
+    and a size let go a minute before would be the layer's out of nowhere. A box let go
+    just before the 50 s are over is dropped the same way, by the writer, the late
+    answer or the layer's next move or resize: the core does not keep when a box was
+    let go.
   - What is drawn (#675). The state draws a layer whose box is kept at the box its next
     request builds on (the box that waits, else the box asked), each of its panes where
     it is in the layer, while the held view is of the box's session and the answer is
@@ -657,7 +659,10 @@ Behaviour:
     resize preview started there, and the layer jumped when the view came. A view as new
     as the answer ends the box, and it draws the same box unless another client changed
     it since: the server's is drawn then. A refusal, a lost answer, or anything else that
-    ends the box draws the view's box again. Another session's view is drawn as it is:
+    ends the box draws the view's box again. In the session it was asked in, the box is
+    drawn while its request is on its way too, until the answer comes or is lost (up to
+    50 s): the app's own place or size of the pane (#567, #571, #597) is over as soon as
+    the state shows the box. Another session's view is drawn as it is:
     revisions are each session's own. The cards of other sessions draw their follows'
     views as they are.
 - Pane moves. The app chose each one from a layout that may have changed since, so the
