@@ -3,6 +3,7 @@ package io.github.yhzion.velo
 import io.github.yhzion.velo.core.Remote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,6 +16,20 @@ private fun fixture(): String =
     TailnetDiscoveryTest::class.java.classLoader!!.getResource("tailnet-status.json")!!.readText()
 
 class TailnetDiscoveryTest {
+    private val workstation = TailnetPeer("workstation", "workstation.tailnet.example")
+    private val https = "https://workstation.tailnet.example"
+    private val tailnetPort = "http://workstation.tailnet.example:7297"
+    private val rex = "# Rex\n\nRex is a terminal multiplexer…"
+
+    /** A sweep's probe, keeping what it was asked (in order); [answers] holds a 200 body, or null when nothing answered. */
+    private class Probes(private val answers: Map<String, String?>) : (String) -> String? {
+        val asked = mutableListOf<String>()
+        override fun invoke(url: String): String? {
+            asked += url
+            return answers[url]
+        }
+    }
+
     @Test fun onlyTheOnlinePeerIsDiscovered() {
         val peers = parsePeers(fixture())
         assertEquals(listOf(TailnetPeer("workstation", "workstation.tailnet.example")), peers)
@@ -46,6 +61,43 @@ class TailnetDiscoveryTest {
     @Test fun llmsTxtNamingRexIsARexServer() {
         assertTrue(isRexLlmsTxt("# Rex\n\nRex is a terminal multiplexer…"))
         assertFalse(isRexLlmsTxt("<html>Welcome to nginx</html>"))
+    }
+
+    @Test fun onTailscaleOnlyTheHttpsAddressIsProbed() {
+        assertEquals(listOf(https), probeUrls(workstation, controlUrl = ""))
+        // Nothing answers there, and the tailnet port is not asked although a Rex server would answer it.
+        val probes = Probes(mapOf("$tailnetPort/llms.txt" to rex))
+        assertNull(findRexServer(workstation, "", probes))
+        assertEquals(listOf("$https/llms.txt"), probes.asked)
+    }
+
+    @Test fun onASelfHostedControlServerTheTailnetPortIsProbedAfterHttps() {
+        assertEquals(listOf(https, tailnetPort), probeUrls(workstation, controlUrl = "https://hs.example"))
+        // HTTPS answers, but not with Rex.
+        val probes = Probes(mapOf("$https/llms.txt" to "<html>Welcome to nginx</html>", "$tailnetPort/llms.txt" to rex))
+        assertEquals(DiscoveredServer("workstation", tailnetPort), findRexServer(workstation, "https://hs.example", probes))
+        assertEquals(listOf("$https/llms.txt", "$tailnetPort/llms.txt"), probes.asked)
+    }
+
+    @Test fun aServerFoundOverHttpsIsListedThereAndTheTailnetPortIsNotProbed() {
+        val probes = Probes(mapOf("$https/llms.txt" to rex, "$tailnetPort/llms.txt" to rex))
+        assertEquals(DiscoveredServer("workstation", https), findRexServer(workstation, "https://hs.example", probes))
+        assertEquals(listOf("$https/llms.txt"), probes.asked)
+    }
+
+    @Test fun aServerFoundOnlyAtTheTailnetPortIsListedWithTheAddressAddRemoteSaves() {
+        val probes = Probes(mapOf("$tailnetPort/llms.txt" to rex))
+        val found = findRexServer(workstation, "https://hs.example:9443", probes)
+        assertEquals(DiscoveredServer("workstation", tailnetPort), found)
+        assertEquals(listOf("$https/llms.txt", "$tailnetPort/llms.txt"), probes.asked)
+        // Saved at that address, it is not offered as found any more.
+        assertEquals(emptyList<DiscoveredServer>(), notYetRows(listOf(found!!), listOf(Remote("remote:w", "workstation", tailnetPort))))
+    }
+
+    @Test fun aPeerThatNamesNoRexAnywhereIsNotListed() {
+        val probes = Probes(mapOf("$https/llms.txt" to "<html>Welcome to nginx</html>", "$tailnetPort/llms.txt" to "hello"))
+        assertNull(findRexServer(workstation, "https://hs.example", probes))
+        assertEquals(listOf("$https/llms.txt", "$tailnetPort/llms.txt"), probes.asked)
     }
 
     @Test fun onlyServersThatAreNotSavedAreFound() {

@@ -131,6 +131,12 @@ object Tailnet {
     private val sweeper = Executors.newSingleThreadExecutor { Thread(it, "tailnet-sweep") }
     /** Bumped by start and stop: status reads of an older run stop and are not published. */
     private val generation = AtomicInteger()
+    /**
+     * The control server the node of the current [generation] runs with ("" is Tailscale's own).
+     * Worker thread only: [startStoppedNode] sets it and [sweep] reads it, since what a sweep
+     * asks for a peer depends on it ([probeUrls]).
+     */
+    private var nodeControlUrl = ""
     private val stateListeners = mutableListOf<(was: TailnetState, now: TailnetState) -> Unit>()
     @Volatile private var lastSweepMs = 0L
     /** A sweep is probing; set by the thread that starts one (compareAndSet), cleared when it ends. */
@@ -215,7 +221,10 @@ object Tailnet {
             "Could not prepare the node's state directory."
         }
         if (failed != null) main.post { if (generation.get() == gen) publish(TailnetState.Error(failed)) }
-        else readStatus(gen, origin!!, loggedInBefore = false)
+        else {
+            nodeControlUrl = origin!!
+            readStatus(gen, origin, loggedInBefore = false)
+        }
     }
 
     /** Sweep the tailnet for Rex servers now (the sidebar opened), unless one ran in the last few seconds. */
@@ -247,18 +256,20 @@ object Tailnet {
         worker.schedule({ readStatus(gen, controlUrl, loggedIn) }, delay, TimeUnit.MILLISECONDS)
     }
 
-    /** Probe the online peers of [statusText] for Rex servers, off the worker. */
+    /**
+     * Probe the online peers of [statusText] for Rex servers ([findRexServer]), off the worker.
+     * Every probe is a GET through the node ([TailnetNative.get200]).
+     */
     private fun sweep(gen: Int, statusText: String) {
         if (!sweeping.compareAndSet(false, true)) return
         lastSweepMs = System.currentTimeMillis()
         main.post { if (generation.get() == gen) searching = true }
         val peers = parsePeers(statusText)
+        val controlUrl = nodeControlUrl
         sweeper.execute {
             try {
                 val found = peers.mapNotNull { peer ->
-                    val url = "https://${peer.dns}"
-                    val body = TailnetNative.get200("$url/llms.txt", PROBE_TIMEOUT_MS)
-                    if (body != null && isRexLlmsTxt(body)) DiscoveredServer(peer.name, url) else null
+                    findRexServer(peer, controlUrl) { url -> TailnetNative.get200(url, PROBE_TIMEOUT_MS) }
                 }
                 Log.i(TAG, "sweep: ${peers.size} online peers, Rex on ${found.map { it.name }}")
                 // One sweep at a time, and a sweep of an older node (generation) never publishes.
@@ -342,6 +353,42 @@ fun parsePeers(text: String): List<TailnetPeer> {
 
 /** A Rex server answers `GET /llms.txt` with its protocol reference, which names Rex. */
 fun isRexLlmsTxt(body: String): Boolean = body.contains("Rex")
+
+/** The port of Rex's tailnet listener (`rex server run --extra-listen tailnet://:7297`), which serves plain HTTP. */
+private const val REX_TAILNET_PORT = 7297
+
+/**
+ * Whether the node's control server is one its owner runs (Headscale), not Tailscale's own: the
+ * selected control origin is not empty ([controlOrigin] leaves tsnet's default for an empty one).
+ * The sweep ([probeUrls]) and the start screen's hint read the same signal.
+ */
+fun isSelfHostedControl(controlUrl: String): Boolean = controlUrl.isNotEmpty()
+
+/**
+ * The addresses to ask for a Rex server on [peer], in the order to try them, by whether the node's
+ * control server is self-hosted ([isSelfHostedControl] of [controlUrl]). On Tailscale a peer serves
+ * HTTPS at its name, and only that is asked. A self-hosted control server issues no HTTPS
+ * certificates, so a peer there cannot serve `https://<name>`; Rex's documented tailnet listener
+ * serves plain HTTP on port [REX_TAILNET_PORT], which is asked too, but only after HTTPS gave no
+ * Rex answer ([findRexServer]): at most one more probe per peer.
+ */
+fun probeUrls(peer: TailnetPeer, controlUrl: String): List<String> =
+    if (isSelfHostedControl(controlUrl)) listOf("https://${peer.dns}", "http://${peer.dns}:$REX_TAILNET_PORT")
+    else listOf("https://${peer.dns}")
+
+/**
+ * The Rex server on [peer], or null when none of its [probeUrls] names Rex: each address is asked
+ * for `/llms.txt` through [probe] (the body of a 200 answer, else null) only until one does. A
+ * server found over HTTPS is listed at its HTTPS address and the plain one is not asked; one found
+ * only at the tailnet port is listed at `http://<name>:7297`, the address Add Remote saves.
+ */
+fun findRexServer(peer: TailnetPeer, controlUrl: String, probe: (url: String) -> String?): DiscoveredServer? {
+    for (url in probeUrls(peer, controlUrl)) {
+        val body = probe("$url/llms.txt")
+        if (body != null && isRexLlmsTxt(body)) return DiscoveredServer(peer.name, url)
+    }
+    return null
+}
 
 /** The state after a failed logout: Off when there is no node any more ([statusText] `{}`), else the error. */
 fun logoutFailedState(message: String, statusText: String): TailnetState =

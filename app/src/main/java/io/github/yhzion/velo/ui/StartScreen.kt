@@ -60,6 +60,7 @@ import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.isSelfHostedControl
 import io.github.yhzion.velo.notYetRows
 import io.github.yhzion.velo.ui.theme.AppMark
 import io.github.yhzion.velo.ui.theme.AttentionBadge
@@ -866,12 +867,15 @@ private val NothingFoundSteps = listOf(
 )
 
 /**
- * What else to check when the search finds nothing: the server serves its API on the tailnet only after
- * `rex server tailscale on`, and Velo lists a server only once its `https://` address answers, which takes the
- * tailnet's MagicDNS and HTTPS certificates (README "Over Tailscale").
+ * What else to check when the search finds nothing, by whether the node's control server is self-hosted
+ * ([isSelfHostedControl] of [controlUrl], the signal the sweep reads). On Tailscale the server serves its API on the
+ * tailnet only after `rex server tailscale on`, and Velo lists a server only once its `https://` address answers, which
+ * takes the tailnet's MagicDNS and HTTPS certificates (README "Over Tailscale"). A self-hosted control server issues no
+ * certificates, so there the server listens on its tailnet address, where the sweep finds it.
  */
-private const val TailnetHttpsHint =
-    "On the computer, run `rex server tailscale on`. The tailnet also needs MagicDNS and HTTPS certificates."
+fun tailnetServerHint(controlUrl: String): String =
+    if (isSelfHostedControl(controlUrl)) "On the computer, start the server with `rex server run --extra-listen tailnet://:7297`."
+    else "On the computer, run `rex server tailscale on`. The tailnet also needs MagicDNS and HTTPS certificates."
 
 /**
  * A search ended and found nothing: say so, announced without a tap, say what to do about it, and offer to get Rex
@@ -887,7 +891,7 @@ private fun NoComputerCard(model: StartCardModel) {
         Text(FoundNote.NothingFound.text!!, Modifier.fillMaxWidth().testTag("no-computer-message").semantics { liveRegion = LiveRegionMode.Polite },
             style = paragraph(16f), color = c.text)
         Text(NothingFoundSteps[0], Modifier.fillMaxWidth().testTag("no-computer-hint"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
-        Text(TailnetHttpsHint, Modifier.fillMaxWidth().testTag("tailnet-https-hint"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
+        Text(tailnetServerHint(model.controlUrl), Modifier.fillMaxWidth().testTag("tailnet-https-hint"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
         VeloButton("Get Rex for Mac", { browserUnavailable = !model.getRex() }, Modifier.fillMaxWidth().testTag("get-rex-button"),
             kind = ButtonKind.Primary, icon = painterResource(R.drawable.ic_open_external), iconAtEnd = true)
         if (browserUnavailable) SelectionContainer {

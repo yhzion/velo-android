@@ -184,8 +184,8 @@ pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
     return out.toOwnedSlice();
 }
 
-/// GET `url` (https://… on the tailnet) through the node. The body when the answer is
-/// 200, else null. Caller frees.
+/// GET `url` (http or https, on the tailnet) through the node. The body when the answer
+/// is 200, else null. Caller frees.
 pub fn get200(gpa: std.mem.Allocator, url: [:0]const u8, timeout_ms: u31) ?[]u8 {
     const sd = current() orelse return null;
     var status: c_int = 0;
