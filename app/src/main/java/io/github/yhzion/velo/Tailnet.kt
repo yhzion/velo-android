@@ -12,8 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.remoteHost
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.core.usableUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
