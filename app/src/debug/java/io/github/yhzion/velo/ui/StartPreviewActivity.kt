@@ -74,7 +74,7 @@ private fun previewModel(state: StartPreviewState): StartCardModel {
         step = step, waitingFor = if (state == StartPreviewState.Waiting) url else null, unopened = null,
         connectedAs = if (step == StartStep.Found) "Connected as velo.tailnet.example" else null,
         found = found, note = note, searching = false,
-        logIn = {}, loginPageAgain = { url }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+        logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         opening = if (state == StartPreviewState.Opening) PreviewServers.first().name else null, openingProgress = 0.62f,
     )
 }

@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +37,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,16 +48,22 @@ import androidx.compose.ui.unit.em
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.ControlUrlError
+import io.github.yhzion.velo.controlHost
+import io.github.yhzion.velo.controlOrigin
 import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.GroupCard
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.GroupHeader
+import io.github.yhzion.velo.ui.theme.NavigationRow
+import io.github.yhzion.velo.ui.theme.SettingRow
 import io.github.yhzion.velo.ui.theme.RaisedCard
 import io.github.yhzion.velo.ui.theme.StateChip
 import io.github.yhzion.velo.ui.theme.Status
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloDialog
 import io.github.yhzion.velo.ui.theme.VeloSwitch
+import io.github.yhzion.velo.ui.theme.VeloTextField
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
@@ -108,6 +120,7 @@ internal fun DeviceSettings(host: SettingsHost) {
     var renaming by remember { mutableStateOf(false) }
     var choosingIcon by remember { mutableStateOf(false) }
     val name = s.tailnetName.ifEmpty { (state as? TailnetState.Running)?.name.orEmpty() }
+    val controlHost = remember(s.tailnetControlUrl) { controlHost(s.tailnetControlUrl) }
     Column(Modifier.fillMaxWidth().testTag("tailscale-content").padding(top = space.s8, bottom = space.s24)) {
         RaisedCard(Modifier.testTag("tailscale-status-card"), padding = VeloTheme.medium(18.dp) + VeloTheme.sizes.edge) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.s12)) {
@@ -127,11 +140,11 @@ internal fun DeviceSettings(host: SettingsHost) {
                 Text(NeedsLogsReason, Modifier.fillMaxWidth().testTag("tailscale-needs-logs-text"),
                     style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary)
             }
-            if (state is TailnetState.NeedsLogin) {
-                // Through the app's login, so the start screen shows the wait for this page too.
-                VeloButton("Log in", { login.open(uri, state.url) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
+            if (state is TailnetState.NeedsLogin || state == TailnetState.LoggedOut ||
+                !s.tailnetControlLocked && (state == TailnetState.Off || state is TailnetState.Error)) {
+                ControlLoginAction(s.tailnetControlUrl, s.tailnetControlLocked,
+                    if (state == TailnetState.LoggedOut) "Log in again" else "Log in", { host.logInToTailnet(uri, it) })
             }
-            if (state == TailnetState.LoggedOut) VeloButton("Log in again", login::start, Modifier.fillMaxWidth(), kind = ButtonKind.Primary)
             // No browser took the login page: its address, to open elsewhere.
             login.unopened?.let {
                 SelectionContainer { Text("Open in a browser: $it", style = VeloTheme.type.caption, color = c.secondary) }
@@ -153,14 +166,24 @@ internal fun DeviceSettings(host: SettingsHost) {
             }
             GroupDivider()
             SidebarIconRow(LocalRemoteIconRules.current.parse(s.deviceIcon, forDevice = true)) { choosingIcon = true }
+            if (controlHost != null) {
+                GroupDivider()
+                SettingRow("Control server", tag = "tailscale-control-server") {
+                    Text(controlHost, style = VeloTheme.type.value, color = c.secondary)
+                }
+            }
             if (state is TailnetState.Running && state.ips.isNotEmpty()) {
                 GroupDivider()
                 Addresses(state.ips)
             }
         }
         GroupHeader("Other devices", Modifier.testTag("tailscale-other-devices-header"))
-        GroupCard(Modifier.testTag("tailscale-other-devices-group")) { AdminConsoleRow() }
-        if (state is TailnetState.Running) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
+        GroupCard(Modifier.testTag("tailscale-other-devices-group")) {
+            if (s.tailnetControlUrl.isEmpty()) AdminConsoleRow()
+            else if (controlHost != null) Text(controlHost, Modifier.padding(vertical = space.s12), style = VeloTheme.type.body, color = c.text)
+        }
+        val canLogOut = state is TailnetState.Running || s.tailnetControlLocked && s.tailnet && state != TailnetState.Starting
+        if (canLogOut) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
             VeloButton("Log out", { asking = TailnetAction.LogOut to name }, Modifier.fillMaxWidth(), kind = ButtonKind.Destructive, tag = "tailscale-log-out-button")
             Text(tailnetQuestion(TailnetAction.LogOut, name).text, Modifier.fillMaxWidth().testTag("tailscale-log-out-caption").padding(horizontal = space.s8),
                 style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary, textAlign = TextAlign.Center)
@@ -183,6 +206,26 @@ internal fun DeviceSettings(host: SettingsHost) {
                 }
             })
     }
+}
+
+/** Shared by the sign-in card, Settings and pairing. A draft never changes a running node. */
+@Composable
+internal fun ControlLoginAction(saved: String, locked: Boolean, label: String, submit: (String) -> Unit, externalIcon: Boolean = false) {
+    var expanded by remember(saved) { mutableStateOf(false) }
+    var draft by remember(saved) { mutableStateOf(saved) }
+    val origin = remember(draft) { controlOrigin(draft) }
+    if (!locked) {
+        NavigationRow("Advanced", { expanded = !expanded }, tag = "tailscale-advanced",
+            modifier = Modifier.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+            icon = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight)
+        if (expanded) VeloTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = "Control server", placeholder = "Tailscale",
+            help = "For Headscale or another control server you run. Sign out before you change it.",
+            error = if (origin == null) ControlUrlError else null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            tagPrefix = "tailscale-control-server")
+    }
+    VeloButton(label, { if (locked) submit(saved) else if (origin != null) submit(origin) else expanded = true },
+        Modifier.fillMaxWidth().testTag("login-button"), kind = ButtonKind.Primary,
+        icon = if (externalIcon) painterResource(R.drawable.ic_open_external) else null, iconAtEnd = externalIcon)
 }
 
 /**

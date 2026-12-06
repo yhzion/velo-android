@@ -302,7 +302,7 @@ class RemoteDisconnectUiTest {
     private fun startModel(disconnected: List<Remote> = emptyList(), connectSaved: (Remote) -> Unit = {}) = StartCardModel(
         step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = null,
         found = listOf(DiscoveredServer("new-host", "https://new-host.example.ts.net")), note = FoundNote.None, searching = false,
-        logIn = {}, loginPageAgain = { null }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+        logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         disconnected = disconnected, connectSaved = connectSaved,
     )
 

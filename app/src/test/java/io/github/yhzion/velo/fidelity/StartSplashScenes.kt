@@ -57,7 +57,7 @@ private fun model(
     step = step, waitingFor = waitingFor, unopened = null,
     connectedAs = if (step == StartStep.Found) "Connected as velo-phone" else null,
     found = found, note = note, searching = searching,
-    logIn = {}, loginPageAgain = { null }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+    logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
     opening = opening, openingProgress = 0.62f,
 )
 

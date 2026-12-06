@@ -396,7 +396,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Debug builds: `am start -n io.github.yhzion.velo/.MainActivity --ez tailnet true|false` switches
      * the app's Tailscale node on or off, `--es tailnetName NAME` renames it, `--ez tailnetLogout
-     * true` logs it out; all persist (state, including the login URL, goes to logcat under
+     * true` logs it out; all persist (state, without the login URL, goes to logcat under
      * `velo.tailnet`). The activity is singleTask, so a running one gets the intent here
      * through [onNewIntent]; no flag is needed.
      */

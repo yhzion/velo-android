@@ -61,6 +61,7 @@ import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.NeedsLogsReason
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.isSelfHostedControl
 import io.github.yhzion.velo.notYetRows
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.ui.theme.AppMark
@@ -123,9 +124,9 @@ class TailnetLogin(private val startNode: () -> Unit) {
     var unopened by mutableStateOf<String?>(null)
         private set
 
-    fun start() {
+    fun start(start: () -> Unit = startNode) {
         wanted = true
-        startNode()
+        start()
     }
 
     /** The request is over: its login page opened, or the node will show none for it ([tailnetLoginStep]). */
@@ -377,10 +378,11 @@ class StartCardModel(
     val note: FoundNote,
     /** A search is under way: "Search again" waits for it, and the list says it is still looking. */
     val searching: Boolean,
-    /** Opens the login page at a url, or asks the node for one (null). */
-    val logIn: (String?) -> Unit,
-    /** The page "Open the login page again" opens: the node's login page, or null for a new one ([loginPageAgain]). */
-    val loginPageAgain: () -> String?,
+    val controlUrl: String = "",
+    val controlLocked: Boolean = false,
+    /** Submit the sign-in form for the chosen control origin. */
+    val logIn: (String) -> Unit,
+    val reopenLoginPage: () -> Unit,
     /** Stops waiting for the browser: the card asks to log in again ([TailnetLogin.cancel]). */
     val cancelWait: () -> Unit = {},
     val tryAgain: () -> Unit,
@@ -435,8 +437,8 @@ fun StartScreen(
     val model = StartCardModel(
         step = step, waitingFor = login.waitingFor, unopened = login.unopened, connectedAs = connectedAsLine(state),
         found = found, note = foundNote(found.size, Tailnet.paused, Tailnet.sweepsFinished), searching = Tailnet.searching,
-        logIn = { url -> if (url != null) login.open(uri, url) else login.start() },
-        loginPageAgain = { loginPageAgain(Tailnet.state) }, cancelWait = login::cancel,
+        controlUrl = app.settings.tailnetControlUrl, controlLocked = app.settings.tailnetControlLocked,
+        logIn = { app.logInToTailnet(uri, it) }, reopenLoginPage = { app.reopenTailnetPage(uri) }, cancelWait = login::cancel,
         tryAgain = { app.setTailnet(true) }, searchAgain = { Tailnet.sweepSoon() },
         connect = onConnect,
         getRex = { try { uri.openUri(RexInstallationUrl); true } catch (_: IllegalArgumentException) { false } },
@@ -656,7 +658,7 @@ private fun StartAction(model: StartCardModel, current: Int, modifier: Modifier)
         if (model.disconnected.isNotEmpty()) SavedRemotesCard(model)
         when (val step = model.step) {
             is StartStep.LogIn -> when (loginCardView(model.waitingFor, step)) {
-                LoginCardView.Ask -> LoginCard(step, model)
+                LoginCardView.Ask -> LoginCard(model)
                 LoginCardView.Waiting -> WaitingCard(model)
             }
             StartStep.Starting -> StartCard {
@@ -723,13 +725,12 @@ private fun TailscaleLogo() {
  * address shows under it, to copy.
  */
 @Composable
-private fun LoginCard(step: StartStep.LogIn, model: StartCardModel) {
+private fun LoginCard(model: StartCardModel) {
     StartCard(Modifier.testTag("login-card")) {
         CardHeading("Log in to Tailscale", titleTag = "login-title") { TailscaleLogo() }
         Text("Velo finds the computers on your tailnet that run Rex. You log in once, in your browser.",
             Modifier.fillMaxWidth().testTag("login-body"), style = paragraph(16f), color = VeloTheme.colors.textOnRaised)
-        VeloButton("Log in to Tailscale", { model.logIn(step.url) }, Modifier.fillMaxWidth().testTag("login-button"),
-            kind = ButtonKind.Primary, icon = painterResource(R.drawable.ic_open_external), iconAtEnd = true)
+        ControlLoginAction(model.controlUrl, model.controlLocked, "Log in to Tailscale", model.logIn, externalIcon = true)
         model.unopened?.let {
             SelectionContainer { Text("Open in a browser: $it", style = paragraph(15f), color = VeloTheme.colors.textOnRaised) }
         }
@@ -745,7 +746,7 @@ private fun WaitingCard(model: StartCardModel) {
         }
         Text("Finish logging in in the browser, then come back to Velo. This screen moves on by itself.",
             Modifier.fillMaxWidth().testTag("login-wait-body"), style = paragraph(16f), color = VeloTheme.colors.textOnRaised)
-        VeloButton("Open the login page again", { model.logIn(model.loginPageAgain()) }, Modifier.fillMaxWidth().testTag("login-reopen-button"))
+        VeloButton("Open the login page again", model.reopenLoginPage, Modifier.fillMaxWidth().testTag("login-reopen-button"))
         VeloButton("Cancel", model.cancelWait, Modifier.fillMaxWidth().testTag("login-wait-cancel"))
     }
 }
@@ -908,12 +909,15 @@ private val NothingFoundSteps = listOf(
 )
 
 /**
- * What else to check when the search finds nothing: the server serves its API on the tailnet only after
- * `rex server tailscale on`, and Velo lists a server only once its `https://` address answers, which takes the
- * tailnet's MagicDNS and HTTPS certificates (README "Over Tailscale").
+ * What else to check when the search finds nothing, by whether the node's control server is self-hosted
+ * ([isSelfHostedControl] of [controlUrl], the signal the sweep reads). On Tailscale the server serves its API on the
+ * tailnet only after `rex server tailscale on`, and Velo lists a server only once its `https://` address answers, which
+ * takes the tailnet's MagicDNS and HTTPS certificates (README "Over Tailscale"). A self-hosted control server issues no
+ * certificates, so there the server listens on its tailnet address, where the sweep finds it.
  */
-private const val TailnetHttpsHint =
-    "On the computer, run `rex server tailscale on`. The tailnet also needs MagicDNS and HTTPS certificates."
+fun tailnetServerHint(controlUrl: String): String =
+    if (isSelfHostedControl(controlUrl)) "On the computer, start the server with `rex server run --extra-listen tailnet://:7297`."
+    else "On the computer, run `rex server tailscale on`. The tailnet also needs MagicDNS and HTTPS certificates."
 
 /**
  * A search ended and found nothing: say so, announced without a tap, say what to do about it, and offer to get Rex
@@ -929,7 +933,7 @@ private fun NoComputerCard(model: StartCardModel) {
         Text(FoundNote.NothingFound.text!!, Modifier.fillMaxWidth().testTag("no-computer-message").semantics { liveRegion = LiveRegionMode.Polite },
             style = paragraph(16f), color = c.text)
         Text(NothingFoundSteps[0], Modifier.fillMaxWidth().testTag("no-computer-hint"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
-        Text(TailnetHttpsHint, Modifier.fillMaxWidth().testTag("tailnet-https-hint"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
+        Text(tailnetServerHint(model.controlUrl), Modifier.fillMaxWidth().testTag("tailnet-https-hint"), style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
         VeloButton("Get Rex for Mac", { browserUnavailable = !model.getRex() }, Modifier.fillMaxWidth().testTag("get-rex-button"),
             kind = ButtonKind.Primary, icon = painterResource(R.drawable.ic_open_external), iconAtEnd = true)
         if (browserUnavailable) SelectionContainer {

@@ -18,8 +18,8 @@ class TailnetStatusTest {
     @Test fun stoppedNodeIsOff() = assertEquals(TailnetState.Off, parseTailnetStatus("{}"))
 
     @Test fun needsLoginCarriesTheLoginUrl() = assertEquals(
-        TailnetState.NeedsLogin("https://login.example/abc123"),
-        parseTailnetStatus("""{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.example/abc123","Self":null}}"""),
+        TailnetState.NeedsLogin("https://login.tailscale.com/abc123"),
+        parseTailnetStatus("""{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/abc123","Self":null}}"""),
     )
 
     @Test fun needsLoginBeforeTheUrlIsStarting() = assertEquals(
@@ -29,7 +29,7 @@ class TailnetStatusTest {
 
     private val running = """{"status":{"BackendState":"Running","TailscaleIPs":["192.0.2.9"],"Self":{"HostName":"velo"}}}"""
     private val loginWithoutUrl = """{"status":{"BackendState":"NeedsLogin","AuthURL":""}}"""
-    private val loginWithUrl = """{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.example/abc123"}}"""
+    private val loginWithUrl = """{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/abc123"}}"""
 
     @Test fun theFirstStartWithoutAnAddressIsStarting() =
         assertEquals(TailnetState.Starting, parseTailnetStatus(loginWithoutUrl, loggedInBefore = false))
@@ -49,7 +49,7 @@ class TailnetStatusTest {
 
     @Test fun needsLoginWithAnAddressIsNeedsLoginWhateverCameBefore() {
         for (before in listOf(false, true))
-            assertEquals(TailnetState.NeedsLogin("https://login.example/abc123"), parseTailnetStatus(loginWithUrl, before))
+            assertEquals(TailnetState.NeedsLogin("https://login.tailscale.com/abc123"), parseTailnetStatus(loginWithUrl, before))
     }
 
     @Test fun onlyRunningAndNeedsLoginWithAnAddressCountAsLoggedIn() {
