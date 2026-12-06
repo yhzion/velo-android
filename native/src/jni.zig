@@ -1388,6 +1388,36 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclas
     return arrow_stick.stepCode(state, event, dx, dy, slop, now_ms, hold_ms);
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: the key bar's modifiers (input/ModifierLock.zig, #654) ----
+//
+// Pure decisions with no state; they need no core. The bar's modifiers cross as the Long
+// `ModifierLock.pack` gives, a modifier as its code (Ctrl 0, Alt 1, Shift 2), and a set of them
+// as an Int of the bits of their codes.
+
+const modifier_lock = @import("input/ModifierLock.zig");
+
+/// modifierTap(state: Long, key: Int, downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long
+/// The modifiers after a tap on `key`, its finger down at `downMillis` and up at `upMillis`; a
+/// second tap that comes down within `doubleTapMillis` of the first's leaving locks it.
+export fn Java_io_github_yhzion_velo_core_VeloCore_modifierTap(_: Env, _: c.jclass, state: c.jlong, key: c.jint, down_ms: c.jlong, up_ms: c.jlong, double_tap_ms: c.jlong) callconv(.c) c.jlong {
+    return modifier_lock.tapCode(state, key, down_ms, up_ms, double_tap_ms);
+}
+
+/// modifierUsed(state: Long): Long  The modifiers after a key used them: the locked ones stay.
+export fn Java_io_github_yhzion_velo_core_VeloCore_modifierUsed(_: Env, _: c.jclass, state: c.jlong) callconv(.c) c.jlong {
+    return modifier_lock.usedCode(state);
+}
+
+/// A macro sent its own keys: end the double tap without consuming the bar's holds.
+export fn Java_io_github_yhzion_velo_core_VeloCore_modifierIntervened(_: Env, _: c.jclass, state: c.jlong) callconv(.c) c.jlong {
+    return modifier_lock.pack(modifier_lock.intervened(modifier_lock.unpack(state)));
+}
+
+/// modifierOnly(state: Long, keys: Int): Long  The modifiers with only those of `keys` kept.
+export fn Java_io_github_yhzion_velo_core_VeloCore_modifierOnly(_: Env, _: c.jclass, state: c.jlong, keys: c.jint) callconv(.c) c.jlong {
+    return modifier_lock.onlyCode(state, keys);
+}
+
 // ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
 // The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the

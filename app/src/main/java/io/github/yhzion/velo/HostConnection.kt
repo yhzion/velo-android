@@ -107,7 +107,7 @@ class CoreEnv(
  * [onStatusChanged] hears each new status or failure, and the end of the first dial's wait
  * ([waitingToDial]); [onReconnect] hears each [reconnect].
  */
-class HostConnection(
+open class HostConnection(
     val url: String,
     private val env: CoreEnv,
     initiallyParked: Boolean,
@@ -514,7 +514,7 @@ class HostConnection(
 
     // Pane views keep the connection they were made with, so their teardown may arrive after
     // the row went away: a destroyed core takes nothing.
-    fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
+    open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
         if (!destroyed) VeloCore.key(core, block, keyCode, meta, unicode, action)
     }
     private val shownPaneSizes = mutableStateMapOf<String, IntSize>()
@@ -672,7 +672,7 @@ class HostConnection(
     /** The keyboard's composition, drawn at the pane's cursor until committed ("" clears it). Nothing is sent. */
     fun preedit(block: String, text: String) { if (!destroyed) VeloCore.panePreedit(core, block, text) }
     /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
-    fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
+    open fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
     fun bracketedPaste(block: String): Boolean = !destroyed && VeloCore.paneBracketedPaste(core, block)
     /** A tap at ([x], [y]) that the pane's program takes as a left click at that cell; false, with nothing sent, when it does not take the mouse. */
