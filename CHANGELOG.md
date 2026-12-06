@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.31.0 - 2026-12-07
+
 ### Added
 
 - When a tailnet requires logs that Velo does not send, Settings › Tailscale and the sign-in screen now show a reason you can copy.
