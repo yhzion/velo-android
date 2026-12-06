@@ -182,7 +182,10 @@ class SidebarActions(
     val renameTab: (Remote, TabRow) -> Unit,
     /** "Move Tab Forward" (one place toward the end of its session) or "Move Tab Backward". */
     val moveTab: (Remote, TabRow, forward: Boolean) -> Unit,
-    /** Close the tab: at once when it is known to hold only a shell, else after asking ([closeTabQuestion]). */
+    /**
+     * Close the tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
+     * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
+     */
     val closeTab: (Remote, TabRow) -> Unit,
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},

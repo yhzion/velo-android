@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Settings → Appearance → Closing last tab can close the session with its last tab. It asks first and names the session's tabs, in case another device added one.
+
 ### Changed
 
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
