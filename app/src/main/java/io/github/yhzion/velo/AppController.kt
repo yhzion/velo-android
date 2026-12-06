@@ -82,6 +82,12 @@ class Settings(
     /** What closing a session's last tab does (Appearance → Interface → Closing last tab); phone only, not sent with `app.setting`. */
     var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
         private set
+    /**
+     * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
+     * person turns it on; each core hears it (`setting{autoBalanceSplits}`) and does the balancing.
+     */
+    var autoBalanceSplits by mutableStateOf(prefs.getBoolean("autoBalanceSplits", false))
+        private set
     /** Where the workspace rail sits (Appearance → Interface → Rail position); phone only, not sent with `app.setting`. */
     var railPosition by mutableStateOf(RailPosition.parse(prefs.getString("railPosition", null)))
         private set
@@ -231,6 +237,7 @@ class Settings(
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
     fun saveRailOnLeft(v: Boolean) { railOnLeft = v; prefs.edit().putBoolean("railOnLeft", v).apply() }

@@ -752,6 +752,14 @@ Behaviour:
     A split within 0.001 of its target is left as it is, so areas can differ by that much.
     Floating panes are left out. Nothing is sent for a zoomed tab, a tab not in the held
     view, or a tab whose splits are all within 0.001.
+    With setting `autoBalanceSplits` on (#666), the core runs the same balancing once after
+    this phone's own `split`, `close` or `closeLastPane` of a tiled pane: it notes the tab
+    with the request, and balances it when the request's success answer has come and the
+    held view shows the change, in either order (the closed pane gone from the tab's tiled
+    layout; the pane the split's answer names in `block_ids` in it). A refused request (in
+    either order), the tab leaving the view, another session shown, a dropped link
+    or the setting turned off drops the note. A layout change it did not ask for is left as
+    it is.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the

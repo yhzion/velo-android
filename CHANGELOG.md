@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Settings → Appearance → Closing last tab can close the session with its last tab. It asks first and names the session's tabs, in case another device added one.
+- Settings → Appearance → Balance splits after opening or closing evens out a tab's panes after you split or close one on this phone. Other devices' changes stay as they are.
 
 ### Changed
 

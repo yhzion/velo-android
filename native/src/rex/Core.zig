@@ -768,6 +768,30 @@ const AskedBox = struct {
 /// A pane move or an Undo that is one request: on success `block` is focused.
 const PaneMove = struct { session: []u8, block: []u8, select_gen: u64, serial: u64 };
 
+/// A tab whose tiled panes this device split or closed one of while `Core.balance_after` is
+/// on (#666): balanced once the request succeeded and the held view shows its new layout
+/// (`Core.settleBalance`). Owned.
+const BalanceNote = struct {
+    /// The `session.new_split` or `block.close` that changes the layout.
+    request: u64,
+    session: []u8,
+    window: []u8,
+    /// A close's pane, gone from the tab when the close took effect. A split's new pane,
+    /// there when it took effect: null until the answer names it.
+    block: ?[]u8,
+    split: bool,
+    /// The server answered the request with success. A view can show the change before the
+    /// answer, and a refused close can meet a view without its pane (closed elsewhere first):
+    /// only an answered note is balanced.
+    answered: bool = false,
+
+    fn free(n: BalanceNote, gpa: Allocator) void {
+        gpa.free(n.session);
+        gpa.free(n.window);
+        if (n.block) |b| gpa.free(b);
+    }
+};
+
 const Pending = union(enum) {
     bootstrap,
     pane_baseline: u64,
@@ -1411,6 +1435,11 @@ pub const Core = struct {
     /// The person lets Rex users open links on this phone (setting `remoteControl`, #546).
     /// Off, every `client_perform_requested` is answered `not_supported`.
     remote_control: bool = false,
+    /// The person has the tab balanced after a split or a close made on this phone (setting
+    /// `autoBalanceSplits`, #666). Off, nothing is balanced but by Balance Splits.
+    balance_after: bool = false,
+    /// The splits and closes of this device that wait to be balanced (`settleBalance`).
+    balance_notes: std.ArrayList(BalanceNote) = .empty,
     /// This connection declared the client's actions (`declareActions`).
     actions_declared: bool = false,
     /// The `call_id` of the `client.url.open` request the host has and has not answered. Owned.
@@ -1522,6 +1551,7 @@ pub const Core = struct {
         self.attached.deinit(gpa);
         self.dropPicked();
         self.asked.deinit(gpa);
+        self.balance_notes.deinit(gpa);
         self.forgetAllFloating();
         self.floating.deinit(gpa);
         self.follows.deinit(gpa);
@@ -1778,8 +1808,11 @@ pub const Core = struct {
             .resize_pane => |resize| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
             .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
-            .split => |s| if (self.sessionForCommand()) |session|
-                self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction)),
+            .split => |s| if (self.sessionForCommand()) |session| {
+                const request = self.next_id;
+                self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction));
+                self.expectBalance(request, s.block, true);
+            },
             // With a place, the pane was torn off its layout by its handle (#573): its box starts
             // there, fitted as a move's is (`FloatMove.tornTo`). Without, the usual place.
             .float => |f| if (self.sessionForCommand()) |session| self.floatPane(session, f.block, f.at),
@@ -1803,15 +1836,20 @@ pub const Core = struct {
             .unzoom => |block| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.zoomBlock, protocol.zoomBlock(gpa, session, block, false)),
             // A person's close is kept by the server for an undo (#631).
-            .close => |block| if (self.sessionForCommand()) |session|
-                self.sendClose(session, protocol.methods.closeBlock, protocol.blockClose(gpa, session, block, true, self.closeHold()), .command, .{ .pane = block }),
+            .close => |block| if (self.sessionForCommand()) |session| {
+                const request = self.next_id;
+                self.sendClose(session, protocol.methods.closeBlock, protocol.blockClose(gpa, session, block, true, self.closeHold()), .command, .{ .pane = block });
+                self.expectBalance(request, block, false);
+            },
             .close_last_pane => |target| {
                 if (!self.isSelected(target.session)) return;
                 const view = self.view orelse return;
                 for (view.windows) |w| {
                     if (!std.mem.eql(u8, w.id, target.window)) continue;
                     if (!w.minimized and w.blocks.len == 1 and std.mem.eql(u8, w.blocks[0].id, target.block)) {
+                        const request = self.next_id;
                         self.sendClose(target.session, protocol.methods.closeBlock, protocol.blockClose(gpa, target.session, target.block, false, self.closeHold()), .close, .{ .pane = target.block });
+                        self.expectBalance(request, target.block, false);
                     }
                     break;
                 }
@@ -2534,6 +2572,104 @@ pub const Core = struct {
             }));
             return;
         }
+    }
+
+    /// A split or close of `block` was sent as request `request` (if `next_id` moved past it):
+    /// with `balance_after` on, the tab whose tiled layout holds `block` is noted, to be
+    /// balanced once the request succeeded and the change is in the held view
+    /// (`settleBalance`). A floating pane's split or close leaves the tiled layout as it is:
+    /// nothing is noted.
+    fn expectBalance(self: *Core, request: u64, block: []const u8, split: bool) void {
+        if (!self.balance_after or self.next_id == request) return;
+        const view = self.view orelse return;
+        const window = for (view.windows) |w| {
+            const layout = w.layout orelse continue;
+            if (layoutHas(layout, block)) break w.id;
+        } else return;
+        const gpa = self.gpa;
+        const session = gpa.dupe(u8, view.session) catch return;
+        const window_copy = gpa.dupe(u8, window) catch return gpa.free(session);
+        const closed: ?[]u8 = if (split) null else gpa.dupe(u8, block) catch {
+            gpa.free(session);
+            gpa.free(window_copy);
+            return;
+        };
+        const note: BalanceNote = .{ .request = request, .session = session, .window = window_copy, .block = closed, .split = split };
+        self.balance_notes.append(gpa, note) catch note.free(gpa);
+    }
+
+    /// The answer to request `request`, which may be a noted split or close: a refusal drops
+    /// its note, and a success marks it answered (a split's answer also names the new pane its
+    /// layout waits for). The view may have shown the change before the answer came: it is
+    /// looked at again.
+    fn balanceAnswered(self: *Core, request: u64, payload: ?json.Value, refused: bool) void {
+        for (self.balance_notes.items, 0..) |*n, i| {
+            if (n.request != request) continue;
+            if (refused) {
+                n.free(self.gpa);
+                _ = self.balance_notes.orderedRemove(i);
+                return;
+            }
+            if (n.split) {
+                const ids = model.items(model.get(payload orelse .null, "block_ids"));
+                const made = if (ids.len == 0) null else model.str(ids[0]);
+                n.block = if (made) |id| self.gpa.dupe(u8, id) catch null else null;
+                if (n.block == null) {
+                    n.free(self.gpa);
+                    _ = self.balance_notes.orderedRemove(i);
+                    return;
+                }
+            }
+            n.answered = true;
+            return self.settleBalance();
+        }
+    }
+
+    /// Balance each noted tab whose split or close the held view shows done, once, and drop
+    /// the notes of tabs that are gone or of another session than the one shown.
+    fn settleBalance(self: *Core) void {
+        const view = self.view orelse return;
+        var i: usize = 0;
+        while (i < self.balance_notes.items.len) {
+            const n = self.balance_notes.items[i];
+            const state = balanceState(&view, n);
+            if (state == .waiting) {
+                i += 1;
+                continue;
+            }
+            _ = self.balance_notes.orderedRemove(i);
+            defer n.free(self.gpa);
+            if (state == .gone) continue;
+            // Two changes of the tab in one view are balanced once.
+            var j = i;
+            while (j < self.balance_notes.items.len) {
+                const other = self.balance_notes.items[j];
+                if (std.mem.eql(u8, other.window, n.window) and balanceState(&view, other) == .ready) {
+                    _ = self.balance_notes.orderedRemove(j);
+                    other.free(self.gpa);
+                } else j += 1;
+            }
+            self.balanceSplits(view.session, n.window);
+        }
+    }
+
+    const BalanceState = enum { waiting, ready, gone };
+
+    fn balanceState(view: *const model.View, n: BalanceNote) BalanceState {
+        if (!std.mem.eql(u8, view.session, n.session)) return .gone;
+        const w = for (view.windows) |w| {
+            if (std.mem.eql(u8, w.id, n.window)) break w;
+        } else return .gone;
+        if (!n.answered) return .waiting;
+        const block = n.block orelse return .waiting;
+        // A close that leaves no tiled pane leaves nothing to balance.
+        const layout = w.layout orelse return if (n.split) .waiting else .gone;
+        return if (layoutHas(layout, block) == n.split) .ready else .waiting;
+    }
+
+    fn forgetBalance(self: *Core) void {
+        for (self.balance_notes.items) |n| n.free(self.gpa);
+        self.balance_notes.clearRetainingCapacity();
     }
 
     /// Intent `minimizeFloating`: one request per floating layer of tab `window` (`minimize`),
@@ -3907,6 +4043,11 @@ pub const Core = struct {
             // the mark's answer, and a request among it is refused (`UrlOpen.Gate`).
             const shown = model.boolean(value) orelse return;
             if (self.url_gate.screen(shown, self.ready)) |mark| self.sendScreenMark(mark);
+        } else if (std.mem.eql(u8, name, "autoBalanceSplits")) {
+            // Balance a tab after a split or a close made on this phone (#666). Off, the
+            // splits and closes on their way are balanced no more.
+            self.balance_after = model.boolean(value) orelse return;
+            if (!self.balance_after) self.forgetBalance();
         }
     }
 
@@ -4357,6 +4498,8 @@ pub const Core = struct {
         self.last_undo_shown = 0;
         // Their answers come no more, and the server may never have had them.
         self.forgetAllAsked();
+        // Whether the server ran the splits and closes on their way is not known.
+        self.forgetBalance();
         self.awaited.clearRetainingCapacity();
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
@@ -5146,6 +5289,7 @@ pub const Core = struct {
             // A close that failed closed nothing: nothing is held for an undo (#631).
             .close, .command => {
                 self.closeAnswered(request_id, err == null);
+                self.balanceAnswered(request_id, payload, err != null);
                 if (err) |e| {
                     if (pending == .close) self.noteCloseError(e) else self.noteResponseError(e);
                 }
@@ -6639,6 +6783,7 @@ pub const Core = struct {
         self.dirty = true;
         self.settleFloating();
         self.settleAsked();
+        self.settleBalance();
         // A new view: its active tab is the server's word, until a pick is written over it.
         if (self.picked) |*p| {
             p.written = false;

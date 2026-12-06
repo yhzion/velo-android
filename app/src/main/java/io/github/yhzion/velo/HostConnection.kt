@@ -361,6 +361,7 @@ class HostConnection(
         pushLineHeight()
         // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
         setting("remoteControl", env.settings.remoteControl)
+        setting("autoBalanceSplits", env.settings.autoBalanceSplits)
         setting("onScreen", env.onScreen)
     }
 

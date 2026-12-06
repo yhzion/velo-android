@@ -33,7 +33,8 @@ private val PaneStyles = listOf("comfortable", "compact")
 
 /**
  * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
- * rail sits, where minimized windows sit, what closing a session's last tab does and keeping the screen on;
+ * rail sits, where minimized windows sit, what closing a session's last tab does, balancing splits after this phone's
+ * split or close and keeping the screen on;
  * the active pane's highlight; the terminal's font, which opens Terminal Font ([openFont]), and its size with a sample.
  */
 @Composable
@@ -65,6 +66,12 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
                 VeloSegmented(LastTabClose.entries, s.lastTabClose, { it.label }, Modifier.testTag("appearance-last-tab-options"),
                     optionTag = { "appearance-last-tab-${it.saved}-option" }, onPick = s::saveLastTabClose)
             }
+            GroupDivider()
+            SwitchRow("Balance splits after opening or closing", s.autoBalanceSplits, { on ->
+                s.saveAutoBalanceSplits(on)
+                // Every remote's core hears it: the core balances after this phone's own split or close.
+                host.pushSetting("autoBalanceSplits", on)
+            }, tag = "appearance-auto-balance")
             GroupDivider()
             SwitchRow("Keep screen on while using Velo", s.keepScreenOn, s::saveKeepScreenOn, tag = "appearance-keep-screen-on")
         }
