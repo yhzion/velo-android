@@ -54,8 +54,33 @@ class RexServersTest {
         val servers = RexServers(prefs, FakeRules())
         servers.seen("remote-a", connected("1.0.0"), at = 1_000L)
         servers.seen("remote-a", connected(null), at = 2_000L)
-        servers.seen("remote-a", UiState(status = "reconnecting"), at = 3_000L)
-        assertEquals(1_000L, servers.kept("remote-a")?.seenAt)
+        assertEquals(ServerSeen("1.0.0", "a5d5ccb", 31L, "linux_amd64", 1_000L), servers.kept("remote-a"))
+    }
+
+    @Test fun lastSeenIsWhenTheConnectionEndedNotWhenItBegan() {
+        val servers = RexServers(prefs, FakeRules())
+        servers.seen("remote-a", connected("1.0.0"), at = 1_000L)
+        // Connected for days: the server was seen until the link went down.
+        servers.seen("remote-a", UiState(status = "reconnecting"), at = 3 * DAY)
+        assertEquals(3 * DAY, servers.kept("remote-a")?.seenAt)
+        assertEquals(3 * DAY, RexServers(prefs, FakeRules()).kept("remote-a")?.seenAt)
+        // Down again, without having come back: still when it was last up.
+        servers.seen("remote-a", UiState(status = "disconnected"), at = 4 * DAY)
+        assertEquals(3 * DAY, servers.kept("remote-a")?.seenAt)
+        // A remote this run never saw up is not stamped by its state.
+        val later = RexServers(prefs, FakeRules())
+        later.seen("remote-a", UiState(status = "reconnecting"), at = 5 * DAY)
+        assertEquals(3 * DAY, later.kept("remote-a")?.seenAt)
+    }
+
+    @Test fun whileConnectedTheTimeIsKeptAtMostOnceAMinute() {
+        // Velo can be stopped while connected: what is kept is then no older than a minute before.
+        val servers = RexServers(prefs, FakeRules())
+        servers.seen("remote-a", connected("1.0.0"), at = 1_000L)
+        servers.seen("remote-a", connected("1.0.0"), at = 1_000L + 59_000L)
+        assertEquals(1_000L, RexServers(prefs, FakeRules()).kept("remote-a")?.seenAt)
+        servers.seen("remote-a", connected("1.0.0"), at = 1_000L + 60_000L)
+        assertEquals(61_000L, RexServers(prefs, FakeRules()).kept("remote-a")?.seenAt)
     }
 
     @Test fun removingARemoteForgetsItsServer() {
@@ -137,6 +162,7 @@ class RexServersTest {
     }
 
     private companion object {
+        const val DAY = 24 * 60 * 60 * 1000L
         const val LIST = """{"product":"rex","channel":"stable","version":"1.0.1","commit":"fd6318a"}"""
         val updatesInterval = io.github.yhzion.velo.updates.FOREGROUND_CHECK_INTERVAL
         val retryInterval = io.github.yhzion.velo.updates.FOREGROUND_RETRY_INTERVAL

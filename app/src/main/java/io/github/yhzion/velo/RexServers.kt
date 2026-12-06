@@ -93,19 +93,36 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
     /** What the remote [remote]'s server said when it was last connected; null when it never said. */
     fun kept(remote: String): ServerSeen? = kept[remote]
 
-    /** The remote [remote]'s connection published [state] at [at]: a version it says is kept with when it said it. */
+    /** The remotes whose server was seen connected in this run, and not since gone. */
+    private val up = mutableSetOf<String>()
+
+    /**
+     * The remote [remote]'s connection published [state] at [at]. A version it says is kept, with [at]: last seen is
+     * when the link went down, so the time is kept again then, and at most once a [STAMP_EVERY] while it is up (Velo
+     * can be stopped while connected).
+     */
     fun seen(remote: String, state: UiState, at: Long) {
-        val version = state.serverVersion?.takeIf { state.status == "connected" } ?: return
-        val now = ServerSeen(version, state.serverCommit.orEmpty(), state.serverApiRevision, state.serverPlatform.orEmpty(), at)
         val before = kept[remote]
+        if (state.status != "connected") {
+            if (up.remove(remote) && before != null) keep(remote, before.copy(seenAt = at))
+            return
+        }
+        val version = state.serverVersion ?: return
+        up += remote
+        val now = ServerSeen(version, state.serverCommit.orEmpty(), state.serverApiRevision, state.serverPlatform.orEmpty(), at)
         // The same server again is not written: a state comes many times a second.
-        if (before != null && before.copy(seenAt = at) == now) return
-        kept = kept + (remote to now)
-        prefs.edit().putString(SEEN + remote, serverJson.encodeToString(ServerSeen.serializer(), now)).apply()
+        if (before != null && before.copy(seenAt = at) == now && at - before.seenAt < STAMP_EVERY) return
+        keep(remote, now)
+    }
+
+    private fun keep(remote: String, server: ServerSeen) {
+        kept = kept + (remote to server)
+        prefs.edit().putString(SEEN + remote, serverJson.encodeToString(ServerSeen.serializer(), server)).apply()
     }
 
     /** The remote [remote] was removed: what its server said goes with it. */
     fun forget(remote: String) {
+        up -= remote
         if (remote !in kept && !prefs.contains(SEEN + remote)) return
         kept = kept - remote
         prefs.edit().remove(SEEN + remote).apply()
@@ -137,6 +154,7 @@ class RexServers(private val prefs: SharedPreferences, private val rules: Server
         const val SEEN = "seen."
         const val STABLE = "stable"
         const val STABLE_READ = "stableRead"
+        const val STAMP_EVERY = 60_000L
     }
 }
 

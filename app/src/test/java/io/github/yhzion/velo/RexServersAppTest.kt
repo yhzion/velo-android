@@ -10,6 +10,7 @@ import io.github.yhzion.velo.fidelity.publish
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,7 +19,8 @@ import org.robolectric.annotation.Config
 import android.os.Looper
 
 /**
- * The app keeps what a remote's server says of itself as its connection publishes it (#620), and forgets it with
+ * The app keeps what a remote's server says of itself as its connection publishes it (#620), and when its link
+ * went down, and forgets it with
  * the remote: a remote removed and added again starts with nothing kept, and nothing of it stays on the phone.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -35,6 +37,13 @@ class RexServersAppTest {
             shadowOf(Looper.getMainLooper()).idle()
             val kept = checkNotNull(app.rexServers.kept(remote.id))
             assertEquals(ServerSeen("1.0.0-snapshot.2913", "a5d5ccb", 31L, "linux_amd64", kept.seenAt), kept)
+
+            // The link goes down later: that is when the server was last seen (the wall clock runs in this test).
+            Thread.sleep(5)
+            val wentDown = System.currentTimeMillis()
+            conn.publish(UiState(status = "reconnecting", server = "studio"))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(checkNotNull(app.rexServers.kept(remote.id)).seenAt >= wentDown)
 
             app.removeRemote(remote.id)
             assertNull(app.rexServers.kept(remote.id))

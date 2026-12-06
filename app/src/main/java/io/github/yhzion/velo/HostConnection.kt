@@ -95,7 +95,7 @@ class HostConnection(
     private val onReconnect: (HostConnection) -> Unit = {},
     /** The number of forwards changed: the background service may be needed now, or no more. */
     private val onForwardsChanged: () -> Unit = {},
-    /** The server said what it runs, or said it differently (#620): the state that says it, on the main thread. */
+    /** The server said what it runs (#620), and the state while connected and as the link goes down: on the main thread. */
     private val onServerSaid: (UiState) -> Unit = {},
 ) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
@@ -808,7 +808,8 @@ class HostConnection(
         failure = keptFailure(failure, next.status)
         if (connected) stoppedOn = stoppedAfter(stoppedOn, DialEvent.Connected)
         if (next.forwards.size != previousForwards) onForwardsChanged()
-        if (serverSaid) onServerSaid(next)
+        // While connected, and once as the link goes down: last seen is kept as when it went down.
+        if (serverSaid || connected || wasConnected) onServerSaid(next)
         if (connected != wasConnected) {
             if (connected) {
                 restoring = null
