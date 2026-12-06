@@ -65,6 +65,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - Pick an icon for each remote (**Change Icon…** in its `…` menu) or for This Device (**Sidebar icon** under Settings → Remotes → This Device → Tailscale).
 - Closed a pane, tab or session by mistake? **Undo Close** brings it back with its programs still running: in the notice over the panes right after the close, in the command palette, or with **Ctrl+Shift+Z**. The palette and shortcut also work after closing the last session or returning from This Device, while the same connection still holds the close (about a minute).
 - With a hardware keyboard, the command palette moves focus or full screen to any pane.
+- **Reset Terminal** in the command palette clears a pane's screen and what scrolled away and puts the terminal's modes back, and asks first: a program that is running keeps running with its screen erased. **Reset Terminal** is listed only where the server can reset a terminal.
 - To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight and **Home / End** to reach either end of the history; hold **Shift** with any of them to extend it. Press **Ctrl+C** to copy and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
 - A screen reader names each pane, key and tab state.
 - Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).

@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- The command palette has **Reset Terminal** where the Rex server supports it. It clears the screen and the scrollback and puts the terminal's modes back, asking first; programs keep running.
+
 ## 2.30.0 - 2026-12-06
 
 ### Added
