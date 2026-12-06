@@ -15,6 +15,12 @@ object VeloCore {
      * token its server issued.
      */
     @JvmStatic external fun connect(core: Long, url: String, reconnectTokens: String?)
+    // What a scanned QR code holds (`native/src/net/QrCode.zig`, #659): a pure rule that needs no core.
+    /**
+     * What one camera frame's QR [codes] come to: the index of the address to take, or below 0 the refusal to
+     * show. Use it through io.github.yhzion.velo.ui's RemoteAddressInput.scan.
+     */
+    @JvmStatic external fun qrCodes(codes: Array<String>): Int
     // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
     // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,
     // dialsWhenSshReady and reconnectingSince, which write the values as they cross (`SshQuestionPoll.wire`).

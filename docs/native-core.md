@@ -2599,6 +2599,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
+`Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
@@ -2720,6 +2721,20 @@ comes back 0 for no read. `questionPollMs` reads the arrays 16 remotes at a time
 stack (`Poll.add`), with no allocation: the timer asks every 300 ms while a login dials.
 Kotlin's side of the values (`SshPollWire`) is held to this file by
 `SshQuestionPollSignatureTest`.
+
+## `net/QrCode.zig` (what a scanned QR code holds)
+
+The pairing screens' scanner asks it before an address is normalised (#659, `RemoteAddressInput.scan`).
+`kind(code)`: an `https://` address `Endpoint.parse` accepts (the code of `rex server tailscale pair`);
+a pairing link, `rex://pair?…` (Rex for Mac's "Pair from Another Device", `server.pairing.open`);
+an install link, any `http(s)://` page on `apps.apple.com` or `itunes.apple.com`, also written with
+the root's trailing dot (Rex's App Store code); otherwise other. Spaces around a code, and the
+letter case of its scheme and host, do not count. `pick(codes)` takes one camera frame: the first
+address, else a pairing link's refusal, else an install link's, else the plain one. `qrCodes`
+returns the address's index, or -1 (no address), -2 (App Store code), -3 (pairing link); Kotlin's
+`QrRefusal` has the sentences. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
+tests' `ShadowVeloCore` answers only the frames of its `stand_in` rows, which those tests check
+against the rule.
 
 ## `sys/tailnet.zig` (the app's Tailscale node)
 
