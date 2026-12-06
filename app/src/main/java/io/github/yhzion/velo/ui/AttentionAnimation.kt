@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.ui.theme.rememberTitleText
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.exp
@@ -247,7 +248,7 @@ internal fun TitleTicker(title: String, message: String, style: TextStyle, color
         titleWidth = (placeable.width - extra).toDp().value
         layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
     }) {
-        Text(title, Modifier.layout { measurable, constraints ->
+        Text(rememberTitleText(title), Modifier.layout { measurable, constraints ->
             val pad = inset.roundToPx()
             val placeable = measurable.measure(constraints.copy(
                 minWidth = (constraints.minWidth - pad * 2).coerceAtLeast(0),

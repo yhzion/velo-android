@@ -64,6 +64,7 @@ const Handle = struct {
     on_pane_screen: c.jmethodID,
     on_created: c.jmethodID,
     on_url_open: c.jmethodID,
+    on_prompt: c.jmethodID,
     on_reconnect_token: c.jmethodID,
     on_error: c.jmethodID,
     /// The glyph source of the core's panes, with the Handle's reference to it: a render thread
@@ -94,6 +95,7 @@ const Handle = struct {
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
             .on_created = try jni.methodId(env, global, "onCreated", "(Ljava/lang/String;Ljava/lang/String;J)V"),
             .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
+            .on_prompt = try jni.methodId(env, global, "onPrompt", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;Ljava/lang/String;)V"),
             .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
@@ -107,6 +109,7 @@ const Handle = struct {
             .onPaneScreen = onPaneScreen,
             .onCreated = onCreated,
             .onUrlOpen = onUrlOpen,
+            .onPrompt = onPrompt,
             .onState = onState,
             .onReconnectToken = onReconnectToken,
             .onError = onError,
@@ -178,6 +181,17 @@ fn onUrlOpen(ctx: *anyopaque, json: []const u8) bool {
     defer jni.popFrame(env);
     const text = jni.newString(gpa, env, json) orelse return false;
     return jni.callBoolean(env, self.listener, self.on_url_open, &.{.{ .l = text }});
+}
+
+/// False when the app did not take a question: the handoff could not be passed on, or the app
+/// could not read it (`CoreListener.onPrompt`).
+fn onPrompt(ctx: *anyopaque, json: []const u8) bool {
+    const self: *Handle = @ptrCast(@alignCast(ctx));
+    const env = jni.attach() orelse return false;
+    if (!jni.pushFrame(env, 2)) return false;
+    defer jni.popFrame(env);
+    const text = jni.newString(gpa, env, json) orelse return false;
+    return jni.callBoolean(env, self.listener, self.on_prompt, &.{.{ .l = text }});
 }
 
 fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void {
@@ -368,8 +382,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_invalidateComposer(_: Env, _:
     if (handleFrom(handle)) |self| self.core.invalidateComposer();
 }
 
-/// Only the explicit "OK" token means success (including if allocating the JNI result fails).
-export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.jclass, handle: c.jlong, epoch: c.jlong, session: c.jstring, block: c.jstring, text: c.jstring, name: c.jstring, data: c.jbyteArray) callconv(.c) c.jstring {
+/// sendComposer(core, epoch, session, block, text, names: Array<String>, data: Array<ByteArray>): String?
+/// The files go one after another, then the text (`Core.sendComposer`). Only the explicit "OK"
+/// token means success (including if allocating the JNI result fails); a failure is
+/// "<error> <sent> <failed>": the error's name, the files sent before it, and the file whose
+/// step failed, -1 when it is no one file's.
+export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.jclass, handle: c.jlong, epoch: c.jlong, session: c.jstring, block: c.jstring, text: c.jstring, names: c.jobjectArray, data: c.jobjectArray) callconv(.c) c.jstring {
     const self = handleFrom(handle) orelse return null;
     const s = Text.init(env, session) orelse return null;
     defer s.deinit();
@@ -377,22 +395,43 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.j
     defer b.deinit();
     const t = Text.init(env, text) orelse return null;
     defer t.deinit();
-    const n: ?Text = if (name != null) Text.init(env, name) orelse return null else null;
-    defer if (n) |value| value.deinit();
-    const bytes: ?[]u8 = if (data != null) blk: {
-        const len = env.*.*.GetArrayLength.?(env, data);
-        if (len < 0 or len > @import("rex/Upload.zig").max_bytes) return jni.newString(gpa, env, "FileTooLarge");
+    const file_names = readStringArray(env, names) catch return null;
+    defer freeStrings(file_names);
+    const count: usize = if (data == null) 0 else @intCast(env.*.*.GetArrayLength.?(env, data));
+    if (count != file_names.len) return null;
+    const files = gpa.alloc(core_mod.Core.ComposerFile, count) catch return null;
+    var copied: usize = 0;
+    defer {
+        for (files[0..copied]) |file| gpa.free(file.data);
+        gpa.free(files);
+    }
+    var progress: core_mod.Core.ComposerProgress = .{};
+    while (copied < count) : (copied += 1) {
+        const element: c.jbyteArray = env.*.*.GetObjectArrayElement.?(env, data, @intCast(copied));
+        defer env.*.*.DeleteLocalRef.?(env, element);
+        if (element == null) return null;
+        const len = env.*.*.GetArrayLength.?(env, element);
+        if (len < 0 or len > @import("rex/Upload.zig").max_bytes) {
+            progress.failed = copied;
+            return composerAnswer(env, error.FileTooLarge, progress);
+        }
         const copy = gpa.alloc(u8, @intCast(len)) catch return null;
-        if (len != 0) env.*.*.GetByteArrayRegion.?(env, data, 0, len, @ptrCast(copy.ptr));
+        if (len != 0) env.*.*.GetByteArrayRegion.?(env, element, 0, len, @ptrCast(copy.ptr));
         if (jni.clearException(env)) {
             gpa.free(copy);
             return null;
         }
-        break :blk copy;
-    } else null;
-    defer if (bytes) |copy| gpa.free(copy);
-    self.core.sendComposer(@bitCast(epoch), s.bytes, b.bytes, t.bytes, if (n) |value| value.bytes else null, bytes) catch |err| return jni.newString(gpa, env, @errorName(err));
+        files[copied] = .{ .name = file_names[copied], .data = copy };
+    }
+    self.core.sendComposer(@bitCast(epoch), s.bytes, b.bytes, t.bytes, files, &progress) catch |err| return composerAnswer(env, err, progress);
     return jni.newString(gpa, env, "OK");
+}
+
+fn composerAnswer(env: Env, err: anyerror, progress: core_mod.Core.ComposerProgress) c.jstring {
+    var buf: [96]u8 = undefined;
+    const failed: i64 = if (progress.failed) |i| @intCast(i) else -1;
+    const answer = std.fmt.bufPrint(&buf, "{s} {d} {d}", .{ @errorName(err), progress.sent, failed }) catch return null;
+    return jni.newString(gpa, env, answer);
 }
 
 /// downloadGeneration(core: Long): Long
@@ -1281,6 +1320,62 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_reconnectingSince(_: Env, _: 
     return ssh_poll.wire.timeCode(ssh_poll.reconnectingSince(ssh_poll.wire.time(previous), ssh_poll.wire.status(status), now));
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: what a scanned QR code holds (net/QrCode.zig, #659) ----
+
+const qr_code = @import("net/QrCode.zig");
+
+/// qrCodes(codes: Array<String>): Int
+/// What one camera frame's QR codes come to (#659): the index of the address to take, or below 0
+/// the refusal to show (`QrCode.wire`). A frame that cannot be read is refused as holding no address.
+export fn Java_io_github_yhzion_velo_core_VeloCore_qrCodes(env: Env, _: c.jclass, codes: c.jobjectArray) callconv(.c) c.jint {
+    const strings = readStringArray(env, codes) catch return qr_code.wire.other;
+    defer freeStrings(strings);
+    return qr_code.wire.code(qr_code.pick(strings));
+}
+
+// ---- io.github.yhzion.velo.core.VeloCore: the sidebar's folds Velo keeps (sidebar/Folds.zig, #668) ----
+
+const sidebar_folds = @import("sidebar/Folds.zig");
+
+/// keptFolds(input: String): String?  Of the folds in `input`, the ones whose remote is still
+/// saved and whose session its remote still lists (a list not known forgets nothing), as JSON
+/// (`sidebar/Folds.zig`); null for input of another shape or without memory. Needs no core.
+export fn Java_io_github_yhzion_velo_core_VeloCore_keptFolds(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    if (input == null) return null;
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = sidebar_folds.kept(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+// ---- io.github.yhzion.velo.core.VeloCore: a tab row's swipe in the sidebar (sidebar/TabSwipe.zig, #662) ----
+
+const tab_swipe = @import("sidebar/TabSwipe.zig");
+
+/// tabSwipe(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): Int
+/// A tab row's drag moving from fromPx to toPx (left negative): where letting go leaves the row
+/// (hidden 0, buttons 1, close 2) plus four times what is felt (none 0, on 1, off 2). Needs no core.
+export fn Java_io_github_yhzion_velo_core_VeloCore_tabSwipe(_: Env, _: c.jclass, shown: c.jboolean, from_px: c.jfloat, to_px: c.jfloat, reveal_px: c.jfloat, width_px: c.jfloat) callconv(.c) c.jint {
+    const row: tab_swipe.Row = .{ .shown = shown != 0, .reveal = reveal_px, .width = width_px };
+    return tab_swipe.code(tab_swipe.step(row, from_px, to_px));
+}
+
+// ---- io.github.yhzion.velo.core.VeloCore: the key bar's Arrows key (input/ArrowStick.zig, #669) ----
+//
+// A pure decision with no state; it needs no core. The key crosses as the Long `ArrowStick.pack`
+// gives: its state, what to send and to stop now, and when to ask again.
+
+const arrow_stick = @import("input/ArrowStick.zig");
+
+/// arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
+/// The Arrows key after `event` (down 0, move 1, up 2, cancel 3, due 4) at `nowMillis`, the finger
+/// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and a long-press timeout of
+/// `holdMillis`.
+export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_ms: c.jlong, hold_ms: c.jlong) callconv(.c) c.jlong {
+    return arrow_stick.stepCode(state, event, dx, dy, slop, now_ms, hold_ms);
+}
+
 // ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
 // The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the
@@ -2087,8 +2182,21 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_address(env: Env, _: c.jclas
     return jni.newString(gpa, env, out);
 }
 
+/// ShortcutNative.newTabAddress(remote: String, session: String?): String?  The address of a
+/// shortcut that opens a new tab on the remote (#671), in that session (a null session: where New
+/// Tab would); null when an id is not one an address may carry, or without memory.
+export fn Java_io_github_yhzion_velo_ShortcutNative_newTabAddress(env: Env, _: c.jclass, remote: c.jstring, session: c.jstring) callconv(.c) c.jstring {
+    const r = jni.stringToUtf8(gpa, env, remote) catch return null;
+    defer gpa.free(r);
+    const s: ?[]u8 = if (session == null) null else jni.stringToUtf8(gpa, env, session) catch return null;
+    defer if (s) |text| gpa.free(text);
+    const out = shortcut.address(gpa, .{ .remote = r, .session = s, .new_tab = true }) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
 /// ShortcutNative.parse(address: String): String?  The target the address names, as
-/// {"remote":…,"session":…,"tab":…|null}; null for text that is not such an address.
+/// {"remote":…,"session":…|null,"tab":…|null,"new_tab":…}; null for text that is not such an address.
 export fn Java_io_github_yhzion_velo_ShortcutNative_parse(env: Env, _: c.jclass, address: c.jstring) callconv(.c) c.jstring {
     const text = jni.stringToUtf8(gpa, env, address) catch return null;
     defer gpa.free(text);

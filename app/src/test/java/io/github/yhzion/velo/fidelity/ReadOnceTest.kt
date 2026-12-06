@@ -446,9 +446,11 @@ class ReadOnceTest {
         show { VeloTheme(UiSize.Medium) { AttachControl(draft, enabled = true) {} } }
         compose.waitForIdle()
         assertEquals(listOf("Attach…"), compose.runOnIdle { Speech.focusableNodes(view).single().second })
-        draft.attachment = ComposerAttachment("report.pdf", byteArrayOf(1))
+        draft.attach(ComposerAttachment("report.pdf", byteArrayOf(1)))
         compose.waitForIdle()
-        assertEquals(listOf("Attachment report.pdf"), compose.runOnIdle { Speech.focusableNodes(view).single().second })
+        // The file's row says it once, its own Remove names it, and "Attach…" stays to add another.
+        assertEquals(listOf(listOf("Attachment report.pdf"), listOf("Remove report.pdf"), listOf("Attach…")),
+            compose.runOnIdle { Speech.focusableNodes(view).map { it.second } })
     }
 
     /** Compose's draft is named by its label alone (#174): a description of the same word was said with it. */

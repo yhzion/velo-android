@@ -385,6 +385,9 @@ internal val HintLine = (19f / 13f).em
 /** The line of the page's other captions, what the screen uses and the list's group names: 18 at 13, as the canvas sets them. */
 internal val CaptionLine = (18f / 13f).em
 
+/** The keys the list offers: every key the bar can send, and the Arrows key after the four arrows it stands for (#669). */
+internal val OfferedKeys = Settings.ALL_KEYS.flatMap { if (it == "Right") listOf(it, ArrowsKey) else listOf(it) }
+
 /**
  * The keys that can be on the bar, by group, each as a keycap: one on the bar is dimmed and ticked, and a tap takes it
  * off or puts another on ([onTap]). A saved key that is no longer offered stays removable. A long press lifts a key to
@@ -399,7 +402,7 @@ private fun KeyList(onBar: List<String>, drag: KeyDrag, speech: EditorSpeech, li
     val macroKeys = remember(macros, onBar) {
         (macros.map { it.id } + onBar.filter { macros.macroLabel(it) != null }).distinct()
     }
-    val offered = Settings.ALL_KEYS + onBar.filter { it !in Settings.ALL_KEYS && it !in macroKeys }.distinct()
+    val offered = OfferedKeys + onBar.filter { it !in OfferedKeys && it !in macroKeys }.distinct()
     val between = VeloTheme.medium(10.dp)
     val caption = VeloTheme.type.caption.paragraph(CaptionLine)
     Column(

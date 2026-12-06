@@ -274,7 +274,7 @@ private fun swapNotice(state: UiState): MoveNotice {
 /**
  * [state] with a floating pane over the shown tab's first pane, as large as it is in [layoutOf]'s split of [count]
  * panes (the left half of three, the top half of two): the minimap's picker leaves that pane no finger's target, so
- * it lists it in a row under its map ([CoveredCells]).
+ * it lists it in a row under its map ([PickerCapsules]).
  */
 private fun withFloating(state: UiState, count: Int): UiState {
     val shown = checkNotNull(state.window)
