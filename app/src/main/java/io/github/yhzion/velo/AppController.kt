@@ -165,13 +165,26 @@ class Settings internal constructor(
 
     private var mutedStatuses by mutableStateOf(prefs.getStringSet("mutedActivityStatuses", setOf(PaneAlertKind.Working.name)).orEmpty().toSet())
     private var hiddenStatuses by mutableStateOf(prefs.getStringSet("hiddenActivityStatuses", setOf(PaneAlertKind.Working.name)).orEmpty().toSet())
-    internal fun plays(kind: PaneAlertKind) = kind.name !in mutedStatuses
-    internal fun posts(kind: PaneAlertKind) = kind.name !in hiddenStatuses
+    // Older installations may already have saved both exclusion sets. A new opt-in needs a positive preference.
+    private var terminalSound by mutableStateOf(prefs.getBoolean("terminalSound", false))
+    private var terminalNotice by mutableStateOf(prefs.getBoolean("terminalNotice", false))
+    internal fun plays(kind: PaneAlertKind) = if (kind == PaneAlertKind.Terminal) terminalSound else kind.name !in mutedStatuses
+    internal fun posts(kind: PaneAlertKind) = if (kind == PaneAlertKind.Terminal) terminalNotice else kind.name !in hiddenStatuses
     internal fun savePlays(kind: PaneAlertKind, on: Boolean) {
+        if (kind == PaneAlertKind.Terminal) {
+            terminalSound = on
+            prefs.edit().putBoolean("terminalSound", on).apply()
+            return
+        }
         mutedStatuses = if (on) mutedStatuses - kind.name else mutedStatuses + kind.name
         prefs.edit().putStringSet("mutedActivityStatuses", mutedStatuses).apply()
     }
     internal fun savePosts(kind: PaneAlertKind, on: Boolean) {
+        if (kind == PaneAlertKind.Terminal) {
+            terminalNotice = on
+            prefs.edit().putBoolean("terminalNotice", on).apply()
+            return
+        }
         hiddenStatuses = if (on) hiddenStatuses - kind.name else hiddenStatuses + kind.name
         prefs.edit().putStringSet("hiddenActivityStatuses", hiddenStatuses).apply()
     }
@@ -672,6 +685,14 @@ class AppController(
         for (alert in alerts) {
             val sub = alert.subscription
             val enabled = paneAlerts.find(sub.remote, sub.target)?.enabled(alert.kind) ?: settings.posts(alert.kind)
+            if (alert.kind == PaneAlertKind.Terminal) {
+                notifications.deliverTerminal(alert, settings, enabled, conn.activityReadState.manual,
+                    foreground = foreground, visible = sub.target in visible) {
+                    paneAlerts.rememberRoute(sub, notifications.activeTokens())
+                }
+                // Terminal reports arrive individually, never as part of a status baseline.
+                return
+            }
             if (!foreground && settings.activityNotices && enabled) {
                 // A notification that can be answered shows what the pane's screen ends with (#32).
                 notifications.post(alert, screen = { lines -> conn.paneScreen(sub.target.session, sub.target.block, lines) }) {
@@ -1472,7 +1493,9 @@ internal class PaneAlertTargets(private val remoteId: String, private val store:
 
     fun receive(remoteLabel: String, sessions: List<SessionInfo>, report: PaneReport): List<PaneAlert> {
         val label = label(remoteLabel, sessions, report.target)
-        val alerts = store.receive(remoteId, report, label)
+        // The core can resolve a terminal report before Android receives the same view.
+        val activityLabel = label ?: remoteLabel.takeIf { report.terminal != null }
+        val alerts = store.receive(remoteId, report, activityLabel)
         // A batch belongs to one pane. Explicit subscriptions keep their saved label in the store,
         // but their notifications, like automatic ones, should show the current location.
         return if (label != null && alerts.isNotEmpty() && alerts.first().location != label) {

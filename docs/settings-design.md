@@ -113,7 +113,7 @@ The saved keys: `keyBar` (the one row, comma-separated; the first start is `/`, 
 - **Play activity sounds** is on by default. Volume ranges from 0% to 200%, with a 100% default. Turning off all activity sounds hides the slider but preserves per-kind choices. Preview and playback are subject to system sound mode, Do Not Disturb, and channel settings.
 - **Stay connected in the background** is initially on, subject to the first-connection choice. When enabled, it explains the quiet running notification and shows the battery optimization action or exemption status. Allowing background connections does not grant notification permission.
 
-Each alert kind is a group headed by its name and colour, with separate **Background notification** and **Activity sound** switches. The per-kind picker, a small menu beside the sound's switch, appears when that sound is enabled and offers Attention, Warning, Error, Success, Ready, and Loading; a pick plays it. **Background** shows the battery as **Unrestricted** with a check, or a row that asks Android to allow background running.
+Each alert kind is a group headed by its name and colour, with separate **Background notification** and **Activity sound** switches. For **Terminal notifications**, the first switch says **Notification** because desktop notices can also post in the foreground. The per-kind picker, a small menu beside the sound's switch, appears when that sound is enabled and offers Attention, Warning, Error, Success, Ready, and Loading; a pick plays it. **Background** shows the battery as **Unrestricted** with a check, or a row that asks Android to allow background running.
 
 | Alert kind | Notification / sound defaults | Sound preset |
 | --- | --- | --- |
@@ -121,6 +121,7 @@ Each alert kind is a group headed by its name and colour, with separate **Backgr
 | Work completed | On / on | Success |
 | Work failed | On / on | Error |
 | Work started | Off / off | Loading |
+| Terminal notifications | Off / off | Ready |
 
 ## Remotes
 

@@ -22,6 +22,9 @@ import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
 import io.github.yhzion.velo.ui.TabAgent
+import io.github.yhzion.velo.core.VeloCore
+import io.github.yhzion.velo.ui.ManualUnread
+import io.github.yhzion.velo.ui.UnreadTarget
 
 internal enum class NotificationAccess { Allowed, RequestPermission, AppSettings, ChannelSettings }
 
@@ -63,6 +66,14 @@ internal fun screenLines(text: String?): List<String> = text.orEmpty().split('\n
  * [SCREEN_LABEL]. Without [screen] (not read in time) it shows the rest all the same.
  */
 internal fun paneNoteText(alert: PaneAlert, screen: String? = null): PaneNoteText {
+    val message = alert.message?.trim()?.takeIf { it.isNotEmpty() }
+    val place = alert.location.oneLine()
+    if (alert.kind == PaneAlertKind.Terminal) return PaneNoteText(
+        title = alert.title.oneLine() ?: alert.kind.label,
+        text = message.oneLine().orEmpty(),
+        expanded = listOfNotNull(message, place).joinToString("\n\n"),
+        program = null,
+    )
     val answered = asksScreen(alert)
     fun reported(text: String?) = if (answered) text?.let { "$REPORTED_LABEL $it" } else text
     val lines = if (answered) screenLines(screen) else emptyList()
@@ -74,8 +85,6 @@ internal fun paneNoteText(alert: PaneAlert, screen: String? = null): PaneNoteTex
         else -> alert.kind.label
     }
     val work = alert.title.oneLine()
-    val message = alert.message?.trim()?.takeIf { it.isNotEmpty() }
-    val place = alert.location.oneLine()
     val program = alert.agent.oneLine()?.let { TabAgent.from(it)?.label ?: it }
     return PaneNoteText(
         title = if (work == null) state else "$state: $work",
@@ -156,6 +165,31 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
         screen { lines -> if (waits.take(tag, id, hold) && show(alert, lines)) posted() }
     }
 
+    fun deliverTerminal(
+        alert: PaneAlert, settings: io.github.yhzion.velo.Settings, notices: Boolean, unread: ManualUnread,
+        foreground: Boolean, visible: Boolean,
+        ring: (PaneAlertKind, ActivitySound, Float) -> Unit = ::play,
+        posted: () -> Unit,
+    ) {
+        val kind = PaneAlertKind.Terminal
+        val sounds = settings.activitySounds && settings.plays(kind)
+        if (!notices && !sounds) return
+        val sub = alert.subscription
+        val target = sub.target
+        val actions = terminalEffects(alert.reason == "bell", muted.isMuted(sub.remote, target.window))
+        if (notices && actions and 4 != 0 && (!foreground || !visible)) unread.mark(UnreadTarget(target.session, target.window))
+        fun sound() {
+            if (sounds && actions and 2 != 0 && (foreground || access(kind) == NotificationAccess.Allowed))
+                ring(kind, settings.soundFor(kind), settings.activityVolume)
+        }
+        if (actions and 1 != 0) {
+            if (notices && (foreground || settings.activityNotices)) post(alert, { it(null) }) {
+                posted()
+                if (!foreground || !visible) sound()
+            }
+        } else sound()
+    }
+
     private fun show(alert: PaneAlert, screen: String?): Boolean {
         val sub = alert.subscription
         if (!muted.shouldNotify(sub.remote, sub.target.window)) return false
@@ -202,6 +236,7 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
                 PaneAlertKind.Error -> R.drawable.ic_status_error
                 PaneAlertKind.Done -> R.drawable.ic_status_done
                 PaneAlertKind.Working -> android.R.drawable.ic_popup_sync
+                PaneAlertKind.Terminal -> android.R.drawable.ic_dialog_info
             }).setContentTitle(title).setContentText(text)
             // Expanded on the phone and on a watch, the whole message and where it runs are readable.
             .setStyle(NotificationCompat.BigTextStyle().bigText(expanded))
@@ -322,3 +357,5 @@ internal class PaneNotifications(private val context: Context, store: HostStore)
             ?.takeIf { it.scheme == "velo-pane" && it.authority == "open" }?.pathSegments?.singleOrNull()
     }
 }
+
+private fun terminalEffects(bell: Boolean, muted: Boolean) = VeloCore.terminalEffects(bell, muted)

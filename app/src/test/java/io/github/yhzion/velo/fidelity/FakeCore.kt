@@ -64,6 +64,9 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun reconnectingSince(previous: Long, status: Int, now: Long): Long =
             sshRules.reconnectingSince(previous, status, now)
 
+        var terminalEffectsAnswer: (Boolean, Boolean) -> Int = { _, _ -> 0 }
+        @JvmStatic @Implementation fun terminalEffects(bell: Boolean, muted: Boolean): Int = terminalEffectsAnswer(bell, muted)
+
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
         /**

@@ -29,6 +29,8 @@ object VeloCore {
     @JvmStatic external fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
+    /** The local effects of a terminal event: post (1), sound (2), mark the tab (4). */
+    @JvmStatic external fun terminalEffects(bell: Boolean, muted: Boolean): Int
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)

@@ -42,6 +42,117 @@ pub fn same(a: Target, b: Target) bool {
     return std.mem.eql(u8, a.session, b.session) and std.mem.eql(u8, a.window, b.window) and std.mem.eql(u8, a.block, b.block);
 }
 
+pub const TerminalEvent = enum { bell, desktop_notification };
+
+pub const TerminalNotice = struct {
+    kind: TerminalEvent,
+    block: []const u8,
+    title: []const u8,
+    body: []const u8,
+
+    pub fn parse(kind: TerminalEvent, event: json.Value) ?TerminalNotice {
+        if (!std.mem.eql(u8, model.str(model.get(event, "creator_name")) orelse "", model.terminal_creator)) return null;
+        const block = model.str(model.get(event, "block_id")) orelse return null;
+        const data = model.get(event, "payload") orelse return null;
+        if (data != .object) return null;
+        const title = model.str(model.get(data, "title")) orelse "";
+        const body = model.str(model.get(data, "body")) orelse "";
+        if (kind == .desktop_notification and title.len == 0 and body.len == 0) return null;
+        return .{ .kind = kind, .block = block, .title = title, .body = body };
+    }
+
+    pub fn window(self: TerminalNotice, view: model.View) ?[]const u8 {
+        for (view.windows) |w| {
+            for (w.blocks) |b| if (std.mem.eql(u8, b.id, self.block)) return w.id;
+            for (w.hidden) |b| if (std.mem.eql(u8, b.id, self.block)) return w.id;
+        }
+        return null;
+    }
+
+    pub fn report(self: TerminalNotice, gpa: std.mem.Allocator, session: []const u8, tab: []const u8) ![]u8 {
+        const target: Target = .{ .session = session, .window = tab, .block = self.block };
+        return switch (self.kind) {
+            .bell => json.Stringify.valueAlloc(gpa, .{ .target = target, .terminal = self.kind }, .{}),
+            .desktop_notification => json.Stringify.valueAlloc(gpa, .{ .target = target, .terminal = self.kind, .title = self.title, .msg = self.body }, .{}),
+        };
+    }
+};
+
+/// Only live intervals are kept, independent of tab moves and program-status watches.
+pub const TerminalAlerts = struct {
+    const Interval = struct { block: []const u8, kind: TerminalEvent, until: i64 };
+    intervals: std.ArrayList(Interval) = .empty,
+    pending: std.ArrayList(TerminalNotice) = .empty,
+
+    pub fn admit(self: *TerminalAlerts, gpa: std.mem.Allocator, notice: TerminalNotice, now: i64) !bool {
+        var i: usize = 0;
+        while (i < self.intervals.items.len) {
+            const interval = self.intervals.items[i];
+            if (now >= interval.until) {
+                gpa.free(self.intervals.swapRemove(i).block);
+                continue;
+            }
+            if (interval.kind == notice.kind and std.mem.eql(u8, interval.block, notice.block)) return false;
+            i += 1;
+        }
+        try self.intervals.ensureUnusedCapacity(gpa, 1);
+        self.intervals.appendAssumeCapacity(.{ .block = try gpa.dupe(u8, notice.block), .kind = notice.kind, .until = now + 100 });
+        return true;
+    }
+
+    // NotificationCompat limits each text field to 5,120 UTF-16 units. Keep whole code points.
+    fn notificationText(text: []const u8) []const u8 {
+        const limit = 5120;
+        if (text.len <= limit) return text;
+        var it = std.unicode.Utf8View.initUnchecked(text).iterator(); // parsed JSON strings
+        var units: usize = 0;
+        while (it.nextCodepointSlice()) |cp| {
+            units += if (cp.len == 4) @as(usize, 2) else 1;
+            if (units > limit) return text[0 .. it.i - cp.len];
+        }
+        return text;
+    }
+
+    pub fn hold(self: *TerminalAlerts, gpa: std.mem.Allocator, notice: TerminalNotice) !void {
+        const title = try gpa.dupe(u8, if (notice.kind == .bell) "" else notificationText(notice.title));
+        errdefer gpa.free(title);
+        const body = try gpa.dupe(u8, if (notice.kind == .bell) "" else notificationText(notice.body));
+        errdefer gpa.free(body);
+        // Move the replacement to the end so surviving events keep their wire order.
+        for (self.pending.items, 0..) |old, i| {
+            if (old.kind != notice.kind or !std.mem.eql(u8, old.block, notice.block)) continue;
+            _ = self.pending.orderedRemove(i);
+            gpa.free(old.title);
+            gpa.free(old.body);
+            self.pending.appendAssumeCapacity(.{ .kind = old.kind, .block = old.block, .title = title, .body = body });
+            return;
+        }
+        try self.pending.ensureUnusedCapacity(gpa, 1);
+        self.pending.appendAssumeCapacity(.{ .kind = notice.kind, .block = try gpa.dupe(u8, notice.block), .title = title, .body = body });
+    }
+
+    pub fn freeHeld(gpa: std.mem.Allocator, notice: TerminalNotice) void {
+        gpa.free(notice.block);
+        gpa.free(notice.title);
+        gpa.free(notice.body);
+    }
+
+    pub fn reset(self: *TerminalAlerts, gpa: std.mem.Allocator) void {
+        for (self.pending.items) |notice| freeHeld(gpa, notice);
+        self.pending.clearAndFree(gpa);
+        for (self.intervals.items) |interval| gpa.free(interval.block);
+        self.intervals.clearAndFree(gpa);
+    }
+};
+
+/// Local effects before the person's notification and sound switches. Tab mute preserves marks.
+pub fn terminalEffects(bell: bool, muted: bool) u8 {
+    const post = 1;
+    const sound = 2;
+    const mark = 4;
+    return if (bell) (if (muted) mark else mark | sound) else (if (muted) 0 else post | sound);
+}
+
 fn agent(record: json.Value) ?[]const u8 {
     const app = model.str(model.get(record, "app")) orelse "";
     return if (app.len > 0) app else model.str(model.get(record, "effective_app"));
