@@ -339,7 +339,7 @@ private fun SettingsPageContent(
             SettingsCategory.Notifications -> NotificationSettings(host)
             SettingsCategory.Remotes -> RemoteSettings(host, openDevice = { openLevel(SettingsLevel.Device) },
                 openSshKey = { openLevel(SettingsLevel.SshKey) })
-            SettingsCategory.About -> AboutSettings(openUpdates = { openLevel(SettingsLevel.Updates) },
+            SettingsCategory.About -> AboutSettings(host, openUpdates = { openLevel(SettingsLevel.Updates) },
                 openLicenses = { openLevel(SettingsLevel.Licenses) })
         }
     }

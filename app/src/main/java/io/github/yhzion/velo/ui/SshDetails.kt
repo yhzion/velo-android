@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.RemoteServer
 import io.github.yhzion.velo.ServerMark
 import io.github.yhzion.velo.StableRex
@@ -354,6 +355,8 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
     val ssh = isSshLocator(remote.url)
     val address = if (ssh) sshLogin(remote.url) else remote.url
     val state = app.connectionOf(remote)?.steady
+    val end = ConnectionEnds[remote.url]
+    val context = LocalContext.current
     OverlayHost(onDismiss) {
         PopoverSurface(Modifier.align(Alignment.Center).padding(s.overlayMargin).width(s.dialogWidth)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(s.menuPadding), verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
@@ -361,6 +364,14 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 Text(listOf(remote.label, address).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                     style = VeloTheme.type.caption, color = c.secondary)
                 ServerDiagnostics(app.rexServers.server(remote.id, state), app.rexServers.stable)
+                val lastEnd = when {
+                    end != null -> listOfNotNull(dateAndTime(context, end.at / 1000), end.reason?.words, end.phase.words)
+                    state?.status == "connected" -> listOf("No disconnect yet")
+                    app.rexServers.kept(remote.id) != null -> listOf("No disconnect recorded this run")
+                    else -> listOf("Never connected")
+                }
+                ServerDetail("Last connection ended", lastEnd)
+                end?.node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
             }

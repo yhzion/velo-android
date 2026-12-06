@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.UriHandler
 import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
@@ -822,6 +823,7 @@ class AppController(
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)
         paneAlerts.removeRemote(id)
         rexServers.forget(id)
+        if (url != null) ConnectionEnds.forget(url)
         if (url != null && isSshLocator(url)) {
             // After the connection: its core no longer dials. This frees a dial waiting on a
             // question. On a thread of its own: closing the connection and writing
