@@ -249,6 +249,13 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_start(
     return @bitCast(@as(u64, @intFromPtr(handle)));
 }
 
+export fn Java_io_github_yhzion_velo_core_VeloCore_clientLabel(env: Env, _: c.jclass, handle: c.jlong, label: c.jstring) callconv(.c) void {
+    const self = handleFrom(handle) orelse return;
+    const text = Text.init(env, label);
+    defer if (text) |t| t.deinit();
+    self.core.setClientLabel(if (text) |t| t.bytes else "");
+}
+
 /// connect(core: Long, url: String, reconnectToken: String?)
 export fn Java_io_github_yhzion_velo_core_VeloCore_connect(
     env: Env,

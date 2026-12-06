@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Rex's client list shows your phone by its built-in Tailscale node name when running, or by its device model otherwise.
+
 ## 2.28.0 - 2026-12-06
 
 ### Added

@@ -1187,6 +1187,8 @@ pub const Core = struct {
     /// connection and the data streams connect to. Empty when there is nothing to connect to.
     server: []u8 = &.{},
     token: ?[]u8 = null,
+    client_label: [protocol.max_hello_bytes]u8 = undefined,
+    client_label_len: usize = 0,
     status: model.Status = .idle,
     /// The control API revision the welcome settled on; null until it names one.
     control_api_revision: ?i64 = null,
@@ -1441,6 +1443,14 @@ pub const Core = struct {
         if (self.token) |t| gpa.free(t);
         self.threaded.deinit();
         gpa.destroy(self);
+    }
+
+    /// Local metadata for the next hello, including an automatic retry. Never redials.
+    pub fn setClientLabel(self: *Core, label: []const u8) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.client_label_len = if (label.len <= self.client_label.len) label.len else 0;
+        @memcpy(self.client_label[0..self.client_label_len], label[0..self.client_label_len]);
     }
 
     /// Connect to the server at `url`, any locator the desktop takes (`locate`):
@@ -3857,10 +3867,15 @@ pub const Core = struct {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
 
-        const hello = protocol.hello(gpa, client_version, token) catch |err| switch (err) {
-            // Without the token the server starts a new client.
-            error.HelloTooLarge => protocol.hello(gpa, client_version, null) catch return false,
-            error.OutOfMemory => return false,
+        const hello = blk: {
+            self.lock.lock();
+            defer self.lock.unlock();
+            const label = self.client_label[0..self.client_label_len];
+            break :blk protocol.hello(gpa, client_version, token, label) catch |err| switch (err) {
+                // Only a token too large even without the label requires a new client.
+                error.HelloTooLarge => protocol.hello(gpa, client_version, null, label) catch return false,
+                error.OutOfMemory => return false,
+            };
         };
         defer gpa.free(hello);
         ws.sendText(hello) catch |err| {

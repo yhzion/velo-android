@@ -9,6 +9,7 @@ object VeloCore {
     }
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
+    @JvmStatic external fun clientLabel(core: Long, label: String)
     @JvmStatic external fun connect(core: Long, url: String, reconnectToken: String?)
     // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
     // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,

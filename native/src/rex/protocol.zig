@@ -85,8 +85,8 @@ pub const methods = struct {
 // --- control messages -----------------------------------------------------------------
 
 /// The hello sent right after the WebSocket opens. Always under 512 bytes: `version` is
-/// cut to 64 bytes, and a reconnect token that still does not fit is an error.
-pub fn hello(gpa: Allocator, version: []const u8, reconnect_token: ?[]const u8) error{ OutOfMemory, HelloTooLarge }![]u8 {
+/// cut to 64 bytes, an optional label must fit whole, and the reconnect token takes priority.
+pub fn hello(gpa: Allocator, version: []const u8, reconnect_token: ?[]const u8, label: ?[]const u8) error{ OutOfMemory, HelloTooLarge }![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -99,6 +99,16 @@ pub fn hello(gpa: Allocator, version: []const u8, reconnect_token: ?[]const u8) 
     b.field("platform", "other");
     b.field("name", "Velo");
     b.field("version", utf8Prefix(version, max_version_bytes));
+    if (label) |s| if (validLabel(s)) {
+        // Budget for the actual JSON string, including escaping, before committing the field.
+        var scratch: [max_hello_bytes]u8 = undefined;
+        const overhead = b.aw.written().len + ",\"label\":}}".len;
+        var encoded: std.Io.Writer = .fixed(scratch[0 .. max_hello_bytes -| overhead]);
+        if (json.Stringify.encodeJsonString(s, .{}, &encoded)) {
+            b.key("label");
+            b.raw(encoded.buffered());
+        } else |_| {} // Not enough room: send exactly the unlabeled hello.
+    };
     b.end();
     b.end();
     const out = try b.finish();
@@ -107,6 +117,16 @@ pub fn hello(gpa: Allocator, version: []const u8, reconnect_token: ?[]const u8) 
         return error.HelloTooLarge;
     }
     return out;
+}
+
+fn validLabel(s: []const u8) bool {
+    if (s.len == 0 or s.len > max_hello_bytes) return false;
+    const utf8 = std.unicode.Utf8View.init(s) catch return false;
+    var chars = utf8.iterator();
+    while (chars.nextCodepoint()) |cp| {
+        if (cp < 0x20 or (cp >= 0x7f and cp <= 0x9f)) return false;
+    }
+    return true;
 }
 
 /// A request. `payload_json` is a JSON object text; empty leaves `payload` out.
