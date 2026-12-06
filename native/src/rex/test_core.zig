@@ -1709,6 +1709,30 @@ fn bootstrapped(recorder: *Recorder) !*Core {
     return core;
 }
 
+test "window transfer needs a connection at revision 22, whatever Velo announces (#624)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    const bootstrap = "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}}";
+    // The welcome is lowered to the server's revision: 21 below the gate, 22 on it, 31 and 37 above.
+    for ([_]struct { i64, bool }{ .{ 21, false }, .{ 22, true }, .{ 31, true }, .{ 37, true } }) |case| {
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+        try receiveFmt(core,
+            \\{{"type":"welcome","protocol":"rex.control.v1","client":{{"id":"client:me"}},"api_revision":{d},"api_server_revision":{d}}}
+        , .{ case[0], case[0] });
+        try answer(core, registerBootstrap(core), bootstrap);
+        try testing.expectEqual(case[0], (try recorder.lastValue(a, "controlApiRevision")).integer);
+        try testing.expectEqual(case[1], (try recorder.lastValue(a, "canTransferWindow")).bool);
+    }
+}
+
 /// Register a `session.bootstrap` request the way `serve` does; returns its id.
 fn registerBootstrap(core: *Core) u64 {
     core.lock.lock();
@@ -11659,9 +11683,7 @@ test "paneScreen reads the last lines of a pane no view shows, in a session that
 
     // All of the text fits in the answer: its last lines, without the blank ones.
     core.command(screen_request);
-    try expectRequest(core, protocol.methods.terminalFormat,
-        \\{"session_id":"session:b","block_id":"block:b2","args":{"trim":true,"max_bytes":8192}}
-    );
+    try expectRequest(core, protocol.methods.terminalFormat, live_screen_format);
     try answer(core, (try pendingId(core, .pane_screen)).?,
         \\{"content":"$ make\n\nDo you want to proceed?\n  1. Yes\n  2. No\n\n\n","total":50,"eof":true}
     );
@@ -11680,6 +11702,52 @@ test "paneScreen reads the last lines of a pane no view shows, in a session that
         \\{"id":7,"data":"f a cut line\nDo you want to proceed?\n  1. Yes\n","total":20000,"eof":true}
     );
     try recorder.expectPaneScreen("s", "Do you want to proceed?\n1. Yes");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+/// The `terminal.format` of a `paneScreen`: only the live screen (#624). A server below API
+/// revision 37 ignores `area` and answers with the scrollback and the screen.
+const live_screen_format =
+    \\{"session_id":"session:b","block_id":"block:b2","args":{"trim":true,"max_bytes":8192,"area":{"from":{"tag":"active","x":0,"y":0}}}}
+;
+
+/// Ask for the screen of `screen_request`, answer it with `content` (all of the text), and
+/// expect `lines`.
+fn expectScreenOf(core: *Core, recorder: *Recorder, content: []const u8, lines: []const u8) !void {
+    core.command(screen_request);
+    try expectRequest(core, protocol.methods.terminalFormat, live_screen_format);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var reply: std.Io.Writer.Allocating = .init(arena.allocator());
+    try std.json.Stringify.value(.{ .content = content, .total = content.len, .eof = true }, .{}, &reply.writer);
+    try answer(core, (try pendingId(core, .pane_screen)).?, reply.written());
+    try recorder.expectPaneScreen("s", lines);
+}
+
+test "paneScreen asks for the live screen and reads the answer the same way whether area was honoured or not (#624)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // A full screen of a program that draws its choices below the cursor. It has more lines
+    // with text than a notification shows, so the screen alone (API 37) and the scrollback
+    // with the screen (an older server) give the same lines.
+    const tui = "$ claude\n● Update(main.zig)\n╭───────────────╮\n│ Edit main.zig │\n╰───────────────╯\n" ++
+        "Do you want to make this edit?\n❯ 1. Yes\n  2. Yes, allow all edits\n  3. No\n\nEsc to cancel\n\n";
+    const tui_lines = "$ claude\n● Update(main.zig)\nEdit main.zig\nDo you want to make this edit?\n" ++
+        "❯ 1. Yes\n2. Yes, allow all edits\n3. No\nEsc to cancel";
+    try expectScreenOf(core, &recorder, tui, tui_lines);
+    try expectScreenOf(core, &recorder, "$ seq 1 3\n1\n2\n3\n" ++ tui, tui_lines);
+
+    // Just after `clear`, the screen holds two lines. With area honoured only those two are
+    // left; an older server still sends the lines above them, which no longer show.
+    const cleared = "$ make\nDo you want to proceed?\n\n\n\n\n\n\n";
+    try expectScreenOf(core, &recorder, cleared, "$ make\nDo you want to proceed?");
+    try expectScreenOf(core, &recorder, "old 1\nold 2\n" ++ cleared, "old 1\nold 2\n$ make\nDo you want to proceed?");
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 

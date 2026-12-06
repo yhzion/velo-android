@@ -1,4 +1,4 @@
-//! Rex control/data protocol (API revision 22): message builders and parsers. No I/O.
+//! Rex control/data protocol (API revision 37): message builders and parsers. No I/O.
 //! Argument names follow the Method Reference of the server's /llms.txt.
 
 const std = @import("std");
@@ -10,7 +10,11 @@ pub const Id = model.Id;
 
 /// session.transfer_window first shipped in server preview.24; the method requires negotiated revision 22.
 pub const transfer_revision = 22;
-pub const api_revision = transfer_revision;
+/// `terminal.format` honours `area` from revision 37 and ignores it below (#624).
+pub const format_area_revision = 37;
+/// The revision the hello announces: the highest one a shipped feature uses, and no higher,
+/// because the server changes what it sends to a connection at a higher revision (#626).
+pub const api_revision = format_area_revision;
 pub const control_protocol = "rex.control.v1";
 pub const terminal_subprotocol = "rex.data.terminal.v1";
 pub const terminal_creator = model.terminal_creator;
@@ -859,10 +863,19 @@ pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Alloc
     return b.finish();
 }
 
-/// `com.superlogical.terminal.format` of the terminal's text (screen and scrollback), spaces
-/// at the ends of lines removed. With more than `max_bytes` of it the answer holds its start
-/// and names the rest (`id`, `total`) for `terminalBlobRead`.
-pub fn terminalFormat(gpa: Allocator, session: Id, block: Id, max_bytes: u32) Allocator.Error![]u8 {
+/// Which of a terminal's text `terminalFormat` asks for.
+pub const FormatArea = enum {
+    /// The scrollback and the screen.
+    all,
+    /// The live screen only (`area` from the top left of `active`). A server below revision
+    /// 37 ignores `area` and answers with all of the text (#624).
+    live_screen,
+};
+
+/// `com.superlogical.terminal.format` of the terminal's text in `area`, spaces at the ends of
+/// lines removed. With more than `max_bytes` of it the answer holds its start and names the
+/// rest (`id`, `total`) for `terminalBlobRead`.
+pub fn terminalFormat(gpa: Allocator, session: Id, block: Id, max_bytes: u32, area: FormatArea) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -872,6 +885,17 @@ pub fn terminalFormat(gpa: Allocator, session: Id, block: Id, max_bytes: u32) Al
     b.begin();
     b.fieldValue("trim", true);
     b.fieldValue("max_bytes", max_bytes);
+    if (area == .live_screen) {
+        b.key("area");
+        b.begin();
+        b.key("from");
+        b.begin();
+        b.field("tag", "active");
+        b.fieldValue("x", 0);
+        b.fieldValue("y", 0);
+        b.end();
+        b.end();
+    }
     b.end();
     b.end();
     return b.finish();

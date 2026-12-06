@@ -260,7 +260,9 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 ## `rex/protocol.zig` (Model) — message builders/parsers, no I/O
 
 ```zig
-pub const api_revision = 22;
+pub const transfer_revision = 22; // session.transfer_window
+pub const format_area_revision = 37; // terminal.format honours area (#624)
+pub const api_revision = format_area_revision; // what the hello announces
 pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8) ![]u8; // < 512 bytes
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
 pub const Incoming = union(enum) {
@@ -361,7 +363,8 @@ throwaway client that sent each revision in its hello (evidence in #626).
 
 - The welcome carries two numbers. `api_revision` is the revision this connection runs at: the lower of the revision
   the hello announced and the newest the server supports. `api_server_revision` is the newest the server supports.
-  Velo announces 22 (`protocol.api_revision`), so a 22 in Details is Velo's own announcement, not the server's.
+  Velo announces 37 (`protocol.api_revision`, since #624; 22 before), so the welcome's `api_revision` is 37 on an
+  API 37 server and the server's own revision on an older one.
   A hello above the server's revision is lowered to the server's (37 and 99 on the API 31 server both gave 31).
 - `server.version` and `server.status` report the server's own `api_revision` (and `api_min_revision`). They do not
   depend on what the hello announced.
@@ -393,7 +396,12 @@ Consequences for Velo:
   need `server.version` or `help.all` to tell servers apart.
 - The composer's single `terminal.input` call (#625) needs 35. Reading only the live screen with `area` (#624) needs 37.
   Announce the highest revision a shipped feature uses and no higher: a revision Velo announces but does not handle
-  changes what the server sends. 36 adds fields to `block_created` and `block_closed`; `Core.handleEvent` drops both kinds (the view follows `session_view_changed`), so nothing Velo reads changes.
+  changes what the server sends. Announcing 37 (#624) brings two such changes, and neither reaches what Velo reads:
+  30 adds `pairing` to `server_status`, which Velo does not read, and 36 adds fields to `block_created` and
+  `block_closed`, which `Core.handleEvent` drops (the view follows `session_view_changed`).
+- `Core.paneScreen` asks `terminal.format` for the live screen only (`area` from `active` 0,0) and does not gate it:
+  a server below 37 ignores `area` and sends the scrollback too, and the answer is read the same way. The
+  notification's lines are then those on the screen; below 37 lines from the scrollback can still fill in.
 - Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
   followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
 
