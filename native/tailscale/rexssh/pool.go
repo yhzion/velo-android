@@ -1086,14 +1086,14 @@ func (l *login) banner(message string) error {
 // reader and its watchdog running; the host alone decides when the login continues.
 func (l *login) notice(message string) {
 	sink, ok := l.p.ask.(interface {
-		showNotice(target, text string) func()
+		showNotice(ctx context.Context, target, text string) func()
 	})
 	if !ok {
 		return
 	}
 	if text := hostNoticeText(message); text != "" {
 		l.clearNotice()
-		l.withdrawNotice = sink.showNotice(l.t.String(), text)
+		l.withdrawNotice = sink.showNotice(l.ctx, l.t.String(), text)
 	}
 }
 

@@ -124,6 +124,16 @@ class RemoteDisconnectSweepTest {
         assertEquals(null, remoteHost("/tmp/rex.sock"))
     }
 
+    @Test fun duplicateHostNamesDoNotOverrideMagicDnsEvenWhenTheCanonicalPeerIsOffline() {
+        for (online in listOf(true, false)) {
+            val peers = parsePeers("""{"Peer":{
+                "one":{"Online":$online,"HostName":"Studio","DNSName":"studio.tail.ts.net."},
+                "two":{"Online":true,"HostName":"STUDIO","DNSName":"studio-1.tail.ts.net."}}}""")
+            val probedNames = peers.filter { probed(it, setOf("studio")) }.map { it.dns }
+            assertEquals(listOf("studio-1.tail.ts.net"), probedNames)
+        }
+    }
+
     @Test fun everyKnownAliasAndAddressExcludesOnlyItsPeer() {
         val peer = parsePeers("""{"Peer":{"k":{"Online":true,"HostName":"original","DNSName":"studio.tail.ts.net.",
             "TailscaleIPs":["100.64.0.9","fd7a:115c:a1e0::1"]}}}""").single()

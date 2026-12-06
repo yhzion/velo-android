@@ -47,7 +47,7 @@ data class DiscoveredServer(val name: String, val url: String)
  * An online tailnet peer: its machine [name] and MagicDNS [dns] name (no trailing dot), and its [ips] on the tailnet
  * (`TailscaleIPs`), as a status lists them.
  */
-data class TailnetPeer(val name: String, val dns: String, val ips: List<String> = emptyList())
+data class TailnetPeer(val name: String, val dns: String, val ips: List<String> = emptyList(), val uniqueHostName: Boolean = true)
 
 /** JNI bridge to the process-wide node (native/src/sys/tailnet.zig). Calls block. */
 object TailnetNative {
@@ -334,12 +334,27 @@ fun parsePeers(text: String): List<TailnetPeer> {
     val root = runCatching { statusJson.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyList()
     val status = root["status"] as? JsonObject ?: root
     val peers = status["Peer"] as? JsonObject ?: return emptyList()
+    // HostName is a fallback, not the (uniquified) MagicDNS name. Count all peers,
+    // including offline ones, so going offline cannot transfer their alias to another peer.
+    val names = mutableSetOf<String>()
+    val ambiguous = mutableSetOf<String>()
+    for (value in peers.values) {
+        val peer = value as? JsonObject ?: continue
+        val host = peer.string("HostName")?.let(::machineKey)
+        val dns = peer.string("DNSName")?.let(::machineKey)
+        val short = dns?.substringBefore('.')
+        fun record(key: String?) { if (!key.isNullOrEmpty() && !names.add(key)) ambiguous += key }
+        record(dns)
+        if (short != dns) record(short)
+        if (host != dns && host != short) record(host)
+    }
     return peers.values.mapNotNull { p ->
         val peer = p as? JsonObject ?: return@mapNotNull null
         if ((peer["Online"] as? JsonPrimitive)?.booleanOrNull != true) return@mapNotNull null
         val dns = peer.string("DNSName")?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val ips = (peer["TailscaleIPs"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-        TailnetPeer(peer.string("HostName")?.takeIf { it.isNotEmpty() } ?: dns.substringBefore('.'), dns, ips)
+        val name = peer.string("HostName")?.takeIf { it.isNotEmpty() } ?: dns.substringBefore('.')
+        TailnetPeer(name, dns, ips, uniqueHostName = machineKey(name) !in ambiguous)
     }.sortedBy { it.name.lowercase() }
 }
 
@@ -385,7 +400,7 @@ private fun machineKey(host: String): String {
 internal fun probed(peer: TailnetPeer, quietMachines: Set<String>): Boolean {
     if (quietMachines.isEmpty()) return true
     fun quiet(name: String) = machineKey(name) in quietMachines
-    return !quiet(peer.dns) && !quiet(peer.dns.substringBefore('.')) && !quiet(peer.name) && peer.ips.none(::quiet)
+    return !quiet(peer.dns) && !quiet(peer.dns.substringBefore('.')) && !(peer.uniqueHostName && quiet(peer.name)) && peer.ips.none(::quiet)
 }
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
