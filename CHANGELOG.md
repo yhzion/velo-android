@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
+
 ## 2.28.0 - 2026-12-06
 
 ### Added

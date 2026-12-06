@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.yhzion.velo.R
+import io.github.yhzion.velo.core.DefaultRoute
 import io.github.yhzion.velo.ui.theme.GlassIconButton
 import io.github.yhzion.velo.ui.theme.MenuItem
 import io.github.yhzion.velo.ui.theme.VeloPopover
@@ -95,12 +96,10 @@ internal fun WorkspaceRail(
     keyboardAvailable: Boolean = true, onMenu: () -> Unit, onKeyboard: () -> Unit, onSidebar: () -> Unit, onOverview: () -> Unit, menu: @Composable () -> Unit,
     page: RailPage? = null,
     onLongPressSidebar: (() -> Unit)? = null, railOnLeft: Boolean = false,
-    icon: String,
+    icon: String, route: DefaultRoute,
     strip: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
 ) {
-    // The network first: both are registered off the main thread one after the other (#336), and a battery shown
-    // before the network would read as "no network" until its registration ends.
-    val network = rememberDeviceNetwork()
+    val network = rememberDeviceNetwork(route)
     val battery = rememberBatteryState()
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { val at = System.currentTimeMillis(); now = Date(at); delay(railClockDelayMs(at)) } }

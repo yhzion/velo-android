@@ -463,6 +463,7 @@ enum class ConnectionPhase(val words: String, val level: ConnectionLevel, val ca
     Reconnecting("Reconnecting…", ConnectionLevel.Busy, canReconnect = true),
     Failed("Connection failed", ConnectionLevel.Down, canReconnect = true),
     Offline("Offline", ConnectionLevel.Down, canReconnect = true),
+    NoNetwork("No network", ConnectionLevel.Down, canReconnect = false),
     /** The active remote the user removed: its connection is gone. */
     Removed("Removed", ConnectionLevel.Down, canReconnect = false),
 }
@@ -472,9 +473,10 @@ enum class ConnectionPhase(val words: String, val level: ConnectionLevel, val ca
  * first report, so it is the first attempt too. A status this app does not know is Offline:
  * it is not taken for a working connection. The [removed] remote is Removed whatever it says.
  */
-fun connectionPhase(status: String, removed: Boolean): ConnectionPhase = when {
+fun connectionPhase(status: String, removed: Boolean, noNetwork: Boolean = false): ConnectionPhase = when {
     removed -> ConnectionPhase.Removed
     status == "connected" -> ConnectionPhase.Connected
+    noNetwork -> ConnectionPhase.NoNetwork
     status == "connecting" || status == "idle" -> ConnectionPhase.Connecting
     status == "reconnecting" -> ConnectionPhase.Reconnecting
     status == "error" -> ConnectionPhase.Failed
@@ -488,8 +490,8 @@ data class ConnectionMark(val level: ConnectionLevel, val word: String, val canR
  * The mark for a remote's connection [status] ([connectionPhase]). The rail draws it, and so do
  * the capsule over paused panes and the sidebar's dot, so all three read alike.
  */
-fun connectionMark(status: String, removed: Boolean): ConnectionMark =
-    connectionPhase(status, removed).let { ConnectionMark(it.level, it.words, it.canReconnect) }
+fun connectionMark(status: String, removed: Boolean, noNetwork: Boolean = false): ConnectionMark =
+    connectionPhase(status, removed, noNetwork).let { ConnectionMark(it.level, it.words, it.canReconnect) }
 
 /**
  * Whether the panes take no input because their connection [status] is down. A key typed then

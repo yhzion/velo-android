@@ -3,6 +3,9 @@ package io.github.yhzion.velo.ui
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
@@ -17,6 +20,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.Insets
@@ -35,6 +40,7 @@ import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.Speech
+import io.github.yhzion.velo.SystemCalls
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.ui.theme.UiSize
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -50,6 +56,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Each resize divider in a split tab is read by a screen reader between the two sides it separates —
@@ -426,11 +435,40 @@ class PaneDividerOrderTest {
         val expected = listOf(
             "Pane 1, input target",
             "Pane 2",
-            inputPausedText("reconnecting"),
+            "Reconnecting… · Input is paused",
         )
         assertEquals("paused input cover follows all panes:\n${order.joinToString("\n")}",
             expected, order.take(expected.size))
         assertEquals("no resize dividers while controls are off", 0, dividerNodes().size)
+
+        // Only the phone loses its route: no new state or panes from the remote.
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val cm = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
+        val system = shadowOf(cm)
+        val route = checkNotNull(cm.activeNetwork)
+        fun flushNetwork() {
+            val read = CountDownLatch(1)
+            SystemCalls.submit { read.countDown() }
+            assertTrue(read.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        flushNetwork()
+        val before = cm.activeNetworkInfo
+        val callbacks = system.networkCallbacks
+        system.setActiveNetworkInfo(null)
+        compose.runOnIdle { callbacks.forEach { it.onLost(route) } }
+        flushNetwork()
+        assertTrue(checkNotNull(app).defaultNetwork.noNetwork)
+        compose.onNodeWithContentDescription("Connection: No network").assertExists()
+        compose.onNodeWithText("Reconnect").assertDoesNotExist()
+        assertEquals(listOf("Pane 1, input target", "Pane 2", "No network · Input is paused"), readingOrder().take(3))
+
+        system.setActiveNetworkInfo(before)
+        val unvalidated = ShadowNetworkCapabilities.newInstance().apply { shadowOf(this).addTransportType(NetworkCapabilities.TRANSPORT_WIFI) }
+        compose.runOnIdle { callbacks.forEach { it.onAvailable(route); it.onCapabilitiesChanged(route, unvalidated) } }
+        compose.onNodeWithText("Reconnecting… · Input is paused").assertExists()
+        compose.onNodeWithContentDescription("Connection: Reconnecting…").assertExists()
+        compose.onNodeWithText("Reconnect").assertExists()
     }
 
     @Config(qualifiers = "w895dp-h393dp-land-440dpi")

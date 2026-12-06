@@ -93,19 +93,20 @@ class PaneInputTest {
 
     @Test
     fun theCapsuleSaysTheStatusAndThatInputIsPaused() {
-        assertEquals("Reconnecting… · Input is paused", inputPausedText("reconnecting"))
-        assertEquals("Connecting… · Input is paused", inputPausedText("connecting"))
-        assertEquals("Connection failed · Input is paused", inputPausedText("error"))
+        fun paused(status: String) = inputPausedText(connectionMark(status, removed = false))
+        assertEquals("Reconnecting… · Input is paused", paused("reconnecting"))
+        assertEquals("Connecting… · Input is paused", paused("connecting"))
+        assertEquals("Connection failed · Input is paused", paused("error"))
         // Before the core's first report.
-        assertEquals("Connecting… · Input is paused", inputPausedText("idle"))
-        assertEquals("Offline · Input is paused", inputPausedText("handshaking"))
+        assertEquals("Connecting… · Input is paused", paused("idle"))
+        assertEquals("Offline · Input is paused", paused("handshaking"))
     }
 
     @Test
     fun theCapsuleNamesTheStatusInTheWordsOfTheEmptyPaneArea() {
         for (status in listOf("connecting", "reconnecting", "error", "idle", "handshaking")) {
             val empty = emptyText(UiState(status = status), "mac")
-            assertEquals("$empty · Input is paused", inputPausedText(status))
+            assertEquals("$empty · Input is paused", inputPausedText(connectionMark(status, removed = false)))
         }
     }
 }

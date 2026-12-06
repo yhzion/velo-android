@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import android.os.BatteryManager
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import io.github.yhzion.velo.core.DefaultRoute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -71,11 +72,14 @@ class RailStatusTest {
     }
 
     @Test
-    fun wifiUnderAVpnIsStillWifi() {
-        assertEquals(DeviceNetwork.Wifi, networkOf(connected = true, wifi = true, cellular = false, ethernet = false, generation = "LTE"))
-        assertEquals(DeviceNetwork.Cellular("5G"), networkOf(true, wifi = false, cellular = true, ethernet = false, generation = "5G"))
-        assertEquals(DeviceNetwork.Ethernet, networkOf(true, wifi = false, cellular = false, ethernet = true, generation = null))
-        assertEquals(DeviceNetwork.None, networkOf(false, wifi = true, cellular = false, ethernet = false, generation = null))
+    fun theGaugeDoesNotGuessAnUnreportedTransport() {
+        assertEquals(DeviceNetwork.Wifi, networkOf(DefaultRoute.Wifi, "LTE"))
+        assertEquals(DeviceNetwork.Cellular("5G"), networkOf(DefaultRoute.Cellular, "5G"))
+        assertEquals(DeviceNetwork.Ethernet, networkOf(DefaultRoute.Ethernet, null))
+        val battery = BatteryState(50, charging = false, powerSave = false)
+        assertEquals("Battery 50 percent, network available", gaugeDescription(battery, networkOf(DefaultRoute.Other, null)))
+        assertEquals("Battery 50 percent", gaugeDescription(battery, networkOf(DefaultRoute.Unknown, null)))
+        assertEquals("Battery 50 percent, no network", gaugeDescription(battery, networkOf(DefaultRoute.Absent, null)))
     }
 
     @Test

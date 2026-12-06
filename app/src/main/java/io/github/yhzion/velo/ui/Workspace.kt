@@ -301,7 +301,8 @@ internal fun Workspace(
     fun noticeText(error: String) = errorNotice(error, conn.failure, waitsForAnswer, remoteName)
     val connected = !removedActive && state.status == "connected"
     // One mark for the connection: the rail and the cover over paused panes both show it.
-    val mark = connectionMark(state.status, removedActive)
+    val noNetwork = app.defaultNetwork.noNetwork
+    val mark = connectionMark(state.status, removedActive, noNetwork)
     // While the connection is down, nothing typed reaches a pane ([paneInputPaused]).
     val paused = paneInputPaused(state.status)
     // Paused panes lie under InputPausedCover and draw no controls: each control is a command to
@@ -868,7 +869,7 @@ internal fun Workspace(
             }
             val hosts = app.rows.mapNotNull { remote ->
                 app.connectionOf(remote)?.let {
-                    SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer)
+                    SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer, noNetwork = noNetwork)
                 }
             }
             val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
@@ -981,7 +982,7 @@ internal fun Workspace(
                         blankStage(window) -> Unit
                         window == null || !drawsPanes(window) -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (removedActive) "${activeRemote?.label ?: "This remote"} was removed from this phone" else emptyText(state, activeRemote?.label.orEmpty()),
+                            Text(if (removedActive) "${activeRemote?.label ?: "This remote"} was removed from this phone" else emptyText(state, activeRemote?.label.orEmpty(), noNetwork),
                                 color = backdrop.secondary, style = VeloTheme.type.body)
                             // Why the remote is down, after the notice that said it has gone. A connected
                             // remote, and the removed one (its connection is destroyed), keep none.
@@ -990,7 +991,7 @@ internal fun Workspace(
                                     style = VeloTheme.type.caption, textAlign = TextAlign.Center)
                             }
                             // Nothing to show: the way out is on the screen, not in a menu.
-                            val actions = emptyActions(state, removedActive, sidebar = sidebar, copyCommand = notice?.fix != null)
+                            val actions = emptyActions(state, removedActive, sidebar = sidebar, copyCommand = notice?.fix != null, noNetwork = noNetwork)
                             if (actions.isNotEmpty()) {
                                 Spacer(Modifier.height(sizes.rowGap))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(sizes.gap, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(sizes.gap)) {
@@ -1082,7 +1083,7 @@ internal fun Workspace(
                     }
                     // The panes stay to be read; the cover says that nothing typed reaches them.
                     if (covered && window != null && drawsPanes(window)) InputPausedCover(
-                        mark, state.status, radius, activeRemote?.icon.orEmpty(), notice?.text,
+                        mark, radius, activeRemote?.icon.orEmpty(), notice?.text,
                         onReconnect = { app.reconnect(conn) },
                     )
                     // The row of capsules is a child of this box: a drag drops it at the nearest of its four places in this box.
@@ -1211,7 +1212,7 @@ internal fun Workspace(
                 railPage(all.map { it.key }, all.getOrNull(wheelShown.value)?.key, front = if (overview.wheel) overview.wheelIndex else -1)
             }
         }
-        WorkspaceRail(mark, remoteName, notice?.text, keyboard, icon = activeRemote?.icon.orEmpty(),
+        WorkspaceRail(mark, remoteName, notice?.text, keyboard, icon = activeRemote?.icon.orEmpty(), route = app.defaultNetwork.route,
             onReconnect = { app.reconnect(conn) },
             fix = notice?.fix, onCopyCommand = ::copyFix,
             // The rail's `…` is the focused pane's menu: without a pane there is nothing for it to act on.

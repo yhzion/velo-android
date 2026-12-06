@@ -4,9 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -26,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import io.github.yhzion.velo.SystemCalls
+import io.github.yhzion.velo.core.DefaultRoute
 
 // The device's own state for the rail's battery gauge: the battery, and the network the device
 // is on (not the link to the remote, which the connection mark shows). The rules are plain
@@ -69,18 +67,18 @@ internal sealed interface DeviceNetwork {
     /** A mobile network; [generation] is "5G", "LTE", "3G" or "2G", null when the device does not say. */
     data class Cellular(val generation: String?) : DeviceNetwork
     data object None : DeviceNetwork
+    data object Other : DeviceNetwork
+    data object Unknown : DeviceNetwork
 }
 
-/**
- * The device's network from the transports of its default network. A VPN (Tailscale) carries
- * the transports of the network under it, so a tailnet over Wi-Fi still reads as Wi-Fi.
- */
-internal fun networkOf(connected: Boolean, wifi: Boolean, cellular: Boolean, ethernet: Boolean, generation: String?): DeviceNetwork = when {
-    !connected -> DeviceNetwork.None
-    wifi -> DeviceNetwork.Wifi
-    ethernet -> DeviceNetwork.Ethernet
-    cellular -> DeviceNetwork.Cellular(generation)
-    else -> DeviceNetwork.None
+/** The shared default route, with the status bar's generation for a mobile network. */
+internal fun networkOf(route: DefaultRoute, generation: String?): DeviceNetwork = when (route) {
+    DefaultRoute.Unknown -> DeviceNetwork.Unknown
+    DefaultRoute.Absent -> DeviceNetwork.None
+    DefaultRoute.Other -> DeviceNetwork.Other
+    DefaultRoute.Wifi -> DeviceNetwork.Wifi
+    DefaultRoute.Ethernet -> DeviceNetwork.Ethernet
+    DefaultRoute.Cellular -> DeviceNetwork.Cellular(generation)
 }
 
 /**
@@ -161,20 +159,14 @@ internal fun rememberBatteryState(): BatteryState? {
 
 /** The device's network, kept current while the caller is shown. */
 @Composable
-internal fun rememberDeviceNetwork(): DeviceNetwork {
+internal fun rememberDeviceNetwork(route: DefaultRoute): DeviceNetwork {
     val context = LocalContext.current
-    var caps by remember { mutableStateOf<NetworkCapabilities?>(null) }
     var display by remember { mutableStateOf<TelephonyDisplayInfo?>(null) }
     DisposableEffect(context) {
         // The application's: a registration that ends after the activity has gone is no leak of it.
         val app = context.applicationContext
-        val main = Handler(Looper.getMainLooper())
         // Main thread only: a callback that comes after the gauge has gone changes nothing.
         var shown = true
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { if (shown) caps = capabilities }
-            override fun onLost(network: Network) { if (shown) caps = null }
-        }
         // Android 12 and later give the display info without READ_PHONE_STATE; on 11 the
         // generation stays unknown and the gauge shows plain signal bars for a mobile network.
         val telephony = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -184,7 +176,6 @@ internal fun rememberDeviceNetwork(): DeviceNetwork {
         } else null
         // Off the main thread, as each is a call to system_server ([SystemCalls], #336); the callbacks still come to
         // the main thread.
-        SystemCalls.submit { app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(callback, main) }
         if (telephony != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SystemCalls.submit {
             try {
                 app.getSystemService(TelephonyManager::class.java)?.registerTelephonyCallback(app.mainExecutor, telephony)
@@ -194,19 +185,11 @@ internal fun rememberDeviceNetwork(): DeviceNetwork {
         }
         onDispose {
             shown = false
-            SystemCalls.submit { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
             if (telephony != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SystemCalls.submit {
                 app.getSystemService(TelephonyManager::class.java)?.unregisterTelephonyCallback(telephony)
             }
         }
     }
-    val c = caps
     val generation = display?.let { cellularGeneration(it.networkType, it.overrideNetworkType) }
-    return networkOf(
-        connected = c != null,
-        wifi = c?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
-        cellular = c?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true,
-        ethernet = c?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true,
-        generation = generation,
-    )
+    return networkOf(route, generation)
 }
