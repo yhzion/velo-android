@@ -127,6 +127,38 @@ internal fun Workspace(
     val wheelOrder = remember(app) {
         derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false)) }
     }
+    // The places the person visited (#634): the app's, whichever remote's workspace is drawn. A navigation of the
+    // person's is told to the history where it is sent; what is shown is told here, and the navigation ends when its
+    // place shows. What merely appears (the server's own step, a tab another client picked) writes nothing.
+    val places = app.places
+    LaunchedEffect(app, places) { snapshotFlow { shownPlace(app) }.collect { places.visits.shown(it) } }
+    // A place gone to that is not shown within [PlaceWaitMillis] is given up: steps are offered again and the history
+    // stays as it was. Given up, it still lands when its place shows, however late; one that asked nothing of a
+    // remote is forgotten after [PlaceOwedMillis].
+    val placeWait = places.waits.intValue
+    LaunchedEffect(placeWait) {
+        if (places.visits.waiting) {
+            delay(PlaceWaitMillis)
+            places.visits.giveUp()
+        }
+        if (places.visits.owed) {
+            delay(PlaceOwedMillis - PlaceWaitMillis)
+            places.visits.forget()
+        }
+    }
+    // Whether Previous place and Next place can go now: no navigation is on its way, and an entry on that side is
+    // still there. Derived: read again when the visits or a remote's state change, and composing the workspace again
+    // only when an answer changes.
+    val placeWays by remember(app, places) {
+        derivedStateOf {
+            places.changes.intValue
+            val being = placeBeing(app)
+            PlaceWays(places.visits.canStep(forward = false, being), places.visits.canStep(forward = true, being))
+        }
+    }
+    // Read here, so that the chords set in the effect below are offered again when an answer changes.
+    val canGoBack = placeWays.back
+    val canGoForward = placeWays.forward
     // Set below, once the dialogs it reads are declared.
     val elsewhereNow = remember { object { var run: (GlobalSlot, Arrival?) -> Boolean = { _, _ -> false } } }
     val global = remember(app) {
@@ -185,10 +217,27 @@ internal fun Workspace(
     // A link a pane printed that launches another app ([LinkTap.Ask]), one a program set under
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
+    // The Forward Port picker (#633) and its question act on the connection, the link, the session and the pane they
+    // opened on, and end when any of those goes. A port chosen there goes on to the forward question, as a tapped link does.
+    var forwardPort by remember(conn) { mutableStateOf<ForwardTarget?>(null) }
+    var workspaceLive by remember(conn) { mutableStateOf(true) }
+    DisposableEffect(conn) { onDispose { workspaceLive = false } }
+    fun current(target: ForwardTarget) = workspaceLive && app.active === conn && app.removed == null &&
+        target.isCurrent(conn.linkGeneration, conn.steady)
+    fun forwardPortFor(block: String) {
+        if (linkQuestion != null || forwardPort != null) return
+        conn.steady.session?.let { ForwardTarget(conn.linkGeneration, it, block) }?.takeIf(::current)?.let { forwardPort = it }
+    }
     // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
     // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
-    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestion }, ask = { linkQuestion = it }) }
+    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it }) }
     val urlContext = LocalContext.current
+    // A port chosen in Forward Port… goes to its page as a tapped loopback link does, through the link question above.
+    val forwardPortContext by rememberUpdatedState(urlContext)
+    val forwardPortFlow = remember(conn) {
+        ForwardPortFlow(link = conn.urlOpenLink, remote = { app.activeRemote?.label?.ifEmpty { null } ?: "the remote" },
+            question = { linkQuestion }, ask = { linkQuestion = it }, launch = { openTerminalLink(forwardPortContext, conn, it) })
+    }
     DisposableEffect(app, conn, urlOpens, urlContext) {
         val taker: (HostConnection, UrlOpenRequest) -> Unit = { c, request ->
             val remote = app.activeRemote?.label?.ifEmpty { null } ?: "the remote"
@@ -286,6 +335,19 @@ internal fun Workspace(
      * dialog are not such actions; a dialog's confirming action may be.
      */
     fun showing(action: () -> Unit): () -> Unit = { action(); if (covers) sidebar = false }
+    /**
+     * Previous place ([forward] false) and Next place (#634), for the palette and the two chords: the history names
+     * the nearest entry on that side whose place the remotes still have, and moves to it once it is shown;
+     * [goToPlace] shows it as the sidebar shows a remote's session and tab. At an end of the history, or while an
+     * earlier navigation is on its way, nothing happens.
+     */
+    fun stepPlace(forward: Boolean) = showing {
+        // Read before the step's own intent is: a navigation given up, or a cancelled request's echo, may still move
+        // the screen, so the place is asked for although it looks shown.
+        val inFlight = places.visits.inFlight
+        val target = places.visits.step(forward, placeBeing(app)) ?: return@showing
+        places.visits.own { goToPlace(app, notification, target, inFlight) }
+    }()
 
     val activeRemote = app.activeRemote
     // The active remote the user removed: its row and this empty workspace stay until they leave it.
@@ -316,21 +378,35 @@ internal fun Workspace(
         return taken
     }
 
+    val closeOffers = app.closeOffers
+    var closeNotice by remember { mutableStateOf<ClosedNotice<HostConnection>?>(null) }
+
     /**
-     * Close [target] on [c] now. When that changes what the panes show ([closeChangesThePanes]:
-     * the shown tab, the shown session, a pane) the rule of [showing] applies; closing anything else
-     * edits the sidebar's list, which stays open.
+     * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
+     * it can be asked for (#631). When that changes what the panes show ([closeChangesThePanes]: the shown tab, the
+     * shown session, a pane) the rule of [showing] applies; closing anything else edits the sidebar's list, which stays
+     * open.
      */
     fun close(c: HostConnection, target: CloseTarget) {
         if ((target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
+        // Named while the state still holds what closes.
+        val noticeText = closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
-        when (target) {
+        val receipt = when (target) {
             is CloseTarget.Pane -> c.op("close", "block" to target.block)
             is CloseTarget.LastPane -> c.op("closeLastPane", "session" to target.session, "window" to target.tab, "block" to target.block)
             is CloseTarget.Tab -> c.op("closeWindow", "session" to target.session, "window" to target.tab)
             is CloseTarget.Session -> c.op("closeSession", "session" to target.session)
         }
+        closeOffers.closed(c, receipt, noticeText)?.let { closeNotice = it }
         if (seen) showing {}()
+    }
+
+    // Read the owner and capability at dispatch, not at the last composition.
+    fun activeCloseId() = if (app.active === conn && app.removed == null && conn.connected) conn.state.undoCloseId else 0L
+    fun activeUndo() = closeOffers.offered(conn, activeCloseId())
+    fun undoClose(offer: ClosedNotice<HostConnection>) {
+        if (offer.conn === conn) closeOffers.undo(offer, activeCloseId()) { c, id -> c.op("undoClose", "request" to id) }
     }
     fun askToClose(target: CloseTarget) {
         if (closeQuestion(conn.state, target) != null) confirm = Confirm(conn, target)
@@ -359,8 +435,8 @@ internal fun Workspace(
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
-     * other close control, unasked when it holds only a shell (after a while for Undo, #228), else
-     * after asking ([closeTabQuestion]). When nothing closes, the card comes back.
+     * other close control, unasked when it holds only a shell, else after asking
+     * ([closeTabQuestion]). When nothing closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
         val session = conn.state.session
@@ -368,7 +444,7 @@ internal fun Workspace(
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
         val target = CloseTarget.Tab(row.session, row.tab)
         if (closeTabQuestion(row.name, row.program, row.panes, row.minimized) == null) {
-            // Nobody is asked, so the close waits a while for Undo before it is sent (#228).
+            // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
                 // Asked again when it is sent: meanwhile a program may have started in the tab.
                 val now = tabOf(conn.state, row.session, id)
@@ -679,7 +755,7 @@ internal fun Workspace(
     val overlayOpen = openLocalView != null || pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
         copyModeFor != null ||
         confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
-        linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
+        linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
     // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
     // the root's view, so the count rises with each finger that lands and pressedNow follows them all (#384).
@@ -737,6 +813,10 @@ internal fun Workspace(
         input.onPaneMenuShortcut = if (input.workspaceAcceptsInput) ({ pickingPane = true }) else null
         // The palette also has commands for a workspace without panes or a connection, so it needs neither.
         input.onPaletteShortcut = if (!overlayOpen) ({ openPalette() }) else null
+        // Ctrl+Shift+comma and Ctrl+Shift+period go to the previous and the next place visited (#634), as the palette's
+        // commands do. Offered only while that way is open now, as the move chord is only while the move is possible.
+        input.onPreviousPlaceShortcut = if (!overlayOpen && canGoBack) ({ stepPlace(forward = false) }) else null
+        input.onNextPlaceShortcut = if (!overlayOpen && canGoForward) ({ stepPlace(forward = true) }) else null
         // Ctrl+Alt+Shift+arrow swaps the focused pane with its neighbour. Without one, or with the connection down,
         // no action is offered, and the key follows its usual route. While the previous move is not on screen yet the
         // chord is taken and does nothing ([moveBusy]).
@@ -745,6 +825,13 @@ internal fun Workspace(
             if (movePaneChord(canAcceptInput, overlayOpen, conn.connected, liveWindow(live), focused, direction, rtl, moveBusy(live))) {
                 { focused?.let { movePaneToward(it, direction) } }
             } else null
+        }
+        // Ctrl+Shift+Z asks for what was closed last back (#631). Only while an undo can be asked for: else the key is
+        // not claimed, and Z follows its usual route.
+        input.onUndoCloseShortcut = {
+            val offer = activeUndo()
+            if (undoCloseChord(overlayOpen || settingsOpen || panesHidden, conn.connected, offer != null) && offer != null)
+                offer to { undoClose(offer) } else null
         }
         input.onPasteQuestion = { keyboardPaste = it }
         // A key a tap gesture sends is felt as a key bar key is (#309).
@@ -867,10 +954,11 @@ internal fun Workspace(
                 app.activate(remote.url)
                 app.connectionOf(remote)?.let(f)
             }
-            val hosts = app.rows.mapNotNull { remote ->
+            val hosts = app.rows.map { remote ->
                 app.connectionOf(remote)?.let {
                     SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer, noNetwork = noNetwork)
                 }
+                    ?: SidebarHost(remote, active = remote == activeRemote)
             }
             val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
             Sidebar(device, hosts, sidebarSlot(fit.place), SidebarActions(
@@ -908,6 +996,8 @@ internal fun Workspace(
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
                 toggleDock = ::toggleDock,
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
+                disconnectRemote = { remote -> app.disconnectRemote(remote.id) },
+                connectRemote = { remote -> app.connectRemote(remote.id) },
                 // Any session of the remote, selected or not: the server's order changes for every client (#316).
                 moveSession = { remote, move -> app.connectionOf(remote)?.moveSession(move) },
                 moveRemote = { remote, move -> app.moveRemote(remote.id, move.before) },
@@ -1052,7 +1142,7 @@ internal fun Workspace(
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
                                     grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
-                                    // A card flown away replaces the move's notice: its own Undo (#228) shows in the same place.
+                                    // A card flown away replaces the move's notice: what comes next is its close's.
                                     onDismiss = { id ->
                                         moveNotice = null
                                         closeFlownTab(id)
@@ -1108,7 +1198,7 @@ internal fun Workspace(
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                             onClose = ::askToCloseFromPaneMenu, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
-                            beforePaste = input::finishCompositionBeforePaste)
+                            beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
                     }
                 }
                 // What the hinge-high panes leave over under them, once the caption and the key bar took theirs (#261).
@@ -1178,6 +1268,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
+                UndoCloseNotice(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1243,7 +1334,7 @@ internal fun Workspace(
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                         onClose = ::askToCloseFromPaneMenu, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
-                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste)
+                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
                 }
             },
             strip = {
@@ -1276,7 +1367,7 @@ internal fun Workspace(
                     },
                     onOpen = { overview.openWheel(windows.map { it.slot })?.let { drumWindows(it, windows) } },
                     onTurn = overview::turnWheel,
-                    onPick = { w -> overview.pickWheel(w.slot, select = w.id != state.window) },
+                    onPick = { w -> overview.pickWheel(w.slot, select = true) },
                     // A screen reader's step shows the window at once: a tab of the shown session as before, another one
                     // with its session and its remote ([OverviewState.land]).
                     onSelect = { w ->
@@ -1305,8 +1396,10 @@ internal fun Workspace(
         val zoomed = pane != null && window?.zoomed == pane
         val tab = shownTab(state)
         val session = state.session
+        val undo = activeUndo()
         val units = PaletteUnits(
-            saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected,
+            saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected, tunnels = state.canForwardPorts(),
+            canUndoClose = undo != null,
             session = state.session != null, tab = tab != null, pane = pane != null, paneCount = paneCount, floating = floating, zoomed = zoomed,
             hasTiledPane = window?.layout != null, canReconnect = mark.canReconnect, capsuleCorner = shownCorner(s.capsuleCorner),
             tabForward = tab?.let { tabStep(sessionTabOrder(state, it.session), it.tab, true) } != null,
@@ -1317,6 +1410,7 @@ internal fun Workspace(
                 PaneDirection.entries.filter { paneToward(window, pane, it, rtl) != null }.toSet()
             } else emptySet(),
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
+            previousPlace = canGoBack, nextPlace = canGoForward,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun run(action: PaletteAction) {
@@ -1361,10 +1455,12 @@ internal fun Workspace(
                 is PaletteAction.MoveCapsules -> s.saveCapsuleCorner(action.corner)
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
+                PaletteAction.UndoClose -> undo?.let(::undoClose)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
+                PaletteAction.ForwardPort -> pane?.let(::forwardPortFor)
                 PaletteAction.Settings -> {
                     // The palette's window has the focus here, so the input method ignores the hide
                     // the workspace asks for as it goes. Without the view's focus the terminal input
@@ -1373,6 +1469,8 @@ internal fun Workspace(
                     input.clearFocus()
                     onSettings()
                 }
+                PaletteAction.PreviousPlace -> stepPlace(forward = false)
+                PaletteAction.NextPlace -> stepPlace(forward = true)
             }
         }
         val commands = paletteItems(units).map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(
@@ -1434,10 +1532,28 @@ internal fun Workspace(
             onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
-        VeloDialog(q.title, { linkQuestion = null; q.dismissed() }, confirmText = q.confirm, focusCancel = true,
+        VeloDialog(q.title, { if (linkQuestion === q) { linkQuestion = null; q.dismissed() } }, confirmText = q.confirm, focusCancel = true,
             text = q.text, onConfirm = {
-                linkQuestion = null
-                q.open()
+                if (linkQuestion === q) {
+                    linkQuestion = null
+                    q.open()
+                }
+            })
+    }
+    // A picker, or its question, whose pane, session or link went ends there: nothing retargets it to what is shown since.
+    val forwardPortGone = forwardPort?.let { !current(it) } == true
+    val forwardPortQuestionGone = forwardPortFlow.asked?.let { linkQuestion === it.question && !current(it.target) } == true
+    LaunchedEffect(forwardPortGone) { if (forwardPortGone) forwardPort = null }
+    LaunchedEffect(forwardPortQuestionGone) { if (forwardPortQuestionGone) forwardPortFlow.abandon() }
+    forwardPort?.let { target ->
+        // The endpoint chosen there goes the way of a tapped loopback link: the forward question, which shows the target,
+        // then the forward on that pane, then the page. A forward of that endpoint that exists already opens the page at once.
+        ForwardPortDialog(target, ports = conn::panePorts, current = { forwardPort === target && current(target) },
+            onDismiss = { if (forwardPort === target) forwardPort = null }, onForward = { port, typed ->
+                if (forwardPort === target && linkQuestion == null) {
+                    forwardPortFlow.choose(target, port, typed) { current(target) }
+                    forwardPort = null
+                }
             })
     }
     keyboardPaste?.let { asked ->

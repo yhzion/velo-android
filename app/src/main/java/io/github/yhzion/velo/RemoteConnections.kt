@@ -21,9 +21,9 @@ interface RemoteLink {
 }
 
 /**
- * The remotes saved on the phone, one connection each ([open] makes it), and the row the
- * workspace draws. The list lives in [store] only: no server's host list is read or written,
- * and nothing a server does adds or removes a row. Main thread only.
+ * The remotes saved on the phone, one connection each ([open] makes it) but for those the user disconnected
+ * ([disconnect], #630), and the row the workspace draws. The list lives in [store] only: no server's host list is
+ * read or written, and nothing a server does adds or removes a row. Main thread only.
  */
 class RemoteConnections<C : RemoteLink>(
     private val store: HostStore,
@@ -42,20 +42,20 @@ class RemoteConnections<C : RemoteLink>(
     private var activeKey by mutableStateOf<String?>(null)
     /** Connections by [hostKey] of their URL: one per saved remote. */
     private val links = mutableStateMapOf<String, C>()
-    /** Keys, most recently active first. Disconnecting does not change a row's priority. */
+    /** Keys, most recently active first. A connection that drops does not change a row's priority; the user's [disconnect] does. */
     private val recency = mutableListOf<String>()
 
     /** The sidebar's remote rows: the saved remotes in order, with the removed active one in its place. */
     val rows: List<Remote> get() = remoteRows(saved, removed, removedBefore)
     val active: C? get() = removedLink ?: activeKey?.let { links[it] }
     val activeRemote: Remote? get() = removed ?: activeKey?.let { key -> saved.firstOrNull { hostKey(it.url) == key } }
-    /** The connections of the saved remotes. */
+    /** The connections of the saved remotes; a disconnected one has none. */
     val all: Collection<C> get() = links.values
 
     init {
-        for (remote in saved) openRemote(remote)
+        for (remote in saved) if (!remote.disconnected) openRemote(remote)
         val last = store.activeUrl?.let(::hostKey)
-        (saved.firstOrNull { hostKey(it.url) == last } ?: saved.firstOrNull())?.let { activate(it.url) }
+        (saved.firstOrNull { hostKey(it.url) == last && !it.disconnected } ?: saved.firstOrNull { !it.disconnected })?.let { activate(it.url) }
     }
 
     private fun openRemote(remote: Remote) {
@@ -113,9 +113,56 @@ class RemoteConnections<C : RemoteLink>(
     }
 
     /**
+     * Close the connection of the saved remote [id] and keep it (#630): its row, its reconnect token and its last
+     * session stay, and nothing is opened for it again until [connect]. It asks nothing, as it loses nothing. Was it
+     * the one the workspace draws, the remote the user worked in most recently among those left is drawn instead; once
+     * no remote is connected, none is, and a removed remote's row is not kept either: there is nothing to leave to.
+     * An unknown [id], or a remote already disconnected, changes nothing. No server is told.
+     */
+    fun disconnect(id: String) {
+        val remote = saved.firstOrNull { it.id == id && !it.disconnected } ?: return
+        val key = hostKey(remote.url)
+        store.setRemoteDisconnected(id, true)
+        // Out of [links] first, so nothing reaches the link while it is destroyed.
+        val wasActive = key == activeKey
+        links.remove(key)?.destroy()
+        saved = store.remotes()
+        recency.remove(key)
+        when {
+            links.isEmpty() -> nothingDrawn()
+            wasActive -> activate((recency.firstOrNull { it in links }?.let { next -> saved.first { hostKey(it.url) == next } }
+                ?: saved.first { !it.disconnected }).url)
+        }
+        applyParking()
+    }
+
+    /**
+     * Open the saved remote [id] again after [disconnect], as a saved remote is opened at a start: with the token the
+     * phone kept for it, so the server lists its sessions again. It becomes the one the workspace draws when
+     * [makeActive] (the user came from its row, a shortcut or a notification), or when no other remote is drawn: there
+     * is none, or it is a removed one. An unknown [id], or one that is not disconnected, changes nothing. No server
+     * is told.
+     */
+    fun connect(id: String, makeActive: Boolean = false) {
+        val remote = saved.firstOrNull { it.id == id && it.disconnected } ?: return
+        store.setRemoteDisconnected(id, false)
+        saved = store.remotes()
+        openRemote(remote)
+        if (makeActive || activeKey == null || removed != null) activate(remote.url) else applyParking()
+    }
+
+    /** Nothing is drawn and no removed row is kept: no remote is left with a connection, whichever went last. */
+    private fun nothingDrawn() {
+        activeKey = null
+        removed = null
+        removedLink = null
+        store.saveActive(null)
+    }
+
+    /**
      * Forget the remote [id]: it leaves the phone with its reconnect token and last session,
      * and its connection is destroyed. The active one keeps its row ([removed]) until the user
-     * leaves it. Once no remote is saved there is nothing to leave to: no row is kept and none
+     * leaves it. Once no remote is connected there is nothing to leave to: no row is kept and none
      * is active, whichever remote went last. No server is told.
      */
     fun remove(id: String) {
@@ -131,7 +178,7 @@ class RemoteConnections<C : RemoteLink>(
         saved = store.remotes()
         recency.remove(key)
         if (key == activeKey) store.saveActive(null)
-        if (saved.isEmpty()) {
+        if (links.isEmpty()) {
             activeKey = null
             removed = null
             removedLink = null
@@ -171,9 +218,9 @@ class RemoteConnections<C : RemoteLink>(
         links.clear()
     }
 
-    /** Park displaced cores before a promoted core can attach, including cores still dialing. */
+    /** Park displaced cores before a promoted core can attach, including cores still dialing. A disconnected remote has no link to rank. */
     private fun applyParking() {
-        val order = recency + saved.map { hostKey(it.url) }.filter { it !in recency }
+        val order = recency + saved.filter { !it.disconnected }.map { hostKey(it.url) }.filter { it !in recency }
         val (connected, offline) = order.partition { links[it]?.connected == true }
         val parked = rowsToPark(connected + offline)
         for (key in parked) links.getValue(key).park()

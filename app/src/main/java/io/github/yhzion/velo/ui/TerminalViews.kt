@@ -656,6 +656,10 @@ class TerminalInputView(context: Context) : View(context) {
     internal var onPaneMenuShortcut: (() -> Unit)? = null
     /** Opens the command palette while the workspace is shown and no other overlay is open. */
     internal var onPaletteShortcut: (() -> Unit)? = null
+    internal var onPreviousPlaceShortcut: (() -> Unit)? = null
+    internal var onNextPlaceShortcut: (() -> Unit)? = null
+    /** Ctrl+Shift+Z: asks for what the person closed last back, while the workspace offers it (#631). */
+    internal var onUndoCloseShortcut: (() -> Pair<ClosedNotice<HostConnection>, () -> Unit>?)? = null
     /** Ctrl+Alt+Shift+arrow: for a side, the move the workspace offers now, or null when that move is not possible. */
     internal var onMovePaneShortcut: ((PaneDirection) -> (() -> Unit)?)? = null
     /** Asks about a keyboard paste that the terminal would run line by line; null while nothing can ask, and the core then refuses it. */
@@ -862,6 +866,9 @@ class TerminalInputView(context: Context) : View(context) {
         panesPaused = { false }
         onPaneMenuShortcut = null
         onPaletteShortcut = null
+        onPreviousPlaceShortcut = null
+        onNextPlaceShortcut = null
+        onUndoCloseShortcut = null
         onMovePaneShortcut = null
         onPasteQuestion = null
         onTapKey = {}

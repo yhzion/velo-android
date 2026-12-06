@@ -22,6 +22,8 @@ import androidx.compose.material.icons.outlined.AddToPhotos
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.PushPin as PushPinOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -82,20 +84,29 @@ import kotlinx.coroutines.delay
  * One remote row as the sidebar draws it: the remote, its connection's [state] and the reports seen
  * on it ([readState]); [removed] is the active remote the user removed. [needsAnswer]: its SSH login
  * waits for the user's answer, or for Reconnect after none came ([io.github.yhzion.velo.SshQuestions.needsAnswer]).
+ * [disconnected]: the user closed its connection and kept the remote (#630). It has no connection and lists
+ * nothing.
  */
 internal class SidebarHost private constructor(
     val remote: Remote, private val stateNow: () -> UiState, val readState: ActivityReadState, val active: Boolean, val removed: Boolean,
-    val needsAnswer: Boolean, val noNetwork: Boolean,
+    val needsAnswer: Boolean, val disconnected: Boolean, val noNetwork: Boolean,
 ) {
     /** Read where the sidebar draws it, so that a change of another remote's state redraws the sidebar, not the workspace. */
     val state: UiState get() = stateNow()
 
     constructor(remote: Remote, conn: HostConnection, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
-        this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, noNetwork)
+        this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork)
 
     /** A remote of a fixed [state], such as a fidelity scene draws. */
     constructor(remote: Remote, state: UiState, readState: ActivityReadState, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
-        this(remote, { state }, readState, active, removed, needsAnswer, noNetwork)
+        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork)
+
+    /**
+     * A saved remote without a connection, as the saved list says of it (#630): one the user disconnected has no
+     * state and no reports, and shows "Disconnected" until they connect it again.
+     */
+    constructor(remote: Remote, active: Boolean) :
+        this(remote, { UiState() }, ActivityReadState(), active, removed = false, needsAnswer = false, disconnected = remote.disconnected, noNetwork = false)
 }
 
 /**
@@ -189,6 +200,10 @@ class SidebarActions(
     val homeScreen: Boolean? = null,
     /** Session or tab: "Add to Home Screen" pins a shortcut to the tab [TabRow], or to the session when it is null. */
     val addToHomeScreen: (Remote, session: String, TabRow?) -> Unit = { _, _, _ -> },
+    /** Remote: "Disconnect" closes its connection and keeps it on this phone ([RemoteAction.Disconnect], #630). */
+    val disconnectRemote: (Remote) -> Unit = {},
+    /** Remote: "Connect" opens one the user disconnected again ([RemoteAction.Connect], #630). */
+    val connectRemote: (Remote) -> Unit = {},
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -197,18 +212,23 @@ fun hostName(state: UiState): String {
     return if (state.account.isEmpty()) host else "${state.account}@$host"
 }
 
+/** The second line of a row the user disconnected (#630): its status word, as "Removed" is one. */
+internal const val DISCONNECTED_NOTE = "Disconnected"
+
 /**
  * The second line of a remote row: the words of its connection's phase ([connectionPhase]) in
  * lower case, as a row's note reads, and nothing while it is connected. "Removed" stays as it
- * is, for the active remote the user removed. The core retries by itself, so a row needs no tap.
+ * is, for the active remote the user removed, and so does "Disconnected" for a remote the user
+ * [disconnected], whatever the state says. The core retries by itself, so a row needs no tap.
  * An SSH login that [needsAnswer] says so instead: its question is on screen, or went
  * unanswered and waits for Reconnect, which the pool reports as a cancel the user never made.
  */
-fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false): String? = when (val phase = connectionPhase(status, removed, noNetwork)) {
-    ConnectionPhase.Connected -> null
-    ConnectionPhase.Removed -> phase.words
-    else -> if (needsAnswer) NEEDS_ANSWER_NOTE else phase.words.lowercase()
-}
+fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false, disconnected: Boolean = false, noNetwork: Boolean = false): String? =
+    if (disconnected) DISCONNECTED_NOTE else when (val phase = connectionPhase(status, removed, noNetwork)) {
+        ConnectionPhase.Connected -> null
+        ConnectionPhase.Removed -> phase.words
+        else -> if (needsAnswer) NEEDS_ANSWER_NOTE else phase.words.lowercase()
+    }
 
 /**
  * What the sidebar keeps while it is open: whether Activity is on, the filter's text, the remotes
@@ -1066,7 +1086,8 @@ internal fun DeviceHeader(device: DeviceRow, onClick: () -> Unit) {
  * listed under the row ([onFold]), as a session's header does, or, with nothing listed, selects the remote
  * (#314). The chevron is drawn only while the row folds, to say which way; the row takes the tap. A remote that
  * is not connected is dimmed with its note ([remoteRowNote]); it can still be renamed and removed, and an ssh
- * remote shows its SSH details.
+ * remote shows its SSH details. One the user disconnected (#630) is greyed out as a removed one is, says
+ * "Disconnected", and offers Connect in its menu in place of New Session; its tap asks whether to connect it.
  */
 @Composable
 private fun RemoteHeader(
@@ -1079,8 +1100,8 @@ private fun RemoteHeader(
 ) {
     val remote = host.remote
     val status = host.state.status
-    val note = remoteRowNote(status, host.removed, host.needsAnswer, host.noNetwork)
-    val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null)
+    val note = remoteRowNote(status, host.removed, host.needsAnswer, disconnected = host.disconnected, noNetwork = host.noNetwork)
+    val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null, disconnected = host.disconnected)
     var choosingIcon by remember { mutableStateOf(false) }
     // A screen reader moves the remote as the menu does; a move past an end is left out (#317).
     val moves = listOfNotNull(
@@ -1090,7 +1111,9 @@ private fun RemoteHeader(
     val name = remote.label.ifEmpty { "Remote" }
     val c = VeloTheme.surface
     val button = Modifier.size(40.bd, 48.bd)
-    val dot = if (host.removed) null else connectionMark(status, removed = false, noNetwork = host.noNetwork)
+    // The removed row and a disconnected one (#630) are written in the disabled grey, with no connection dot.
+    val greyed = host.removed || host.disconnected
+    val dot = if (greyed) null else connectionMark(status, removed = false, noNetwork = host.noNetwork)
     // The row's pill is for the tab the panes show; the active remote is marked by its icon's colour, and says so here.
     // The row says its words itself, its parts hidden, so that they stay with it half under the Filter field (#238).
     val folds = tap == RemoteTap.Collapse
@@ -1108,17 +1131,18 @@ private fun RemoteHeader(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.bd)) {
         Icon(painterResource(remoteIconDrawable(remote.icon, forDevice = false)), null, Modifier.size(22.bd).testTag("remote-row-icon-$name"), tint = when {
             host.active -> c.accent
+            host.disconnected -> c.disabled
             note != null -> c.secondary
             else -> c.text
         })
         Column(Modifier.weight(1f)) {
             Text(name, Modifier.testTag("remote-name-$name").fillMaxWidth().saidBy(name), style = VeloTheme.type.bodyStrong.naturalLines(), maxLines = 1,
                 overflow = TextOverflow.Ellipsis, color = when {
-                    host.removed -> c.disabled
+                    greyed -> c.disabled
                     note != null -> c.secondary
                     else -> c.text
                 })
-            if (note != null) Text(note, Modifier.saidBy(note), style = VeloTheme.type.caption.naturalLines(), color = if (host.removed) c.disabled else c.secondary,
+            if (note != null) Text(note, Modifier.saidBy(note), style = VeloTheme.type.caption.naturalLines(), color = if (greyed) c.disabled else c.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (dot != null) ConnectionDot(dot, Modifier.testTag("remote-dot-$name"))
@@ -1138,6 +1162,8 @@ private fun RemoteHeader(
                         RemoteAction.Rename -> actions.renameRemote(remote)
                         RemoteAction.Details -> actions.remoteDetails(remote)
                         RemoteAction.Remove -> actions.removeRemote(remote)
+                        RemoteAction.Disconnect -> actions.disconnectRemote(remote)
+                        RemoteAction.Connect -> actions.connectRemote(remote)
                         RemoteAction.ChangeIcon -> choosingIcon = true
                         RemoteAction.MoveUp -> onMoveUp?.invoke()
                         RemoteAction.MoveDown -> onMoveDown?.invoke()
@@ -1177,6 +1203,8 @@ private fun remoteActionIcon(action: RemoteAction, remote: Remote) = when (actio
     RemoteAction.Rename -> Icons.Default.Edit
     RemoteAction.Details -> if (isSshLocator(remote.url)) Icons.Outlined.Key else Icons.Outlined.Info
     RemoteAction.Remove -> Icons.Default.Delete
+    RemoteAction.Disconnect -> Icons.Outlined.LinkOff
+    RemoteAction.Connect -> Icons.Outlined.Link
     RemoteAction.ChangeIcon -> Icons.Outlined.LaptopMac
     RemoteAction.MoveUp -> Icons.Default.ArrowUpward
     RemoteAction.MoveDown -> Icons.Default.ArrowDownward

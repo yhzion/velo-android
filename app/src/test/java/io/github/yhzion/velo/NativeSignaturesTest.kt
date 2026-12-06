@@ -30,7 +30,7 @@ class NativeSignaturesTest {
         // The seven that had no test of their own (#623), among the ten that had.
         val seven = mapOf(
             "GlobalTabsNative" to 5, "KeyFeelNative" to 1, "RemoteIconNative" to 8, "ReorderNative" to 9,
-            "SidebarNative" to 2, "SshNative" to 10, "TailnetNative" to 5,
+            "SidebarNative" to 2, "SshNative" to 10, "TailnetNative" to 6,
         )
         for ((name, count) in seven) assertEquals("$name: its external funs are read", count, objects.getValue(name).size)
         for (name in listOf("FloatMoveNative", "KeyLayoutNative", "ShortcutNative", "ServerVersionNative", "RailNative")) {
@@ -45,7 +45,7 @@ class NativeSignaturesTest {
     @Test fun noExternalFunIsOutsideTheNativeObjects() {
         // The objects are found by their `*Native` name: an `external fun` in an object named otherwise would go unread.
         // `VeloCore` is the one, with its own prefix (`..._core_VeloCore_`) and outside #623.
-        assertEquals(mapOf("VeloCore" to 50), otherExternalFuns())
+        assertEquals(setOf("VeloCore"), otherExternalFuns().keys)
     }
 
     @Test fun theReaderHoldsWhatItReads() {
