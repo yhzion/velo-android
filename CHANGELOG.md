@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
 
+### Changed
+
+- A pane you drag by its handle now shows a picture of its screen under your finger, so panes with similar output are easy to tell apart. Panes without one still show their first lines.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added
