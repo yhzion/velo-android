@@ -21,6 +21,7 @@ import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.ui.CapsuleCorner
 import io.github.yhzion.velo.ui.FUNCTION_KEY_CODES
 import io.github.yhzion.velo.ui.KeyFeelPreset
+import io.github.yhzion.velo.ui.CursorStyle
 import io.github.yhzion.velo.ui.PaneHighlight
 import io.github.yhzion.velo.ui.SshKept
 import io.github.yhzion.velo.ui.TailnetLogin
@@ -71,6 +72,12 @@ class Settings(
     })
         private set
     var paneStyle by mutableStateOf(prefs.getString("paneStyle", "comfortable")!!)
+        private set
+    /** The cursor shape a program that asks for none gets (Appearance › Terminal › Cursor style). */
+    var cursorStyle by mutableStateOf(CursorStyle.parse(prefs.getString("cursorStyle", null)))
+        private set
+    /** Keeps [cursorStyle] when a program asks for another shape (Appearance › Terminal › Force style). */
+    var forceCursorStyle by mutableStateOf(prefs.getBoolean("forceCursorStyle", false))
         private set
     /** How large the app's own controls and text are; the terminal's text has [fontSize]. */
     var uiSize by mutableStateOf(UiSize.parse(prefs.getString("uiSize", null)))
@@ -224,6 +231,8 @@ class Settings(
         prefs.edit().putString(slot.preference, face?.id).apply()
     }
     fun savePaneStyle(v: String) { paneStyle = v; prefs.edit().putString("paneStyle", v).apply() }
+    fun saveCursorStyle(v: CursorStyle) { cursorStyle = v; prefs.edit().putString("cursorStyle", v.saved).apply() }
+    fun saveForceCursorStyle(v: Boolean) { forceCursorStyle = v; prefs.edit().putBoolean("forceCursorStyle", v).apply() }
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }

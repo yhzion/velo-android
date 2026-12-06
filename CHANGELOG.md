@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added

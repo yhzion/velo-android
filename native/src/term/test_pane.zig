@@ -69,6 +69,20 @@ test "snapshot restore from captured Rex stream" {
     try std.testing.expect(std.mem.indexOf(u8, t2, "REPLACED-ME") == null);
 }
 
+test "a restored snapshot keeps the chosen cursor style where the program asked for none" {
+    const p = try newPane();
+    defer p.destroy();
+    p.setCursorStyle(.bar, false);
+    _ = try p.restoreSnapshot(stream);
+    var state: c.GhosttyRenderState = null;
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_new(null, &state));
+    defer c.ghostty_render_state_free(state);
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_update(state, p.term));
+    var cur: c.GhosttyRenderStateCursor = .{ .size = @sizeOf(c.GhosttyRenderStateCursor) };
+    try std.testing.expectEqual(c.GHOSTTY_SUCCESS, c.ghostty_render_state_get(state, c.GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur));
+    try std.testing.expectEqual(@as(c.GhosttyCursorStyle, c.GHOSTTY_CURSOR_STYLE_BAR), cur.visual_style);
+}
+
 test "write after restore, title, copyText" {
     const p = try newPane();
     defer p.destroy();
