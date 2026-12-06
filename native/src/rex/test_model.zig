@@ -223,7 +223,7 @@ test "stateSnapshot: whole changed groups reconstruct the next state" {
     // Each bit independently changes one group. Include disjoint groups to exercise
     // joining fragments whose original neighbours are not in the patch.
     const groups = [_][]const []const u8{
-        &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "session", "window", "focused", "forwards" },
+        &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "session", "window", "focused", "forwards" },
         &.{"sessions"},
         &.{"windows"},
         &.{"blocks"},
@@ -295,7 +295,7 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     defer testing.allocator.free(text);
 
     const root = try parseValue(a, text);
-    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
+    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
     try expectStr(root, "status", "connected");
     try expectStr(root, "server", "rex.test.example");
     try expectStr(root, "account", "alice");

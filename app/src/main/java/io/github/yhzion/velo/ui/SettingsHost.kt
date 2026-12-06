@@ -21,7 +21,9 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.readNotice
 import io.github.yhzion.velo.updates.AppRelease
 import io.github.yhzion.velo.updates.UpdateChannel
+import io.github.yhzion.velo.updates.UpdateSettings
 import io.github.yhzion.velo.updates.manualCheck
+import io.github.yhzion.velo.RemoteServer
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.CoroutineContext
 
@@ -91,6 +93,12 @@ internal interface SettingsHost {
     val reorderRules: ReorderRules get() = NativeReorderRules
     /** The diagnostics panel for [remote]. */
     @Composable fun RemoteDetails(remote: Remote, onDismiss: () -> Unit)
+    /** The Rex server of [remote] against the latest Stable (#620), as it is now or as last seen; null when it never said. */
+    fun remoteServer(remote: Remote): RemoteServer? = null
+    /** Velo checks its own update automatically, and reads the latest Rex Stable with it (#620). */
+    val checksUpdates: Boolean get() = true
+    /** When [epochMs] was, as the phone says a past time ("2 days ago"). */
+    fun ago(epochMs: Long): String = agoText(epochMs)
 
     // This Device
     val tailnetState: TailnetState
@@ -166,6 +174,8 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun connectRemote(id: String) = app.connectRemote(id)
     override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) = RemoteDetailsPanel(app, remote, onDismiss)
+    override fun remoteServer(remote: Remote) = app.rexServers.server(remote.id, app.connectionOf(remote)?.steady)
+    override val checksUpdates get() = UpdateSettings.automatic(appContext)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
     override val tailnetLogin get() = app.tailnetLogin

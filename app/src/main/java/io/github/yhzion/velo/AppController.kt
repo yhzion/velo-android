@@ -44,6 +44,7 @@ import io.github.yhzion.velo.ui.RailSwitchAction
 import io.github.yhzion.velo.ui.theme.UiSize
 import kotlinx.serialization.json.Json
 import io.github.yhzion.velo.ui.TapKey
+import io.github.yhzion.velo.updates.UpdateSettings
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -362,6 +363,8 @@ class AppController(
     keySoundCore: KeySoundCore = NativeKeySoundCore,
     /** The order of every tab of every connected remote (#507): the core's (`native/src/rex/GlobalTabs.zig`); a JVM test passes its own. */
     val globalTabs: io.github.yhzion.velo.ui.GlobalTabRules = io.github.yhzion.velo.ui.NativeGlobalTabRules,
+    /** Whether a remote's Rex server is older than the latest Stable (#620): the core's (`native/src/rex/ServerVersion.zig`); a JVM test passes its own. */
+    serverVersionRules: ServerVersionRules = NativeServerVersionRules,
 ) {
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
@@ -405,6 +408,10 @@ class AppController(
         context.deleteSharedPreferences("next-actions")
     }
     internal val paneAlerts = PaneAlertStore(prefs)
+    /** What each saved remote's Rex server last said, and the latest Stable (#620). */
+    val rexServers = RexServers(context.getSharedPreferences("rex_servers", Context.MODE_PRIVATE), serverVersionRules)
+    /** Reads the latest Stable when Velo comes to the foreground, as often as and while Velo checks its own update. */
+    val rexStable = RexStableCheck(rexServers, automatic = { UpdateSettings.automatic(context.applicationContext) })
     internal val notifications = PaneNotifications(context.applicationContext)
     internal val background = BackgroundConnection(context.applicationContext)
     /**
@@ -582,6 +589,7 @@ class AppController(
                 }
             },
             onForwardsChanged = ::updateBackground,
+            onServerSaid = { state -> rexServers.seen(remote.id, state, System.currentTimeMillis()) },
             updateActivityTargets = update@{ conn, state ->
                 val targets = activityTargets.update(state.sessions) ?: return@update
                 conn.activityReadState.manual.retain(state.sessions)
@@ -748,6 +756,7 @@ class AppController(
         Tailnet.quiet(remotes.saved)
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)
         paneAlerts.removeRemote(id)
+        rexServers.forget(id)
         if (url != null && isSshLocator(url)) {
             // After the connection: its core no longer dials. This frees a dial waiting on a
             // question. On a thread of its own: closing the connection and writing
@@ -1055,6 +1064,7 @@ class AppController(
 
     fun destroy() {
         background.update(enabled = false, foreground = false, remotes = 0)
+        rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.

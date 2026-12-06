@@ -17,7 +17,7 @@ class StateDecodeBenchmark {
         val blocks = (0 until 60).joinToString { """"b$it":{"title":"terminal $it","cwd":"/home/alice","program":"sh"}""" }
         val groups = """"sessions":[$sessions],"windows":[$windows],"blocks":{$blocks}"""
         val scalars = Array(2) { i ->
-            """"status":"connected","server":"rex","account":"rex","canTransferWindow":false,"serverVersion":null,"controlApiRevision":null,"session":"s0","window":"w$i","focused":"b$i","forwards":[]""""
+            """"status":"connected","server":"rex","account":"rex","canTransferWindow":false,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s0","window":"w$i","focused":"b$i","forwards":[]""""
         }
         val full = Array(2) { "{${scalars[it]},$groups}" }
         val patch = Array(2) { "{${scalars[it]}}" }

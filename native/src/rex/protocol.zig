@@ -191,10 +191,31 @@ pub fn parse(arena: Allocator, text: []const u8) !Incoming {
     return .other;
 }
 
-/// The running server's version. Older replies may omit it.
-pub fn serverVersion(payload: json.Value) []const u8 {
-    const version = model.str(model.get(payload, "rex_version")) orelse return "";
-    return std.mem.trim(u8, version, " \t\r\n");
+/// What `server.version` says of the running server (#620). Older replies may omit any of it:
+/// "" for a text it does not say, null for an API revision it does not.
+pub const ServerBuild = struct {
+    version: []const u8 = "",
+    commit: []const u8 = "",
+    /// As `darwin_arm64` or `linux_amd64`.
+    platform: []const u8 = "",
+    /// The server's own API revision, not the one the welcome negotiated.
+    api_revision: ?i64 = null,
+};
+
+pub fn serverBuild(payload: json.Value) ServerBuild {
+    const trim = struct {
+        fn text(value: json.Value, name: []const u8) []const u8 {
+            const raw = model.str(model.get(value, name)) orelse return "";
+            return std.mem.trim(u8, raw, " \t\r\n");
+        }
+    };
+    const revision = model.int(model.get(payload, "api_revision")) orelse 0;
+    return .{
+        .version = trim.text(payload, "rex_version"),
+        .commit = trim.text(payload, "commit"),
+        .platform = trim.text(payload, "platform"),
+        .api_revision = if (revision > 0) revision else null,
+    };
 }
 
 // --- payload builders (JSON object text; caller frees) --------------------------------

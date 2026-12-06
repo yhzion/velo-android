@@ -1736,10 +1736,18 @@ test "server diagnostics follow the current welcome and never require a version 
     try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
     try testing.expectEqual(@as(i64, 22), (try recorder.lastValue(a, "controlApiRevision")).integer);
     try testing.expect(try recorder.lastValue(a, "serverVersion") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverCommit") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverApiRevision") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverPlatform") == .null);
+    // What every server checked answers (#620): its commit, its own API revision and its platform too.
     try answer(core, try requestId(core, protocol.methods.serverVersion, ""),
-        \\{"rex_version":"1.0.1","api_revision":31}
+        \\{"rex_version":"1.0.1","platform":"darwin_arm64","commit":"fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0","built_at":"2026-12-03T16:50:04Z","dirty":false,"api_revision":31}
     );
     try testing.expectEqualStrings("1.0.1", try recorder.lastString(a, "serverVersion"));
+    try testing.expectEqualStrings("fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0", try recorder.lastString(a, "serverCommit"));
+    try testing.expectEqualStrings("darwin_arm64", try recorder.lastString(a, "serverPlatform"));
+    try testing.expectEqual(@as(i64, 31), (try recorder.lastValue(a, "serverApiRevision")).integer);
+    // The negotiated revision is the one Velo sent, not the server's.
     try testing.expectEqual(@as(i64, 22), (try recorder.lastValue(a, "controlApiRevision")).integer);
 
     core.lock.lock();
@@ -1752,6 +1760,9 @@ test "server diagnostics follow the current welcome and never require a version 
     const version_request = try requestId(core, protocol.methods.serverVersion, "");
     try answerError(core, version_request, "method_not_found");
     try testing.expect(try recorder.lastValue(a, "serverVersion") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverCommit") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverApiRevision") == .null);
+    try testing.expect(try recorder.lastValue(a, "serverPlatform") == .null);
     try testing.expect(try recorder.lastValue(a, "controlApiRevision") == .null);
     try testing.expectEqualStrings("connected", try recorder.lastString(a, "status"));
     try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
