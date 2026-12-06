@@ -365,8 +365,10 @@ fn splitSide(direction: SplitDirection) []const u8 {
     return if (direction == .above or direction == .left) "before" else "after";
 }
 
-/// `session.new_split`: insert and focus one shell on the chosen side of the anchor.
-pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection) Allocator.Error![]u8 {
+/// `session.new_split`: insert and focus one shell on the chosen side of the anchor,
+/// started in `cwd` when it is given. Without one the server starts the shell in the
+/// account's home directory.
+pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);
     defer b.deinit();
     b.begin();
@@ -375,7 +377,7 @@ pub fn newSplit(gpa: Allocator, session: Id, anchor_block: Id, direction: SplitD
     b.field("direction", splitAxis(direction));
     b.field("side", splitSide(direction));
     b.key("layout");
-    shellLayout(&b, null);
+    shellLayout(&b, cwd);
     b.fieldValue("focus", true);
     b.end();
     return b.finish();

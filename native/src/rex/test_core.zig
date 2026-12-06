@@ -16221,3 +16221,121 @@ test "Core: a host that never said Velo is on screen opens nothing (#559)" {
     try expectReply(core, "1", "refused");
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
 }
+
+test "Core: a new split starts where the anchor pane's shell last reported it was (#646)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const term = "\"" ++ term_block ++ "\"";
+    const split_method = protocol.methods.newSplit;
+    const prefix = "{\"session_id\":\"session:a\",\"anchor_id\":" ++ term ++ ",";
+    const shell = "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+
+    // The pane is asked first. With no report and nothing known, the server starts in the home directory.
+    core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"right\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, split_method));
+    try answer(core, try requestId(core, pwd_method, term), "{}");
+    try expectRequest(core, split_method, prefix ++ "\"direction\":\"horizontal\",\"side\":\"after\"," ++ shell ++ "}},\"focus\":true}");
+
+    // A pwd error with nothing known still splits without cwd and reports no error.
+    core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"below\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, split_method));
+    try answerError(core, try requestId(core, pwd_method, term), "not_found");
+    try expectRequest(core, split_method, prefix ++ "\"direction\":\"vertical\",\"side\":\"after\"," ++ shell ++ "}},\"focus\":true}");
+
+    // With no report, the directory Velo keeps as ~/… goes absolute: the server does not expand `~`.
+    try answer(core, try requestId(core, process_method, term),
+        \\{"last_exit":null,"foreground":{"name":"zsh","cwd":"/fixture/home/src/app"},"home":"/fixture/home"}
+    );
+    core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"left\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, split_method));
+    try answer(core, try requestId(core, pwd_method, term), "{}");
+    try expectRequest(core, split_method, prefix ++ "\"direction\":\"horizontal\",\"side\":\"before\"," ++ shell ++ ",\"options\":{\"cwd\":\"/fixture/home/src/app\"}}},\"focus\":true}");
+
+    // A plain reported path wins over what Velo keeps for the pane.
+    core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"right\"}");
+    try answer(core, try requestId(core, pwd_method, term), "{\"pwd\":\"/tmp\"}");
+    try expectRequest(core, split_method, prefix ++ "\"direction\":\"horizontal\",\"side\":\"after\"," ++ shell ++ ",\"options\":{\"cwd\":\"/tmp\"}}},\"focus\":true}");
+
+    // A report as a file URL is decoded and wins over the kept directory.
+    core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"above\"}");
+    try answer(core, try requestId(core, pwd_method, term),
+        \\{"pwd":"file://localhost/tmp/my%20dir","owner":{"pid":7,"name":"zsh"}}
+    );
+    try expectRequest(core, split_method, prefix ++ "\"direction\":\"vertical\",\"side\":\"before\"," ++ shell ++ ",\"options\":{\"cwd\":\"/tmp/my dir\"}}},\"focus\":true}");
+
+    // A pane whose pwd call fails falls back to its kept directory and reports no error.
+    core.command("{\"op\":\"split\",\"block\":" ++ term ++ ",\"dir\":\"below\"}");
+    try answerError(core, try requestId(core, pwd_method, term), "not_found");
+    try expectRequest(core, split_method, prefix ++ "\"direction\":\"vertical\",\"side\":\"after\"," ++ shell ++ ",\"options\":{\"cwd\":\"/fixture/home/src/app\"}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 6), queued(core, split_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a split uses an unfocused or floating anchor's directory and skips pwd for an unknown pane (#646)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const split_method = protocol.methods.newSplit;
+    const shell = "\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+
+    // Focused tiled terminal `block:a`, unfocused tiled terminal `block:b`, non-terminal `block:web`,
+    // and floating terminal `block:f`.
+    try answer(core, try shownAttachId(core),
+        \\{"view":{"session_id":"session:a","revision":1,"active_window_id":"w","windows":[
+        \\ {"window_id":"w","focused_block_id":"block:a","layers":[
+        \\  {"kind":"tiled","layer_id":"layer:t","bounds":[0,0,1,1],
+        \\   "layout":{"rect":[0,0,1,1],"split":{"direction":"horizontal","ratio":0.5,
+        \\    "before":{"rect":[0,0,0.5,1],"block_id":"block:a"},
+        \\    "after":{"rect":[0.5,0,0.5,1],"split":{"direction":"vertical","ratio":0.5,
+        \\     "before":{"rect":[0.5,0,0.5,0.5],"block_id":"block:b"},
+        \\     "after":{"rect":[0.5,0.5,0.5,0.5],"block_id":"block:web"}}}}},
+        \\   "blocks":[
+        \\    {"block_id":"block:a","creator_name":"com.superlogical.terminal"},
+        \\    {"block_id":"block:b","creator_name":"com.superlogical.terminal"},
+        \\    {"block_id":"block:web","creator_name":"com.example.browser"}]},
+        \\  {"kind":"floating","layer_id":"layer:f","bounds":[0.15,0.15,0.7,0.7],
+        \\   "layout":{"rect":[0.15,0.15,0.7,0.7],"block_id":"block:f"},
+        \\   "blocks":[{"block_id":"block:f","creator_name":"com.superlogical.terminal"}]}]}]}}
+    );
+    try answer(core, try requestId(core, process_method, "\"block:a\""),
+        \\{"foreground":{"name":"zsh","cwd":"/home/alice/a"},"home":"/home/alice"}
+    );
+    try answer(core, try requestId(core, process_method, "\"block:b\""),
+        \\{"foreground":{"name":"zsh","cwd":"/home/alice/b"},"home":"/home/alice"}
+    );
+    try answer(core, try requestId(core, process_method, "\"block:f\""),
+        \\{"foreground":{"name":"zsh","cwd":"/tmp/float"},"home":"/home/alice"}
+    );
+
+    // Splitting the unfocused pane asks its own pwd and falls back to its own directory, not the focused pane's.
+    core.command("{\"op\":\"split\",\"block\":\"block:b\",\"dir\":\"below\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, split_method));
+    try testing.expectError(error.NoSuchRequest, requestId(core, pwd_method, "\"block:a\""));
+    try answer(core, try requestId(core, pwd_method, "\"block:b\""), "{}");
+    try expectRequest(core, split_method, "{\"session_id\":\"session:a\",\"anchor_id\":\"block:b\",\"direction\":\"vertical\",\"side\":\"after\"," ++ shell ++ ",\"options\":{\"cwd\":\"/home/alice/b\"}}},\"focus\":true}");
+
+    // Splitting a floating pane asks its pwd and uses what it answers.
+    core.command("{\"op\":\"split\",\"block\":\"block:f\",\"dir\":\"right\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, split_method));
+    try answer(core, try requestId(core, pwd_method, "\"block:f\""), "{\"pwd\":\"/tmp\"}");
+    try expectRequest(core, split_method, "{\"session_id\":\"session:a\",\"anchor_id\":\"block:f\",\"direction\":\"horizontal\",\"side\":\"after\"," ++ shell ++ ",\"options\":{\"cwd\":\"/tmp\"}}},\"focus\":true}");
+
+    // A non-terminal block and an unknown block skip pwd and split immediately without cwd.
+    const pwd_count = queued(core, pwd_method);
+    core.command("{\"op\":\"split\",\"block\":\"block:web\",\"dir\":\"right\"}");
+    try expectRequest(core, split_method, "{\"session_id\":\"session:a\",\"anchor_id\":\"block:web\",\"direction\":\"horizontal\",\"side\":\"after\"," ++ shell ++ "}},\"focus\":true}");
+    core.command("{\"op\":\"split\",\"block\":\"block:missing\",\"dir\":\"left\"}");
+    try expectRequest(core, split_method, "{\"session_id\":\"session:a\",\"anchor_id\":\"block:missing\",\"direction\":\"horizontal\",\"side\":\"before\"," ++ shell ++ "}},\"focus\":true}");
+    try testing.expectEqual(pwd_count, queued(core, pwd_method));
+
+    // A dropped link while pwd is in flight frees the pending split and sends nothing stale.
+    core.command("{\"op\":\"split\",\"block\":\"block:f\",\"dir\":\"above\"}");
+    const stale_id = try requestId(core, pwd_method, "\"block:f\"");
+    try reconnect(core, me);
+    try answer(core, stale_id, "{\"pwd\":\"/tmp\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, split_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}

@@ -46,7 +46,7 @@ Tap a file path, and Velo copies that file from the server and hands it to the a
 
 ## One layout per shape
 
-Rex keeps the split, so you pick the direction that suits the way you hold the phone. Side by side uses the width of an unfolded Fold, or of any phone turned on its side. Stacked gives each pane the full width when the phone stands upright. Drag the divider to resize either way. Fold the phone and the tab moves to the cover screen, where a fast spread fills the screen too.
+Rex keeps the split, so you pick the direction that suits the way you hold the phone. Side by side uses the width of an unfolded Fold, or of any phone turned on its side. Stacked gives each pane the full width when the phone stands upright. Drag the divider to resize either way. A new split starts in the directory of the pane you split from. Fold the phone and the tab moves to the cover screen, where a fast spread fills the screen too.
 
 <p align="center">
   <img src="docs/media/layout-unfolded-stacked.png" width="265" alt="The unfolded Fold held upright: the code pane above the game pane, with the key bar at the bottom.">
