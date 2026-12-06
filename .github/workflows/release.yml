@@ -176,16 +176,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Only the changelog and its script, from the commit the build job checked and built.
+      # The commit the build job checked and built, whole. No sparse checkout (#617): the non-cone mode writes
+      # core.sparseCheckout=true to .git/config, and the next job's `git sparse-checkout disable` writes false only to
+      # config.worktree, which checkout then stops reading. The runner's single work folder would keep the three files.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.commit }}
           persist-credentials: false
-          sparse-checkout: |
-            CHANGELOG.md
-            .github/scripts/changelog.sh
-            .github/scripts/update-manifest.sh
-          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
