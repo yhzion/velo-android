@@ -341,4 +341,43 @@ class HostStoreTest {
         store.setRemoteDisconnected("remote:gone", true)
         assertEquals(before, prefs.all)
     }
+
+    @Test
+    fun mutedTabsPersistByUrlSurviveDisconnectAndLeaveWithARemovedRemote() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        store.saveMutedTabsText("https://WORKSTATION.tailnet.example:443/", """["window:1"]""")
+        store.saveMutedTabsText(mac, """["window:2"]""")
+
+        store.setRemoteDisconnected(w.id, true)
+        store.renameRemote(w.id, "desk")
+        assertEquals("""["window:1"]""", HostStore(prefs).mutedTabsText(workstation))
+
+        store.removeRemote(w.id)
+        assertNull(HostStore(prefs).mutedTabsText(workstation))
+        assertEquals("""["window:2"]""", HostStore(prefs).mutedTabsText(mac))
+    }
+
+    @Test
+    fun aSavedRemoteIsFoundByItsIdOrByAnySpellingOfItsUrlOnlyWhileItIsSaved() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        assertEquals(w, store.findRemote(w.id))
+        assertEquals(w, store.findRemote("https://WORKSTATION.tailnet.example:443/"))
+        assertNull(store.findRemote("remote:none"))
+        assertNull(store.findRemote(mac))
+
+        // The same store reads the list again after each change.
+        store.renameRemote(w.id, "desk")
+        assertEquals("desk", store.findRemote(workstation)?.label)
+        val m = store.saveRemote("mac", mac)!!
+        assertEquals(m, store.findRemote(mac))
+        store.removeRemote(w.id)
+        assertNull(store.findRemote(w.id))
+        assertNull(store.findRemote(workstation))
+        assertEquals(m, store.findRemote(mac))
+    }
 }

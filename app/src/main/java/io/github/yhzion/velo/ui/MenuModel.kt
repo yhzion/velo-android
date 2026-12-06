@@ -85,9 +85,11 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+enum class TabAction { Rename, MarkUnread, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
 
 internal const val MarkUnreadCommand = "Mark as Unread"
+internal const val MuteTabCommand = "Mute"
+internal const val UnmuteTabCommand = "Unmute"
 
 const val MoveTabForwardCommand = "Move Tab Forward"
 const val MoveTabBackwardCommand = "Move Tab Backward"
@@ -96,11 +98,12 @@ const val MoveTabBackwardCommand = "Move Tab Backward"
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
- * Home Screen ([homeScreenItem]).
+ * Home Screen ([homeScreenItem]). [muted] switches Mute to Unmute (#644).
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, muted: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
     MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
+    MenuItem(if (muted) TabAction.Unmute else TabAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
     MenuItem(TabAction.MoveForward, MoveTabForwardCommand, connected && forward),
     MenuItem(TabAction.MoveBackward, MoveTabBackwardCommand, connected && backward),
     if (transfer && connected) MenuItem(TabAction.Transfer, "Move to Session…", true) else null,
@@ -140,6 +143,8 @@ sealed interface PaneAction {
     /** Gives every tiled pane of the tab the same area (#324); the core computes the ratios. */
     data object Balance : PaneAction
     data object MarkUnread : PaneAction
+    data object Mute : PaneAction
+    data object Unmute : PaneAction
     data object Copy : PaneAction
     data object Paste : PaneAction
     data object Compose : PaneAction
@@ -157,7 +162,7 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
 /**
  * A pane's menu (long press on it, the rail's `…`). Closing its only pane also ends the tab.
  * Without a [connected] server the items that send it a command stay listed and are disabled;
- * Mark as Unread, Copy and the text size, which this phone does alone, stay enabled. The move items follow
+ * Mark as Unread, Mute/Unmute, Copy and the text size, which this phone does alone, stay enabled. The move items follow
  * Float or Dock: [canMoveToTab] lists `Move Pane to Tab…` (its caller has a picker for it and
  * somewhere to move the pane to), and [canMoveToNewTab] lists `Move Pane to New Tab`. A floating
  * pane alone in its tab has `Restore Pane in New Tab` for that, so it is not listed twice.
@@ -170,7 +175,7 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
-    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
+    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, muted: Boolean = false,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -190,6 +195,7 @@ fun paneMenu(
     },
     if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !tabZoomed) else null,
     MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
+    MenuItem(if (muted) PaneAction.Unmute else PaneAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),

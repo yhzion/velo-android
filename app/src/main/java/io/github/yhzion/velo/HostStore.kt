@@ -1,6 +1,7 @@
 package io.github.yhzion.velo
 
 import android.content.SharedPreferences
+import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.remoteLabel
@@ -20,6 +21,23 @@ class HostStore(private val prefs: SharedPreferences) {
         val text = prefs.getString(REMOTES, null) ?: return emptyList()
         return runCatching { json.decodeFromString(remoteList, text) }.getOrNull() ?: emptyList()
     }
+
+    /** The saved remotes as last read, with the text they were read from. */
+    private var remotesRead: Pair<String?, List<Remote>>? = null
+
+    /**
+     * The saved remote [remote] names, by its id or by its URL however it is spelled ([remoteWithUrl]);
+     * null when no saved remote does, as for one that was removed. The list is read again only when
+     * its text changed: the sidebar asks for every tab it lists.
+     */
+    internal fun findRemote(remote: String): Remote? {
+        val text = prefs.getString(REMOTES, null)
+        val saved = remotesRead?.takeIf { it.first == text }?.second ?: remotes().also { remotesRead = text to it }
+        return saved.firstOrNull { it.id == remote } ?: remoteWithUrl(saved, remote)
+    }
+
+    /** The tabs muted on the saved remotes (#644): one for this store, so every reader and writer sees the same state. */
+    val mutedTabs = MutedTabs(this)
 
     /**
      * Save a remote at [url] (kept in its usable spelling, [hostKey]) under [label], or under the
@@ -91,6 +109,7 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(SESSION + key(gone.url))
             .remove(ACTIVITY_READ + key(gone.url))
             .remove(MANUAL_UNREAD + key(gone.url))
+            .remove(MUTED_TABS + key(gone.url))
             .apply()
     }
 
@@ -103,6 +122,9 @@ class HostStore(private val prefs: SharedPreferences) {
 
     internal fun manualUnread(url: String): String? = prefs.getString(MANUAL_UNREAD + key(url), null)
     internal fun saveManualUnread(url: String, value: String) = prefs.edit().putString(MANUAL_UNREAD + key(url), value).apply()
+
+    internal fun mutedTabsText(url: String): String? = prefs.getString(MUTED_TABS + key(url), null)
+    internal fun saveMutedTabsText(url: String, value: String?) = prefs.edit().putString(MUTED_TABS + key(url), value).apply()
 
     fun lastSession(url: String): String? = prefs.getString(SESSION + key(url), null)
     fun saveLastSession(url: String, id: String?) = prefs.edit().putString(SESSION + key(url), id).apply()
@@ -138,6 +160,7 @@ class HostStore(private val prefs: SharedPreferences) {
         const val TOKEN = "token:"
         const val ACTIVITY_READ = "activityRead:"
         const val MANUAL_UNREAD = "manualUnread:"
+        const val MUTED_TABS = "mutedTabs:"
         const val SESSION = "session:"
         const val ACTIVE = "active"
         const val HOME = "home"
