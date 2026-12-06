@@ -275,6 +275,8 @@ data class PaletteUnits(
     val removable: Boolean,
     val connected: Boolean,
     val session: Boolean,
+    /** Undo Close can be asked for now: the server holds what a person closed last (#631). */
+    val canUndoClose: Boolean = false,
     val tab: Boolean,
     val pane: Boolean,
     val paneCount: Int,
@@ -328,6 +330,8 @@ sealed interface PaletteAction {
     /** Swap the focused pane with its neighbour on that side. */
     data class MovePane(val direction: PaneDirection) : PaletteAction
     data object ClosePane : PaletteAction
+    /** Ask the server for what a person closed last back, with its programs running (#631). */
+    data object UndoClose : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
     data object TextLarger : PaletteAction
@@ -398,6 +402,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
+        MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

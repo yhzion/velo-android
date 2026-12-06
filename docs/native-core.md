@@ -335,7 +335,7 @@ pub const Intent = union(enum) {
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
-/// moveSession{session,before?}, closeSession{session}, renameSession{session,label},
+/// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
 /// renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// hostsPut{id,label,url}, hostsRemove{id}, park, fence{prefix?}. An unknown op, or one
@@ -382,8 +382,18 @@ Answers measured the same at every revision from 22 to 37: `server.version`, `se
 `session.view`, `session.new_window`, `block.close`, `session.destroy`, `session.list`, `session.bootstrap` (shape).
 Between the API 31 and API 37 servers the other documented changes are additive (`tailscale.outbound`, `layer_id` on
 blocks and targets) apart from one rename: `block.close`, `session.close_window` and `session.destroy` take
-`undoable_for_secs` (0 to 600) in place of `undoable`. Velo sends neither. Whether a 37 server still takes `undoable`
-was not tried.
+`undoable_for_secs` (0 to 600) in place of `undoable`. Velo selects the field from the negotiated revision, not the
+server's maximum. The following compatibility measurements used **hello 22** on both servers:
+
+| Call at hello 22 | stable 1.0.1 (API 31) | preview 1.0.2-preview.1 (API 37) |
+|---|---|---|
+| `block.close` `{session_id, block_id, keep_last: true, undoable: true}` | Held. The block leaves the view. `client.undo_close` answers `{session_id, window_id, block_id}` with the **same IDs**, and the block is back in the view. | Same. |
+| `block.close` with `undoable_for_secs: 60` (a number) | Field ignored: the block closes at once (`block_closed` is sent at once), and `client.undo_close` answers `not_found` 404 "nothing to undo". | Held for the given seconds; undo works. |
+| `block.close` with `undoable: 60` (a number) | `bad_request` 400: "json: cannot unmarshal number into Go struct field BlockCloseInput.undoable of type bool". | Accepted, but nothing is held: close is final. |
+
+Velo sends `undoable: true` at revisions 20–32 and `undoable_for_secs: 60` at revision 33 or later. Below 20 it
+sends an ordinary close and offers no undo. The boolean hold ended after 60.1 s on both servers at hello 22. Only
+the connection that requested a hold can undo it; Velo never retries a close to discover the right field.
 
 Consequences for Velo:
 
@@ -393,7 +403,7 @@ Consequences for Velo:
   need `server.version` or `help.all` to tell servers apart.
 - The composer's single `terminal.input` call (#625) needs 35. Reading only the live screen with `area` (#624) needs 37.
   Announce the highest revision a shipped feature uses and no higher: a revision Velo announces but does not handle
-  changes what the server sends. 36 adds fields to `block_created` and `block_closed`; `Core.handleEvent` drops both kinds (the view follows `session_view_changed`), so nothing Velo reads changes.
+  changes what the server sends. 36 adds fields to `block_created` and `block_closed`; `Core.handleEvent` reads only `block_closed`'s `block_id` (the end of a kept close's hold, #631) and drops `block_created` (the view follows `session_view_changed`), so nothing else Velo reads changes.
 - Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
   followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
 
@@ -524,13 +534,13 @@ Behaviour:
   request is on its way, nor before a view is as new as its answer (`Core.floating`, #573,
   below at the tear-off); dock →
   `session.move_block` beside the window's focused tiled block (or first tiled block);
-  zoom/unzoom → `session.zoom_block`; close → `block.close`; focus →
+  zoom/unzoom → `session.zoom_block`; close → `block.close` with the negotiated hold; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
   directory the tab shows (#351, #354); newSession →
   `session.create` (one shell window) then `session.attach` to its answer;
-  selectWindow → `session.focus_window`; closeWindow → `session.close_window`;
-  closeSession → `session.destroy`; renameSession → `session.set_label`; renameWindow →
+  selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
+  both with the negotiated hold; renameSession → `session.set_label`; renameWindow →
   `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
   sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes. The Android
   appearance preference is local to the UI; the core receives no setting or server request when it
@@ -665,6 +675,29 @@ Behaviour:
     `ratio`; retab → the new tab flow, then `session.set_window_label` with `label` and
     `session.move_window` before `before`, each when given. An Undo, and the next move,
     end what can be undone: an Undo has no redo.
+- Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, the core uses
+  `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
+  running outside the view. `client.undo_close` on the same control connection restores the original IDs.
+  The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
+  sweep, and a dock tab's temporary anchor. The core keeps the last such close (`Core.kept_close`) and
+  writes `undoCloseAvailable` in the state's scalars (after `canTransferWindow`): true from the moment
+  the close is queued, false again when the undo was sent, when the close or the undo is answered with
+  an error (`not_found`: nothing is held, and nothing is said), when each block the server held sent
+  `block_closed` (at the end of the hold; a tab's blocks are taken from the view the core holds for its
+  session), when their session is destroyed (a session kept for an undo is destroyed to every client all
+  the same, so its own event ends nothing), and when the link ends (`clearLink`: a new connection's
+  history is empty). A destroyed session sends no `block_closed`, nor does a tab whose blocks the core
+  does not know: a kept close also ends `undo_hold_ms` (61 s) after it was queued, the writer waking
+  once for it (`Core.watchLink`).
+  - `{"op":"undoClose"}` sends `client.undo_close` with `{}` and offers nothing from then on, whatever the
+    answer (there is no redo). A successful answer names the session, window and block that came back.
+    A destroyed session comes back attached to no client, and at revision 22 no event says it is back: the
+    core asks for the list again, whose answer attaches it, and shows it again when it was the session
+    shown and the person chose no other session since (`Core.explicit_selects`, `Core.undo_show`). The
+    request's pending entry (`UndoAsk`) carries all of that itself: a close made after the undo was
+    asked for replaces the kept one, and the answer leaves that one as it is, on success and on error.
+    A returned pane's data stream opens again as any view change opens one
+    (`reconcile` → `createEntry` → `data.connect`).
 - Split sizes. Both ops send `session.resize_pane` (`protocol.resizePane`: `session_id`,
   `direction`, `before_block_id`, `after_block_id`, `ratio`). The server moves the
   innermost split in `direction` that has `before` on its left or top side and `after` on
@@ -700,7 +733,8 @@ Behaviour:
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or
   `closeSession` answered `not_found` or `session_not_found` (the target is gone, which
-  is what was asked for); a `session.attach` answered `session_not_found` (the session
+  is what was asked for); a `client.undo_close` answered `not_found` (#631, nothing is held);
+  a `session.attach` answered `session_not_found` (the session
   went while this client did not see it: its row goes and the core picks, see below);
   and a failed view request of a followed session. Any other error of the attach of the
   session shown is reported, and then no session is selected and none is shown in its

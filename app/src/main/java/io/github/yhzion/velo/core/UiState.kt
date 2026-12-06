@@ -29,6 +29,8 @@ data class UiState(
     /** The remote's ports this phone forwards (#226), in the order they were made. */
     val forwards: List<ForwardInfo> = emptyList(),
     val canTransferWindow: Boolean = false,
+    /** True while Undo Close can ask the server for what a person closed last back (#631): the server holds it still, on this connection. */
+    val undoCloseAvailable: Boolean = false,
     val serverVersion: String? = null,
     val controlApiRevision: Long? = null,
 ) {
@@ -125,6 +127,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var server = base?.server
         var account = base?.account
         var canTransferWindow = base?.canTransferWindow
+        var undoCloseAvailable = base?.undoCloseAvailable
         var serverVersion = base?.serverVersion
         var controlApiRevision = base?.controlApiRevision
         var session = base?.session
@@ -146,6 +149,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "server" -> server = decodeStringElement(descriptor, i)
                 "account" -> account = decodeStringElement(descriptor, i)
                 "canTransferWindow" -> canTransferWindow = decodeBooleanElement(descriptor, i)
+                "undoCloseAvailable" -> undoCloseAvailable = decodeBooleanElement(descriptor, i)
                 "serverVersion" -> serverVersion = decodeSerializableElement(descriptor, i, idSerializer)
                 "controlApiRevision" -> controlApiRevision = decodeSerializableElement(descriptor, i, revisionSerializer)
                 "session" -> session = decodeSerializableElement(descriptor, i, idSerializer)
@@ -166,6 +170,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         UiState(status = requireNotNull(status), server = requireNotNull(server),
             account = requireNotNull(account), session = session, window = window, focused = focused,
             canTransferWindow = requireNotNull(canTransferWindow),
+            undoCloseAvailable = requireNotNull(undoCloseAvailable),
             serverVersion = serverVersion, controlApiRevision = controlApiRevision,
             sessions = requireNotNull(sessions), windows = requireNotNull(windows), blocks = requireNotNull(blocks),
             forwards = requireNotNull(forwards))
@@ -181,6 +186,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
         private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow",
+            "undoCloseAvailable",
             "serverVersion", "controlApiRevision")
             .fold(0) { mask, name -> mask or (1 shl fields.getElementIndex(name)) }
     }

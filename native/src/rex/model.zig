@@ -445,6 +445,9 @@ pub const UiState = struct {
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     can_transfer_window: bool = false,
+    /// True while `undoClose` can ask the server for what a person closed last back (#631):
+    /// the server holds it still, on this control connection.
+    undo_close_available: bool = false,
     /// The running server's version; null until the server says, and while not connected.
     server_version: ?[]const u8 = null,
     /// The control API revision negotiated with the server; null until known, and while not connected.
@@ -471,7 +474,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, account,
+/// {status, server, account, canTransferWindow, undoCloseAvailable, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
@@ -564,6 +567,8 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.account);
     try jw.objectField("canTransferWindow");
     try jw.write(state.can_transfer_window);
+    try jw.objectField("undoCloseAvailable");
+    try jw.write(state.undo_close_available);
     try jw.objectField("serverVersion");
     try writeOptString(jw, state.server_version);
     try jw.objectField("controlApiRevision");

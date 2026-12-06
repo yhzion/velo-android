@@ -54,7 +54,7 @@ import org.robolectric.annotation.GraphicsMode
  * The scenes of the screens no board draws (#174: the rail's window wheel, the overview, its drum, a pane move and a
  * zoomed tab's minimap) must say what [Heard] lists, so that a scene which did not draw its screen fails. The drum
  * says nothing, so its cards' name tags in the unmerged tree show it was drawn. So must the scenes of their other states
- * (#188): the grid's close that waits for Undo, a move of a tab's only pane, a move's notice, the minimap's picker with
+ * (#188): the grid with a tab's card closed, a move of a tab's only pane, a move's notice, the minimap's picker with
  * a pane under a floating one, which the scan opens by a tap first ([Taps]), and the hardware keys' pane picker.
  *
  * Each scene is scanned as drawn, then after each page its lists scroll ([ScrollSweep], #276), so a node below the fold
@@ -164,9 +164,7 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         // The session strip shows over the drum too (#510): its chips say their selection, the cards still do not.
         MustHear("workspace-drum", "a card's selection", heard = false) { it.parts.lastOrNull() in setOf("Selected", "Not selected") && !it.node.startsWith("strip-chip-") },
         MustHear("workspace-drum", "the session strip's remote") { it.parts.size == 1 && it.parts[0].startsWith("Remote ") },
-        // The other states (#188). The grid's close says Undo is there, and Undo is a button of its own.
-        MustHear("workspace-overview-grid", "the close that waits for Undo") { it.parts.size == 1 && it.parts[0].endsWith(". Undo is available") },
-        MustHear("workspace-overview-grid", "the close's Undo") { it.parts == listOf("Undo") },
+        // The other states (#188).
         MustHear("workspace-overview-grid", "a tab's card, not selected") { it.parts.size == 2 && it.parts[1] == "Not selected" && !it.parts[0].startsWith("Session ") },
         // The moved pane's tab closes with it, and the New Tab card cannot take a pane that is alone already.
         MustHear("workspace-pane-move-alone", "the card of the tab the move closes") { it.parts.size == 2 && it.parts[1] == "Tab closes" },

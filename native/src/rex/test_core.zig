@@ -4934,16 +4934,22 @@ test "Core: a close that finds its target gone reports no error" {
     const a = arena.allocator();
     const core = try following(&recorder, a);
     defer core.destroy();
+    undoWelcome(core, 31);
     const states = recorder.states.items.len;
 
     // Measured: a window closed twice answers `not_found`, a destroyed session `session_not_found`.
     core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    // Each close says an undo can be asked for until its answer says nothing was closed (#631).
+    try testing.expectEqual(states + 1, recorder.states.items.len);
+    try testing.expectEqual(true, model.boolean(try recorder.lastValue(a, "undoCloseAvailable")).?);
     try answerError(core, (try pendingId(core, .close)) orelse return error.NoCloseRequest, "not_found");
     core.command("{\"op\":\"closeSession\",\"session\":\"session:b\"}");
     try answerError(core, (try pendingId(core, .close)) orelse return error.NoCloseRequest, "session_not_found");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
-    // Nor does it change the state: the status stays `connected`.
-    try testing.expectEqual(states, recorder.states.items.len);
+    // Each answer ends what its close kept: two states more, and none can be undone again.
+    try testing.expectEqual(states + 4, recorder.states.items.len);
+    try testing.expectEqual(false, model.boolean(try recorder.lastValue(a, "undoCloseAvailable")).?);
+    // The status stays `connected`.
     try testing.expectEqualStrings("connected", try recorder.lastStatus(a));
 
     // Any other failure of a close is the user's to know, and so is a rename that fails.
@@ -15584,4 +15590,730 @@ test "Core: a host that never said Velo is on screen opens nothing (#559)" {
     try openRequested(core, "1", "https://example.com/", from_pane);
     try expectReply(core, "1", "refused");
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+}
+
+// ------------------------------------------------------- undo a close on the server (#631)
+//
+// A close a person made goes out with `undoable: true`: the server keeps what it closed
+// running, out of every view, for `client.undo_close`, on the same control connection. The
+// core keeps the last such close alone, and the state says whether an undo can be asked for
+// (`undoCloseAvailable`). The closes Velo makes itself are final and keep nothing. The event
+// and answer shapes are the ones measured on 1.0.1 and 1.0.2-preview.1 at hello 22.
+
+const undo_method = protocol.methods.clientUndoClose;
+
+fn undoWelcome(core: *Core, comptime revision: u8) void {
+    core.receive(std.fmt.comptimePrint("{{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{{\"id\":\"client:me\"}},\"api_revision\":{d}}}", .{revision}));
+}
+
+/// A core that shows `session:a` and follows `session:b` and `session:c`, each with one tab
+/// of one pane.
+fn threeShown(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try bootstrappedList(recorder, a, &.{ "a", "b", "c" });
+    errdefer core.destroy();
+    undoWelcome(core, 37);
+    const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    try answerAttach(core, own);
+    // A session that is not shown is followed: its view is read once its attach is answered.
+    inline for (.{ "b", "c" }) |name| {
+        const session = "session:" ++ name;
+        const tab = "window:" ++ name ++ "1";
+        const block = "block:" ++ name ++ "1";
+        const view = try tabsView(a, session, 1, tab, &.{.{ .window = tab, .blocks = &.{block}, .focused = block }}, false);
+        try answerAttach(core, view);
+        try answer(core, try requestId(core, view_method, "\"session_id\":\"" ++ session ++ "\""), view);
+    }
+    return core;
+}
+
+/// Whether the state published last says an undo can be asked for (#631).
+fn undoOffered(recorder: *Recorder, a: std.mem.Allocator) !bool {
+    return model.boolean(try recorder.lastValue(a, "undoCloseAvailable")) orelse error.NoFlag;
+}
+
+/// What the core keeps for an undo (#631), copied into `a`; null when nothing is kept.
+fn keptClose(core: *Core, a: std.mem.Allocator) !?struct { session: []const u8, blocks: [][]const u8, destroyed: bool, shown: bool, asked: bool } {
+    core.lock.lock();
+    defer core.lock.unlock();
+    const kept = core.kept_close orelse return null;
+    const blocks = try a.alloc([]const u8, kept.blocks.items.len);
+    for (blocks, kept.blocks.items) |*out, id| out.* = try a.dupe(u8, id);
+    return .{ .session = try a.dupe(u8, kept.session), .blocks = blocks, .destroyed = kept.destroyed, .shown = kept.shown, .asked = kept.undo_request != 0 };
+}
+
+/// The core keeps a close of `session` that follows `blocks` and destroyed no session, and
+/// was not undone yet; with a null `session`, nothing is kept.
+fn expectKept(core: *Core, a: std.mem.Allocator, session: ?[]const u8, blocks: []const []const u8) !void {
+    const kept = try keptClose(core, a);
+    if (session == null) return try testing.expect(kept == null);
+    try testing.expect(kept != null);
+    try testing.expectEqualStrings(session.?, kept.?.session);
+    try testing.expect(!kept.?.destroyed and !kept.?.asked);
+    try testing.expectEqual(blocks.len, kept.?.blocks.len);
+    for (blocks, kept.?.blocks) |want, got| try testing.expectEqualStrings(want, got);
+}
+
+test "undo close (#631): each close a person makes carries undoable, and the last one is what an undo asks for" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 31);
+    defer core.destroy();
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    try expectKept(core, a, null, &.{});
+
+    // A tab of a session that is not shown: kept with each block the followed view draws in it.
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b2\"}");
+    try expectRequest(core, "session.close_window",
+        \\{"session_id":"session:b","window_id":"window:b2","undoable":true}
+    );
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    try expectKept(core, a, "session:b", &.{ "block:b2", "block:b3" });
+    // Another tab takes its place: one undo at a time.
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try expectRequest(core, "session.close_window",
+        \\{"session_id":"session:b","window_id":"window:b1","undoable":true}
+    );
+    try expectKept(core, a, "session:b", &.{"block:b1"});
+
+    // A session: kept alone, as the server names no block for what it holds of one.
+    core.command("{\"op\":\"closeSession\",\"session\":\"session:b\"}");
+    try expectRequest(core, "session.destroy",
+        \\{"session_id":"session:b","undoable":true}
+    );
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    {
+        const kept = (try keptClose(core, a)).?;
+        try testing.expectEqualStrings("session:b", kept.session);
+        try testing.expect(kept.destroyed and !kept.shown and !kept.asked);
+        try testing.expectEqual(@as(usize, 0), kept.blocks.len);
+    }
+
+    // The last pane of a tab of the shown session, and a pane of it.
+    core.command("{\"op\":\"closeLastPane\",\"session\":\"session:a\",\"window\":\"window:a1\",\"block\":\"block:a1\"}");
+    try expectRequest(core, protocol.methods.closeBlock,
+        \\{"session_id":"session:a","block_id":"block:a1","keep_last":false,"undoable":true}
+    );
+    try expectKept(core, a, "session:a", &.{"block:a1"});
+    core.command("{\"op\":\"close\",\"block\":\"block:a1\"}");
+    try expectRequest(core, protocol.methods.closeBlock,
+        \\{"session_id":"session:a","block_id":"block:a1","keep_last":true,"undoable":true}
+    );
+    try expectKept(core, a, "session:a", &.{"block:a1"});
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): the undo goes out once on the same connection, and the answer ends it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 20);
+    defer core.destroy();
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b2\"}");
+    core.command("{\"op\":\"undoClose\"}");
+    try expectRequest(core, undo_method, "{}");
+    // Asked for: offered no more, whatever the answer.
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    try testing.expect((try keptClose(core, a)).?.asked);
+    core.command("{\"op\":\"undoClose\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, undo_method));
+
+    // Measured on 1.0.1: the answer names what came back, with the ids the close took.
+    try answer(core, try requestId(core, undo_method, "\"id\""),
+        \\{"session_id":"session:b","window_id":"window:b2","block_id":"block:b3"}
+    );
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    // Nothing kept: nothing is sent, and nothing is said.
+    core.command("{\"op\":\"undoClose\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, undo_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): not_found changes nothing and says nothing, and a close the server refuses keeps nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 31);
+    defer core.destroy();
+    // Measured on 1.0.1: with nothing to undo the call fails with `not_found`, 404.
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    core.command("{\"op\":\"undoClose\"}");
+    try answerError(core, try requestId(core, undo_method, "\"id\""), "not_found");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+
+    // Any other failure of the undo is the user's to know.
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    core.command("{\"op\":\"undoClose\"}");
+    try answerError(core, try requestId(core, undo_method, "\"id\""), "internal");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("internal", recorder.errors.items[0]);
+    try expectKept(core, a, null, &.{});
+
+    // A close the server did not make closed nothing: there is nothing to bring back.
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    try answerError(core, try requestId(core, "session.close_window", "\"window_id\":\"window:b1\""), "conflict");
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
+}
+
+test "undo close (#631): the block_closed of each kept block ends the undo with the last, and its session's end ends it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 31);
+    defer core.destroy();
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b2\"}");
+    // A block the server does not hold for the undo, and a kept one of another session: neither says the hold ended.
+    try sessionEvent(core, "session:b", "block_closed", "{\"block_id\":\"block:b1\"}");
+    try sessionEvent(core, "session:a", "block_closed", "{\"block_id\":\"block:b2\"}");
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    try expectKept(core, a, "session:b", &.{ "block:b2", "block:b3" });
+    // Measured on 1.0.1 at hello 22: `{block_id}` alone, 60 s after the close.
+    try sessionEvent(core, "session:b", "block_closed", "{\"block_id\":\"block:b2\"}");
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    try expectKept(core, a, "session:b", &.{"block:b3"});
+    try sessionEvent(core, "session:b", "block_closed", "{\"block_id\":\"block:b3\"}");
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    try expectKept(core, a, null, &.{});
+
+    // Another session going ends nothing of a kept pane; its own session going does.
+    core.command("{\"op\":\"close\",\"block\":\"block:a1\"}");
+    core.receive("{\"type\":\"event\",\"seq\":5,\"payload\":{\"type\":\"session_destroyed\",\"payload\":{\"session_id\":\"session:b\"}}}");
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    core.receive("{\"type\":\"event\",\"seq\":6,\"payload\":{\"type\":\"session_destroyed\",\"payload\":{\"session_id\":\"session:a\"}}}");
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): the destroyed session shown comes back attached to no client: the undo asks for the list, which attaches it and shows it again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 31);
+    defer core.destroy();
+    const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    core.command("{\"op\":\"closeSession\",\"session\":\"session:a\"}");
+    try testing.expect((try keptClose(core, a)).?.shown);
+    // Destroyed to every client all the same: the next session is shown. Its event is not the end of the hold.
+    core.receive("{\"type\":\"event\",\"seq\":5,\"payload\":{\"type\":\"session_destroyed\",\"payload\":{\"session_id\":\"session:a\"}}}");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    try answer(core, try requestId(core, "session.list", "\"id\""), "{\"sessions\":[{\"session_id\":\"session:b\",\"label\":\"b\"}]}");
+    // No session is left to follow: the one other is the session shown now.
+    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+
+    core.command("{\"op\":\"undoClose\"}");
+    try answer(core, try requestId(core, undo_method, "\"id\""), "{\"session_id\":\"session:a\",\"window_id\":\"window:a1\",\"block_id\":\"block:a1\"}");
+    // Measured: at revision 22 no event says the session is back. The list is asked for, and its answer attaches it.
+    const attaches = queuedFor(core, "session.attach", "session:a");
+    try answer(core, try requestId(core, "session.list", "\"id\""), "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"}]}");
+    try testing.expectEqual(attaches + 1, queuedFor(core, "session.attach", "session:a"));
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try answerAttach(core, own);
+    try testing.expectEqualStrings("window:a1", try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 1), counts(core).follows);
+    try testing.expectEqual(@as(usize, 1), queued(core, undo_method));
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): a destroyed session that was not shown comes back listed and attached, and the shown one stays" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 31);
+    defer core.destroy();
+    core.command("{\"op\":\"closeSession\",\"session\":\"session:b\"}");
+    try testing.expect(!(try keptClose(core, a)).?.shown);
+    core.receive("{\"type\":\"event\",\"seq\":5,\"payload\":{\"type\":\"session_destroyed\",\"payload\":{\"session_id\":\"session:b\"}}}");
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    try answer(core, try requestId(core, "session.list", "\"id\""), "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}");
+    try testing.expectEqual(@as(usize, 0), counts(core).follows);
+
+    core.command("{\"op\":\"undoClose\"}");
+    try answer(core, try requestId(core, undo_method, "\"id\""), "{\"session_id\":\"session:b\",\"window_id\":\"window:b1\",\"block_id\":\"block:b1\"}");
+    const attaches = queuedFor(core, "session.attach", "session:b");
+    try answer(core, try requestId(core, "session.list", "\"id\""), "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"}]}");
+    try testing.expectEqual(attaches + 1, queuedFor(core, "session.attach", "session:b"));
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 1), counts(core).follows);
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): a dropped link ends what can be undone, and the next connection has nothing to undo" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 37);
+    defer core.destroy();
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    // Measured: the history of closes is the control connection's, and a new one has none.
+    try reconnect(core, me);
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    try expectKept(core, a, null, &.{});
+    core.command("{\"op\":\"undoClose\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, undo_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): a pane that comes back gets its pane and its data stream again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    undoWelcome(core, 31);
+    defer core.destroy();
+    try waitQueued(core, protocol.methods.dataConnect, 1);
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+
+    // The pane goes, as the server's view says once the close is held for the undo.
+    core.command("{\"op\":\"close\",\"block\":\"block:t\"}");
+    try expectRequest(core, protocol.methods.closeBlock,
+        \\{"session_id":"session:a","block_id":"block:t","keep_last":true,"undoable":true}
+    );
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+    try answer(core, (try pendingId(core, .view)).?, try tabsView(a, "session:a", 2, null, &.{}, true));
+    try testing.expectEqual(@as(usize, 0), counts(core).panes);
+
+    // The undo brings the pane back where it was: the view names it again, and the new pane asks for its stream.
+    core.command("{\"op\":\"undoClose\"}");
+    try answer(core, try requestId(core, undo_method, "\"id\""), "{\"session_id\":\"session:a\",\"window_id\":\"window:w\",\"block_id\":\"block:t\"}");
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+    try answer(core, (try pendingId(core, .view)).?, try tabsView(a, "session:a", 3, "window:w", &.{.{ .window = "window:w", .blocks = &.{"block:t"}, .focused = "block:t" }}, true));
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try waitQueued(core, protocol.methods.dataConnect, 2);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): the closes Velo makes itself are final, and keep nothing for an undo" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    {
+        const core = try withTerminal(&recorder, me);
+        undoWelcome(core, 37);
+        defer core.destroy();
+        try openForward(core, try freePort());
+        // Closing the forward closes its tunnel block.
+        try core.forwardClose("block:fwd");
+        try expectRequest(core, protocol.methods.closeBlock,
+            \\{"session_id":"session:a","block_id":"block:fwd","keep_last":true}
+        );
+        try testing.expectEqual(false, try undoOffered(&recorder, a));
+        try expectKept(core, a, null, &.{});
+
+        // So does the sweep of the tunnel blocks this client left behind.
+        try openForward(core, try freePort());
+        const Sweeper = struct {
+            err: ?anyerror = null,
+            fn run(w: *@This(), c: *Core) void {
+                c.forwardSweep() catch |err| {
+                    w.err = err;
+                };
+            }
+        };
+        var sweeper: Sweeper = .{};
+        {
+            const t = try std.Thread.spawn(.{}, Sweeper.run, .{ &sweeper, core });
+            defer t.join();
+            try answerAsk(core, "session.list_blocks", "\"payload\":{\"session_id\":\"session:a\"}",
+                \\{"blocks":[{"block_id":"block:t","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"},
+                \\{"block_id":"block:fwd","creator_name":"com.superlogical.tunnel","flavor":"com.superlogical.tunnel.dial"},
+                \\{"block_id":"block:old","creator_name":"com.superlogical.tunnel","flavor":"com.superlogical.tunnel.dial"}]}
+            );
+            try answerAsk(core, "com.superlogical.tunnel.info", "\"block_id\":\"block:old\"", "{\"flavor\":\"dial\",\"target\":\"localhost:3000\",\"last_owner\":\"client:me\",\"connections\":0}");
+            try answerAsk(core, "session.list_blocks", "\"payload\":{\"session_id\":\"session:b\"}", "{\"blocks\":[]}");
+        }
+        try testing.expectEqual(@as(?anyerror, null), sweeper.err);
+        try expectRequest(core, protocol.methods.closeBlock,
+            \\{"session_id":"session:a","block_id":"block:old","keep_last":true}
+        );
+        try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.closeBlock));
+        try testing.expectEqual(false, try undoOffered(&recorder, a));
+        try expectKept(core, a, null, &.{});
+    }
+
+    // The temporary anchor of a tab a pane moved to.
+    var second: Recorder = .{};
+    defer second.deinit();
+    const core = try bootstrapped(&second);
+    undoWelcome(core, 37);
+    defer core.destroy();
+    try answer(core, try shownAttachId(core),
+        \\{"view":{"session_id":"session:a","revision":1,"windows":[{"window_id":"w","layers":[
+        \\{"kind":"floating","layer_id":"layer:f","bounds":[0.15,0.15,0.7,0.7],
+        \\"layout":{"block_id":"block:original"},"blocks":[{"block_id":"block:original"}]}]}]}}
+    );
+    core.command(
+        \\{"op":"restoreInNewTab","block":"block:original"}
+    );
+    try answer(core, (try pendingId(core, .dock_tab_created)).?,
+        \\{"window_id":"window:new","block_ids":["block:temporary"],"revision":2}
+    );
+    try answer(core, (try pendingId(core, .dock_tab_moved)).?,
+        \\{"created_split_id":"split:temporary","revision":3}
+    );
+    try expectRequest(core, protocol.methods.closeBlock,
+        \\{"session_id":"session:a","block_id":"block:temporary","keep_last":false}
+    );
+    try testing.expectEqual(false, try undoOffered(&second, a));
+}
+
+test "undo close (#631): the payloads are the ones both servers take, and the answer names what came back" {
+    try testing.checkAllAllocationFailures(testing.allocator, buildUndoClose, .{});
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Measured on 1.0.1 and 1.0.2-preview.1 at hello 22.
+    const measured = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"session_id\":\"session:s\",\"window_id\":\"window:w\",\"block_id\":\"block:b\"}", .{});
+    const back = protocol.undoCloseAnswer(measured).?;
+    try testing.expectEqualStrings("session:s", back.session);
+    try testing.expectEqualStrings("window:w", back.window);
+    try testing.expectEqualStrings("block:b", back.block);
+    // An answer that names not all three says nothing came back.
+    try testing.expect(protocol.undoCloseAnswer(.null) == null);
+    try testing.expect(protocol.undoCloseAnswer(try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"session_id\":\"session:s\",\"block_id\":\"block:b\"}", .{})) == null);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"undoClose\"}") == .undo_close);
+}
+
+/// The payloads of every close and of the undo, as `checkAllAllocationFailures` builds them.
+fn buildUndoClose(gpa: std.mem.Allocator) !void {
+    const plain_pane = try protocol.closeBlock(gpa, "session:s", "block:b");
+    defer gpa.free(plain_pane);
+    const plain_last = try protocol.closeBlockAllowLast(gpa, "session:s", "block:b");
+    defer gpa.free(plain_last);
+    const plain_tab = try protocol.closeWindow(gpa, "session:s", "window:w");
+    defer gpa.free(plain_tab);
+    const plain_session = try protocol.destroySession(gpa, "session:s");
+    defer gpa.free(plain_session);
+    const kept_pane = try protocol.blockClose(gpa, "session:s", "block:b", true, .boolean);
+    defer gpa.free(kept_pane);
+    const kept_last = try protocol.blockClose(gpa, "session:s", "block:b", false, .boolean);
+    defer gpa.free(kept_last);
+    const kept_tab = try protocol.windowClose(gpa, "session:s", "window:w", .boolean);
+    defer gpa.free(kept_tab);
+    const kept_session = try protocol.sessionDestroy(gpa, "session:s", .boolean);
+    defer gpa.free(kept_session);
+    const undo = try protocol.clientUndoClose(gpa);
+    defer gpa.free(undo);
+
+    // The plain ones are the closes Velo makes itself; only a person's carry `undoable`.
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"block_id\":\"block:b\",\"keep_last\":true}", plain_pane);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"block_id\":\"block:b\",\"keep_last\":false}", plain_last);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"window_id\":\"window:w\"}", plain_tab);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\"}", plain_session);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"block_id\":\"block:b\",\"keep_last\":true,\"undoable\":true}", kept_pane);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"block_id\":\"block:b\",\"keep_last\":false,\"undoable\":true}", kept_last);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"window_id\":\"window:w\",\"undoable\":true}", kept_tab);
+    try testing.expectEqualStrings("{\"session_id\":\"session:s\",\"undoable\":true}", kept_session);
+    try testing.expectEqualStrings("{}", undo);
+    try testing.expectEqualStrings("client.undo_close", undo_method);
+}
+
+// ------------------------------------------------ undo a close: live server (#631)
+//
+// Opt in with a disposable Rex server's `VELO_URL`, never the user's own: the session it
+// makes is labelled for this test, and the core is fenced to that label. Skipped without.
+
+/// Wait until the state says an undo can be asked for, or that none can (#631).
+fn expectUndoOffered(recorder: *Recorder, a: std.mem.Allocator, want: bool) !void {
+    for (0..300) |_| {
+        if (try undoOffered(recorder, a) == want) return;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    }
+    return error.TestExpectedEqual;
+}
+
+/// Whether the state published last names pane `block` of the shown tab (#631).
+fn paneListed(recorder: *Recorder, scratch: std.mem.Allocator, block: []const u8) !bool {
+    const blocks = model.get(try lastState(recorder, scratch), "blocks") orelse return false;
+    return blocks == .object and blocks.object.get(block) != null;
+}
+
+/// Wait until the shown tab names pane `block`, or no longer does (#631).
+fn expectPaneListed(recorder: *Recorder, block: []const u8, want: bool) !void {
+    var scratch: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer scratch.deinit();
+    for (0..300) |_| {
+        _ = scratch.reset(.retain_capacity);
+        if (try paneListed(recorder, scratch.allocator(), block) == want) return;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    }
+    return error.TestExpectedEqual;
+}
+
+/// The second pane of the shown tab, beside `first`, once the state names it; in `a` (#631).
+fn paneBesides(recorder: *Recorder, a: std.mem.Allocator, first: []const u8) ![]const u8 {
+    var scratch: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer scratch.deinit();
+    for (0..300) |_| {
+        _ = scratch.reset(.retain_capacity);
+        const found = blk: {
+            const blocks = model.get(try lastState(recorder, scratch.allocator()), "blocks") orelse break :blk null;
+            if (blocks != .object) break :blk null;
+            for (blocks.object.keys()) |id| if (!std.mem.eql(u8, id, first)) break :blk id;
+            break :blk null;
+        };
+        if (found) |id| return try a.dupe(u8, id);
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    }
+    return error.NoSecondPane;
+}
+
+/// Wait until the pane of `block` shows a screen that changes, as one does under a running
+/// program; its text then (the caller frees it). An empty pane, or a still one, fails (#631).
+fn changingScreen(core: *Core, block: []const u8) ![]u8 {
+    const gpa = testing.allocator;
+    var text: ?[]u8 = null;
+    for (0..300) |_| {
+        if (core.paneReady(block)) {
+            const seen = try core.paneCopy(gpa, block);
+            if (std.mem.count(u8, seen, "\n") >= 3) {
+                text = seen;
+                break;
+            }
+            gpa.free(seen);
+        }
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    }
+    const first = text orelse return error.BlankPane;
+    errdefer gpa.free(first);
+    try std.Io.sleep(testing.io, .fromMilliseconds(800), .awake);
+    const later = try core.paneCopy(gpa, block);
+    defer gpa.free(later);
+    if (std.mem.eql(u8, first, later)) return error.StillScreen;
+    return first;
+}
+
+/// The pid of the shell of pane `block`, as the server reports it (#631). Measured: the
+/// foreground changes with every command the shell runs, its own process stays.
+fn shellPid(desk: *Live, session: []const u8, block: []const u8) !?i64 {
+    const process = try desk.callOn(session, protocol.methods.terminalProcess, protocol.blockCall(testing.allocator, session, block));
+    return model.int(model.get(model.get(process, "child") orelse return null, "pid"));
+}
+
+test "live: undo close brings a closed pane and a closed session back as they were, their programs running and their screens updating (#631)" {
+    const url = try liveUrl();
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Makes the session, guards every request by its label, and cleans up.
+    var desk: Live = undefined;
+    try desk.open(url);
+    defer desk.close();
+    desk.prefix = core_prefix;
+    const made = try desk.createLabelled(core_prefix ++ "undo-close");
+    defer desk.remove(made.session);
+
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var gate: Gate = .{};
+    const core = try Core.create(gpa, recorder.host(), gate.net(), 1);
+    defer core.destroy();
+    // Before `destroy`, which waits for a connect in progress.
+    defer gate.set(false);
+    fenceOthers(core);
+    core.connect(url, null);
+    core.selectSession(made.session);
+    pin(core);
+    try expectCoreOn(core, &desk, made.session);
+    gate.set(true);
+    _ = try expectLive(&recorder, a, .{ .session = made.session, .tabs = 1, .selected = true, .program = true });
+    const window = try recorder.lastString(a, "window");
+
+    // A second pane runs a shell loop that keeps printing, so its screen changes under it.
+    try liveCommand(core, &desk, made.session, "{{\"op\":\"split\",\"block\":\"{s}\",\"dir\":\"right\"}}", .{made.block});
+    const loop = try paneBesides(&recorder, a, made.block);
+    try std.Io.sleep(testing.io, .fromMilliseconds(800), .awake);
+    try commandFmt(core, "{{\"op\":\"sendText\",\"block\":\"{s}\",\"text\":\"while true; do date +%s%N; sleep 0.2; done\\r\"}}", .{loop});
+    const running = try changingScreen(core, loop);
+    defer gpa.free(running);
+    // The loop runs in the pane's shell: that it is the same process says the program went on.
+    const shell = try shellPid(&desk, made.session, loop);
+    try testing.expect(shell != null);
+
+    // The person closes the pane: the server keeps it out of the view, for an undo.
+    try liveCommand(core, &desk, made.session, "{{\"op\":\"close\",\"block\":\"{s}\"}}", .{loop});
+    try expectUndoOffered(&recorder, a, true);
+    try expectPaneListed(&recorder, loop, false);
+    // Undo Close: the same pane is back in its tab, its program still running.
+    core.command("{\"op\":\"undoClose\"}");
+    try expectUndoOffered(&recorder, a, false);
+    try expectPaneListed(&recorder, loop, true);
+    try testing.expectEqualStrings(window, try recorder.lastString(a, "window"));
+    const back = try changingScreen(core, loop);
+    defer gpa.free(back);
+    try testing.expectEqual(shell, try shellPid(&desk, made.session, loop));
+
+    // The person closes the session: it comes back shown again, its panes still running.
+    try liveCommand(core, &desk, made.session, "{{\"op\":\"closeSession\",\"session\":\"{s}\"}}", .{made.session});
+    try expectUndoOffered(&recorder, a, true);
+    _ = try expectLive(&recorder, a, .{ .session = made.session, .gone = true });
+    core.command("{\"op\":\"undoClose\"}");
+    try expectUndoOffered(&recorder, a, false);
+    _ = try expectLive(&recorder, a, .{ .session = made.session, .tabs = 1, .selected = true, .program = true });
+    try expectPaneListed(&recorder, loop, true);
+    const still = try changingScreen(core, loop);
+    defer gpa.free(still);
+    // Measured: no client is attached to the session that came back, the desk's connection
+    // included, and a request that names an unattached session's pane is a `conflict`.
+    _ = try desk.callOn(made.session, protocol.methods.attach, protocol.sessionView(gpa, made.session));
+    try testing.expectEqual(shell, try shellPid(&desk, made.session, loop));
+    try testing.expectEqualStrings(window, try recorder.lastString(a, "window"));
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+test "undo close (#631): the answer of an undo asked for one close leaves the close made after it, and still asks for the session it brought back" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try threeShown(&recorder, a);
+    defer core.destroy();
+
+    // The shown session is destroyed and asked back. Before the answer the person closes in another session.
+    core.command("{\"op\":\"closeSession\",\"session\":\"session:a\"}");
+    core.receive("{\"type\":\"event\",\"seq\":5,\"payload\":{\"type\":\"session_destroyed\",\"payload\":{\"session_id\":\"session:a\"}}}");
+    try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
+    core.command("{\"op\":\"undoClose\"}");
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try expectKept(core, a, "session:b", &.{"block:b1"});
+    try answer(core, try requestId(core, undo_method, "\"id\""), "{\"session_id\":\"session:a\",\"window_id\":\"window:a1\",\"block_id\":\"block:a1\"}");
+    // The later close is kept and offered as it was. The session that came back is asked for again, and shown again.
+    try expectKept(core, a, "session:b", &.{"block:b1"});
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    const attaches = queuedFor(core, "session.attach", "session:a");
+    try answer(core, try requestId(core, "session.list", "\"id\""), "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"},{\"session_id\":\"session:c\",\"label\":\"c\"}]}");
+    try testing.expectEqual(attaches + 1, queuedFor(core, "session.attach", "session:a"));
+    try testing.expectEqualStrings("session:a", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): an undo answered not_found after another close leaves that close as it was" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    undoWelcome(core, 37);
+    defer core.destroy();
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b2\"}");
+    core.command("{\"op\":\"undoClose\"}");
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try answerError(core, try requestId(core, undo_method, "\"id\""), "not_found");
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    try expectKept(core, a, "session:b", &.{"block:b1"});
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    // The later close is still asked back on its own.
+    core.command("{\"op\":\"undoClose\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, undo_method));
+}
+
+test "undo close (#631): a session brought back is not shown again when the person chose another session meanwhile" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try threeShown(&recorder, a);
+    defer core.destroy();
+    core.command("{\"op\":\"closeSession\",\"session\":\"session:a\"}");
+    core.receive("{\"type\":\"event\",\"seq\":5,\"payload\":{\"type\":\"session_destroyed\",\"payload\":{\"session_id\":\"session:a\"}}}");
+    core.command("{\"op\":\"undoClose\"}");
+    // The person moves away: a session they chose, not the one the core picked after the destroy.
+    core.selectSession("session:c");
+    try testing.expectEqualStrings("session:c", try recorder.lastString(a, "session"));
+    try answer(core, try requestId(core, undo_method, "\"id\""), "{\"session_id\":\"session:a\",\"window_id\":\"window:a1\",\"block_id\":\"block:a1\"}");
+    const attaches = queuedFor(core, "session.attach", "session:a");
+    try answer(core, try requestId(core, "session.list", "\"id\""), "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"},{\"session_id\":\"session:c\",\"label\":\"c\"}]}");
+    // Listed and attached again; the session the person chose stays shown.
+    try testing.expectEqual(attaches + 1, queuedFor(core, "session.attach", "session:a"));
+    try testing.expectEqualStrings("session:c", try recorder.lastString(a, "session"));
+    try expectKept(core, a, null, &.{});
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "undo close (#631): a kept close the server says nothing of ends with its hold, once" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    undoWelcome(core, 37);
+    // The session is listed but its attach has not brought a view. No block ID can end this hold.
+    core.command("{\"op\":\"closeWindow\",\"session\":\"session:b\",\"window\":\"window:b1\"}");
+    try expectKept(core, a, "session:b", &.{});
+    const now = ds.nowMs(core.io);
+    core.lock.lock();
+    core.kept_close.?.sent_ms = now - core_mod.undo_hold_ms + 500;
+    core.lock.unlock();
+    try testing.expectEqual(@as(i64, 500), core.watchLink(now).wait);
+    try testing.expectEqual(true, try undoOffered(&recorder, a));
+    // The writer wakes for the hold's end: said once, and nothing is kept to wake for again.
+    core.lock.lock();
+    core.kept_close.?.sent_ms = now - core_mod.undo_hold_ms;
+    core.lock.unlock();
+    try testing.expect(core.watchLink(now) == .deliver);
+    try expectKept(core, a, null, &.{});
+    try testing.expect(core.watchLink(now) == .wait);
+    core.requestState();
+    try testing.expectEqual(false, try undoOffered(&recorder, a));
+    core.command("{\"op\":\"undoClose\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, undo_method));
+}
+
+test "undo close (#631): negotiated revision gates the offer and selects the server's hold field" {
+    inline for (.{ 19, 20, 32, 33, 37 }) |rev| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const core = try bootstrapped(&recorder);
+        defer core.destroy();
+        undoWelcome(core, rev);
+        core.command("{\"op\":\"closeSession\",\"session\":\"session:b\"}");
+        const extra = if (rev < 20) "" else if (rev < 33) ",\"undoable\":true" else ",\"undoable_for_secs\":60";
+        try expectRequest(core, "session.destroy", "{\"session_id\":\"session:b\"" ++ extra ++ "}");
+        try testing.expectEqual(rev >= 20, try undoOffered(&recorder, arena.allocator()));
+        core.command("{\"op\":\"undoClose\"}");
+        try testing.expectEqual(@as(usize, @intFromBool(rev >= 20)), queued(core, undo_method));
+    }
 }

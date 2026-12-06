@@ -82,7 +82,7 @@ val WorkspaceScreenScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-drum" to { ScreenScene(SceneView.Drum) },
     "workspace-pane-move" to { ScreenScene(SceneView.PaneMove) },
     "workspace-zoom" to { ScreenScene(SceneView.Zoom) },
-    // The other states of those screens (#188): the overview as a grid with a close waiting for Undo, a move of a tab's
+    // The other states of those screens (#188): the overview as a grid with a tab's card closed, a move of a tab's
     // only pane, the notice after a move, a zoomed tab's pane under a floating one, and the hardware keys' pane picker.
     "workspace-overview-grid" to { ScreenScene(SceneView.Grid) },
     "workspace-pane-move-alone" to { ScreenScene(SceneView.MoveAlone) },
@@ -110,7 +110,7 @@ private enum class SceneView {
     PaneMove,
     /** The shown tab zoomed on its first pane: the caption's minimap ([ZoomMinimap]), whose tap opens its picker. */
     Zoom,
-    /** The overview as a grid of cards (the Overview setting, #281), with a tab's close waiting for Undo under it ([RowNote]). */
+    /** The overview as a grid of cards (the Overview setting, #281), with a tab's card closed and its close sent. */
     Grid,
     /** The overview of a pick-mode move of a tab's only pane: its card says the tab closes, the New Tab card that it is alone. */
     MoveAlone,
@@ -161,7 +161,7 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
                 SceneView.Overview -> overview.open()
                 SceneView.Drum -> checkNotNull(overview.openWheel()) { "The drum did not open" }
                 SceneView.PaneMove -> check(overview.startPaneMove(conn.state.windows, conn.connected, checkNotNull(conn.state.focused), root = null)) { "The pane move did not start" }
-                SceneView.Grid -> closeForUndo(overview, conn, basis.state, shown)
+                SceneView.Grid -> closeCard(overview, conn, basis.state, shown)
                 SceneView.MoveAlone -> moveAlone(overview, conn)
                 else -> error("Unhandled overview view: $view")
             }
@@ -208,18 +208,22 @@ private fun ScreenScene(view: SceneView, rail: SceneRail = RightRail, drumTabs: 
 }
 
 /**
- * The grid's close that waits for Undo (#228): once the grid is open, the last card but the shown tab's flies away as a
- * screen reader's Close tab sends it, and its tab is closed as one that holds only a shell is, without a question. The
- * close is never sent here. A close that does not wait fails the scene.
+ * A tab's card closed in the grid (#228): once the grid is open, the last card but the shown tab's flies away as a
+ * screen reader's Close tab sends it, and its tab is closed as one that holds only a shell is, without a question: its
+ * close is sent as the card is out of sight (#631). A card that does not fly fails the scene.
  */
-private suspend fun closeForUndo(overview: OverviewState, conn: HostConnection, state: UiState, shown: String) {
+private suspend fun closeCard(overview: OverviewState, conn: HostConnection, state: UiState, shown: String) {
     overview.open()
     val id = overview.tabs.last { it != shown }
     repeat(240) { if (!overview.liftable(id)) withFrameNanos {} }
     check(overview.stage?.grid != null) { "The overview is no grid" }
-    check(overview.dismiss(id) { gone -> overview.closeLater(gone, tabOf(state, Agents, gone)?.name.orEmpty()) { conn.connected } }) { "The card did not fly" }
-    repeat(240) { if (overview.undoName == null) withFrameNanos {} }
-    checkNotNull(overview.undoName) { "The close does not wait for Undo" }
+    var gone = false
+    check(overview.dismiss(id) {
+        gone = true
+        overview.closeLater(it, tabOf(state, Agents, it)?.name.orEmpty()) { conn.connected }
+    }) { "The card did not fly" }
+    repeat(240) { if (!gone) withFrameNanos {} }
+    check(gone) { "The card is still flying" }
 }
 
 /**

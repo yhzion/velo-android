@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Undo Close brings back a pane, tab or session you closed with its programs still running: a notice right after the close, the palette, or Ctrl+Shift+Z. The overview's four-second wait is gone.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed
