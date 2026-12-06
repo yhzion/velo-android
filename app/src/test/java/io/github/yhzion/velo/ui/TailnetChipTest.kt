@@ -6,6 +6,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TailnetChipTest {
+    @Test fun loggingRefusalIsNotAGenericError() {
+        assertEquals(TailnetChip("Needs logs", Status.Danger), tailnetChip(TailnetState.NeedsLogs, paused = false))
+        assertEquals(StartStep.NeedsLogs, startStep(TailnetState.NeedsLogs))
+        assertEquals(TailnetLoginStep.Drop, tailnetLoginStep(true, TailnetState.NeedsLogs))
+        assertEquals("This tailnet needs Tailscale's logs, and Velo does not send them.", io.github.yhzion.velo.NeedsLogsReason)
+    }
+
     @Test fun theChipSaysTheNodesStateInAWordOrTwo() {
         assertEquals(TailnetChip("Connected", Status.Ok), tailnetChip(TailnetState.Running("velo-phone", emptyList()), paused = false))
         assertEquals(TailnetChip("Off", Status.Off), tailnetChip(TailnetState.Off, paused = false))

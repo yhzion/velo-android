@@ -4,6 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TailnetStatusTest {
+    @Test fun loggingWarningOnlyExplainsAStoppedNode() {
+        val warning = "The local log is misconfigured: tailnet requires logging to be enabled. Remove --no-logs-no-support from tailscaled command line."
+        fun status(backend: String, health: String) = parseTailnetStatus("""{"status":{"BackendState":"$backend"$health}}""")
+        val warnings = ""","Health":["another warning","$warning"]"""
+        assertEquals(TailnetState.NeedsLogs, status("Stopped", warnings))
+        assertEquals(TailnetState.Starting, status("Starting", warnings))
+        for (health in listOf("", ""","Health":null""", ""","Health":["log unavailable"]""", ""","Health":["${warning.uppercase()}"]""")) {
+            assertEquals(TailnetState.Error("the node is stopped"), status("Stopped", health))
+        }
+    }
+
     @Test fun stoppedNodeIsOff() = assertEquals(TailnetState.Off, parseTailnetStatus("{}"))
 
     @Test fun needsLoginCarriesTheLoginUrl() = assertEquals(
