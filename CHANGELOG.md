@@ -27,6 +27,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
 - Tapping a row in Activity now focuses the pane that reported (restoring or unzooming it when hidden) instead of only opening its tab, so your keyboard goes straight there.
+- The Activity eye at the top of the sidebar is filled in blue while Activity is on, like a switch that is on, so you can tell at a glance that the list shows only activity.
 
 ## 2.30.0 - 2026-12-06
 

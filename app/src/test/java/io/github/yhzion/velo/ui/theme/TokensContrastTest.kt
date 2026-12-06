@@ -65,6 +65,7 @@ class TokensContrastTest {
         }
         add(Pair("text", "selected", c.text, c.selected))
         add(Pair("secondary", "selected", c.secondary, c.selected))
+        // The glyph of a capsule icon that is on is drawn with this pair too: the Activity eye (#660).
         add(Pair("onAccent", "accent", c.onAccent, c.accent))
         add(Pair("onDanger", "danger", c.onDanger, c.danger))
         if (g.textOnGlass) {
