@@ -489,8 +489,8 @@ const Entry = struct {
     since: ?i64 = null,
 
     ticket_state: enum { none, waiting, ready, failed } = .none,
-    ticket: [ds.max_ticket_len]u8 = undefined,
-    ticket_len: usize = 0,
+    /// The `data.connect` answer's ticket, with the address that issued it (`Issued`).
+    issued: Issued = .{},
 
     /// Typed bytes not sent yet. Terminal writes are not ordered by the server, so
     /// only one write per block is in flight and later input waits for its response.
@@ -958,6 +958,47 @@ pub fn screenTail(gpa: Allocator, text: []const u8, whole: bool) Allocator.Error
     return out.toOwnedSlice(gpa);
 }
 
+/// A ticket with the address of the server that issued it (`net/Reach.zig`: the control
+/// connection of a remote reaches one of its addresses). The two are kept as one value and
+/// used together or not at all: the ticket is sent to its issuer's address, whatever
+/// address the control connection reaches later. Without memory for the address nothing
+/// is kept (`set`), and the ticket is not used.
+const Issued = struct {
+    text: [ds.max_ticket_len]u8 = undefined,
+    len: usize = 0,
+    /// Owned. Null: no ticket is kept.
+    address: ?[]u8 = null,
+
+    /// The ticket kept, when one is.
+    fn ticket(self: *const Issued) ?[]const u8 {
+        if (self.address == null) return null;
+        return self.text[0..self.len];
+    }
+
+    /// Keep `text` as issued by `address`: false when the address cannot be copied, and
+    /// then nothing is kept.
+    fn set(self: *Issued, gpa: Allocator, text: []const u8, address: []const u8) bool {
+        if (text.len > self.text.len) {
+            self.deinit(gpa);
+            return false;
+        }
+        const copy = gpa.dupe(u8, address) catch {
+            self.deinit(gpa);
+            return false;
+        };
+        @memcpy(self.text[0..text.len], text);
+        self.len = text.len;
+        if (self.address) |old| gpa.free(old);
+        self.address = copy;
+        return true;
+    }
+
+    fn deinit(self: *Issued, gpa: Allocator) void {
+        if (self.address) |address| gpa.free(address);
+        self.* = .{};
+    }
+};
+
 // Lives on the sending thread's stack. Access only with Core.lock; no pointer to
 // this or to an Entry is retained in the pending map or by the writer thread.
 const Composer = struct {
@@ -968,11 +1009,8 @@ const Composer = struct {
     unsent: ?[]u8 = null,
     expected_bytes: ?usize = null, // null: upload_begin, otherwise terminal.write
     paste: bool = false,
-    ticket: [ds.max_ticket_len]u8 = undefined,
-    ticket_len: usize = 0,
-    /// The control connection that issued `ticket` (`Core.links`): the upload goes to the
-    /// address it reached, while it is still the current one.
-    ticket_link: u64 = 0,
+    /// The `upload_begin` answer's ticket, with the address that issued it (`Issued`).
+    issued: Issued = .{},
     reply: enum { waiting, confirmed, refused, invalid, paste_changed } = .waiting,
 
     fn active(ctx: *anyopaque) bool {
@@ -990,9 +1028,6 @@ const DownloadOp = struct {
     id: u64,
     gpa: Allocator,
     answer: ?[]u8 = null,
-    /// The control connection the answer came on (`Core.links`): the ticket it carries,
-    /// if any, was issued there.
-    link: u64 = 0,
 };
 
 /// What the app reads of a `download_begin` answer.
@@ -1054,9 +1089,9 @@ const FetchTarget = struct {
 const Ask = struct {
     id: u64 = 0,
     done: bool = false,
-    /// The control connection the answer came on (`Core.links`): a ticket in it was
-    /// issued there.
-    link: u64 = 0,
+    /// The address the control connection reached when the answer came: a ticket in the
+    /// answer was issued there. Owned.
+    address: ?[]u8 = null,
     /// The answer as JSON text; null when the server refused the request.
     payload: ?[]u8 = null,
     /// Why the server refused it.
@@ -1065,6 +1100,7 @@ const Ask = struct {
 
     fn deinit(self: *Ask, gpa: Allocator) void {
         if (self.payload) |p| gpa.free(p);
+        if (self.address) |a| gpa.free(a);
         if (self.code) |c| gpa.free(c);
         if (self.message) |m| gpa.free(m);
         self.* = .{};
@@ -1105,10 +1141,6 @@ const Forward = struct {
     closing: bool = false,
     /// The remote has no such block or session any more: the next tap makes the forward again.
     gone: bool = false,
-    /// The control connection that issued the ticket of a connection being opened
-    /// (`forwardTicket`): the connection goes to the address that one reached, and to
-    /// no other (`Core.serverOfLink`).
-    ticket_link: u64 = 0,
 
     fn destroy(self: *Forward, gpa: Allocator) void {
         gpa.free(self.session);
@@ -1299,16 +1331,12 @@ pub const Core = struct {
     /// each reaches the server whose tickets it carries. Owned; null until a control
     /// connection answered, and from a change of the target.
     reached: ?[]u8 = null,
-    /// The control connections of this target that reached an address so far. Each
-    /// ticket is issued by one of them (`ticket_link`), and is sent on that one alone:
-    /// a reconnect is the next one, and reaches what it reaches.
-    links: u64 = 0,
     /// The greeting of the control connection in progress (`runConnection`), which
     /// `endGreeting` can stop. Under `lock`.
     greeting: ?*ControlGreet = null,
-    /// The ticket of the last `downloadBegin` answer, and the control connection that
+    /// The ticket of the last `downloadBegin` answer that had one, with the address that
     /// issued it: `downloadFetch` and `downloadRelease` send it there, and nowhere else.
-    download_ticket: struct { text: [ds.max_ticket_len]u8 = undefined, len: usize = 0, link: u64 = 0 } = .{},
+    download_ticket: Issued = .{},
     /// The reconnect tokens of `server` as the app keeps them (`rex/Tokens.zig`): a JSON
     /// object of the address that issued each. What each address's hello carries. Owned.
     token: ?[]u8 = null,
@@ -1559,6 +1587,7 @@ pub const Core = struct {
         if (self.last_state) |last| last.deinit(gpa);
         self.patch_buf.deinit(gpa);
         gpa.free(self.server);
+        self.download_ticket.deinit(gpa);
         if (self.reached) |reached| gpa.free(reached);
         if (self.token) |t| gpa.free(t);
         self.threaded.deinit();
@@ -2986,8 +3015,6 @@ pub const Core = struct {
             if (remaining <= 0) return error.Timeout;
             ds.timedWait(&self.lock, @intCast(remaining));
         }
-        // Remember which control connection issued the ticket (`downloadFetch`).
-        self.noteDownloadTicket(op.answer.?, op.link);
         return op.answer.?;
     }
 
@@ -2997,8 +3024,8 @@ pub const Core = struct {
     /// that turns out larger, or larger than `download.max_file_bytes`, ends with `error.TooLarge`.
     pub fn downloadFetch(self: *Core, ticket: []const u8, fd: c_int, announced: ?u64, generation: u64) !u64 {
         var target: FetchTarget = .{ .core = self, .generation = generation, .fd = fd };
-        // The ticket goes to the control connection that issued it, at the address it
-        // reached: nowhere else.
+        // The ticket goes to the address that issued it, kept with it, and nowhere else;
+        // without that address no connection is opened.
         const server = (try self.ticketServer(ticket)) orelse return error.Canceled;
         defer self.gpa.free(server);
         return download.fetch(self.gpa, self.io, server, self.net, ticket, .{ .ctx = &target, .write = FetchTarget.write }, .{ .ctx = &target, .active = FetchTarget.active }, announced);
@@ -3007,42 +3034,22 @@ pub const Core = struct {
     /// End the stream of a `downloadBegin` ticket whose file is not wanted. Blocking.
     pub fn downloadRelease(self: *Core, ticket: []const u8, generation: u64) !void {
         var target: FetchTarget = .{ .core = self, .generation = generation, .fd = -1 };
-        // As `downloadFetch`: a ticket of a connection that ended went with it.
+        // As `downloadFetch`: without the address that issued the ticket nothing is released.
         const server = (try self.ticketServer(ticket)) orelse return;
         defer self.gpa.free(server);
         return download.release(self.gpa, self.io, server, self.net, ticket, .{ .ctx = &target, .active = FetchTarget.active });
     }
 
-    /// The ticket of a `downloadBegin` answer (`answer`, as the app reads it), kept with
-    /// the control connection that issued it.
-    fn noteDownloadTicket(self: *Core, answer: []const u8, link: u64) void {
-        var arena: std.heap.ArenaAllocator = .init(self.gpa);
-        defer arena.deinit();
-        const value = json.parseFromSliceLeaky(json.Value, arena.allocator(), answer, .{}) catch return;
-        const ticket = model.str(model.get(value, "ticket")) orelse return;
-        if (ticket.len == 0 or ticket.len > self.download_ticket.text.len) return;
-        @memcpy(self.download_ticket.text[0..ticket.len], ticket);
-        self.download_ticket.len = ticket.len;
-        self.download_ticket.link = link;
-    }
-
-    /// A copy of the address the control connection `link` reached, while it is still
-    /// the current one: the tickets it issued are sent there alone. Null once another
-    /// connection took over, whichever address it reached: that one issued nothing.
-    fn serverOfLink(self: *Core, link: u64) Allocator.Error!?[]u8 {
+    /// A copy of the address that issued `ticket` (the last `downloadBegin` answer that had
+    /// one), looked up and copied under one lock: the ticket is sent there, and nowhere
+    /// else. Null for another ticket, and for one whose address could not be kept.
+    fn ticketServer(self: *Core, ticket: []const u8) Allocator.Error!?[]u8 {
         self.lock.lock();
         defer self.lock.unlock();
-        if (link != self.links) return null;
-        return try self.gpa.dupe(u8, self.reached orelse self.server);
-    }
-
-    /// The address of the control connection that issued `ticket` (a `downloadBegin`
-    /// answer), while it is still the current one: only there the ticket is sent. Null
-    /// for any other ticket, and after another connection took over.
-    fn ticketServer(self: *Core, ticket: []const u8) Allocator.Error!?[]u8 {
         const kept = &self.download_ticket;
         if (kept.len != ticket.len or !std.mem.eql(u8, kept.text[0..kept.len], ticket)) return null;
-        return self.serverOfLink(kept.link);
+        const issued = kept.address orelse return null;
+        return try self.gpa.dupe(u8, issued);
     }
 
     /// What a download started now passes to `downloadBegin` and `downloadFetch`.
@@ -3310,17 +3317,15 @@ pub const Core = struct {
     /// One connection the forward accepted and counted: a stream of its block, then the relay.
     fn serveForwarded(self: *Core, fwd: *Forward, local: std.Io.net.Stream) void {
         defer self.countConnection(fwd, -1);
-        var buffer: [ds.max_ticket_len]u8 = undefined;
-        const ticket = self.forwardTicket(fwd, &buffer) catch |err| {
+        // This connection's own ticket, with the address that issued it: a connection
+        // asked later cannot overwrite it.
+        var issued = self.forwardTicket(fwd) catch |err| {
             log.info("no stream for a forwarded connection: {s}", .{@errorName(err)});
             return tunnel.reset(self.io, local);
         };
-        // The ticket goes to the control connection that issued it, at the address it
-        // reached: a connection that ended since is not that one.
-        const kept = self.serverOfLink(fwd.ticket_link) catch null;
-        const server = kept orelse return tunnel.reset(self.io, local);
-        defer self.gpa.free(server);
-        const ws = tunnel.open(self.gpa, self.io, server, self.net, ticket) catch |err| {
+        defer issued.deinit(self.gpa);
+        // The ticket goes to the address that issued it, and nowhere else.
+        const ws = tunnel.open(self.gpa, self.io, issued.address.?, self.net, issued.ticket().?) catch |err| {
             log.info("could not open a forwarded connection's stream: {s}", .{@errorName(err)});
             if (err == error.NotOwner) {
                 self.lock.lock();
@@ -3345,9 +3350,10 @@ pub const Core = struct {
         self.release();
     }
 
-    /// A ticket for a new stream of the forward's block, in `out`. Attaches the block's
-    /// session and takes the block first when this link has not.
-    fn forwardTicket(self: *Core, fwd: *Forward, out: *[ds.max_ticket_len]u8) ![]const u8 {
+    /// A ticket for a new stream of the forward's block, with the address that issued it
+    /// (`Issued`): this connection's own. Attaches the block's session and takes the block
+    /// first when this link has not. Without the address no ticket is given.
+    fn forwardTicket(self: *Core, fwd: *Forward) !Issued {
         const gpa = self.gpa;
         self.lock.lock();
         defer self.lock.unlock();
@@ -3380,10 +3386,14 @@ pub const Core = struct {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         const ticket = a.string(arena.allocator(), "ticket") orelse return self.refusedStream(fwd, &a);
-        if (ticket.len > out.len) return error.Refused;
-        @memcpy(out[0..ticket.len], ticket);
-        fwd.ticket_link = a.link;
-        return out[0..ticket.len];
+        // The address that issued it, kept when the answer came: without it no connection
+        // is opened.
+        var issued: Issued = .{ .address = a.address orelse return error.Canceled };
+        a.address = null;
+        if (ticket.len > issued.text.len) return error.Refused;
+        @memcpy(issued.text[0..ticket.len], ticket);
+        issued.len = ticket.len;
+        return issued;
     }
 
     /// What a refused step of `forwardTicket` says about the forward.
@@ -3418,6 +3428,7 @@ pub const Core = struct {
         self.composer = &op;
         defer {
             self.composer = null;
+            op.issued.deinit(self.gpa);
             if (self.entries.get(block)) |remaining| {
                 if (generation == self.composerGeneration(session, block)) self.flushInput(remaining) else remaining.input.clearRetainingCapacity();
             }
@@ -3435,13 +3446,11 @@ pub const Core = struct {
             self.io.random(&random);
             op.expected_bytes = null;
             try self.composerRequest(&op, protocol.methods.uploadBegin, try protocol.uploadBegin(self.gpa, session, block, random, name.?, bytes.len));
-            // The ticket goes to the control connection that issued it, which still
-            // reaches the address it issued it on: one that ended since is not it.
-            if (op.ticket_link != self.links) return error.TargetChanged;
-            const server = try self.gpa.dupe(u8, self.reached orelse self.server);
-            defer self.gpa.free(server);
+            // The file goes to the address that issued the ticket, kept with it: without
+            // that address (not kept for want of memory) it is not sent.
+            const server = op.issued.address orelse return error.TargetChanged;
             self.lock.unlock();
-            const sent = upload.send(self.gpa, self.io, server, self.net, op.ticket[0..op.ticket_len], bytes, .{ .ctx = &op, .active = Composer.active });
+            const sent = upload.send(self.gpa, self.io, server, self.net, op.issued.ticket().?, bytes, .{ .ctx = &op, .active = Composer.active });
             self.lock.lock();
             if (generation != self.composerGeneration(session, block)) return error.TargetChanged;
             try sent;
@@ -3874,8 +3883,16 @@ pub const Core = struct {
             ws.deinit();
             return .replaced;
         }
-        // From here the data streams, uploads, downloads and tunnels dial the address that answered.
-        self.setReached(reached.address);
+        // From here the data paths dial the address that answered, and the tickets this
+        // connection answers name it. Without memory for the address the connection is not
+        // served: its tickets would go with another address.
+        self.setReached(reached.address) catch {
+            self.lock.unlock();
+            ws.close();
+            ws.deinit();
+            self.connectFailed(epoch, "out of memory");
+            return .failed;
+        };
         self.ws = ws;
         self.lock.unlock();
 
@@ -4064,13 +4081,11 @@ pub const Core = struct {
     }
 
     /// The control connection reached `address`: the data paths dial it from now on, and
-    /// it is the connection the tickets from now on are issued on (`links`).
-    fn setReached(self: *Core, address: []const u8) void {
-        const gpa = self.gpa;
-        const copy = gpa.dupe(u8, address) catch return;
-        if (self.reached) |old| gpa.free(old);
+    /// the tickets it answers name it.
+    fn setReached(self: *Core, address: []const u8) Allocator.Error!void {
+        const copy = try self.gpa.dupe(u8, address);
+        if (self.reached) |old| self.gpa.free(old);
         self.reached = copy;
-        self.links += 1;
     }
 
     /// End the greeting in progress (`runConnection`, before its welcome): its socket is
@@ -4633,11 +4648,13 @@ pub const Core = struct {
                         const written = model.get(result, "bytes_written") orelse .null;
                         if (written == .integer and written.integer == @as(i64, @intCast(n))) op.reply = .confirmed;
                     } else if (model.str(model.get(result, "ticket"))) |t| {
-                        if (t.len > 0 and t.len <= op.ticket.len and (model.int(model.get(result, "expires_in_ms")) orelse 0) > 0) {
-                            @memcpy(op.ticket[0..t.len], t);
-                            op.ticket_len = t.len;
-                            op.ticket_link = self.links;
-                            op.reply = .confirmed;
+                        // The ticket is kept with the address that issued it (`Issued`),
+                        // the one this answer came from; without memory for the address it
+                        // is not taken.
+                        if ((model.int(model.get(result, "expires_in_ms")) orelse 0) > 0) {
+                            if (self.reached) |reached| {
+                                if (op.issued.set(gpa, t, reached)) op.reply = .confirmed;
+                            }
                         }
                     }
                 }
@@ -4650,7 +4667,14 @@ pub const Core = struct {
                 } else {
                     a.payload = json.Stringify.valueAlloc(gpa, payload orelse .null, .{}) catch null;
                 }
-                a.link = self.links;
+                // The address this answer came from, kept with it: a ticket in it was
+                // issued there. Without memory for it a ticket of this answer is not used.
+                if (err == null) {
+                    if (self.reached) |reached| {
+                        if (a.address) |old| gpa.free(old);
+                        a.address = gpa.dupe(u8, reached) catch null;
+                    }
+                }
                 a.done = true;
                 self.lock.signal();
             },
@@ -4658,7 +4682,13 @@ pub const Core = struct {
                 const op = self.download orelse return;
                 if (op.id != request_id) return;
                 op.answer = downloadAnswer(op.gpa, payload, err) catch return;
-                op.link = self.links;
+                // The ticket the app gets is kept with the address that issued it
+                // (`downloadFetch`); without memory for the address it is not kept.
+                if (err == null) {
+                    if (model.str(model.get(payload orelse .null, "ticket"))) |t| {
+                        if (self.reached) |reached| _ = self.download_ticket.set(gpa, t, reached);
+                    }
+                }
                 self.lock.signal();
             },
             .bootstrap => {
@@ -4871,9 +4901,10 @@ pub const Core = struct {
                 const entry = self.entryBySerial(serial) orelse return;
                 if (entry.ticket_state != .waiting) return;
                 const ticket = model.str(model.get(payload orelse .null, "ticket"));
-                if (ticket != null and ticket.?.len <= entry.ticket.len) {
-                    @memcpy(entry.ticket[0..ticket.?.len], ticket.?);
-                    entry.ticket_len = ticket.?.len;
+                // Kept with the address that issued it, the one this answer came from
+                // (`Issued`); without memory for the address it is not kept.
+                const kept = if (ticket) |t| (if (self.reached) |reached| entry.issued.set(gpa, t, reached) else false) else false;
+                if (kept) {
                     entry.ticket_state = .ready;
                 } else {
                     // `not_found` is a block that closed while the request was on its way. A
@@ -6981,6 +7012,7 @@ pub const Core = struct {
         entry.pane.destroy();
         entry.input.deinit(gpa);
         entry.tab_report.deinit(gpa);
+        entry.issued.deinit(gpa);
         if (entry.title) |title| gpa.free(title);
         gpa.free(entry.program);
         gpa.free(entry.cwd);
@@ -7123,13 +7155,15 @@ pub const Core = struct {
             ds.timedWait(&self.lock, @intCast(@min(deadline - now, 500)));
         }
         if (entry.ticket_state != .ready) return .retry;
-        @memcpy(buf[0..entry.ticket_len], entry.ticket[0..entry.ticket_len]);
-        // The ticket was issued by the address the control connection reaches now, and
-        // goes to that one alone: a stream made for another address (the remote answered
-        // on another port since) is pointed there before it dials. Without memory for
-        // that the ticket is not handed out.
-        if (entry.stream) |stream| stream.redirect(self.reached orelse self.server) catch return .retry;
-        return .{ .ok = buf[0..entry.ticket_len] };
+        // The ticket goes to the address that issued it, kept with it when the answer came
+        // (`Issued`): a stream made for another address (the remote answered on another
+        // port since) is pointed there before it dials, and without that address, or
+        // memory for the change, the ticket is not handed out.
+        const address = entry.issued.address orelse return .retry;
+        const ticket = entry.issued.ticket().?;
+        if (entry.stream) |stream| stream.redirect(address) catch return .retry;
+        @memcpy(buf[0..ticket.len], ticket);
+        return .{ .ok = buf[0..ticket.len] };
     }
 
     /// False while the control connection is stopped (`stopped`): a stream dialing an

@@ -6,7 +6,7 @@ file-disjoint. Every file imports only what its row lists.
 | Unit | Files | Imports |
 |---|---|---|
 | Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
-| Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
+| Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
@@ -127,6 +127,42 @@ and the welcome must answer it. A greeting the owner stopped (`stopped`: `Core.d
 another `Core.connect`) is ended at once by its `connected` connection being shut down, and
 reports error.Canceled.
 
+## `net/Lookup.zig` (Net)
+
+A host's name resolved within a deadline, for a bounded connection (`net/Conn.zig`).
+`getaddrinfo` blocks for as long as the resolver takes and cannot be interrupted, so
+`bounded` makes the lookup on a thread of its own and waits no longer than until the
+deadline. A lookup that cannot be made, in memory or as a thread, fails: a name is never
+resolved without a bound on behalf of a bounded connection.
+
+```zig
+/// A time on the boot clock, in milliseconds.
+pub const Deadline = i64;
+pub fn afterMs(io: std.Io, ms: u32) Deadline; // the time `ms` milliseconds from now
+pub fn msUntil(io: std.Io, deadline: Deadline) i32; // 0 once it has passed
+/// What `getaddrinfo` found: the list (freed by whoever owns it, with `release`), or why nothing came.
+pub const Resolved = struct { first: ?*std.c.addrinfo = null, failure: ?anyerror = null };
+pub fn release(found: Resolved) void;
+/// Blocking, for as long as the resolver takes.
+pub fn resolve(host: []const u8) Resolved;
+/// error.Timeout once the deadline passed; a host that is no name fails at once; without
+/// memory, or without a thread, that failure is returned instead.
+pub fn bounded(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline) Resolved;
+/// `bounded` with the maker of the lookup's thread and the dropper of a late answer given.
+pub fn waitFor(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline, spawn: Spawn, drop: Drop) Resolved;
+pub const Lookup = struct {
+    pub fn run(self: *Lookup) void; // the thread: resolves, then publishes
+    /// While the waiter still waits, the answer becomes the lookup's, which the waiter takes
+    /// (and frees the lookup); once the waiter gave up, the answer is dropped and the thread
+    /// frees the lookup.
+    pub fn publish(self: *Lookup, found: Resolved) void;
+    pub fn take(self: *Lookup) Resolved;
+};
+```
+
+Exactly one of the thread and the waiter frees a lookup: the one that moves its state off 0.
+An answer that comes after the waiter gave up is dropped with its list.
+
 ## `net/Conn.zig` (Net)
 
 ```zig
@@ -149,14 +185,18 @@ pub const Net = struct {
     /// The ports a locator that names none is tried on; `Ports.candidates` when null.
     candidates: ?*const fn (kind: Kind) []const u16 = null,
 };
-/// A bound on one connection: its dial (the name's resolution and every address included),
-/// its writes and each of its reads give up with error.Timeout at `until`. `Reach.zig` ends
-/// an address's bound at its share of the time at the latest, so the next one has the rest.
+/// A bound on one connection: its dial (the name's resolution within the deadline,
+/// `Lookup.bounded`, and every address included), its writes and each of its reads give up
+/// with error.Timeout at `until`. `Reach.zig` ends an address's bound at its share of the
+/// time at the latest, so the next one has the rest. While the bound lasts, a write is sent
+/// without waiting for the socket (`MSG_DONTWAIT`) and the socket is waited for only until
+/// the deadline; a failure of `poll` fails the read or the write. A connection without
+/// limits reads and writes as std does.
 pub const Limits = struct { until: Deadline };
-/// When a connection's time is up: a time on the boot clock, in milliseconds.
-pub const Deadline = i64;
-pub fn afterMs(io: std.Io, ms: u32) Deadline; // the time `ms` milliseconds from now
-pub fn msUntil(io: std.Io, deadline: Deadline) i32; // 0 once it has passed
+/// The time helpers of `net/Lookup.zig`, as `Conn` gives them.
+pub const Deadline = lookup_mod.Deadline;
+pub const afterMs = lookup_mod.afterMs;
+pub const msUntil = lookup_mod.msUntil;
 /// How long a dial through a `Dialer` takes at most when nothing bounds the connection.
 pub const dial_timeout_ms: u32 = 10_000;
 /// Another network to open TCP connections on (the app's tailnet node, `sys/tailnet.zig`).
@@ -567,14 +607,17 @@ Behaviour:
   (`endGreeting`).
   Publishes a full snapshot or a patch when state changes. On drop: status `reconnecting`, backoff
   1 s → 15 s, reconnect with the latest tokens.
-- Each control connection that reached an address is one link (`Core.links`). A ticket is
-  issued by the link that answered the request, and is sent to that link's address alone: a
-  data stream is pointed at the address its ticket was issued on before it dials
-  (`DataStream.redirect`), so it follows the remote when that answers on another port; a
-  RESUME goes where the stream got its token, the address it last connected to. An
-  upload whose link ended is not sent (`error.TargetChanged`); a download ticket of a link
-  that ended, or one the core did not issue, is canceled without a dial (`error.Canceled`);
-  a forwarded connection whose link ended is closed.
+- A ticket is kept with the address that issued it, as one value (`Issued`): what the
+  control connection reached when it answered the request. The ticket is sent to that
+  address, and nowhere else, whatever address the control connection reaches later. A
+  data stream is pointed at it before it dials (`DataStream.redirect`), so it follows the
+  remote when that answers on another port, while a RESUME goes where the stream got its
+  token; an upload, a download and a forwarded connection dial it. A reconnect, to the same
+  address or to another, cancels nothing by itself. Without the address nothing is sent: a
+  download ticket the core did not issue, or whose address could not be kept, is canceled
+  without a dial (`error.Canceled`), an upload is not sent (`error.TargetChanged`), and a
+  forwarded connection is closed. `setReached` fails when the address cannot be kept, and
+  then the connection is not served.
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,

@@ -16,10 +16,11 @@ const TlsClient = @import("TlsClient.zig");
 const Bundle = std.crypto.Certificate.Bundle;
 const endpoint_mod = @import("Endpoint.zig");
 const ports_mod = @import("Ports.zig");
+const lookup_mod = @import("Lookup.zig");
 const Endpoint = endpoint_mod.Endpoint;
 
 /// When a connection's time is up: a time on the boot clock, in milliseconds (`afterMs`).
-pub const Deadline = i64;
+pub const Deadline = lookup_mod.Deadline;
 
 /// A bound on one connection, for one address of a locator that names no port
 /// (`Reach.zig`): the dial and every read and write fail with error.Timeout at `until`.
@@ -28,18 +29,10 @@ pub const Limits = struct {
 };
 
 /// The time `ms` milliseconds from now.
-pub fn afterMs(io: std.Io, ms: u32) Deadline {
-    return nowMs(io) + ms;
-}
+pub const afterMs = lookup_mod.afterMs;
 
 /// Milliseconds from now until `deadline`: 0 once it has passed.
-pub fn msUntil(io: std.Io, deadline: Deadline) i32 {
-    return @intCast(@min(@max(deadline - nowMs(io), 0), std.math.maxInt(i32)));
-}
-
-fn nowMs(io: std.Io) i64 {
-    return std.Io.Clock.boot.now(io).toMilliseconds();
-}
+pub const msUntil = lookup_mod.msUntil;
 
 /// How long a dial through a `Dialer` takes at most when nothing bounds the connection.
 pub const dial_timeout_ms: u32 = 10_000;
@@ -151,7 +144,8 @@ const Bound = struct {
     /// `Conn.unlimit`.
     source: *const std.Io.Reader.VTable,
     sink: *const std.Io.Writer.VTable,
-    /// The bounded ones, in use until then: the socket's own, with a wait before each.
+    /// The bounded ones, in use until then: the socket's own reader, with a wait before
+    /// each read, and a writer that sends without waiting for the socket.
     bounded_source: std.Io.Reader.VTable,
     bounded_sink: std.Io.Writer.VTable,
     /// A wait ran out: reads and writes fail with error.Timeout (`Conn.readError`,
@@ -176,16 +170,65 @@ fn readerConn(r: *std.Io.Reader) *Conn {
     return @fieldParentPtr("stream_reader", socket_reader);
 }
 
+/// The socket writer's `drain` within the bound (`Conn.bound`): the buffered bytes, then
+/// `data` with its last slice `splat` times, each sent without waiting for the socket
+/// (`MSG_DONTWAIT`). A socket that has no room is waited for no longer than until the
+/// deadline, then the send is tried again. An error of `poll` fails the write, and so does
+/// the deadline (`Conn.writeError` says error.Timeout then).
 fn boundedDrain(w: *std.Io.Writer, data: []const []const u8, splat: usize) error{WriteFailed}!usize {
     const conn = writerConn(w);
-    try conn.awaitOutput();
-    return conn.bound.?.sink.drain(w, data, splat);
+    const bound = &(conn.bound orelse return error.WriteFailed);
+    const fd = conn.stream.socket.handle;
+    // What is left, in order: the buffered bytes, then `data`.
+    const buffered = w.buffered();
+    const last = data.len - 1;
+    const pattern = data[last];
+    var done: usize = 0;
+    const total = buffered.len + std.Io.Writer.countSplat(data, splat);
+    while (done < total) {
+        // From position `done` of what is left, in the slice that holds that byte.
+        var at = done;
+        var chunk: []const u8 = undefined;
+        if (at < buffered.len) {
+            chunk = buffered[at..];
+        } else {
+            at -= buffered.len;
+            var slice: usize = 0;
+            while (slice < last and at >= data[slice].len) : (slice += 1) at -= data[slice].len;
+            chunk = if (slice < last) data[slice][at..] else pattern[at % pattern.len ..];
+        }
+        const sent = try sendWithoutWaiting(fd, chunk);
+        if (sent > 0) {
+            done += sent;
+            continue;
+        }
+        // No room now: waited for until the deadline.
+        const left = msUntil(conn.io, bound.until);
+        if (left == 0) return conn.wroteOut();
+        var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.OUT, .revents = 0 }};
+        const ready = std.posix.poll(&fds, left) catch return error.WriteFailed;
+        if (ready == 0) return conn.wroteOut();
+    }
+    w.end = 0;
+    return total - buffered.len;
+}
+
+/// `chunk` sent without waiting for room: how much of it the socket took (0: it has no
+/// room now). Fails when the socket does.
+fn sendWithoutWaiting(fd: std.posix.socket_t, chunk: []const u8) error{WriteFailed}!usize {
+    while (true) {
+        const rc = std.posix.system.send(fd, chunk.ptr, chunk.len, std.posix.MSG.NOSIGNAL | std.posix.MSG.DONTWAIT);
+        switch (std.posix.errno(rc)) {
+            .SUCCESS => return @intCast(rc),
+            .INTR => continue,
+            .AGAIN => return 0,
+            else => return error.WriteFailed,
+        }
+    }
 }
 
 fn boundedFlush(w: *std.Io.Writer) error{WriteFailed}!void {
-    const conn = writerConn(w);
-    try conn.awaitOutput();
-    return conn.bound.?.sink.flush(w);
+    return std.Io.Writer.defaultFlush(w);
 }
 
 fn writerConn(w: *std.Io.Writer) *Conn {
@@ -285,6 +328,7 @@ pub const Conn = struct {
             self.bound.?.bounded_source.readVec = boundedReadVec;
             self.bound.?.bounded_sink.drain = boundedDrain;
             self.bound.?.bounded_sink.flush = boundedFlush;
+            self.bound.?.bounded_sink.sendFile = std.Io.Writer.unimplementedSendFile;
             self.stream_reader.interface.vtable = &self.bound.?.bounded_source;
             self.stream_writer.interface.vtable = &self.bound.?.bounded_sink;
         }
@@ -356,28 +400,11 @@ pub const Conn = struct {
         }
         var fds = [_]std.posix.pollfd{.{ .fd = self.stream.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
         // Something to read, the end or a failure: the read that follows tells which.
-        const ready = std.posix.poll(&fds, left) catch return;
+        // A wait that failed fails the read; it does not turn it into an unbounded one.
+        const ready = std.posix.poll(&fds, left) catch return error.ReadFailed;
         if (ready == 0) {
             self.ranOut();
             return error.ReadFailed;
-        }
-    }
-
-    /// Wait for room to write before the socket is written: no longer than until the
-    /// bound's deadline. A wait that ran out fails the write (error.Timeout from
-    /// `writeError`).
-    fn awaitOutput(self: *Conn) error{WriteFailed}!void {
-        const bound = &(self.bound orelse return);
-        const left = msUntil(self.io, bound.until);
-        if (left == 0) {
-            self.ranOut();
-            return error.WriteFailed;
-        }
-        var fds = [_]std.posix.pollfd{.{ .fd = self.stream.socket.handle, .events = std.posix.POLL.OUT, .revents = 0 }};
-        const ready = std.posix.poll(&fds, left) catch return;
-        if (ready == 0) {
-            self.ranOut();
-            return error.WriteFailed;
         }
     }
 
@@ -385,6 +412,12 @@ pub const Conn = struct {
     /// error.Timeout (`readError`, `writeError`).
     fn ranOut(self: *Conn) void {
         if (self.bound) |*bound| bound.timed_out = true;
+    }
+
+    /// A write's wait ran out (`boundedDrain`).
+    fn wroteOut(self: *Conn) error{WriteFailed} {
+        self.ranOut();
+        return error.WriteFailed;
     }
 
     /// The cause of an `error.WriteFailed` from `writer()`.
@@ -450,100 +483,12 @@ fn connectSsh(locator: []const u8, ssh: ?SshDialer, problem: ?*SshProblem) !std.
     return .{ .socket = .{ .handle = fd, .address = .{ .ip4 = .unspecified(0) } } };
 }
 
-/// What `getaddrinfo` found for a host: the list (freed by the caller with
-/// `freeaddrinfo`), or why nothing came.
-const Resolved = struct { first: ?*std.c.addrinfo = null, failure: ?anyerror = null };
-
-/// Resolve `host` for a stream socket. Names are resolved by libc: std's own resolver
-/// reads /etc/resolv.conf, which Android does not have (netd resolves names there, and
-/// only bionic talks to it). Blocking for as long as the resolver takes.
-fn resolve(host: []const u8) Resolved {
-    var name: [std.Io.net.HostName.max_len + 1]u8 = undefined;
-    if (host.len == 0 or host.len >= name.len) return .{ .failure = error.UnknownHostName };
-    @memcpy(name[0..host.len], host);
-    name[host.len] = 0;
-
-    const hints: std.c.addrinfo = .{
-        .flags = .{},
-        .family = std.posix.AF.UNSPEC,
-        .socktype = std.posix.SOCK.STREAM,
-        .protocol = 0,
-        .addrlen = 0,
-        .canonname = null,
-        .addr = null,
-        .next = null,
-    };
-    var list: ?*std.c.addrinfo = null;
-    const rc = std.c.getaddrinfo(@ptrCast(&name), null, &hints, &list);
-    if (@intFromEnum(rc) != 0) return .{ .failure = switch (rc) {
-        .AGAIN => error.TemporaryNameServerFailure,
-        .NONAME, .NODATA => error.UnknownHostName,
-        .MEMORY => error.OutOfMemory,
-        else => error.NameServerFailure,
-    } };
-    return .{ .first = list };
-}
-
-/// One name resolution on a thread of its own (`resolveBounded`). Exactly one of the two
-/// frees it, the one that moves `state` off 0: the thread once it is done (the waiter
-/// takes the answer and frees), or the waiter that gave up (the thread frees then).
-const Lookup = struct {
-    gpa: std.mem.Allocator,
-    /// The host, NUL-terminated.
-    name: [std.Io.net.HostName.max_len + 1]u8 = undefined,
-    /// 0 while the resolver runs, 1 once it is done, 2 once the waiter gave up.
-    state: std.atomic.Value(u8) = .init(0),
-    first: ?*std.c.addrinfo = null,
-    failure: ?anyerror = null,
-
-    fn run(self: *Lookup) void {
-        const found = resolve(std.mem.sliceTo(&self.name, 0));
-        self.first = found.first;
-        self.failure = found.failure;
-        // Published. The waiter frees once it sees that; it gave up already if not.
-        if (self.state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) return;
-        self.gpa.destroy(self);
-    }
-
-    /// The thread's answer, of a lookup that is done: the caller frees nothing else.
-    fn take(self: *Lookup) Resolved {
-        const found = Resolved{ .first = self.first, .failure = self.failure };
-        self.gpa.destroy(self);
-        return found;
-    }
-};
-
-/// `resolve(host)` waited for no longer than until `deadline`: error.Timeout then, and
-/// the thread frees what the resolver finds. A host that cannot be a name, and a thread
-/// that cannot be made, give `resolve`'s own answer.
-fn resolveBounded(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline) Resolved {
-    if (host.len == 0 or host.len >= std.Io.net.HostName.max_len + 1) return resolve(host);
-    const lookup = gpa.create(Lookup) catch return resolve(host);
-    lookup.* = .{ .gpa = gpa };
-    @memcpy(lookup.name[0..host.len], host);
-    lookup.name[host.len] = 0;
-    const thread = std.Thread.spawn(.{}, Lookup.run, .{lookup}) catch {
-        gpa.destroy(lookup);
-        return resolve(host);
-    };
-    thread.detach();
-    while (true) {
-        if (lookup.state.load(.acquire) == 1) return lookup.take();
-        if (msUntil(io, deadline) == 0) {
-            // Done in the meantime, the answer is taken as any other.
-            if (lookup.state.cmpxchgStrong(0, 2, .acq_rel, .acquire) != null) return lookup.take();
-            return .{ .failure = error.Timeout };
-        }
-        std.Io.sleep(io, .fromMilliseconds(5), .awake) catch {};
-    }
-}
-
 /// TCP-connect to `host`:`port`, trying each resolved address in order: all within
 /// `limits` when there are any (error.Timeout), the name's resolution included, else as
 /// long as each takes.
 fn connectTcp(gpa: std.mem.Allocator, io: std.Io, host: []const u8, port: u16, limits: ?Limits) !std.Io.net.Stream {
-    const found = if (limits) |bounded| resolveBounded(gpa, io, host, bounded.until) else resolve(host);
-    defer if (found.first) |first| std.c.freeaddrinfo(first);
+    const found = if (limits) |bounded| lookup_mod.bounded(gpa, io, host, bounded.until) else lookup_mod.resolve(host);
+    defer lookup_mod.release(found);
 
     var last: anyerror = found.failure orelse error.UnknownHostName;
     var next = found.first;

@@ -9,6 +9,8 @@ test {
     _ = @import("net/test_tls.zig");
     // Its own tests: an import from Conn.zig alone does not run them.
     _ = @import("net/TlsClient.zig");
+    // Its own tests: a name resolved within a deadline (#632).
+    _ = @import("net/Lookup.zig");
     _ = @import("rex/test_model.zig");
     // Reconnect tokens by the address that issued each (#632).
     _ = @import("rex/Tokens.zig");

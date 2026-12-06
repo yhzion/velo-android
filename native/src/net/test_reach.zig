@@ -670,6 +670,137 @@ test "on the system network a bound connection is made as any other, and one tha
     }
 }
 
+// ---- A bound connection's writes: no server, one end of a socketpair ----
+
+/// Hands a connection one end of a socketpair whose buffer is as small as the kernel
+/// allows, and keeps the other: no server, a transport that takes only so much.
+const Pair = struct {
+    peer: std.posix.fd_t = -1,
+
+    fn net(self: *Pair) conn_mod.Net {
+        return .{ .dialer = .{ .ctx = self, .dial = dial } };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16, _: u32) anyerror!?std.posix.fd_t {
+        const self: *Pair = @ptrCast(@alignCast(ctx.?));
+        var fds: [2]std.posix.fd_t = undefined;
+        if (std.c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM, 0, &fds) != 0) return error.SystemResources;
+        const small: c_int = 4096;
+        std.posix.setsockopt(fds[0], std.posix.SOL.SOCKET, std.posix.SO.SNDBUF, std.mem.asBytes(&small)) catch {};
+        self.peer = fds[1];
+        return fds[0];
+    }
+
+    fn close(self: *Pair) void {
+        if (self.peer != -1) _ = std.c.close(self.peer);
+        self.peer = -1;
+    }
+};
+
+/// Writes `bytes` through `conn` on its own thread: whether the write ended with an error,
+/// once it ended (`done`). A write that waits for ever never sets it.
+const Write = struct {
+    conn: *conn_mod.Conn,
+    bytes: []const u8,
+    done: std.atomic.Value(bool) = .init(false),
+    failed: bool = false,
+    thread: ?std.Thread = null,
+
+    fn start(self: *Write) !void {
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
+    }
+
+    fn run(self: *Write) void {
+        self.conn.writer().writeAll(self.bytes) catch {
+            self.failed = true;
+        };
+        self.done.store(true, .release);
+    }
+};
+
+/// Reads up to `expected` bytes from `fd` on its own thread, for as long as they take
+/// to come: `got` is what came (`owned`, to free).
+const Taker = struct {
+    fd: std.posix.fd_t,
+    expected: usize,
+    owned: []u8 = &.{},
+    got: []const u8 = &.{},
+    thread: ?std.Thread = null,
+
+    fn start(self: *Taker) !void {
+        self.owned = try gpa.alloc(u8, self.expected);
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
+    }
+
+    fn run(self: *Taker) void {
+        var total: usize = 0;
+        while (total < self.expected) {
+            const n = std.c.read(self.fd, self.owned.ptr + total, self.expected - total);
+            if (n <= 0) break;
+            total += @intCast(n);
+        }
+        self.got = self.owned[0..total];
+    }
+};
+
+test "a bound connection's write waits for room no longer than its bound, through the socket's own write" {
+    var pair = Pair{};
+    defer pair.close();
+    var net = pair.net();
+    net.limits = .{ .until = conn_mod.afterMs(io, timeout_ms) };
+    const conn = try conn_mod.Conn.openExplained(gpa, io, "http://127.0.0.1:7890", net, null);
+    // More than the socket takes while nothing reads its other end: the bound ends the
+    // write, where a write that waited for the socket would wait for ever.
+    const bytes = try gpa.alloc(u8, 256 * 1024);
+    defer gpa.free(bytes);
+    @memset(bytes, 'x');
+    var write = Write{ .conn = conn, .bytes = bytes };
+    try write.start();
+    const started = now();
+    var waited: u32 = 0;
+    while (!write.done.load(.acquire)) : (waited += 10) {
+        // Still waiting: the bound is not kept. The connection is left alone, as is the thread.
+        if (waited >= 4 * timeout_ms) return error.TestUnexpectedResult;
+        try std.Io.sleep(io, .fromMilliseconds(10), .awake);
+    }
+    if (write.thread) |t| t.join();
+    try testing.expect(write.failed);
+    try testing.expectEqual(@as(anyerror, error.Timeout), conn.writeError());
+    try expectWaited(now() - started, timeout_ms - 150, 2 * timeout_ms);
+    conn.deinit();
+}
+
+test "a bound connection's write sends every byte in order while its other end takes them" {
+    var pair = Pair{};
+    defer pair.close();
+    var net = pair.net();
+    net.limits = .{ .until = conn_mod.afterMs(io, 5 * timeout_ms) };
+    const conn = try conn_mod.Conn.openExplained(gpa, io, "http://127.0.0.1:7890", net, null);
+    const w = conn.writer();
+    // What the socket's buffer holds, then more than it has room for in one `drain`:
+    // the buffered bytes, then two slices, the last one three times.
+    const fill = try gpa.alloc(u8, w.buffer.len - 5);
+    defer gpa.free(fill);
+    @memset(fill, 'f');
+    const tail = "HEAD" ++ "ab" ++ "ab" ++ "ab";
+    var taker = Taker{ .fd = pair.peer, .expected = fill.len + tail.len };
+    try taker.start();
+    defer {
+        if (taker.thread) |t| t.join();
+        gpa.free(taker.owned);
+    }
+    try w.writeAll(fill);
+    try testing.expectEqual(@as(usize, tail.len), try w.writeSplat(&.{ "HEAD", "ab" }, 3));
+    try conn.flush();
+    if (taker.thread) |t| t.join();
+    taker.thread = null;
+    // Every byte arrived, once, in order.
+    try testing.expectEqual(fill.len + tail.len, taker.got.len);
+    try testing.expect(std.mem.eql(u8, taker.got[0..fill.len], fill));
+    try testing.expectEqualStrings(tail, taker.got[fill.len..]);
+    conn.deinit();
+}
+
 // ---- Through TLS, as the core reaches an https address ----
 
 const chains_script = @embedFile("testdata/tls_chains.sh");

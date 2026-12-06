@@ -1742,6 +1742,7 @@ fn serveOn(fd: std.posix.fd_t, fake: *PortFake, at: usize) !void {
     var message: [8192]u8 = undefined;
     const first = try wire.frame(&message);
     if (!control) return fake.serveData(&wire, at, first);
+    fake.noteControl(at);
     {
         fake.lock.lock();
         defer fake.lock.unlock();
@@ -1811,6 +1812,8 @@ const PortFake = struct {
     resume_marks: [2]u8 = .{ 0x11, 0x22 },
     /// Whether a `.mute` address's connection was closed.
     ended: [2]bool = .{ false, false },
+    /// How many control connections each address took.
+    controls: [2]usize = .{ 0, 0 },
     servers: [4]?std.Thread = .{ null, null, null, null },
     /// The ends of the silent connections, held so that they stay open.
     silent_peers: [2]?std.posix.fd_t = .{ null, null },
@@ -1869,6 +1872,45 @@ const PortFake = struct {
     fn waitTicket(self: *PortFake, at: usize, ticket: [16]u8, ms: u32) !void {
         var waited: u32 = 0;
         while (!self.sent(at, ticket)) : (waited += 10) {
+            if (waited >= ms) return error.Timeout;
+            try std.Io.sleep(testing.io, .fromMilliseconds(10), .awake);
+        }
+    }
+
+    /// How many data connections of the address `at` were opened with `ticket`.
+    fn count(self: *PortFake, at: usize, ticket: [16]u8) usize {
+        var total: usize = 0;
+        for (self.sentTickets(at)) |kept| {
+            if (std.mem.eql(u8, &kept, &ticket)) total += 1;
+        }
+        return total;
+    }
+
+    /// Wait up to `ms` for `n` data connections of the address `at` to have been opened
+    /// with `ticket`.
+    fn waitCount(self: *PortFake, at: usize, ticket: [16]u8, n: usize, ms: u32) !void {
+        var waited: u32 = 0;
+        while (self.count(at, ticket) < n) : (waited += 10) {
+            if (waited >= ms) return error.Timeout;
+            try std.Io.sleep(testing.io, .fromMilliseconds(10), .awake);
+        }
+    }
+
+    fn noteControl(self: *PortFake, at: usize) void {
+        self.lock.lock();
+        self.controls[at] += 1;
+        self.lock.unlock();
+    }
+
+    /// Wait up to `ms` for `n` control connections of the address `at`.
+    fn waitControls(self: *PortFake, at: usize, n: usize, ms: u32) !void {
+        var waited: u32 = 0;
+        while (true) : (waited += 10) {
+            {
+                self.lock.lock();
+                defer self.lock.unlock();
+                if (self.controls[at] >= n) return;
+            }
             if (waited >= ms) return error.Timeout;
             try std.Io.sleep(testing.io, .fromMilliseconds(10), .awake);
         }
@@ -2355,7 +2397,45 @@ test "Core: a stream resumes with its token on the address that issued it, and s
     try expectIssuedBy(&fake, 1);
 }
 
-test "Core: a download ticket goes to the address that issued it, and one of a connection that ended is canceled" {
+/// An allocator over another that refuses every allocation of `refused` bytes while
+/// `armed`: what fails then is the memory for something of that size, as the address a
+/// connection reached.
+const SizeRefuser = struct {
+    backing: std.mem.Allocator,
+    refused: usize,
+    armed: std.atomic.Value(bool) = .init(false),
+    refusals: std.atomic.Value(usize) = .init(0),
+
+    fn allocator(self: *SizeRefuser) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &.{ .alloc = SizeRefuser.alloc, .resize = SizeRefuser.resize, .remap = SizeRefuser.remap, .free = SizeRefuser.free } };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *SizeRefuser = @ptrCast(@alignCast(ctx));
+        if (self.armed.load(.acquire) and len == self.refused) {
+            _ = self.refusals.fetchAdd(1, .monotonic);
+            return null;
+        }
+        return self.backing.rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *SizeRefuser = @ptrCast(@alignCast(ctx));
+        return self.backing.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *SizeRefuser = @ptrCast(@alignCast(ctx));
+        return self.backing.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *SizeRefuser = @ptrCast(@alignCast(ctx));
+        self.backing.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+test "Core: a download ticket goes to the address that issued it, whatever the control connection reaches later" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var fake: PortFake = .{ .what = .{ .closed, .rex }, .sessions = true, .token = "synthetic-issued-on-17297" };
@@ -2371,19 +2451,20 @@ test "Core: a download ticket goes to the address that issued it, and one of a c
     // The ticket the second address's server issued, which reaches that address alone.
     try testing.expect(std.mem.indexOf(u8, begun, later_download) != null);
     _ = core.downloadFetch(later_download, -1, null, generation) catch {};
-    try fake.waitTicket(1, ticketBytes(later_download), 5000);
+    try fake.waitCount(1, ticketBytes(later_download), 1, 5000);
     // A ticket no connection here issued goes nowhere.
     try testing.expectError(error.Canceled, core.downloadFetch(stranger_ticket, -1, null, generation));
     try core.downloadRelease(stranger_ticket, generation);
 
-    // The remote answers on the first address from now on: the ticket of the connection
-    // that ended is canceled, and nothing is dialed for it.
+    // The link is lost and the remote answers on the first address from now on: the
+    // ticket the second address issued still goes there, and nowhere else.
     fake.set(.{ .rex, .rex });
     dropControl(core);
+    try fake.waitControls(0, 1, 8000);
     try waitReached(core, own_address, 8000);
     try waitReady(core, 8000);
-    try testing.expectError(error.Canceled, core.downloadFetch(later_download, -1, null, generation));
-    try core.downloadRelease(later_download, generation);
+    _ = core.downloadFetch(later_download, -1, null, generation) catch {};
+    try fake.waitCount(1, ticketBytes(later_download), 2, 5000);
     // A download asked now gets the new connection's ticket, and it goes to its address.
     const again = try core.downloadBegin(testing.allocator, term_block, "/tmp/x", null, generation);
     defer testing.allocator.free(again);
@@ -2396,6 +2477,95 @@ test "Core: a download ticket goes to the address that issued it, and one of a c
     try expectIssuedBy(&fake, 0);
     try expectIssuedBy(&fake, 1);
     try testing.expect(!fake.sent(0, ticketBytes(stranger_ticket)) and !fake.sent(1, ticketBytes(stranger_ticket)));
+}
+
+test "Core: asked to connect again, or reconnected to the same address, a download ticket keeps going to the address that issued it" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: PortFake = .{ .what = .{ .closed, .rex }, .sessions = true, .token = "synthetic-issued-on-17297" };
+    defer fake.finish();
+    const core = try Core.create(testing.allocator, recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    core.connect(own_address, null);
+    try waitConnected(&recorder, 5000);
+    const generation = core.downloadGeneration();
+    const begun = try core.downloadBegin(testing.allocator, term_block, "/tmp/x", null, generation);
+    defer testing.allocator.free(begun);
+    try testing.expect(std.mem.indexOf(u8, begun, later_download) != null);
+    _ = core.downloadFetch(later_download, -1, null, generation) catch {};
+    try fake.waitCount(1, ticketBytes(later_download), 1, 5000);
+
+    // Asked to connect to the same remote again: nothing is reached until the new
+    // connection answered. The ticket still goes where it was issued, never to the
+    // address without a port.
+    core.connect(own_address, null);
+    _ = core.downloadFetch(later_download, -1, null, generation) catch {};
+    try fake.waitCount(1, ticketBytes(later_download), 2, 5000);
+    try fake.waitControls(1, 2, 8000);
+    try waitReady(core, 8000);
+
+    // A reconnect to the same address, as before #632: the ticket is used as it was.
+    dropControl(core);
+    try fake.waitControls(1, 3, 8000);
+    try waitReady(core, 8000);
+    _ = core.downloadFetch(later_download, -1, null, generation) catch {};
+    try fake.waitCount(1, ticketBytes(later_download), 3, 5000);
+    try testing.expect(!fake.sent(0, ticketBytes(later_download)));
+}
+
+test "Core: without memory for the address that issued a download ticket, the ticket opens no connection" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var fake: PortFake = .{ .what = .{ .closed, .rex }, .sessions = true, .token = "synthetic-issued-on-17297" };
+    defer fake.finish();
+    // Allocations of the reached address's size are refused from the download on.
+    var refusing = SizeRefuser{ .backing = testing.allocator, .refused = later_address.len };
+    const core = try Core.create(refusing.allocator(), recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    core.connect(own_address, null);
+    try waitConnected(&recorder, 5000);
+    const generation = core.downloadGeneration();
+    refusing.armed.store(true, .release);
+    defer refusing.armed.store(false, .release);
+    const begun = try core.downloadBegin(testing.allocator, term_block, "/tmp/x", null, generation);
+    defer testing.allocator.free(begun);
+    // The app got the server's ticket. The core could not keep the address that issued
+    // it, so the ticket is sent nowhere.
+    try testing.expect(std.mem.indexOf(u8, begun, later_download) != null);
+    try testing.expect(refusing.refusals.load(.acquire) > 0);
+    try testing.expectError(error.Canceled, core.downloadFetch(later_download, -1, null, generation));
+    try core.downloadRelease(later_download, generation);
+    try testing.expect(!fake.sent(1, ticketBytes(later_download)));
+}
+
+test "Core: without memory for the address a connection reached, it is not served" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var fake: PortFake = .{ .what = .{ .closed, .rex }, .token = "synthetic-issued-on-17297" };
+    defer fake.finish();
+    // Every allocation of the address's size fails: the one that would keep where the
+    // connection reached.
+    var refusing = SizeRefuser{ .backing = testing.allocator, .refused = later_address.len, .armed = .init(true) };
+    const core = try Core.create(refusing.allocator(), recorder.host(), fake.net(), 1);
+    defer core.destroy();
+
+    core.connect(own_address, null);
+    try recorder.waitErrors(1, 5000);
+    const first = try recorder.errorAt(arena.allocator(), 0);
+    try testing.expectEqualStrings("connect_failed", first.code);
+    try testing.expectEqualStrings("out of memory", first.message);
+    try testing.expect(refusing.refusals.load(.acquire) > 0);
+    // No connection is served and no address is reached: nothing dials with a ticket of
+    // this connection.
+    core.lock.lock();
+    const served = core.ws != null or core.reached != null;
+    core.lock.unlock();
+    try testing.expect(!served);
+    try testing.expect(!recorder.sawStatus("connected"));
 }
 
 test "Core: a destroy while an address says nothing after the hello is obeyed at once" {
