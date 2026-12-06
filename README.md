@@ -27,7 +27,7 @@ While a pane is full screen, a minimap at the end of the caption shows the tab's
 
 ## See what your agents are doing
 
-Turn on the eye in the sidebar to list the busy and finished tabs of every remote in one list: Blocked, Failed, Working and Done. A waiting or failed tab shows what it waits for and its program's message; a working tab shows its program's latest message. A working tab whose program reports how far it is shows a green pie.
+Turn on the eye in the sidebar to list the busy and finished tabs of every remote in one list: Blocked, Failed, Working and Done. A waiting or failed tab shows what it waits for and its program's message; a working tab shows its program's latest message. A working tab whose program reports how far it is shows a green pie. Tap a row to open its tab and focus the pane that reported.
 
 Choose which panes notify you when a task finishes, needs a reply or fails, and tap the notification to return to that pane.
 

@@ -10,7 +10,7 @@ import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-internal data class TabActivity(val icon: String?, val indicator: TabIndicator?, val badge: TabIndicator?, val since: Long?)
+internal data class TabActivity(val icon: String?, val indicator: TabIndicator?, val badge: TabIndicator?, val since: Long?, val block: String? = null)
 
 /** A local reminder belongs to a tab, or to one specific pane of that tab. Never a server report. */
 @Serializable
@@ -172,8 +172,10 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         }
         // Another pane's report marks the tile but never names it: the front face is the focused pane's program.
         val icon = leadShown?.agent ?: leadSeen?.agent ?: row.icon
-        val result = selected ?: return TabActivity(icon, row.indicator, reminder, row.since)
-        return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates } ?: reminder, result.at?.toEpochMilli())
+        val result = selected ?: return TabActivity(icon, row.indicator, reminder, row.since,
+            block = row.block.takeIf { row.indicator != null || row.activity != "idle" })
+        return TabActivity(icon, result.mark, result.mark.takeUnless { it.animates } ?: reminder, result.at?.toEpochMilli(),
+            block = result.receipt.target.block)
     }
 
     /** The agent this report names, or null when its icon is a program's (a snapshot's [TabRow.icon]). */

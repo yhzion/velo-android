@@ -8,6 +8,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
 
+### Changed
+
+- Tapping a row in Activity now focuses the pane that reported (restoring or unzooming it when hidden) instead of only opening its tab, so your keyboard goes straight there.
+
 ## 2.28.0 - 2026-12-06
 
 ### Added
