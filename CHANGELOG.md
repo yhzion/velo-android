@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
+- Type in the command palette to find sessions and tabs across every connected remote and jump straight to them, or run New Session on › to pick a remote.
 
 ## 2.28.0 - 2026-12-06
 

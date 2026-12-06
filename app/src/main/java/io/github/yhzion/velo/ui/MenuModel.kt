@@ -306,6 +306,8 @@ data class PaletteUnits(
     val tiledPanes: Int = 0,
     /** The shown tab is zoomed, whichever pane has the focus. */
     val tabZoomed: Boolean = zoomed,
+    /** Across-remote session, tab and new-session commands matched for the palette's query (#645). */
+    val acrossRemotes: List<MenuItem<PaletteAction>> = emptyList(),
 )
 
 sealed interface PaletteAction {
@@ -343,6 +345,12 @@ sealed interface PaletteAction {
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
     data object Settings : PaletteAction
+    /** Switch to [session] on [remote] (#645). */
+    data class GoToSession(val remote: Remote, val session: String) : PaletteAction
+    /** Switch to [tab] of [session] on [remote] (#645). */
+    data class GoToTab(val remote: Remote, val session: String, val tab: String) : PaletteAction
+    /** Create a new session on [remote] and switch to it (#645). */
+    data class NewSessionOn(val remote: Remote) : PaletteAction
 }
 
 const val AddRemoteCommand = "Add Remote…"
@@ -411,7 +419,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),
         MenuItem(PaletteAction.Settings, "Settings…"),
-    ).filterNotNull()
+    ).filterNotNull() + u.acrossRemotes
 }
 
 /** A palette command that moves the focus to [block]. */
