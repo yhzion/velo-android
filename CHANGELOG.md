@@ -28,6 +28,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - On a narrow screen such as a folded phone, the full-screen minimap lists minimized panes last. Picking or swiping to one opens it on this phone alone; your other devices' layout stays.
 - Place the Arrows key on the key bar from Keyboard settings: one key for all four arrows. Flick it to send one arrow, or hold and slide to repeat it.
 - Save shells or commands such as `fish` or `npm run dev` in a remote's Details, then start a tab running one with New Tab with… in a tab's menu or the palette.
+- Add New Tab to Home Screen in a remote's or a session's `…` menu pins a shortcut that connects and opens a new tab there. It keeps working after a rename.
 
 ### Changed
 

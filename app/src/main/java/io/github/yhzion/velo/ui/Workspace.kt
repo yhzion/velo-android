@@ -56,7 +56,9 @@ import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.HomeShortcuts
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.NativeShortcutRules
+import io.github.yhzion.velo.ShortcutLabels
 import io.github.yhzion.velo.ShortcutTarget
+import io.github.yhzion.velo.newTabShortcut
 import io.github.yhzion.velo.shortcutLabels
 import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.core.Remote
@@ -1052,6 +1054,7 @@ internal fun Workspace(
                 // The launcher's own dialog pins it, or not (#545); the shortcut names the target by ids alone.
                 homeScreen = homeScreen,
                 addToHomeScreen = { remote, session, row -> pinHomeShortcut(fileContext, app, remote, session, row) },
+                addNewTabToHomeScreen = { remote, session -> pinNewTabShortcut(fileContext, app, remote, session) },
             ), settingsBadge = updateDot(), docked = dockSwitch(dockable, s.sidebarDocked),
                 // Without the panes there is no pane area to hold the notices: the sidebar that covers them does, under
                 // its Filter field, so that they lie over neither the field nor the rail (#165). With the keyboard
@@ -2139,7 +2142,22 @@ private fun pinHomeShortcut(context: android.content.Context, app: AppController
     val conn = app.connectionOf(remote)
     val sessionName = conn?.state?.sessions?.firstOrNull { it.id == session }?.label?.ifEmpty { null } ?: "Session"
     val labels = shortcutLabels(remote.label.ifEmpty { "Remote" }, sessionName, row?.name)
-    if (HomeShortcuts.pin(context, NativeShortcutRules, ShortcutTarget(remote.id, session, row?.tab), labels)) return
+    pinShortcut(context, conn, ShortcutTarget(remote.id, session, row?.tab), labels)
+}
+
+/**
+ * Asks the home screen app to pin a shortcut that opens a new tab on [remote] (#671), in [session] or, with none, where
+ * New Tab would, named as the sidebar names them ([newTabShortcut]).
+ */
+private fun pinNewTabShortcut(context: android.content.Context, app: AppController, remote: Remote, session: String?) {
+    val conn = app.connectionOf(remote)
+    val (target, labels) = newTabShortcut(remote, session, conn?.state)
+    pinShortcut(context, conn, target, labels)
+}
+
+/** Pins [target] with [labels]; when nothing was asked, says why on [conn]. */
+private fun pinShortcut(context: android.content.Context, conn: HostConnection?, target: ShortcutTarget, labels: ShortcutLabels) {
+    if (HomeShortcuts.pin(context, NativeShortcutRules, target, labels)) return
     // Nothing was asked: the home screen app that pins may have gone since the menu opened. Said as a menu's notice is.
     conn?.error = if (HomeShortcuts.supported(context)) "The home screen did not take the shortcut." else "$NoHomeShortcutNote."
 }

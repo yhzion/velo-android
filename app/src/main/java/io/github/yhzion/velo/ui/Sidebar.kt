@@ -218,12 +218,18 @@ class SidebarActions(
     val moveRemote: (Remote, RemoteMove) -> Unit = { _, _ -> },
     val transferTab: (Remote, TabRow) -> Unit = { _, _ -> },
     /**
-     * Whether the session and tab menus offer Add to Home Screen (#545): null leaves it out, false greys it out (the
-     * home screen app pins no shortcut, [NoHomeShortcutNote]).
+     * Whether the remote, session and tab menus offer their home-screen items (#545, #671): Add to Home Screen in the
+     * session and tab menus, Add New Tab to Home Screen in the remote and session menus. Null leaves them out, false greys
+     * them out (the home screen app pins no shortcut, [NoHomeShortcutNote]).
      */
     val homeScreen: Boolean? = null,
     /** Session or tab: "Add to Home Screen" pins a shortcut to the tab [TabRow], or to the session when it is null. */
     val addToHomeScreen: (Remote, session: String, TabRow?) -> Unit = { _, _, _ -> },
+    /**
+     * Remote or session: "Add New Tab to Home Screen" pins a shortcut that opens a new tab in the session, or with a
+     * null one where New Tab would on the remote (#671). Offered where [homeScreen] offers Add to Home Screen.
+     */
+    val addNewTabToHomeScreen: (Remote, session: String?) -> Unit = { _, _ -> },
     /** Remote: "Disconnect" closes its connection and keeps it on this phone ([RemoteAction.Disconnect], #630). */
     val disconnectRemote: (Remote) -> Unit = {},
     /** Remote: "Connect" opens one the user disconnected again ([RemoteAction.Connect], #630). */
@@ -680,6 +686,7 @@ internal fun Sidebar(
                                     onRename = { actions.renameSession(remote, group) },
                                     onClose = { actions.closeSession(remote, group) },
                                     homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, group.id, null) },
+                                    onAddNewTabToHomeScreen = { actions.addNewTabToHomeScreen(remote, group.id) },
                                     onMoveUp = up?.let { { sendMove(host, shown, it, group.label) } },
                                     onMoveDown = down?.let { { sendMove(host, shown, it, group.label) } },
                                     menu = kept.sessionMenu == key to group.id, onMenu = { open -> kept.sessionMenu = if (open) key to group.id else null },
@@ -1022,8 +1029,8 @@ private fun ActivityGroupHeader(priority: ActivityPriority, modifier: Modifier =
 private fun SessionHeader(
     group: SessionGroup, connected: Boolean, onTap: () -> Unit, onNewTab: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
     onMoveUp: (() -> Unit)? = null, onMoveDown: (() -> Unit)? = null,
-    /** Add to Home Screen ([sessionMenu]'s homeScreen) and what it does. */
-    homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
+    /** Add to Home Screen and Add New Tab to Home Screen ([sessionMenu]'s homeScreen) and what they do. */
+    homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {}, onAddNewTabToHomeScreen: () -> Unit = {},
     /** Whether its `…` menu is open ([SidebarState.sessionMenu]), and how to open and shut it. */
     menu: Boolean, onMenu: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
@@ -1064,13 +1071,14 @@ private fun SessionHeader(
                             SessionAction.MoveUp -> onMoveUp?.invoke()
                             SessionAction.MoveDown -> onMoveDown?.invoke()
                             SessionAction.AddToHomeScreen -> onAddToHomeScreen()
+                            SessionAction.AddNewTabToHomeScreen -> onAddNewTabToHomeScreen()
                             SessionAction.Close -> onClose()
                         }
                     }, icon = when (item.action) {
                         SessionAction.Rename -> Icons.Default.Edit
                         SessionAction.MoveUp -> Icons.Default.ArrowUpward
                         SessionAction.MoveDown -> Icons.Default.ArrowDownward
-                        SessionAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
+                        SessionAction.AddToHomeScreen, SessionAction.AddNewTabToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
                         SessionAction.Close -> Icons.Default.Close
                     }, enabled = item.enabled, destructive = close, note = item.note)
                 }
@@ -1309,7 +1317,8 @@ private fun RemoteHeader(
     val remote = host.remote
     val status = host.state.status
     val note = remoteRowNote(status, host.removed, host.needsAnswer, disconnected = host.disconnected, noNetwork = host.noNetwork)
-    val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null, disconnected = host.disconnected)
+    val items = remoteMenu(status, host.removed, isSshLocator(remote.url), up = onMoveUp != null, down = onMoveDown != null, disconnected = host.disconnected,
+        homeScreen = actions.homeScreen)
     var choosingIcon by remember { mutableStateOf(false) }
     // A screen reader moves the remote as the menu does; a move past an end is left out (#317).
     val moves = listOfNotNull(
@@ -1375,8 +1384,9 @@ private fun RemoteHeader(
                         RemoteAction.ChangeIcon -> choosingIcon = true
                         RemoteAction.MoveUp -> onMoveUp?.invoke()
                         RemoteAction.MoveDown -> onMoveDown?.invoke()
+                        RemoteAction.AddNewTabToHomeScreen -> actions.addNewTabToHomeScreen(remote, null)
                     }
-                }, glyph = remoteActionGlyph(item.action, remote), enabled = item.enabled, destructive = item.action == RemoteAction.Remove)
+                }, glyph = remoteActionGlyph(item.action, remote), enabled = item.enabled, destructive = item.action == RemoteAction.Remove, note = item.note)
             }
         }
     }
@@ -1416,6 +1426,7 @@ private fun remoteActionIcon(action: RemoteAction, remote: Remote) = when (actio
     RemoteAction.ChangeIcon -> Icons.Outlined.LaptopMac
     RemoteAction.MoveUp -> Icons.Default.ArrowUpward
     RemoteAction.MoveDown -> Icons.Default.ArrowDownward
+    RemoteAction.AddNewTabToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
 }
 
 /** The glyph of a remote menu's item: Change Icon… shows [remote]'s current icon (#318). */

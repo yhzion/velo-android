@@ -16,7 +16,7 @@ import io.github.yhzion.velo.core.WindowInfo
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
 data class MenuItem<out A>(val action: A, val label: String, val enabled: Boolean = true, val note: String? = null)
 
-enum class RemoteAction { NewSession, Rename, Details, Disconnect, Connect, Remove, ChangeIcon, MoveUp, MoveDown }
+enum class RemoteAction { NewSession, AddNewTabToHomeScreen, Rename, Details, Disconnect, Connect, Remove, ChangeIcon, MoveUp, MoveDown }
 
 /**
  * A remote row's `…` menu. A session can only be made on a connected remote; renaming, choosing
@@ -25,12 +25,14 @@ enum class RemoteAction { NewSession, Rename, Details, Disconnect, Connect, Remo
  * each with a Forget. The removed remote has no menu. Move Up and Move Down (#317) change the
  * phone's order, also offline: [up] and [down] say whether there is a place on that side ([remoteStep]), and an item
  * at an end is greyed out. Disconnect closes a remote's connection and keeps it (#630); a remote the user
- * disconnected ([disconnected]) offers Connect in its place and has no New Session.
+ * disconnected ([disconnected]) offers Connect in its place and has no New Session. [homeScreen] lists Add New Tab to
+ * Home Screen after New Session ([homeScreenItem], #671).
  */
 fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boolean = false, down: Boolean = false,
-    disconnected: Boolean = false,
+    disconnected: Boolean = false, homeScreen: Boolean? = null,
 ): List<MenuItem<RemoteAction>> = if (removed) emptyList() else
     (if (disconnected) emptyList() else listOf(MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"))) +
+        listOfNotNull(homeScreenItem(RemoteAction.AddNewTabToHomeScreen, homeScreen, AddNewTabToHomeScreenCommand)) +
         listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) +
         remoteMoveItems(up, down) + remoteDetailsItem(ssh) + remoteConnectionItems(disconnected) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
@@ -56,35 +58,39 @@ private fun remoteDetailsItem(ssh: Boolean) = MenuItem(RemoteAction.Details, if 
 private fun remoteConnectionItems(disconnected: Boolean): List<MenuItem<RemoteAction>> =
     listOf(MenuItem(if (disconnected) RemoteAction.Connect else RemoteAction.Disconnect, if (disconnected) ConnectRemoteCommand else DisconnectRemoteCommand))
 
-enum class SessionAction { Rename, Close, MoveUp, MoveDown, AddToHomeScreen }
+enum class SessionAction { Rename, Close, MoveUp, MoveDown, AddToHomeScreen, AddNewTabToHomeScreen }
 
 const val MoveUpCommand = "Move Up"
 const val MoveDownCommand = "Move Down"
 
 /** The session and tab menus' item that pins a shortcut to the unit on the home screen (#545). */
 const val AddToHomeScreenCommand = "Add to Home Screen"
+/** The remote and session menus' item that pins a shortcut opening a new tab there (#671). */
+const val AddNewTabToHomeScreenCommand = "Add New Tab to Home Screen"
 /** Why [AddToHomeScreenCommand] is greyed out: the home screen app pins no shortcut. */
 const val NoHomeShortcutNote = "The home screen takes no shortcuts"
 
 /**
- * [AddToHomeScreenCommand] for a menu whose caller offers it: [homeScreen] says whether the home screen app can pin a
- * shortcut (greyed out with [NoHomeShortcutNote] where it cannot), null leaves it out. It needs no connection: a
- * shortcut names its target by ids alone.
+ * [AddToHomeScreenCommand] (or another [label] that pins a shortcut) for a menu whose caller offers it: [homeScreen]
+ * says whether the home screen app can pin a shortcut (greyed out with [NoHomeShortcutNote] where it cannot), null
+ * leaves it out. It needs no connection: a shortcut names its target by ids alone.
  */
-private fun <A> homeScreenItem(action: A, homeScreen: Boolean?): MenuItem<A>? =
-    homeScreen?.let { MenuItem(action, AddToHomeScreenCommand, it, note = if (it) null else NoHomeShortcutNote) }
+private fun <A> homeScreenItem(action: A, homeScreen: Boolean?, label: String = AddToHomeScreenCommand): MenuItem<A>? =
+    homeScreen?.let { MenuItem(action, label, it, note = if (it) null else NoHomeShortcutNote) }
 
 /**
- * A session header's `…` menu. Every item but Add to Home Screen asks the remote, so it needs its connection. The
- * sidebar's header also moves its session one place up or down in the server's order: [up] and [down] say whether
- * there is a place on that side ([sessionStep]), and an item at an end is greyed out. Without them (the overview's
- * chips) the menu has no move. [homeScreen] lists Add to Home Screen ([homeScreenItem]); the overview's chips leave it out.
+ * A session header's `…` menu. Every item but Add to Home Screen and Add New Tab to Home Screen asks the remote, so
+ * it needs its connection. The sidebar's header also moves its session one place up or down in the server's order:
+ * [up] and [down] say whether there is a place on that side ([sessionStep]), and an item at an end is greyed out.
+ * Without them (the overview's chips) the menu has no move. [homeScreen] lists Add to Home Screen and Add New Tab to
+ * Home Screen (#671) ([homeScreenItem]); the overview's chips leave them out.
  */
 fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? = null, homeScreen: Boolean? = null): List<MenuItem<SessionAction>> = listOfNotNull(
     MenuItem(SessionAction.Rename, "Rename…", connected),
     up?.let { MenuItem(SessionAction.MoveUp, MoveUpCommand, connected && it) },
     down?.let { MenuItem(SessionAction.MoveDown, MoveDownCommand, connected && it) },
     homeScreenItem(SessionAction.AddToHomeScreen, homeScreen),
+    homeScreenItem(SessionAction.AddNewTabToHomeScreen, homeScreen, AddNewTabToHomeScreenCommand),
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 

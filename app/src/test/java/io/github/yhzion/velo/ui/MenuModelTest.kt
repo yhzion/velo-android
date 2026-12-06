@@ -817,8 +817,9 @@ class MenuModelTest {
         assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.Mute, TabAction.MoveForward, TabAction.MoveBackward, TabAction.AddToHomeScreen,
             TabAction.Close), tab.map { it.action })
         val session = sessionMenu(connected = false, up = true, down = true, homeScreen = true)
-        assertEquals(listOf(SessionAction.Rename, SessionAction.MoveUp, SessionAction.MoveDown, SessionAction.AddToHomeScreen, SessionAction.Close),
-            session.map { it.action })
+        // Add New Tab to Home Screen (#671) right after it.
+        assertEquals(listOf(SessionAction.Rename, SessionAction.MoveUp, SessionAction.MoveDown, SessionAction.AddToHomeScreen,
+            SessionAction.AddNewTabToHomeScreen, SessionAction.Close), session.map { it.action })
         for (item in listOf(tab.single { it.action == TabAction.AddToHomeScreen }, session.single { it.action == SessionAction.AddToHomeScreen })) {
             assertEquals(AddToHomeScreenCommand, item.label)
             assertTrue(item.enabled)
