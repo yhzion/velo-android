@@ -7,6 +7,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - Floating a pane, switching to another session before the remote answers, and coming back no longer lets Float be asked again for that pane, which the remote refused with an error.
+- Keys you type now keep reaching the terminal, a tap in a program that uses the mouse works again, and the sidebar's tabs keep updating when the remote drops a reply while connected.
+- A session's tabs that missed an update because the remote's reply came very late now catch up when that reply arrives.
 
 ## 2.27.0 - 2026-12-06
 
