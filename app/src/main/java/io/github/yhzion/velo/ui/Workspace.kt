@@ -8,6 +8,9 @@ import io.github.yhzion.velo.notYetRows
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -208,6 +211,29 @@ internal fun Workspace(
                 launches.draftOpened()
                 composer = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
             } else conn.error = "The pane is no longer available. Reopen its menu."
+        }
+    }
+    // Insert Photo… and Insert File… of the palette (#656): the pane they were chosen for, taken as Compose takes it,
+    // until the document picker answers. What it picks goes there as a draft of that one file, with no draft opened.
+    var inserting by remember(conn) { mutableStateOf<ComposerTarget?>(null) }
+    val insertContext = LocalContext.current.applicationContext
+    val insertPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = inserting
+        inserting = null
+        if (uri != null && target != null) insertDocument(insertContext.contentResolver, target, uri)
+    }
+    fun insert(mime: String?, session: String?, block: String?) {
+        if (mime == null) return
+        if (session == null || block == null) return
+        val epoch = conn.composerTarget(session, block)
+        if (epoch == 0L) {
+            conn.error = "The pane is no longer available."
+            return
+        }
+        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        try { insertPicker.launch(arrayOf(mime)) } catch (_: ActivityNotFoundException) {
+            inserting = null
+            conn.error = "No document picker is available."
         }
     }
     var renaming by remember { mutableStateOf<Renaming?>(null) }
@@ -416,7 +442,9 @@ internal fun Workspace(
         val current = conn.state
         val session = current.session
         val tab = current.windows.firstOrNull { tabBlocks(it).singleOrNull() == block }
-        if (session != null && tab != null) askToClose(CloseTarget.LastPane(session, tab.id, block))
+        // The only pane of a session's only tab may close the session ([tabCloseTarget], Closing last tab).
+        if (session != null && tab != null) askToClose(tabCloseTarget(current, session, tab.id, s.lastTabClose).takeIf { it is CloseTarget.Session }
+            ?: CloseTarget.LastPane(session, tab.id, block))
         else askToClosePane(block)
     }
 
@@ -428,27 +456,32 @@ internal fun Workspace(
         tabStep(sessionTabOrder(c.state, session), tab, forward)?.let { c.moveTab(session, it) }
     }
 
-    /** Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]). */
+    /**
+     * Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
+     * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
+     */
     fun closeTab(c: HostConnection, row: TabRow) {
-        val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
+        val target = tabCloseTarget(c.state, row.session, row.tab, s.lastTabClose)
+        if (target is CloseTarget.Tab && closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
      * other close control, unasked when it holds only a shell with nothing unread, else after asking
-     * ([closeTabQuestion]). When nothing closes, the card comes back.
+     * ([closeTabQuestion]), or as its session's last tab after the session's question ([tabCloseTarget]). When nothing
+     * closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
         val session = conn.state.session
         val row = session?.let { tabOf(conn.state, it, id) }
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
-        val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
+        val target = tabCloseTarget(conn.state, row.session, row.tab, s.lastTabClose)
+        if (target is CloseTarget.Tab && closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
             // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
-                // Asked again when it is sent: meanwhile a program may have started in the tab.
+                // Asked again when it is sent: meanwhile a program may have started in the tab, or it became the last one.
                 val now = tabOf(conn.state, row.session, id)
-                if (!conn.connected || now == null || closeTabQuestion(now, conn.activityReadState, true) != null) false
+                if (!conn.connected || now == null || tabCloseTarget(conn.state, row.session, id, s.lastTabClose) != target ||
+                    closeTabQuestion(now, conn.activityReadState, true) != null) false
                 else {
                     close(conn, target)
                     true
@@ -1493,6 +1526,7 @@ internal fun Workspace(
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
                 PaletteAction.UndoClose -> undo?.let(::undoClose)
+                PaletteAction.InsertPhoto, PaletteAction.InsertFile -> insert(insertMime(action), session, pane)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.CopyMode -> pane?.let { copyModeFor = it }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
@@ -1554,6 +1588,8 @@ internal fun Workspace(
             onDismiss = { palette = false },
         )
     }
+    // A question a Rex action asks the person (#657), over the command palette when that is open.
+    ScriptPromptHost(app)
 
     confirm?.let { c ->
         // The question is what closing would end now, not at the tap; an unavailable target ends the dialog.

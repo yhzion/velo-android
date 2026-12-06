@@ -37,6 +37,7 @@ import io.github.yhzion.velo.ui.displayName
 import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
+import io.github.yhzion.velo.ui.LastTabClose
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -94,6 +95,15 @@ class Settings internal constructor(
         private set
     /** How the tab overview lays its cards out (Appearance → Interface → Overview); phone only, not sent with `app.setting`. */
     var overviewLayout by mutableStateOf(OverviewLayout.parse(prefs.getString("overviewLayout", null)))
+        private set
+    /** What closing a session's last tab does (Appearance → Interface → Closing last tab); phone only, not sent with `app.setting`. */
+    var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
+        private set
+    /**
+     * Balance a tab's splits after a split or a close made on this phone (Appearance → Interface, #666). Off until the
+     * person turns it on; each core hears it (`setting{autoBalanceSplits}`) and does the balancing.
+     */
+    var autoBalanceSplits by mutableStateOf(prefs.getBoolean("autoBalanceSplits", false))
         private set
     /** Where the workspace rail sits (Appearance → Interface → Rail position); phone only, not sent with `app.setting`. */
     var railPosition by mutableStateOf(RailPosition.parse(prefs.getString("railPosition", null)))
@@ -255,6 +265,8 @@ class Settings internal constructor(
     fun saveForceCursorStyle(v: Boolean) { forceCursorStyle = v; prefs.edit().putBoolean("forceCursorStyle", v).apply() }
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
+    fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
+    fun saveAutoBalanceSplits(on: Boolean) { autoBalanceSplits = on; prefs.edit().putBoolean("autoBalanceSplits", on).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
     fun saveRailOnLeft(v: Boolean) { railOnLeft = v; prefs.edit().putBoolean("railOnLeft", v).apply() }
@@ -501,6 +513,30 @@ class AppController(
         else taker(conn, request)
     }
 
+    /** The question a Rex action asks the person (#657), shown over the workspace ([io.github.yhzion.velo.ui.ScriptPromptHost]). */
+    internal var scriptPrompt by mutableStateOf<io.github.yhzion.velo.ui.HeldPrompt?>(null)
+    /** The workspaces on screen that show questions. */
+    internal var promptHosts = 0
+    /** The remotes connected now: with more than one, a question names the remote that asks. */
+    internal val connectedRemotes: Int get() = remotes.all.count { it.state.status == "connected" }
+
+    /**
+     * A question from [conn]'s core, or the end of one ([io.github.yhzion.velo.ui.promptStep]). As for a link: with
+     * the switch off, off screen, or with no workspace to show it in, the app declines it, and the server keeps it on
+     * the other devices. The phone shows one question: another remote's is refused as busy. [remote] is the name of
+     * [conn]'s remote.
+     */
+    private fun receivePrompt(conn: HostConnection, prompt: io.github.yhzion.velo.ui.ScriptPrompt, remote: String) {
+        val held = scriptPrompt
+        when (io.github.yhzion.velo.ui.promptStep(prompt, conn.promptLink, held, settings.remoteControl, resumedActivities > 0, promptHosts)) {
+            io.github.yhzion.velo.ui.PromptStep.Show -> scriptPrompt = io.github.yhzion.velo.ui.HeldPrompt(conn.promptLink, prompt, remote)
+            io.github.yhzion.velo.ui.PromptStep.Decline -> conn.promptLink.declined(prompt.call)
+            io.github.yhzion.velo.ui.PromptStep.Busy -> conn.promptLink.declined(prompt.call, busy = true)
+            io.github.yhzion.velo.ui.PromptStep.Close -> scriptPrompt = null
+            io.github.yhzion.velo.ui.PromptStep.Ignore -> {}
+        }
+    }
+
     /** Keep the process, and the connections, alive while the app is off screen ([BackgroundConnection]). */
     internal fun updateBackground() =
         background.update(settings.stayConnected, resumedActivities > 0, remotes.all.size, remotes.all.sumOf { it.state.forwards.size })
@@ -658,6 +694,8 @@ class AppController(
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
             conn.receiveUrlOpen = ::receiveUrlOpen
             conn.receiveProgramCopy = ::receiveProgramCopy
+            // The name the pane alerts give this remote.
+            conn.receivePrompt = { c, prompt -> receivePrompt(c, prompt, saved.firstOrNull { it.id == remote.id }?.label ?: remote.label) }
         }
     }
 
