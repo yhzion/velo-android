@@ -40,6 +40,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Swiping a tab in the sidebar now shows Rename beside Close. Swipe it all the way across to close it, with Undo Close after.
 - Tabs on a Windows computer show the home folder as `~\Projects`, and titles in the sidebar, the overview and the pane caption show their Nerd Font icons, omp's task icon among them.
 - A pane you drag by its handle now shows a picture of its screen under your finger, so panes with similar output are easy to tell apart. Panes without one still show their first lines.
+- Scrolling the history with a finger or a fling is drawn at your display's full rate, such as 120 Hz, and goes back to 60 Hz when it stops.
 ## 2.30.0 - 2026-12-06
 
 ### Added
@@ -51,10 +52,6 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Changed
 
 - An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.
-
-### Changed
-
-- Scrolling the history with a finger or a fling is drawn at your display's full rate, such as 120 Hz, and goes back to 60 Hz when it stops.
 
 ## 2.29.0 - 2026-12-06
 
