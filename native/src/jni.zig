@@ -879,13 +879,14 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePreedit(
 
 // ---- io.github.yhzion.velo.TailnetNative: the process-wide Tailscale node ----
 
-/// start(dir: String, hostname: String, controlUrl: String): String?  Null when started, else why not.
+/// start(dir, hostname, controlUrl, logoutOnly): null when started, else why not.
 export fn Java_io_github_yhzion_velo_TailnetNative_start(
     env: Env,
     _: c.jclass,
     dir: c.jstring,
     hostname: c.jstring,
     control_url: c.jstring,
+    logout_only: c.jboolean,
 ) callconv(.c) c.jstring {
     const err_name: []const u8 = start: {
         const dir_text = Text.init(env, dir) orelse break :start "OutOfMemory";
@@ -900,7 +901,7 @@ export fn Java_io_github_yhzion_velo_TailnetNative_start(
         defer url_text.deinit();
         const url_z = gpa.dupeSentinel(u8, url_text.bytes, 0) catch break :start "OutOfMemory";
         defer gpa.free(url_z);
-        tailnet.start(dir_z, host_z, url_z) catch |err| break :start @errorName(err);
+        tailnet.start(dir_z, host_z, url_z, logout_only != 0) catch |err| break :start @errorName(err);
         return null;
     };
     return jni.newString(gpa, env, err_name);

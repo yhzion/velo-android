@@ -96,8 +96,8 @@ fun tailnetChip(state: TailnetState, paused: Boolean): TailnetChip = when {
 
 /** The line under the node's switch: why the node is held back or failed, or else what turning it off does. */
 fun nodeCaption(state: TailnetState, paused: Boolean): String = when {
-    paused && state != TailnetState.Off -> tailnetStatusLine(state, paused = true)
     state is TailnetState.Error -> tailnetStatusLine(state, paused = false)
+    paused && state != TailnetState.Off -> tailnetStatusLine(state, paused = true)
     else -> NodeOffExplanation
 }
 
@@ -116,7 +116,7 @@ internal fun DeviceSettings(host: SettingsHost) {
     val uri = LocalUriHandler.current
     val login = rememberTailnetLogin(host.tailnetLogin)
     // The name is kept with the question: the answer is for what was asked.
-    var asking by remember { mutableStateOf<Pair<TailnetAction, String>?>(null) }
+    var asking by remember(s.tailnetControl.login) { mutableStateOf<Pair<TailnetAction, String>?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var choosingIcon by remember { mutableStateOf(false) }
     val name = s.tailnetName.ifEmpty { (state as? TailnetState.Running)?.name.orEmpty() }
@@ -182,8 +182,7 @@ internal fun DeviceSettings(host: SettingsHost) {
             if (s.tailnetControlUrl.isEmpty()) AdminConsoleRow()
             else if (controlHost != null) Text(controlHost, Modifier.padding(vertical = space.s12), style = VeloTheme.type.body, color = c.text)
         }
-        val canLogOut = state is TailnetState.Running || s.tailnetControlLocked && s.tailnet && state != TailnetState.Starting
-        if (canLogOut) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
+        if (s.tailnetControlLocked) Column(Modifier.padding(top = space.s24), verticalArrangement = Arrangement.spacedBy(space.s8)) {
             VeloButton("Log out", { asking = TailnetAction.LogOut to name }, Modifier.fillMaxWidth(), kind = ButtonKind.Destructive, tag = "tailscale-log-out-button")
             Text(tailnetQuestion(TailnetAction.LogOut, name).text, Modifier.fillMaxWidth().testTag("tailscale-log-out-caption").padding(horizontal = space.s8),
                 style = VeloTheme.type.caption.paragraph(1.45.em), color = c.secondary, textAlign = TextAlign.Center)
