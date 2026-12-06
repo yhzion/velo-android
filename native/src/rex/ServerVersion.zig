@@ -104,6 +104,9 @@ test "a preview version on Stable's commit is not older" {
     try testing.expectEqual(Verdict.current, verdict("1.0.1-preview.1", stable_commit_1_0_1, "1.0.1", stable_commit_1_0_1));
     // The commit decides before the version does, even a version that reads as older.
     try testing.expectEqual(Verdict.current, verdict("1.0.0-preview.9", stable_commit_1_0_1, "1.0.1", stable_commit_1_0_1));
+    // And before the versions are read: a build on Stable's commit whose version does not read as one is current.
+    try testing.expectEqual(Verdict.current, verdict("dev", stable_commit_1_0_1, "1.0.1", stable_commit_1_0_1));
+    try testing.expectEqual(Verdict.current, verdict("1.0.1", stable_commit_1_0_1, "latest", stable_commit_1_0_1));
 }
 
 test "a commit matches in any case and by a prefix of seven or more" {
