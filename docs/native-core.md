@@ -368,8 +368,12 @@ pub fn leadBlock(w: *const Window) ?*const Block;
 /// tabs. `panes` = the tab's blocks, tiled and floating, without those of minimized
 /// layers (`parseView` skips them), `active` = the session's active window (its first
 /// when the view names none), `block` = the tab's lead block (`leadBlock`; left out for a
-/// tab without blocks), and `title`, `program`, `cwd`, `activity`, `attention` describe
-/// that block as its entry of `blocks` does (`title` falls back to the block's label).
+/// tab without blocks), and `title`, `program`, `cwd`, `activity`, `attention`, `givenName` describe
+/// that block as its entry of `blocks` does (`title` falls back to the block's label, with `titleIsLabel`;
+/// `givenName` is the label when someone gave it one (`givenLabel`: not empty, not Rex's "shell",
+/// not an ID-made "Block 89abcdef" or "Window 89abcdef"), left out otherwise. The app names the pane
+/// by it before the terminal's title, which stays `title` so its signs still show, and a tab with no
+/// label of its own follows its lead pane's name; #665).
 /// `minimized` (always written; the same value in the tab and in the selected session's
 /// entry of `windows`) is true when the tab has at least one block in a minimized layer:
 /// a program that runs where nothing draws it. Such a block is not in `panes`, never the
@@ -431,6 +435,7 @@ pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
 pub fn setSessionLabel(gpa, session: Id, label: []const u8) ![]u8; // session.set_label; "" restores the server's name
 pub fn setWindowLabel(gpa, session: Id, window: Id, label: []const u8) ![]u8; // session.set_window_label; "" restores `Window 89abcdef`
+pub fn setBlockLabel(gpa, session: Id, block: Id, label: []const u8) ![]u8; // session.set_block_label; "" restores `Block 89abcdef`
 pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports)
 pub fn terminalWrite(gpa, session: Id, block: Id, data: []const u8) ![]u8; // method com.superlogical.terminal.write, args {data}
 pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" }; // a port of a ports answer: its bind, the loopback a forward connects to, and the program that holds it
@@ -462,6 +467,7 @@ pub const Intent = union(enum) {
     move_session: struct { session: Id, before: ?Id },   // null before = the end
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
+    rename_block: struct { session: Id, block: Id, label: []const u8 }, // #665
     send_text: struct { block: Id, text: []const u8 },
     paste: struct { block: Id, text: []const u8, confirmed: bool },
     fit: Id, touch: Id,
@@ -477,7 +483,7 @@ pub const Intent = union(enum) {
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
 /// closeOtherTabs{session,window}, closeOtherPanes{session,window,block},
-/// renameWindow{session,window,label},
+/// renameWindow{session,window,label}, renameBlock{session,block,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// hostsPut{id,label,url}, hostsRemove{id}, park, fence{prefix?}. An unknown op, or one
 /// missing a required field, is `.unknown`, and so is an undoMove beside with a ratio
@@ -760,7 +766,8 @@ Behaviour:
   person's `block.close` (`keep_last`), for each other tab of the session or pane of the tab (minimized ones too),
   all queued at once, as the server has no call that closes several: one answered with an error stops none of the
   others. Nothing goes when the kept tab or pane is not in the view the core holds; renameSession → `session.set_label`; renameWindow →
-  `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
+  `session.set_window_label`; renameBlock → `session.set_block_label` (#665; "" restores the server's `Block 89abcdef`,
+  which names nothing, so the terminal's title names the pane again); moveWindow → `session.move_window`; moveSession → `session.move`;
   sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes; setting
   `textContrast` (true or false) → `setTextContrast` on all panes (#653: text too close to its
   background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
@@ -1227,11 +1234,13 @@ lists each session's tabs.
     selection ends the pick at once, and the state names the tab the server named. A
     `selectWindow` in the shown session while a pick is not settled replaces the pick.
   - `{"op":"closeWindow","session":S,"window":W}`, `{"op":"closeSession","session":S}`,
-    `{"op":"renameSession","session":S,"label":L}` and
-    `{"op":"renameWindow","session":S,"window":W,"label":L}` are sent for S whichever
+    `{"op":"renameSession","session":S,"label":L}`,
+    `{"op":"renameWindow","session":S,"window":W,"label":L}` and
+    `{"op":"renameBlock","session":S,"block":B,"label":L}` are sent for S whichever
     session is selected, and select nothing. (The server takes them from a connection
-    that called `session.bootstrap`, attached to S or not; run live for all four.) An
-    empty label restores the name the server made.
+    that called `session.bootstrap`, attached to S or not; run live for the first four, and
+    `renameBlock` from a connection attached to S, #665.) An empty label restores the name
+    the server made.
   - Each of them without a connection reports `not_connected`.
   - Tab moves: `{"op":"moveWindow","session":S,"window":W,"before":B}` puts tab W before tab
     B of S; without `before` it goes to the end. Without a connection it reports

@@ -19829,3 +19829,106 @@ test "close others (#663): closeOtherPanes closes the tab's minimized panes too,
     try testing.expectEqual(@as(usize, 2), queuedFor(core, protocol.methods.closeBlock, "block:m2"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
+
+test "rename pane (#665): renameBlock sends session.set_block_label, an empty name as the empty label" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const core = try following(&recorder, arena.allocator());
+    defer core.destroy();
+    // Measured on Rex 1.0.1 and 1.0.2-preview.1: the label is the block's new name.
+    core.command("{\"op\":\"renameBlock\",\"session\":\"session:b\",\"block\":\"block:b3\",\"label\":\"Build log\"}");
+    try expectRequest(core, "session.set_block_label", "{\"session_id\":\"session:b\",\"block_id\":\"block:b3\",\"label\":\"Build log\"}");
+    // An empty label is accepted and restores the server's "Block 89abcdef", which names nothing.
+    core.command("{\"op\":\"renameBlock\",\"session\":\"session:b\",\"block\":\"block:b3\",\"label\":\"\"}");
+    try expectRequest(core, "session.set_block_label", "{\"session_id\":\"session:b\",\"block_id\":\"block:b3\",\"label\":\"\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, "session.set_block_label"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    // Without a block or a label it is no intent: nothing goes out, and each is reported.
+    core.command("{\"op\":\"renameBlock\",\"session\":\"session:b\",\"label\":\"x\"}");
+    core.command("{\"op\":\"renameBlock\",\"session\":\"session:b\",\"block\":\"block:b3\"}");
+    try testing.expectEqual(@as(usize, 2), queued(core, "session.set_block_label"));
+    try testing.expectEqual(@as(usize, 2), recorder.errors.items.len);
+}
+
+test "rename pane (#665): renameBlock without a connection reports not_connected" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+    core.command("{\"op\":\"renameBlock\",\"session\":\"session:b\",\"block\":\"block:b3\",\"label\":\"logs\"}");
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("not_connected", recorder.errors.items[0]);
+}
+
+fn labelledView(a: std.mem.Allocator, revision: u32, label: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a,
+        \\{{"session_id":"session:a","revision":{d},"windows":[{{"window_id":"w","layers":[{{"kind":"tiled","blocks":[
+        \\{{"block_id":"block:a","creator_name":"com.superlogical.terminal","label":"{s}"}}]}}]}}]}}
+    , .{ revision, label });
+}
+
+/// The block's and its tab's given name (null: no `givenName`), title, and whether the title is the label, in the
+/// state published last.
+fn expectPane(recorder: *Recorder, a: std.mem.Allocator, name: ?[]const u8, title: []const u8, is_label: bool) !void {
+    const info = try blockOf(recorder, a, "block:a");
+    const tab = (try tabsOf(recorder, a, "session:a"))[0];
+    for ([_]std.json.Value{ info, tab }) |entry| {
+        if (name) |n| try testing.expectEqualStrings(n, field(entry, "givenName")) else try testing.expect(model.get(entry, "givenName") == null);
+        try testing.expectEqualStrings(title, field(entry, "title"));
+        try testing.expectEqual(is_label, model.boolean(model.get(entry, "titleIsLabel")) orelse false);
+    }
+}
+
+test "rename pane (#665): a given label is the pane's name beside its terminal's title; shell, the ID's default and none are not" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const attach_id = try requestId(core, "session.attach", "\"session:a\"");
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\",\"view\":{s}}}}}", .{ attach_id, try labelledView(a, 1, "shell") });
+    try blockEvent(core, "session:a", "block:a", "title_changed", "{\"title\":\"vim notes\"}");
+    // Rex's "shell" is no name: the terminal's title names the pane.
+    try expectPane(&recorder, a, null, "vim notes", false);
+
+    // The title the program reports stays the title (the app reads a Codex spinner in it), the name goes beside it.
+    const spinning = "\u{280B} make test";
+    const steps = [_]struct { label: []const u8, name: ?[]const u8 }{
+        // Renamed: the name stays when the program titles again.
+        .{ .label = "Build log", .name = "Build log" },
+        // A name shaped like the server's default but not one is a name, and so is a person's "Shell".
+        .{ .label = "Block 9AC42573", .name = "Block 9AC42573" },
+        .{ .label = "Shell", .name = "Shell" },
+        // No label names nothing.
+        .{ .label = "", .name = null },
+        // Cleared: the server's ID-made default names nothing either.
+        .{ .label = "Block 9ac42573", .name = null },
+    };
+    for (steps, 2..) |step, revision| {
+        try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.allocPrint(a, "{{\"revision\":{d}}}", .{revision}));
+        try answer(core, try requestId(core, "session.view", "\"session_id\":\"session:a\""), try labelledView(a, @intCast(revision), step.label));
+        try blockEvent(core, "session:a", "block:a", "title_changed", "{\"title\":\"" ++ spinning ++ "\"}");
+        try expectPane(&recorder, a, step.name, spinning, false);
+    }
+    // The ID-made default with no title at all stands in, as before (the app skips it, #198).
+    try blockEvent(core, "session:a", "block:a", "title_changed", "{\"title\":\"\"}");
+    try expectPane(&recorder, a, null, "Block 9ac42573", true);
+    // A given name with no title stands in the title's place too.
+    try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":7}");
+    try answer(core, try requestId(core, "session.view", "\"session_id\":\"session:a\""), try labelledView(a, 7, "Build log"));
+    try expectPane(&recorder, a, "Build log", "Build log", true);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "rename pane (#665): givenLabel tells a name from Rex's defaults" {
+    for ([_][]const u8{ "Build log", "Shell", "SHELL", "shell ", "Block 9ac4257", "Block 9ac425733", "Block 9ac4257g", "Window 9AC42573", "Tab 9ac42573" }) |label| {
+        try testing.expect(model.givenLabel(label));
+    }
+    for ([_][]const u8{ "", "shell", "Block 9ac42573", "Block 00000000", "Window 9ac42573" }) |label| {
+        try testing.expect(!model.givenLabel(label));
+    }
+}

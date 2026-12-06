@@ -157,6 +157,10 @@ sealed interface PaneAction {
     data object Mute : PaneAction
     data object Unmute : PaneAction
     data object Copy : PaneAction
+    /** Puts the pane's block ID (`block:…`) on the clipboard, for telling an agent which pane to use (#665). */
+    data object CopyId : PaneAction
+    /** Opens the dialog that names the pane (#665). */
+    data object Rename : PaneAction
     data object Paste : PaneAction
     /** Asks which of the pane's ports to forward (#633). */
     data object ForwardPort : PaneAction
@@ -173,6 +177,10 @@ private const val DockPaneLabel = "Dock Pane in Split Layout"
 private const val RestoreInNewTabLabel = "Restore Pane in New Tab"
 private const val MoveToTabLabel = "Move Pane to Tab…"
 private const val MoveToNewTabLabel = "Move Pane to New Tab"
+/** The pane menu's and the palette's item that copies the pane's block ID (#665). */
+const val CopyPaneIdCommand = "Copy Pane ID"
+/** The pane menu's and the palette's item that names the pane (#665). */
+const val RenamePaneCommand = "Rename Pane…"
 
 /**
  * A pane's menu (long press on it, the rail's `…`). Closing its only pane also ends the tab.
@@ -188,13 +196,15 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * is not [zoomed] itself. `Forward Port…` follows Paste: it needs, as a forward does, a connected
  * server with tunnel blocks ([tunnels]). Without the connection it is disabled like the other
  * commands; a connected server that has none does not list it. [otherPanes] (the tab's other panes,
- * minimized ones too) lists Close Other Panes after the close, greyed out at 0; null leaves it out.
+ * minimized ones too) lists Close Other Panes after the close, greyed out at 0; null leaves it out. [canRename] lists
+ * `Rename Pane…` (its caller has the dialog for it), which names the pane to the server. `Copy Pane ID`
+ * sends the server nothing; it is disabled without a connection only to match the items beside it (#665).
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
     tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, unread: Boolean = false, muted: Boolean = false,
-    tunnels: Boolean = true, otherPanes: Int? = null,
+    tunnels: Boolean = true, otherPanes: Int? = null, canRename: Boolean = false,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -215,7 +225,9 @@ fun paneMenu(
     if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !tabZoomed) else null,
     if (unread) MenuItem(PaneAction.MarkRead, MarkReadCommand) else MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) PaneAction.Unmute else PaneAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
+    if (canRename) MenuItem(PaneAction.Rename, RenamePaneCommand, connected) else null,
     MenuItem(PaneAction.Copy, "Copy"),
+    MenuItem(PaneAction.CopyId, CopyPaneIdCommand, connected),
     MenuItem(PaneAction.Paste, "Paste", connected),
     if (connected && !tunnels) null else MenuItem(PaneAction.ForwardPort, ForwardPortCommand, connected && tunnels),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
@@ -354,6 +366,10 @@ sealed interface PaletteAction {
     data object NewTab : PaletteAction
     data object RenameSession : PaletteAction
     data object RenameTab : PaletteAction
+    /** Name the focused pane (#665). */
+    data object RenamePane : PaletteAction
+    /** Put the focused pane's block ID on the clipboard (#665). */
+    data object CopyPaneId : PaletteAction
     data object MoveTabForward : PaletteAction
     data object MoveTabBackward : PaletteAction
     data object CloseTab : PaletteAction
@@ -478,6 +494,8 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         MenuItem(PaletteAction.CopyMode, "Copy Mode", pane),
         MenuItem(PaletteAction.InsertPhoto, InsertPhotoCommand, pane),
         MenuItem(PaletteAction.InsertFile, InsertFileCommand, pane),
+        MenuItem(PaletteAction.RenamePane, RenamePaneCommand, pane),
+        MenuItem(PaletteAction.CopyPaneId, CopyPaneIdCommand, pane),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

@@ -2174,6 +2174,7 @@ pub const Core = struct {
             .close_session => |session| self.sendClose(session, protocol.methods.destroySession, protocol.sessionDestroy(gpa, session, self.closeHold()), .close, .session),
             .rename_session => |r| self.sendFor(r.session, protocol.methods.setSessionLabel, protocol.setSessionLabel(gpa, r.session, r.label), .command),
             .rename_window => |r| self.sendFor(r.session, protocol.methods.setWindowLabel, protocol.setWindowLabel(gpa, r.session, r.window, r.label), .command),
+            .rename_block => |r| self.sendFor(r.session, protocol.methods.setBlockLabel, protocol.setBlockLabel(gpa, r.session, r.block, r.label), .command),
             // Any session, selected or not: the bootstrap's event scope lets this connection
             // move every one. The server's `session_moved` has the core list them again.
             .move_session => |m| self.sendFor(m.session, protocol.methods.moveSession, protocol.moveSession(gpa, m.session, m.before), .command),

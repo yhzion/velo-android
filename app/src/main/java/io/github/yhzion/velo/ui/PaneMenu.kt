@@ -51,7 +51,8 @@ private class PasteAsked(val title: String, val text: String)
  * in the menu's place: the menu counts as open until the dialog is answered. [onMoveToNewTab]
  * moves the pane out as the overview's New Tab card does, so that its notice and Undo follow.
  * Forward Port… only closes the menu: [onForwardPort] opens the workspace's dialog for the pane.
- * [onCloseOthers] asks before the tab's other panes close (#663).
+ * [onCloseOthers] asks before the tab's other panes close (#663). [onRename] opens the dialog that names the pane
+ * (#665); without it the menu has no Rename Pane….
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,7 +63,7 @@ internal fun PaneMenu(
     onCloseOthers: (tab: String, block: String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
     keyboard: Boolean = false, expanded: Boolean = true, onMoveToTab: ((String) -> Unit)? = null, onMoveToNewTab: (String) -> Unit,
     onForwardPort: (String) -> Unit,
-    beforePaste: () -> Boolean = { false },
+    beforePaste: () -> Boolean = { false }, onRename: ((String) -> Unit)? = null,
 ) {
     val panes = tabBlocks(window)
     val label = paneLabel(panes, block) ?: return
@@ -99,6 +100,9 @@ internal fun PaneMenu(
         PaneAction.Mute -> { mutedTabs.mute(conn.url, window.id); onDismiss() }
         PaneAction.Unmute -> { mutedTabs.unmute(conn.url, window.id); onDismiss() }
         PaneAction.Copy -> act { copyPane(context, conn, block) }
+        // The ID itself, as `rex` and an agent take it.
+        PaneAction.CopyId -> act { copyToClipboard(context, block) }
+        PaneAction.Rename -> { onDismiss(); onRename?.invoke(block) }
         // What the keyboard composes goes first ([TerminalInputView.finishCompositionBeforePaste]); a keyboard
         // paste that waits for its question keeps the pane, and the menu only closes.
         PaneAction.Paste -> if (beforePaste()) onDismiss() else {
@@ -139,7 +143,8 @@ internal fun PaneMenu(
             connected = connected, canMoveToNewTab = canMoveToNewTab(window, block),
             canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block),
             tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null, unread = unread, muted = muted,
-            tunnels = conn.steady.canForwardPorts(), otherPanes = otherPanes(window, block)?.size ?: 0)
+            tunnels = conn.steady.canForwardPorts(), otherPanes = otherPanes(window, block)?.size ?: 0,
+            canRename = onRename != null)
         Text("Split", Modifier.padding(horizontal = VeloTheme.sizes.rowPadding), style = VeloTheme.type.caption)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (direction in listOf(PaneSplit.Left, PaneSplit.Right, PaneSplit.Above, PaneSplit.Below, PaneSplit.Auto)) {
@@ -239,10 +244,10 @@ private val PaneAction.icon
         PaneAction.MarkRead -> Icons.Default.MarkEmailRead
         PaneAction.Mute -> Icons.AutoMirrored.Filled.VolumeOff
         PaneAction.Unmute -> Icons.AutoMirrored.Filled.VolumeUp
-        PaneAction.Copy -> Icons.Default.ContentCopy
+        PaneAction.Copy, PaneAction.CopyId -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
         PaneAction.ForwardPort -> Icons.Default.SettingsEthernet
-        PaneAction.Compose -> Icons.Default.Edit
+        PaneAction.Compose, PaneAction.Rename -> Icons.Default.Edit
         PaneAction.TextLarger -> Icons.Default.TextIncrease
         PaneAction.TextSmaller -> Icons.Default.TextDecrease
         PaneAction.TextReset -> Icons.Default.FormatSize

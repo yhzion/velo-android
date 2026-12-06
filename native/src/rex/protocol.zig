@@ -51,6 +51,7 @@ pub const methods = struct {
     pub const destroySession = "session.destroy";
     pub const setSessionLabel = "session.set_label";
     pub const setWindowLabel = "session.set_window_label";
+    pub const setBlockLabel = "session.set_block_label";
     pub const blockEvent = "block.event";
     pub const ownBlock = "session.own_block";
     pub const disownBlock = "session.disown_block";
@@ -718,6 +719,19 @@ pub fn setWindowLabel(gpa: Allocator, session: Id, window: Id, label: []const u8
     return b.finish();
 }
 
+/// `session.set_block_label`. An empty label restores the default made from the block's ID
+/// (`Block 89abcdef`), not the "shell" a terminal block starts with (#665).
+pub fn setBlockLabel(gpa: Allocator, session: Id, block: Id, label: []const u8) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("block_id", block);
+    b.field("label", label);
+    b.end();
+    return b.finish();
+}
+
 pub const max_composer_text = 64 * 1024 - 13; // room for both paste delimiters, with one byte to spare
 
 fn validateLiteral(text: []const u8, paste: bool) !void {
@@ -1373,6 +1387,8 @@ pub const Intent = union(enum) {
     undo_close: u64,
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
+    /// Name the pane `block` of `session`; an empty label gives its naming back to its terminal (#665).
+    rename_block: struct { session: Id, block: Id, label: []const u8 },
     send_text: struct { block: Id, text: []const u8 },
     /// Write `text` to the terminal `block` of `session`, whichever session is selected or
     /// none (parked), once the server says its program status still holds `expect`.
@@ -1432,7 +1448,7 @@ pub const UndoMove = union(enum) {
 /// closeSession{session}, undoClose{request},
 /// closeLastPane{session,window,block}, closeOtherTabs{session,window},
 /// closeOtherPanes{session,window,block},
-/// renameSession{session,label}, renameWindow{session,window,label},
+/// renameSession{session,label}, renameWindow{session,window,label}, renameBlock{session,block,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
@@ -1451,7 +1467,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1590,6 +1606,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .renameWindow => return .{ .rename_window = .{
             .session = session orelse return .unknown,
             .window = window orelse return .unknown,
+            .label = model.str(model.get(root, "label")) orelse return .unknown,
+        } },
+        .renameBlock => return .{ .rename_block = .{
+            .session = session orelse return .unknown,
+            .block = block orelse return .unknown,
             .label = model.str(model.get(root, "label")) orelse return .unknown,
         } },
         .sendText => return .{ .send_text = .{
