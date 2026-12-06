@@ -628,9 +628,9 @@ const UrlKept = struct {
 /// The wait for the answer to one request, and then for a view that shows what the
 /// server made of it. A floating layer's box (`AskedBox`) and a pane asked to float
 /// (`Core.floating`) are both kept by one, and for both a view as new as the answer shows
-/// it (`shown`) and an answer is lost by the same time (`lost`). Which views end it
-/// differs: another session's view, or none, ends a box but not a pane's float, which
-/// only a view of its own session tells of (#607, `floatingOver`).
+/// it (`shown`) and an answer is lost by the same time (`lost`). For both only a view of
+/// the session it was asked in tells of it: another session's view, or none, leaves it
+/// (#607 `floatingOver`, #618 `askedOver`).
 const Wait = struct {
     /// The request, until its answer comes.
     request: ?u64,
@@ -664,11 +664,14 @@ const FloatNote = struct {
 };
 
 /// What the core keeps of the `session.resize_layer` requests of one floating layer
-/// (`Core.asked`): the box it asked last, the wait for that request, and the box that
+/// (`Core.asked`): the box it asked last, the wait for that request, the session it was
+/// asked in, whose views alone tell whether the box is shown (#618), and the box that
 /// waits for its answer.
 const AskedBox = struct {
     /// What the layer's last request was sent with.
     bounds: [4]f64,
+    /// The session the layer's last request was sent in. Owned.
+    session: []u8,
     /// The wait for that request. One request of a layer is on its way at a time: the
     /// server takes two that reach it together in either order. A view as new as its
     /// answer has the box to build on.
@@ -1933,11 +1936,18 @@ pub const Core = struct {
     //
     // Nothing of this reaches the state. What is kept ends so:
     //   - The answer: the box that waits is asked. With none, the box asked is kept until
-    //     a view as new as the answer (it shows the box, or what another client made of it
-    //     since), and not at all when the server refused it or named no revision.
-    //   - A view that floats the layer no more, another session's view or none: the box
-    //     that waits is dropped, and so is a box whose answer came. A request on its way
-    //     is still waited for: on its way it is, whatever the view.
+    //     a view of its session as new as the answer (it shows the box, or what another
+    //     client made of it since), and not at all when the server refused it or named no
+    //     revision.
+    //   - A view that does not float the layer on screen, another session's view or none:
+    //     the box that waits is dropped. A view of the box's session that floats the layer
+    //     no more ends a box whose answer came too. Another session's view, or none, does
+    //     not (#618): back on the session the core shows first the view its follow held,
+    //     which may be older than the answer, and a resize let go on it would send the place
+    //     that view still has. Another session's view that floats the layer ends it: the
+    //     layer's tab went there. A request on its way is still waited for: on its way it
+    //     is, whatever the view.
+    //   - The box's session gone from the list: over, once the answer came.
     //   - The link: everything. Its answers come no more, and nothing is asked again.
     //   - An answer that is lost (`Wait.lost`): everything of the layer, when its next
     //     move or resize finds it so. Should the answer come that late before either does,
@@ -1990,9 +2000,18 @@ pub const Core = struct {
                 gpa.free(payload);
                 return;
             };
+            if (!slot.found_existing) slot.value_ptr.session = &.{};
+            const in = gpa.dupe(u8, session) catch {
+                gpa.free(payload);
+                break :kept null;
+            };
             const request = self.next_id;
-            if (!self.sendRequest(protocol.methods.resizeLayer, payload, .layer_box)) break :kept null;
-            slot.value_ptr.* = .{ .bounds = to, .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) } };
+            if (!self.sendRequest(protocol.methods.resizeLayer, payload, .layer_box)) {
+                gpa.free(in);
+                break :kept null;
+            }
+            gpa.free(slot.value_ptr.session);
+            slot.value_ptr.* = .{ .bounds = to, .session = in, .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) } };
             break :kept slot.value_ptr;
         };
         if (kept == null) self.forgetAsked(layer);
@@ -2005,7 +2024,8 @@ pub const Core = struct {
     /// With none waiting, a refusal ends the box that was asked. So does an answer without
     /// a revision, and one the held view is as new as already: the server took a box it
     /// had, and no view comes of it. Else the box waits for that view (`settleAsked`). Of
-    /// a layer the held view does not float, nothing is kept and nothing asked.
+    /// a layer the held view does not float, nothing is asked, and the box is kept by the
+    /// rules of `askedOver`.
     fn layerBoxAnswered(self: *Core, request: u64, payload: ?json.Value) void {
         var all = self.asked.iterator();
         while (all.next()) |kv| {
@@ -2015,19 +2035,22 @@ pub const Core = struct {
             if (kept.wait.lost(ds.nowMs(self.io))) kept.next = null;
             kept.wait.request = null;
             kept.wait.revision = model.int(model.get(payload orelse .null, "revision"));
-            if (self.heldFloats(layer)) if (kept.next) |next| {
-                // The held view floats the layer, so the session it is of is the one shown.
-                const session = self.selected orelse return self.forgetAsked(layer);
-                return self.sendLayerBox(session, layer, next);
-            };
+            if (self.heldFloats(layer)) {
+                if (kept.next) |next| {
+                    // The held view floats the layer, so the session it is of is the one shown.
+                    const session = self.selected orelse return self.forgetAsked(layer);
+                    return self.sendLayerBox(session, layer, next);
+                }
+            } else kept.next = null;
             if (self.askedOver(layer, kept.*)) self.forgetAsked(layer);
             return;
         }
     }
 
-    /// The held view changed, or there is none any more. Of a layer it does not float on
-    /// screen nothing waits to be asked. A box whose answer came is over then, and when
-    /// the view is as new as the answer. A request on its way is waited for regardless.
+    /// The held view changed, or there is none any more, or the list of sessions did. Of a
+    /// layer the view does not float on screen nothing waits to be asked. A box whose
+    /// answer came is kept no more by the rules of `askedOver`. A request on its way is
+    /// waited for regardless.
     fn settleAsked(self: *Core) void {
         again: while (true) {
             var all = self.asked.iterator();
@@ -2044,17 +2067,30 @@ pub const Core = struct {
     }
 
     /// Whether the box of `layer`, whose answer came, is kept no more: the answer named no
-    /// revision (a refusal too), or the held view is as new as the answer, or there is none,
-    /// or it does not float the layer with bounds.
+    /// revision (a refusal too), or the held view is of the box's session and is as new as
+    /// the answer or does not float the layer with bounds, or another session's view floats
+    /// the layer (its tab went there), or the session is listed no more. Another session's
+    /// view without the layer, or none, leaves the box: back on its session the core shows
+    /// first the view its follow held, which may be older than the answer (#618).
     fn askedOver(self: *const Core, layer: []const u8, kept: AskedBox) bool {
         if (kept.wait.revision == null) return true;
-        const view = if (self.view) |*v| v else return true;
-        return !floatsWithBounds(view, layer) or kept.wait.shown(view.revision);
+        if (self.view) |*v| {
+            if (std.mem.eql(u8, v.session, kept.session)) return !floatsWithBounds(v, layer) or kept.wait.shown(v.revision);
+            if (floatsLayer(v, layer)) return true;
+        }
+        return !self.listed(kept.session);
     }
 
     /// Whether the held view floats `layer` with bounds: a box of it can be asked.
     fn heldFloats(self: *const Core, layer: []const u8) bool {
         return if (self.view) |*v| floatsWithBounds(v, layer) else false;
+    }
+
+    fn floatsLayer(view: *const model.View, layer: []const u8) bool {
+        for (view.windows) |w| for (w.floating) |f| {
+            if (std.mem.eql(u8, f.layer, layer)) return true;
+        };
+        return false;
     }
 
     fn floatsWithBounds(view: *const model.View, layer: []const u8) bool {
@@ -2065,13 +2101,19 @@ pub const Core = struct {
     }
 
     fn forgetAsked(self: *Core, layer: []const u8) void {
-        if (self.asked.fetchRemove(layer)) |kv| self.gpa.free(kv.key);
+        if (self.asked.fetchRemove(layer)) |kv| {
+            self.gpa.free(kv.key);
+            self.gpa.free(kv.value.session);
+        }
     }
 
     /// Nothing is kept: the link the requests were sent on is gone.
     fn forgetAllAsked(self: *Core) void {
-        var layers = self.asked.keyIterator();
-        while (layers.next()) |layer| self.gpa.free(layer.*);
+        var all = self.asked.iterator();
+        while (all.next()) |kv| {
+            self.gpa.free(kv.key_ptr.*);
+            self.gpa.free(kv.value_ptr.session);
+        }
         self.asked.clearRetainingCapacity();
     }
 
@@ -5390,8 +5432,10 @@ pub const Core = struct {
             };
         }
         if (selected_out) self.expelSelected();
-        // A pane asked to float in a session that is gone waits for no view of it (#607).
+        // A pane asked to float, or a layer's box asked, in a session that is gone waits for
+        // no view of it (#607, #618).
         self.settleFloating();
+        self.settleAsked();
     }
 
     fn freeSessions(self: *Core) void {
@@ -5988,6 +6032,7 @@ pub const Core = struct {
             self.gpa.free(s.label);
             self.dirty = true;
             self.settleFloating();
+            self.settleAsked();
             return;
         }
     }
