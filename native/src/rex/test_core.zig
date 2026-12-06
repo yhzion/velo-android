@@ -10531,6 +10531,185 @@ test "a refused float, or one answered without a revision, ends while another se
     try testing.expectEqual(0, floatingNoted(core));
 }
 
+/// `session:b` shown, with a view that floats nothing once it is attached: `session:a` is followed, and its view
+/// held there is the one shown when it is selected again.
+fn showSessionB(core: *Core) !void {
+    core.selectSession("session:b");
+    if (try pendingId(core, .attach)) |attach| try answer(core, attach, "{\"view\":{\"session_id\":\"session:b\",\"revision\":1,\"windows\":[]}}");
+}
+
+test "a move answered while another session is shown is what a resize builds on back on its session's older view (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try expectBoxF(core, "0.05,0.25,0.7,0.7");
+    // Away before the answer, which comes there: the held view is session:b's, and does not float the layer.
+    try showSessionB(core);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    // Back on session:a before its follow read a newer view: the held view is revision 1, with the layer where it was.
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    try testing.expect(draws(core, "layer:f"));
+    // A resize then keeps the place the move asked, and not the one that view still has: the server would put the
+    // layer back there.
+    core.command(resize_f);
+    try testing.expectEqual(2, queued(core, resize_layer));
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a resize answered before another session is shown is what a move builds on back on its session's older view (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(resize_f);
+    try expectBoxF(core, "0.15,0.15,0.5,0.4");
+    // Answered on session:a, whose view is older than the answer: the box waits for that view, and the user leaves.
+    try answerBox(core, "[0.15,0.15,0.5,0.4]", "{\"revision\":2}");
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    // A move then keeps the size the resize asked.
+    core.command(move_f);
+    try testing.expectEqual(2, queued(core, resize_layer));
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a box answered while no session is shown is what the layer's next request builds on back on its session (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    core.command("{\"op\":\"park\"}");
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    core.command(resize_f);
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+/// A move of `layer:f` in `session:a`, answered at revision 2 while `session:b` is shown: what the core keeps of the
+/// layer is to be ended by what tells of `session:a`.
+fn boxAnsweredAway(core: *Core) !void {
+    core.command(move_f);
+    try showSessionB(core);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+}
+
+test "a box answered away ends with a view of its session as new as the answer, or one that floats the layer no more (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        // The follow read the view of the move meanwhile: back on session:a, that view is built on.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":2}");
+        try answer(core, try requestId(core, "session.view", "\"session_id\":\"session:a\""), "{\"session_id\":\"session:a\",\"revision\":2,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_a ++ "," ++ comptime floatF("0.3,0.3,0.6,0.6") ++ "]}]}");
+        core.selectSession("session:a");
+        try testing.expectEqual(2, heldRevision(core));
+        try testing.expectEqual(0, askedBoxes(core));
+        core.command(resize_f);
+        try expectBoxF(core, "0.3,0.3,0.5,0.4");
+    }
+    {
+        // Back on the older view, and then the view of the move: nothing is kept.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        core.selectSession("session:a");
+        try testing.expectEqual(1, askedBoxes(core));
+        try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.05,0.25,0.7,0.7"));
+        try testing.expectEqual(0, askedBoxes(core));
+    }
+    {
+        // The layer was closed meanwhile: the view held on the way back floats it no more.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        try sessionEvent(core, "session:a", "session_view_changed", "{\"revision\":3}");
+        try answer(core, try requestId(core, "session.view", "\"session_id\":\"session:a\""), "{\"session_id\":\"session:a\",\"revision\":3,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_a ++ "]}]}");
+        core.selectSession("session:a");
+        try testing.expectEqual(0, askedBoxes(core));
+    }
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a box answered away ends with its session gone, and with another session's view that floats the layer (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        // The session is destroyed before it is shown again.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        try testing.expectEqual(1, askedBoxes(core));
+        try sessionEvent(core, "session:a", "session_destroyed", "{}");
+        try testing.expectEqual(0, askedBoxes(core));
+    }
+    {
+        // The list has it no more (its destruction missed, or outside the fence).
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        core.receive("{\"type\":\"event\",\"seq\":60,\"payload\":{\"type\":\"session_moved\",\"payload\":{\"session_id\":\"session:b\"}}}");
+        try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest, "{\"sessions\":[{\"session_id\":\"session:b\",\"label\":\"b\"}]}");
+        try testing.expectEqual(0, askedBoxes(core));
+    }
+    {
+        // The layer's tab went to session:b, whose view floats it: that view is the one its next request builds on.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":5}");
+        try answer(core, (try pendingId(core, .view)) orelse return error.NoViewRequest, "{\"session_id\":\"session:b\",\"revision\":5,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_a ++ "," ++ comptime floatF("0.3,0.3,0.6,0.6") ++ "]}]}");
+        try testing.expectEqual(0, askedBoxes(core));
+        core.command(resize_f);
+        try expectRequest(core, resize_layer, "{\"session_id\":\"session:b\",\"layer_id\":\"layer:f\",\"bounds\":[0.3,0.3,0.5,0.4]}");
+    }
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a box refused, or answered without a revision, while another session is shown is kept no more (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    try answerError(core, try requestId(core, resize_layer, "[0.05,0.25,0.7,0.7]"), "bad_request");
+    try testing.expectEqual(0, askedBoxes(core));
+    core.selectSession("session:a");
+    core.command(resize_f);
+    try expectBoxF(core, "0.15,0.15,0.5,0.4");
+    try showSessionB(core);
+    try answerBox(core, "[0.15,0.15,0.5,0.4]", "{}");
+    try testing.expectEqual(0, askedBoxes(core));
+}
+
+test "the box that waits behind a request is dropped away, and the answer that comes back on the session sends nothing (#618)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    core.command(resize_f);
+    try showSessionB(core);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    try testing.expectEqual(1, queued(core, resize_layer));
+    // The move asked is kept, not the resize that waited: back on session:a, a resize goes on the move's place.
+    core.selectSession("session:a");
+    core.command("{\"op\":\"resizeLayer\",\"layer\":\"layer:f\",\"w\":0.4,\"h\":0.4}");
+    try expectBoxF(core, "0.05,0.25,0.4,0.4");
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "a pane asked to float is not asked again to be floated and minimized, nor the other way round (#597)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
