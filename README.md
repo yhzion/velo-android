@@ -37,6 +37,8 @@ A coding agent can also open its own pane for a job and close it when the job is
 
 Tap a `localhost` or `127.0.0.1` address that a server printed. Velo asks first, forwards that port from the Rex server to the phone, and opens the page in your browser. While the forward is open, other apps on the phone can reach that port too. Stop it in **Settings → Remotes**.
 
+When a server never prints its address, choose **Forward Port…** in the pane's menu (tap the rail's `…` or the pane's handle) or in the command palette. With a complete port list, Velo shows up to eight local listeners and their programs. Tap a listener, or enter a port number. If the list is incomplete or unavailable, enter the port manually. Confirm the port before Velo forwards it.
+
 Tap a file path, and Velo copies that file from the server and hands it to the app your phone uses for its type.
 
 <p align="center">

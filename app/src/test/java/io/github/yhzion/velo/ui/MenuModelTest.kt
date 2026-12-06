@@ -165,7 +165,7 @@ class MenuModelTest {
         assertEquals(
             listOf(
                 PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Copy, PaneAction.Paste,
-                PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
+                PaneAction.ForwardPort, PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
             ),
             menu.map { it.action },
         )
@@ -179,6 +179,45 @@ class MenuModelTest {
         assertTrue(menu.filter { it.action != PaneAction.Minimize }.all { it.enabled })
         assertFalse(menu.single { it.action == PaneAction.Minimize }.enabled)
         assertFalse(paneMenu(false, false, 2, canCompose = false).single { it.action == PaneAction.Compose }.enabled)
+    }
+
+    @Test
+    fun forwardPortFollowsPasteAndIsLeftOutOnAConnectedServerWithoutTunnels() {
+        val menu = paneMenu(floating = false, zoomed = false, paneCount = 2)
+        val item = menu.single { it.action == PaneAction.ForwardPort }
+        assertEquals("Forward Port…", item.label)
+        val actions = menu.map { it.action }
+        assertEquals(actions.indexOf(PaneAction.Paste) + 1, actions.indexOf(PaneAction.ForwardPort))
+        assertTrue(item.enabled)
+        assertNull(item.note)
+        // Not connected: listed and disabled, as every command that asks the server is.
+        val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false).single { it.action == PaneAction.ForwardPort }
+        assertFalse(offline.enabled)
+        assertNull(offline.note)
+        // Connected to a server below revision 14: it has no tunnel blocks, so no port can be forwarded. The item is left out.
+        val old = paneMenu(floating = false, zoomed = false, paneCount = 2, tunnels = false)
+        assertTrue(old.none { it.action == PaneAction.ForwardPort })
+        assertEquals(actions - PaneAction.ForwardPort, old.map { it.action })
+    }
+
+    @Test
+    fun thePaletteOffersForwardPortAfterTheTextSizeOnlyForAFocusedPaneOfAConnectedRemoteWithTunnels() {
+        val listed = full.listed()
+        assertEquals(listed.indexOf(PaletteAction.TextReset) + 1, listed.indexOf(PaletteAction.ForwardPort))
+        assertEquals("Forward Port…", paletteItems(full).single { it.action == PaletteAction.ForwardPort }.label)
+        assertTrue(PaletteAction.ForwardPort in full.enabled())
+        // Without a pane it stays listed and disabled, as every command does.
+        val noPane = full.copy(pane = false, paneCount = 0)
+        assertFalse(PaletteAction.ForwardPort in noPane.enabled())
+        assertEquals(listed, noPane.listed())
+        // Not connected, the server's revision is unknown: listed and disabled, as the remote's other commands are.
+        val offline = full.copy(connected = false)
+        assertFalse(PaletteAction.ForwardPort in offline.enabled())
+        assertEquals(listed, offline.listed())
+        // Connected to a server below revision 14: not listed.
+        val old = full.copy(tunnels = false)
+        assertTrue(PaletteAction.ForwardPort !in old.listed())
+        assertEquals(listed - PaletteAction.ForwardPort, old.listed())
     }
 
     @Test
@@ -777,7 +816,7 @@ class MenuModelTest {
             PaletteAction.AddRemote, PaletteAction.RemoveRemote, PaletteAction.Reconnect, PaletteAction.NewSession, PaletteAction.NewTab,
             PaletteAction.RenameSession, PaletteAction.RenameTab, PaletteAction.MoveTabForward, PaletteAction.MoveTabBackward,
             PaletteAction.CloseTab, PaletteAction.CloseSession,
-            PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.Settings,
+            PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.ForwardPort, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
         ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)

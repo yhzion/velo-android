@@ -15585,3 +15585,302 @@ test "Core: a host that never said Velo is on screen opens nothing (#559)" {
     try expectReply(core, "1", "refused");
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
 }
+
+// ------------------------------------------------------------ ports a pane's programs listen on (#633)
+
+const ports_method = protocol.methods.terminalPorts;
+
+/// The server refuses the request `id` with `code`, its `message` and its HTTP-like `status`.
+fn refusePorts(core: *Core, id: u64, code: []const u8, message: []const u8, status: i64) !void {
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"error\":{{\"code\":\"{s}\",\"message\":\"{s}\",\"status\":{d}}}}}", .{ id, code, message, status });
+}
+
+/// Asks the ports of the pane `term_block` on a thread of its own, as the app does (`VeloCore.panePorts`).
+const PortsWorker = struct {
+    answer: ?[]u8 = null,
+    err: ?anyerror = null,
+
+    fn ask(w: *PortsWorker, core: *Core) void {
+        w.answer = core.panePorts(testing.allocator, term_block) catch |err| blk: {
+            w.err = err;
+            break :blk null;
+        };
+    }
+
+    fn deinit(w: *PortsWorker) void {
+        if (w.answer) |a| testing.allocator.free(a);
+    }
+};
+
+test "Core: the ports a pane's programs listen on are asked for its session and block alone, and each comes with its program" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    var worker: PortsWorker = .{};
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &worker, core });
+        defer t.join();
+        const id = try waitAsk(core, ports_method);
+        // The pane's session and block, and no other field.
+        try expectRequest(core, ports_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+        // What a server answered on 2026-12-06 for two python servers of one pane, with fields Velo does not read.
+        try answer(core, id,
+            \\{"status":"ok","server":"rex","ports":[
+            \\{"port":18765,"address":"127.0.0.1","protocol":"tcp","first_seen_at":"2026-12-06T02:21:15Z","pid":690984,"inode":1},
+            \\{"port":18766,"address":"0.0.0.0","protocol":"tcp","first_seen_at":"2026-12-06T02:21:15Z","pid":690985}],
+            \\"processes":[
+            \\{"pid":690984,"user_id":1001,"user":"feel_so_good","name":"python3.14","path":"/usr/bin/python3.14","invoked_path":"/usr/bin/python3","argv0":"python3","cwd":"/home/feel_so_good"},
+            \\{"pid":690985,"user_id":1001,"name":"python3.14","path":"/usr/bin/python3.14","argv0":"python3","cwd":"/home/feel_so_good","environ":null}]}
+        );
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    // The program is named as the server says to label a port: with no `script`, `argv0` before `name`.
+    try testing.expectEqualStrings(
+        "{\"status\":\"ok\",\"ports\":[{\"port\":18765,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"python3\"},{\"port\":18766,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"python3\"}],\"total\":2}",
+        worker.answer.?,
+    );
+    try testing.expect((try pendingId(core, .ask)) == null);
+}
+
+test "Core: a ports answer is read defensively: a port without its program still lists, one endpoint once, and only what a tunnel can relay" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    // A complete inventory: a program on a wildcard and on the loopback of one port (a Vite server on `node`), a UDP port, a
+    // port with no pid, one whose process the server could not describe, one bound to an address no forward reaches,
+    // and entries that name no port Velo can forward.
+    var complete: PortsWorker = .{};
+    defer complete.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &complete, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method),
+            \\{"status":"ok","ports":[
+            \\{"port":8000,"address":"0.0.0.0","protocol":"tcp","pid":7},
+            \\{"port":8000,"address":"127.0.0.1","protocol":"tcp","pid":7},
+            \\{"port":5353,"address":"0.0.0.0","protocol":"udp","pid":9},
+            \\{"port":9000,"address":"::1","protocol":"tcp"},
+            \\{"port":9100,"address":"127.0.0.1","protocol":"tcp","pid":8},
+            \\{"port":9101,"address":"192.168.1.5","protocol":"tcp","pid":8},
+            \\{"port":0,"protocol":"tcp"},{"port":65536,"protocol":"tcp"},{"address":"127.0.0.1","protocol":"tcp"},
+            \\{"port":80,"protocol":"sctp"},{"port":443}],
+            \\"processes":[{"pid":7,"name":"node","path":"/opt/homebrew/Cellar/node/25.1.0/bin/node","argv0":"node",
+            \\"script":"/Users/m/app/node_modules/.bin/vite","cwd":"/Users/m/app"}]}
+        );
+    }
+    try testing.expectEqual(@as(?anyerror, null), complete.err);
+    // `script` names the program before `argv0` and `name` do, by the last part of its path. A wildcard bind reaches
+    // its family's loopback, one endpoint is listed once, and a bind no supported target reaches is left out.
+    try testing.expectEqualStrings(
+        "{\"status\":\"ok\",\"ports\":[{\"port\":8000,\"address\":\"0.0.0.0\",\"target\":\"127.0.0.1\",\"process\":\"vite\"},{\"port\":9000,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"\"},{\"port\":9100,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"\"}],\"total\":3}",
+        complete.answer.?,
+    );
+
+    // A partial inventory may omit a competing loopback bind for this wildcard.
+    const partial = try std.json.parseFromSlice(std.json.Value, testing.allocator,
+        \\{"status":"partial","ports":[{"port":8765,"protocol":"tcp","address":"0.0.0.0","pid":1}],"processes":[{"pid":1,"name":"python3"}]}
+    , .{});
+    defer partial.deinit();
+    const withheld = protocol.portsAnswer(testing.allocator, partial.value);
+    try testing.expectEqualStrings("partial", withheld.status);
+    try testing.expectEqual(@as(usize, 0), withheld.ports.len);
+
+    // A reply that did not fit in one message may miss a port, as a partial look may. No process was named.
+    var cut: PortsWorker = .{};
+    defer cut.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &cut, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method),
+            \\{"status":"ok","truncated":true,"id":5,"ports":[{"port":8080,"address":"127.0.0.1","protocol":"tcp","pid":1}]}
+        );
+    }
+    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0}", cut.answer.?);
+
+    // A server that cannot list ports for the terminal says so.
+    var unsupported: PortsWorker = .{};
+    defer unsupported.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &unsupported, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method), "{\"status\":\"unsupported\",\"ports\":[{\"port\":8000,\"protocol\":\"tcp\",\"address\":\"::1\"}],\"processes\":[]}");
+    }
+    try testing.expectEqualStrings("{\"status\":\"unsupported\",\"ports\":[],\"total\":0}", unsupported.answer.?);
+
+    // A word Velo does not know is read as a partial look, as the server's notes say to.
+    var tomorrow: PortsWorker = .{};
+    defer tomorrow.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &tomorrow, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method), "{\"status\":\"tomorrow\",\"ports\":[{\"port\":22,\"address\":\"::1\",\"protocol\":\"tcp\"}]}");
+    }
+    try testing.expectEqualStrings("{\"status\":\"partial\",\"ports\":[],\"total\":0}", tomorrow.answer.?);
+    try testing.expect((try pendingId(core, .ask)) == null);
+}
+
+test "Core: a ports answer that refuses says whether the pane is gone or the server is too old, and a lost link is no list" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    // A pane the server is asked about but no longer has.
+    var gone: PortsWorker = .{};
+    defer gone.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &gone, core });
+        defer t.join();
+        try refusePorts(core, try waitAsk(core, ports_method), "not_found", "block not found: block:t", 404);
+    }
+    try testing.expectEqual(@as(?anyerror, null), gone.err);
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"not_found\",\"message\":\"block not found: block:t\"}", gone.answer.?);
+
+    // A connection below the method's revision (15): the server names what it needs.
+    var old: PortsWorker = .{};
+    defer old.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &old, core });
+        defer t.join();
+        try refusePorts(core, try waitAsk(core, ports_method), "revision_too_low", "needs API revision 15", 400);
+    }
+    try testing.expectEqualStrings("{\"status\":\"error\",\"code\":\"revision_too_low\",\"message\":\"needs API revision 15\"}", old.answer.?);
+
+    // A pane this remote does not show is not asked for: nothing is sent.
+    try testing.expectError(error.UnknownBlock, core.panePorts(testing.allocator, "block:elsewhere"));
+    try testing.expectEqual(@as(usize, 2), queued(core, ports_method));
+
+    // The link drops under the question: no list is made up, and nothing waits for an answer.
+    var lost: PortsWorker = .{};
+    defer lost.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &lost, core });
+        defer t.join();
+        _ = try waitAsk(core, ports_method);
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+    }
+    try testing.expectEqual(@as(?anyerror, error.NotConnected), lost.err);
+    try testing.expect(lost.answer == null);
+    try testing.expect((try pendingId(core, .ask)) == null);
+}
+
+test "Core: a ports answer keeps one port number on two addresses as two endpoints, each to its own bind, and maps a wildcard to its family's loopback" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    var worker: PortsWorker = .{};
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &worker, core });
+        defer t.join();
+        // Two programs share 8080, one on each loopback of the remote: a forward of `localhost:8080` may reach the other.
+        try answer(core, try waitAsk(core, ports_method),
+            \\{"status":"ok","ports":[
+            \\{"port":8080,"address":"127.0.0.1","protocol":"tcp","pid":1},
+            \\{"port":8080,"address":"::1","protocol":"tcp","pid":2},
+            \\{"port":8081,"address":"::","protocol":"tcp","pid":3},
+            \\{"port":8082,"address":"127.0.0.2","protocol":"tcp","pid":4},
+            \\{"port":8083,"address":"192.168.1.5","protocol":"tcp","pid":5},
+            \\{"port":8083,"address":"fe80::1%1","protocol":"tcp","pid":5},
+            \\{"port":99,"address":"127.999.0.1","protocol":"tcp"},
+            \\{"port":8084,"address":"0.0.0.0","protocol":"tcp","pid":6},
+            \\{"port":8084,"address":"127.0.0.1","protocol":"tcp","pid":7}],
+            \\"processes":[{"pid":1,"name":"node"},{"pid":2,"name":"redis-server"},{"pid":3,"name":"postgres"},
+            \\{"pid":4,"name":"caddy"},{"pid":5,"name":"other"},{"pid":6,"name":"first"},{"pid":7,"name":"second"}]}
+        );
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    try testing.expectEqualStrings(
+        "{\"status\":\"ok\",\"ports\":[" ++
+            "{\"port\":8080,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"node\"}," ++
+            "{\"port\":8080,\"address\":\"::1\",\"target\":\"::1\",\"process\":\"redis-server\"}," ++
+            "{\"port\":8081,\"address\":\"::\",\"target\":\"::1\",\"process\":\"postgres\"}," ++
+            "{\"port\":8082,\"address\":\"127.0.0.2\",\"target\":\"127.0.0.2\",\"process\":\"caddy\"}],\"total\":4}",
+        worker.answer.?,
+    );
+}
+
+test "Core: a ports answer hands the app at most eight endpoints and counts the rest" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+
+    // Thirty endpoints of one program.
+    var reply: std.ArrayList(u8) = .empty;
+    defer reply.deinit(testing.allocator);
+    try reply.appendSlice(testing.allocator, "{\"status\":\"ok\",\"ports\":[");
+    for (0..30) |i| {
+        if (i > 0) try reply.append(testing.allocator, ',');
+        const entry = try std.fmt.allocPrint(testing.allocator, "{{\"port\":{d},\"address\":\"127.0.0.1\",\"protocol\":\"tcp\",\"pid\":1}}", .{31000 + i});
+        defer testing.allocator.free(entry);
+        try reply.appendSlice(testing.allocator, entry);
+    }
+    try reply.appendSlice(testing.allocator, "],\"processes\":[{\"pid\":1,\"name\":\"many\"}]}");
+
+    var worker: PortsWorker = .{};
+    defer worker.deinit();
+    {
+        const t = try std.Thread.spawn(.{}, PortsWorker.ask, .{ &worker, core });
+        defer t.join();
+        try answer(core, try waitAsk(core, ports_method), reply.items);
+    }
+    try testing.expectEqual(@as(?anyerror, null), worker.err);
+    const got = worker.answer.?;
+    // The first eight, in the server's order, and the count of all of them.
+    try testing.expect(std.mem.startsWith(u8, got, "{\"status\":\"ok\",\"ports\":[{\"port\":31000,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}"));
+    try testing.expect(std.mem.endsWith(u8, got, "{\"port\":31007,\"address\":\"127.0.0.1\",\"target\":\"127.0.0.1\",\"process\":\"many\"}],\"total\":30}"));
+    try testing.expect(std.mem.indexOf(u8, got, "31008") == null);
+    try testing.expectEqual(@as(usize, 8), std.mem.count(u8, got, "\"port\":"));
+}
+
+test "ports inventory over the scan limit does not offer an unchecked prefix" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(a, "{\"status\":\"ok\",\"ports\":[{\"port\":8765,\"protocol\":\"tcp\",\"address\":\"127.0.0.1\"}");
+    for (0..4096) |_| try text.appendSlice(a, ",null");
+    try text.appendSlice(a, "]}");
+    const payload = try std.json.parseFromSliceLeaky(std.json.Value, a, text.items, .{});
+    const result = protocol.portsAnswer(a, payload);
+    try testing.expectEqualStrings("partial", result.status);
+    try testing.expectEqual(@as(usize, 0), result.ports.len);
+}
+
+test "ports: an occupied phone port opens and stops the forward at its returned port" {
+    var occupied = try core_mod.listenLoopback(0);
+    defer occupied.deinit(testing.io);
+    const port = occupied.socket.address.getPort();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    var worker: ForwardWorker = .{ .port = port };
+    defer worker.deinit();
+    {
+        const thread = try std.Thread.spawn(.{}, ForwardWorker.open, .{ &worker, core });
+        defer thread.join();
+        try answer(core, try waitAsk(core, "session.new_block"), "{\"block_id\":\"block:fwd\"}");
+    }
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const result = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), worker.answer.?, .{});
+    const local: u16 = @intCast(model.int(model.get(result, "port")).?);
+    try testing.expect(local != port and local != 0);
+    const list = try lastForwards(&recorder, arena.allocator());
+    try testing.expectEqual(@as(?i64, local), model.int(model.get(list[0], "localPort")));
+    try testing.expectError(error.UnknownBlock, core.forwardOpen(testing.allocator, "block:missing", "localhost", port));
+    try expectRefusedStream(core, &recorder, local);
+    try core.forwardClose(model.str(model.get(list[0], "block")).?);
+    try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
+}

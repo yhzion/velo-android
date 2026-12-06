@@ -133,6 +133,8 @@ sealed interface PaneAction {
     data object MarkUnread : PaneAction
     data object Copy : PaneAction
     data object Paste : PaneAction
+    /** Asks which of the pane's ports to forward (#633). */
+    data object ForwardPort : PaneAction
     data object Compose : PaneAction
     data object TextLarger : PaneAction
     data object TextSmaller : PaneAction
@@ -156,12 +158,15 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * enabled when the pane can be [canStash]ed, and a connected menu that cannot says why in a note.
  * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]. A [tabZoomed] tab shows one
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
- * is not [zoomed] itself.
+ * is not [zoomed] itself. `Forward Port…` follows Paste: it needs, as a forward does, a connected
+ * server with tunnel blocks ([tunnels]). Without the connection it is disabled like the other
+ * commands; a connected server that has none does not list it.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
     tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
+    tunnels: Boolean = true,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -183,6 +188,7 @@ fun paneMenu(
     MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
+    if (connected && !tunnels) null else MenuItem(PaneAction.ForwardPort, ForwardPortCommand, connected && tunnels),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
     MenuItem(PaneAction.TextLarger, "Text Size Larger"),
     MenuItem(PaneAction.TextSmaller, "Text Size Smaller"),
@@ -277,6 +283,8 @@ data class PaletteUnits(
     val session: Boolean,
     val tab: Boolean,
     val pane: Boolean,
+    /** The server has tunnel blocks, which `Forward Port…` needs as a forward does. */
+    val tunnels: Boolean = true,
     val paneCount: Int,
     val floating: Boolean,
     val zoomed: Boolean,
@@ -333,6 +341,8 @@ sealed interface PaletteAction {
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
+    /** Asks which of the focused pane's ports to forward (#633). */
+    data object ForwardPort : PaletteAction
     data object Settings : PaletteAction
 }
 
@@ -354,7 +364,9 @@ const val BalanceSplitsCommand = "Balance Splits"
  * The palette's commands on the remotes and on the active remote's session, tab and pane.
  * A command whose unit is not there is disabled. A lone pane hides the command to enter full screen.
  * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection. The jumps over
- * a pane's history are local too.
+ * a pane's history are local too. `Forward Port…` follows the text size: like a pane's split
+ * commands it needs a connected remote, and one whose server has tunnel blocks ([PaletteUnits.tunnels]):
+ * a connected remote whose server has none does not list it.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -401,6 +413,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),
+        if (u.connected && !u.tunnels) null else MenuItem(PaletteAction.ForwardPort, ForwardPortCommand, pane && u.tunnels),
         MenuItem(PaletteAction.Settings, "Settings…"),
     ).filterNotNull()
 }

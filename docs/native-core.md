@@ -293,8 +293,10 @@ pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
 pub fn setSessionLabel(gpa, session: Id, label: []const u8) ![]u8; // session.set_label; "" restores the server's name
 pub fn setWindowLabel(gpa, session: Id, window: Id, label: []const u8) ![]u8; // session.set_window_label; "" restores `Window 89abcdef`
-pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title)
+pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports)
 pub fn terminalWrite(gpa, session: Id, block: Id, data: []const u8) ![]u8; // method com.superlogical.terminal.write, args {data}
+pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" }; // a port of a ports answer: its bind, the loopback a forward connects to, and the program that holds it
+pub fn portsAnswer(arena, payload: ?std.json.Value) PortsAnswer; // a com.superlogical.terminal.ports answer read for the app (`Core.panePorts`)
 pub const methods = struct { pub const bootstrap = "session.bootstrap"; /* … one const per method above */ };
 
 // Data connection handshake:
@@ -396,6 +398,35 @@ Consequences for Velo:
   changes what the server sends. 36 adds fields to `block_created` and `block_closed`; `Core.handleEvent` drops both kinds (the view follows `session_view_changed`), so nothing Velo reads changes.
 - Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
   followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
+- The Forward Port… dialog (`Core.panePorts`, #633) needs 15 for its list, and 14 for the tunnel blocks the
+  forward it feeds is made through. The pane menu and the palette list the command only where the remote is
+  connected and the welcome's `api_revision` is 14 or more (`canForwardPorts` in `ui/LocalForwards.kt`); a remote
+  that is not connected lists it disabled, as it does every command that asks the server. At 14 the list fails
+  with `revision_too_low`: the dialog says the server is too old to list ports and keeps its field, and a typed
+  port is forwarded all the same.
+
+### The ports a pane's programs listen on (`Core.panePorts`, #633)
+
+`panePorts(gpa, block) ![]u8` is blocking, for an app thread, as `forwardOpen` is: `HostConnection.panePorts`
+runs it on a forward's worker. The pane `block` must be one the selected session shows (`shownEntry`), else
+`error.UnknownBlock`; nothing is asked while the link is down (`error.NotConnected`). It sends
+`com.superlogical.terminal.ports` (`protocol.methods.terminalPorts`) with `blockCall`, so with the pane's
+`session_id` and `block_id` alone, and waits as `ask` does (`ticket_wait_ms`). The reply is read by
+`protocol.portsAnswer`, and the JNI `panePorts(core, block)` hands the app its JSON:
+`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N}`, or, when the server refused
+or nothing answered, `{"status":"error","code","message"}` (the app reads `not_found` as the pane being gone).
+
+`portsAnswer` reads the reply defensively. A port of `ports` is listed when it names a port of 1 to 65535 and
+the protocol `tcp`, which alone a tunnel relays (the server's notes say to skip a protocol the client does not
+know). Its `process` is the first of its pid's `script`, `argv0` and `name` in `processes`, as the last part of
+its path, by the server's rule for labelling a port (`name` alone shows Vite, Next and Rails as `node` or
+`ruby`); a port with no matching process has no label. The picker offers at most eight unambiguous loopback targets.
+IPv4 and IPv6 wildcards use their own family's loopback; other non-loopback binds are not offered. A route
+with competing owners is omitted rather than attributed to the first process. `status` is the server's `ok` or `unsupported`, and
+`partial` for the server's `partial`, for a word Velo does not know and for a reply that was `truncated` (its
+stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
+the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
+(`zig build test -Dtest-filter=ports`).
 
 ## `rex/StreamFilter.zig` (Model)
 

@@ -185,10 +185,27 @@ internal fun Workspace(
     // A link a pane printed that launches another app ([LinkTap.Ask]), one a program set under
     // other text ([LinkTap.Hidden]) or one that needs a new forward ([LinkTap.Forward]), waiting for its question.
     var linkQuestion by remember(conn) { mutableStateOf<LinkQuestion?>(null) }
+    // The Forward Port picker (#633) and its question act on the connection, the link, the session and the pane they
+    // opened on, and end when any of those goes. A port chosen there goes on to the forward question, as a tapped link does.
+    var forwardPort by remember(conn) { mutableStateOf<ForwardTarget?>(null) }
+    var workspaceLive by remember(conn) { mutableStateOf(true) }
+    DisposableEffect(conn) { onDispose { workspaceLive = false } }
+    fun current(target: ForwardTarget) = workspaceLive && app.active === conn && app.removed == null &&
+        target.isCurrent(conn.linkGeneration, conn.steady)
+    fun forwardPortFor(block: String) {
+        if (linkQuestion != null || forwardPort != null) return
+        conn.steady.session?.let { ForwardTarget(conn.linkGeneration, it, block) }?.takeIf(::current)?.let { forwardPort = it }
+    }
     // The links Rex users ask this phone to open (`rex open`, #546), while this workspace is on screen: a web link
     // opens at once, and one to the remote's loopback asks with the forward question, as a tap on one does.
-    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestion }, ask = { linkQuestion = it }) }
+    val urlOpens = remember(conn) { UrlOpens(question = { linkQuestionOnScreen(linkQuestion, forwardPort) }, ask = { linkQuestion = it }) }
     val urlContext = LocalContext.current
+    // A port chosen in Forward Port… goes to its page as a tapped loopback link does, through the link question above.
+    val forwardPortContext by rememberUpdatedState(urlContext)
+    val forwardPortFlow = remember(conn) {
+        ForwardPortFlow(link = conn.urlOpenLink, remote = { app.activeRemote?.label?.ifEmpty { null } ?: "the remote" },
+            question = { linkQuestion }, ask = { linkQuestion = it }, launch = { openTerminalLink(forwardPortContext, conn, it) })
+    }
     DisposableEffect(app, conn, urlOpens, urlContext) {
         val taker: (HostConnection, UrlOpenRequest) -> Unit = { c, request ->
             val remote = app.activeRemote?.label?.ifEmpty { null } ?: "the remote"
@@ -678,7 +695,7 @@ internal fun Workspace(
     val overlayOpen = openLocalView != null || pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
         copyModeFor != null ||
         confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
-        linkQuestion != null || files.download?.shown == true || files.question != null || overview.paneMove != null
+        linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
     // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
     // the root's view, so the count rises with each finger that lands and pressedNow follows them all (#384).
@@ -1107,7 +1124,7 @@ internal fun Workspace(
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                             onClose = ::askToCloseFromPaneMenu, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
-                            beforePaste = input::finishCompositionBeforePaste)
+                            beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
                     }
                 }
                 // What the hinge-high panes leave over under them, once the caption and the key bar took theirs (#261).
@@ -1242,7 +1259,7 @@ internal fun Workspace(
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                         onClose = ::askToCloseFromPaneMenu, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
-                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste)
+                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
                 }
             },
             strip = {
@@ -1305,7 +1322,7 @@ internal fun Workspace(
         val tab = shownTab(state)
         val session = state.session
         val units = PaletteUnits(
-            saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected,
+            saved = app.saved, removable = activeRemote != null && !removedActive, connected = connected, tunnels = state.canForwardPorts(),
             session = state.session != null, tab = tab != null, pane = pane != null, paneCount = paneCount, floating = floating, zoomed = zoomed,
             hasTiledPane = window?.layout != null, canReconnect = mark.canReconnect, capsuleCorner = shownCorner(s.capsuleCorner),
             tabForward = tab?.let { tabStep(sessionTabOrder(state, it.session), it.tab, true) } != null,
@@ -1364,6 +1381,7 @@ internal fun Workspace(
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
+                PaletteAction.ForwardPort -> pane?.let(::forwardPortFor)
                 PaletteAction.Settings -> {
                     // The palette's window has the focus here, so the input method ignores the hide
                     // the workspace asks for as it goes. Without the view's focus the terminal input
@@ -1433,10 +1451,28 @@ internal fun Workspace(
             onConfirm = { files.answer(q) })
     }
     linkQuestion?.let { q ->
-        VeloDialog(q.title, { linkQuestion = null; q.dismissed() }, confirmText = q.confirm, focusCancel = true,
+        VeloDialog(q.title, { if (linkQuestion === q) { linkQuestion = null; q.dismissed() } }, confirmText = q.confirm, focusCancel = true,
             text = q.text, onConfirm = {
-                linkQuestion = null
-                q.open()
+                if (linkQuestion === q) {
+                    linkQuestion = null
+                    q.open()
+                }
+            })
+    }
+    // A picker, or its question, whose pane, session or link went ends there: nothing retargets it to what is shown since.
+    val forwardPortGone = forwardPort?.let { !current(it) } == true
+    val forwardPortQuestionGone = forwardPortFlow.asked?.let { linkQuestion === it.question && !current(it.target) } == true
+    LaunchedEffect(forwardPortGone) { if (forwardPortGone) forwardPort = null }
+    LaunchedEffect(forwardPortQuestionGone) { if (forwardPortQuestionGone) forwardPortFlow.abandon() }
+    forwardPort?.let { target ->
+        // The endpoint chosen there goes the way of a tapped loopback link: the forward question, which shows the target,
+        // then the forward on that pane, then the page. A forward of that endpoint that exists already opens the page at once.
+        ForwardPortDialog(target, ports = conn::panePorts, current = { forwardPort === target && current(target) },
+            onDismiss = { if (forwardPort === target) forwardPort = null }, onForward = { port, typed ->
+                if (forwardPort === target && linkQuestion == null) {
+                    forwardPortFlow.choose(target, port, typed) { current(target) }
+                    forwardPort = null
+                }
             })
     }
     keyboardPaste?.let { asked ->
