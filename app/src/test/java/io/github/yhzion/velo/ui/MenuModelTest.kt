@@ -1160,4 +1160,39 @@ class MenuModelTest {
         assertEquals(false, bottom[RemoteAction.MoveDown])
         assertTrue(remoteMenu("connected", removed = true, up = true, down = true).isEmpty())
     }
+
+    @Test
+    fun tabAndPaneMenusOfferMarkAsReadWhenUnreadAndMarkAsUnreadWhenRead() {
+        val readTab = tabMenu(connected = true, forward = true, backward = true, unread = false)
+        val unreadTab = tabMenu(connected = true, forward = true, backward = true, unread = true)
+        assertEquals(
+            listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close),
+            readTab.map { it.action },
+        )
+        assertEquals(
+            listOf(TabAction.Rename, TabAction.MarkRead, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close),
+            unreadTab.map { it.action },
+        )
+        assertEquals(MarkUnreadCommand, readTab[1].label)
+        assertEquals("Mark as Unread", readTab[1].label)
+        assertEquals(MarkReadCommand, unreadTab[1].label)
+        assertEquals("Mark as Read", unreadTab[1].label)
+        // Local read state needs no connection: Mark as Read stays enabled offline too.
+        val offlineUnreadTab = tabMenu(connected = false, forward = true, backward = true, unread = true)
+        assertEquals(listOf(TabAction.MarkRead), offlineUnreadTab.filter { it.enabled }.map { it.action })
+
+        val readPane = paneMenu(floating = false, zoomed = false, paneCount = 2, unread = false)
+        val unreadPane = paneMenu(floating = false, zoomed = false, paneCount = 2, unread = true)
+        val markIndex = readPane.indexOfFirst { it.action == PaneAction.MarkUnread }
+        assertEquals(PaneAction.MarkRead, unreadPane[markIndex].action)
+        assertTrue(unreadPane.none { it.action == PaneAction.MarkUnread })
+        assertTrue(readPane.none { it.action == PaneAction.MarkRead })
+        assertEquals("Mark as Read", unreadPane[markIndex].label)
+        assertEquals(readPane.map { if (it.action == PaneAction.MarkUnread) PaneAction.MarkRead else it.action }, unreadPane.map { it.action })
+        val offlineUnreadPane = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false, unread = true)
+        assertEquals(
+            setOf(PaneAction.MarkRead, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset),
+            offlineUnreadPane.filter { it.enabled }.map { it.action }.toSet(),
+        )
+    }
 }

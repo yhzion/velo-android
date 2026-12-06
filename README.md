@@ -29,6 +29,8 @@ While a pane is full screen, a minimap at the end of the caption shows the tab's
 
 Turn on the eye in the sidebar to list the busy and finished tabs of every remote in one list: Blocked, Failed, Working and Done. A waiting or failed tab shows what it waits for and its program's message; a working tab shows its program's latest message. A working tab whose program reports how far it is shows a green pie.
 
+Long-press a tab in the sidebar, or open a pane's menu, to **Mark as Unread** as a local reminder or **Mark as Read** to clear its dot without opening it.
+
 Choose which panes notify you when a task finishes, needs a reply or fails, and tap the notification to return to that pane.
 
 A coding agent can also open its own pane for a job and close it when the job is done. Rex's agent skill gives Claude Code and Codex the commands; Velo draws the panes as they come and go.

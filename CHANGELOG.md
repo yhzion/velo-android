@@ -11,6 +11,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - You can now sign in to Headscale or another self-hosted Tailscale control server from the sign-in card, and Velo lists the Rex servers on that tailnet.
 - You can now log out of Tailscale while Velo’s node is off, without switching it back on.
 - Remote Details shows when a connection last ended and why. Settings › About can copy version or debug info without remote names or addresses.
+- Mark an unread tab or pane as read from its menu without opening it. The menu switches between Mark as Unread and Mark as Read, and read state stays on this phone.
 
 ### Changed
 
