@@ -14,7 +14,7 @@ class StatePatchTest {
         assertEquals(1, requests)
     }
 
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"serverVersion":null,"controlApiRevision":null,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private val collections = """"sessions":[{"id":"s","tabs":[{"id":"w"}]}],"windows":[{"id":"w"}],"blocks":{"b":{"title":"old"}}"""
     private val full = "{$scalars,$collections}"
 
@@ -128,5 +128,25 @@ class StatePatchTest {
         val older = checkNotNull(stream.accept(5, false, "{$scalars}")).state
         assertNull(older.serverVersion)
         assertNull(older.controlApiRevision)
+    }
+
+    @Test fun theServersBuildTravelsWithTheScalars() {
+        val stream = StateAccumulator { error("unexpected resync") }
+        checkNotNull(stream.accept(1, true, full))
+        val build = scalars.replace(""""serverCommit":null""", """"serverCommit":"fd6318a"""")
+            .replace(""""serverApiRevision":null""", """"serverApiRevision":37""")
+            .replace(""""serverPlatform":null""", """"serverPlatform":"darwin_arm64"""")
+        val connected = checkNotNull(stream.accept(2, false, "{$build}")).state
+        assertEquals("fd6318a", connected.serverCommit)
+        assertEquals(37L, connected.serverApiRevision)
+        assertEquals("darwin_arm64", connected.serverPlatform)
+        val unchanged = checkNotNull(stream.accept(3, false, """{"blocks":{}}""")).state
+        assertEquals("fd6318a", unchanged.serverCommit)
+        assertEquals(37L, unchanged.serverApiRevision)
+        assertEquals("darwin_arm64", unchanged.serverPlatform)
+        val gone = checkNotNull(stream.accept(4, false, "{$scalars}")).state
+        assertNull(gone.serverCommit)
+        assertNull(gone.serverApiRevision)
+        assertNull(gone.serverPlatform)
     }
 }

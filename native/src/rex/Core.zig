@@ -1192,6 +1192,11 @@ pub const Core = struct {
     control_api_revision: ?i64 = null,
     /// The running server's version from `server.version`; "" until it says.
     server_version: []u8 = &.{},
+    /// The commit, the platform and the API revision of its own that `server.version` names
+    /// (#620): ""/null until it says, or when it does not.
+    server_commit: []u8 = &.{},
+    server_platform: []u8 = &.{},
+    server_api_revision: ?i64 = null,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -3436,6 +3441,9 @@ pub const Core = struct {
             .can_transfer_window = self.ready and self.canTransferWindow(),
             .server_version = if (self.status == .connected and self.ready and self.server_version.len > 0) self.server_version else null,
             .control_api_revision = if (self.status == .connected and self.ready) self.control_api_revision else null,
+            .server_commit = if (self.status == .connected and self.ready and self.server_commit.len > 0) self.server_commit else null,
+            .server_platform = if (self.status == .connected and self.ready and self.server_platform.len > 0) self.server_platform else null,
+            .server_api_revision = if (self.status == .connected and self.ready) self.server_api_revision else null,
             .sessions = sessions,
             .session = self.selected,
             .view = if (self.view) |*v| v else null,
@@ -3963,6 +3971,11 @@ pub const Core = struct {
         self.event_seq = 0;
         self.gpa.free(self.server_version);
         self.server_version = &.{};
+        self.gpa.free(self.server_commit);
+        self.server_commit = &.{};
+        self.gpa.free(self.server_platform);
+        self.server_platform = &.{};
+        self.server_api_revision = null;
         self.control_api_revision = null;
         self.forgetAllFloating();
         self.clearDockTab();
@@ -4597,7 +4610,15 @@ pub const Core = struct {
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
             .server_version => {
-                if (err == null) self.setText(&self.server_version, protocol.serverVersion(payload orelse .null));
+                if (err != null) return;
+                const build = protocol.serverBuild(payload orelse .null);
+                self.setText(&self.server_version, build.version);
+                self.setText(&self.server_commit, build.commit);
+                self.setText(&self.server_platform, build.platform);
+                if (self.server_api_revision != build.api_revision) {
+                    self.server_api_revision = build.api_revision;
+                    self.dirty = true;
+                }
             },
             .input_mode => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
