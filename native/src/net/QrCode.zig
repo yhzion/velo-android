@@ -174,7 +174,7 @@ const stand_in = struct {
         .{ .codes = &.{"https://host.example.net:65536"}, .pick = -1 },
         .{ .codes = &.{"ftp://host.example.net"}, .pick = -1 },
         .{ .codes = &.{"ssh://host.example.net"}, .pick = -1 },
-        .{ .codes = &.{"https://user@host.example.net"}, .pick = -1 },
+        .{ .codes = &.{"https://-user@host.example.net"}, .pick = -1 },
         .{ .codes = &.{"https:///host.example.net"}, .pick = -1 },
         .{ .codes = &.{"host example"}, .pick = -1 },
         .{ .codes = &.{"unix://tmp/rex.sock"}, .pick = -1 },
