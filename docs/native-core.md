@@ -2737,3 +2737,7 @@ cannot show it, the user can return to the workspace explicitly. A disconnect
 keeps an open Compose draft visible and read-only. A focus change from another
 client blocks input to the other pane. Tapping a notification during composition
 defers navigation until the user sends or closes the original draft.
+
+A row of the sidebar's Activity list opens the pane that reported (#642) through
+the same steps (`PaneOpen.open`): it selects the tab, restores or unzooms as the
+view needs, and focuses that pane. A pane that left its tab only selects the tab.
