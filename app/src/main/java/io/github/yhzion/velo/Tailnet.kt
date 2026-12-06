@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.remoteHost
 import io.github.yhzion.velo.core.remoteWithUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -73,6 +74,20 @@ object Tailnet {
         private set
     var discovered by mutableStateOf<List<DiscoveredServer>>(emptyList())
         private set
+    /**
+     * The machines of the saved remotes the user disconnected (#630), by [remoteHost]: a sweep sends nothing to their
+     * peers. [probed] asks as each peer is about to be probed, so a sweep planned before a Disconnect leaves them out
+     * too, and so does one after a restart (the app's controller sets them before a sweep can run). Every other peer
+     * stays discoverable. The main thread writes; the sweeper reads.
+     */
+    @Volatile internal var quietMachines: Set<String> = emptySet()
+        private set
+
+    /** Main thread: the machines of the [remotes] the user disconnected are not probed until they are connected again. */
+    fun quiet(remotes: List<Remote>) {
+        quietMachines = remotes.filter { it.disconnected }.mapNotNull { remoteHost(it.url) }.toSet()
+    }
+
     /**
      * How many sweeps have ended since the node last started or stopped, whatever they found (a
      * sweep that failed counts). 0 means nothing is known yet about who is on the tailnet.
@@ -235,6 +250,8 @@ object Tailnet {
         sweeper.execute {
             try {
                 val found = peers.mapNotNull { peer ->
+                    // Asked of each peer as it is probed, not when the sweep was planned: a remote disconnected meanwhile (#630).
+                    if (!probed(peer, quietMachines)) return@mapNotNull null
                     val url = "https://${peer.dns}"
                     val body = TailnetNative.get200("$url/llms.txt", PROBE_TIMEOUT_MS)
                     if (body != null && isRexLlmsTxt(body)) DiscoveredServer(peer.name, url) else null
@@ -355,5 +372,8 @@ fun redialOn(was: TailnetState, now: TailnetState): Redial = when {
 /** The servers that are not a [saved] remote yet, however a URL is spelled: "Found on tailnet". */
 fun notYetRows(found: List<DiscoveredServer>, saved: List<Remote>): List<DiscoveredServer> =
     found.filter { remoteWithUrl(saved, it.url) == null }
+
+/** Whether a sweep may probe [peer] for a Rex server: not a machine of a remote the user disconnected ([quietMachines], #630). */
+internal fun probed(peer: TailnetPeer, quietMachines: Set<String>): Boolean = peer.dns.lowercase() !in quietMachines
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
