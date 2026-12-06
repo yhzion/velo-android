@@ -37,9 +37,9 @@ private val PaneStyles = listOf("comfortable", "compact")
 
 /**
  * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
- * rail sits, where minimized windows sit and keeping the screen on; the active pane's highlight; the terminal's
- * font, which opens Terminal Font ([openFont]), its size with a sample, improving the contrast of text that
- * is hard to read, and the cursor's shape with Force style.
+ * rail sits, where minimized windows sit, what closing a session's last tab does and keeping the screen on;
+ * the active pane's highlight; the terminal's font, which opens Terminal Font ([openFont]), its size with a sample,
+ * improving the contrast of text that is hard to read, and the cursor's shape with Force style.
  */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
@@ -65,6 +65,11 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             RailPositionSetting(s, host.railRules, host.shakeSensor)
             GroupDivider()
             CapsuleCornerRow(shownCorner(s.capsuleCorner), s::saveCapsuleCorner)
+            GroupDivider()
+            SettingRow("Closing last tab", tag = "appearance-last-tab") {
+                VeloSegmented(LastTabClose.entries, s.lastTabClose, { it.label }, Modifier.testTag("appearance-last-tab-options"),
+                    optionTag = { "appearance-last-tab-${it.saved}-option" }, onPick = s::saveLastTabClose)
+            }
             GroupDivider()
             SwitchRow("Keep screen on while using Velo", s.keepScreenOn, s::saveKeepScreenOn, tag = "appearance-keep-screen-on")
         }

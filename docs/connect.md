@@ -39,13 +39,16 @@ An address outside a tailnet needs no Tailscale login. A tailnet name such as `r
 | `rex.example.ts.net:443` | HTTPS on port 443 only: a port you type is used as it is, and the address is saved with it |
 | `https://192.0.2.29`, `https://[2001:db8::1]:8443` | HTTPS to an IPv4 or IPv6 address |
 | `http://192.0.2.29:7890` | plain HTTP, without TLS |
+| `https://alice@studio.example` | the account `alice` on that machine, when its Rex runs a login server: each account is a separate remote |
 | `ssh://user@rex.example.com`, `ssh://user@host:2222` | that user's Rex server on that host, over SSH (port 22 unless you give one) |
 
 An address without a port is tried on 443 first, then on 7297, the port Tailscale Serve uses by default. Velo keeps the first port where a Rex server answers, so a server on 443 connects as before, a port that stays silent gives way after half the wait, and a computer that is off is reported after one wait, not one per port. Every later connection of that remote goes to the port that answered, and each port's server gets only the reconnect token it issued itself. An address that names a port is used as it is, `:443` too. The search for servers on the tailnet asks 7297 only after 443 did not answer, within the same time for both.
 
 HTTPS to an IP address works only when the server's certificate names that address. Rex's tailnet certificate names only its `ts.net` name, so `https://100.x.y.z` fails the certificate check: use the `ts.net` name instead.
 
-Velo refuses an address that holds a password (`https://me:pw@host`), a user name outside `ssh://` (`https://me@host`), an SSH address without a user (`ssh://host`) or with a path after the host, and other schemes such as `wss://`.
+Velo refuses an address that holds a password (`https://me:pw@host`), an account that is not a plain login name (letters, digits, `.`, `_` and `-`, not starting with `-`, as in `https://-x@host`), an SSH address without a user (`ssh://host`) or with a path after the host, and other schemes such as `wss://`.
+
+An account in an `https://` or `http://` address goes to the server with every connection of that remote, as the Rex CLI sends it: a login server hands the connection to that account's Rex server. Without an account, the login server picks the caller's default. When it refuses the account, the error says why in the server's words, and names the accounts it offers when it needs one in the address. A server without a login server ignores the account.
 
 Velo does not encrypt `http://`. To a server on your tailnet, Tailscale encrypts the traffic; anywhere else, use `https://` or `ssh://`.
 
@@ -59,4 +62,4 @@ Choose **Disconnect** in a saved server's `…` menu, in the sidebar or in **Set
 
 ## QR scanning and privacy
 
-ZXing reads pairing QR codes on your device. The scanner does not upload camera frames, decoded results, or scanner usage metrics. Velo takes only an `https://` address from a code. On the start screen's **Add by QR code or address**, Velo saves that server and connects to it. In **Add Remote…**, the scan only fills the address field, and you tap **Add**. Velo refuses a code that holds anything else, such as an `ssh://` login or a socket path: type that address instead. You can enter a server address instead of granting camera access.
+ZXing reads pairing QR codes on your device. The scanner does not upload camera frames, decoded results, or scanner usage metrics. Velo takes only an `https://` address from a code. On the start screen's **Add by QR code or address**, Velo saves that server and connects to it. In **Add Remote…**, the scan only fills the address field, and you tap **Add**. Velo refuses a code that holds anything else, such as an `ssh://` login or a socket path: type that address instead. Rex's App Store code and the pairing link of Rex for Mac's **Pair from Another Device** are refused too, and Velo says to scan the code of `rex server tailscale pair` instead. You can enter a server address instead of granting camera access.
