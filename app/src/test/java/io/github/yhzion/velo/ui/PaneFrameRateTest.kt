@@ -187,6 +187,28 @@ class PaneFrameRateTest {
         }
     }
 
+    /** A 60 Hz panel need not report exactly 60: 60.00002 is 60, so the move asks nothing new, nor does its end. */
+    @Test fun aPanelReportingSixtyPoint00002IsAskedForNothingMore() {
+        val view = pane(displayHz = 60.00002f)
+        compose.runOnIdle {
+            flick(view)
+            idle(3000)
+            assertTrue("the fling coasts", ShadowVeloCore.pans.size > 2)
+            assertEquals(listOf(60f), asked)
+        }
+    }
+
+    /** 119.99 is its own rate: the move asks for it once, and its end asks for 60 once. */
+    @Test fun aPanelReporting119Point99IsAskedForThatRateOnceAndSixtyOnce() {
+        val view = pane(displayHz = 119.99f)
+        compose.runOnIdle {
+            flick(view)
+            idle(3000)
+            assertTrue("the fling coasts", ShadowVeloCore.pans.size > 2)
+            assertEquals(listOf(60f, 119.99f, 60f), asked)
+        }
+    }
+
     @Test fun aNewSurfaceIsAskedForTheRateAgain() {
         val view = pane()
         compose.runOnIdle {

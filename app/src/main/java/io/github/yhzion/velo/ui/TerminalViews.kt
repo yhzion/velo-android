@@ -26,6 +26,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import io.github.yhzion.velo.HostConnection
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -1222,7 +1223,8 @@ internal fun fullFrameRate(current: android.view.Display.Mode, modes: Array<andr
 /**
  * The rate a pane's surface asks for (#655): [StillFrameRate] while its history is still, and while a finger or a
  * fling moves it the display's full rate ([display]), never less than the still one. [ask] runs only when the rate
- * changes, never at each frame: a display of 60 frames a second is asked nothing more.
+ * changes, never at each frame: a display of 60 frames a second is asked nothing more, and rates less than half a
+ * frame a second apart are one rate, as 60.00002 is 60.
  */
 internal class PaneFrameRate(private val display: () -> Float, private val ask: (Float) -> Unit) {
     private var moving = false
@@ -1244,8 +1246,11 @@ internal class PaneFrameRate(private val display: () -> Float, private val ask: 
 
     private fun apply() {
         val rate = if (moving) maxOf(display(), StillFrameRate) else StillFrameRate
-        if (rate == asked) return
+        if (sameRate(rate, asked)) return
         asked = rate
         ask(rate)
     }
+
+    /** A 60 Hz panel need not report exactly 60, as 60.00002: rates less than half a frame a second apart are one. */
+    private fun sameRate(a: Float, b: Float) = abs(a - b) < 0.5f
 }
