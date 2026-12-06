@@ -1352,12 +1352,32 @@ the pane's tab went meanwhile, it is sent and noted there.
   the answer came. A pane closed while its session was away is tiled by no view of it.
 - The end of the link: everything.
 - An answer that has not come for `link_dead_ms` (50 s, on a link that still talks): the
-  pane's next `float` or `minimizePane` finds it lost and is sent. The late answer is
-  then the answer to no request that is waited for, and leaves the newer note alone.
+  writer wakes at that time and forgets the note (`loseFloating`, #680), and the state
+  draws the pane as the view has it again. Should the pane's next `float` or
+  `minimizePane` come first, it finds the answer lost the same way and is sent. The late
+  answer is then the answer to no request that is waited for, and leaves the newer note
+  alone.
   Once the answer came there is no such time: the note waits for a view of the session.
   Should the view asked on the way back be lost, a Float on the older view sends nothing
   and tells nothing until a view comes; the late answer of a view given up (#613) and
   selecting the session again (`askShownAgain`) bring it.
+- What is drawn (#680). The note keeps the box the pane was asked to float in (where it
+  was torn to, or the usual place; none for the float of a `minimizePane`, which its
+  answer minimizes), and whether another session, or none, was shown since it was made
+  (`FloatNote.left`, set when the selection leaves the session). On its own session the
+  app draws the tear until the view (`FloatTears`), and the state draws the pane as the
+  view has it. Back on the session that picture is gone with the tab, and the view the
+  follow held may tile the pane still: the state's copy of the view (`drawnView`) then
+  takes the pane out of its tab's layout as the server does (the split that held it is
+  its other side, every other split keeps its ratio) and floats it on top in the box,
+  with no layer named, so that nothing moves or resizes it before the view names its
+  layer. Panes torn off one tab go on top in the order they were asked (`FloatNote.asked`,
+  the request's id), and a tab whose zoomed pane floats is zoomed no more, while another
+  pane zoomed stays so: as measured on the server. Before, the pane was drawn tiled until the view, and jumped to its place then.
+  Whatever ends the note (a refusal, a view of the session as new as the answer, the
+  pane's tab gone to another session, a lost answer) draws the pane as the view has it
+  again. A note whose answer is lost is drawn so from that time, whatever publishes the
+  state. Another session's view is drawn as it is.
 
 And a divider beside a pane that is off its layout is not drawn and takes no drag
 (`LayoutTree`), whether the handles are drawn or went with the overview: the server
@@ -2281,7 +2301,7 @@ JNI types come from a HOST translate-c of NDK `jni.h` (it includes only `stdarg.
 and `__android_log_write` are declared `extern`.
 
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
-`Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
+`Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKeyForLogin,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
@@ -2374,8 +2394,8 @@ offer order, phone key first; the JNI writes the JSON array `rexssh_set_identiti
 `identitiesJson`; a key that does not parse is left out and the others set, as OpenSSH skips
 a bad identity, and the result is then 1000+N, N the place of the first left out),
 `generateKey(comment): Array<String>?` (`[pem, publicLine]`),
-`decryptKey(pem, passphrase: String?, pemOut: Array<String?>): Int`, `installKey(locator,
-publicLine, timeoutMs): Int`, `remembered(locator): String?` (`{"socket","refused_until"}`),
+`decryptKey(pem, passphrase: String?, pemOut: Array<String?>): Int`, `installKeyForLogin(locator, loginId: Long,
+publicLine, timeoutMs): Int` (only on the live handshake that issued the answered password question; never redials), `remembered(locator): String?` (`{"socket","refused_until"}`),
 `forgetSocket(locator): Int`, `forget(locator): Int`. An Int is 0, an errno value of
 `ssh.go`, -1 without the pool, or 1000+N from `setIdentities`; a string argument that is null or holds U+0000 is
 `EINVAL`, one there was no memory for `ENOMEM` (`sys/jni.zig` `CText`, host-tested against a

@@ -734,6 +734,16 @@ const FloatNote = struct {
     wait: Wait,
     /// Owned.
     session: []u8,
+    /// The box the pane was asked to float in: where it was torn to, or the usual place.
+    /// Null for a pane floated to be stashed, which its answer minimizes (#680).
+    bounds: ?[4]f64 = null,
+    /// Whether another session, or none, was shown since the pane was asked to float: the
+    /// app's picture of the tear (`FloatTears`) is gone then, and the state draws the pane
+    /// floating until a view of its session does (#680, `drawnView`).
+    left: bool = false,
+    /// The id of the request the note was made with, which counts up: the order the panes
+    /// were asked to float in, which is the order the server puts their layers on top.
+    asked: u64 = 0,
 };
 
 /// What the core keeps of the `session.resize_layer` requests of one floating layer
@@ -1328,8 +1338,9 @@ pub const Core = struct {
     asked: std.StringHashMapUnmanaged(AskedBox) = .empty,
     /// The panes this device asked to float (intents `float` and `minimizePane`) whose
     /// request is on its way, or which the held view may still tile, by block id (owned
-    /// keys), each with the wait for its request and its session: a second request to
-    /// float one sends nothing (#573, `floatAsked`).
+    /// keys), each with the wait for its request, its session and its box: a second request
+    /// to float one sends nothing (#573, `floatAsked`), and back on its session the state
+    /// draws it floating (#680, `drawnView`).
     floating: std.StringHashMapUnmanaged(FloatNote) = .empty,
     /// Numbers the pane moves. Answers of an older move, or of an Undo (serial 0), leave
     /// `undo_revision` alone.
@@ -1874,8 +1885,11 @@ pub const Core = struct {
     //     is waited for whatever the view: the pane is not asked again there and back.
     //   - The pane's session gone from the list: over, once the answer came.
     //   - The link: everything.
-    //   - An answer that is lost (`Wait.lost`): when the pane is next asked to float, which
-    //     then goes out. The late answer is the answer to no request that is waited for.
+    //   - An answer that is lost (`Wait.lost`): at the writer's turn at that time
+    //     (`loseFloating`, #680), or when the pane is next asked to float first, which then
+    //     goes out. The late answer is the answer to no request that is waited for.
+    // Back on its session, a pane torn off there is drawn floating in the box it was asked
+    // to float in until a view of the session ends the note (`drawnView`, #680).
 
     /// Intent `float`: one `session.float_block` for `block`, at the usual place or with
     /// its box starting at `at`, where a finger let go of the pane (#573). Nothing is sent
@@ -1885,7 +1899,7 @@ pub const Core = struct {
         const bounds = if (at) |place| float_move.tornTo(place[0], place[1]) else float_move.floated;
         const payload = protocol.floatBlock(self.gpa, session, block, bounds) catch return;
         const request = self.next_id;
-        if (self.sendRequest(protocol.methods.floatBlock, payload, .float_sent)) self.noteFloating(session, block, request);
+        if (self.sendRequest(protocol.methods.floatBlock, payload, .float_sent)) self.noteFloating(session, block, request, bounds);
     }
 
     /// Whether `block` is noted as asked to float in `session`, unless the answer it waits
@@ -1899,14 +1913,15 @@ pub const Core = struct {
         return false;
     }
 
-    /// `request` went out just now and asks `block` of `session` to float.
-    fn noteFloating(self: *Core, session: []const u8, block: []const u8, request: u64) void {
+    /// `request` went out just now and asks `block` of `session` to float in `bounds` (null:
+    /// to be stashed).
+    fn noteFloating(self: *Core, session: []const u8, block: []const u8, request: u64, bounds: ?[4]f64) void {
         const gpa = self.gpa;
         // Without the note a second request could go out, which is what the server refuses: no harm more.
         const noted = gpa.dupe(u8, block) catch return;
         const in = gpa.dupe(u8, session) catch return gpa.free(noted);
         self.forgetFloating(block);
-        self.floating.put(gpa, noted, .{ .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) }, .session = in }) catch {
+        self.floating.put(gpa, noted, .{ .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) }, .session = in, .bounds = bounds, .asked = request }) catch {
             gpa.free(noted);
             gpa.free(in);
         };
@@ -1970,6 +1985,45 @@ pub const Core = struct {
         if (self.floating.fetchRemove(block)) |kv| {
             self.gpa.free(kv.key);
             self.gpa.free(kv.value.session);
+            // The state draws the pane as the view has it again (#680).
+            self.dirty = true;
+        }
+    }
+
+    /// `session` is shown no more: what the app drew of a pane torn off there is gone with
+    /// its tab, and the state draws the pane from here on (#680).
+    fn leaveFloating(self: *Core, session: []const u8) void {
+        var all = self.floating.valueIterator();
+        while (all.next()) |note| if (std.mem.eql(u8, note.session, session)) {
+            note.left = true;
+        };
+    }
+
+    /// How long from `now` until the answer of a float on its way is lost (`Wait.lost`):
+    /// the soonest of them. Null with none on its way.
+    fn floatLostIn(self: *const Core, now: i64) ?i64 {
+        var soonest: ?i64 = null;
+        var all = self.floating.valueIterator();
+        while (all.next()) |note| if (note.wait.request != null) {
+            const left = @max(0, link_dead_ms - (now - note.wait.sent_ms));
+            soonest = if (soonest) |s| @min(s, left) else left;
+        };
+        return soonest;
+    }
+
+    /// Forget every pane whose float's answer is lost at `now`, as its next float would
+    /// (`floatAsked`): the state draws it as the view has it again (#680). Whether one was.
+    fn loseFloating(self: *Core, now: i64) bool {
+        var lost = false;
+        again: while (true) {
+            var all = self.floating.iterator();
+            while (all.next()) |kv| {
+                if (!kv.value_ptr.wait.lost(now)) continue;
+                self.forgetFloating(kv.key_ptr.*);
+                lost = true;
+                continue :again;
+            }
+            return lost;
         }
     }
 
@@ -2013,7 +2067,7 @@ pub const Core = struct {
             const owned = gpa.dupe(u8, session) catch return;
             const request = self.next_id;
             self.sendFor(session, protocol.methods.floatBlock, protocol.floatBlock(gpa, session, block, float_move.floated), .{ .stash_floated = owned });
-            if (self.pending.contains(request)) self.noteFloating(session, block, request);
+            if (self.pending.contains(request)) self.noteFloating(session, block, request, null);
             return;
         }
     }
@@ -2251,26 +2305,106 @@ pub const Core = struct {
     /// what is sent, so the layer jumps when that view comes. The view itself stays the
     /// server's word: what is kept is ended by it (`askedOver`). Null without a view; the
     /// view itself when no layer is drawn otherwise. Made in `a`.
+    ///
+    /// So is a pane torn off in the view's session, once another session or none was shown
+    /// meanwhile (`FloatNote.left`), while the view tiles it still (#680): it leaves its
+    /// layout as the server makes it leave (`withoutLeaf`) and floats in the box it was
+    /// asked to float in, on top in the order they were asked, its tab zoomed no more if it
+    /// was the pane zoomed, with no layer named, which nothing moves or resizes
+    /// before the view names it. Else, back on the session, the follow's older view draws
+    /// it tiled until the new view, which jumps it to its place. On its session the app
+    /// draws the tear itself until the view (`FloatTears`), and the state does not.
     fn drawnView(self: *const Core, a: Allocator) Allocator.Error!?*const model.View {
         const held = if (self.view) |*v| v else return null;
-        if (self.asked.count() == 0) return held;
+        if (self.asked.count() == 0 and self.floating.count() == 0) return held;
         const now = ds.nowMs(self.io);
         var copy: ?*model.View = null;
         for (held.windows, 0..) |w, wi| for (w.floating, 0..) |f, fi| {
             const from = f.bounds orelse continue;
             const to = self.drawnBox(held, f.layer, now) orelse continue;
             if (std.mem.eql(f64, &from, &to)) continue;
-            const view = copy orelse made: {
-                const out = try a.create(model.View);
-                out.* = held.*;
-                out.windows = try a.dupe(model.Window, held.windows);
-                for (out.windows) |*win| win.floating = try a.dupe(model.Floating, win.floating);
-                copy = out;
-                break :made out;
-            };
+            const view = try copied(a, held, &copy);
             view.windows[wi].floating[fi] = refitted(f, from, to);
         };
+        // The panes drawn torn off, in the order they were asked: each later one on top.
+        var torn: std.ArrayList(Torn) = .empty;
+        var notes = self.floating.iterator();
+        while (notes.next()) |kv| {
+            const note = kv.value_ptr.*;
+            const box = note.bounds orelse continue;
+            if (!note.left or note.wait.lost(now)) continue;
+            if (!std.mem.eql(u8, note.session, held.session)) continue;
+            try torn.append(a, .{ .block = kv.key_ptr.*, .box = box, .asked = note.asked });
+        }
+        std.mem.sort(Torn, torn.items, {}, Torn.before);
+        for (torn.items) |t| {
+            const view = if (copy) |v| v else held;
+            for (view.windows, 0..) |w, wi| {
+                const layout = w.layout orelse continue;
+                if (!layoutHas(layout, t.block)) continue;
+                const win = &(try copied(a, held, &copy)).windows[wi];
+                win.layout = try withoutLeaf(a, layout, t.block);
+                // The server unzooms a tab whose zoomed pane floats, and keeps another pane zoomed.
+                if (win.zoomed) |z| if (std.mem.eql(u8, z, t.block)) {
+                    win.zoomed = null;
+                };
+                const floating = try a.alloc(model.Floating, win.floating.len + 1);
+                @memcpy(floating[0..win.floating.len], win.floating);
+                floating[win.floating.len] = .{
+                    .block = t.block,
+                    .layer = "",
+                    .x = @floatCast(t.box[0]),
+                    .y = @floatCast(t.box[1]),
+                    .w = @floatCast(t.box[2]),
+                    .h = @floatCast(t.box[3]),
+                    .bounds = t.box,
+                };
+                win.floating = floating;
+                break;
+            }
+        }
         return copy orelse held;
+    }
+
+    /// A pane `drawnView` draws torn off: its block, the box it was asked to float in, and
+    /// the id of that request.
+    const Torn = struct {
+        block: []const u8,
+        box: [4]f64,
+        asked: u64,
+
+        fn before(_: void, x: Torn, y: Torn) bool {
+            return x.asked < y.asked;
+        }
+    };
+
+    /// `held` copied in `a` for the state to draw otherwise, once (`copy`): its tabs and
+    /// their floating panes are its own, the rest is shared.
+    fn copied(a: Allocator, held: *const model.View, copy: *?*model.View) Allocator.Error!*model.View {
+        if (copy.*) |view| return view;
+        const out = try a.create(model.View);
+        out.* = held.*;
+        out.windows = try a.dupe(model.Window, held.windows);
+        for (out.windows) |*win| win.floating = try a.dupe(model.Floating, win.floating);
+        copy.* = out;
+        return out;
+    }
+
+    /// `layout` without the leaf `block`, made in `a` where it changes: the split that held
+    /// it is the other side of it, every other split keeps its ratio, as the server lays a
+    /// tab out when a pane of it floats. Null when `block` was the only leaf.
+    fn withoutLeaf(a: Allocator, layout: *model.Layout, block: []const u8) Allocator.Error!?*model.Layout {
+        switch (layout.*) {
+            .block => |id| return if (std.mem.eql(u8, id, block)) null else layout,
+            .split => |s| {
+                const first = try withoutLeaf(a, s.first, block) orelse return s.second;
+                const second = try withoutLeaf(a, s.second, block) orelse return s.first;
+                if (first == s.first and second == s.second) return layout;
+                const out = try a.create(model.Layout);
+                out.* = .{ .split = .{ .column = s.column, .ratio = s.ratio, .first = first, .second = second } };
+                return out;
+            },
+        }
     }
 
     /// The box `layer` is drawn at in `view` instead of the view's, at `now`: the one this
@@ -4133,6 +4267,7 @@ pub const Core = struct {
         }
         if (self.loseAwaited(now)) return .deliver;
         if (self.loseAsked(now)) return .deliver;
+        if (self.loseFloating(now)) return .deliver;
         if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
         // And until the hold on a kept close ends, for the writer to wake once.
@@ -4141,6 +4276,8 @@ pub const Core = struct {
         if (self.awaitedLostIn(now)) |left| next = @min(next, left);
         // And while a layer's box is on its way: the state draws it until its answer is lost (#675).
         if (self.askedLostIn(now)) |left| next = @min(next, left);
+        // And while a float is on its way: the state may draw the pane torn off until then (#680).
+        if (self.floatLostIn(now)) |left| next = @min(next, left);
         return .{ .wait = next };
     }
 
@@ -5902,6 +6039,8 @@ pub const Core = struct {
             const other = copy == null or !std.mem.eql(u8, o, copy.?);
             // While its panes are still known: their terminals are let go.
             if (other) self.disownPanes(o);
+            // The app's pictures of the panes torn off there go with its tab (#680).
+            if (other) self.leaveFloating(o);
             // Before its panes go: the tabs keep what the panes knew. Also for a core that
             // shows no session from here on (#518).
             if (other) self.handOver(o);

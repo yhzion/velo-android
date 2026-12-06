@@ -885,10 +885,11 @@ internal fun Workspace(
                 app.activate(remote.url)
                 app.connectionOf(remote)?.let(f)
             }
-            val hosts = app.rows.mapNotNull { remote ->
+            val hosts = app.rows.map { remote ->
                 app.connectionOf(remote)?.let {
                     SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer)
                 }
+                    ?: SidebarHost(remote, active = remote == activeRemote)
             }
             val device = deviceRow(Tailnet.state, Tailnet.paused, s.tailnetName, s.deviceIcon)
             Sidebar(device, hosts, sidebarSlot(fit.place), SidebarActions(
@@ -926,6 +927,8 @@ internal fun Workspace(
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
                 toggleDock = ::toggleDock,
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
+                disconnectRemote = { remote -> app.disconnectRemote(remote.id) },
+                connectRemote = { remote -> app.connectRemote(remote.id) },
                 // Any session of the remote, selected or not: the server's order changes for every client (#316).
                 moveSession = { remote, move -> app.connectionOf(remote)?.moveSession(move) },
                 moveRemote = { remote, move -> app.moveRemote(remote.id, move.before) },

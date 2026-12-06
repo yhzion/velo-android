@@ -11,9 +11,13 @@ import kotlinx.serialization.Serializable
  * A Rex server saved on the phone: [url] is its canonical locator ([usableUrl]): `https://NAME`, `http://NAME:PORT`, `ssh://USER@NAME:PORT` or a socket path.
  * [icon] is the id of the icon its row shows (`native/src/sidebar/RemoteIcon.zig`), "" until one is chosen, which shows the
  * laptop; a list saved before icons existed reads with "".
+ *
+ * [disconnected] is true once the user disconnects the remote (#630): Velo opens no connection to it until the user
+ * connects it again. The row, its reconnect token and its last session stay. A list saved before Disconnect existed
+ * reads with false.
  */
 @Serializable
-data class Remote(val id: String, val label: String, val url: String, val icon: String = "")
+data class Remote(val id: String, val label: String, val url: String, val icon: String = "", val disconnected: Boolean = false)
 
 /**
  * An endpoint as a grouping key: lower-case, `https://` added to a bare host, the scheme's
@@ -222,6 +226,17 @@ internal class HostKeyCache(private val limit: Int, private val compute: (String
 fun remoteWithUrl(remotes: List<Remote>, url: String): Remote? {
     val key = hostKey(url)
     return remotes.firstOrNull { hostKey(it.url) == key }
+}
+
+/**
+ * The machine a locator reaches, as a sweep's peer names it: the DNS name or the address, in lower case, without
+ * its port and an ssh login's user. Null for a socket path, which is on the phone (#630).
+ */
+fun remoteHost(url: String): String? {
+    val key = hostKey(url)
+    if (!key.contains("://")) return null
+    val authority = key.substringAfter("://").substringBefore('/').substringAfterLast('@')
+    return (if (authority.startsWith('[')) authority.substringBefore(']') + "]" else authority.substringBefore(':')).ifEmpty { null }
 }
 
 /**

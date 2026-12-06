@@ -1093,13 +1093,12 @@ export fn Java_io_github_yhzion_velo_SshNative_decryptKey(
     return 0;
 }
 
-/// installKey(locator: String, publicLine: String, timeoutMs: Int): Int  Appends
-/// publicLine to ~/.ssh/authorized_keys on the target, once, over the pool's connection,
-/// within timeoutMs (0: the pool's own limits). ETIMEDOUT: out of time; EIO: it failed.
-export fn Java_io_github_yhzion_velo_SshNative_installKey(
+/// Install only over the connection identified by the answered password question. No redial.
+export fn Java_io_github_yhzion_velo_SshNative_installKeyForLogin(
     env: Env,
     _: c.jclass,
     locator: c.jstring,
+    login_id: c.jlong,
     public_line: c.jstring,
     timeout_ms: c.jint,
 ) callconv(.c) c.jint {
@@ -1108,7 +1107,7 @@ export fn Java_io_github_yhzion_velo_SshNative_installKey(
     defer target.deinit(gpa);
     const line = CText.init(gpa, env, public_line) catch |err| return CText.errno(err);
     defer line.deinit(gpa);
-    return a.install_key(target.bytes, line.bytes, timeout_ms);
+    return a.install_key_for_login(target.bytes, login_id, line.bytes, timeout_ms);
 }
 
 /// remembered(locator: String): String?  What the pool remembers for the target, as JSON:

@@ -45,7 +45,10 @@ private class Fixture(prefs: FakePrefs = FakePrefs(), initiallyOffline: Set<Stri
     private val streams = mutableSetOf<String>()
     var peakStreams = 0
         private set
+    /** The reconnect token each link was opened with, as the app's connection dials with the one kept for its URL. */
+    val tokens = mutableListOf<Pair<String, String?>>()
     val remotes = RemoteConnections(store) { url, parked, changed ->
+        tokens += url to store.token(url)
         FakeLink(url, parked, changed, initiallyConnected = url !in initiallyOffline) { streaming ->
             if (streaming) streams.add(url) else streams.remove(url)
             peakStreams = maxOf(peakStreams, streams.size)
@@ -478,5 +481,265 @@ class RemoteConnectionsTest {
         f.link(urls[1]).reportConnected(false)
         f.link(urls[1]).reportConnected(true)
         assertEquals(setOf(urls[3], urls[4]), f.opened.filter { it.parked }.map { it.url }.toSet())
+    }
+
+    @Test
+    fun aDisconnectedRemoteGetsNoLinkAtStart() {
+        val prefs = FakePrefs()
+        val setup = HostStore(prefs).also { it.migrate() }
+        val w = setup.saveRemote("workstation", workstation)!!
+        val m = setup.saveRemote("mac", mac)!!
+        setup.saveToken(mac, "M")
+        setup.saveActive(mac)
+        setup.setRemoteDisconnected(m.id, true)
+        val f = Fixture(prefs)
+
+        // The connected remote alone is opened, and is the one drawn; the other keeps its row and its token.
+        assertEquals(listOf(workstation), f.opened.map { it.url })
+        assertEquals(listOf(w, m.copy(disconnected = true)), f.remotes.rows)
+        assertSame(f.link(workstation), f.remotes.active)
+        assertEquals(workstation, f.store.activeUrl)
+        assertNull(f.remotes.connectionOf(m.copy(disconnected = true)))
+        assertEquals(listOf(f.link(workstation)), f.remotes.all.toList())
+        assertEquals("M", f.store.token(mac))
+    }
+
+    @Test
+    fun theOnlyRemoteDisconnectedLeavesNothingToOpenOrToDraw() {
+        val prefs = FakePrefs()
+        val setup = HostStore(prefs).also { it.migrate() }
+        val m = setup.saveRemote("mac", mac)!!
+        setup.setRemoteDisconnected(m.id, true)
+        val f = Fixture(prefs)
+
+        assertTrue(f.opened.isEmpty())
+        assertEquals(listOf(m.copy(disconnected = true)), f.remotes.rows)
+        assertNull(f.remotes.active)
+        assertNull(f.remotes.activeRemote)
+        // It cannot be selected either: there is nothing of it to draw.
+        f.remotes.activate(mac)
+        assertNull(f.remotes.active)
+        // A remote saved now is a normal first remote.
+        assertNull(f.remotes.add("workstation", workstation))
+        assertEquals(1, f.opened.size)
+        assertSame(f.link(workstation), f.remotes.active)
+    }
+
+    @Test
+    fun disconnectClosesTheLinkAndKeepsTheRemoteItsTokenAndItsSession() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.activate(mac)
+        f.store.saveToken(mac, "M")
+        f.store.saveLastSession(mac, "session:m")
+        val macLink = f.link(mac)
+
+        f.remotes.disconnect(f.remotes.saved.single { it.url == mac }.id)
+
+        assertTrue(macLink.destroyed)
+        assertFalse(f.link(workstation).destroyed)
+        // Its row stays where it was, flagged; its token and its session stay; nothing is opened for it.
+        assertEquals(listOf("workstation", "mac"), f.remotes.rows.map { it.label })
+        assertEquals(listOf(false, true), f.remotes.rows.map { it.disconnected })
+        assertEquals("M", f.store.token(mac))
+        assertEquals("session:m", f.store.lastSession(mac))
+        assertEquals(2, f.opened.size)
+        assertEquals(listOf(f.link(workstation)), f.remotes.all.toList())
+        assertNull(f.remotes.connectionOf(f.remotes.rows[1]))
+        // The remote worked in before it is the one drawn now.
+        assertSame(f.link(workstation), f.remotes.active)
+        assertEquals(workstation, f.store.activeUrl)
+    }
+
+    @Test
+    fun disconnectingARemoteThatIsNotDrawnLeavesTheDrawnOneAlone() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.add("pc", pc)
+        f.remotes.activate(pc)
+        val macLink = f.link(mac)
+
+        f.remotes.disconnect(f.remotes.saved.single { it.url == mac }.id)
+
+        assertTrue(macLink.destroyed)
+        assertSame(f.link(pc), f.remotes.active)
+        assertEquals(pc, f.store.activeUrl)
+        assertEquals(listOf("workstation", "mac", "pc"), f.remotes.rows.map { it.label })
+        assertEquals(setOf(workstation, pc), f.remotes.all.map { it.url }.toSet())
+    }
+
+    @Test
+    fun disconnectingTheOnlyRemoteLeavesNothingActiveAndARestartOpensNothing() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        val gone = f.remotes.saved.single()
+        f.store.saveToken(workstation, "W")
+
+        f.remotes.disconnect(gone.id)
+
+        assertTrue(f.opened.single().destroyed)
+        assertNull(f.remotes.active)
+        assertNull(f.remotes.activeRemote)
+        assertNull(f.store.activeUrl)
+        assertEquals(listOf(gone.copy(disconnected = true)), f.remotes.rows)
+        assertEquals("W", f.store.token(workstation))
+
+        // A restart finds it still disconnected: nothing is opened for it.
+        val again = RemoteConnections(f.store) { url, parked, changed -> FakeLink(url, parked, changed).also { f.opened += it } }
+        assertEquals(listOf(gone.copy(disconnected = true)), again.rows)
+        assertEquals("nothing was opened for it", 1, f.opened.size)
+        assertNull(again.active)
+    }
+
+    @Test
+    fun connectOpensItAgainWithTheTokenThatWasSaved() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.store.saveToken(mac, "M")
+        val id = f.remotes.saved.single { it.url == mac }.id
+        f.remotes.disconnect(id)
+        val dead = f.link(mac)
+        f.tokens.clear()
+
+        f.remotes.connect(id)
+
+        // Opened as a saved remote is: with the token kept for its URL.
+        assertEquals(listOf(mac to "M"), f.tokens)
+        assertEquals(3, f.opened.size)
+        assertFalse(f.link(mac).destroyed)
+        assertTrue(f.link(mac) !== dead)
+        assertFalse(f.store.remotes().single { it.url == mac }.disconnected)
+        assertEquals(listOf("workstation", "mac"), f.remotes.rows.map { it.label })
+        assertSame(f.link(mac), f.remotes.connectionOf(f.remotes.rows[1]))
+        assertEquals(setOf(workstation, mac), f.remotes.all.map { it.url }.toSet())
+        // From its menu: the remote drawn stays the one it was.
+        assertSame(f.link(workstation), f.remotes.active)
+        assertEquals(workstation, f.store.activeUrl)
+    }
+
+    @Test
+    fun connectFromItsRowMakesItTheRemoteDrawn() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        val id = f.remotes.saved.single { it.url == mac }.id
+        f.remotes.disconnect(id)
+
+        f.remotes.connect(id, makeActive = true)
+
+        assertSame(f.link(mac), f.remotes.active)
+        assertEquals("mac", f.remotes.activeRemote?.label)
+        assertEquals(mac, f.store.activeUrl)
+    }
+
+    @Test
+    fun connectDrawsItWhenNoOtherRemoteIs() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        val only = f.remotes.saved.single()
+        f.remotes.disconnect(only.id)
+        assertNull(f.remotes.active)
+
+        f.remotes.connect(only.id)
+
+        assertSame(f.link(workstation), f.remotes.active)
+        assertEquals(workstation, f.store.activeUrl)
+    }
+
+    @Test
+    fun anUnknownRemoteOrOneAlreadyConnectedOrDisconnectedChangesNothing() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        val macId = f.remotes.saved.single { it.url == mac }.id
+        f.tokens.clear()
+
+        f.remotes.connect(macId, makeActive = true)
+        f.remotes.connect("remote:gone", makeActive = true)
+        f.remotes.disconnect("remote:gone")
+
+        assertTrue(f.tokens.isEmpty())
+        assertEquals(2, f.opened.size)
+        assertTrue(f.opened.none { it.destroyed })
+        assertEquals(listOf(false, false), f.remotes.saved.map { it.disconnected })
+        f.remotes.disconnect(macId)
+        val again = f.link(mac)
+        f.remotes.disconnect(macId)
+
+        assertTrue(again.destroyed)
+        assertEquals(2, f.opened.size)
+        assertEquals(listOf(false, true), f.remotes.saved.map { it.disconnected })
+    }
+
+    @Test
+    fun theStreamingSlotsGoToConnectedRemotesOnly() {
+        val f = Fixture()
+        val (a, b, c, d, e) = (1..5).map { "https://m$it.tailnet.example" }
+        for (url in listOf(a, b, c, d, e)) f.remotes.add("", url)
+        f.remotes.activate(e)
+        assertEquals(setOf(e, a, b, c), f.streaming())
+        assertTrue(f.link(d).parked)
+
+        // b is disconnected: its stream is not held for it, and d, parked, takes its place.
+        f.remotes.disconnect(f.remotes.saved.single { it.url == b }.id)
+        assertEquals(setOf(e, a, c, d), f.streaming())
+        assertFalse(f.link(d).parked)
+        assertSame(f.link(e), f.remotes.active)
+
+        // The remote drawn goes too: the one worked in before it is drawn, and neither is streamed to.
+        f.remotes.disconnect(f.remotes.saved.single { it.url == e }.id)
+        assertSame(f.link(a), f.remotes.active)
+        assertEquals(setOf(a, c, d), f.streaming())
+        assertEquals(setOf(a, c, d), f.remotes.all.map { it.url }.toSet())
+        assertEquals(setOf(b, e), f.remotes.saved.filter { it.disconnected }.map { it.url }.toSet())
+        // Connected again from its row, e is drawn at once: four remotes are connected, and all four stream.
+        f.remotes.connect(f.remotes.saved.single { it.url == e }.id, makeActive = true)
+        assertEquals(setOf(e, a, c, d), f.streaming())
+        assertSame(f.link(e), f.remotes.active)
+        assertEquals(listOf(false, true, false, false, false), f.remotes.saved.map { it.disconnected })
+    }
+
+    @Test
+    fun removingTheDrawnRemoteThenDisconnectingTheLastOtherLeavesNothingToDraw() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.activate(workstation)
+        f.remotes.remove(f.remotes.saved.single { it.url == workstation }.id)
+        assertEquals("the removed row is kept while another remote is connected", "workstation", f.remotes.removed?.label)
+        val macLink = f.link(mac)
+
+        f.remotes.disconnect(f.remotes.saved.single().id)
+
+        // No remote is connected: the removed row goes too, and the saved remote stays, offered disconnected.
+        assertTrue(macLink.destroyed)
+        assertNull(f.remotes.active)
+        assertNull(f.remotes.activeRemote)
+        assertNull(f.remotes.removed)
+        assertNull(f.store.activeUrl)
+        assertEquals(listOf(mac), f.remotes.rows.map { it.url })
+        assertTrue(f.remotes.rows.single().disconnected)
+    }
+
+    @Test
+    fun disconnectingARemoteThenRemovingTheDrawnOneLeavesNothingToDraw() {
+        val f = Fixture()
+        f.remotes.add("workstation", workstation)
+        f.remotes.add("mac", mac)
+        f.remotes.activate(workstation)
+        f.remotes.disconnect(f.remotes.saved.single { it.url == mac }.id)
+        assertEquals("the drawn remote stays", "workstation", f.remotes.activeRemote?.label)
+
+        f.remotes.remove(f.remotes.saved.single { it.url == workstation }.id)
+
+        assertNull(f.remotes.active)
+        assertNull(f.remotes.activeRemote)
+        assertNull(f.remotes.removed)
+        assertNull(f.store.activeUrl)
+        assertEquals(listOf(mac), f.remotes.rows.map { it.url })
+        assertTrue(f.remotes.rows.single().disconnected)
     }
 }

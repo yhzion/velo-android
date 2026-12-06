@@ -18,7 +18,7 @@ The tailnet needs MagicDNS and HTTPS certificates. Its admin turns them on in th
 
 Instead of step 3, you can scan the server's QR code. On the computer, run `rex server tailscale pair`. In Velo, choose **Add by QR code or address**, then **Scan QR code**. The code holds only the server's tailnet address, so the phone must be on the tailnet first (step 2).
 
-**Log in to Tailscale** and **Add by QR code or address** are on the start screen, which Velo shows only while no server is saved. After that, log in under **Settings → Remotes → Tailscale**, and add a server with **Add Remote…** in the sidebar or in **Settings → Remotes**. The sidebar also lists the servers found on the tailnet.
+**Log in to Tailscale** and **Add by QR code or address** are on the start screen, which Velo shows while no server is saved, or while you disconnected every saved server ([Disconnect a server](#disconnect-a-server)). After that, log in under **Settings → Remotes → Tailscale**, and add a server with **Add Remote…** in the sidebar or in **Settings → Remotes**. The sidebar also lists the servers found on the tailnet.
 
 ## By address
 
@@ -45,6 +45,10 @@ Velo does not encrypt `http://`. To a server on your tailnet, Tailscale encrypts
 Over SSH, Velo logs in with the phone's own key, a key you import, a password or the host's prompts. The first time, it shows the host key's fingerprint and asks you to trust it. If the host later presents another key, Velo blocks the connection. It then finds the Rex server's socket on that host as the desktop app does, and starts the server if it is not running.
 
 Velo also takes a socket path (`/path/to/rex.sock` or `unix:///path/to/rex.sock`), but that path is on the phone. Android keeps each app's files to itself, so Velo cannot open the socket of a Rex server that another app, such as Termux, runs on the same phone. To reach a Rex server in Termux, use Termux's SSH server (`ssh://user@127.0.0.1:8022`) or that server's own tailnet name. To reach the socket on a computer, use its `ssh://` address.
+
+## Disconnect a server
+
+Choose **Disconnect** in a saved server's `…` menu, in the sidebar or in **Settings → Remotes**, to close the connection without removing the server. It asks nothing, because nothing is lost: Velo keeps the server, its sessions and your sign-in (its reconnect token, and for `ssh://` the host key you trusted and a saved password), and sends nothing to that computer until you choose **Connect** in the same menu: no connection, no retry, no SSH question, and no probe from the search for servers on the tailnet. A reply button on one of its old notifications says that the server is disconnected instead of sending. The choice survives a restart of Velo. In the sidebar the row stays, greyed and marked **Disconnected**, and its menu offers **Connect** instead of **New Session**. While every saved server is disconnected, the start screen lists them under **Saved computers**, each with **Connect**. A home screen shortcut or a notification that points to a disconnected server says so and offers **Connect** instead of connecting.
 
 ## QR scanning and privacy
 

@@ -1,0 +1,176 @@
+package io.github.yhzion.velo
+
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.remoteHost
+import io.github.yhzion.velo.fidelity.CorePackage
+import io.github.yhzion.velo.fidelity.ShadowVeloCore
+import io.github.yhzion.velo.ui.FakeRailRules
+import io.github.yhzion.velo.ui.FakeRailShake
+import io.github.yhzion.velo.ui.FakeRailTapJudges
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+
+/**
+ * A sweep of the tailnet sends nothing to a saved remote the user disconnected (#630): its peer is left out as each
+ * peer is about to be probed, so a sweep that was planned (and even under way) before the Disconnect leaves it out
+ * too, and one after a restart, while every other peer is still probed. The node is a stand-in ([ProbingTailnet]) whose
+ * probes are counted, and whose first one waits as a test holds it.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowVeloCore::class, ProbingTailnet::class], instrumentedPackages = [CorePackage])
+class RemoteDisconnectSweepTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val nas = Remote("remote:nas", "home-nas", "https://nas.ts.net")
+    private val lab = TailnetPeer("lab", "lab.ts.net")
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    /** Runs the main thread's work until [done], for the other threads' too, or fails after 5 s. */
+    private fun await(what: String, done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 5_000
+        while (true) {
+            idle()
+            if (done()) return
+            if (System.currentTimeMillis() > until) fail("$what did not happen in 5 s: state=${Tailnet.state} searching=${Tailnet.searching} " +
+                "finished=${Tailnet.sweepsFinished} paused=${Tailnet.paused} gets=${ProbingTailnet.gets} quiet=${Tailnet.quietMachines}")
+            Thread.sleep(10)
+        }
+    }
+
+    @Before fun node() {
+        ProbingTailnet.gets.clear()
+        ProbingTailnet.hold = null
+        Tailnet.stop()
+        idle()
+        // As at a start of the app: no sweep ran for long enough that the next one is due as the node runs.
+        Tailnet::class.java.getDeclaredField("lastSweepMs").apply { isAccessible = true }.setLong(Tailnet, 0L)
+    }
+
+    @After fun end() {
+        ProbingTailnet.hold = null
+        Tailnet.quiet(emptyList())
+        Tailnet.stop()
+        idle()
+    }
+
+    @Test fun aSweepUnderWayWhenARemoteIsDisconnectedProbesThatRemoteNoMore() {
+        val held = CountDownLatch(1)
+        ProbingTailnet.hold = held
+        Tailnet.start(context.cacheDir.resolve("tailnet"), "velo")
+        await("the node's run") { Tailnet.state is TailnetState.Running }
+        // The sweep is under way, held on its first peer, and its plan was made before the Disconnect.
+        await("the first probe") { ProbingTailnet.gets.size == 1 }
+        assertEquals("https://alpha.ts.net/llms.txt", ProbingTailnet.gets[0])
+
+        Tailnet.quiet(listOf(nas.copy(disconnected = true)))
+        held.countDown()
+        await("the sweep's end") { Tailnet.sweepsFinished == 1 }
+
+        // The remote's peer was not probed; the one after it, which the plan also held, still was, and is found.
+        assertEquals(listOf("https://alpha.ts.net/llms.txt", "https://lab.ts.net/llms.txt"), ProbingTailnet.gets.toList())
+        assertEquals(listOf(DiscoveredServer("lab", "https://lab.ts.net")), Tailnet.discovered)
+    }
+
+    @Test fun aStartAndEveryChangeKeepTheMachinesOfTheDisconnectedRemotesOutOfTheSweeps() {
+        val prefs = context.getSharedPreferences("velo", Context.MODE_PRIVATE)
+        val setup = HostStore(prefs).also { it.migrate() }
+        val saved = setup.saveRemote("home-nas", nas.url)!!
+        val ssh = setup.saveRemote("studio", "ssh://alice@studio.ts.net:2222")!!
+        setup.setRemoteDisconnected(ssh.id, true)
+        Tailnet.quiet(emptyList())
+
+        // A restart: the sweep leaves out what the store says is disconnected, before any sweep can run.
+        val app = AppController(context, FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore())
+        try {
+            assertEquals(setOf("studio.ts.net"), Tailnet.quietMachines)
+            app.disconnectRemote(saved.id)
+            assertEquals(setOf("nas.ts.net", "studio.ts.net"), Tailnet.quietMachines)
+            // Removed, or connected again: probed again, or gone.
+            app.removeRemote(ssh.id)
+            assertEquals(setOf("nas.ts.net"), Tailnet.quietMachines)
+            app.connectRemote(saved.id)
+            assertEquals(emptySet<String>(), Tailnet.quietMachines)
+        } finally {
+            app.destroy()
+        }
+    }
+
+    @Test fun onlyThePeersOfDisconnectedRemotesAreLeftOut() {
+        assertTrue(probed(lab, quietMachines = setOf("nas.ts.net")))
+        assertTrue(probed(TailnetPeer("nas", "NAS.ts.net."), quietMachines = emptySet()))
+        assertFalse(probed(TailnetPeer("nas", "nas.ts.net"), quietMachines = setOf("nas.ts.net")))
+        // The machine of each kind of locator, as a sweep's peer names it; a socket path is on the phone.
+        assertEquals("rex.example.ts.net", remoteHost("https://Rex.example.ts.net/"))
+        assertEquals("192.0.2.29", remoteHost("http://192.0.2.29:7890"))
+        assertEquals("studio.example", remoteHost("ssh://alice@Studio.example:2222"))
+        assertEquals("[2001:db8::1]", remoteHost("https://[2001:db8::1]:8443"))
+        assertEquals(null, remoteHost("/tmp/rex.sock"))
+    }
+
+    @Test fun duplicateHostNamesDoNotOverrideMagicDnsEvenWhenTheCanonicalPeerIsOffline() {
+        for (online in listOf(true, false)) {
+            val peers = parsePeers("""{"Peer":{
+                "one":{"Online":$online,"HostName":"Studio","DNSName":"studio.tail.ts.net."},
+                "two":{"Online":true,"HostName":"STUDIO","DNSName":"studio-1.tail.ts.net."}}}""")
+            val probedNames = peers.filter { probed(it, setOf("studio")) }.map { it.dns }
+            assertEquals(listOf("studio-1.tail.ts.net"), probedNames)
+        }
+    }
+
+    @Test fun everyKnownAliasAndAddressExcludesOnlyItsPeer() {
+        val peer = parsePeers("""{"Peer":{"k":{"Online":true,"HostName":"original","DNSName":"studio.tail.ts.net.",
+            "TailscaleIPs":["100.64.0.9","fd7a:115c:a1e0::1"]}}}""").single()
+        for (host in listOf("studio.tail.ts.net.", "STUDIO", "original", "100.64.0.9", "[FD7A:115C:A1E0:0:0:0:0:1]")) {
+            Tailnet.quiet(listOf(nas.copy(url = "ssh://alice@$host:2222", disconnected = true)))
+            assertFalse(host, probed(peer, Tailnet.quietMachines))
+            assertTrue(host, probed(lab, Tailnet.quietMachines))
+        }
+        Tailnet.quiet(listOf(nas.copy(url = "https://studio.unrelated.example", disconnected = true)))
+        assertTrue("a shared DNS label alone does not alias two full names", probed(peer, Tailnet.quietMachines))
+    }
+}
+
+/** The app's Tailscale node, absent from a JVM test: it starts at once and runs, with three peers online. Each probe is counted in [gets]; when [hold] is set, the next probe waits on it first. */
+@Implements(TailnetNative::class)
+class ProbingTailnet {
+    companion object {
+        @JvmStatic @Implementation fun __staticInitializer__() {}
+
+        @JvmStatic @Implementation fun start(dir: String, hostname: String): String? = null
+
+        @JvmStatic @Implementation fun statusJson(): String = """{"status":{"BackendState":"Running","Self":{"DNSName":"phone.example.ts.net."},
+            "TailscaleIPs":["100.64.0.80"],"Peer":{
+            "slow":{"HostName":"alpha","DNSName":"alpha.ts.net.","Online":true},
+            "nas":{"HostName":"home-nas","DNSName":"nas.ts.net.","Online":true},
+            "lab":{"HostName":"lab","DNSName":"lab.ts.net.","Online":true}}}}"""
+
+        /** Each probe's address, in the order the sweep made it. */
+        val gets = Collections.synchronizedList(mutableListOf<String>())
+
+        /** When set, the next probe waits on it before it goes on, and clears it. */
+        @Volatile var hold: CountDownLatch? = null
+
+        @JvmStatic @Implementation fun get200(url: String, timeoutMs: Int): String? {
+            gets += url
+            hold?.let { hold = null; it.await() }
+            return if (url.startsWith("https://lab.ts.net")) "# Rex\n\nRex is a terminal multiplexer" else null
+        }
+    }
+}

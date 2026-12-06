@@ -6,6 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
 - Undo Close brings back a pane, tab or session you closed with its programs still running: a notice right after the close, the palette, or Ctrl+Shift+Z. The overview's four-second wait is gone.
 
 ## 2.28.0 - 2026-12-06
@@ -21,6 +22,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - A floating pane you moved or resized, then left for another session and came back to, is now drawn where you put it right away, instead of jumping there a moment later.
+- A pane you tore off by its handle, then left for another session and came back to before it floated, is now drawn floating where you let go, instead of tiled until it jumps there.
 
 ## 2.27.0 - 2026-12-06
 
