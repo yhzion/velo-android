@@ -130,7 +130,7 @@ class RemoteConnectionsTest {
         val f = Fixture()
         f.remotes.add("workstation", workstation)
 
-        assertEquals("workstation", f.remotes.add("again", "WORKSTATION.tailnet.example:443/"))
+        assertEquals("workstation", f.remotes.add("again", "Workstation.Tailnet.Example/"))
         assertEquals("workstation", f.remotes.add("again", "https://Workstation.tailnet.example/llms.txt"))
 
         assertEquals(1, f.opened.size)

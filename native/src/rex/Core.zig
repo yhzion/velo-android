@@ -11,9 +11,11 @@ const std = @import("std");
 const pane = @import("pane");
 const ws_mod = @import("../net/WebSocket.zig");
 const endpoint_mod = @import("../net/Endpoint.zig");
+const reach = @import("../net/Reach.zig");
 const model = @import("model.zig");
 const tab_meta = @import("TabMetadata.zig");
 const protocol = @import("protocol.zig");
+const tokens_mod = @import("Tokens.zig");
 const ds = @import("DataStream.zig");
 const size_rules = @import("SizeRules.zig");
 const balance = @import("Balance.zig");
@@ -143,7 +145,9 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     /// asks the person, and answers with the intent `urlOpened`. False: the host did not
     /// take it, and the core answers the request itself.
     onUrlOpen: ?*const fn (ctx: *anyopaque, json: []const u8) bool = null,
-    onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
+    /// The token the server at `address` issued for this client (its `welcome`). The host
+    /// keeps it for that address: it is sent to that server alone (`Tokens.zig`).
+    onReconnectToken: *const fn (ctx: *anyopaque, address: []const u8, token: []const u8) void,
     /// `fix`: a one-line command that fixes the failure, for the user to copy (from the
     /// SSH pool); "" when there is none.
     onError: *const fn (ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void,
@@ -966,6 +970,9 @@ const Composer = struct {
     paste: bool = false,
     ticket: [ds.max_ticket_len]u8 = undefined,
     ticket_len: usize = 0,
+    /// The control connection that issued `ticket` (`Core.links`): the upload goes to the
+    /// address it reached, while it is still the current one.
+    ticket_link: u64 = 0,
     reply: enum { waiting, confirmed, refused, invalid, paste_changed } = .waiting,
 
     fn active(ctx: *anyopaque) bool {
@@ -983,6 +990,9 @@ const DownloadOp = struct {
     id: u64,
     gpa: Allocator,
     answer: ?[]u8 = null,
+    /// The control connection the answer came on (`Core.links`): the ticket it carries,
+    /// if any, was issued there.
+    link: u64 = 0,
 };
 
 /// What the app reads of a `download_begin` answer.
@@ -1044,6 +1054,9 @@ const FetchTarget = struct {
 const Ask = struct {
     id: u64 = 0,
     done: bool = false,
+    /// The control connection the answer came on (`Core.links`): a ticket in it was
+    /// issued there.
+    link: u64 = 0,
     /// The answer as JSON text; null when the server refused the request.
     payload: ?[]u8 = null,
     /// Why the server refused it.
@@ -1092,6 +1105,10 @@ const Forward = struct {
     closing: bool = false,
     /// The remote has no such block or session any more: the next tap makes the forward again.
     gone: bool = false,
+    /// The control connection that issued the ticket of a connection being opened
+    /// (`forwardTicket`): the connection goes to the address that one reached, and to
+    /// no other (`Core.serverOfLink`).
+    ticket_link: u64 = 0,
 
     fn destroy(self: *Forward, gpa: Allocator) void {
         gpa.free(self.session);
@@ -1152,13 +1169,102 @@ const Note = union(enum) {
     pane_write: struct { text: []u8, tag_len: usize, result: Core.PaneWriteResult },
     /// The tag, then the lines.
     pane_screen: struct { text: []u8, tag_len: usize },
-    token: []u8,
+    /// The address that issued the token, then the token.
+    token: struct { address: []u8, token: []u8 },
     err: struct { code: []u8, message: []u8, fix: []u8 },
     /// The call of a request the host opens (the first `call_len` bytes), then its `UrlOpen.handoff`.
     url_open: struct { text: []u8, call_len: usize },
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
+
+/// The control handshake of one address of a locator (`reach.Handshake.greet`): the hello,
+/// with the token that address issued, then the welcome. The welcome's parts live in
+/// `arena` until the connection is served.
+const ControlGreet = struct {
+    core: *Core,
+    /// The connection this greeting belongs to (`Core.epoch`). One that was replaced
+    /// (`Core.connect`) or whose core ends (`Core.destroy`) is stopped at once:
+    /// `Core.endGreeting` shuts its socket, and the wait for the welcome ends.
+    epoch: u64,
+    /// The remote's tokens as the app kept them (`Core.token`).
+    tokens: ?[]const u8,
+    /// Why the greeting failed, in the words `serve` uses.
+    reason_buf: *[160]u8,
+    reason: *[]const u8,
+    arena: std.heap.ArenaAllocator,
+    /// The welcome of the address that answered.
+    welcome: Welcome = undefined,
+    /// The connection while it is greeted, under `hold`: only `Core.endGreeting` reaches
+    /// it from another thread, and only to shut it down. Nothing once it is greeted.
+    hold: pane.Lock = .{},
+    ws: ?*WebSocket = null,
+
+    const Welcome = @FieldType(protocol.Incoming, "welcome");
+
+    fn greet(ctx: ?*anyopaque, ws: *WebSocket, address: []const u8) anyerror!void {
+        const self: *ControlGreet = @ptrCast(@alignCast(ctx.?));
+        const gpa = self.core.gpa;
+        // The token this address issued goes to this address alone (`Tokens.zig`).
+        const token = try tokens_mod.get(gpa, self.tokens, address);
+        defer if (token) |t| gpa.free(t);
+        const hello = protocol.hello(gpa, client_version, token) catch |err| switch (err) {
+            // Without the token the server starts a new client.
+            error.HelloTooLarge => protocol.hello(gpa, client_version, null) catch return error.OutOfMemory,
+            error.OutOfMemory => return error.OutOfMemory,
+        };
+        defer gpa.free(hello);
+        ws.sendText(hello) catch |err| return self.failed(err);
+
+        const first = (ws.recv() catch |err| return self.failed(err)) orelse {
+            self.reason.* = Core.closeReason(ws, self.reason_buf);
+            return error.NoWelcome;
+        };
+        self.welcome = switch (protocol.parse(self.arena.allocator(), first.data) catch .other) {
+            .welcome => |w| w,
+            else => {
+                self.reason.* = "the server did not send a welcome";
+                return error.NoWelcome;
+            },
+        };
+    }
+
+    /// `reach.Handshake.connected`: the connection is noted, so that `Core.endGreeting`
+    /// can shut it down while the welcome is waited for.
+    fn connected(ctx: ?*anyopaque, ws: *WebSocket) void {
+        const self: *ControlGreet = @ptrCast(@alignCast(ctx.?));
+        self.hold.lock();
+        self.ws = ws;
+        self.hold.unlock();
+    }
+
+    /// `reach.Handshake.released`: the connection is dropped, and no thread reaches it
+    /// through this greeting any more.
+    fn released(ctx: ?*anyopaque, ws: *WebSocket) void {
+        const self: *ControlGreet = @ptrCast(@alignCast(ctx.?));
+        self.release(ws);
+    }
+
+    /// No thread reaches `ws` through this greeting from now on.
+    fn release(self: *ControlGreet, ws: *WebSocket) void {
+        self.hold.lock();
+        if (self.ws == ws) self.ws = null;
+        self.hold.unlock();
+    }
+
+    /// `reach.Handshake.stopped`: the connection was replaced, or the core is ending.
+    fn stopped(ctx: ?*anyopaque) bool {
+        const self: *ControlGreet = @ptrCast(@alignCast(ctx.?));
+        self.core.lock.lock();
+        defer self.core.lock.unlock();
+        return self.core.quit or self.core.epoch != self.epoch;
+    }
+
+    fn failed(self: *ControlGreet, err: anyerror) anyerror {
+        self.reason.* = @errorName(err);
+        return err;
+    }
+};
 
 pub const Core = struct {
     gpa: Allocator,
@@ -1184,8 +1290,27 @@ pub const Core = struct {
     /// Bumped by connect/destroy: the control thread drops what it is doing.
     epoch: u64 = 0,
     /// The server's locator (`net/Endpoint.zig`) as given, trimmed: what the control
-    /// connection and the data streams connect to. Empty when there is nothing to connect to.
+    /// connection dials, and the data streams until it answered. Empty when there is
+    /// nothing to connect to.
     server: []u8 = &.{},
+    /// Where the control connection of `server` last got its welcome: the address it
+    /// reached (`net/Reach.zig`: `server` with the port written out when it names none and
+    /// another answered). The data streams, uploads, downloads and tunnels dial it, so
+    /// each reaches the server whose tickets it carries. Owned; null until a control
+    /// connection answered, and from a change of the target.
+    reached: ?[]u8 = null,
+    /// The control connections of this target that reached an address so far. Each
+    /// ticket is issued by one of them (`ticket_link`), and is sent on that one alone:
+    /// a reconnect is the next one, and reaches what it reaches.
+    links: u64 = 0,
+    /// The greeting of the control connection in progress (`runConnection`), which
+    /// `endGreeting` can stop. Under `lock`.
+    greeting: ?*ControlGreet = null,
+    /// The ticket of the last `downloadBegin` answer, and the control connection that
+    /// issued it: `downloadFetch` and `downloadRelease` send it there, and nowhere else.
+    download_ticket: struct { text: [ds.max_ticket_len]u8 = undefined, len: usize = 0, link: u64 = 0 } = .{},
+    /// The reconnect tokens of `server` as the app keeps them (`rex/Tokens.zig`): a JSON
+    /// object of the address that issued each. What each address's hello carries. Owned.
     token: ?[]u8 = null,
     status: model.Status = .idle,
     /// The control API revision the welcome settled on; null until it names one.
@@ -1385,6 +1510,7 @@ pub const Core = struct {
         self.closeForwardBlocks();
         self.quit = true;
         self.epoch += 1;
+        self.endGreeting();
         self.clearModel();
         if (self.ws) |w| w.close();
         self.lock.signal();
@@ -1433,6 +1559,7 @@ pub const Core = struct {
         if (self.last_state) |last| last.deinit(gpa);
         self.patch_buf.deinit(gpa);
         gpa.free(self.server);
+        if (self.reached) |reached| gpa.free(reached);
         if (self.token) |t| gpa.free(t);
         self.threaded.deinit();
         gpa.destroy(self);
@@ -1441,14 +1568,20 @@ pub const Core = struct {
     /// Connect to the server at `url`, any locator the desktop takes (`locate`):
     /// `https://rex.example.ts.net`, `http://127.0.0.1:7890`, `/tmp/rex.sock`,
     /// `ssh://me@host:2222` (through `Net.ssh`). Also Reconnect after a stop.
+    /// An address that names no port is tried on its addresses in turn (443, then 7297 for
+    /// `https`: `net/Reach.zig`), all within one timeout; the first that answers is kept,
+    /// and the data streams dial it from then on. `reconnect_tokens` is what the host kept
+    /// for the remote (`Tokens.zig`): the hello to an address carries the token that
+    /// address issued.
     /// Replaces any current connection; another server (not `Endpoint.same`) also drops
     /// the session model. A session selected before the first connect stays: the
     /// bootstrap names it, so the server does not pick one. Returns at once.
-    pub fn connect(self: *Core, url: []const u8, reconnect_token: ?[]const u8) void {
+    pub fn connect(self: *Core, url: []const u8, reconnect_tokens: ?[]const u8) void {
         self.lock.lock();
         defer self.release();
         if (self.quit) return;
         self.epoch += 1;
+        self.endGreeting();
         if (self.ws) |w| w.close();
         self.lock.signal();
         self.dirty = true;
@@ -1468,7 +1601,7 @@ pub const Core = struct {
         };
         const same = if (endpoint_mod.parse(self.server)) |old| old.same(endpoint) else |_| false;
         if (self.server.len > 0 and !same) self.clearModel();
-        if (!self.setTarget(url, reconnect_token)) {
+        if (!self.setTarget(url, reconnect_tokens)) {
             self.status = .@"error";
             self.noteError("internal", "out of memory");
             return;
@@ -2853,6 +2986,8 @@ pub const Core = struct {
             if (remaining <= 0) return error.Timeout;
             ds.timedWait(&self.lock, @intCast(remaining));
         }
+        // Remember which control connection issued the ticket (`downloadFetch`).
+        self.noteDownloadTicket(op.answer.?, op.link);
         return op.answer.?;
     }
 
@@ -2862,7 +2997,9 @@ pub const Core = struct {
     /// that turns out larger, or larger than `download.max_file_bytes`, ends with `error.TooLarge`.
     pub fn downloadFetch(self: *Core, ticket: []const u8, fd: c_int, announced: ?u64, generation: u64) !u64 {
         var target: FetchTarget = .{ .core = self, .generation = generation, .fd = fd };
-        const server = try self.serverCopy();
+        // The ticket goes to the control connection that issued it, at the address it
+        // reached: nowhere else.
+        const server = (try self.ticketServer(ticket)) orelse return error.Canceled;
         defer self.gpa.free(server);
         return download.fetch(self.gpa, self.io, server, self.net, ticket, .{ .ctx = &target, .write = FetchTarget.write }, .{ .ctx = &target, .active = FetchTarget.active }, announced);
     }
@@ -2870,15 +3007,42 @@ pub const Core = struct {
     /// End the stream of a `downloadBegin` ticket whose file is not wanted. Blocking.
     pub fn downloadRelease(self: *Core, ticket: []const u8, generation: u64) !void {
         var target: FetchTarget = .{ .core = self, .generation = generation, .fd = -1 };
-        const server = try self.serverCopy();
+        // As `downloadFetch`: a ticket of a connection that ended went with it.
+        const server = (try self.ticketServer(ticket)) orelse return;
         defer self.gpa.free(server);
         return download.release(self.gpa, self.io, server, self.net, ticket, .{ .ctx = &target, .active = FetchTarget.active });
     }
 
-    fn serverCopy(self: *Core) Allocator.Error![]u8 {
+    /// The ticket of a `downloadBegin` answer (`answer`, as the app reads it), kept with
+    /// the control connection that issued it.
+    fn noteDownloadTicket(self: *Core, answer: []const u8, link: u64) void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const value = json.parseFromSliceLeaky(json.Value, arena.allocator(), answer, .{}) catch return;
+        const ticket = model.str(model.get(value, "ticket")) orelse return;
+        if (ticket.len == 0 or ticket.len > self.download_ticket.text.len) return;
+        @memcpy(self.download_ticket.text[0..ticket.len], ticket);
+        self.download_ticket.len = ticket.len;
+        self.download_ticket.link = link;
+    }
+
+    /// A copy of the address the control connection `link` reached, while it is still
+    /// the current one: the tickets it issued are sent there alone. Null once another
+    /// connection took over, whichever address it reached: that one issued nothing.
+    fn serverOfLink(self: *Core, link: u64) Allocator.Error!?[]u8 {
         self.lock.lock();
         defer self.lock.unlock();
-        return self.gpa.dupe(u8, self.server);
+        if (link != self.links) return null;
+        return try self.gpa.dupe(u8, self.reached orelse self.server);
+    }
+
+    /// The address of the control connection that issued `ticket` (a `downloadBegin`
+    /// answer), while it is still the current one: only there the ticket is sent. Null
+    /// for any other ticket, and after another connection took over.
+    fn ticketServer(self: *Core, ticket: []const u8) Allocator.Error!?[]u8 {
+        const kept = &self.download_ticket;
+        if (kept.len != ticket.len or !std.mem.eql(u8, kept.text[0..kept.len], ticket)) return null;
+        return self.serverOfLink(kept.link);
     }
 
     /// What a download started now passes to `downloadBegin` and `downloadFetch`.
@@ -3151,7 +3315,10 @@ pub const Core = struct {
             log.info("no stream for a forwarded connection: {s}", .{@errorName(err)});
             return tunnel.reset(self.io, local);
         };
-        const server = self.serverCopy() catch return tunnel.reset(self.io, local);
+        // The ticket goes to the control connection that issued it, at the address it
+        // reached: a connection that ended since is not that one.
+        const kept = self.serverOfLink(fwd.ticket_link) catch null;
+        const server = kept orelse return tunnel.reset(self.io, local);
         defer self.gpa.free(server);
         const ws = tunnel.open(self.gpa, self.io, server, self.net, ticket) catch |err| {
             log.info("could not open a forwarded connection's stream: {s}", .{@errorName(err)});
@@ -3215,6 +3382,7 @@ pub const Core = struct {
         const ticket = a.string(arena.allocator(), "ticket") orelse return self.refusedStream(fwd, &a);
         if (ticket.len > out.len) return error.Refused;
         @memcpy(out[0..ticket.len], ticket);
+        fwd.ticket_link = a.link;
         return out[0..ticket.len];
     }
 
@@ -3267,7 +3435,10 @@ pub const Core = struct {
             self.io.random(&random);
             op.expected_bytes = null;
             try self.composerRequest(&op, protocol.methods.uploadBegin, try protocol.uploadBegin(self.gpa, session, block, random, name.?, bytes.len));
-            const server = try self.gpa.dupe(u8, self.server);
+            // The ticket goes to the control connection that issued it, which still
+            // reaches the address it issued it on: one that ended since is not it.
+            if (op.ticket_link != self.links) return error.TargetChanged;
+            const server = try self.gpa.dupe(u8, self.reached orelse self.server);
             defer self.gpa.free(server);
             self.lock.unlock();
             const sent = upload.send(self.gpa, self.io, server, self.net, op.ticket[0..op.ticket_len], bytes, .{ .ctx = &op, .active = Composer.active });
@@ -3368,7 +3539,7 @@ pub const Core = struct {
             .pane_report => |r| if (host.onPaneReport) |callback| callback(host.ctx, r),
             .pane_write => |w| if (host.onPaneWrite) |callback| callback(host.ctx, w.text[0..w.tag_len], w.result, w.text[w.tag_len..]),
             .pane_screen => |s| if (host.onPaneScreen) |callback| callback(host.ctx, s.text[0..s.tag_len], s.text[s.tag_len..]),
-            .token => |t| host.onReconnectToken(host.ctx, t),
+            .token => |t| host.onReconnectToken(host.ctx, t.address, t.token),
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
             .url_open => |u| if (host.onUrlOpen) |callback| {
                 if (!callback(host.ctx, u.text[u.call_len..])) untaken = u.text[0..u.call_len];
@@ -3452,7 +3623,10 @@ pub const Core = struct {
             .pane_report => |r| gpa.free(r),
             .pane_write => |w| gpa.free(w.text),
             .pane_screen => |s| gpa.free(s.text),
-            .token => |t| gpa.free(t),
+            .token => |t| {
+                gpa.free(t.address);
+                gpa.free(t.token);
+            },
             .err => |e| {
                 gpa.free(e.code);
                 gpa.free(e.message);
@@ -3549,23 +3723,28 @@ pub const Core = struct {
     fn clearTarget(self: *Core) void {
         const gpa = self.gpa;
         gpa.free(self.server);
+        if (self.reached) |reached| gpa.free(reached);
         if (self.token) |t| gpa.free(t);
         self.server = &.{};
+        self.reached = null;
         self.token = null;
     }
 
-    /// Replace the server to connect to: `locator`, trimmed.
-    fn setTarget(self: *Core, locator: []const u8, token: ?[]const u8) bool {
+    /// Replace the server to connect to: `locator`, trimmed, with the tokens the app kept
+    /// for it (`Tokens.zig`). Where an earlier control connection reached is forgotten.
+    fn setTarget(self: *Core, locator: []const u8, tokens: ?[]const u8) bool {
         const gpa = self.gpa;
         const trimmed = std.mem.trim(u8, locator, " \t\r\n");
         const server_copy = gpa.dupe(u8, trimmed) catch return false;
-        const token_copy: ?[]u8 = if (token) |t| (if (t.len == 0) null else gpa.dupe(u8, t) catch {
+        const token_copy: ?[]u8 = if (tokens) |t| (if (t.len == 0) null else gpa.dupe(u8, t) catch {
             gpa.free(server_copy);
             return false;
         }) else null;
         gpa.free(self.server);
+        if (self.reached) |reached| gpa.free(reached);
         if (self.token) |t| gpa.free(t);
         self.server = server_copy;
+        self.reached = null;
         self.token = token_copy;
         return true;
     }
@@ -3647,29 +3826,46 @@ pub const Core = struct {
         }
     }
 
-    fn runConnection(self: *Core, epoch: u64, locator: []const u8, token: ?[]const u8) Outcome {
-        var http_status: u16 = 0;
+    fn runConnection(self: *Core, epoch: u64, locator: []const u8, tokens: ?[]const u8) Outcome {
         // Why an ssh connection failed, in the SSH pool's words (4 KiB, this thread's stack).
         var problem: SshProblem = .{};
-        const ws = WebSocket.connectWithOptions(self.gpa, self.io, locator, "/api/control", protocol.control_protocol, self.net, .{ .status_out = &http_status, .problem_out = &problem }) catch |err| {
-            if (problem.code().len > 0) {
-                // A failure that stops the core is noted even after a first connection:
-                // nothing would report it later.
-                const stop = permanentFailure(problem.code());
-                self.connectFailedAs(epoch, problem.code(), problem.sentence(), problem.fix(), stop);
-                return if (stop) .stopped else .failed;
-            }
-            var buf: [128]u8 = undefined;
-            const message = if (err == error.UpgradeRejected)
-                std.fmt.bufPrint(&buf, "the server refused the connection (HTTP {d})", .{http_status}) catch "the server refused the connection"
-            else if (err == error.NameTooLong)
-                // Only a Unix socket path gives it (`UnixAddress.init`).
-                socket_path_too_long
-            else
-                std.fmt.bufPrint(&buf, "could not reach the server ({s})", .{@errorName(err)}) catch "could not reach the server";
-            self.connectFailed(epoch, message);
-            return .failed;
+        var reason_buf: [160]u8 = undefined;
+        var reason: []const u8 = "";
+        var greet = ControlGreet{ .core = self, .epoch = epoch, .tokens = tokens, .reason_buf = &reason_buf, .reason = &reason, .arena = .init(self.gpa) };
+        defer greet.arena.deinit();
+        // Until its welcome, the greeting can be ended from another thread (`endGreeting`).
+        self.lock.lock();
+        self.greeting = &greet;
+        self.lock.unlock();
+        defer {
+            self.lock.lock();
+            if (self.greeting == &greet) self.greeting = null;
+            self.lock.unlock();
+        }
+        // The addresses of the locator, which the one reached points into until the connection ends.
+        var found: reach.Addresses = .{};
+        const reached = switch (reach.dial(self.gpa, self.io, locator, self.net, .{
+            .ctx = &greet,
+            .path = "/api/control",
+            .subprotocol = protocol.control_protocol,
+            .greet = ControlGreet.greet,
+            .connected = ControlGreet.connected,
+            .released = ControlGreet.released,
+            .stopped = ControlGreet.stopped,
+        }, &problem, &found)) {
+            .reached => |reached| reached,
+            .failed => |failure| {
+                // A greeting that `destroy` or another `connect` ended says nothing of the server.
+                self.lock.lock();
+                const replaced = self.quit or self.epoch != epoch;
+                self.lock.unlock();
+                if (replaced) return .replaced;
+                return self.connectRefused(epoch, failure, &problem, reason);
+            },
         };
+        // From here only this thread reaches the connection.
+        greet.release(reached.ws);
+        const ws = reached.ws;
 
         self.lock.lock();
         if (self.quit or self.epoch != epoch) {
@@ -3678,13 +3874,13 @@ pub const Core = struct {
             ws.deinit();
             return .replaced;
         }
+        // From here the data streams, uploads, downloads and tunnels dial the address that answered.
+        self.setReached(reached.address);
         self.ws = ws;
         self.lock.unlock();
 
         var writer: ?std.Thread = null;
-        var reason_buf: [160]u8 = undefined;
-        var reason: []const u8 = "";
-        const got_ready = self.serve(ws, epoch, token, &writer, &reason_buf, &reason);
+        const got_ready = self.serve(ws, epoch, reached.address, greet.welcome, &writer, &reason_buf, &reason);
 
         self.lock.lock();
         self.linkEnded();
@@ -3711,6 +3907,32 @@ pub const Core = struct {
         self.connectFailedAs(epoch, "connect_failed", if (message.len > 0) message else "connection closed", "", false);
     }
 
+    /// No address of the locator answered (`failure`): noted like a connection that never
+    /// reached a bootstrap, in the SSH pool's words when it explained the failure. A
+    /// greeting that failed says why in `reason`.
+    fn connectRefused(self: *Core, epoch: u64, failure: reach.Failure, problem: *const SshProblem, reason: []const u8) Outcome {
+        if (problem.code().len > 0) {
+            // A failure that stops the core is noted even after a first connection:
+            // nothing would report it later.
+            const stop = permanentFailure(problem.code());
+            self.connectFailedAs(epoch, problem.code(), problem.sentence(), problem.fix(), stop);
+            return if (stop) .stopped else .failed;
+        }
+        const err = failure.err;
+        var buf: [128]u8 = undefined;
+        const message = if (failure.in_greet and err != error.Timeout)
+            reason
+        else if (err == error.UpgradeRejected)
+            std.fmt.bufPrint(&buf, "the server refused the connection (HTTP {d})", .{failure.http_status}) catch "the server refused the connection"
+        else if (err == error.NameTooLong)
+            // Only a Unix socket path gives it (`UnixAddress.init`).
+            socket_path_too_long
+        else
+            std.fmt.bufPrint(&buf, "could not reach the server ({s})", .{@errorName(err)}) catch "could not reach the server";
+        self.connectFailed(epoch, message);
+        return .failed;
+    }
+
     /// The note of a connection that never reached a bootstrap, with its own code and fix:
     /// only before the first bootstrap for this server, unless `stop`. With `stop` (a
     /// failure retrying cannot fix) the core stops (`stopped`) in the same step, before
@@ -3728,13 +3950,15 @@ pub const Core = struct {
         self.release();
     }
 
-    /// Hello, welcome, bootstrap, then the receive loop. Returns whether the
-    /// connection reached a successful bootstrap; `reason` says why it ended.
+    /// Bootstrap, then the receive loop, on the control connection that answered `hello`
+    /// with `welcome` from `address`. Returns whether the connection reached a successful
+    /// bootstrap; `reason` says why it ended.
     fn serve(
         self: *Core,
         ws: *WebSocket,
         epoch: u64,
-        token: ?[]const u8,
+        address: []const u8,
+        welcome: ControlGreet.Welcome,
         writer: *?std.Thread,
         reason_buf: *[160]u8,
         reason: *[]const u8,
@@ -3743,32 +3967,6 @@ pub const Core = struct {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
 
-        const hello = protocol.hello(gpa, client_version, token) catch |err| switch (err) {
-            // Without the token the server starts a new client.
-            error.HelloTooLarge => protocol.hello(gpa, client_version, null) catch return false,
-            error.OutOfMemory => return false,
-        };
-        defer gpa.free(hello);
-        ws.sendText(hello) catch |err| {
-            reason.* = @errorName(err);
-            return false;
-        };
-
-        const first = (ws.recv() catch |err| {
-            reason.* = @errorName(err);
-            return false;
-        }) orelse {
-            reason.* = closeReason(ws, reason_buf);
-            return false;
-        };
-        const welcome = switch (protocol.parse(arena.allocator(), first.data) catch .other) {
-            .welcome => |w| w,
-            else => {
-                reason.* = "the server did not send a welcome";
-                return false;
-            },
-        };
-
         // Bootstrap is the first request; the writer thread starts after it is sent.
         self.lock.lock();
         if (self.quit or self.epoch != epoch) {
@@ -3776,7 +3974,7 @@ pub const Core = struct {
             return false;
         }
         self.setClient(welcome.client_id, welcome.api_revision);
-        if (welcome.reconnect_token.len > 0) self.storeToken(welcome.reconnect_token);
+        if (welcome.reconnect_token.len > 0) self.storeToken(address, welcome.reconnect_token);
         const id = self.next_id;
         self.next_id += 1;
         const request: ?[]u8 = blk: {
@@ -3846,13 +4044,42 @@ pub const Core = struct {
         return std.fmt.bufPrint(buf, "closed by the server ({d} {s})", .{ ws.close_code, ws.close_reason }) catch "closed by the server";
     }
 
-    fn storeToken(self: *Core, token: []const u8) void {
+    /// Keep the token `address` issued for the connections to come (`Tokens.zig`), and
+    /// hand it to the host for that address.
+    fn storeToken(self: *Core, address: []const u8, token: []const u8) void {
         const gpa = self.gpa;
-        const copy = gpa.dupe(u8, token) catch return;
-        if (self.token) |t| gpa.free(t);
-        self.token = copy;
+        if (tokens_mod.with(gpa, self.token, address, token) catch null) |text| {
+            if (self.token) |t| gpa.free(t);
+            self.token = text;
+        }
         const note = gpa.dupe(u8, token) catch return;
-        self.notes.append(gpa, .{ .token = note }) catch gpa.free(note);
+        const from = gpa.dupe(u8, address) catch {
+            gpa.free(note);
+            return;
+        };
+        self.notes.append(gpa, .{ .token = .{ .address = from, .token = note } }) catch {
+            gpa.free(from);
+            gpa.free(note);
+        };
+    }
+
+    /// The control connection reached `address`: the data paths dial it from now on, and
+    /// it is the connection the tickets from now on are issued on (`links`).
+    fn setReached(self: *Core, address: []const u8) void {
+        const gpa = self.gpa;
+        const copy = gpa.dupe(u8, address) catch return;
+        if (self.reached) |old| gpa.free(old);
+        self.reached = copy;
+        self.links += 1;
+    }
+
+    /// End the greeting in progress (`runConnection`, before its welcome): its socket is
+    /// shut down, so the wait for the welcome ends at once. With `lock` held.
+    fn endGreeting(self: *Core) void {
+        const greet = self.greeting orelse return;
+        greet.hold.lock();
+        if (greet.ws) |ws| if (ws.conn) |conn| conn.shutdown();
+        greet.hold.unlock();
     }
 
     /// Sends queued requests so that API calls never block on the socket, and watches
@@ -4409,6 +4636,7 @@ pub const Core = struct {
                         if (t.len > 0 and t.len <= op.ticket.len and (model.int(model.get(result, "expires_in_ms")) orelse 0) > 0) {
                             @memcpy(op.ticket[0..t.len], t);
                             op.ticket_len = t.len;
+                            op.ticket_link = self.links;
                             op.reply = .confirmed;
                         }
                     }
@@ -4422,6 +4650,7 @@ pub const Core = struct {
                 } else {
                     a.payload = json.Stringify.valueAlloc(gpa, payload orelse .null, .{}) catch null;
                 }
+                a.link = self.links;
                 a.done = true;
                 self.lock.signal();
             },
@@ -4429,6 +4658,7 @@ pub const Core = struct {
                 const op = self.download orelse return;
                 if (op.id != request_id) return;
                 op.answer = downloadAnswer(op.gpa, payload, err) catch return;
+                op.link = self.links;
                 self.lock.signal();
             },
             .bootstrap => {
@@ -6719,7 +6949,7 @@ pub const Core = struct {
     }
 
     fn startStream(self: *Core, entry: *Entry, ticket: ?[]const u8) void {
-        entry.stream = ds.DataStream.start(self.gpa, self.io, self.server, self.net, entry.pane, ticket, .{
+        entry.stream = ds.DataStream.start(self.gpa, self.io, self.reached orelse self.server, self.net, entry.pane, ticket, .{
             .ctx = entry,
             .ticket = streamTicket,
             .title = streamTitle,
@@ -6894,6 +7124,11 @@ pub const Core = struct {
         }
         if (entry.ticket_state != .ready) return .retry;
         @memcpy(buf[0..entry.ticket_len], entry.ticket[0..entry.ticket_len]);
+        // The ticket was issued by the address the control connection reaches now, and
+        // goes to that one alone: a stream made for another address (the remote answered
+        // on another port since) is pointed there before it dials. Without memory for
+        // that the ticket is not handed out.
+        if (entry.stream) |stream| stream.redirect(self.reached orelse self.server) catch return .retry;
         return .{ .ok = buf[0..entry.ticket_len] };
     }
 

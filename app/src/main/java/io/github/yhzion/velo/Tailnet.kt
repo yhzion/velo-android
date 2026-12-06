@@ -11,7 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.Remote
-import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.core.hostKey
+import io.github.yhzion.velo.core.usableUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -44,7 +45,10 @@ data class DiscoveredServer(val name: String, val url: String)
 /** An online tailnet peer: its machine [name] and MagicDNS [dns] name (no trailing dot). */
 data class TailnetPeer(val name: String, val dns: String)
 
-/** JNI bridge to the process-wide node (native/src/sys/tailnet.zig). Calls block. */
+/**
+ * JNI bridge to the process-wide node (native/src/sys/tailnet.zig) and to the ports an address without one is
+ * tried on (native/src/net/Ports.zig). Calls block.
+ */
 object TailnetNative {
     init {
         System.loadLibrary("velocore")
@@ -60,6 +64,11 @@ object TailnetNative {
     @JvmStatic external fun statusJson(): String
     /** The body of a 200 answer to GET [url] through the node, else null. */
     @JvmStatic external fun get200(url: String, timeoutMs: Int): String?
+    /**
+     * The ports an address of [scheme] without a port is tried on, first to last; none for another scheme.
+     * Null without memory.
+     */
+    @JvmStatic external fun candidatePorts(scheme: String): IntArray?
 }
 
 /**
@@ -234,10 +243,10 @@ object Tailnet {
         val peers = parsePeers(statusText)
         sweeper.execute {
             try {
+                // 443 first; 7297 only when 443 did not answer with Rex's protocol reference.
+                val ports = TailnetNative.candidatePorts("https")?.toList().orEmpty()
                 val found = peers.mapNotNull { peer ->
-                    val url = "https://${peer.dns}"
-                    val body = TailnetNative.get200("$url/llms.txt", PROBE_TIMEOUT_MS)
-                    if (body != null && isRexLlmsTxt(body)) DiscoveredServer(peer.name, url) else null
+                    rexOn(peer, ports, PROBE_TIMEOUT_MS) { url, timeout -> TailnetNative.get200(url, timeout) }
                 }
                 Log.i(TAG, "sweep: ${peers.size} online peers, Rex on ${found.map { it.name }}")
                 // One sweep at a time, and a sweep of an older node (generation) never publishes.
@@ -326,6 +335,35 @@ fun parsePeers(text: String): List<TailnetPeer> {
 /** A Rex server answers `GET /llms.txt` with its protocol reference, which names Rex. */
 fun isRexLlmsTxt(body: String): Boolean = body.contains("Rex")
 
+/**
+ * The Rex server on [peer], if one of its [ports] answers within [budgetMs], all of them together: they are asked
+ * in turn for `/llms.txt` ([get200]: the body of a 200 answer, else null, after waiting at most the time it is
+ * given), and the first that answers with Rex's protocol reference is the server. The first port is the one the
+ * address has without naming any; a later one is named in the server's url, as an address that names a port is
+ * used as it is. The ports are the core's (`TailnetNative.candidatePorts`). A port that says nothing is waited
+ * for at most half the budget while another follows, as the core waits for an address (`native/src/net/Reach.zig`);
+ * the last one gets what is left. A peer that answers nothing on either port takes one budget, as on one before.
+ * [elapsed] is the clock, in ms.
+ */
+internal fun rexOn(
+    peer: TailnetPeer,
+    ports: List<Int>,
+    budgetMs: Int,
+    elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
+    get200: (url: String, timeoutMs: Int) -> String?,
+): DiscoveredServer? {
+    val start = elapsed()
+    for ((index, port) in ports.withIndex()) {
+        val left = budgetMs - (elapsed() - start)
+        if (left <= 0) break
+        val url = if (index == 0) "https://${peer.dns}" else "https://${peer.dns}:$port"
+        val wait = if (index + 1 < ports.size) minOf(left, budgetMs / 2L) else left
+        val body = get200("$url/llms.txt", wait.toInt()) ?: continue
+        if (isRexLlmsTxt(body)) return DiscoveredServer(peer.name, url)
+    }
+    return null
+}
+
 /** The state after a failed logout: Off when there is no node any more ([statusText] `{}`), else the error. */
 fun logoutFailedState(message: String, statusText: String): TailnetState =
     if (parseTailnetStatus(statusText) == TailnetState.Off) TailnetState.Off else TailnetState.Error("Log out failed: $message")
@@ -352,8 +390,17 @@ fun redialOn(was: TailnetState, now: TailnetState): Redial = when {
     else -> Redial.None
 }
 
-/** The servers that are not a [saved] remote yet, however a URL is spelled: "Found on tailnet". */
-fun notYetRows(found: List<DiscoveredServer>, saved: List<Remote>): List<DiscoveredServer> =
-    found.filter { remoteWithUrl(saved, it.url) == null }
+/**
+ * The servers that are not a [saved] remote yet, however a URL is spelled: "Found on tailnet". An `https` address
+ * that names no port and the same address with `:443` typed, which stays in a saved one (#632), are one machine here.
+ */
+fun notYetRows(found: List<DiscoveredServer>, saved: List<Remote>): List<DiscoveredServer> {
+    fun key(url: String): String {
+        val address = usableUrl(url) ?: url
+        return hostKey(if (address.startsWith("https://")) usableUrl("$address:443") ?: address else address)
+    }
+    val savedKeys = saved.map { key(it.url) }.toSet()
+    return found.filter { key(it.url) !in savedKeys }
+}
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

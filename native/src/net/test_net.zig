@@ -515,7 +515,7 @@ const PairDialer = struct {
     peer: std.posix.fd_t = -1,
     decline: bool = false,
 
-    fn dial(ctx: ?*anyopaque, host: []const u8, port: u16) anyerror!?std.posix.fd_t {
+    fn dial(ctx: ?*anyopaque, host: []const u8, port: u16, _: u32) anyerror!?std.posix.fd_t {
         const self: *PairDialer = @ptrCast(@alignCast(ctx.?));
         @memcpy(self.host[0..host.len], host);
         self.host_len = host.len;

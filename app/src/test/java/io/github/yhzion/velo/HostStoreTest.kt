@@ -1,8 +1,13 @@
 package io.github.yhzion.velo
 
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.core.usableUrl
 import io.github.yhzion.velo.ui.FailureNotice
 import io.github.yhzion.velo.ui.failureNotice
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -96,8 +101,73 @@ class HostStoreTest {
         val first = store.saveRemote("workstation", workstation)
 
         assertNotNull(first)
-        assertNull(store.saveRemote("again", "WORKSTATION.tailnet.example:443/"))
+        assertNull(store.saveRemote("again", "Workstation.Tailnet.Example/"))
         assertEquals(listOf(first), store.remotes())
+    }
+
+    @Test
+    fun anAddressTypedWithItsPortIsSavedWithItAndReopenedAsItWasTyped() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+
+        val typed = store.saveRemote("workstation", "https://WORKSTATION.tailnet.example:443/")!!
+
+        // 443 typed stays written, so the core dials that port alone (#632): the address without a port is another remote.
+        assertEquals("https://workstation.tailnet.example:443", typed.url)
+        val reopened = HostStore(prefs).remotes()
+        assertEquals(listOf("https://workstation.tailnet.example:443"), reopened.map { it.url })
+        assertEquals(typed.url, usableUrl(reopened.single().url))
+        assertNull(remoteWithUrl(reopened, workstation))
+    }
+
+    @Test
+    fun tokensAreKeptByTheAddressThatIssuedThem() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val on7297 = "$workstation:7297"
+        store.saveToken(workstation, workstation, "synthetic-443")
+        store.saveToken(workstation, on7297, "synthetic-7297")
+
+        assertEquals("synthetic-443", store.token(workstation))
+        assertEquals("synthetic-7297", store.token(workstation, on7297))
+        assertNull(store.token(workstation, "$workstation:8443"))
+        // What the core is given at a dial: each token under the address that issued it, the same after a restart.
+        val tokens = Json.parseToJsonElement(store.tokens(workstation)!!).jsonObject
+        assertEquals(mapOf(workstation to JsonPrimitive("synthetic-443"), on7297 to JsonPrimitive("synthetic-7297")), tokens)
+        assertEquals(tokens, Json.parseToJsonElement(HostStore(prefs).tokens(workstation)!!).jsonObject)
+        assertNull(store.tokens(mac))
+    }
+
+    @Test
+    fun aTokenOfAnEarlierVersionIsTheOneOfTheRemoteSAddressTheOnlyOneThen() {
+        // Before #632 a remote kept one token, for the one address an https address without a port had: 443.
+        val prefs = FakePrefs().apply { edit().putString("token:$workstation", "synthetic-earlier").apply() }
+        val store = HostStore(prefs)
+
+        assertEquals("synthetic-earlier", store.token(workstation))
+        // The core is given it under that address alone, never under another port of the remote.
+        assertEquals(
+            mapOf(workstation to JsonPrimitive("synthetic-earlier")),
+            Json.parseToJsonElement(store.tokens(workstation)!!).jsonObject,
+        )
+        // A token another address issues is filed beside it, and that address keeps its own.
+        store.saveToken(workstation, "$workstation:7297", "synthetic-7297")
+        assertEquals("synthetic-earlier", store.token(workstation))
+        assertEquals("synthetic-7297", store.token(workstation, "$workstation:7297"))
+    }
+
+    @Test
+    fun removingARemoteForgetsTheTokenOfEachOfItsAddresses() {
+        val store = HostStore(FakePrefs())
+        val w = store.saveRemote("workstation", workstation)!!
+        store.saveToken(workstation, workstation, "synthetic-443")
+        store.saveToken(workstation, "$workstation:7297", "synthetic-7297")
+
+        store.removeRemote(w.id)
+
+        assertNull(store.token(workstation))
+        assertNull(store.token(workstation, "$workstation:7297"))
+        assertNull(store.tokens(workstation))
     }
 
     @Test
