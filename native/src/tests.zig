@@ -71,6 +71,8 @@ test {
     _ = @import("rex/GlobalTabs.zig");
     // A home-screen shortcut's address and what opening it does next (#545).
     _ = @import("rex/Shortcut.zig");
+    // Whether a remote's Rex server is older than the latest Stable (#620).
+    _ = @import("rex/ServerVersion.zig");
     // Which links a Rex user may open on the phone, and what each request is answered (#546).
     _ = @import("rex/UrlOpen.zig");
 }

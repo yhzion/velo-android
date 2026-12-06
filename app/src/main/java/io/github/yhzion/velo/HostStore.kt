@@ -60,6 +60,18 @@ class HostStore(private val prefs: SharedPreferences) {
     }
 
     /**
+     * Disconnect the remote [id] on this phone, or connect it again ([disconnected] false) (#630). Only the saved
+     * list's flag changes: its place, name, icon and URL stay, and so does what is stored by the URL (its reconnect
+     * token, last session and reports seen), and what the phone remembers for its SSH login. Velo opens no connection
+     * to a disconnected remote until it is connected again. An unknown [id] changes nothing; no server is told.
+     */
+    fun setRemoteDisconnected(id: String, disconnected: Boolean) {
+        val saved = remotes()
+        if (saved.none { it.id == id && it.disconnected != disconnected }) return
+        writeRemotes(saved.map { if (it.id == id) it.copy(disconnected = disconnected) else it })
+    }
+
+    /**
      * Move the remote [id] just before the remote [before], or to the end when [before] is null (#317). Only the saved
      * list's order changes: what is stored by the URL (its reconnect token, last session and reports seen) stays. An
      * unknown [id] or [before], or [before] the same remote, changes nothing; no server is told.

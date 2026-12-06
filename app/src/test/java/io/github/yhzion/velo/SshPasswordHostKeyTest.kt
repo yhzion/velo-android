@@ -33,7 +33,7 @@ private class Logins : SshPool {
         answers += id to answer
         return true
     }
-    override fun installKey(target: String, publicLine: String, timeoutMs: Int) = 0
+    override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int) = 0
 }
 
 /**

@@ -445,10 +445,21 @@ pub const UiState = struct {
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     can_transfer_window: bool = false,
+    /// The close request currently offered on this connection, or zero.
+    undo_close_id: u64 = 0,
+    /// The last close sent, once no close answer is outstanding.
+    settled_close_id: u64 = 0,
+    /// Latest successful close, whether or not it can still be undone. Survives link loss.
+    confirmed_close_id: u64 = 0,
     /// The running server's version; null until the server says, and while not connected.
     server_version: ?[]const u8 = null,
     /// The control API revision negotiated with the server; null until known, and while not connected.
     control_api_revision: ?i64 = null,
+    /// What the running server's `server.version` names besides its version (#620): its commit,
+    /// its platform and its own API revision; null until it says, and while not connected.
+    server_commit: ?[]const u8 = null,
+    server_platform: ?[]const u8 = null,
+    server_api_revision: ?i64 = null,
     pane_watches: []const PaneAddress = &.{},
     sessions: []const Session,
     session: ?Id,
@@ -471,7 +482,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, account,
+/// {status, server, account, canTransferWindow, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
@@ -564,10 +575,24 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.account);
     try jw.objectField("canTransferWindow");
     try jw.write(state.can_transfer_window);
+    try jw.objectField("undoCloseAvailable");
+    try jw.write(state.undo_close_id != 0);
+    try jw.objectField("undoCloseId");
+    try jw.write(state.undo_close_id);
+    try jw.objectField("settledCloseId");
+    try jw.write(state.settled_close_id);
+    try jw.objectField("confirmedCloseId");
+    try jw.write(state.confirmed_close_id);
     try jw.objectField("serverVersion");
     try writeOptString(jw, state.server_version);
     try jw.objectField("controlApiRevision");
     try jw.write(state.control_api_revision);
+    try jw.objectField("serverCommit");
+    try writeOptString(jw, state.server_commit);
+    try jw.objectField("serverApiRevision");
+    try jw.write(state.server_api_revision);
+    try jw.objectField("serverPlatform");
+    try writeOptString(jw, state.server_platform);
 
     try jw.objectField("session");
     try writeOptString(jw, state.session);

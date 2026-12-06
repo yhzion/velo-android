@@ -352,4 +352,63 @@ class HostStoreTest {
         assertEquals(listOf(w, m), store.remotes())
         assertEquals(before, prefs.all)
     }
+
+    @Test
+    fun aDisconnectedRemoteIsReadAsDisconnectedAfterARestartAndKeepsItsToken() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        store.saveToken(workstation, "W")
+        store.saveLastSession(workstation, "session:w")
+        store.saveActive(workstation)
+
+        store.setRemoteDisconnected(w.id, true)
+
+        // Only the flag changed: its place, name, URL and what is stored by its URL stay.
+        assertEquals(listOf(w.copy(disconnected = true), m), store.remotes())
+        assertEquals("W", store.token(workstation))
+        assertEquals("session:w", store.lastSession(workstation))
+        assertEquals(workstation, store.activeUrl)
+        // And it is what a restarted app reads: still disconnected, with its token.
+        val again = HostStore(prefs)
+        assertTrue(again.remotes()[0].disconnected)
+        assertFalse(again.remotes()[1].disconnected)
+        assertEquals("W", again.token(workstation))
+    }
+
+    @Test
+    fun aRecordSavedBeforeDisconnectExistedReadsAsConnected() {
+        val prefs = FakePrefs().apply {
+            edit().putString("remotes", """[{"id":"remote:1","label":"workstation","url":"$workstation","icon":"server"}]""").apply()
+        }
+
+        val remote = HostStore(prefs).remotes().single()
+
+        assertFalse(remote.disconnected)
+        assertEquals("server", remote.icon)
+    }
+
+    @Test
+    fun renameAndMoveLeaveADisconnectedRemoteDisconnectedAndConnectingClearsTheFlag() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        store.setRemoteDisconnected(w.id, true)
+
+        store.renameRemote(w.id, "desk")
+        store.moveRemote(m.id, before = w.id)
+
+        assertEquals(listOf(m, w.copy(label = "desk", disconnected = true)), store.remotes())
+        assertEquals(listOf(m, w.copy(label = "desk", disconnected = true)), HostStore(prefs).remotes())
+
+        store.setRemoteDisconnected(w.id, false)
+
+        assertEquals(listOf(m, w.copy(label = "desk")), store.remotes())
+        // An unknown remote changes nothing.
+        val before = prefs.all
+        store.setRemoteDisconnected("remote:gone", true)
+        assertEquals(before, prefs.all)
+    }
 }

@@ -13,7 +13,7 @@ import io.github.yhzion.velo.core.WindowInfo
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
 data class MenuItem<out A>(val action: A, val label: String, val enabled: Boolean = true, val note: String? = null)
 
-enum class RemoteAction { NewSession, Rename, Details, Remove, ChangeIcon, MoveUp, MoveDown }
+enum class RemoteAction { NewSession, Rename, Details, Disconnect, Connect, Remove, ChangeIcon, MoveUp, MoveDown }
 
 /**
  * A remote row's `…` menu. A session can only be made on a connected remote; renaming, choosing
@@ -21,21 +21,26 @@ enum class RemoteAction { NewSession, Rename, Details, Remove, ChangeIcon, MoveU
  * Details also opens offline. For an [ssh] remote it includes what the phone remembers for its login,
  * each with a Forget. The removed remote has no menu. Move Up and Move Down (#317) change the
  * phone's order, also offline: [up] and [down] say whether there is a place on that side ([remoteStep]), and an item
- * at an end is greyed out.
+ * at an end is greyed out. Disconnect closes a remote's connection and keeps it (#630); a remote the user
+ * disconnected ([disconnected]) offers Connect in its place and has no New Session.
  */
-fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> = if (removed) emptyList() else listOf(
-    MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"),
-    MenuItem(RemoteAction.Rename, "Rename…"),
-    MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand),
-) + remoteMoveItems(up, down) + remoteDetailsItem(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boolean = false, down: Boolean = false,
+    disconnected: Boolean = false,
+): List<MenuItem<RemoteAction>> = if (removed) emptyList() else
+    (if (disconnected) emptyList() else listOf(MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"))) +
+        listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) +
+        remoteMoveItems(up, down) + remoteDetailsItem(ssh) + remoteConnectionItems(disconnected) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** A saved remote's `…` menu in Settings: a remote row's ([remoteMenu]) without New Session. */
-fun savedRemoteMenu(ssh: Boolean, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> =
+fun savedRemoteMenu(ssh: Boolean, up: Boolean = false, down: Boolean = false, disconnected: Boolean = false): List<MenuItem<RemoteAction>> =
     listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) + remoteMoveItems(up, down) +
-        remoteDetailsItem(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+        remoteDetailsItem(ssh) + remoteConnectionItems(disconnected) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** The remote menus' item that opens the icon dialog ([RemoteIconDialog]). */
 const val ChangeIconCommand = "Change Icon…"
+/** "Disconnect" closes a remote's connection and keeps it (#630); "Connect" opens one the user disconnected again. */
+const val DisconnectRemoteCommand = "Disconnect"
+const val ConnectRemoteCommand = "Connect"
 
 /** Move Up and Move Down of a remote (#317), greyed out where there is no place on that side. */
 private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAction>> =
@@ -43,6 +48,10 @@ private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAct
 
 /** "Details" for any remote, named "SSH details" for an [ssh] one. */
 private fun remoteDetailsItem(ssh: Boolean) = MenuItem(RemoteAction.Details, if (ssh) SSH_DETAILS else REMOTE_DETAILS)
+
+/** Disconnect, which closes a remote's connection and keeps it (#630), or Connect for one the user disconnected. */
+private fun remoteConnectionItems(disconnected: Boolean): List<MenuItem<RemoteAction>> =
+    listOf(MenuItem(if (disconnected) RemoteAction.Connect else RemoteAction.Disconnect, if (disconnected) ConnectRemoteCommand else DisconnectRemoteCommand))
 
 enum class SessionAction { Rename, Close, MoveUp, MoveDown, AddToHomeScreen }
 
@@ -275,6 +284,8 @@ data class PaletteUnits(
     val removable: Boolean,
     val connected: Boolean,
     val session: Boolean,
+    /** Undo Close can be asked for now: the server holds what a person closed last (#631). */
+    val canUndoClose: Boolean = false,
     val tab: Boolean,
     val pane: Boolean,
     val paneCount: Int,
@@ -328,6 +339,8 @@ sealed interface PaletteAction {
     /** Swap the focused pane with its neighbour on that side. */
     data class MovePane(val direction: PaneDirection) : PaletteAction
     data object ClosePane : PaletteAction
+    /** Ask the server for what a person closed last back, with its programs running (#631). */
+    data object UndoClose : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
     data object TextLarger : PaletteAction
@@ -398,6 +411,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
+        MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

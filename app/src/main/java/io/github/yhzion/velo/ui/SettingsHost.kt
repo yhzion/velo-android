@@ -21,7 +21,9 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.readNotice
 import io.github.yhzion.velo.updates.AppRelease
 import io.github.yhzion.velo.updates.UpdateChannel
+import io.github.yhzion.velo.updates.UpdateSettings
 import io.github.yhzion.velo.updates.manualCheck
+import io.github.yhzion.velo.RemoteServer
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.CoroutineContext
 
@@ -76,6 +78,13 @@ internal interface SettingsHost {
     fun removeRemote(id: String)
     /** Moves the saved remote [id] just before the remote [before], or to the end for null (#317). */
     fun moveRemote(id: String, before: String?)
+    /**
+     * Closes the connection of the saved remote [id] and keeps it (#630): [Remote.disconnected] reads true for it
+     * from then on, until [connectRemote]. A host that overrides neither keeps its list as it is (a test's fake).
+     */
+    fun disconnectRemote(id: String) {}
+    /** Opens the saved remote [id] again after a Disconnect (#630), without making it the remote the workspace draws. */
+    fun connectRemote(id: String) {}
     // Keyboard
     /** The key sounds as the Typing group uses them (#402): the app's gate ([KeySounds], #385). */
     val typingSounds: TypingSounds
@@ -84,6 +93,12 @@ internal interface SettingsHost {
     val reorderRules: ReorderRules get() = NativeReorderRules
     /** The diagnostics panel for [remote]. */
     @Composable fun RemoteDetails(remote: Remote, onDismiss: () -> Unit)
+    /** The Rex server of [remote] against the latest Stable (#620), as it is now or as last seen; null when it never said. */
+    fun remoteServer(remote: Remote): RemoteServer? = null
+    /** Velo checks its own update automatically, and reads the latest Rex Stable with it (#620). */
+    val checksUpdates: Boolean get() = true
+    /** When [epochMs] was, as the phone says a past time ("2 days ago"). */
+    fun ago(epochMs: Long): String = agoText(epochMs)
 
     // This Device
     val tailnetState: TailnetState
@@ -155,8 +170,12 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun renameRemote(id: String, label: String) = app.renameRemote(id, label)
     override fun removeRemote(id: String) = app.removeRemote(id)
     override fun moveRemote(id: String, before: String?) = app.moveRemote(id, before)
+    override fun disconnectRemote(id: String) = app.disconnectRemote(id)
+    override fun connectRemote(id: String) = app.connectRemote(id)
     override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) = RemoteDetailsPanel(app, remote, onDismiss)
+    override fun remoteServer(remote: Remote) = app.rexServers.server(remote.id, app.connectionOf(remote)?.steady)
+    override val checksUpdates get() = UpdateSettings.automatic(appContext)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
     override val tailnetLogin get() = app.tailnetLogin

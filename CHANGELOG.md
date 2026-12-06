@@ -8,6 +8,28 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.
 
+## 2.29.0 - 2026-12-06
+
+### Added
+
+- Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
+- Undo Close brings back your last closed pane, tab or session with its programs running. The palette and Ctrl+Shift+Z still work when you return to the workspace, even after closing the last session.
+
+## 2.28.0 - 2026-12-06
+
+### Added
+
+- Settings › Remotes marks a remote whose Rex server is older than the latest Stable, with both versions. Its Details shows the Latest Stable and how to update it there, even while not connected.
+
+### Changed
+
+- With Rex 1.0.2 or later on the remote, a prompt notification reads only the pane's screen: it fetches less and no longer shows lines from before a clear.
+
+### Fixed
+
+- A floating pane you moved or resized, then left for another session and came back to, is now drawn where you put it right away, instead of jumping there a moment later.
+- A pane you tore off by its handle, then left for another session and came back to before it floated, is now drawn floating where you let go, instead of tiled until it jumps there.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed

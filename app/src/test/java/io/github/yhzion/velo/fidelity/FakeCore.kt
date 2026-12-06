@@ -109,10 +109,11 @@ class ShadowVeloCore {
         /** Each command sent, since a test last cleared it. */
         val commands = mutableListOf<String>()
 
-        @JvmStatic @Implementation fun command(core: Long, json: String) {
+        @JvmStatic @Implementation fun command(core: Long, json: String): Long {
             commands += json
             if (json.contains("\"op\":\"fit\"")) json.substringAfter("\"block\":\"").substringBefore('"')
                 .let { if (it.isNotEmpty()) events += "fit $it" }
+            return 0
         }
 
         /** Each key a pane was sent, as (block, keyCode, action), since a test last cleared it. */

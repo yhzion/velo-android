@@ -274,6 +274,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jcl
     self.core.requestState();
 }
 
+/// retireCloses(core: Long): Long
+export fn Java_io_github_yhzion_velo_core_VeloCore_retireCloses(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    return @intCast(self.core.retireCloses());
+}
+
 /// destroy(core: Long)
 export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
@@ -293,17 +299,17 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
     self.core.selectSession(session_text.bytes);
 }
 
-/// command(core: Long, json: String)
+/// command(core: Long, json: String): Long (the undoable close queued, else zero)
 export fn Java_io_github_yhzion_velo_core_VeloCore_command(
     env: Env,
     _: c.jclass,
     handle: c.jlong,
     json: c.jstring,
-) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const json_text = Text.init(env, json) orelse return;
+) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    const json_text = Text.init(env, json) orelse return 0;
     defer json_text.deinit();
-    self.core.command(json_text.bytes);
+    return @intCast(self.core.commandWithReceipt(json_text.bytes));
 }
 
 /// sendText(core: Long, block: String, text: String)
@@ -1110,13 +1116,12 @@ export fn Java_io_github_yhzion_velo_SshNative_decryptKey(
     return 0;
 }
 
-/// installKey(locator: String, publicLine: String, timeoutMs: Int): Int  Appends
-/// publicLine to ~/.ssh/authorized_keys on the target, once, over the pool's connection,
-/// within timeoutMs (0: the pool's own limits). ETIMEDOUT: out of time; EIO: it failed.
-export fn Java_io_github_yhzion_velo_SshNative_installKey(
+/// Install only over the connection identified by the answered password question. No redial.
+export fn Java_io_github_yhzion_velo_SshNative_installKeyForLogin(
     env: Env,
     _: c.jclass,
     locator: c.jstring,
+    login_id: c.jlong,
     public_line: c.jstring,
     timeout_ms: c.jint,
 ) callconv(.c) c.jint {
@@ -1125,7 +1130,7 @@ export fn Java_io_github_yhzion_velo_SshNative_installKey(
     defer target.deinit(gpa);
     const line = CText.init(gpa, env, public_line) catch |err| return CText.errno(err);
     defer line.deinit(gpa);
-    return a.install_key(target.bytes, line.bytes, timeout_ms);
+    return a.install_key_for_login(target.bytes, login_id, line.bytes, timeout_ms);
 }
 
 /// remembered(locator: String): String?  What the pool remembers for the target, as JSON:
@@ -2046,6 +2051,36 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_open(env: Env, _: c.jclass, 
 /// ShortcutNative.lateMs(): Int  How long an opening waits before it offers to try again.
 export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) callconv(.c) c.jint {
     return @intCast(shortcut.late_ms);
+}
+
+// ---- io.github.yhzion.velo.ServerVersionNative: a remote's server against the latest Stable (rex/ServerVersion.zig, #620) ----
+//
+// The release list and the versions cross as their text, the Stable as JSON, the verdict as its number.
+
+const server_version_rules = @import("rex/ServerVersion.zig");
+
+/// ServerVersionNative.stable(list: String): String?  The latest Stable in Rex's release list, as
+/// {"version":…,"commit":…}; null for text that is not that list, or without memory.
+export fn Java_io_github_yhzion_velo_ServerVersionNative_stable(env: Env, _: c.jclass, list_text: c.jstring) callconv(.c) c.jstring {
+    const list = jni.stringToUtf8(gpa, env, list_text) catch return null;
+    defer gpa.free(list);
+    const out = (server_version_rules.stable(gpa, list) catch return null) orelse return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// ServerVersionNative.verdict(serverVersion, serverCommit, stableVersion, stableCommit: String): Int
+/// 0 unknown, 1 current, 2 older (`ServerVersion.Verdict`); unknown without memory.
+export fn Java_io_github_yhzion_velo_ServerVersionNative_verdict(env: Env, _: c.jclass, server_version: c.jstring, server_commit: c.jstring, stable_version: c.jstring, stable_commit: c.jstring) callconv(.c) c.jint {
+    const sv = jni.stringToUtf8(gpa, env, server_version) catch return 0;
+    defer gpa.free(sv);
+    const sc = jni.stringToUtf8(gpa, env, server_commit) catch return 0;
+    defer gpa.free(sc);
+    const lv = jni.stringToUtf8(gpa, env, stable_version) catch return 0;
+    defer gpa.free(lv);
+    const lc = jni.stringToUtf8(gpa, env, stable_commit) catch return 0;
+    defer gpa.free(lc);
+    return @intFromEnum(server_version_rules.verdict(sv, sc, lv, lc));
 }
 
 // ---- io.github.yhzion.velo.PaneOpenNative: opening a pane from its notification (rex/PaneOpen.zig, #603) ----

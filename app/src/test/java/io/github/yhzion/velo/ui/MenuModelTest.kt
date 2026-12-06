@@ -45,7 +45,7 @@ class MenuModelTest {
         val menu = remoteMenu("connected", removed = false, up = true, down = true)
 
         assertEquals(listOf(RemoteAction.NewSession, RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown,
-            RemoteAction.Details, RemoteAction.Remove), menu.map { it.action })
+            RemoteAction.Details, RemoteAction.Disconnect, RemoteAction.Remove), menu.map { it.action })
         assertTrue(menu.all { it.enabled })
     }
 
@@ -55,7 +55,8 @@ class MenuModelTest {
             val menu = remoteMenu(status, removed = false, up = true, down = true).associate { it.action to it.enabled }
             // Its place is the phone's: it moves offline too (#317).
             assertEquals(status, mapOf(RemoteAction.NewSession to false, RemoteAction.Rename to true, RemoteAction.ChangeIcon to true,
-                RemoteAction.MoveUp to true, RemoteAction.MoveDown to true, RemoteAction.Details to true, RemoteAction.Remove to true), menu)
+                RemoteAction.MoveUp to true, RemoteAction.MoveDown to true, RemoteAction.Details to true, RemoteAction.Disconnect to true,
+                RemoteAction.Remove to true), menu)
         }
     }
 
@@ -71,8 +72,8 @@ class MenuModelTest {
     fun bothRemoteMenusOpenDetailsEvenWithoutAConnection() {
         val ssh = remoteMenu("connected", removed = false, ssh = true, up = true, down = true)
         assertEquals(listOf(RemoteAction.NewSession, RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown,
-            RemoteAction.Details, RemoteAction.Remove), ssh.map { it.action })
-        assertEquals(listOf("New Session", "Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), ssh.map { it.label })
+            RemoteAction.Details, RemoteAction.Disconnect, RemoteAction.Remove), ssh.map { it.action })
+        assertEquals(listOf("New Session", "Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Disconnect", "Remove Remote…"), ssh.map { it.label })
         for (status in listOf("idle", "connecting", "reconnecting", "error")) {
             for (overSsh in listOf(false, true)) {
                 val details = remoteMenu(status, removed = false, ssh = overSsh).single { it.action == RemoteAction.Details }
@@ -83,12 +84,12 @@ class MenuModelTest {
         // The saved list in Settings: the same items but New Session.
         val saved = savedRemoteMenu(ssh = true, up = true, down = true)
         assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
-            RemoteAction.Remove), saved.map { it.action })
-        assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Remove Remote…"), saved.map { it.label })
+            RemoteAction.Disconnect, RemoteAction.Remove), saved.map { it.action })
+        assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "SSH details", "Disconnect", "Remove Remote…"), saved.map { it.label })
         val savedOther = savedRemoteMenu(ssh = false, up = true, down = true)
         assertEquals(listOf(RemoteAction.Rename, RemoteAction.ChangeIcon, RemoteAction.MoveUp, RemoteAction.MoveDown, RemoteAction.Details,
-            RemoteAction.Remove), savedOther.map { it.action })
-        assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "Details", "Remove Remote…"), savedOther.map { it.label })
+            RemoteAction.Disconnect, RemoteAction.Remove), savedOther.map { it.action })
+        assertEquals(listOf("Rename…", "Change Icon…", "Move Up", "Move Down", "Details", "Disconnect", "Remove Remote…"), savedOther.map { it.label })
         assertTrue((ssh + saved + savedOther).all { it.enabled })
         // No menu forgets anything itself any more.
         assertTrue((ssh + saved + savedOther).none { it.label.startsWith("Forget") })
@@ -779,6 +780,7 @@ class MenuModelTest {
             PaletteAction.CloseTab, PaletteAction.CloseSession,
             PaletteAction.TextLarger, PaletteAction.TextSmaller, PaletteAction.TextReset, PaletteAction.Settings,
             PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaletteAction.Zoom, PaletteAction.Float, PaletteAction.ClosePane,
+            PaletteAction.UndoClose,
             PaletteAction.Minimize, PaletteAction.MinimizeAll,
         ) + PaneJump.entries.map { PaletteAction.Jump(it) } + CapsuleCorner.entries.map { PaletteAction.MoveCapsules(it) } + PaneDirection.entries.map { PaletteAction.MovePane(it) }) assertTrue(action.toString(), action in listed)
         // Connected: every command runs, but Reconnect, which is for a remote that is down. A tab with
@@ -787,12 +789,12 @@ class MenuModelTest {
         // moves only toward a neighbour (`moves`).
         val moves = PaneDirection.entries.toSet()
         assertEquals(
-            listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner),
+            listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner) - PaletteAction.UndoClose,
             full.copy(tabForward = true, tabBackward = true, canStash = true, floatingToggle = true, moves = moves).enabled(),
         )
         assertEquals(
             setOf(PaletteAction.Minimize, PaletteAction.MinimizeAll, PaletteAction.MoveCapsules(DefaultCapsuleCorner)),
-            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves).enabled() - PaletteAction.Reconnect,
+            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves).enabled() - PaletteAction.Reconnect - PaletteAction.UndoClose,
         )
     }
 
@@ -846,6 +848,18 @@ class MenuModelTest {
         // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
         assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
         assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
+    }
+
+    @Test
+    fun undoCloseFollowsClosePaneAndIsOfferedOnlyWhileTheRemoteCanBeAskedForIt() {
+        val listed = full.listed()
+        val at = listed.indexOf(PaletteAction.ClosePane) + 1
+        assertEquals(PaletteAction.UndoClose, listed[at])
+        assertEquals("Undo Close", paletteItems(full)[at].label)
+        // Nothing is held for an undo: listed and greyed out, with a pane shown and without one.
+        for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertFalse(PaletteAction.UndoClose in units.enabled())
+        // The state says the server holds what was closed last: offered then, also with no pane left to show.
+        for (units in listOf(full, full.copy(pane = false, paneCount = 0))) assertTrue(PaletteAction.UndoClose in units.copy(canUndoClose = true).enabled())
     }
 
     @Test
