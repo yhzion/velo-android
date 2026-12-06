@@ -2014,15 +2014,13 @@ pub const Core = struct {
             const layer = kv.key_ptr.*;
             if (kept.wait.lost(ds.nowMs(self.io))) kept.next = null;
             kept.wait.request = null;
-            const view = if (self.view) |*v| v else return self.forgetAsked(layer);
-            if (!floatsWithBounds(view, layer)) return self.forgetAsked(layer);
-            if (kept.next) |next| {
+            kept.wait.revision = model.int(model.get(payload orelse .null, "revision"));
+            if (self.heldFloats(layer)) if (kept.next) |next| {
                 // The held view floats the layer, so the session it is of is the one shown.
                 const session = self.selected orelse return self.forgetAsked(layer);
                 return self.sendLayerBox(session, layer, next);
-            }
-            kept.wait.revision = model.int(model.get(payload orelse .null, "revision"));
-            if (kept.wait.revision == null or kept.wait.shown(view.revision)) self.forgetAsked(layer);
+            };
+            if (self.askedOver(layer, kept.*)) self.forgetAsked(layer);
             return;
         }
     }
@@ -2035,15 +2033,28 @@ pub const Core = struct {
             var all = self.asked.iterator();
             while (all.next()) |kv| {
                 const kept = kv.value_ptr;
-                const view: ?*const model.View = if (self.view) |*v| (if (floatsWithBounds(v, kv.key_ptr.*)) v else null) else null;
-                if (view == null) kept.next = null;
+                if (!self.heldFloats(kv.key_ptr.*)) kept.next = null;
                 if (kept.wait.request != null) continue;
-                if (view) |v| if (!kept.wait.shown(v.revision)) continue;
+                if (!self.askedOver(kv.key_ptr.*, kept.*)) continue;
                 self.forgetAsked(kv.key_ptr.*);
                 continue :again;
             }
             return;
         }
+    }
+
+    /// Whether the box of `layer`, whose answer came, is kept no more: the answer named no
+    /// revision (a refusal too), or the held view is as new as the answer, or there is none,
+    /// or it does not float the layer with bounds.
+    fn askedOver(self: *const Core, layer: []const u8, kept: AskedBox) bool {
+        if (kept.wait.revision == null) return true;
+        const view = if (self.view) |*v| v else return true;
+        return !floatsWithBounds(view, layer) or kept.wait.shown(view.revision);
+    }
+
+    /// Whether the held view floats `layer` with bounds: a box of it can be asked.
+    fn heldFloats(self: *const Core, layer: []const u8) bool {
+        return if (self.view) |*v| floatsWithBounds(v, layer) else false;
     }
 
     fn floatsWithBounds(view: *const model.View, layer: []const u8) bool {
