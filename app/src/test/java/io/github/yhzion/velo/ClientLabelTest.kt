@@ -4,25 +4,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ClientLabelTest {
-    private val running = TailnetState.Running("reader.fixture.invalid", listOf("192.0.2.19"))
     private val model = "Fixture Model"
 
-    @Test fun runningUsesOnlyTheConfiguredNameIncludingAfterRename() {
-        assertEquals("reader", clientLabel(running, "reader", model))
-        assertEquals("renamed-reader", clientLabel(running, "renamed-reader", model))
+    @Test fun runningUsesTheFirstLabelOfTheAssignedDnsName() {
+        val running = TailnetState.Running("velo-1.tailnet.example.", emptyList())
+        assertEquals("velo-1", clientLabel(running, "My phone", model))
     }
 
-    @Test fun startingOffAndLoginStatesUseModelEvenWithAConfiguredName() {
-        val login = TailnetState.NeedsLogin("https://fixture.invalid/login")
-        for (state in listOf(TailnetState.Starting, TailnetState.Off, login)) {
-            assertEquals(model, clientLabel(state, "reader", model))
+    @Test fun runningKeepsABareNodeName() {
+        val running = TailnetState.Running("velo", emptyList())
+        assertEquals("velo", clientLabel(running, "My phone", model))
+    }
+
+    @Test fun withoutARunningNodeTheDeviceNameIsSentAsIs() {
+        val device = "  My phone  "
+        for (state in listOf(TailnetState.Starting, TailnetState.Off, TailnetState.NeedsLogin("https://fixture.invalid/login"))) {
+            assertEquals(device, clientLabel(state, device, model))
         }
-        assertEquals(Redial.None, redialOn(running, login))
     }
 
-    @Test fun missingNameFallsBackWithoutBorrowingTheDnsNameOrIp() {
-        assertEquals(model, clientLabel(running, "", model))
-        assertEquals(model, clientLabel(running, "   ", model))
-        assertEquals("", clientLabel(running, "", ""))
+    @Test fun blankOrMissingDeviceNameFallsBackToTheModel() {
+        for (device in listOf(null, "", "   ")) {
+            assertEquals(model, clientLabel(TailnetState.Off, device, model))
+        }
     }
 }

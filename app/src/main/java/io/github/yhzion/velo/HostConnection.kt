@@ -47,9 +47,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Use the configured name, not the DNS name or IPs in the node's status. */
-internal fun clientLabel(state: TailnetState, nodeName: String, model: String): String =
-    if (state is TailnetState.Running && nodeName.isNotBlank()) nodeName else model
+internal fun clientLabel(state: TailnetState, deviceName: String?, model: String): String =
+    (state as? TailnetState.Running)?.name?.substringBefore('.')?.takeIf { it.isNotBlank() }
+        ?: deviceName?.takeIf { it.isNotBlank() } ?: model
 
 /**
  * What every core of the app shares: certificates, display scale and the glyph rasterizer. The
@@ -82,6 +82,7 @@ class CoreEnv(
      * link for a request that came while Velo was behind another app (#559, `UrlOpen.Gate`).
      */
     var onScreen: Boolean = false,
+    var deviceName: String? = null,
 )
 
 /**
@@ -262,7 +263,7 @@ class HostConnection(
     private var lastClientLabel: String? = null
 
     internal fun refreshClientLabel(state: TailnetState) {
-        val label = clientLabel(state, env.settings.tailnetName, Build.MODEL)
+        val label = clientLabel(state, env.deviceName, Build.MODEL)
         if (destroyed || label == lastClientLabel) return
         VeloCore.clientLabel(core, label)
         lastClientLabel = label

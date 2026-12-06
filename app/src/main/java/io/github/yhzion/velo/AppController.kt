@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.Resources
+import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings.Global
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -523,6 +525,17 @@ class AppController(
             prefs.getString("debugFencePrefix", null).orEmpty() else null,
         logSelections = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
     )
+    private val resolver = context.contentResolver
+    private val deviceNameObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+            env.deviceName = Global.getString(resolver, Global.DEVICE_NAME)
+            remotes.all.forEach { it.refreshClientLabel(Tailnet.state) }
+        }
+    }
+    init {
+        resolver.registerContentObserver(Global.getUriFor(Global.DEVICE_NAME), false, deviceNameObserver)
+        env.deviceName = Global.getString(resolver, Global.DEVICE_NAME)
+    }
     private val tailnetDir = File(context.filesDir, "tailscale")
     private val sshDir = File(context.filesDir, "ssh")
     /** The SSH values' own prefs file, which no backup or device transfer takes; an earlier build's values move there once. */
@@ -1165,6 +1178,7 @@ class AppController(
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
+        resolver.unregisterContentObserver(deviceNameObserver)
         defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.

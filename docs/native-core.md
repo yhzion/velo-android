@@ -479,7 +479,7 @@ pub fn ownBlock(gpa, session: Id, block: Id) ![]u8;
 pub fn terminalResize(gpa, session: Id, block: Id, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) ![]u8;
 ```
 
-The hello names the client Velo. Its optional `client.label` is the configured name of the running built-in Tailscale node, otherwise the device model. A change applies on the next hello, including automatic retries. Empty labels, labels with control characters and labels that would take the escaped hello to 512 bytes or more are omitted, without shortening the label or displacing a reconnect token.
+The hello names the client Velo. Its optional `client.label` is the first DNS label of the running built-in Tailscale node's reported name (for example, `velo-1`). Without a node name, Velo uses the Android device name if non-blank, otherwise the model. A change applies on the next hello, including automatic retries. Empty labels, labels with control characters and labels that would take the escaped hello to 512 bytes or more are omitted, without shortening the label or displacing a reconnect token.
 
 ### The announced control API revision (#626)
 
