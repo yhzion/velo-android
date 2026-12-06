@@ -499,6 +499,7 @@ internal fun Sidebar(
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
                             onRename = { actions.renameTab(remote, row) },
                             onMarkUnread = { readState.manual.mark(UnreadTarget(row.session, row.tab)) },
+                            onMarkRead = { readState.markRead(row, connected) },
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
                             onClose = { revealed = null; actions.closeTab(remote, row) })
                     }
@@ -785,6 +786,7 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
                 onTransfer = if (canTransferTab(host.state, row.session, row.tab)) ({ actions.transferTab(host.remote, row) }) else null,
                 onRename = { actions.renameTab(host.remote, row) },
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
+                onMarkRead = { host.readState.markRead(row, connected = true) },
                 onClose = { actions.closeTab(host.remote, row) },
                 homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(host.remote, row.session, row) })
         }
@@ -949,6 +951,7 @@ private fun TabRowView(
     transfer: Boolean, onTransfer: () -> Unit,
     onSelect: () -> Unit, onRename: () -> Unit, onMove: (forward: Boolean) -> Unit, onClose: () -> Unit,
     onMarkUnread: () -> Unit,
+    onMarkRead: () -> Unit,
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -1015,30 +1018,33 @@ private fun TabRowView(
                 }
             })
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer, homeScreen)) {
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null)) {
                 val close = item.action == TabAction.Close
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
                     TabAction.Rename -> Icons.Default.Edit
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread
+                    TabAction.MarkRead -> Icons.Default.MarkEmailRead
                     TabAction.MoveForward -> Icons.Default.ArrowDownward
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
                     TabAction.Close -> Icons.Default.Close
                 }
+                val spoken = item.label.takeIf { item.action == TabAction.MarkUnread || item.action == TabAction.MarkRead }
                 VeloMenuItem(item.label, {
                     menu = false
                     when (item.action) {
                         TabAction.Rename -> onRename()
                         TabAction.MarkUnread -> onMarkUnread()
+                        TabAction.MarkRead -> onMarkRead()
                         TabAction.MoveForward -> onMove(true)
                         TabAction.MoveBackward -> onMove(false)
                         TabAction.Transfer -> onTransfer()
                         TabAction.AddToHomeScreen -> onAddToHomeScreen()
                         TabAction.Close -> onClose()
                     }
-                }, icon = icon, enabled = item.enabled, destructive = close, note = item.note)
+                }, icon = icon, enabled = item.enabled, destructive = close, note = item.note, contentDescription = spoken)
             }
         }
     }

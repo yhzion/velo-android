@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
+- Mark an unread tab or pane as read from its menu without opening it. The menu switches between Mark as Unread and Mark as Read, and read state stays on this phone.
 
 ## 2.28.0 - 2026-12-06
 
