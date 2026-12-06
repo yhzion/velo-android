@@ -711,50 +711,6 @@ class OverviewMotionTest {
         assertEquals(0, rowAnchor(listOf("a"), setOf("a"), "a"))
     }
 
-    // ---------------------------------------------------------------- taking a close back (#228)
-
-    @Test fun aShellTabClosedUnaskedCanBeTakenBack() {
-        assertTrue(undoable(lastTab = false, inSight = true))
-    }
-
-    @Test fun theLastTabClosesAtOnceWithoutStrip() {
-        assertFalse(undoable(lastTab = true, inSight = true))
-    }
-
-    @Test fun theLastTabCanBeTakenBackWhereTheOverviewStays() {
-        // #247: with the strip the overview stays after the last tab, so its Undo note has a place.
-        assertTrue(undoable(lastTab = true, inSight = true, stays = true))
-        assertFalse(undoable(lastTab = true, inSight = false, stays = true))
-    }
-
-    @Test fun aCloseWhoseUndoCouldNotBeSeenIsSentAtOnce() {
-        // The overview was left while the card flew: no note would show its Undo.
-        assertFalse(undoable(lastTab = false, inSight = false))
-    }
-
-    @Test fun anotherCloseSendsTheOneThatWaited() {
-        val slot = UndoSlot<String>()
-        assertNull(slot.hold("a"))
-        assertEquals("a", slot.hold("b"))
-        assertEquals("b", slot.waiting)
-    }
-
-    @Test fun undoOrTimeTakesTheWaitingCloseOnce() {
-        val slot = UndoSlot<String>()
-        slot.hold("a")
-        assertEquals("a", slot.take())
-        assertNull(slot.take())
-        assertNull(slot.waiting)
-    }
-
-    @Test fun aGoneTabTakesOnlyItsOwnWaitingClose() {
-        val slot = UndoSlot<String>()
-        slot.hold("a")
-        assertNull(slot.takeIf { it == "b" })
-        assertEquals("a", slot.takeIf { it == "a" })
-        assertNull(slot.waiting)
-    }
-
     // ---------------------------------------------------------------- the session strip (#229)
 
     private val withStrip = stage.copy(stripRoom = 200f)

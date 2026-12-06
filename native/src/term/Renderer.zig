@@ -15,6 +15,7 @@ const gl = @import("gl.zig");
 const PaneMod = @import("Pane.zig");
 const Pane = PaneMod.Pane;
 const BoxDraw = @import("BoxDraw.zig");
+const Contrast = @import("Contrast.zig");
 const Trace = @import("Trace.zig");
 const AtlasMod = @import("Atlas.zig");
 
@@ -1379,6 +1380,12 @@ fn buildRow(r: *R, row: *Row, y: i32, screen_y: i64, colors: c.GhosttyRenderStat
             fg = .{ .r = 25, .g = 20, .b = 8 };
             draw_bg = true;
         }
+        // Setting `textContrast`: text too close to its background in contrast is drawn in a
+        // colour that reads (#653). The background stays as it is.
+        if (r.pane.text_contrast) {
+            const reads = Contrast.text(.{ fg.r, fg.g, fg.b }, .{ bg.r, bg.g, bg.b });
+            fg = .{ .r = reads[0], .g = reads[1], .b = reads[2] };
+        }
         const fg_a: u8 = if (!found and flags & c.GHOSTTY_STYLE_FLAG_FAINT != 0) 140 else 255;
 
         var raw: c.GhosttyCell = 0;
@@ -2075,6 +2082,73 @@ test "a frame that draws what the window shows is not drawn again: a title is no
     try std.testing.expect(!try t.frame(null));
     p.setScale(1.5, true); // a pinch: other cells, the same glyphs
     try std.testing.expect(try t.frame(null));
+}
+
+test "text contrast: text too close to its background is drawn in a colour that reads, and as chosen with the setting off (#653)" {
+    var source: CountingSource = .{};
+    const p = try Pane.create(std.testing.allocator, .{ .ctx = &source, .rasterize = CountingSource.raster });
+    defer p.destroy();
+    p.setFontSizePx(10);
+    // On black: dark grey text, text that already reads, an underlined dark word and that word
+    // in inverse video. The next line is the one of the issue, on the terminal's own background.
+    p.write("\x1b[48;2;0;0;0m\x1b[38;2;20;20;20mdim \x1b[38;2;229;229;229mplain \x1b[4;38;2;20;20;20mnote\x1b[24m \x1b[7minv\x1b[27m\r\n\x1b[0m \x1b[38;2;20;20;20mdim\x1b[0m");
+    var t = try TestRenderer.init(p);
+    defer t.deinit();
+    const ink = struct {
+        fn of(color: [3]u8) [4]u8 {
+            return .{ color[0], color[1], color[2], 255 };
+        }
+    }.of;
+    const Words = struct {
+        /// "inv" in inverse video: the last three glyphs of the first row.
+        fn inverse(that: *const TestRenderer) []const Inst {
+            return rowAt(&that.r, 0).?.fg.items[12..15];
+        }
+        /// The issue's "dim", on the second row.
+        fn issue(that: *const TestRenderer) []const Inst {
+            return rowAt(&that.r, 1).?.fg.items[0..3];
+        }
+    };
+    const dim = ink(.{ 20, 20, 20 });
+    const plain = ink(.{ 229, 229, 229 });
+    const reads = ink(.{ 117, 117, 117 });
+
+    // On, as it is by default: the backgrounds stay, the dark text is lightened to the least
+    // grey that reads on black, and its underline with it; text that reads is as it was.
+    try std.testing.expect(try t.frame(null));
+    t.show();
+    const row = rowAt(&t.r, 0).?;
+    try std.testing.expectEqual(@as(usize, 18), row.bg.items.len);
+    for (row.bg.items[0..15]) |quad| try std.testing.expectEqual(ink(.{ 0, 0, 0 }), quad.color);
+    for (row.bg.items[15..18]) |quad| try std.testing.expectEqual(dim, quad.color);
+    for (0..3) |x| try std.testing.expectEqual(reads, t.glyph(x).color);
+    for (3..8) |x| try std.testing.expectEqual(plain, t.glyph(x).color);
+    try std.testing.expectEqual(@as(usize, 4), row.deco.items.len);
+    for (row.deco.items) |quad| try std.testing.expectEqual(reads, quad.color);
+    // Inverse video draws text in the background colour: black on the dark grey, lightened.
+    for (Words.inverse(&t)) |g| try std.testing.expectEqual(ink(.{ 126, 126, 126 }), g.color);
+    try std.testing.expectEqual(@as(usize, 0), rowAt(&t.r, 1).?.bg.items.len);
+    for (Words.issue(&t)) |g| try std.testing.expectEqual(reads, g.color);
+    try std.testing.expect(!try t.frame(null));
+
+    // Off: the next frame draws the colours the program chose, and the setting told again
+    // draws nothing.
+    p.setTextContrast(false);
+    try std.testing.expect(try t.frame(null));
+    t.show();
+    for (0..3) |x| try std.testing.expectEqual(dim, t.glyph(x).color);
+    for (3..8) |x| try std.testing.expectEqual(plain, t.glyph(x).color);
+    for (rowAt(&t.r, 0).?.deco.items) |quad| try std.testing.expectEqual(dim, quad.color);
+    for (Words.inverse(&t)) |g| try std.testing.expectEqual(ink(.{ 0, 0, 0 }), g.color);
+    for (Words.issue(&t)) |g| try std.testing.expectEqual(dim, g.color);
+    p.setTextContrast(false);
+    try std.testing.expect(!try t.frame(null));
+
+    // On again.
+    p.setTextContrast(true);
+    try std.testing.expect(try t.frame(null));
+    for (0..3) |x| try std.testing.expectEqual(reads, t.glyph(x).color);
+    for (Words.issue(&t)) |g| try std.testing.expectEqual(reads, g.color);
 }
 
 test "the window gets a frame that draws the same after an attach in place, while it settles and while its buffer lags" {

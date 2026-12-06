@@ -196,7 +196,7 @@ class TailnetControlPathTest {
         try {
             // A self-hosted control server issues no HTTPS certificates: nothing answers there, Rex does at its tailnet listener.
             awaitSweep()
-            assertEquals(listOf("https://$peer/llms.txt", "http://$peer:7297/llms.txt"), RecordingNode.gets.toList())
+            assertEquals(listOf("https://$peer/llms.txt", "https://$peer:7297/llms.txt", "http://$peer:7297/llms.txt"), RecordingNode.gets.toList())
             assertEquals(listOf(DiscoveredServer("peer", "http://$peer:7297")), Tailnet.discovered)
             // Servers change by logging out, which restarts the node, then choosing one: Tailscale's own here.
             compose.runOnIdle { app.logoutTailnet() }
@@ -209,7 +209,7 @@ class TailnetControlPathTest {
             awaitSweep()
             assertEquals("", RecordingNode.starts.last().third)
             // Rex would answer at the tailnet listener here too, but it is not asked.
-            assertEquals(listOf("https://$peer/llms.txt"), RecordingNode.gets.toList())
+            assertEquals(listOf("https://$peer/llms.txt", "https://$peer:7297/llms.txt"), RecordingNode.gets.toList())
             assertEquals(emptyList<DiscoveredServer>(), Tailnet.discovered)
         } finally {
             RecordingNode.onlinePeer = null
@@ -288,5 +288,7 @@ class RecordingNode {
             gets += url
             return if (url.startsWith("http://") && url.endsWith(":7297/llms.txt")) "# Rex\n" else null
         }
+        /** The core's port list: 443, then 7297. */
+        @JvmStatic @Implementation fun candidatePorts(scheme: String): IntArray? = intArrayOf(443, 7297)
     }
 }

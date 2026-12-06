@@ -9,7 +9,12 @@ object VeloCore {
     }
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
-    @JvmStatic external fun connect(core: Long, url: String, reconnectToken: String?)
+    /**
+     * [reconnectTokens]: what the app kept for the remote, a JSON object of the address that issued each token
+     * (`native/src/rex/Tokens.zig`). An address that names no port is tried on more than one, and each gets the
+     * token its server issued.
+     */
+    @JvmStatic external fun connect(core: Long, url: String, reconnectTokens: String?)
     // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
     // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,
     // dialsWhenSshReady and reconnectingSince, which write the values as they cross (`SshQuestionPoll.wire`).
@@ -25,9 +30,10 @@ object VeloCore {
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
     @JvmStatic external fun requestState(core: Long)
+    @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
     @JvmStatic external fun selectSession(core: Long, sessionId: String)
-    @JvmStatic external fun command(core: Long, json: String)
+    @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)
     @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, name: String?, data: ByteArray?): String?
@@ -65,6 +71,8 @@ object VeloCore {
     @JvmStatic external fun forwardClose(core: Long, block: String)
     /** Blocking: closes the tunnel blocks this client left behind; false when it could not look. */
     @JvmStatic external fun forwardSweep(core: Long): Boolean
+    /** Blocking: asks the programs of the pane [block] which ports they listen to (`Core.panePorts`); answers JSON. */
+    @JvmStatic external fun panePorts(core: Long, block: String): String?
     @JvmStatic external fun paneLink(core: Long, block: String, x: Float, y: Float): String?
     @JvmStatic external fun paneMarkLink(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun paneUnmarkLink(core: Long, block: String)
@@ -96,11 +104,18 @@ interface CoreListener {
     /** The last lines of a pane's text for the `paneScreen` intent [tag]; "" when they could not be read. */
     fun onPaneScreen(tag: String, text: String)
     /**
+     * The server made, for a `newWindow` or a `newSession` intent of this phone, the tab [window] of the session
+     * [session], or the session itself ([window] is then ""). [tag] is the number the intent was sent with, or -1 when
+     * it had none. Told before the state that shows it (#634); a tab made for any other purpose is not told.
+     */
+    fun onCreated(session: String, window: String, tag: Long)
+    /**
      * A link a Rex user asked this phone to open (`UrlOpen.handoff`); the `urlOpened` op answers it (#546).
      * False when the listener cannot read [json]: the core answers the request itself then.
      */
     fun onUrlOpen(json: String): Boolean
-    fun onReconnectToken(token: String)
+    /** The token the Rex server at [address] issued for this phone (its welcome): it is kept for that address. */
+    fun onReconnectToken(address: String, token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
     fun onError(code: String, message: String, fix: String)
     /**

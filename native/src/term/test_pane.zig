@@ -2538,6 +2538,8 @@ test {
     _ = Renderer;
     _ = @import("Trace.zig");
     _ = @import("GlyphCache.zig");
+    // The colour text too close to its background is drawn in, and its tests (#653).
+    _ = @import("Contrast.zig");
 }
 
 /// A 20×3 grid of 6×12 px cells. `tapCell` taps the middle of a cell.

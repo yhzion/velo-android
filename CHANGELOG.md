@@ -6,9 +6,42 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
-- Settings › Remotes marks a remote whose Rex server is older than the latest Stable, with both versions. Its Details shows the Latest Stable and how to update it there, even while not connected.
 - When a tailnet requires logs that Velo does not send, Settings › Tailscale and the sign-in screen now show a reason you can copy.
 - You can now sign in to Headscale or another self-hosted Tailscale control server from the sign-in card, and Velo lists the Rex servers on that tailnet.
+
+## 2.30.0 - 2026-12-06
+
+### Added
+
+- A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
+- Settings › Appearance › Improve text contrast, on by default: text too close to its background in color is lightened or darkened until it reads.
+- Previous place and Next place in the palette, or Ctrl+Shift+, and Ctrl+Shift+. with a hardware keyboard, step back and forward through the tabs, sessions and remotes you visited.
+
+### Changed
+
+- An address without a port now also reaches a server on port 7297: Velo tries 443 first, then 7297, within one timeout. A typed `:443` stays in the address and is tried on 443 alone.
+
+## 2.29.0 - 2026-12-06
+
+### Added
+
+- Disconnect a saved remote from its `…` menu in the sidebar or in Settings → Remotes to stop connecting to it without removing it. Its row stays, greyed, and Connect opens it again.
+- Undo Close brings back your last closed pane, tab or session with its programs running. The palette and Ctrl+Shift+Z still work when you return to the workspace, even after closing the last session.
+
+## 2.28.0 - 2026-12-06
+
+### Added
+
+- Settings › Remotes marks a remote whose Rex server is older than the latest Stable, with both versions. Its Details shows the Latest Stable and how to update it there, even while not connected.
+
+### Changed
+
+- With Rex 1.0.2 or later on the remote, a prompt notification reads only the pane's screen: it fetches less and no longer shows lines from before a clear.
+
+### Fixed
+
+- A floating pane you moved or resized, then left for another session and came back to, is now drawn where you put it right away, instead of jumping there a moment later.
+- A pane you tore off by its handle, then left for another session and came back to before it floated, is now drawn floating where you let go, instead of tiled until it jumps there.
 
 ## 2.27.0 - 2026-12-06
 

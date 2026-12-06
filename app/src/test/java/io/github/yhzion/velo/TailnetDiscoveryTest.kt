@@ -16,23 +16,9 @@ private fun fixture(): String =
     TailnetDiscoveryTest::class.java.classLoader!!.getResource("tailnet-status.json")!!.readText()
 
 class TailnetDiscoveryTest {
-    private val workstation = TailnetPeer("workstation", "workstation.tailnet.example")
-    private val https = "https://workstation.tailnet.example"
-    private val tailnetPort = "http://workstation.tailnet.example:7297"
-    private val rex = "# Rex\n\nRex is a terminal multiplexer…"
-
-    /** A sweep's probe, keeping what it was asked (in order); [answers] holds a 200 body, or null when nothing answered. */
-    private class Probes(private val answers: Map<String, String?>) : (String) -> String? {
-        val asked = mutableListOf<String>()
-        override fun invoke(url: String): String? {
-            asked += url
-            return answers[url]
-        }
-    }
-
     @Test fun onlyTheOnlinePeerIsDiscovered() {
         val peers = parsePeers(fixture())
-        assertEquals(listOf(TailnetPeer("workstation", "workstation.tailnet.example")), peers)
+        assertEquals(listOf(TailnetPeer("workstation", "workstation.tailnet.example", listOf("198.51.100.10"))), peers)
     }
 
     @Test fun theFixtureIsRunning() = assertEquals(
@@ -63,41 +49,115 @@ class TailnetDiscoveryTest {
         assertFalse(isRexLlmsTxt("<html>Welcome to nginx</html>"))
     }
 
-    @Test fun onTailscaleOnlyTheHttpsAddressIsProbed() {
-        assertEquals(listOf(https), probeUrls(workstation, controlUrl = ""))
-        // Nothing answers there, and the tailnet port is not asked although a Rex server would answer it.
-        val probes = Probes(mapOf("$tailnetPort/llms.txt" to rex))
-        assertNull(findRexServer(workstation, "", probes))
-        assertEquals(listOf("$https/llms.txt"), probes.asked)
+    @Test fun theFirstPortThatAnswersWithRexIsTheServerAnd7297IsAskedOnlyAfter443DidNot() {
+        val peer = TailnetPeer("workstation", "workstation.discovery.example")
+        val server = "https://workstation.discovery.example"
+        val on443 = "$server/llms.txt"
+        val on7297 = "$server:7297/llms.txt"
+        val rex = "# Rex\n\nRex is a terminal multiplexer…"
+        val notRex = "<html>Welcome to nginx</html>"
+        val budget = 4_000
+        // What each url answers, what was asked with which time, and the clock: an ask takes as long as `silent` says.
+        var now = 0L
+        var silent: Map<String, Long> = emptyMap()
+        val asked = mutableListOf<Pair<String, Int>>()
+        fun sweep(bodies: Map<String, String?>): DiscoveredServer? =
+            rexOn(peer, listOf(443, 7297), budget, elapsed = { now }) { url, timeout ->
+                asked += url to timeout
+                now += silent[url] ?: 0L
+                bodies[url]
+            }
+
+        // 443 answers with Rex's protocol reference: the server is found there, and 7297 is not asked.
+        assertEquals(DiscoveredServer("workstation", server), sweep(mapOf(on443 to rex)))
+        assertEquals(listOf(on443 to 2_000), asked)
+
+        // 443 answers nothing, or a page that is not Rex's: 7297 is asked, once, and is the server when it is Rex's.
+        for (first in listOf<String?>(null, notRex)) {
+            asked.clear()
+            assertEquals(DiscoveredServer("workstation", "$server:7297"), sweep(mapOf(on443 to first, on7297 to rex)))
+            assertEquals(listOf(on443 to 2_000, on7297 to 4_000), asked)
+        }
+
+        // Neither answers with Rex's: no server, and each was asked once.
+        for (second in listOf<String?>(null, notRex)) {
+            asked.clear()
+            assertNull(sweep(mapOf(on443 to notRex, on7297 to second)))
+            assertEquals(listOf(on443 to 2_000, on7297 to 4_000), asked)
+        }
+
+        // A peer that says nothing on both ports: 443 is given half the budget and 7297 the rest, so the sweep of
+        // this peer takes one budget, not one per port.
+        now = 0
+        asked.clear()
+        silent = mapOf(on443 to 2_000L, on7297 to 2_000L)
+        assertNull(sweep(emptyMap()))
+        assertEquals(listOf(on443 to 2_000, on7297 to 2_000), asked)
+        assertEquals(4_000L, now)
     }
 
-    @Test fun onASelfHostedControlServerTheTailnetPortIsProbedAfterHttps() {
-        assertEquals(listOf(https, tailnetPort), probeUrls(workstation, controlUrl = "https://hs.example"))
-        // HTTPS answers, but not with Rex.
-        val probes = Probes(mapOf("$https/llms.txt" to "<html>Welcome to nginx</html>", "$tailnetPort/llms.txt" to rex))
-        assertEquals(DiscoveredServer("workstation", tailnetPort), findRexServer(workstation, "https://hs.example", probes))
-        assertEquals(listOf("$https/llms.txt", "$tailnetPort/llms.txt"), probes.asked)
+    @Test fun onASelfHostedControlServerPlainHttpOn7297IsAskedLastWithinTheSameBudget() {
+        val peer = TailnetPeer("workstation", "workstation.discovery.example")
+        val server = "https://workstation.discovery.example"
+        val plainServer = "http://workstation.discovery.example:7297"
+        val on443 = "$server/llms.txt"
+        val on7297 = "$server:7297/llms.txt"
+        val plain = "$plainServer/llms.txt"
+        val rex = "# Rex\n\nRex is a terminal multiplexer…"
+        val notRex = "<html>Welcome to nginx</html>"
+        val budget = 4_000
+        var now = 0L
+        var silent: Map<String, Long> = emptyMap()
+        val asked = mutableListOf<Pair<String, Int>>()
+        fun sweep(bodies: Map<String, String?>): DiscoveredServer? =
+            rexOn(peer, listOf(443, 7297), budget, controlUrl = "https://hs.example:9443", elapsed = { now }) { url, timeout ->
+                asked += url to timeout
+                now += silent[url] ?: 0L
+                bodies[url]
+            }
+
+        // Rex over HTTPS wins, on either port: the plain address is not asked.
+        assertEquals(DiscoveredServer("workstation", server), sweep(mapOf(on443 to rex, plain to rex)))
+        assertEquals(listOf(on443 to 2_000), asked)
+        asked.clear()
+        assertEquals(DiscoveredServer("workstation", "$server:7297"), sweep(mapOf(on7297 to rex, plain to rex)))
+        assertEquals(listOf(on443 to 2_000, on7297 to 2_000), asked)
+
+        // Neither HTTPS address answers with Rex's: the plain one is asked, once, and is the server at the address
+        // Add Remote saves.
+        for (first in listOf<String?>(null, notRex)) for (second in listOf<String?>(null, notRex)) {
+            asked.clear()
+            assertEquals(DiscoveredServer("workstation", plainServer), sweep(mapOf(on443 to first, on7297 to second, plain to rex)))
+            assertEquals(listOf(on443 to 2_000, on7297 to 2_000, plain to 4_000), asked)
+        }
+
+        // Nothing answers with Rex's anywhere: no server, and each was asked once.
+        asked.clear()
+        assertNull(sweep(mapOf(on443 to notRex, on7297 to notRex, plain to notRex)))
+        assertEquals(listOf(on443 to 2_000, on7297 to 2_000, plain to 4_000), asked)
+
+        // As on Headscale, where 443 refuses the connection at once and 7297 answers no TLS: the plain address gets
+        // what is left of the budget.
+        now = 0
+        asked.clear()
+        silent = mapOf(on443 to 5L, on7297 to 5L)
+        assertEquals(DiscoveredServer("workstation", plainServer), sweep(mapOf(plain to rex)))
+        assertEquals(listOf(on443 to 2_000, on7297 to 2_000, plain to 3_990), asked)
+
+        // A peer that says nothing on all three addresses takes one budget, not one per address: the first two are
+        // given half each, which leaves none for the last.
+        now = 0
+        asked.clear()
+        silent = mapOf(on443 to 2_000L, on7297 to 2_000L, plain to 2_000L)
+        assertNull(sweep(emptyMap()))
+        assertEquals(listOf(on443 to 2_000, on7297 to 2_000), asked)
+        assertEquals(4_000L, now)
     }
 
-    @Test fun aServerFoundOverHttpsIsListedThereAndTheTailnetPortIsNotProbed() {
-        val probes = Probes(mapOf("$https/llms.txt" to rex, "$tailnetPort/llms.txt" to rex))
-        assertEquals(DiscoveredServer("workstation", https), findRexServer(workstation, "https://hs.example", probes))
-        assertEquals(listOf("$https/llms.txt"), probes.asked)
-    }
-
-    @Test fun aServerFoundOnlyAtTheTailnetPortIsListedWithTheAddressAddRemoteSaves() {
-        val probes = Probes(mapOf("$tailnetPort/llms.txt" to rex))
-        val found = findRexServer(workstation, "https://hs.example:9443", probes)
-        assertEquals(DiscoveredServer("workstation", tailnetPort), found)
-        assertEquals(listOf("$https/llms.txt", "$tailnetPort/llms.txt"), probes.asked)
-        // Saved at that address, it is not offered as found any more.
-        assertEquals(emptyList<DiscoveredServer>(), notYetRows(listOf(found!!), listOf(Remote("remote:w", "workstation", tailnetPort))))
-    }
-
-    @Test fun aPeerThatNamesNoRexAnywhereIsNotListed() {
-        val probes = Probes(mapOf("$https/llms.txt" to "<html>Welcome to nginx</html>", "$tailnetPort/llms.txt" to "hello"))
-        assertNull(findRexServer(workstation, "https://hs.example", probes))
-        assertEquals(listOf("$https/llms.txt", "$tailnetPort/llms.txt"), probes.asked)
+    @Test fun aServerFoundAtTheTailnetListenerIsNotOfferedOnceSavedAtThatAddress() {
+        val found = DiscoveredServer("workstation", "http://workstation.discovery.example:7297")
+        // The address listed is the one Add Remote saves.
+        assertEquals(emptyList<DiscoveredServer>(), notYetRows(listOf(found), listOf(Remote("remote:w", "workstation", found.url))))
     }
 
     @Test fun onlyServersThatAreNotSavedAreFound() {
