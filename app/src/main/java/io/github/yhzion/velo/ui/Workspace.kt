@@ -405,6 +405,8 @@ internal fun Workspace(
     }
     /** Open the rename dialog of [target]: every control that renames it starts from the same text ([renameText]). */
     fun rename(c: HostConnection, target: RenameTarget) { renaming = Renaming(c, target, renameText(target, app.saved, c.state)) }
+    /** Open the rename dialog of the pane [block] of the shown session (#665). */
+    fun renamePane(block: String) { conn.state.session?.let { rename(conn, RenameTarget.OfPane(it, block)) } }
 
     /**
      * The overview's session strip (#236): the sessions of every remote it shows ([stripRemotes]). A
@@ -1140,7 +1142,7 @@ internal fun Workspace(
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                             onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
-                            beforePaste = input::finishCompositionBeforePaste)
+                            beforePaste = input::finishCompositionBeforePaste, onRename = ::renamePane)
                     }
                 }
                 // What the hinge-high panes leave over under them, once the caption and the key bar took theirs (#261).
@@ -1276,7 +1278,7 @@ internal fun Workspace(
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
                         onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
-                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste)
+                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onRename = ::renamePane)
                 }
             },
             strip = {
@@ -1367,6 +1369,8 @@ internal fun Workspace(
                 PaletteAction.NewTab -> conn.op("newWindow")
                 PaletteAction.RenameSession -> session?.let { rename(conn, RenameTarget.OfSession(it)) }
                 PaletteAction.RenameTab -> tab?.let { rename(conn, RenameTarget.OfTab(it.session, it.tab)) }
+                PaletteAction.RenamePane -> pane?.let(::renamePane)
+                PaletteAction.CopyPaneId -> pane?.let { copyToClipboard(fileContext, it) }
                 PaletteAction.MoveTabForward -> tab?.let { moveTabOnePlace(conn, it.session, it.tab, true) }
                 PaletteAction.MoveTabBackward -> tab?.let { moveTabOnePlace(conn, it.session, it.tab, false) }
                 PaletteAction.CloseTab -> tab?.let { closeTab(conn, it) }
@@ -1519,6 +1523,9 @@ internal fun Workspace(
                 onRename = { r.conn.op("renameSession", "session" to t.session, "label" to it) }, onDismiss = { renaming = null })
             is RenameTarget.OfTab -> RenameDialog("Rename Tab", r.text, allowEmpty = true,
                 onRename = { r.conn.op("renameWindow", "session" to t.session, "window" to t.tab, "label" to it) }, onDismiss = { renaming = null })
+            // An empty name gives the pane's naming back to its terminal (#665).
+            is RenameTarget.OfPane -> RenameDialog("Rename Pane", r.text, allowEmpty = true,
+                onRename = { r.conn.op("renameBlock", "session" to t.session, "block" to t.block, "label" to it) }, onDismiss = { renaming = null })
         }
     }
     // Both dialogs act on the sidebar's rows: a sidebar that covers the panes stays open behind them.

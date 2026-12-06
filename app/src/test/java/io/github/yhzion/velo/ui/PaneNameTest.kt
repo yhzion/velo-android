@@ -18,8 +18,8 @@ class PaneNameTest {
 
     /**
      * The panes of the issue, a pane a user labelled whose program is not reported, a zsh pane a user labelled
-     * "server" (#236: the label names it before its program, while the core sends it in the title's place), the same
-     * pane once its shell sets a title (the core sends the title, so the label is gone), a zsh pane the server
+     * "server" (#236: the label names it before its program, as the core sends it as the block's given name, #665), an
+     * unlabelled zsh pane whose shell sets a title, a zsh pane the server
      * labelled from another ID, a zsh pane with Rex's own "shell" label (most blocks no one labelled have it, so it is
      * not a name), a program that reports a title, an agent, an agent a user labelled, and a pane the
      * core knows nothing of.
@@ -27,14 +27,14 @@ class PaneNameTest {
     private val panes = mapOf(
         "zsh" to auto.copy(program = "/bin/zsh"),
         "bare" to auto,
-        "labelled" to BlockInfo(title = "notes", titleIsLabel = true),
-        "server" to BlockInfo(title = "server", titleIsLabel = true, program = "/bin/zsh"),
+        "labelled" to BlockInfo(title = "notes", titleIsLabel = true, givenName = "notes"),
+        "server" to BlockInfo(title = "server", titleIsLabel = true, program = "/bin/zsh", givenName = "server"),
         "serverTitled" to BlockInfo(title = "~/src/velo", program = "/bin/zsh"),
         "otherId" to BlockInfo(title = "Block 0bb89469", titleIsLabel = true, program = "/bin/zsh"),
         "shell" to BlockInfo(title = "shell", titleIsLabel = true, program = "/bin/zsh"),
         "titled" to BlockInfo(title = "vim README.md", program = "vim"),
         "agent" to auto.copy(icon = "claude", program = "/usr/bin/claude"),
-        "labelledAgent" to BlockInfo(title = "review", titleIsLabel = true, icon = "claude", program = "/usr/bin/claude"),
+        "labelledAgent" to BlockInfo(title = "review", titleIsLabel = true, icon = "claude", program = "/usr/bin/claude", givenName = "review"),
         "nothing" to BlockInfo(),
     )
     private val expected = mapOf(
@@ -68,14 +68,17 @@ class PaneNameTest {
     }
 
     /**
-     * A pane's label names it before what its program reports, too (#236), and only the pane: a tab whose lead pane is
-     * the labelled zsh pane keeps the tab's rule, its program's name.
+     * A pane's label names it before what its program reports, too (#236), and a tab with no label of its own takes
+     * its lead pane's, so that the caption and the overview say the name the pane was given (#665).
      */
-    @Test fun aPanesLabelGoesBeforeItsReportAndNotIntoItsTabsName() {
+    @Test fun aPanesLabelGoesBeforeItsReportAndIntoItsTabsName() {
         val reporting = panes.getValue("labelledAgent").copy(statusTitle = "Fix login", statusSummary = "Reading files")
         assertEquals("review", paneName(reporting))
         val tab = WindowInfo("window:t", label = "Window 0c0c0c0c", layout = LayoutNode(block = "server"))
-        assertEquals("zsh", tabTitle(state.copy(window = tab.id, windows = listOf(tab)), tab))
+        assertEquals("server", tabTitle(state.copy(window = tab.id, windows = listOf(tab)), tab))
+        // Rex's "shell" names no tab: its program does.
+        val shell = WindowInfo("window:u", label = "Window 0d0d0d0d", layout = LayoutNode(block = "shell"))
+        assertEquals("zsh", tabTitle(state.copy(window = shell.id, windows = listOf(shell)), shell))
     }
 
     @Test fun theKeyboardsPanePickerNamesThePaneByTheRule() {

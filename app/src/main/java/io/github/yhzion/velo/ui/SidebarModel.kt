@@ -18,7 +18,8 @@ import io.github.yhzion.velo.ui.theme.Feel
 enum class CloseControl { X, Swipe }
 
 /**
- * One tab of a session. [name] is the manual label or the lead pane's display title; [folder]
+ * One tab of a session. [name] is the manual label, else the name someone gave the lead pane
+ * (the tab's name follows its lead pane's, #665), else that pane's display title; [folder]
  * is that pane's directory and [program] what it runs ("" when that is not known). [panes]
  * counts the panes the tab draws; [minimized] says it has more that are not drawn and still
  * run, how many is not known. [ownLabel] is the label the user gave ("" for the server's automatic
@@ -165,10 +166,10 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
         else -> osc
     }
     val own = ownTabLabel(label)
-    // A pane's own label, which the core sends in its title's place while its terminal has no title: a user's label
-    // names the pane before its program does, as a tab's label names the tab (#236). One made from an ID does not, nor
-    // Rex's "shell", which most blocks no one labelled have.
-    val paneLabel = if (pane && titleIsLabel) ownTabLabel(title.singleLine()).takeUnless { it == "shell" }.orEmpty() else ""
+    // A pane's given name ([TabInfo.givenName]) names the pane before its program does, as a tab's label names the tab
+    // (#236), and keeps doing so while the program titles the terminal (#665); a tab with no label of its own takes
+    // its lead pane's. The title stays the terminal's, so its signs (a Codex spinner) still show.
+    val paneLabel = givenName.singleLine()
     // Codex's OSC title includes the thread and any action-required prefix. The
     // structured title can instead name a task, even when that thread is available.
     val reported = statusTitle.singleLine()
@@ -180,7 +181,7 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
     val name = own.ifEmpty { paneLabel }.ifEmpty { topic.orEmpty() }.ifEmpty { statusSummary.singleLine() }
         .ifEmpty { titles.firstOrNull { it.isNotEmpty() }.orEmpty() }
         .ifEmpty { agent?.label.orEmpty() }.ifEmpty { executable.takeUnless(VersionName::matches).orEmpty() }
-        // Only a tab gets this far with its lead pane's label: a pane's own row took it first ([paneLabel]).
+        // Only Rex's "shell" gets this far as a label: a given one named the row first ([paneLabel]).
         .ifEmpty { title.takeIf { titleIsLabel }?.singleLine()?.let(::ownTabLabel).orEmpty() }.ifEmpty { if (program.isEmpty() && !pane) "Tab" else "Terminal" }
     val mark = when (activity) {
         "working" -> TabIndicator.Working
@@ -226,7 +227,7 @@ internal fun WindowInfo.row(state: UiState, session: String, shown: Boolean): Ta
         terminalBlocks = (tabBlocks(this) + minimizedBlocks).distinct(),
         program = info?.program.orEmpty(), title = info?.title.orEmpty(), cwd = info?.cwd.orEmpty(),
         activity = info?.activity ?: "idle", since = info?.since, statusTitle = info?.statusTitle.orEmpty(),
-        kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true,
+        kind = info?.kind, reportedIdle = info?.reportedIdle == true, titleIsLabel = info?.titleIsLabel == true, givenName = info?.givenName.orEmpty(),
         statusSummary = info?.statusSummary.orEmpty(), progress = info?.progress)
         .row(state, session, shown, others = otherPanePrograms(state, this, lead))
 }
@@ -243,15 +244,14 @@ private fun BlockInfo?.asPane(tab: String, block: String?): TabInfo =
     TabInfo(tab, icon = this?.icon, block = block, terminalBlocks = listOfNotNull(block),
         program = this?.program.orEmpty(), title = this?.title.orEmpty(), cwd = this?.cwd.orEmpty(),
         activity = this?.activity ?: "idle", since = this?.since, statusTitle = this?.statusTitle.orEmpty(),
-        kind = this?.kind, reportedIdle = this?.reportedIdle == true, titleIsLabel = this?.titleIsLabel == true,
+        kind = this?.kind, reportedIdle = this?.reportedIdle == true, titleIsLabel = this?.titleIsLabel == true, givenName = this?.givenName.orEmpty(),
         statusSummary = this?.statusSummary.orEmpty(), progress = this?.progress)
 
 /**
  * What a pane whose block is [info] is called on its own, by one rule wherever one pane is named (#208): its row's
- * name ([paneRow]), with no label of its tab's. That is its block's label while its terminal has no title (the core
- * sends the label in the title's place, [BlockInfo.titleIsLabel]) (#236), but not one the server makes from an ID
- * ("Block 9ac42573", [ownTabLabel]) (#198) or Rex's "shell", else what its program reports (its title or its status), else the agent's or the
- * program's name, else "Terminal" (#181, #198). It needs the live block, with its title: not the steady state's. The minimap's picker, its covered panes' row, the
+ * name ([paneRow]), with no label of its tab's. That is the name someone gave it ([BlockInfo.givenName]), else what its
+ * program reports (its title or its status), else the agent's or the program's name, else "Terminal" (#181, #198).
+ * It needs the live block, with its title: not the steady state's. The minimap's picker, its covered panes' row, the
  * palette, the hardware keys' pane picker, the close question, a move's ghost and a minimized pane's capsule say it.
  */
 internal fun paneName(info: BlockInfo?): String = info.asPane("", null).derivedRow("", shown = false, pane = true, others = emptyList()).name
@@ -683,18 +683,22 @@ sealed interface RenameTarget {
     data class OfRemote(val id: String) : RenameTarget
     data class OfSession(val session: String) : RenameTarget
     data class OfTab(val session: String, val tab: String) : RenameTarget
+    /** The pane [block] of [session] (#665). */
+    data class OfPane(val session: String, val block: String) : RenameTarget
 }
 
 /**
  * The text a rename dialog starts with, whichever control opened it: the name the unit really
  * has. That is the label [saved] holds for a remote, the server's label of a session, and the
- * label the user gave a tab ([ownTabLabel]); "" when it has none. Never a word the screen only
- * draws in a name's place ("Remote", "Session", the program a tab runs), which Rename would save.
+ * label the user gave a tab ([ownTabLabel]) or a pane ([BlockInfo.givenName]); "" when it has none. Never a word the
+ * screen only draws in a name's place ("Remote", "Session", the program a tab runs, a pane's title), which Rename
+ * would save.
  */
 fun renameText(target: RenameTarget, saved: List<Remote>, state: UiState): String = when (target) {
     is RenameTarget.OfRemote -> saved.firstOrNull { it.id == target.id }?.label
     is RenameTarget.OfSession -> state.sessions.firstOrNull { it.id == target.session }?.label
     is RenameTarget.OfTab -> tabOf(state, target.session, target.tab)?.ownLabel
+    is RenameTarget.OfPane -> state.blocks[target.block]?.givenName
 }.orEmpty()
 
 /**

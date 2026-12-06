@@ -150,6 +150,10 @@ sealed interface PaneAction {
     data object Balance : PaneAction
     data object MarkUnread : PaneAction
     data object Copy : PaneAction
+    /** Puts the pane's block ID (`block:…`) on the clipboard, for telling an agent which pane to use (#665). */
+    data object CopyId : PaneAction
+    /** Opens the dialog that names the pane (#665). */
+    data object Rename : PaneAction
     data object Paste : PaneAction
     data object Compose : PaneAction
     data object TextLarger : PaneAction
@@ -164,6 +168,10 @@ private const val DockPaneLabel = "Dock Pane in Split Layout"
 private const val RestoreInNewTabLabel = "Restore Pane in New Tab"
 private const val MoveToTabLabel = "Move Pane to Tab…"
 private const val MoveToNewTabLabel = "Move Pane to New Tab"
+/** The pane menu's and the palette's item that copies the pane's block ID (#665). */
+const val CopyPaneIdCommand = "Copy Pane ID"
+/** The pane menu's and the palette's item that names the pane (#665). */
+const val RenamePaneCommand = "Rename Pane…"
 
 /**
  * A pane's menu (long press on it, the rail's `…`). Closing its only pane also ends the tab.
@@ -177,12 +185,14 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]. A [tabZoomed] tab shows one
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
  * is not [zoomed] itself. [otherPanes] (the tab's other panes, minimized ones too) lists
- * Close Other Panes after the close, greyed out at 0; null leaves it out.
+ * Close Other Panes after the close, greyed out at 0; null leaves it out. [canRename] lists
+ * `Rename Pane…` (its caller has the dialog for it), which names the pane to the server. `Copy Pane ID`
+ * sends the server nothing; it is disabled without a connection only to match the items beside it (#665).
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
-    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, otherPanes: Int? = null,
+    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, otherPanes: Int? = null, canRename: Boolean = false,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -202,7 +212,9 @@ fun paneMenu(
     },
     if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !tabZoomed) else null,
     MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
+    if (canRename) MenuItem(PaneAction.Rename, RenamePaneCommand, connected) else null,
     MenuItem(PaneAction.Copy, "Copy"),
+    MenuItem(PaneAction.CopyId, CopyPaneIdCommand, connected),
     MenuItem(PaneAction.Paste, "Paste", connected),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
     MenuItem(PaneAction.TextLarger, "Text Size Larger"),
@@ -333,6 +345,10 @@ sealed interface PaletteAction {
     data object NewTab : PaletteAction
     data object RenameSession : PaletteAction
     data object RenameTab : PaletteAction
+    /** Name the focused pane (#665). */
+    data object RenamePane : PaletteAction
+    /** Put the focused pane's block ID on the clipboard (#665). */
+    data object CopyPaneId : PaletteAction
     data object MoveTabForward : PaletteAction
     data object MoveTabBackward : PaletteAction
     data object CloseTab : PaletteAction
@@ -425,6 +441,8 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
         MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
+        MenuItem(PaletteAction.RenamePane, RenamePaneCommand, pane),
+        MenuItem(PaletteAction.CopyPaneId, CopyPaneIdCommand, pane),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

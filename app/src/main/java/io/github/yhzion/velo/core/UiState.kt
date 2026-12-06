@@ -281,6 +281,8 @@ data class TabInfo(
     val zoomed: String? = null,
     val floating: List<FloatingLayer> = emptyList(),
     val floatingLayouts: List<FloatingLayout> = emptyList(),
+    /** The name someone gave the lead block, as [BlockInfo.givenName] says it (#665). */
+    val givenName: String = "",
 )
 
 @Serializable
@@ -348,4 +350,10 @@ data class BlockInfo(
     val statusSummary: String = "",
     /** How far a working or blocked program says it is, 0 to 100 (OSC 7501); null when it did not say. */
     val progress: Int? = null,
+    /**
+     * The name someone gave the block (`Rename Pane…`, `rex split --label`, another client's rename): its label when
+     * that is not Rex's default "shell" or an ID-made "Block 89abcdef"; "" for none (#665). [title] stays what the
+     * terminal reports.
+     */
+    val givenName: String = "",
 )

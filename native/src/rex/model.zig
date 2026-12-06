@@ -914,7 +914,10 @@ fn floatingBefore(w: *const Window, index: usize, id: Id) bool {
 }
 
 /// Write a block's display fields into an open object.
-/// Without a reported title the block's label stands in.
+/// A label someone gave the block ([givenLabel]) is its `givenName`, which names the pane while
+/// its program keeps titling the terminal (#665); `title` stays what the terminal reports,
+/// so the app still reads its signs (a Codex spinner). Without a reported title the label
+/// stands in, as `titleIsLabel`.
 fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) std.Io.Writer.Error!void {
     if (info.tab_report.title.len > 0) {
         try jw.objectField("statusTitle");
@@ -938,6 +941,10 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
     }
     const title = info.title orelse if (block) |b| b.title else "";
     const label = if (block) |b| b.label else "";
+    if (givenLabel(label)) {
+        try jw.objectField("givenName");
+        try writeString(jw, label);
+    }
     if (title.len == 0 and label.len > 0) {
         try jw.objectField("titleIsLabel");
         try jw.write(true);
@@ -956,6 +963,21 @@ fn writeBlockInfo(jw: *json.Stringify, block: ?*const Block, info: BlockInfo) st
             try jw.write(ms);
         }
     }
+}
+
+/// Whether a block's `label` is a name someone gave it (`session.set_block_label`, a
+/// `--label`), not a default: Rex's "shell", which a new terminal block starts with (#236),
+/// or one the server makes from an ID, "Block 89abcdef" (which an empty label restores) or
+/// "Window 89abcdef" (#198). The app names a pane by it (`BlockInfo.givenName`).
+pub fn givenLabel(label: []const u8) bool {
+    if (label.len == 0 or std.mem.eql(u8, label, "shell")) return false;
+    const id = if (std.mem.startsWith(u8, label, "Block ")) label["Block ".len..] else if (std.mem.startsWith(u8, label, "Window ")) label["Window ".len..] else return true;
+    if (id.len != 8) return true;
+    for (id) |c| switch (c) {
+        '0'...'9', 'a'...'f' => {},
+        else => return true,
+    };
+    return false;
 }
 
 /// The view's active window, or its first window when the view names none.
