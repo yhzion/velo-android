@@ -17474,6 +17474,8 @@ test "ports: an occupied phone port opens and stops the forward at its returned 
     try expectRefusedStream(core, &recorder, local);
     try core.forwardClose(model.str(model.get(list[0], "block")).?);
     try testing.expectEqual(@as(usize, 0), (try lastForwards(&recorder, arena.allocator())).len);
+}
+
 // ------------------------------------------------------- undo a close on the server (#631)
 //
 // A close a person made goes out with `undoable: true`: the server keeps what it closed
