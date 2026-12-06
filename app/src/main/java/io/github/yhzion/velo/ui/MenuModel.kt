@@ -363,6 +363,9 @@ sealed interface PaletteAction {
     data object ClosePane : PaletteAction
     /** Ask the server for what a person closed last back, with its programs running (#631). */
     data object UndoClose : PaletteAction
+    /** Upload a photo, or any file, from the document picker to the focused pane's host and type its path there (#656). */
+    data object InsertPhoto : PaletteAction
+    data object InsertFile : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
     /** Open copy mode on the focused pane, as its menu's Copy mode does. */
@@ -388,6 +391,15 @@ const val AddRemoteCommand = "Add Remote…"
 const val RemoveRemoteCommand = "Remove Remote…"
 const val RenameSessionCommand = "Rename Session…"
 const val RenameTabCommand = "Rename Tab…"
+/** Rex for iOS's names for the same commands. */
+const val InsertPhotoCommand = "Insert Photo…"
+const val InsertFileCommand = "Insert File…"
+/** The type an insert command asks the document picker for: an image for Insert Photo…, any document for Insert File…; null for any other command. */
+internal fun insertMime(action: PaletteAction): String? = when (action) {
+    PaletteAction.InsertPhoto -> AttachAction.Image.mime
+    PaletteAction.InsertFile -> AttachAction.File.mime
+    else -> null
+}
 /** Rex for macOS's names for the same commands (`client.prompt.previous`, `client.prompt.next`, `client.scroll.top`, `client.scroll.bottom`). */
 fun jumpLabel(to: PaneJump): String = when (to) {
     PaneJump.PromptPrevious -> "Jump to Previous Prompt"
@@ -452,6 +464,8 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
         MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
         MenuItem(PaletteAction.CopyMode, "Copy Mode", pane),
+        MenuItem(PaletteAction.InsertPhoto, InsertPhotoCommand, pane),
+        MenuItem(PaletteAction.InsertFile, InsertFileCommand, pane),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),

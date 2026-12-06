@@ -17,12 +17,16 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
+- Turn on Links and questions from Rex in Settings → Remotes to answer a Rex action's `rex.ui.pick` or `rex.ui.input` question in the command palette; it closes when another device answers first.
+- Attach several files to one Compose draft, each with its own Remove, or use Insert Photo… and Insert File… in the palette to upload one and type its path into the focused pane.
+- Put an account in a remote's address, as in `https://alice@studio.example`, to save several accounts of one machine. A server that refuses the account says why.
 
 ### Changed
 
 - When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
 - Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
+- Scanning Rex's App Store code or a Rex pairing link no longer adds a remote or gives a vague error: Velo says to scan the address code of `rex server tailscale pair`.
 ## 2.30.0 - 2026-12-06
 
 ### Added

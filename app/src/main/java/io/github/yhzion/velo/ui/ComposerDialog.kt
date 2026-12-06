@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,11 +48,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import io.github.yhzion.velo.ComposerFailure
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.MenuItem as VeloMenuItem
 import io.github.yhzion.velo.ui.theme.OverlayHost
 import io.github.yhzion.velo.ui.theme.OverlaySurface
+import io.github.yhzion.velo.ui.theme.RowIconButton
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloMenu
 import io.github.yhzion.velo.ui.theme.VeloTheme
@@ -105,12 +109,11 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
             draft.loading = false
         } else {
             // Read on selection, never as a side effect of Send. Cancel/disposal cannot dispatch a late result.
-            draft.attachment = null
-            draft.loadError = null
+            draft.removeLoadError()
             scope.launch {
                 try {
                     val file = runInterruptible(Dispatchers.IO) { context.contentResolver.loadDocument(uri) }
-                    if (draft.editable) draft.attachment = file
+                    draft.attach(file)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -123,7 +126,7 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
     }
     fun attach(action: AttachAction) {
         if (!isCurrent()) return
-        val mime = action.mime ?: return draft.removeAttachment()
+        val mime = action.mime ?: return draft.removeLoadError()
         if (draft.editable && !draft.loading) {
             draft.loading = true
             try { picker.launch(arrayOf(mime)) } catch (_: ActivityNotFoundException) {
@@ -141,8 +144,7 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
     }
     fun send() {
         if (!draft.beginSend(isCurrent())) return
-        val file = draft.attachment
-        target.conn.sendComposer(target.session, target.block, draft.text, file?.name, file?.bytes, target.epoch, draft::finish)
+        target.conn.sendComposer(target.session, target.block, draft.text, draft.attachments, target.epoch, draft::finish)
     }
     val close by rememberUpdatedState(onClose)
     LaunchedEffect(draft.sent) {
@@ -195,36 +197,48 @@ internal fun ComposerDialog(target: ComposerTarget, notificationPending: Boolean
 }
 
 /**
- * The draft's one attachment: "Attach…" until a file is chosen, then the file's name. A tap
- * opens its menu ([attachMenu]): an image or any file from the document picker, which replaces
- * the attachment, and Remove.
+ * The draft's attachments, one row each with its name and its own Remove, then "Attach…".
+ * A tap on "Attach…" opens its menu ([attachMenu]): an image or any file from the document
+ * picker, which is added after the others, and Remove for a load that failed.
  */
 @Composable
 internal fun AttachControl(draft: ComposerDraft, enabled: Boolean, onAction: (AttachAction) -> Unit) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
     var menu by remember { mutableStateOf(false) }
-    val name = draft.attachment?.name
-    val description = name?.let { "Attachment $it" }
     val color = if (enabled) c.onGlass else c.disabled
-    Box {
-        Row(
-            Modifier.fillMaxWidth().glass().clickable(enabled = enabled, role = Role.Button) { menu = true }
-                .heightIn(min = s.control).padding(horizontal = s.rowPadding)
-                .semantics(mergeDescendants = true) { if (description != null) contentDescription = description },
-            horizontalArrangement = Arrangement.spacedBy(s.rowGap), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Default.AttachFile, null, Modifier.size(s.iconSmall), tint = color)
-            Text(name ?: if (draft.loading) "Loading…" else "Attach…", Modifier.weight(1f).saidBy(description), style = VeloTheme.type.bodyStrong,
-                color = color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+    Column(verticalArrangement = Arrangement.spacedBy(s.menuPadding)) {
+        for (file in draft.attachments) {
+            val description = "Attachment ${file.name}"
+            Row(
+                Modifier.fillMaxWidth().glass().heightIn(min = s.control).padding(start = s.rowPadding)
+                    .semantics(mergeDescendants = true) { contentDescription = description },
+                horizontalArrangement = Arrangement.spacedBy(s.rowGap), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, Modifier.size(s.iconSmall), tint = color)
+                Text(file.name, Modifier.weight(1f).saidBy(description), style = VeloTheme.type.bodyStrong,
+                    color = color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                RowIconButton(Icons.Default.Close, "Remove ${file.name}", { draft.removeAttachment(file) }, enabled = enabled)
+            }
         }
-        VeloMenu(menu && enabled, onDismissRequest = { menu = false }) {
-            for (item in attachMenu(draft.removable)) {
-                VeloMenuItem(item.label, { menu = false; onAction(item.action) }, icon = when (item.action) {
-                    AttachAction.Image -> Icons.Default.Image
-                    AttachAction.File -> Icons.AutoMirrored.Filled.InsertDriveFile
-                    AttachAction.Remove -> Icons.Default.Close
-                })
+        Box {
+            Row(
+                Modifier.fillMaxWidth().glass().clickable(enabled = enabled, role = Role.Button) { menu = true }
+                    .heightIn(min = s.control).padding(horizontal = s.rowPadding),
+                horizontalArrangement = Arrangement.spacedBy(s.rowGap), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.AttachFile, null, Modifier.size(s.iconSmall), tint = color)
+                Text(if (draft.loading) "Loading…" else "Attach…", Modifier.weight(1f), style = VeloTheme.type.bodyStrong,
+                    color = color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+            VeloMenu(menu && enabled, onDismissRequest = { menu = false }) {
+                for (item in attachMenu(draft.removable)) {
+                    VeloMenuItem(item.label, { menu = false; onAction(item.action) }, icon = when (item.action) {
+                        AttachAction.Image -> Icons.Default.Image
+                        AttachAction.File -> Icons.AutoMirrored.Filled.InsertDriveFile
+                        AttachAction.Remove -> Icons.Default.Close
+                    })
+                }
             }
         }
     }
@@ -242,4 +256,94 @@ private fun SentMark(modifier: Modifier = Modifier) {
         Icon(Icons.Default.Check, null, Modifier.size(s.iconSmall), tint = c.ok)
         Text("Sent", style = VeloTheme.type.bodyStrong, color = c.text, maxLines = 1, softWrap = false)
     }
+}
+
+/**
+ * What a palette insert needs of its connection, on main: the upload notice it holds while it
+ * runs ([HostConnection.uploading] and its owner), the error notice, and the send.
+ */
+internal interface InsertHost {
+    /** Another send or upload holds the connection: an insert is refused. */
+    val busy: Boolean
+    var uploading: String?
+    var uploadOwner: Any?
+    var error: String?
+    /** [HostConnection.sendComposer] to the insert's pane; [done] runs once on main. */
+    fun send(text: String, files: List<ComposerAttachment>, done: (ComposerFailure?) -> Unit): Boolean
+}
+
+/** [target]'s connection as an [InsertHost], sending to [target]'s pane. */
+private class TargetInsertHost(private val target: ComposerTarget) : InsertHost {
+    private val conn = target.conn
+    override val busy get() = conn.uploading != null || conn.composerRunning
+    override var uploading by conn::uploading
+    override var uploadOwner by conn::uploadOwner
+    override var error by conn::error
+    override fun send(text: String, files: List<ComposerAttachment>, done: (ComposerFailure?) -> Unit) =
+        conn.sendComposer(target.session, target.block, text, files, target.epoch, done)
+}
+
+/** Insert File… and Insert Photo… of the palette (#656): the document [uri] goes to [target]'s pane, read by [resolver]. */
+internal fun insertDocument(resolver: ContentResolver, target: ComposerTarget, uri: Uri) =
+    insertDocument(TargetInsertHost(target), { resolver.loadDocument(uri) })
+
+/**
+ * Sends what [read] returns to [host]'s pane as a draft of that one file and no text, so the
+ * server types its path there; no draft opens. Main thread. The upload notice shows from the
+ * read to the end of the send. [read] runs on a worker thread; when it has not returned after
+ * [READ_LIMIT_MS], the notice ends on [main] with "Could not read the file." whether or not it
+ * ever returns, and its late result is dropped. A failed read shows its own message in the error
+ * notice; a failed send shows it with the file named. A notice taken away meanwhile (the
+ * connection was destroyed) makes the remaining steps do nothing.
+ */
+internal fun insertDocument(host: InsertHost, read: () -> ComposerAttachment, main: Handler = Handler(Looper.getMainLooper())) {
+    if (host.busy) {
+        host.error = "Another send is still in progress."
+        return
+    }
+    val owner = Any()
+    host.uploadOwner = owner
+    host.uploading = "Uploading file…"
+    fun end(error: String?) {
+        if (host.uploadOwner !== owner) return
+        host.uploadOwner = null
+        host.uploading = null
+        if (error != null) host.error = error
+    }
+    // Set and read on main only.
+    var delivered = false
+    fun deliver(result: Result<ComposerAttachment>) {
+        if (delivered) return
+        delivered = true
+        if (host.uploadOwner !== owner) return
+        result.fold(
+            onSuccess = { file ->
+                host.uploading = "Uploading ${file.name}…"
+                sendInsert(file, host::send, ::end)
+            },
+            onFailure = { e -> end(e.localizedMessage ?: INSERT_UNREADABLE) },
+        )
+    }
+    // A read that never returns would hold the notice, and refuse every later paste and insert, for good.
+    val limit = Runnable { deliver(Result.failure(IOException(INSERT_UNREADABLE))) }
+    main.postDelayed(limit, READ_LIMIT_MS)
+    Thread({
+        // Only the read runs here; the result goes back to main, which owns the connection.
+        val result = try {
+            Result.success(read())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        main.post {
+            main.removeCallbacks(limit)
+            deliver(result)
+        }
+    }, "insert-file").start()
+}
+
+private const val INSERT_UNREADABLE = "Could not read the file."
+
+/** What an insert sends through [send]: [file] alone and no text. [ended] gets the error to show, the file named, or null. */
+internal fun sendInsert(file: ComposerAttachment, send: (String, List<ComposerAttachment>, (ComposerFailure?) -> Unit) -> Boolean, ended: (String?) -> Unit) {
+    send("", listOf(file)) { failure -> ended(failure?.let { failureOf(file, it).message }) }
 }
