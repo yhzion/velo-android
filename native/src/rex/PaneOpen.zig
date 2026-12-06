@@ -1,4 +1,4 @@
-//! What opening a pane from its notification sends next (#603, from `PaneAddress.openStep`): show
+//! What opening a pane from its notification or its Activity row (#642) sends next (#603, from `PaneAddress.openStep`): show
 //! its session, show its tab, restore it from a minimized layer, undo another pane's zoom, focus it.
 //! A home-screen shortcut's opening is `Shortcut.open`; the two stay apart because they read
 //! different things. A shortcut opens a session or a tab, may be late, and offers choices for a gone

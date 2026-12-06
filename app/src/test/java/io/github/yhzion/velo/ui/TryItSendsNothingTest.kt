@@ -130,7 +130,8 @@ class TryItSendsNothingTest {
             compose.mainClock.autoAdvance = true
             compose.waitForIdle()
         }
-        // Ctrl latched, then a key that would have taken it.
+        // Ctrl tapped, then a key that would take an armed Ctrl. The core is not loaded here and no modifier rules are
+        // given, so whether Ctrl arms is not what this checks: neither key may reach the pane.
         for (key in listOf("Ctrl", "Enter")) compose.onNodeWithContentDescription(tryKeyName(key)).performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         // The taps that answer a change press the bar's Tab on their own: a feel, a loudness, a sense switched off and on.

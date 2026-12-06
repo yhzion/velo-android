@@ -79,6 +79,38 @@ internal object NativePaneOpenRules : PaneOpenRules {
     override fun open(input: PaneOpenInput): OpenPaneStep? = paneOpenStep(PaneOpenNative.open(paneOpenRequest(input)))
 }
 
+/** The core's rule for an opening made where none is passed in, as an Activity row's is (#642); a JVM test provides a fake. */
+internal val LocalPaneOpenRules = staticCompositionLocalOf<PaneOpenRules> { NativePaneOpenRules }
+
+/** How long an opening has to show and focus its pane before it is given up. */
+private const val OPEN_PANE_TIMEOUT_MS = 20_000L
+
+/**
+ * Opens [target], a pane of [conn]'s remote, as its notification and its Activity row do (#603, #642): asks the
+ * core's rule ([rules]) what to send next at each state of the remote, sends that one thing, and asks again only
+ * when the state changes, until the pane is shown and focused, is gone or [OPEN_PANE_TIMEOUT_MS] passed. So a restore
+ * is sent once its session is shown and a focus once its tab is: nothing outruns the state. Returns how it ended:
+ * [OpenPaneStep.Ready], [OpenPaneStep.Gone] (its session, tab or pane is not there any more), or null at the time's end.
+ */
+internal suspend fun openPane(target: PaneAddress, conn: HostConnection, rules: PaneOpenRules): OpenPaneStep? =
+    withTimeoutOrNull(OPEN_PANE_TIMEOUT_MS) {
+        snapshotFlow { target.openStep(conn.state, rules) }.first { step ->
+            when (step) {
+                OpenPaneStep.Ready, OpenPaneStep.Gone -> return@first true
+                OpenPaneStep.SelectSession -> conn.selectSession(target.session)
+                OpenPaneStep.Restore -> conn.op("restorePane", "session" to target.session,
+                    "window" to target.window, "block" to target.block)
+                OpenPaneStep.SelectWindow -> conn.op("selectWindow", "session" to target.session, "window" to target.window)
+                OpenPaneStep.Unzoom -> conn.state.windows.firstOrNull { it.id == target.window }?.zoomed?.let {
+                    conn.op("unzoom", "block" to it)
+                }
+                OpenPaneStep.Focus -> conn.op("focus", "block" to target.block)
+                OpenPaneStep.Wait -> Unit
+            }
+            false
+        }
+    }
+
 /**
  * Keep the current workspace (including its document picker) until the composer closes. A home-screen shortcut's
  * address (#545) waits the same way; whether [token] is one ([shortcut]) is decided where the intent was read and
@@ -192,23 +224,7 @@ internal fun paneNotificationGate(
         if (conn == null || sub == null) return@LaunchedEffect
         app.activate(remote.url)
         val target = sub.target
-        val result = withTimeoutOrNull(20_000) {
-            snapshotFlow { target.openStep(conn.state, rules) }.first { step ->
-                when (step) {
-                    OpenPaneStep.Ready, OpenPaneStep.Gone -> return@first true
-                    OpenPaneStep.SelectSession -> conn.selectSession(target.session)
-                    OpenPaneStep.Restore -> conn.op("restorePane", "session" to target.session,
-                        "window" to target.window, "block" to target.block)
-                    OpenPaneStep.SelectWindow -> conn.op("selectWindow", "session" to target.session, "window" to target.window)
-                    OpenPaneStep.Unzoom -> conn.state.windows.firstOrNull { it.id == target.window }?.zoomed?.let {
-                        conn.op("unzoom", "block" to it)
-                    }
-                    OpenPaneStep.Focus -> conn.op("focus", "block" to target.block)
-                    OpenPaneStep.Wait -> Unit
-                }
-                false
-            }
-        }
+        val result = openPane(target, conn, rules)
         opened = result == OpenPaneStep.Ready && target.isOpen(conn.state)
         failed = !opened
     }

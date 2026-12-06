@@ -39,6 +39,7 @@ class TerminalEditorInstrumentation : Instrumentation() {
                 }.exceptionOrNull()
             }
             failure?.let { throw it }
+            exerciseModifierLockReplay()
         }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
             putString("stream", result.exceptionOrNull()?.stackTraceToString() ?: "TerminalEditor regression passed")

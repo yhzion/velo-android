@@ -7,6 +7,7 @@ import android.os.VibratorManager
 import android.provider.Settings as SystemSettings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewConfiguration
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -71,6 +72,8 @@ class KeyBarFeelTest {
     private val feel = FakeKeyFeelRules()
     private val strokes = FakeKeyStrokeRules()
     private val out = RecordingHapticOutput()
+    /** The time on the clock the touches are told by ([LocalUptimeMillis]). */
+    private var now = 10_000L
 
     private val state = UiState(status = "connected", server = "velo", session = "s",
         windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "a"))))
@@ -84,7 +87,7 @@ class KeyBarFeelTest {
      * The workspace with the default keys (`/`, Ctrl, Esc, Tab, the arrows, Backspace), its haptics [output] ([out]
      * unless given) and the Haptic feedback setting [haptics].
      */
-    private fun workspace(output: (View) -> HapticOutput = { out }, haptics: Boolean = true) {
+    private fun workspace(output: (View) -> HapticOutput = { out }, haptics: Boolean = true, lockRules: ModifierLockRules = FakeModifierLockRules()) {
         val c = fakeConnection(ApplicationProvider.getApplicationContext(), state).also { conn = it }
         val app = AppController(ApplicationProvider.getApplicationContext(), FakeRailRules(), FakeRailTapJudges()::make, FakeRailShake(), FakeKeySoundCore(), FakeGlobalTabRules()).also { this.app = it }
         app.settings.saveHaptics(haptics)
@@ -94,6 +97,7 @@ class KeyBarFeelTest {
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides BoardKeyRules, LocalRemoteIconRules provides FakeRemoteIconRules.Plain,
                 LocalKeyFeelRules provides feel, LocalKeyStrokeRules provides strokes, LocalHapticOutput provides given,
+                LocalModifierLockRules provides lockRules, LocalUptimeMillis provides { now },
             ) { VeloTheme(UiSize.Medium) {
                 Workspace(app, c, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                     settingsOpen = false, onSettings = {}, onTailscale = {})
@@ -134,17 +138,24 @@ class KeyBarFeelTest {
     }
 
     @Test fun aModifierIsAskedWithItsLatchAsTheFingerLeaves() {
-        workspace()
+        workspace(lockRules = FakeModifierLockRules(timed = true))
+        val past = ViewConfiguration.getDoubleTapTimeout() + 100L
         tap("Ctrl")
+        now += past
         tap("Ctrl")
-        // Latched as the first tap's finger left: the second tap's moments carry the latch, its finger up lets it go.
+        // Latched as the first tap's finger left: the second tap, after the double-tap timeout, carries the latch, and its
+        // finger up lets it go.
         assertEquals(listOf(
             asked(KeyCapGroup.Modifier, KeyMoment.Down), asked(KeyCapGroup.Modifier, KeyMoment.Up),
             asked(KeyCapGroup.Modifier, KeyMoment.Down, true), asked(KeyCapGroup.Modifier, KeyMoment.Up, true),
         ), feel.asked)
-        // And it is free again: the next tap is asked unlatched.
+        // And it is free again: the next tap, after the timeout too, is asked unlatched.
+        now += past
         tap("Ctrl")
         assertEquals(asked(KeyCapGroup.Modifier, KeyMoment.Up), feel.asked.last())
+        // A second tap within the timeout locks it: it lands latched, and its finger's leaving is the latch, not the release.
+        tap("Ctrl")
+        assertEquals(listOf(asked(KeyCapGroup.Modifier, KeyMoment.Down, true), asked(KeyCapGroup.Modifier, KeyMoment.Up)), feel.asked.takeLast(2))
     }
 
     @Test fun aTouchTakenAwayTellsTheCancelAndSendsNothing() {

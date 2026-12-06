@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -55,6 +56,7 @@ import io.github.yhzion.velo.NativeShortcutRules
 import io.github.yhzion.velo.ShortcutTarget
 import io.github.yhzion.velo.shortcutLabels
 import io.github.yhzion.velo.PaneAddress
+import io.github.yhzion.velo.LocalPaneOpenRules
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.WindowInfo
@@ -96,6 +98,23 @@ internal fun TransferTabDialog(tabName: String, destinations: List<SessionInfo>,
     }
 }
 
+/** The question Reset Terminal asks first (#647): Cancel sends nothing, and Reset asks the server for the focused pane. */
+@Composable
+internal fun ResetTerminalDialog(onDismiss: () -> Unit, onReset: () -> Unit) {
+    VeloDialog(
+        title = ResetTerminalTitle,
+        onDismissRequest = onDismiss,
+        confirmText = ResetTerminalConfirm,
+        focusCancel = true,
+        text = ResetTerminalText,
+        tagPrefix = "reset-terminal",
+        onConfirm = {
+            onReset()
+            onDismiss()
+        },
+    )
+}
+
 /**
  * The active remote's session: [conn] is the connection the panes, key bar and palette act on.
  * [onSettings] opens the app's settings (the sidebar's gear, the palette) and [onTailscale]
@@ -114,6 +133,11 @@ internal fun Workspace(
     val s = app.settings
     val view = LocalView.current
     var sidebar by remember { mutableStateOf(false) }
+    // An Activity row's pane opens in steps, each once the remote's state shows the last (#642): that outlives the tap
+    // and the sidebar closing over it, and a row chosen meanwhile ends it.
+    val scope = rememberCoroutineScope()
+    val openRules = LocalPaneOpenRules.current
+    val activityOpener = remember(scope, openRules) { ActivityOpener(scope, openRules) }
     // State that names a tab or pane belongs to one host: a host switch starts it afresh. Only a switch
     // made on the overview's strip hands the next host's overview what it opens with (#236).
     val overviewCarry = remember { OverviewCarry() }
@@ -195,6 +219,8 @@ internal fun Workspace(
         palette = true
     }
     var confirm by remember(conn) { mutableStateOf<Confirm?>(null) }
+    // The pane Reset Terminal was chosen for in the palette; the question is asked while it is set.
+    var resetting by remember(conn) { mutableStateOf<String?>(null) }
     // However a close dialog ends (Cancel, Back, another dialog, its target gone, another host), it
     // tells whoever asked. Watched here and not where it is drawn: a screen that covers the panes
     // (a notification) leaves the dialog out for a while, and it is still open.
@@ -265,9 +291,12 @@ internal fun Workspace(
         files.activity = activity
         onDispose { if (files.activity === activity) files.activity = null }
     }
-    // The key bar's sticky keys (Ctrl, Alt) that wait for the next key. They wait for a key of
-    // this remote: they are let go when another remote is drawn, and when this screen goes.
-    var armed by remember(conn) { mutableStateOf(emptySet<String>()) }
+    // The key bar's modifiers (Ctrl, Alt, Shift), armed for the next key or locked by a double tap (#654), as the core
+    // keeps them. They are for keys of this remote: they are let go when another remote is drawn, and when this screen goes.
+    val modifierRules = LocalModifierLockRules.current
+    val uptimeMillis = LocalUptimeMillis.current
+    val doubleTapMillis = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    val modifiers = remember(conn, modifierRules, uptimeMillis, doubleTapMillis) { BarModifiers(modifierRules, uptimeMillis, doubleTapMillis) }
     val keyRules = LocalKeyLayoutRules.current
     DisposableEffect(input, conn) {
         onDispose {
@@ -755,6 +784,7 @@ internal fun Workspace(
     val overlayOpen = openLocalView != null || pendingSearch != null || activeSearch != null || pickingPane || openPaneMenu != null || railTarget != null || palette || alertTarget != null ||
         copyModeFor != null ||
         confirm != null || composer != null || renaming != null || transferring != null || adding || removing != null || keyboardPaste != null ||
+        resetting != null ||
         linkQuestion != null || forwardPort != null || files.download?.shown == true || files.question != null || overview.paneMove != null
     val canAcceptInput = keyboardPanes.isNotEmpty() && !overlayOpen
     // The workspace's touch count and whether a finger is down anywhere: every pointer of the workspace passes
@@ -807,7 +837,12 @@ internal fun Workspace(
             val live = conn.state
             panesPaused(panesHidden, paneInputPaused(live.status), shownFirstPane(live))
         }
-        input.onStickyConsumed = { armed = emptySet() }
+        // Each key sent lets the armed modifiers go; the locked ones stay for the keys after it, and the next tap is a
+        // first tap again (#654).
+        input.onStickyConsumed = {
+            modifiers.used()
+            input.stickyMeta = stickyMeta(modifiers.latched)
+        }
         input.workspaceAcceptsInput = canAcceptInput
         input.refreshEditorTarget()
         input.onPaneMenuShortcut = if (input.workspaceAcceptsInput) ({ pickingPane = true }) else null
@@ -887,6 +922,7 @@ internal fun Workspace(
             renaming != null -> renaming = null
             transferring != null -> transferring = null
             confirm != null -> confirm = null
+            resetting != null -> resetting = null
             // A sidebar that covers the panes goes before what is open behind it.
             panesHidden -> sidebar = false
             overview.isOpen -> overview.close()
@@ -987,6 +1023,13 @@ internal fun Workspace(
                         if (it.connected) showing {
                             if (it.state.session != row.session || it.state.window != row.tab) notification?.leave?.invoke()
                             it.op("selectWindow", "session" to row.session, "window" to row.tab)
+                        }()
+                    }
+                },
+                selectActivity = { remote, row, drawn ->
+                    on(remote) {
+                        if (it.connected) showing {
+                            if (activityOpener.open(it, row.session, row.tab, drawn)) notification?.leave?.invoke()
                         }()
                     }
                 },
@@ -1138,7 +1181,8 @@ internal fun Workspace(
                                     open(tapped)
                                 }
                             }
-                            CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow) {
+                            CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow,
+                                LocalPaneTapOpensKeyboard provides !s.keyboardButtonOnly) {
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
                                     grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
@@ -1219,33 +1263,34 @@ internal fun Workspace(
                     }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
                     // Keyboard settings' two-row preview (#380).
-                    KeyBar(s.keyBar, armed, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, radius = radius,
+                    KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
+                        enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
                         grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
                         // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
                         // reach the next key unseen (#380).
                         onShown = { shown ->
+                            val armed = modifiers.latched
                             if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
-                                armed = kept
-                                input.stickyMeta = stickyMeta(kept)
+                                modifiers.only(kept)
+                                input.stickyMeta = stickyMeta(modifiers.latched)
                             }
                         },
-                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches (#384, #385).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) },
+                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
+                        // locks, its release as it lets go (#384, #385, #654).
+                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
                         places = keyPlaces) { k, repeated ->
-                        keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
+                        // A modifier's tap as the core answers it, at the time its finger left.
+                        val tap = if (k in StickyKeys) modifiers.tapped(k) else null
+                        keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
                         if (k.startsWith("Macro.")) {
                             // Reserve the namespace even when a stale layout still contains a deleted macro.
                             if (!repeated) s.macros.firstOrNull { it.id == k }?.let { macro ->
-                                io.github.yhzion.velo.parseMacro(macro.source)?.let { input.sendMacro(conn, it) }
+                                io.github.yhzion.velo.parseMacro(macro.source)?.let { steps ->
+                                    if (input.sendMacro(conn, steps)) modifiers.state = modifierRules.intervened(modifiers.state)
+                                }
                             }
-                        } else if (k in StickyKeys) {
-                            val next = toggleSticky(armed, k)
-                            // Ctrl or Alt is for the key that follows it. What the keyboard composed
-                            // before goes first and without it, and the next key arrives alone ([armedLatinKey]).
-                            if (takesComposedKey(stickyMeta(next)) && !takesComposedKey(input.stickyMeta)) input.finishBarComposition()
-                            armed = next
-                            input.stickyMeta = stickyMeta(armed)
+                        } else if (tap != null) {
+                            modifiers.applyTap(tap, input)
                         } else if (k == PasteKey) {
                             // The clipboard into the pane that takes the keys, as the pane menu's Paste puts it (#219):
                             // a file as its upload, text through the paste question. An armed modifier waits for a key.
@@ -1424,6 +1469,8 @@ internal fun Workspace(
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
             acrossRemotes = acrossRemotes,
+            canClearTerminal = live.canClearTerminal,
+            canResetTerminal = live.canResetTerminal,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun runAcrossRemote(action: PaletteAction) = runAcrossRemoteAction(
@@ -1498,6 +1545,8 @@ internal fun Workspace(
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
+                PaletteAction.ClearTerminal -> pane?.let { conn.op("clearTerminal", "block" to it) }
+                PaletteAction.ResetTerminal -> pane?.let { resetting = it }
                 PaletteAction.ForwardPort -> pane?.let(::forwardPortFor)
                 PaletteAction.Settings -> {
                     // The palette's window has the focus here, so the input method ignores the hide
@@ -1567,6 +1616,15 @@ internal fun Workspace(
             c.closed()
             close(c.conn, c.target)
         }, onDismiss = { confirm = null })
+    }
+    resetting?.let { block ->
+        // Asked about the pane chosen in the palette. Once that pane is gone from the shown tab, the
+        // remote is down or its server cannot reset after all, the question ends unsent.
+        if (block !in visiblePanes || !connected || !conn.state.canResetTerminal) {
+            LaunchedEffect(block) { if (resetting == block) resetting = null }
+        } else {
+            ResetTerminalDialog(onDismiss = { resetting = null }) { conn.op("resetTerminal", "block" to block) }
+        }
     }
     files.download?.takeIf { it.shown }?.let { d ->
         val got = Formatter.formatShortFileSize(fileContext, d.received)

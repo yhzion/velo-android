@@ -1,5 +1,6 @@
 package io.github.yhzion.velo
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,6 +47,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+internal fun clientLabel(state: TailnetState, deviceName: String?, model: String): String =
+    (state as? TailnetState.Running)?.name?.substringBefore('.')?.takeIf { it.isNotBlank() }
+        ?: deviceName?.takeIf { it.isNotBlank() } ?: model
+
 /**
  * What every core of the app shares: certificates, display scale and the glyph rasterizer. The
  * display scale is the current one: the activity handles a `density` change itself, so the app
@@ -77,6 +82,7 @@ class CoreEnv(
      * link for a request that came while Velo was behind another app (#559, `UrlOpen.Gate`).
      */
     var onScreen: Boolean = false,
+    var deviceName: String? = null,
 )
 
 /**
@@ -97,7 +103,7 @@ class CoreEnv(
  * [onStatusChanged] hears each new status or failure, and the end of the first dial's wait
  * ([waitingToDial]); [onReconnect] hears each [reconnect].
  */
-class HostConnection(
+open class HostConnection(
     val url: String,
     private val env: CoreEnv,
     initiallyParked: Boolean,
@@ -254,8 +260,17 @@ class HostConnection(
     private val nativeState = StateAccumulator(::postStateRequest)
 
     private val core: Long = VeloCore.start(this, env.caDirs, env.pxPerSp)
+    private var lastClientLabel: String? = null
+
+    internal fun refreshClientLabel(state: TailnetState) {
+        val label = clientLabel(state, env.deviceName, Build.MODEL)
+        if (destroyed || label == lastClientLabel) return
+        VeloCore.clientLabel(core, label)
+        lastClientLabel = label
+    }
 
     init {
+        refreshClientLabel(Tailnet.state)
         env.fencePrefix?.let { op("fence", "prefix" to it) }
         pushSettings()
         // Bootstrap can start streams before main learns that the control link is up.
@@ -482,7 +497,7 @@ class HostConnection(
 
     // Pane views keep the connection they were made with, so their teardown may arrive after
     // the row went away: a destroyed core takes nothing.
-    fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
+    open fun key(block: String, keyCode: Int, meta: Int, unicode: Int, action: Int) {
         if (!destroyed) VeloCore.key(core, block, keyCode, meta, unicode, action)
     }
     private val shownPaneSizes = mutableStateMapOf<String, IntSize>()
@@ -640,7 +655,7 @@ class HostConnection(
     /** The keyboard's composition, drawn at the pane's cursor until committed ("" clears it). Nothing is sent. */
     fun preedit(block: String, text: String) { if (!destroyed) VeloCore.panePreedit(core, block, text) }
     /** Text typed into the pane's terminal, as from a keyboard: sent as it is, with no command built for it. */
-    fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
+    open fun sendText(block: String, text: String) = !destroyed && VeloCore.sendText(core, block, text)
     /** True when the pane's terminal has bracketed paste on: its program takes a paste as one text and runs nothing by itself. */
     fun bracketedPaste(block: String): Boolean = !destroyed && VeloCore.paneBracketedPaste(core, block)
     /** A tap at ([x], [y]) that the pane's program takes as a left click at that cell; false, with nothing sent, when it does not take the mouse. */

@@ -10,6 +10,12 @@ internal fun TerminalInputView.showTerminalKeyboard() {
     if (requestFocus()) requestKeyboard()
 }
 
+/** A pane tap may move focus without asking Android to open the keyboard (#654). */
+internal fun TerminalInputView.focusAfterPaneTap(focused: Boolean, tapOpensKeyboard: Boolean) {
+    if (!workspaceAcceptsInput) return
+    if (focused && tapOpensKeyboard) showTerminalKeyboard() else requestFocus()
+}
+
 internal fun TerminalInputView.hideTerminalKeyboard() {
     endKeyboardRequest()
     context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)

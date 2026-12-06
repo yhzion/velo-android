@@ -92,6 +92,7 @@ class TypingSettingsTest {
             CompositionLocalProvider(
                 LocalKeyLayoutRules provides BoardKeyRules, LocalReorderRules provides FakeReorderRules(), LocalTypingFeelRules provides typing,
                 LocalKeyFeelRules provides feel, LocalKeyStrokeRules provides strokes, LocalHapticOutput provides out,
+                LocalModifierLockRules provides FakeModifierLockRules(),
                 LocalUptimeMillis provides { compose.mainClock.currentTime.also { timeAsked += it } },
             ) {
                 VeloTheme(UiSize.Medium) {
