@@ -122,6 +122,9 @@ class SidebarModelTest {
         assertEquals("rex", hostName(UiState(server = "/data/user/0/io.github.yhzion.velo/files/rex.sock")))
         assertEquals("198.51.100.29", hostName(UiState(server = "http://198.51.100.29:7890")))
         assertEquals("Rex", hostName(UiState()))
+        // An address that already names the account names it once; another account is still told (#641).
+        assertEquals("alice@studio", hostName(UiState(server = "https://alice@studio.example", account = "alice")))
+        assertEquals("al@alice@studio", hostName(UiState(server = "https://alice@studio.example", account = "al")))
     }
 
     @Test

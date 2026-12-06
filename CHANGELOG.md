@@ -19,6 +19,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
 - Turn on Links and questions from Rex in Settings → Remotes to answer a Rex action's `rex.ui.pick` or `rex.ui.input` question in the command palette; it closes when another device answers first.
 - Attach several files to one Compose draft, each with its own Remove, or use Insert Photo… and Insert File… in the palette to upload one and type its path into the focused pane.
+- Put an account in a remote's address, as in `https://alice@studio.example`, to save several accounts of one machine. A server that refuses the account says why.
 
 ### Changed
 

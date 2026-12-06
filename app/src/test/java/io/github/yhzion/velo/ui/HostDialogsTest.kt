@@ -92,7 +92,7 @@ class HostDialogsTest {
         for (text in listOf(
             "https://host.example.net:", "https://host.example.net:abc", "https://host.example.net:0",
             "https://host.example.net:65536", "ftp://host.example.net", "ssh://host.example.net",
-            "https://user@host.example.net", "https:///host.example.net",
+            "https://-user@host.example.net", "https:///host.example.net",
             "host example", "unix://tmp/rex.sock", "https://[2001:db8::1",
         )) {
             val typed = RemoteAddressInput(text)
