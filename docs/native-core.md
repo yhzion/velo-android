@@ -570,12 +570,23 @@ Behaviour:
     refused command is), as it was let go: a view does not, whatever it shows, since a
     view tells of no request. Another client's box that came meanwhile is written over,
     as it is by any request sent after it.
-  - What ends what is kept. A view that floats the layer no more (minimized, gone, no
-    bounds), another session's view, or none: the box that waits is dropped, and so is a
-    box whose answer came. The request on its way is still waited for there and back,
-    because it is on its way whatever is shown, and its answer leaves nothing of a layer
-    the held view does not float. The end of the link: everything, and nothing is asked
-    again on the next one. An answer that has not come for `link_dead_ms` (50 s, after
+  - What ends what is kept. A view that does not float the layer on screen (minimized,
+    gone, no bounds), another session's view, or none: the box that waits is dropped.
+    A box whose answer came is kept with the session its request was sent in
+    (`AskedBox.session`, #618), and only a view of that session ends it: one as new as
+    the answer, or one that floats the layer no more. Another session's view, or none,
+    leaves it, because back on the session the core first shows the view its follow
+    held, which may be older than the answer: a resize let go on it before the newer view
+    came would send the place that view still has, and the server would put the layer
+    back there (#571's case after a round trip through another session). Another
+    session's view that floats the layer ends it: the layer's tab went there, and its
+    next request is that session's. The session gone from the list (destroyed, or outside
+    the fence) ends it too. Like a pane's float (#607), a box whose answer came has no
+    time of its own: the follow reads the session's view on every change, and selecting
+    the session asks for a newer one when the follow knows of it. The request on its way
+    is still waited for there and back, because it is on its way whatever is shown, and
+    its answer asks nothing of a layer the held view does not float. The end of the link:
+    everything, and nothing is asked again on the next one. An answer that has not come for `link_dead_ms` (50 s, after
     which a silent link is dropped; this one still talks, and the server answers every
     request): the layer's next `moveLayer` or `resizeLayer` finds it lost, keeps nothing
     of the layer, builds on the view and is sent at once. Should the answer come that
@@ -1217,8 +1228,8 @@ every `float` and for the float of a `minimizePane`, not the tear's alone). What
 of the pane is the wait for that request (`Wait`, which a layer's box in `Core.asked`
 keeps too: for both a view as new as the answer shows it and an answer is lost by the
 same time, #597), and the session the pane was asked in (`FloatNote`, #607): only a view
-of that session tells whether the pane floats. So the views that end the two differ:
-another session's view, or none, ends a layer's box, and not a pane's float. Only a Float
+of that session tells whether the pane floats. A layer's box keeps its session the same
+way (`AskedBox`, #618): another session's view, or none, ends neither. Only a Float
 asked in the pane's session is held back (`floatAsked`); asked in another session, where
 the pane's tab went meanwhile, it is sent and noted there.
 
