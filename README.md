@@ -19,7 +19,7 @@ Velo opens the sessions, tabs and panes of your Rex server on the phone. Above, 
 
 ## Switch panes while one fills the screen
 
-While a pane is full screen, a minimap at the end of the caption shows the tab's panes and which have news. Tap it to pick another pane, or swipe across it for the next one.
+While a pane is full screen, a minimap at the end of the caption shows the tab's panes and which have news. Tap it to pick another pane, or swipe across it for the next one. On a narrow screen, such as a folded phone, it lists the minimized panes last; one you pick opens on this phone alone, and the layout on your other devices stays as it is.
 
 <p align="center">
   <img src="docs/media/minimap.gif" width="680" alt="The game fills the screen, and a map of the tab's two panes, pacman.js and pacman, is open over it. Picking pacman.js fills the screen with the code; a swipe across the minimap brings the game back, and a tap opens the map again.">

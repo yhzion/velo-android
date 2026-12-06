@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- On a narrow screen such as a folded phone, the full-screen minimap lists minimized panes last. Picking or swiping to one opens it on this phone alone; your other devices' layout stays.
+
 ### Changed
 
 - Tabs on a Windows computer show the home folder as `~\Projects`, and titles in the sidebar, the overview and the pane caption show their Nerd Font icons, omp's task icon among them.
