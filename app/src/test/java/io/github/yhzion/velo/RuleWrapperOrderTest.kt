@@ -458,7 +458,7 @@ class RuleWrapperOrderTest {
             "ReorderNative.slot:heights" to listOf("FloatArray(rows.size) { rows[it].height }"),
             "ReorderNative.within:tops" to listOf("FloatArray(rows.size) { rows[it].top }"),
             "ReorderNative.within:heights" to listOf("FloatArray(rows.size) { rows[it].height }"),
-            "SshNative.installKey:locator" to listOf("target"),
+            "SshNative.installKeyForLogin:locator" to listOf("target"),
             "VeloCore.key:metaState" to listOf("meta"),
             "VeloCore.paneSurface:surface" to listOf("s", "null"),
             "VeloCore.paneSurface:widthPx" to listOf("w", "0"),

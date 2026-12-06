@@ -15,7 +15,7 @@
 //	int rexssh_set_identities(char *json_array_of_pem);
 //	int rexssh_generate_key(char *comment, char **pem_out, char **public_out);
 //	int rexssh_decrypt_key(char *pem, char *passphrase, char **pem_out);
-//	int rexssh_install_key(char *locator, char *public_line, int timeout_ms);
+//	int rexssh_install_key_for_login(char *locator, long long login_id, char *public_line, int timeout_ms);
 //	int rexssh_remembered(char *locator, char **json_out);
 //	int rexssh_forget_socket(char *locator);
 //	int rexssh_forget(char *locator);
@@ -142,15 +142,14 @@ func rexssh_decrypt_key(pem, passphrase *C.char, pemOut **C.char) C.int {
 	return C.int(sshexport.DecryptKeyC(in, pass, strOut(pemOut), cAlloc))
 }
 
-// rexssh_install_key appends public_line to ~/.ssh/authorized_keys on the target, once,
-// over the pool's connection, within timeout_ms (0: the pool's own limits).
+// rexssh_install_key_for_login uses only the live handshake identified by loginID.
 //
-//export rexssh_install_key
-func rexssh_install_key(locator, publicLine *C.char, timeoutMs C.int) C.int {
+//export rexssh_install_key_for_login
+func rexssh_install_key_for_login(locator *C.char, loginID C.longlong, publicLine *C.char, timeoutMs C.int) C.int {
 	if locator == nil || publicLine == nil {
 		return C.EINVAL
 	}
-	return C.int(sshExports.InstallKey(C.GoString(locator), C.GoString(publicLine), millis(timeoutMs)))
+	return C.int(sshExports.InstallKey(C.GoString(locator), int64(loginID), C.GoString(publicLine), millis(timeoutMs)))
 }
 
 // rexssh_remembered writes what the pool remembers for the target to *json_out (the caller

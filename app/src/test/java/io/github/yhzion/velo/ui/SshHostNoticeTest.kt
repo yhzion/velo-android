@@ -35,7 +35,7 @@ class SshHostNoticeTest {
         val pool = object : SshPool {
             override fun questions(): String? = null
             override fun answer(id: Long, answer: String, ok: Boolean): Boolean = error("notice sent an answer")
-            override fun installKey(target: String, publicLine: String, timeoutMs: Int): Int = error("notice installed a key")
+            override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int = error("notice installed a key")
         }
         val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()))
         val message = "Approve on your other device:\nhttps://example.org/approve"
