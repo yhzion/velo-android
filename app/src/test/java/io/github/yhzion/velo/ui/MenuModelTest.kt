@@ -153,6 +153,15 @@ class MenuModelTest {
     }
 
     @Test
+    fun thePalettesCopyModeNeedsAFocusedPaneOnALiveConnection() {
+        assertEquals("Copy Mode", paletteItems(full).single { it.action == PaletteAction.CopyMode }.label)
+        assertTrue(PaletteAction.CopyMode in full.enabled())
+        assertFalse(PaletteAction.CopyMode in full.copy(pane = false).enabled())
+        assertFalse(PaletteAction.CopyMode in full.copy(connected = false).enabled())
+        assertTrue(PaletteAction.CopyMode in full.copy(connected = false).listed())
+    }
+
+    @Test
     fun aSessionAndATabOfARemoteThatIsOfflineCannotBeRenamedOrClosed() {
         // Its rows may still be listed from before it went away; both items ask the remote.
         assertEquals(listOf(SessionAction.Rename, SessionAction.Close), sessionMenu(connected = false).map { it.action })

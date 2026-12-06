@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added

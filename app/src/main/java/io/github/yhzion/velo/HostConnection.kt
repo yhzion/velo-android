@@ -544,6 +544,8 @@ class HostConnection(
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
     fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
         !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)
+    /** Selects the pane's whole kept history and screen, in copy mode or over a finger selection (the core's copy-mode A). */
+    fun selectAll(block: String): Boolean = copyModeKey(block, android.view.KeyEvent.KEYCODE_A, false)
     /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
     fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
     fun find(block: String, needle: String, direction: Int = 0): Long =
