@@ -66,6 +66,15 @@ class ShadowVeloCore {
 
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
+        /**
+         * What `panePorts` answers, as the core's JSON does (`Core.panePorts`); null, the default, is a remote that did
+         * not answer. A test that sets it puts it back.
+         */
+        @JvmStatic var ports: String? = null
+
+        @JvmStatic @Implementation fun panePorts(core: Long, block: String): String? =
+            ports.takeIf { core == 1L && block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
+
         /** UI tests stop at JNI; test_pane exercises the same key codes on a real Ghostty history. */
         @JvmStatic @Implementation fun paneCopyModeKey(core: Long, block: String, key: Int, extend: Boolean): Boolean {
             events += "copy-mode $block $key $extend"

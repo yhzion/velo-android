@@ -50,7 +50,7 @@ class PaneCopyModeTest {
                 Box {
                     PaneMenu(window, block, { menu = false }, conn, onCopyMode = { target = it }, onAutoSplit = {}, onFind = {},
                         onNotifications = {}, onClose = {}, onCompose = { _, _ -> }, showing = { it }, keyboard = true,
-                        expanded = menu, onMoveToNewTab = {})
+                        expanded = menu, onMoveToNewTab = {}, onForwardPort = {})
                     target?.let { PaneCopyMode(conn, it, "Pane 1") { target = null } }
                 }
             }

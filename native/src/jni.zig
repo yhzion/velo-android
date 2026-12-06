@@ -479,6 +479,24 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jcl
     return c.JNI_TRUE;
 }
 
+/// panePorts(core: Long, block: String): String?
+/// Blocking: asks the terminal `block` which ports its programs listen to (`Core.panePorts`).
+/// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N}`, or
+/// `{"status":"error","code","message"}` when the server refused (a pane it no longer knows: `not_found`), nothing answered
+/// or the pane is not shown.
+export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring) callconv(.c) c.jstring {
+    const self = handleFrom(handle) orelse return null;
+    const b = Text.init(env, block) orelse return null;
+    defer b.deinit();
+    const answer = self.core.panePorts(gpa, b.bytes) catch |err| {
+        var buf: [96]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{@errorName(err)}) catch return null;
+        return jni.newString(gpa, env, text);
+    };
+    defer gpa.free(answer);
+    return jni.newString(gpa, env, answer);
+}
+
 /// key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
 export fn Java_io_github_yhzion_velo_core_VeloCore_key(
     env: Env,

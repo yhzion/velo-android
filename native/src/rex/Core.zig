@@ -1180,11 +1180,15 @@ const Ask = struct {
     address: ?[]u8 = null,
     /// The answer as JSON text; null when the server refused the request.
     payload: ?[]u8 = null,
+    take_ports: bool = false,
+    reply_arena: ?std.heap.ArenaAllocator = null,
+    ports_payload: ?json.Value = null,
     /// Why the server refused it.
     code: ?[]u8 = null,
     message: ?[]u8 = null,
 
     fn deinit(self: *Ask, gpa: Allocator) void {
+        if (self.reply_arena) |*arena| arena.deinit();
         if (self.payload) |p| gpa.free(p);
         if (self.address) |a| gpa.free(a);
         if (self.code) |c| gpa.free(c);
@@ -1835,7 +1839,7 @@ pub const Core = struct {
         self.lock.lock();
         defer self.release();
         if (self.quit) return;
-        self.heard(incoming);
+        self.heard(incoming, &arena);
     }
 
     /// A control message came: the link is alive, and the message is handled. An answer is
@@ -1843,12 +1847,18 @@ pub const Core = struct {
     /// before it (`Awaited.after_ms`, #600, #602); past its time the writer is woken to time
     /// the rest: the writer alone gives a request up (`watchLink`). Only the requests on
     /// their way are looked at (`awaited`, #613).
-    fn heard(self: *Core, incoming: protocol.Incoming) void {
+    fn heard(self: *Core, incoming: protocol.Incoming, arena: *std.heap.ArenaAllocator) void {
         const now = ds.nowMs(self.io);
         self.last_rx_ms = now;
         self.probed = false;
         if (incoming == .response) {
             const id = incoming.response.id;
+            // Transfer the parsed message intact. No serialization or join under the mutex.
+            if (self.pending.get(id)) |pending| if (pending == .ask and pending.ask.take_ports and incoming.response.err == null) {
+                pending.ask.reply_arena = arena.*;
+                pending.ask.ports_payload = incoming.response.payload;
+                arena.* = .init(self.gpa);
+            };
             _ = self.awaited.swapRemove(id);
             var wake = false;
             for (self.awaited.values()) |*wait| {
@@ -3437,6 +3447,7 @@ pub const Core = struct {
     /// or when `stop` is set.
     fn ask(self: *Core, a: *Ask, method: []const u8, payload: []u8, stop: ?*const bool, wait_ms: i64) !void {
         a.deinit(self.gpa);
+        a.take_ports = std.mem.eql(u8, method, protocol.methods.terminalPorts);
         a.id = self.next_id;
         if (!self.sendRequest(method, payload, .{ .ask = a })) return error.NotConnected;
         // An answer that comes after the wait gave up finds no request to match.
@@ -3468,10 +3479,14 @@ pub const Core = struct {
     pub fn forwardOpen(self: *Core, gpa: Allocator, block: []const u8, host: []const u8, port: u16) ![]u8 {
         const session = while (true) {
             self.lock.lock();
+            errdefer self.lock.unlock();
+            if (self.shownEntry(block) == null) return error.UnknownBlock;
+            if (!self.ready) return error.NotConnected;
             if (self.findForward(host, port)) |f| {
                 if (!f.gone) {
-                    defer self.lock.unlock();
-                    return forwardAnswer(gpa, f.local_port);
+                    const result = try forwardAnswer(gpa, f.local_port);
+                    self.lock.unlock();
+                    return result;
                 }
                 // Its block is gone: it gives its port back first.
                 self.removeForward(f);
@@ -3479,10 +3494,9 @@ pub const Core = struct {
                 self.endForward(f);
                 continue;
             }
-            defer self.lock.unlock();
-            if (self.shownEntry(block) == null) return error.UnknownBlock;
-            if (!self.ready) return error.NotConnected;
-            break try self.gpa.dupe(u8, self.selected orelse return error.NotConnected);
+            const selected = try self.gpa.dupe(u8, self.selected orelse return error.NotConnected);
+            self.lock.unlock();
+            break selected;
         };
         var session_owned = true;
         defer if (session_owned) self.gpa.free(session);
@@ -3540,6 +3554,32 @@ pub const Core = struct {
         try fwd.tasks.concurrent(self.io, acceptForwarded, .{ self, fwd });
         self.dirty = true;
         return forwardAnswer(gpa, local_port);
+    }
+
+    /// Blocking, on an app thread: asks the terminal `block`, a pane of the selected session, for
+    /// the ports its programs listen to (`com.superlogical.terminal.ports`, #633) and answers as
+    /// JSON: `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],
+    /// "total":N}`, as `protocol.portsAnswer` reads the reply, or `{"status":"error","code",
+    /// "message"}` when the server refused (a pane it no longer knows: `not_found`) or nothing
+    /// answered. The list is read each time the app asks; `ports_changed` is not followed. The
+    /// lock is held for the question alone: the reply is read and written without it, so the
+    /// control thread goes on while a long one is parsed.
+    pub fn panePorts(self: *Core, gpa: Allocator, block: []const u8) ![]u8 {
+        var asked: Ask = .{};
+        defer asked.deinit(self.gpa);
+        {
+            self.lock.lock();
+            defer self.release();
+            if (self.shownEntry(block) == null) return error.UnknownBlock;
+            if (!self.ready) return error.NotConnected;
+            const session = try self.gpa.dupe(u8, self.selected orelse return error.NotConnected);
+            defer self.gpa.free(session);
+            try self.ask(&asked, protocol.methods.terminalPorts, try protocol.blockCall(self.gpa, session, block), null, ticket_wait_ms);
+        }
+        // The reply is this thread's alone: its request left `pending` inside `ask`.
+        if (asked.code) |code| return forwardRefusal(gpa, code, asked.message orelse "");
+        const reply = asked.ports_payload orelse return forwardRefusal(gpa, "invalid", "Velo could not read the remote's answer.");
+        return json.Stringify.valueAlloc(gpa, protocol.portsAnswer(asked.reply_arena.?.allocator(), reply), .{});
     }
 
     /// Blocking, on an app thread: ends the forward of the tunnel block `block`, its
@@ -4419,7 +4459,7 @@ pub const Core = struct {
                 self.lock.unlock();
                 return got_ready;
             }
-            self.heard(incoming);
+            self.heard(incoming, &arena);
             got_ready = got_ready or self.ready;
             const drop = self.drop_link;
             if (drop) {
@@ -5082,9 +5122,11 @@ pub const Core = struct {
             },
             .ask => |a| {
                 if (err) |e| {
-                    a.code = gpa.dupe(u8, e.code) catch null;
-                    a.message = gpa.dupe(u8, e.message) catch null;
-                } else {
+                    const code = if (a.take_ports and e.code.len > 128) "invalid" else e.code;
+                    const message = if (a.take_ports and e.message.len > 512) "" else e.message;
+                    a.code = gpa.dupe(u8, code) catch null;
+                    a.message = gpa.dupe(u8, message) catch null;
+                } else if (!a.take_ports) {
                     a.payload = json.Stringify.valueAlloc(gpa, payload orelse .null, .{}) catch null;
                 }
                 // The address this answer came from, kept with it: a ticket in it was

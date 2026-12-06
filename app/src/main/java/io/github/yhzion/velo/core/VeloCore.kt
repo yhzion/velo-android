@@ -71,6 +71,8 @@ object VeloCore {
     @JvmStatic external fun forwardClose(core: Long, block: String)
     /** Blocking: closes the tunnel blocks this client left behind; false when it could not look. */
     @JvmStatic external fun forwardSweep(core: Long): Boolean
+    /** Blocking: asks the programs of the pane [block] which ports they listen to (`Core.panePorts`); answers JSON. */
+    @JvmStatic external fun panePorts(core: Long, block: String): String?
     @JvmStatic external fun paneLink(core: Long, block: String, x: Float, y: Float): String?
     @JvmStatic external fun paneMarkLink(core: Long, block: String, x: Float, y: Float): Boolean
     @JvmStatic external fun paneUnmarkLink(core: Long, block: String)

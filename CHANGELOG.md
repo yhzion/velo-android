@@ -6,6 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- A pane's menu and the palette have **Forward Port…**: it lists the ports the pane's programs listen on, and the one you pick is forwarded as a tapped `localhost` link is.
 - Settings › Appearance › Improve text contrast, on by default: text too close to its background in color is lightened or darkened until it reads.
 
 ### Changed
