@@ -1257,7 +1257,10 @@ internal fun Workspace(
                 CaptionPlace({ squeezed && captionGaveWay || hingeSqueezed && captionGaveWayUnderHinge }) {
                     ShownCaption(conn, connected, host = hostLabel,
                         modifier = Modifier.onSizeChanged { captionRoom.intValue = it.height }.then(captionSlot(gap)),
-                        compact = compactStyle, notification = notification)
+                        compact = compactStyle, notification = notification,
+                        // On a narrow screen (a folded phone, a split-screen half) the minimap lists the minimized panes too, opened on this device alone (#667).
+                        minimized = if (compact) minimizedTerminals else emptyList(), local = openLocalView,
+                        viewLocal = { localView = it })
                 }
                 if (keyBarShown) {
                     // The key sounds' stream is open only while a key bar is on screen (#385).
@@ -1770,6 +1773,7 @@ private data class UploadToastKey(val said: String)
 @Composable
 private fun ShownCaption(
     conn: HostConnection, connected: Boolean, host: String, modifier: Modifier, compact: Boolean, notification: PaneNotificationGate?,
+    minimized: List<String>, local: String?, viewLocal: (String?) -> Unit,
 ) {
     // Derived: a title that leaves the tab's row as it was (a tab named by its label) composes nothing again.
     val row by remember(conn) {
@@ -1777,13 +1781,14 @@ private fun ShownCaption(
     }
     // The zoomed tab's minimap (#141). One `zoom` switches: the server focuses the pane, which ends the old zoom,
     // and zooms it in the same call, so the split tab is never shown between them. It holds no pane's name, so a
-    // hidden pane's new title composes nothing; the open picker reads the names.
+    // hidden pane's new title composes nothing; the open picker reads the names. The [minimized] panes it lists open
+    // as the [local] view instead, with nothing sent ([chooseZoomed]).
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val zoom by remember(conn, connected, rtl) {
+    val zoom by remember(conn, connected, rtl, minimized, local) {
         derivedStateOf {
             conn.state.let { s ->
                 shownWindow(s)?.let { w ->
-                    zoomMap(w, rtl) { block -> conn.activityReadState.activity(w.paneRow(s, s.session.orEmpty(), block), connected).badge }
+                    zoomMap(w, rtl, minimized, local) { block -> conn.activityReadState.activity(w.paneRow(s, s.session.orEmpty(), block), connected).badge }
                 }
             }
         }
@@ -1791,7 +1796,9 @@ private fun ShownCaption(
     PaneCaption(row, connected, conn.activityReadState, host = host, modifier = modifier, compact = compact,
         zoom = zoom, paneName = { block -> conn.state.let { s -> shownWindow(s)?.let { zoomPaneName(s, it, block) }.orEmpty() } },
         // A zoom moves the focus, so it leaves the pane a notification opened, as a tap on another pane does.
-        onZoom = { notification?.leave?.invoke(); conn.op("zoom", "block" to it) })
+        onZoom = { block ->
+            zoom?.let { map -> chooseZoomed(map, block, viewLocal) { notification?.leave?.invoke(); conn.op("zoom", "block" to it) } }
+        })
 }
 
 /**
