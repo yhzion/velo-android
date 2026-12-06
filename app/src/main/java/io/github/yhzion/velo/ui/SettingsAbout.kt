@@ -14,6 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import io.github.yhzion.velo.core.ReportDevice
+import io.github.yhzion.velo.core.debugInfo
+import io.github.yhzion.velo.core.versionInfo
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Text
@@ -57,9 +65,14 @@ private const val LICENSES_SUMMARY = "Fonts, core, network"
  * licenses; the source; and that Velo is not the Rex authors'.
  */
 @Composable
-internal fun AboutSettings(openUpdates: () -> Unit, openLicenses: () -> Unit) {
+internal fun AboutSettings(host: SettingsHost, openUpdates: () -> Unit, openLicenses: () -> Unit) {
     val context = LocalContext.current
     val info = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
+    val clipboard = LocalClipboardManager.current
+    fun copy(text: String, confirmation: String) {
+        clipboard.setText(AnnotatedString(text))
+        Toast.makeText(context, confirmation, Toast.LENGTH_SHORT).show()
+    }
     val name = remember(context) { context.applicationInfo.loadLabel(context.packageManager).toString() }
     val status = rememberUpdateStatus()
     val installed = rememberInstalledCode()
@@ -107,6 +120,15 @@ internal fun AboutSettings(openUpdates: () -> Unit, openLicenses: () -> Unit) {
                 },
                 tag = "about-source", spacing = VeloTheme.medium(10.dp), icon = Icons.AutoMirrored.Filled.OpenInNew,
             )
+            GroupDivider()
+            NavigationRow("Copy version info", {
+                copy(versionInfo(info.versionName, info.longVersionCode, host.reportRemotes()), "Version info copied")
+            }, Modifier.testTag("about-copy-version"), icon = Icons.Default.ContentCopy)
+            GroupDivider()
+            NavigationRow("Copy debug info", {
+                val device = ReportDevice(Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT)
+                copy(debugInfo(info.versionName, info.longVersionCode, host.reportRemotes(), device), "Debug info copied")
+            }, Modifier.testTag("about-copy-debug"), icon = Icons.Default.ContentCopy)
         }
         // No browser took the page: its address, to open elsewhere.
         if (unopened) SelectionContainer { Text("Open in a browser: $SOURCE_URL", style = type.caption, color = c.secondary) }

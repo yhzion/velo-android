@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Remote Details shows when a connection last ended and why. Settings › About can copy version or debug info without remote names or addresses.
+
 ## 2.28.0 - 2026-12-06
 
 ### Added

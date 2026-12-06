@@ -17,6 +17,8 @@ import io.github.yhzion.velo.Tailnet
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.TerminalFont
 import io.github.yhzion.velo.core.ForwardInfo
+import io.github.yhzion.velo.core.ConnectionEnds
+import io.github.yhzion.velo.core.ReportRemote
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.readNotice
 import io.github.yhzion.velo.updates.AppRelease
@@ -88,6 +90,7 @@ internal interface SettingsHost {
     @Composable fun RemoteDetails(remote: Remote, onDismiss: () -> Unit)
     /** The Rex server of [remote] against the latest Stable (#620), as it is now or as last seen; null when it never said. */
     fun remoteServer(remote: Remote): RemoteServer? = null
+    fun reportRemotes(): List<ReportRemote> = saved.map { ReportRemote(remoteServer(it)?.seen?.version, null, null) }
     /** Velo checks its own update automatically, and reads the latest Rex Stable with it (#620). */
     val checksUpdates: Boolean get() = true
     /** When [epochMs] was, as the phone says a past time ("2 days ago"). */
@@ -166,6 +169,13 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) = RemoteDetailsPanel(app, remote, onDismiss)
     override fun remoteServer(remote: Remote) = app.rexServers.server(remote.id, app.connectionOf(remote)?.steady)
+    override fun reportRemotes() = saved.map { remote ->
+        val conn = app.connectionOf(remote)
+        val end = ConnectionEnds[remote.url]
+        val state = conn?.steady
+        val version = state?.serverVersion ?: app.rexServers.kept(remote.id)?.version
+        ReportRemote(version, state?.controlApiRevision ?: end?.negotiatedRevision, ConnectionEnds.lastError(remote.url))
+    }
     override val checksUpdates get() = UpdateSettings.automatic(appContext)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
