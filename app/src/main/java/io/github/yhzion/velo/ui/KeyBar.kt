@@ -145,6 +145,9 @@ interface ModifierLockRules {
     /** [state] after a key used the modifiers: the armed ones let go, the locked ones stay. */
     fun used(state: ModifierState): ModifierState
 
+    /** A key with its own modifiers was sent. Keep the holds, but end the double tap. */
+    fun intervened(state: ModifierState): ModifierState
+
     /** [state] with only the modifiers of [keys] kept, armed or locked: a layout that no longer shows one lets it go (#380). */
     fun only(state: ModifierState, keys: Set<String>): ModifierState
 }
@@ -155,6 +158,8 @@ object NativeModifierLockRules : ModifierLockRules {
         ModifierState(VeloCore.modifierTap(state.code, ModifierCodes[key] ?: -1, downMillis, upMillis, doubleTapMillis))
 
     override fun used(state: ModifierState) = ModifierState(VeloCore.modifierUsed(state.code))
+
+    override fun intervened(state: ModifierState) = ModifierState(VeloCore.modifierIntervened(state.code))
 
     override fun only(state: ModifierState, keys: Set<String>) =
         ModifierState(VeloCore.modifierOnly(state.code, keys.fold(0) { bits, key -> ModifierCodes[key]?.let { bits or (1 shl it) } ?: bits }))
@@ -211,6 +216,14 @@ internal class BarModifiers(private val rules: ModifierLockRules, private val no
         val down = pressed.remove(key)
         val up = lifted.remove(key) ?: return now().let { rules.tap(state, key, it, it, doubleTapMillis) }
         return rules.tap(state, key, down ?: up, up, doubleTapMillis)
+    }
+
+    /** Apply the tap to both the bar and the live editor; send any earlier composition before arming. */
+    fun applyTap(tap: ModifierState, input: TerminalInputView) {
+        val meta = stickyMeta(tap.latched)
+        if (takesComposedKey(meta) && !takesComposedKey(input.stickyMeta)) input.finishBarComposition()
+        state = tap
+        input.stickyMeta = meta
     }
 
     /** A key used the modifiers: the armed ones let go, the locked ones stay. */

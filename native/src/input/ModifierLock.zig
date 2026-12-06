@@ -76,15 +76,20 @@ pub fn tap(s: State, key: Key, down_ms: i64, up_ms: i64, timeout_ms: i64) State 
     return next;
 }
 
+/// Any intervening key ends a possible double tap. A macro uses its own modifiers, so this
+/// alone is its transition: the holds still belong to the next ordinary key.
+pub fn intervened(s: State) State {
+    return .{ .holds = s.holds };
+}
+
 /// The modifiers after a key used them: the armed ones let go, the locked ones stay. A tap after
 /// it is a first tap again: Ctrl, C and Ctrl soon after arms Ctrl for the next key, and locks
 /// nothing.
 pub fn used(s: State) State {
-    var next = s;
+    var next = intervened(s);
     for (&next.holds) |*h| {
         if (h.* == .armed) h.* = .idle;
     }
-    next.first = null;
     return next;
 }
 
@@ -229,6 +234,15 @@ test "ModifierLock: a key between two taps makes the second a first tap" {
     // Ctrl, C, and Ctrl again soon after: Ctrl is armed for the next key, not locked.
     s = at(s, .ctrl, 150);
     try expectHolds(.armed, .idle, .idle, s);
+}
+
+test "ModifierLock: an intervening macro breaks the double tap without consuming any holds" {
+    const locked_alt = at(at(.{}, .alt, 0), .alt, 50);
+    const armed_ctrl = at(locked_alt, .ctrl, 100);
+    const after_macro = intervened(armed_ctrl);
+    try expectHolds(.armed, .locked, .idle, after_macro);
+    // A single tap on an armed Ctrl releases it. Without the break it would lock instead.
+    try testing.expectEqual(Hold.idle, at(after_macro, .ctrl, 150).of(.ctrl));
 }
 
 test "ModifierLock: a tap on a locked modifier unlocks it, and begins no double tap" {

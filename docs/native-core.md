@@ -1889,17 +1889,18 @@ and the timeout. Its tests are in the file
   first of a double tap. A tap that locks or unlocks begins none.
 - `used(state) State`: a key used the modifiers: the armed ones let go, the locked ones stay, and
   the next tap is a first tap (Ctrl, C and Ctrl again soon after arms Ctrl and locks nothing).
+- `intervened(state) State`: a macro sent its own keys. End the double tap but keep every hold.
 - `only(state, keep) State`: a layout that no longer shows a modifier lets it go, armed or locked.
 
 JNI (on `object VeloCore`, in `jni.zig`; they need no core): `modifierTap(state: Long, key: Int,
-downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long`, `modifierUsed(state: Long): Long` and
+downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long`, `modifierUsed(state: Long): Long`, `modifierIntervened(state: Long): Long` and
 `modifierOnly(state: Long, keys: Int): Long`. A state crosses as `pack` gives it: each modifier's
 hold in two bits from bit 2 × its code, the last tap's modifier code plus one in bits 6-7 (0 for
 none) and the time its finger left from bit 8; a set of modifiers as the bits of their codes. The
 app keeps a bar's state in `ui.BarModifiers` (`ModifierLockRules`, `NativeModifierLockRules`,
 `LocalModifierLockRules`, `ModifierState`), which times a tap as its finger lands and leaves and
 hands the next key's meta state to `TerminalInputView.stickyMeta`; every key the bar or a keyboard
-sends calls `used`, with a modifier or without (`TerminalInputView.onStickyConsumed`). A JVM test passes
+sends ends a possible double tap (`used` for ordinary keys, `intervened` for macros). A JVM test passes
 `FakeModifierLockRules`.
 
 ## `input/KeyFeel.zig` (Input)
@@ -2571,7 +2572,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
-`Java_io_github_yhzion_velo_core_VeloCore_{modifierTap,modifierUsed,modifierOnly}` (`input/ModifierLock.zig`; on
+`Java_io_github_yhzion_velo_core_VeloCore_{modifierTap,modifierUsed,modifierIntervened,modifierOnly}` (`input/ModifierLock.zig`; on
 Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),

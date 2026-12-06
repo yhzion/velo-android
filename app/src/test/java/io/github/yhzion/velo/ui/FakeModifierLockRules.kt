@@ -54,6 +54,8 @@ class FakeModifierLockRules(
         return modifierState(locked = state.locked)
     }
 
+    override fun intervened(state: ModifierState) = modifierState(state.latched - state.locked, state.locked)
+
     override fun only(state: ModifierState, keys: Set<String>): ModifierState =
         modifierState((state.latched - state.locked) intersect keys, state.locked intersect keys)
 }

@@ -1251,14 +1251,12 @@ internal fun Workspace(
                         if (k.startsWith("Macro.")) {
                             // Reserve the namespace even when a stale layout still contains a deleted macro.
                             if (!repeated) s.macros.firstOrNull { it.id == k }?.let { macro ->
-                                io.github.yhzion.velo.parseMacro(macro.source)?.let { input.sendMacro(conn, it) }
+                                io.github.yhzion.velo.parseMacro(macro.source)?.let { steps ->
+                                    if (input.sendMacro(conn, steps)) modifiers.state = modifierRules.intervened(modifiers.state)
+                                }
                             }
                         } else if (tap != null) {
-                            // Ctrl or Alt is for the key that follows it. What the keyboard composed
-                            // before goes first and without it, and the next key arrives alone ([armedLatinKey]).
-                            if (takesComposedKey(stickyMeta(tap.latched)) && !takesComposedKey(input.stickyMeta)) input.finishBarComposition()
-                            modifiers.state = tap
-                            input.stickyMeta = stickyMeta(tap.latched)
+                            modifiers.applyTap(tap, input)
                         } else if (k == PasteKey) {
                             // The clipboard into the pane that takes the keys, as the pane menu's Paste puts it (#219):
                             // a file as its upload, text through the paste question. An armed modifier waits for a key.

@@ -1226,18 +1226,18 @@ class TerminalInputView(context: Context) : View(context) {
     }
 
     /** Macro steps own their modifiers. Leave the bar latch alone for the next ordinary key. */
-    internal fun sendMacro(host: HostConnection, steps: List<io.github.yhzion.velo.MacroStep>) {
-        val block = target() ?: return
-        val session = host.state.session ?: return
+    internal fun sendMacro(host: HostConnection, steps: List<io.github.yhzion.velo.MacroStep>): Boolean {
+        val block = target() ?: return false
+        val session = host.state.session ?: return false
         // A key bar tap doesn't require the hidden IME view to have keyboard focus.
         fun writable() = activityResumed && workspaceAcceptsInput && hasWindowFocus() && !pasteAsking &&
             connection === host && editorConnection === host && editorBlock == block && target() == block &&
             host.connected && !host.composerRunning && host.state.session == session
-        if (!writable()) return
+        if (!writable()) return false
         val epoch = host.composerTarget(session, block)
-        if (epoch == 0L || finishBarComposition()) return
+        if (epoch == 0L || finishBarComposition()) return false
         forgetImeContext()
-        dispatchMacro(steps, { writable() && host.composerTarget(session, block) == epoch },
+        return dispatchMacro(steps, { writable() && host.composerTarget(session, block) == epoch },
             text = { host.sendText(block, it) },
             key = { code, meta, unicode, action -> host.key(block, code, meta, unicode, action) })
     }

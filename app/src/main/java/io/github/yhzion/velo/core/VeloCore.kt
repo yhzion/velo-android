@@ -38,6 +38,8 @@ object VeloCore {
     @JvmStatic external fun modifierTap(state: Long, key: Int, downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long
     /** The modifiers [state] after a key used them: the armed ones let go, the locked ones stay. */
     @JvmStatic external fun modifierUsed(state: Long): Long
+    /** A macro sent its own keys: end the double tap without consuming the bar's holds. */
+    @JvmStatic external fun modifierIntervened(state: Long): Long
     /** The modifiers [state] with only those of [keys] kept: the bit of each one's code. */
     @JvmStatic external fun modifierOnly(state: Long, keys: Int): Long
     @JvmStatic external fun requestState(core: Long)

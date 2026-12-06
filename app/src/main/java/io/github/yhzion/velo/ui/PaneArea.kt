@@ -587,9 +587,7 @@ private fun PaneCard(
                 }
                 v.onTap = {
                     onFocus(block)
-                    if (input.workspaceAcceptsInput) {
-                        if (focused && tapOpensKeyboard) input.showTerminalKeyboard() else input.requestFocus()
-                    }
+                    input.focusAfterPaneTap(focused, tapOpensKeyboard)
                 }
                 // The app's run of tap gestures: it counts only on the pane that takes keys.
                 v.taps = input.taps
