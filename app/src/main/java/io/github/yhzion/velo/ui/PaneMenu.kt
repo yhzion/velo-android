@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +69,8 @@ internal fun PaneMenu(
     val zoomed = window.zoomed == block
     // Without the titles ([HostConnection.steady]), which the menu does not show: a new one does not compose it again.
     val session = conn.steady.session
+    val mutedTabs = conn.store.mutedTabs
+    val muted = mutedTabs.isMuted(conn.url, window.id)
     val canCompose = expanded && session != null && conn.steady.showsComposerPane(session, block)
     // Kept by the menu, which stays open (unseen) while it asks; closing the menu, or another pane, ends the question.
     var pasteAsked by remember(block, expanded) { mutableStateOf<PasteAsked?>(null) }
@@ -85,6 +89,8 @@ internal fun PaneMenu(
             session?.let { conn.activityReadState.manual.mark(UnreadTarget(it, window.id, block)) }
             onDismiss()
         }
+        PaneAction.Mute -> { mutedTabs.mute(conn.url, window.id); onDismiss() }
+        PaneAction.Unmute -> { mutedTabs.unmute(conn.url, window.id); onDismiss() }
         PaneAction.Copy -> act { copyPane(context, conn, block) }
         // What the keyboard composes goes first ([TerminalInputView.finishCompositionBeforePaste]); a keyboard
         // paste that waits for its question keeps the pane, and the menu only closes.
@@ -123,7 +129,8 @@ internal fun PaneMenu(
         val items = paneMenu(floating, zoomed, panes.size, canCompose, window.layout != null, minimized = window.minimized,
             connected = connected, canMoveToNewTab = canMoveToNewTab(window, block),
             canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block),
-            tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null, tunnels = conn.steady.canForwardPorts())
+            tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null,
+            tunnels = conn.steady.canForwardPorts(), muted = muted)
         Text("Split", Modifier.padding(horizontal = VeloTheme.sizes.rowPadding), style = VeloTheme.type.caption)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (direction in listOf(PaneSplit.Left, PaneSplit.Right, PaneSplit.Above, PaneSplit.Below, PaneSplit.Auto)) {
@@ -217,6 +224,8 @@ private val PaneAction.icon
         PaneAction.Restore -> Icons.Default.FullscreenExit
         PaneAction.Balance -> Icons.Default.GridView
         PaneAction.MarkUnread -> Icons.Default.MarkEmailUnread
+        PaneAction.Mute -> Icons.AutoMirrored.Filled.VolumeOff
+        PaneAction.Unmute -> Icons.AutoMirrored.Filled.VolumeUp
         PaneAction.Copy -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
         PaneAction.ForwardPort -> Icons.Default.SettingsEthernet

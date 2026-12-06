@@ -121,6 +121,8 @@ class HostConnection(
     private val coreLock = Any()
     /** True while the first dial waits (for the node, or the SSH pool, to start): nothing dials yet. */
     val waitingToDial: Boolean get() = waiting
+    /** The app's store of saved remotes ([CoreEnv.store]): the tabs muted on this remote are kept in it (#644). */
+    val store: HostStore get() = env.store
     /** Receives each pane-watch report the core delivers, decoded, on the main thread ([onPaneReport]); a program's copy goes to [receiveProgramCopy]. Its owner sets it before the panes are watched. */
     internal var receivePaneReport: (HostConnection, PaneReport) -> Unit = { _, _ -> }
 

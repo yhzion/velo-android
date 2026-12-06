@@ -52,6 +52,7 @@ import io.github.yhzion.velo.LicenseComponent
 import io.github.yhzion.velo.LicenseGroup
 import io.github.yhzion.velo.OpenSourceLicenses
 import io.github.yhzion.velo.PaneNotifications
+import io.github.yhzion.velo.HostStore
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.SshSecrets
 import io.github.yhzion.velo.TailnetState
@@ -107,7 +108,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     /** The key sounds the Keyboard page's Typing group gets: they record, and the phone rings unless a scene says otherwise. */
     override val typingSounds = RecordingTypingSounds(AudioManager.RINGER_MODE_NORMAL)
     override var shakeSensor = 1
-    override val notifications = PaneNotifications(context)
+    override val notifications = PaneNotifications(context, HostStore(context.getSharedPreferences("fidelity-settings", Context.MODE_PRIVATE)))
     override val background = BackgroundConnection(context)
     override var saved: List<Remote> = emptyList()
     override fun forwards(remote: Remote) = emptyList<ForwardInfo>()
