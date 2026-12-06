@@ -2,18 +2,26 @@ package io.github.yhzion.velo.ui
 
 import android.view.KeyEvent
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -24,25 +32,57 @@ import io.github.yhzion.velo.ui.theme.OverlaySurface
 import io.github.yhzion.velo.ui.theme.RowIconButton
 import io.github.yhzion.velo.ui.theme.VeloTheme
 
-/** Only this window handles copy-mode keys. The terminal keeps its IME target but has no writable editor. */
+/**
+ * Only this window handles copy-mode keys. The terminal keeps its IME target but has no writable editor.
+ * `/` opens the pane's search in a window of its own, which takes the keyboard; the match it moves to is the
+ * copy-mode cursor (the core's rule). Esc closes the search back to copy mode, and Esc again leaves it.
+ */
 @Composable
 internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, close: () -> Unit) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
+    var searching by remember { mutableStateOf(false) }
+    // The key whose press was `/`: its release opens the search, whatever Shift is doing by then.
+    var slashKey by remember { mutableIntStateOf(KeyEvent.KEYCODE_UNKNOWN) }
     fun copy() = copyToClipboard(context, conn.selectedText(block))
+    fun selectAll() { conn.selectAll(block) }
     DisposableEffect(conn, block) {
         conn.copyModeKey(block, KeyEvent.KEYCODE_UNKNOWN, false)
         onDispose { conn.copyModeKey(block, KeyEvent.KEYCODE_ESCAPE, false) }
     }
+    if (searching) {
+        OverlayHost({ searching = false }, dims = false) {
+            OverlaySurface(Modifier.align(Alignment.TopCenter)) {
+                Box(Modifier.padding(horizontal = VeloTheme.sizes.overlayPadding)) {
+                    PaneSearchBar(conn, block, label) { searching = false }
+                }
+            }
+        }
+        return
+    }
     OverlayHost(close, keepImeTarget = true, dims = false) {
         OverlaySurface(Modifier.align(Alignment.BottomCenter).onPreviewKeyEvent {
             val key = it.nativeKeyEvent
+            if (key.action == KeyEvent.ACTION_UP && key.keyCode == slashKey) {
+                slashKey = KeyEvent.KEYCODE_UNKNOWN
+                searching = true
+                return@onPreviewKeyEvent true
+            }
+            if (key.action == KeyEvent.ACTION_DOWN && !key.isCtrlPressed && !key.isAltPressed &&
+                (key.keyCode == KeyEvent.KEYCODE_SLASH && !key.isShiftPressed || key.unicodeChar == '/'.code)) {
+                slashKey = key.keyCode
+                return@onPreviewKeyEvent true
+            }
             when (key.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
                 KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_MOVE_END -> {
                     if (key.action == KeyEvent.ACTION_DOWN) conn.copyModeKey(block, key.keyCode, key.isShiftPressed)
                     true
                 }
+                KeyEvent.KEYCODE_A -> if (key.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) selectAll()
+                    true
+                } else false
                 KeyEvent.KEYCODE_C -> if (key.hasModifiers(KeyEvent.META_CTRL_ON)) {
                     if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) copy()
                     true
@@ -55,8 +95,12 @@ internal fun PaneCopyMode(conn: HostConnection, block: String, label: String, cl
             }
         }.focusRequester(focus).focusable()) {
             Row(Modifier.padding(horizontal = VeloTheme.sizes.overlayPadding), verticalAlignment = Alignment.CenterVertically) {
-                Text("$label · Copy mode\nArrows, PgUp/PgDn or Home/End to move. Hold Shift to select. Ctrl+C to copy. Esc to exit.",
-                    Modifier.weight(1f), style = VeloTheme.type.caption, color = VeloTheme.surface.text)
+                // Two lines at most, so the bar keeps its height on a phone: the buttons beside it name Find, Select all,
+                // Copy and Exit, so the hint names only what no button shows.
+                Text("$label · Copy mode\nShift+arrows select", Modifier.weight(1f), style = VeloTheme.type.caption,
+                    color = VeloTheme.surface.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                RowIconButton(Icons.Default.Search, "Find in pane", { searching = true })
+                RowIconButton(Icons.Default.SelectAll, "Select all", ::selectAll)
                 RowIconButton(Icons.Default.ContentCopy, "Copy selection", ::copy)
                 RowIconButton(Icons.Default.Close, "Exit copy mode", close)
             }

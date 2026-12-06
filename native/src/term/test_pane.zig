@@ -157,13 +157,13 @@ test "copy mode pages through local history and copies the real tracked selectio
     try expectSelected(p, "fi");
     try std.testing.expect(p.selectionBounds() != null);
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_DOWN, true));
-    try expectSelected(p, "first\nse");
+    try expectSelected(p, "first\nsecond");
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_DOWN, false));
     try expectSelected(p, "o");
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_LEFT, true));
     try expectSelected(p, "fo");
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_UP, true));
-    try expectSelected(p, "third\nfo");
+    try expectSelected(p, "third\nfourth");
     try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
     try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
     try expectSelected(p, "");
@@ -173,6 +173,109 @@ fn expectSelected(p: *Pane, expected: []const u8) !void {
     const text = try p.selectedText(std.testing.allocator);
     defer std.testing.allocator.free(text);
     try std.testing.expectEqualStrings(expected, text);
+}
+
+test "copy mode: Select All takes the whole kept history and the screen, with the cursor at its end" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 2, 1, 1);
+    p.setFontSizePx(10);
+    p.surface_w = 72;
+    p.surface_h = 24;
+    p.write("\x1b[?1000hfirst\r\nsecond\r\nthird\r\nfourth\r\nfifth\r\nsixth");
+    try std.testing.expect(p.copyModeKey(0, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_UP, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_UP, false));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_A, false));
+    try expectSelected(p, "first\nsecond\nthird\nfourth\nfifth\nsixth");
+    // The view follows the cursor to the end; the anchor is the first row and the cursor the last.
+    try std.testing.expectEqual(@as(u64, 4), scrollOffset(p));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_UP, true));
+    try expectSelected(p, "first\nsecond\nthird\nfourth\nfifth");
+    // A finger selection's Select All takes the same range and leaves the view where it was.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+    _ = p.jump(.top);
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    p.selectWord(1, 2);
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_A, false));
+    try expectSelected(p, "first\nsecond\nthird\nfourth\nfifth\nsixth");
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+}
+
+test "copy mode: Select All keeps the first row's leading spaces and reaches a blank last screen row" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 3, 1, 1);
+    p.setFontSizePx(10);
+    p.surface_w = 72;
+    p.surface_h = 36;
+    p.write("\x1b[?1000h  indented\r\nb\r\nc\r\nd\r\n");
+    try std.testing.expect(p.copyModeKey(0, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_PAGE_UP, false));
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_A, false));
+    // The copied text drops the trailing blank row, but not the first row's indentation.
+    try expectSelected(p, "  indented\nb\nc\nd");
+    // The cursor is on the blank last screen row, so the view follows it to the very bottom (rows 2 to 4).
+    try std.testing.expectEqual(@as(u64, 2), scrollOffset(p));
+}
+
+test "copy mode: Shift with Up or Down takes whole lines, and the next move keeps the cursor's column" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 4, 1, 1);
+    p.setFontSizePx(10);
+    p.surface_w = 72;
+    p.surface_h = 48;
+    p.write("\x1b[?1000halpha one\r\nbeta two\r\ngamma\r\ndelta");
+    try std.testing.expect(p.copyModeKey(0, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, false));
+    try expectSelected(p, "p");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_DOWN, true));
+    try expectSelected(p, "alpha one\nbeta two");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_DOWN, true));
+    try expectSelected(p, "alpha one\nbeta two\ngamma");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_UP, true));
+    try expectSelected(p, "alpha one\nbeta two");
+    // The cursor was in column 2 of "beta two", not at the row's edge.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, false));
+    try expectSelected(p, "a");
+    // Upward, the anchor's row is whole too.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_UP, true));
+    try expectSelected(p, "alpha one\nbeta two");
+    // Shift with Left or Right still moves by a character.
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+    try std.testing.expect(p.copyModeKey(0, false));
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, true));
+    try expectSelected(p, "al");
+}
+
+test "copy mode: a find puts the cursor on the match and shows it; outside copy mode it selects nothing" {
+    const p = try newPane();
+    defer p.destroy();
+    p.resize(12, 2, 1, 1);
+    p.setFontSizePx(10);
+    p.surface_w = 72;
+    p.surface_h = 24;
+    p.write("\x1b[?1000hneedle here\r\nb\r\nc\r\nd\r\ne\r\nf");
+    try std.testing.expect(p.copyModeKey(0, false));
+    try expectSelected(p, "e");
+    try std.testing.expectEqual(@as(u32, 1), (try findComplete(p, "here", 0)).count);
+    const hit = p.search_hit.?;
+    try std.testing.expectEqual(@as(u16, 7), hit.start.x);
+    try std.testing.expectEqual(@as(u32, 0), hit.start.y);
+    try expectSelected(p, "h");
+    try std.testing.expectEqual(@as(u64, 0), scrollOffset(p));
+    try std.testing.expect(p.selectionBounds() != null);
+    // The search closes and the cursor stays: Shift goes on from the match.
+    _ = try p.find("", 0);
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_DPAD_RIGHT, true));
+    try expectSelected(p, "he");
+    try std.testing.expect(p.copyModeKey(Keys.KEYCODE_ESCAPE, false));
+    _ = try findComplete(p, "needle", 1);
+    try std.testing.expect(!p.hasSelection());
 }
 
 /// Three commands of a shell that marks its prompts (OSC 133 A, B, C), four rows each, on a

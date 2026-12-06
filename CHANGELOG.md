@@ -14,6 +14,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Mark an unread tab or pane as read from its menu without opening it. The menu switches between Mark as Unread and Mark as Read, and read state stays on this phone.
 - Mute a tab from its menu or a pane's menu to silence notifications and sounds for its panes, now and later, while keeping its sidebar and activity marks. Unmute is in the same menu.
 - Type in the command palette to find sessions and tabs across every connected remote and jump straight to them, or run New Session on › to pick a remote.
+- Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 
 ### Changed
 

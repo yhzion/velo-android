@@ -617,6 +617,10 @@ pub const Pane = struct {
     term: c.GhosttyTerminal,
     search: c.GhosttySearch = null,
     search_hit: ?SearchHit = null,
+    /// Keyboard copy mode is open on this pane (`copyModeKey` 0 until Escape): a find moves its cursor.
+    copy_mode: bool = false,
+    /// The cursor's column before a whole-line extension put it at a row's edge; the next copy-mode move starts there.
+    copy_line_x: ?u16 = null,
     /// The link a finger is on, underlined while it is down (screen coordinates).
     link_mark: ?SearchHit = null,
     search_gen: u64 = 0,
@@ -1634,12 +1638,20 @@ pub const Pane = struct {
 
     /// Keyboard copy mode uses the terminal-owned, tracked selection. A plain move leaves
     /// one highlighted cell; Shift keeps the logical anchor, even when moving backwards.
-    /// Home and End go to the two ends of the local history.
+    /// Shift with Up or Down takes whole lines: every row from the anchor's to the cursor's,
+    /// full width. The move after that starts from the column the cursor had.
+    /// Home and End go to the two ends of the local history. A (`KEYCODE_A`) selects all of
+    /// it with the screen: the first kept history row from column 0 through the last screen
+    /// row's last column, blank cells included, the cursor at its end. Only copy mode moves
+    /// the view to that cursor; a finger selection's Select All leaves the view where it is.
     /// Key 0 enters at the first visible cell. No PTY input (including mouse wheel reports).
     pub fn copyModeKey(self: *Pane, key: i32, extend: bool) bool {
         self.lock.lock();
         defer self.lock.unlock();
+        const line_x = self.copy_line_x;
+        self.copy_line_x = null;
         if (key == Keys.KEYCODE_ESCAPE) {
+            self.copy_mode = false;
             self.setSelectionLocked(null);
             self.scrollRestLocked();
             self.pointer_off = null;
@@ -1648,30 +1660,51 @@ pub const Pane = struct {
             self.clampPanLocked();
             return true;
         }
+        if (key == 0) self.copy_mode = true;
         var sel: c.GhosttySelection = .{};
-        if (key == 0 or c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != c.GHOSTTY_SUCCESS) {
-            const hit = self.hitLocked(self.pad, self.pad, true) orelse return false;
-            const first = self.glyphEdge(hit, true) orelse return false;
-            sel.start = first;
-            sel.end = first;
-        }
-        if (key != 0) {
-            const adjust: c.GhosttySelectionAdjust = switch (key) {
-                Keys.KEYCODE_DPAD_LEFT => c.GHOSTTY_SELECTION_ADJUST_LEFT,
-                Keys.KEYCODE_DPAD_RIGHT => c.GHOSTTY_SELECTION_ADJUST_RIGHT,
-                Keys.KEYCODE_DPAD_UP => c.GHOSTTY_SELECTION_ADJUST_UP,
-                Keys.KEYCODE_DPAD_DOWN => c.GHOSTTY_SELECTION_ADJUST_DOWN,
-                Keys.KEYCODE_PAGE_UP => c.GHOSTTY_SELECTION_ADJUST_PAGE_UP,
-                Keys.KEYCODE_PAGE_DOWN => c.GHOSTTY_SELECTION_ADJUST_PAGE_DOWN,
-                // The two ends of the local history, not of the line: the first cell of its oldest
-                // row and the end of its last row with text.
-                Keys.KEYCODE_MOVE_HOME => c.GHOSTTY_SELECTION_ADJUST_HOME,
-                Keys.KEYCODE_MOVE_END => c.GHOSTTY_SELECTION_ADJUST_END,
-                else => return false,
+        if (key == Keys.KEYCODE_A) {
+            const last: c.GhosttyPointCoordinate = .{
+                .x = self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS) -| 1,
+                .y = self.termU16(c.GHOSTTY_TERMINAL_DATA_ROWS) -| 1,
             };
-            if (c.ghostty_terminal_selection_adjust(self.term, &sel, adjust) != c.GHOSTTY_SUCCESS) return false;
-            sel.end = self.glyphEdge(sel.end, true) orelse return false;
-            if (!extend) sel.start = sel.end;
+            sel.start = self.glyphEdge(self.gridRef(c.GHOSTTY_POINT_TAG_SCREEN, .{ .x = 0, .y = 0 }) orelse return false, true) orelse return false;
+            sel.end = self.glyphEdge(self.gridRef(c.GHOSTTY_POINT_TAG_ACTIVE, last) orelse return false, true) orelse return false;
+            if (!self.copy_mode) {
+                self.setSelectionLocked(&sel);
+                return true;
+            }
+        } else {
+            if (key == 0 or c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != c.GHOSTTY_SUCCESS) {
+                const hit = self.hitLocked(self.pad, self.pad, true) orelse return false;
+                const first = self.glyphEdge(hit, true) orelse return false;
+                sel.start = first;
+                sel.end = first;
+            }
+            if (key != 0) {
+                const adjust: c.GhosttySelectionAdjust = switch (key) {
+                    Keys.KEYCODE_DPAD_LEFT => c.GHOSTTY_SELECTION_ADJUST_LEFT,
+                    Keys.KEYCODE_DPAD_RIGHT => c.GHOSTTY_SELECTION_ADJUST_RIGHT,
+                    Keys.KEYCODE_DPAD_UP => c.GHOSTTY_SELECTION_ADJUST_UP,
+                    Keys.KEYCODE_DPAD_DOWN => c.GHOSTTY_SELECTION_ADJUST_DOWN,
+                    Keys.KEYCODE_PAGE_UP => c.GHOSTTY_SELECTION_ADJUST_PAGE_UP,
+                    Keys.KEYCODE_PAGE_DOWN => c.GHOSTTY_SELECTION_ADJUST_PAGE_DOWN,
+                    // The two ends of the local history, not of the line: the first cell of its oldest
+                    // row and the end of its last row with text.
+                    Keys.KEYCODE_MOVE_HOME => c.GHOSTTY_SELECTION_ADJUST_HOME,
+                    Keys.KEYCODE_MOVE_END => c.GHOSTTY_SELECTION_ADJUST_END,
+                    else => return false,
+                };
+                if (line_x) |x| sel.end = self.atColumn(sel.end, x) orelse return false;
+                if (c.ghostty_terminal_selection_adjust(self.term, &sel, adjust) != c.GHOSTTY_SUCCESS) return false;
+                sel.end = self.glyphEdge(sel.end, true) orelse return false;
+                if (!extend) {
+                    sel.start = sel.end;
+                } else if (key == Keys.KEYCODE_DPAD_UP or key == Keys.KEYCODE_DPAD_DOWN) {
+                    const at = self.coordinate(&sel.end, c.GHOSTTY_POINT_TAG_SCREEN) orelse return false;
+                    if (!self.wholeLines(&sel)) return false;
+                    self.copy_line_x = at.x;
+                }
+            }
         }
         // Save the absolute endpoint before mutating the terminal; no borrowed grid ref survives a mutation.
         const end = self.coordinate(&sel.end, c.GHOSTTY_POINT_TAG_SCREEN) orelse return false;
@@ -1692,9 +1725,27 @@ pub const Pane = struct {
         self.scrollRestLocked();
         self.pointer_off = null;
         const cs = self.cellSizeLocked();
-        self.pan_x = revealCell(self.pan_x, self.pad, end.x, cs.w, self.surface_w);
+        self.pan_x = revealCell(self.pan_x, self.pad, self.copy_line_x orelse end.x, cs.w, self.surface_w);
         self.pan_y = revealCell(self.pan_y, self.pad, @intCast(end.y - top), cs.h, self.surface_h);
         self.clampPanBoundsLocked();
+        return true;
+    }
+
+    /// The cell at column `x` (or the row's last) of the row `ref` is on.
+    fn atColumn(self: *Pane, ref: c.GhosttyGridRef, x: u16) ?c.GhosttyGridRef {
+        var pt = self.coordinate(&ref, c.GHOSTTY_POINT_TAG_SCREEN) orelse return null;
+        pt.x = @min(x, self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS) -| 1);
+        return self.gridRef(c.GHOSTTY_POINT_TAG_SCREEN, pt);
+    }
+
+    /// Widens `sel` to whole rows: the anchor's, the cursor's and every row between, edge to edge.
+    fn wholeLines(self: *Pane, sel: *c.GhosttySelection) bool {
+        var order: c.GhosttySelectionOrder = undefined;
+        if (c.ghostty_terminal_selection_order(self.term, sel, &order) != c.GHOSTTY_SUCCESS) return false;
+        const last = self.termU16(c.GHOSTTY_TERMINAL_DATA_COLS) -| 1;
+        const forward = order != c.GHOSTTY_SELECTION_ORDER_REVERSE;
+        sel.start = self.atColumn(sel.start, if (forward) 0 else last) orelse return false;
+        sel.end = self.atColumn(sel.end, if (forward) last else 0) orelse return false;
         return true;
     }
 
@@ -1818,6 +1869,14 @@ pub const Pane = struct {
                     self.pan_x = revealCell(self.pan_x, self.pad, start.x, cell.w, self.surface_w);
                     self.pan_y = revealCell(self.pan_y, self.pad, start.y, cell.h, self.surface_h);
                     self.clampPanLocked();
+                }
+                if (self.copy_mode) {
+                    // In copy mode the match is where the cursor goes, as if it had moved there.
+                    var cursor = match;
+                    cursor.start = self.glyphEdge(match.start, true) orelse match.start;
+                    cursor.end = cursor.start;
+                    self.copy_line_x = null;
+                    self.setSelectionLocked(&cursor);
                 }
                 self.wake = true;
                 self.lock.signal();

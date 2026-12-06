@@ -1494,6 +1494,7 @@ internal fun Workspace(
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
                 PaletteAction.UndoClose -> undo?.let(::undoClose)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
+                PaletteAction.CopyMode -> pane?.let { copyModeFor = it }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
