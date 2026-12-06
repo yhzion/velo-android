@@ -365,14 +365,14 @@ internal fun Workspace(
         tabStep(sessionTabOrder(c.state, session), tab, forward)?.let { c.moveTab(session, it) }
     }
 
-    /** Close a tab: at once when it is known to hold only a shell, else after asking ([closeTabQuestion]). */
+    /** Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]). */
     fun closeTab(c: HostConnection, row: TabRow) {
         val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row.name, row.program, row.panes, row.minimized) == null) close(c, target) else confirm = Confirm(c, target)
+        if (closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
-     * other close control, unasked when it holds only a shell, else after asking
+     * other close control, unasked when it holds only a shell with nothing unread, else after asking
      * ([closeTabQuestion]). When nothing closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
@@ -380,12 +380,12 @@ internal fun Workspace(
         val row = session?.let { tabOf(conn.state, it, id) }
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
         val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row.name, row.program, row.panes, row.minimized) == null) {
+        if (closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
             // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
                 // Asked again when it is sent: meanwhile a program may have started in the tab.
                 val now = tabOf(conn.state, row.session, id)
-                if (!conn.connected || now == null || closeTabQuestion(now.name, now.program, now.panes, now.minimized) != null) false
+                if (!conn.connected || now == null || closeTabQuestion(now, conn.activityReadState, true) != null) false
                 else {
                     close(conn, target)
                     true
@@ -1437,7 +1437,7 @@ internal fun Workspace(
 
     confirm?.let { c ->
         // The question is what closing would end now, not at the tap; an unavailable target ends the dialog.
-        val question = closeQuestion(c.conn.state, c.target)
+        val question = closeQuestion(c.conn.state, c.target) { unreadOutput(it, c.conn.activityReadState, c.conn.connected) }
         if (question == null) LaunchedEffect(c) { if (confirm === c) confirm = null }
         else ConfirmDialog(question, when (c.target) {
             is CloseTarget.Pane -> "Close Pane"
