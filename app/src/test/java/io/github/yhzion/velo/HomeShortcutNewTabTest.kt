@@ -109,7 +109,7 @@ class HomeShortcutNewTabTest {
         show(rules)
         compose.waitForIdle()
         // The request plain New Tab sends, naming the chosen session (the core shows it first), and nothing else.
-        assertEquals(listOf("""{"op":"newWindow","session":"session:a"}"""), sent("newWindow"))
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"session:a"}"""), sent("newWindow"))
         assertEquals(emptyList<String>(), ShadowVeloCore.selected)
         assertEquals(emptyList<String>(), sent("selectWindow"))
         // What it asked for goes back to the rule, which waits on it instead of asking again.
@@ -133,7 +133,7 @@ class HomeShortcutNewTabTest {
         val rules = newTabRules(ShortcutTarget(remote.id, null, newTab = true))
         show(rules)
         compose.waitForIdle()
-        assertEquals(listOf("""{"op":"newSession"}"""), sent("newSession"))
+        assertEquals(listOf("""{"op":"newSession","tag":1}"""), sent("newSession"))
         assertEquals(emptyList<String>(), sent("newWindow"))
         compose.runOnIdle { conn.publish(state(null, null, sessions = emptyList()).copy(server = "again")) }
         compose.waitForIdle()
@@ -152,7 +152,7 @@ class HomeShortcutNewTabTest {
         // Activated, it shows a session: the new tab opens there, once.
         compose.runOnIdle { conn.publish(state("session:b", "window:b1")) }
         compose.waitForIdle()
-        assertEquals(listOf("""{"op":"newWindow","session":"session:b"}"""), sent("newWindow"))
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"session:b"}"""), sent("newWindow"))
         assertEquals(ShortcutAsked("session:b", listOf("window:b1")), rules.inputs.last().asked)
         compose.runOnIdle { conn.publish(state("session:b", "window:b2")) }
         compose.waitForIdle()
