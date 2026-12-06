@@ -1,0 +1,61 @@
+name: Temporary release runner probe
+
+# Throwaway: checks that a [self-hosted, release] job lands on velo-ws-release with release.yml's tools.
+# No tag, no secrets, no release. The pull request carrying this file is closed unmerged.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    runs-on: [self-hosted, release]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Runner and environment
+        run: |
+          echo "runner=$RUNNER_NAME home=$HOME android=$ANDROID_HOME java25=$JAVA_HOME_25_X64 java=$JAVA_HOME"
+          [[ $RUNNER_NAME == velo-ws-release ]]
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: native/tailscale/go.mod
+          cache: false
+      - name: Install native and Android toolchains as release.yml does
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          curl -fsSLo zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz' | sha256sum -c -
+          tar xf zig.tar.xz
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+          printf '%s\n' "$PWD/zig-x86_64-linux-0.17.1" "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+      - name: Tool versions
+        run: |
+          set -eu
+          go version; zig version; java -version 2>&1 | head -1; keytool -help 2>&1 | head -1
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" --version
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" version
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
+          command -v jq python3 unzip gh
+      - name: Fetch native dependencies into this runner's home
+        working-directory: native
+        run: zig build --fetch
+      - name: Restore the dependency cache as release.yml does
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ runner.os }}-gradle-9.6.0-${{ hashFiles('*.gradle.kts', 'app/*.gradle.kts', 'gradle.properties', 'gradle/**') }}
+          restore-keys: |
+            gradle-deps-${{ runner.os }}-
+      - name: Where the cache went
+        run: |
+          echo "hit=${{ steps.restore.outputs.cache-hit }} matched=${{ steps.restore.outputs.cache-matched-key }}"
+          du -sh "$HOME/.gradle/caches/modules-2"
