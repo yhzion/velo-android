@@ -44,6 +44,8 @@ pub const methods = struct {
     pub const closeBlock = "block.close";
     pub const focusBlock = "session.focus_block";
     pub const newWindow = "session.new_window";
+    /// Takes `newLayer`, and `newLayerCheck` to learn whether the server has the method (`methodOffered`).
+    pub const newLayer = "session.new_layer";
     pub const moveWindow = "session.move_window";
     pub const transferWindow = "session.transfer_window";
     pub const focusWindow = "session.focus_window";
@@ -542,6 +544,52 @@ pub fn newWindow(gpa: Allocator, session: Id, cwd: ?[]const u8) Allocator.Error!
     b.fieldValue("focus", true);
     b.end();
     return b.finish();
+}
+
+/// `session.new_layer` holding one shell in a floating layer of tab `window` (the session's
+/// active tab when null) at `bounds` (`[x, y, w, h]`, fractions of the window, as
+/// `floatBlock`'s), started in `cwd` when it is given, as `newWindow`'s. The new shell takes
+/// the focus, and with it the tab.
+pub fn newLayer(gpa: Allocator, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    if (window) |w| b.field("window_id", w);
+    b.key("bounds");
+    b.beginArray();
+    for (bounds) |v| b.number(v);
+    b.endArray();
+    b.key("layout");
+    shellLayout(&b, cwd);
+    b.fieldValue("focus", true);
+    b.end();
+    return b.finish();
+}
+
+/// The session id of `newLayerCheck`: no UUID, so it names no session on any server.
+pub const new_layer_check_session = "session:none";
+
+/// The `session.new_layer` that asks whether the server has the method (#664): every field
+/// the method requires, in session `new_layer_check_session`, so it can make nothing.
+/// Measured on Stable 1.0.1 and Preview 1.0.2-preview.1 at hello 22 and 37: the method
+/// refuses it with `bad_request` (invalid session ID), and a method name the server lacks
+/// answers `method_not_found` to the same payload. A valid UUID of no session would not do:
+/// the server looks a valid session id up before the method, so an unknown method answers
+/// `session_not_found` too.
+pub fn newLayerCheck(gpa: Allocator, bounds: [4]f64) Allocator.Error![]u8 {
+    return newLayer(gpa, new_layer_check_session, null, bounds, null);
+}
+
+/// Whether the server has a method, from its answer to a call of it whose session id is no
+/// UUID: only `method_not_found` means it lacks the method, and anything else, a refusal of
+/// the payload too, that it has it. Measured: the answer of a server that has the method,
+/// and `method_not_found` for an unknown method name on both fixtures. Inferred: that a
+/// server without `session.new_layer` answers its name the same way. The documents give
+/// `session.new_layer` no revision, so the answer is what tells (#664).
+pub fn methodOffered(err: ?ResponseError) bool {
+    const e = err orelse return true;
+    return !std.mem.eql(u8, e.code, "method_not_found");
 }
 
 /// An unfocused tab with one temporary tiled anchor. The program exits on its own
@@ -1208,6 +1256,9 @@ pub const Intent = union(enum) {
     new_session: struct { label: ?[]const u8 },
     /// A new tab in `session`; null is the selected session.
     new_window: struct { session: ?Id },
+    /// A shell in a new floating layer of the selected session, in the tab of pane `block`
+    /// and started where it is; null is the active tab's focused pane (#664).
+    new_floating: ?Id,
     /// Show tab `window` of `session`; null is the selected session.
     select_window: struct { session: ?Id, window: Id },
     close_window: struct { session: Id, window: Id },
@@ -1270,7 +1321,7 @@ pub const UndoMove = union(enum) {
 /// focus, fit, touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newFloating{block?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// closeSession{session}, undoClose{request},
 /// closeLastPane{session,window,block}, closeOtherTabs{session,window},
@@ -1293,7 +1344,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newFloating, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1400,6 +1451,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .touch => return .{ .touch = block orelse return .unknown },
         .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")) } },
         .newWindow => return .{ .new_window = .{ .session = session } },
+        .newFloating => return .{ .new_floating = block },
         .selectWindow => return .{ .select_window = .{ .session = session, .window = window orelse return .unknown } },
         .closeWindow => return .{ .close_window = .{
             .session = session orelse return .unknown,

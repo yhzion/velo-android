@@ -139,6 +139,8 @@ sealed interface PaneAction {
     data object Float : PaneAction
     data object Dock : PaneAction
     data object RestoreInNewTab : PaneAction
+    /** Opens a shell in a new floating pane of the tab, started where this pane is (#664). */
+    data object NewFloating : PaneAction
     /** Stashes the pane: minimizes its floating layer, floating it first when it is tiled. */
     data object Minimize : PaneAction
     /** Opens the picker that asks which tab takes the pane. */
@@ -172,6 +174,8 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
 const val CopyPaneIdCommand = "Copy Pane ID"
 /** The pane menu's and the palette's item that names the pane (#665). */
 const val RenamePaneCommand = "Rename Pane…"
+/** The pane menu's and the palette's item that opens a shell in a new floating pane (#664). */
+const val NewFloatingPaneCommand = "New Floating Pane"
 
 /**
  * A pane's menu (long press on it, the rail's `…`). Closing its only pane also ends the tab.
@@ -188,17 +192,20 @@ const val RenamePaneCommand = "Rename Pane…"
  * Close Other Panes after the close, greyed out at 0; null leaves it out. [canRename] lists
  * `Rename Pane…` (its caller has the dialog for it), which names the pane to the server. `Copy Pane ID`
  * sends the server nothing; it is disabled without a connection only to match the items beside it (#665).
+ * [canNewFloating] (the server has `session.new_layer`) lists `New Floating Pane` right after the item
+ * that floats or docks the pane (Float, Dock, or Restore Pane in New Tab); a server without it has no such item at all (#664).
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
-    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, otherPanes: Int? = null, canRename: Boolean = false,
+    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, otherPanes: Int? = null, canRename: Boolean = false, canNewFloating: Boolean = false,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
         hasTiledPane -> MenuItem(PaneAction.Dock, DockPaneLabel, connected)
         else -> MenuItem(PaneAction.RestoreInNewTab, RestoreInNewTabLabel, connected)
     },
+    if (canNewFloating) MenuItem(PaneAction.NewFloating, NewFloatingPaneCommand, connected) else null,
     MenuItem(
         PaneAction.Minimize, if (floating) MinimizeFloatingLabel else FloatAndMinimizeLabel, connected && canStash,
         note = if (connected && !canStash) StashBlockedNote else null,
@@ -252,6 +259,7 @@ internal fun runPaneLayoutAction(
         is PaneSplit -> send("split", arrayOf(target, "dir" to action.wireName))
         PaneAction.Float -> send("float", arrayOf(target))
         PaneAction.Dock -> send("dock", arrayOf(target))
+        PaneAction.NewFloating -> send("newFloating", arrayOf(target))
         PaneAction.RestoreInNewTab -> send("restoreInNewTab", arrayOf(target))
         PaneAction.Minimize -> send("minimizePane", arrayOf(target))
         PaneAction.Zoom -> send("zoom", arrayOf(target))
@@ -333,6 +341,8 @@ data class PaletteUnits(
     val tiledPanes: Int = 0,
     /** The shown tab is zoomed, whichever pane has the focus. */
     val tabZoomed: Boolean = zoomed,
+    /** The server has `session.new_layer` ([UiState.canNewFloating], #664). */
+    val canNewFloating: Boolean = false,
 )
 
 sealed interface PaletteAction {
@@ -343,6 +353,8 @@ sealed interface PaletteAction {
     data object RemoveRemote : PaletteAction
     data object NewSession : PaletteAction
     data object NewTab : PaletteAction
+    /** Open a shell in a new floating pane of the shown tab, started where the focused pane is (#664). */
+    data object NewFloatingPane : PaletteAction
     data object RenameSession : PaletteAction
     data object RenameTab : PaletteAction
     /** Name the focused pane (#665). */
@@ -429,6 +441,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
             },
             pane,
         ),
+        if (u.canNewFloating) MenuItem(PaletteAction.NewFloatingPane, NewFloatingPaneCommand, tab) else null,
         MenuItem(
             PaletteAction.Minimize, if (u.floating) MinimizeFloatingLabel else FloatAndMinimizeLabel, pane && u.canStash,
             note = if (pane && !u.canStash) StashBlockedNote else null,

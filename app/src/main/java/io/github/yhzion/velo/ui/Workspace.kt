@@ -1353,7 +1353,7 @@ internal fun Workspace(
             moves = if (pane != null && window != null) {
                 PaneDirection.entries.filter { paneToward(window, pane, it, rtl) != null }.toSet()
             } else emptySet(),
-            tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
+            tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null, canNewFloating = state.canNewFloating,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun run(action: PaletteAction) {
@@ -1367,6 +1367,8 @@ internal fun Workspace(
                 PaletteAction.RemoveRemote -> removing = activeRemote
                 PaletteAction.NewSession -> conn.op("newSession")
                 PaletteAction.NewTab -> conn.op("newWindow")
+                // The shell starts where the focused pane is; without one the core takes the tab's focused pane.
+                PaletteAction.NewFloatingPane -> conn.op("newFloating", "block" to pane)
                 PaletteAction.RenameSession -> session?.let { rename(conn, RenameTarget.OfSession(it)) }
                 PaletteAction.RenameTab -> tab?.let { rename(conn, RenameTarget.OfTab(it.session, it.tab)) }
                 PaletteAction.RenamePane -> pane?.let(::renamePane)

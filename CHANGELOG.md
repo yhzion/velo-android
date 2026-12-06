@@ -8,6 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - Close Other Tabs in a tab's menu and Close Other Panes in a pane's menu close the rest after one question that names what closes.
 - Copy Pane ID and Rename Pane… in a pane's menu and the palette. A pane's name stays when its program changes the title; an empty name brings the title back.
+- New Floating Pane in a pane's menu and the palette opens a shell in a floating window over the tab, in that pane's directory, on servers that support it.
 
 ### Changed
 

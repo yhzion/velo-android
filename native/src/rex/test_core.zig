@@ -6105,8 +6105,8 @@ const lost_ms = core_mod.Awaited.lost_ms;
 const after_ms = core_mod.Awaited.after_ms;
 
 /// `bootstrapped` with `session:a` shown: the attach of `session:b` its bootstrap asked for
-/// is left unanswered. `read`: the server answered a request sent after it (the bootstrap's
-/// last, `server.version`), so it is known to have read the attach.
+/// is left unanswered. `read`: the server answered a request sent after it (`server.version`,
+/// near the end of the bootstrap), so it is known to have read the attach.
 fn attachUnanswered(recorder: *Recorder, a: std.mem.Allocator, read: bool) !*Core {
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
@@ -17363,4 +17363,139 @@ test "rename pane (#665): givenLabel tells a name from Rex's defaults" {
     for ([_][]const u8{ "", "shell", "Block 9ac42573", "Block 00000000", "Window 9ac42573" }) |label| {
         try testing.expect(!model.givenLabel(label));
     }
+}
+
+const new_layer_method = protocol.methods.newLayer;
+
+/// The capability check of `session.new_layer` that the bootstrap sent last, in a session
+/// that is no UUID.
+fn newLayerCheck(core: *Core) !u64 {
+    return requestId(core, new_layer_method, "\"" ++ protocol.new_layer_check_session ++ "\"");
+}
+
+test "new floating pane (#664): offered only by a server whose answer to the session.new_layer check is not method_not_found" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+
+    // The bootstrap asks once, with every field the method requires, in a session that is no
+    // UUID: no server can act on it.
+    try testing.expectEqual(@as(usize, 1), queued(core, new_layer_method));
+    try expectRequest(core, "session.new_layer", "{\"session_id\":\"session:none\",\"bounds\":[0.15,0.15,0.7,0.7],\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"}},\"focus\":true}");
+    try testing.expect(!(try recorder.lastValue(a, "canNewFloating")).bool);
+
+    const bootstrap = "{\"attach_all\":{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}}";
+    // A refusal of the payload is a server with the method; only `method_not_found` is one without.
+    // Every link asks again, and knows nothing until its own answer.
+    for ([_]struct { []const u8, bool }{ .{ "bad_request", true }, .{ "method_not_found", false }, .{ "session_not_found", true } }, 0..) |case, i| {
+        if (i > 0) {
+            core.lock.lock();
+            core.linkEnded();
+            core.lock.unlock();
+            core.receive("{\"type\":\"welcome\",\"protocol\":\"rex.control.v1\",\"client\":{\"id\":\"client:me\"},\"api_revision\":37,\"api_server_revision\":37}");
+            try answer(core, registerBootstrap(core), bootstrap);
+            try testing.expectEqual(@as(usize, 1), queued(core, new_layer_method));
+            try testing.expect(!(try recorder.lastValue(a, "canNewFloating")).bool);
+        }
+        try answerError(core, try newLayerCheck(core), case[0]);
+        try testing.expectEqual(case[1], (try recorder.lastValue(a, "canNewFloating")).bool);
+    }
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "new floating pane (#664): a shell in a floating layer at the usual size, started where the focused pane is" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const shell = "{\"session_id\":\"session:a\",\"window_id\":\"window:w\",\"bounds\":[0.15,0.15,0.7,0.7],\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+    const term = "\"" ++ term_block ++ "\"";
+
+    // Before the server said it has the method, nothing is sent and the user is told why.
+    core.command("{\"op\":\"newFloating\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, new_layer_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, pwd_method));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+    try testing.expectEqualStrings("unsupported", recorder.errors.items[0]);
+    try answerError(core, try newLayerCheck(core), "bad_request");
+
+    // The focused pane is asked first. With no report and nothing known, the server starts in the home directory.
+    core.command("{\"op\":\"newFloating\"}");
+    try testing.expectEqual(@as(usize, 1), queued(core, new_layer_method));
+    try answer(core, try requestId(core, pwd_method, term), "{}");
+    try expectRequest(core, "session.new_layer", shell ++ "}},\"focus\":true}");
+
+    // A report as a file URL is decoded, and wins over what the tab shows.
+    try answer(core, try requestId(core, process_method, term),
+        \\{"last_exit":null,"foreground":{"name":"zsh","cwd":"/fixture/home/src/app"},"home":"/fixture/home"}
+    );
+    core.command("{\"op\":\"newFloating\"}");
+    try answer(core, try requestId(core, pwd_method, term),
+        \\{"pwd":"file://localhost/fixture/home/my%20docs","owner":{"pid":7,"name":"zsh"}}
+    );
+    try expectRequest(core, "session.new_layer", shell ++ ",\"options\":{\"cwd\":\"/fixture/home/my docs\"}}},\"focus\":true}");
+
+    // A pane that cannot answer: the directory its tab shows is sent all the same.
+    core.command("{\"op\":\"newFloating\"}");
+    try answerError(core, try requestId(core, pwd_method, term), "not_found");
+    try expectRequest(core, "session.new_layer", shell ++ ",\"options\":{\"cwd\":\"/fixture/home/src/app\"}}},\"focus\":true}");
+
+    // The pane menu names its pane: that pane is asked, not the focused one. A pane no tab of
+    // the view holds leaves the layer to the active tab.
+    core.command("{\"op\":\"newFloating\",\"block\":\"block:x\"}");
+    try answer(core, try requestId(core, pwd_method, "\"block:x\""), "{\"pwd\":\"/srv/x\"}");
+    try expectRequest(core, "session.new_layer", shell ++ ",\"options\":{\"cwd\":\"/srv/x\"}}},\"focus\":true}");
+
+    try testing.expectEqual(@as(usize, 5), queued(core, new_layer_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.newWindow));
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "new floating pane (#664): the layer goes to the tab it was asked in, at once when no pane is known" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    // Two tabs whose panes are no terminals: the core knows no shell to ask.
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{
+        .{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" },
+        .{ .window = "window:a2", .blocks = &.{"block:a2"}, .focused = "block:a2" },
+    }, false));
+    try answerError(core, try newLayerCheck(core), "bad_request");
+    const shell = "\"bounds\":[0.15,0.15,0.7,0.7],\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\"";
+
+    // No pane the core knows: the layer is asked at once, in the active tab, without a directory.
+    core.command("{\"op\":\"newFloating\"}");
+    try testing.expectEqual(@as(usize, 0), queued(core, pwd_method));
+    try expectRequest(core, "session.new_layer", "{\"session_id\":\"session:a\",\"window_id\":\"window:a1\"," ++ shell ++ "}},\"focus\":true}");
+
+    // The pane menu of a pane in tab a1, and tab a2 picked and shown before the pane answers:
+    // the layer still goes to a1, not to the tab the server holds active by then.
+    core.command("{\"op\":\"newFloating\",\"block\":\"block:a1\"}");
+    const asked = try requestId(core, pwd_method, "\"block:a1\"");
+    core.command("{\"op\":\"selectWindow\",\"window\":\"window:a2\"}");
+    try receiveFmt(core,
+        \\{{"type":"event","seq":71,"payload":{{"type":"session_event","payload":{{"session_id":"session:a",
+        \\"event":{{"type":"session_view_changed","payload":{{"revision":2}}}}}}}}}}
+    , .{});
+    try answer(core, try requestId(core, view_method, "\"session:a\""), try tabsView(a, "session:a", 2, "window:a2", &.{
+        .{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" },
+        .{ .window = "window:a2", .blocks = &.{"block:a2"}, .focused = "block:a2" },
+    }, false));
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        try testing.expectEqualStrings("window:a2", core.view.?.active_window.?);
+    }
+    try answer(core, asked, "{\"pwd\":\"/srv/a1\"}");
+    try expectRequest(core, "session.new_layer", "{\"session_id\":\"session:a\",\"window_id\":\"window:a1\"," ++ shell ++ ",\"options\":{\"cwd\":\"/srv/a1\"}}},\"focus\":true}");
+    try testing.expectEqual(@as(usize, 3), queued(core, new_layer_method));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }

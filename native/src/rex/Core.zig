@@ -806,6 +806,9 @@ const Pending = union(enum) {
     whoami,
     /// `server.version`: the running server's version, for the details panel.
     server_version,
+    /// `protocol.newLayerCheck`, sent after the bootstrap: its answer says whether the
+    /// server has `session.new_layer` (`protocol.methodOffered`, #664).
+    new_layer_check,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
     /// Entry serial: `com.superlogical.terminal.process`, for the pane's composition.
@@ -839,9 +842,10 @@ const Pending = union(enum) {
     /// view shows the pane floating (`Core.floating`).
     float_sent,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
-    /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
-    /// none. Owned.
-    new_tab_pwd: struct { session: []u8, cwd: []u8 },
+    /// a tab there, or `session.new_layer` a floating pane in tab `window` when `floating`
+    /// (#664; "": the active tab). `cwd` is the directory the pane's tab shows, sent when the
+    /// answer names none. Owned.
+    new_tab_pwd: struct { session: []u8, cwd: []u8, floating: bool, window: []u8 },
     dock_tab_created,
     dock_tab_moved,
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
@@ -1283,6 +1287,9 @@ pub const Core = struct {
     server_commit: []u8 = &.{},
     server_platform: []u8 = &.{},
     server_api_revision: ?i64 = null,
+    /// Whether the server has `session.new_layer`, from its answer to `new_layer_check`; null
+    /// until it answers, and while not connected (#664).
+    new_layer_offered: ?bool = null,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -1717,7 +1724,7 @@ pub const Core = struct {
     fn commandLocked(self: *Core, intent: protocol.Intent) void {
         const gpa = self.gpa;
         switch (intent) {
-            .focus, .select_window, .new_window, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => self.invalidateComposerLocked(),
+            .focus, .select_window, .new_window, .new_floating, .new_session, .split, .close, .close_last_pane, .close_other_panes, .close_window, .close_other_windows, .close_session => self.invalidateComposerLocked(),
             else => {},
         }
         switch (intent) {
@@ -1831,8 +1838,21 @@ pub const Core = struct {
                 const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
                 if (self.sessionFor(n.session)) |session| {
                     // A pane the core does not know gets its tab at once, in the home directory.
-                    if (focused) |block| self.askNewTab(session, block, cwd) else self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, null));
+                    if (focused) |block| self.askNewTab(session, block, cwd, false, null) else self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, null));
                 }
+            },
+            .new_floating => |named| {
+                const session = self.sessionForCommand() orelse return;
+                if (self.new_layer_offered != true) return self.noteError("unsupported", "this server cannot open a new floating pane");
+                var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
+                const asked = named orelse self.newTabPane(session);
+                // The tab is named now: one picked before the pane answers does not get the layer.
+                const tab = self.floatingTab(session, asked);
+                // Without a pane the core knows, the floating pane comes at once, in the home directory.
+                if (asked) |block|
+                    self.askNewTab(session, block, self.newTabCwd(block, &buf), true, tab)
+                else
+                    self.sendCommand(protocol.methods.newLayer, protocol.newLayer(gpa, session, tab, float_move.floated, null));
             },
             // Sent with the `session.view` that showing another session asks, not after its
             // answer: whichever the server runs first, the view this core ends on is the one
@@ -3133,22 +3153,44 @@ pub const Core = struct {
         return model.absolutePath(buf, cwd, self.home);
     }
 
-    /// Make a tab of `session` where the shell of `block` last reported it was, as the
-    /// desktop app does: the pane is asked first, and `session.new_window` follows with that
-    /// directory, or with `cwd` when the answer names none.
-    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8) void {
+    /// The tab a new floating pane of `session` goes to (#664): the tab holding pane `block`,
+    /// else the active tab; null without a view of the session.
+    fn floatingTab(self: *const Core, session: []const u8, block: ?[]const u8) ?[]const u8 {
+        const view = self.viewOf(session) orelse return null;
+        if (block) |id| {
+            for (view.windows) |w| {
+                for (w.blocks) |b| if (std.mem.eql(u8, b.id, id)) return w.id;
+                for (w.hidden) |h| if (std.mem.eql(u8, h.id, id)) return w.id;
+            }
+        }
+        for (view.windows) |w| if (std.mem.eql(u8, view.active_window orelse "", w.id)) return w.id;
+        return if (view.windows.len > 0) view.windows[0].id else null;
+    }
+
+    /// Make a tab of `session`, or a floating pane in tab `window` (null: the active tab) when
+    /// `floating`, where the shell of `block` last reported it was, as the desktop app does:
+    /// the pane is asked first, and `session.new_window` or `session.new_layer` follows with
+    /// that directory, or with `cwd` when the answer names none.
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, floating: bool, window: ?[]const u8) void {
         const gpa = self.gpa;
         const owner = gpa.dupe(u8, session) catch return;
         const shown = gpa.dupe(u8, cwd orelse "") catch {
             gpa.free(owner);
             return;
         };
-        const payload = protocol.blockCall(gpa, session, block) catch {
+        const tab = gpa.dupe(u8, window orelse "") catch {
             gpa.free(shown);
             gpa.free(owner);
             return;
         };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown } })) {
+        const payload = protocol.blockCall(gpa, session, block) catch {
+            gpa.free(tab);
+            gpa.free(shown);
+            gpa.free(owner);
+            return;
+        };
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .floating = floating, .window = tab } })) {
+            gpa.free(tab);
             gpa.free(shown);
             gpa.free(owner);
         }
@@ -3798,6 +3840,7 @@ pub const Core = struct {
             .server = self.server,
             .account = self.account,
             .can_transfer_window = self.ready and self.canTransferWindow(),
+            .can_new_floating = self.ready and self.new_layer_offered == true,
             .confirmed_close_id = self.last_close_confirmed,
             .undo_close_id = self.undoCloseId(),
             .settled_close_id = if (self.pending_closes.items.len == 0) self.last_close_sent else 0,
@@ -4349,6 +4392,7 @@ pub const Core = struct {
         self.server_platform = &.{};
         self.server_api_revision = null;
         self.control_api_revision = null;
+        self.new_layer_offered = null;
         self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
@@ -4402,6 +4446,7 @@ pub const Core = struct {
             .new_tab_pwd => |question| {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
+                gpa.free(question.window);
             },
             .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
             .undo_close => |sent| sent.free(gpa),
@@ -5058,6 +5103,13 @@ pub const Core = struct {
                 if (err != null) return;
                 self.setText(&self.account, model.str(model.get(payload orelse .null, "account")) orelse "");
             },
+            .new_layer_check => {
+                const offered = protocol.methodOffered(err);
+                if (self.new_layer_offered != offered) {
+                    self.new_layer_offered = offered;
+                    self.dirty = true;
+                }
+            },
             .server_version => {
                 if (err != null) return;
                 const build = protocol.serverBuild(payload orelse .null);
@@ -5252,7 +5304,12 @@ pub const Core = struct {
                 else
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
-                self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
+                if (question.floating) {
+                    const tab = if (question.window.len > 0) question.window else null;
+                    self.sendFor(question.session, protocol.methods.newLayer, protocol.newLayer(gpa, question.session, tab, float_move.floated, cwd), .command);
+                } else {
+                    self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
+                }
             },
             // `handleIncoming` takes a mark's answer: it knows the answer's count.
             .url_mark => {},
@@ -5338,6 +5395,10 @@ pub const Core = struct {
         }
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
+        // Whether the server has `session.new_layer`: a request it cannot act on (#664).
+        if (protocol.newLayerCheck(self.gpa, float_move.floated)) |check| {
+            _ = self.sendRequest(protocol.methods.newLayer, check, .new_layer_check);
+        } else |_| {}
     }
 
     /// With no session selected, show the first one, unless the core is parked.

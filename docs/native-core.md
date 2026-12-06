@@ -294,6 +294,9 @@ pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
 pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
+pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, layout one shell block (options.cwd as newWindow's), focus true
+pub fn newLayerCheck(gpa, bounds: [4]f64) ![]u8;       // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
+pub fn methodOffered(err: ?ResponseError) bool;          // false only for `method_not_found`: the server lacks the method
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
@@ -323,6 +326,7 @@ pub const Intent = union(enum) {
     },
     close: Id, focus: Id, new_session: struct { label: ?[]const u8 },
     new_window: struct { session: ?Id },                 // null = the selected session
+    new_floating: ?Id,                                   // #664; the pane whose tab gets the layer and whose directory the shell starts in, null = the active tab's focused pane
     select_window: struct { session: ?Id, window: Id },  // null = the selected session
     close_window: struct { session: Id, window: Id }, close_session: Id,
     move_window: struct { session: Id, window: Id, before: ?Id }, // null before = the end
@@ -341,7 +345,7 @@ pub const Intent = union(enum) {
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newFloating{block?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
 /// closeOtherTabs{session,window}, closeOtherPanes{session,window,block},
@@ -421,6 +425,15 @@ Consequences for Velo:
   notification's lines are then those on the screen; below 37 lines from the scrollback can still fill in.
 - Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
   followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
+- `session.new_layer` (New Floating Pane, #664) is documented without a revision, so no revision tells a server that
+  lacks it. After each bootstrap the core sends `newLayerCheck`: every field the method requires, in session
+  `session:none`, which is no UUID and so names no session on any server. Measured on 1.0.1 and 1.0.2-preview.1 at
+  hello 22 and 37: `session.new_layer` refuses it with `bad_request` (invalid session ID) and makes no layer or
+  session, and an unknown method name with the same payload answers `method_not_found`. Inferred, as no server without
+  the method was at hand: such a server answers `method_not_found` too. A valid UUID of no session would not tell:
+  the server looks a valid session id up before the method, so an unknown method answers `session_not_found` (measured).
+  Only `method_not_found` reads as not offered. Until the answer, and on a server that lacks the method,
+  `canNewFloating` is false and neither the pane menu nor the palette lists the item.
 
 ## `rex/StreamFilter.zig` (Model)
 
@@ -552,7 +565,10 @@ Behaviour:
   zoom/unzoom → `session.zoom_block`; close → `block.close` with the negotiated hold; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
-  directory the tab shows (#351, #354); newSession →
+  directory the tab shows (#351, #354); newFloating (#664) → the same question of the named pane, else the focused
+  one, then `session.new_layer` in the tab that pane is in (named when the intent comes, so a tab picked before the
+  answer does not get it; the active tab when no tab holds the pane), at the usual floating bounds (`FloatMove.floated`),
+  with that directory and `focus: true`; refused with `unsupported` while `canNewFloating` is false; newSession →
   `session.create` (one shell window) then `session.attach` to its answer;
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
   both with the negotiated hold; closeOtherTabs and closeOtherPanes (#663) → that `session.close_window`, or a
