@@ -74,10 +74,41 @@ class NativeSignaturesTest {
         assertEquals(1, problems(kotlin("one" to one.copy(returns = "jint"), "two" to two), exports).size)
         assertEquals(1, problems(kotlin("one" to one, "two" to two, "three" to two), exports).size)
         assertEquals(1, problems(kotlin("one" to one), exports).size)
+
+        // An export written out with `//` or `///` is none; one in a shape the pattern cannot read is not passed by.
+        val commented = zigExports(
+            """
+            // export fn Java_io_github_yhzion_velo_FooNative_one(_: Env, _: c.jclass) callconv(.c) void {
+            /// export fn Java_io_github_yhzion_velo_FooNative_two(_: Env, _: c.jclass) callconv(.c) void {
+            export fn Java_io_github_yhzion_velo_FooNative_three(_: Env, _: c.jclass) callconv(.c) void {
+            """.trimIndent(),
+        )
+        assertEquals(setOf("three"), commented.getValue("FooNative").keys)
+        val unread = runCatching { zigExports("export fn Java_io_github_yhzion_velo_FooNative_odd(_: Env, _: c.jclass) callconv(.c) !void {") }
+        assertTrue("an export in a shape the pattern does not read fails", unread.isFailure)
+        // An export of an object with no external funs is a problem; `VeloCore`'s own prefix is not read.
+        val stray = zigExports(
+            """
+            export fn Java_io_github_yhzion_velo_BarNative_x(_: Env, _: c.jclass) callconv(.c) void {
+            export fn Java_io_github_yhzion_velo_core_VeloCore_start(_: Env, _: c.jclass) callconv(.c) void {
+            """.trimIndent(),
+        )
+        assertEquals(setOf("BarNative"), stray.keys)
+        assertEquals(1, problems(kotlin("one" to one, "two" to two), exports + stray).size)
+
+        // A shape of `external fun` the pattern cannot read fails the file it is in, in any spacing.
+        fun read(source: String) = runCatching { readKotlin("Fixture.kt", source, mutableMapOf(), mutableMapOf()) }
+        val head = "package io.github.yhzion.velo\n\nobject FooNative {\n"
+        assertTrue(read(head + "    @JvmStatic external fun ok(a: Int): Int\n}").isSuccess)
+        assertTrue(read(head + "    @JvmStatic external  fun   spaced(a: Int): Int\n}").isSuccess)
+        assertTrue(read(head + "    @JvmStatic external fun <T> generic(a: T): Int\n}").isFailure)
+        assertTrue(read(head + "    // external fun commented(a: Int): Int\n    @JvmStatic external fun ok(a: Int): Int\n}").isSuccess)
+        assertTrue(read("package io.github.yhzion.velo\n\nexternal fun top(a: Int): Int\n\nobject FooNative {\n    external fun ok()\n}").isFailure)
     }
 
     private fun problems(kotlin: Map<String, Map<String, Signature>>, zig: Map<String, Map<String, Signature>>): List<String> {
         val problems = mutableListOf<String>()
+        for (obj in (zig.keys - kotlin.keys).sorted()) problems += "$obj: export fns (${zig.getValue(obj).keys.sorted()}) and no object with external funs"
         for ((obj, funs) in kotlin) {
             val exported = zig[obj].orEmpty()
             for (name in (funs.keys - exported.keys).sorted()) problems += "$obj.$name: no export fn"
@@ -111,40 +142,54 @@ class NativeSignaturesTest {
         val dir = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
         val objects = mutableMapOf<String, MutableMap<String, Signature>>()
         val others = mutableMapOf<String, Int>()
-        for (file in dir.walkTopDown().filter { it.isFile && it.extension == "kt" }) {
-            val text = file.readText().replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
-                .lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
-            if (!text.contains("external fun")) continue
-            val pkg = Regex("""(?m)^package ([\w.]+)""").find(text)?.groupValues?.get(1)
-            val starts = Regex("""(?m)^(?:internal |private )?(?:object|class|interface) (\w+)""").findAll(text).toList()
-            assertTrue("${file.name}: its external funs are in a declaration", starts.isNotEmpty())
-            for ((i, start) in starts.withIndex()) {
-                val name = start.groupValues[1]
-                val body = text.substring(start.range.last, starts.getOrNull(i + 1)?.range?.first ?: text.length)
-                val found = Regex("""external fun (\w+)\(([^)]*)\)(?:\s*:\s*([\w<>?]+))?""").findAll(body).toList()
-                if (found.isEmpty()) continue
-                if (!name.endsWith("Native")) {
-                    others[name] = (others[name] ?: 0) + found.size
-                    continue
-                }
-                assertEquals("${file.name}: $name is in the package its exports name", PACKAGE, pkg)
-                val funs = objects.getOrPut(name) { mutableMapOf() }
-                for (m in found) {
-                    val params = m.groupValues[2].split(',').map(String::trim).filter(String::isNotEmpty).map {
-                        it.substringBefore(':').trim() to jniType(it.substringAfter(':').trim())
-                    }
-                    val returns = m.groupValues[3].ifEmpty { "Unit" }
-                    assertTrue("$name.${m.groupValues[1]} is declared once", funs.put(m.groupValues[1], Signature(params, jniType(returns))) == null)
-                }
-            }
-        }
+        for (file in dir.walkTopDown().filter { it.isFile && it.extension == "kt" }) readKotlin(file.name, file.readText(), objects, others)
         return objects to others
     }
 
-    private fun zigExports(text: String): Map<String, Map<String, Signature>> {
+    private fun readKotlin(fileName: String, source: String, objects: MutableMap<String, MutableMap<String, Signature>>, others: MutableMap<String, Int>) {
+        val text = source.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+            .lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
+        val declared = Regex("""\bexternal\s+fun\b""").findAll(text).count()
+        if (declared == 0) return
+        var read = 0
+        val pkg = Regex("""(?m)^package ([\w.]+)""").find(text)?.groupValues?.get(1)
+        val starts = Regex("""(?m)^(?:internal |private )?(?:object|class|interface) (\w+)""").findAll(text).toList()
+        assertTrue("$fileName: its external funs are in a declaration", starts.isNotEmpty())
+        for ((i, start) in starts.withIndex()) {
+            val name = start.groupValues[1]
+            val body = text.substring(start.range.last, starts.getOrNull(i + 1)?.range?.first ?: text.length)
+            val found = Regex("""\bexternal\s+fun\s+(\w+)\(([^)]*)\)(?:\s*:\s*([\w<>?]+))?""").findAll(body).toList()
+            read += found.size
+            if (found.isEmpty()) continue
+            if (!name.endsWith("Native")) {
+                others[name] = (others[name] ?: 0) + found.size
+                continue
+            }
+            assertEquals("$fileName: $name is in the package its exports name", PACKAGE, pkg)
+            val funs = objects.getOrPut(name) { mutableMapOf() }
+            for (m in found) {
+                val params = m.groupValues[2].split(',').map(String::trim).filter(String::isNotEmpty).map {
+                    it.substringBefore(':').trim() to jniType(it.substringAfter(':').trim())
+                }
+                val returns = m.groupValues[3].ifEmpty { "Unit" }
+                assertTrue("$name.${m.groupValues[1]} is declared once", funs.put(m.groupValues[1], Signature(params, jniType(returns))) == null)
+            }
+        }
+        // A shape the pattern does not read (`external fun <T> f()`, one before any declaration) would drop out unseen.
+        assertEquals("$fileName: every external fun is read", declared, read)
+    }
+
+    private fun zigExports(source: String): Map<String, Map<String, Signature>> {
+        // An export written out with `//` is no export: only the lines that are code are read.
+        val text = source.lines().filterNot { it.trim().startsWith("//") }.joinToString("\n")
         val objects = mutableMapOf<String, MutableMap<String, Signature>>()
         val export = Regex("""export fn $EXPORT_PREFIX(\w+?)_(\w+)\(([^)]*)\)\s*callconv\(\.c\)\s*([\w.]+)""")
-        for (m in export.findAll(text)) {
+        val matches = export.findAll(text).toList()
+        // An export in a shape the pattern does not read would drop out unseen: each one is counted apart from it.
+        assertEquals("every export fn is read", Regex("""export\s+fn\s+$EXPORT_PREFIX""").findAll(text).count(), matches.size)
+        for (m in matches) {
+            // `VeloCore`'s exports (`..._core_VeloCore_*`) are outside #623.
+            if (m.groupValues[1] == "core" && m.groupValues[2].startsWith("VeloCore_")) continue
             val params = m.groupValues[3].split(',').map(String::trim).filter(String::isNotEmpty).map {
                 it.substringBefore(':').trim() to it.substringAfter(':').trim().removePrefix("c.")
             }
