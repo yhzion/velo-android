@@ -18858,3 +18858,272 @@ test "Core: a split uses an unfocused or floating anchor's directory and skips p
     try testing.expectEqual(@as(usize, 0), queued(core, split_method));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
+
+// ------------------------------------------------------- questions from Rex actions (#657)
+
+/// What the core handed its host about questions, in order. One test at a time uses it.
+const PromptTaker = struct {
+    var handed: std.ArrayList([]u8) = .empty;
+    /// False: the host takes no question, as an app that cannot read the handoff.
+    var takes: bool = true;
+
+    fn take(_: *anyopaque, text: []const u8) bool {
+        const gpa = testing.allocator;
+        if (!takes) return false;
+        handed.append(gpa, gpa.dupe(u8, text) catch @panic("out of memory")) catch @panic("out of memory");
+        return true;
+    }
+
+    fn reset() void {
+        for (handed.items) |text| testing.allocator.free(text);
+        handed.deinit(testing.allocator);
+        handed = .empty;
+        takes = true;
+    }
+
+    fn last() ?[]const u8 {
+        return if (handed.items.len == 0) null else handed.items[handed.items.len - 1];
+    }
+};
+
+/// A core whose host shows questions, with Velo on the phone's screen. With `on` the person
+/// turned Remote Control on.
+fn withPromptTaker(recorder: *Recorder, on: bool) !*Core {
+    PromptTaker.reset();
+    const core = try withTerminal(recorder, me);
+    core.host.onPrompt = PromptTaker.take;
+    if (on) core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try onScreen(core, true);
+    return core;
+}
+
+/// The single pick the server sent in the measurement (`probe/prompt-657.ts`), for the call `call`.
+const fruit_pick =
+    \\{"title":"Pick a fruit","confirm":"Use","kind":"pick","items":[{"id":"a","title":"Apple","subtitle":"red","icon":"star","detail":"1"},{"id":"b","title":"Banana"}]}
+;
+const branch_input =
+    \\{"kind":"input","title":"Branch name","placeholder":"feature/...","value":"main","confirm":"Create"}
+;
+const stage_pick =
+    \\{"kind":"pick","title":"Stage files","confirm":"Stage","multiple":true,"items":[
+    \\{"id":"stream.go","title":"stream.go","subtitle":"internal/server","icon":"document","detail":"M","selected":true},
+    \\{"id":"notes.txt","title":"notes.txt","icon":"document","detail":"??"},{"id":"go.mod","title":"go.mod"}]}
+;
+
+/// A `client_prompt_requested` event, the server's event 20, as the server sends it.
+fn promptRequested(core: *Core, call: []const u8, prompt: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":20,"payload":{{"type":"client_prompt_requested","payload":{{"call_id":"{s}",
+        \\"action":"p2_pick","prompt":{s},"timeout_ms":300000}}}}}}
+    , .{ call, prompt });
+}
+
+fn promptEnded(core: *Core, call: []const u8, reason: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":21,"payload":{{"type":"client_prompt_ended","payload":{{"call_id":"{s}","reason":"{s}"}}}}}}
+    , .{ call, reason });
+}
+
+/// The newest `client.reply` has a payload that starts with `part`.
+fn expectPromptReply(core: *Core, comptime part: []const u8) !void {
+    try expectQueued(core, reply_method, "\"payload\":{" ++ part);
+}
+
+test "Core: a pick question goes to the app, and the chosen item goes back with client.reply" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "7", fruit_pick);
+    try testing.expectEqualStrings(
+        \\{"call":"7","action":"p2_pick","kind":"pick","title":"Pick a fruit","confirm":"Use","multiple":false,"allowOther":false,"items":[{"id":"a","title":"Apple","subtitle":"red","icon":"star","detail":"1","selected":false},{"id":"b","title":"Banana","selected":false}]}
+    , PromptTaker.last().?);
+    // The server waits for the person.
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    // An id the question did not offer, two ids for a single pick, typed text for a pick that
+    // takes none, two answers at once: none is sent, and the question stays open.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"zzz\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\",\"b\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"text\":\"Cherry\"}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"],\"cancelled\":true}}");
+    // An answer to another call goes nowhere.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"8\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"b\"]}}");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"result\":{\"ids\":[\"b\"]}");
+    // One answer for one question.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+}
+
+test "Core: an input question is answered with text, a multiple pick with ids in its order, and a closed one cancelled" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", branch_input);
+    try testing.expectEqualStrings(
+        \\{"call":"1","action":"p2_pick","kind":"input","title":"Branch name","placeholder":"feature/...","value":"main","confirm":"Create","multiple":false,"allowOther":false,"items":[]}
+    , PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"main\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"text\":\"feature/\\\"p2\\\"\"}}");
+    try expectPromptReply(core, "\"call_id\":\"1\",\"result\":{\"text\":\"feature/\\\"p2\\\"\"}");
+
+    // Chosen out of order and with none of the ones it started with: sent in the question's order.
+    try promptRequested(core, "2", stage_pick);
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"multiple\":true") != null);
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"detail\":\"M\",\"selected\":true") != null);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"go.mod\",\"go.mod\"]}}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"go.mod\",\"stream.go\"]}}");
+    try expectPromptReply(core, "\"call_id\":\"2\",\"result\":{\"ids\":[\"stream.go\",\"go.mod\"]}");
+
+    // A multiple pick takes none.
+    try promptRequested(core, "3", stage_pick);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"3\",\"answer\":{\"ids\":[]}}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"result\":{\"ids\":[]}");
+
+    // The person closed the question.
+    try promptRequested(core, "4", fruit_pick);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"4\",\"answer\":{\"cancelled\":false}}");
+    try testing.expectEqual(@as(usize, 3), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"4\",\"answer\":{\"cancelled\":true}}");
+    try expectPromptReply(core, "\"call_id\":\"4\",\"result\":{\"cancelled\":true}");
+
+    // A pick that allows other text takes it.
+    try promptRequested(core, "5", "{\"kind\":\"pick\",\"title\":\"Pick or type\",\"allow_other\":true,\"items\":[{\"id\":\"a\",\"title\":\"Apple\"}]}");
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"allowOther\":true") != null);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"5\",\"answer\":{\"text\":\"Cherry\"}}");
+    try expectPromptReply(core, "\"call_id\":\"5\",\"result\":{\"text\":\"Cherry\"}");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+}
+
+test "Core: a question another device answered first closes on the phone, and a late answer is not sent" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    // The end of another call is not this question's.
+    try promptEnded(core, "9", "answered");
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+    try promptEnded(core, "1", "answered");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"a\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"cancelled\":true}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    // Told once.
+    try promptEnded(core, "1", "timeout");
+    try testing.expectEqual(@as(usize, 2), PromptTaker.handed.items.len);
+
+    // The link drops under a question: the server takes the phone out of it and sends no end.
+    try promptRequested(core, "2", fruit_pick);
+    try reconnect(core, me);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+}
+
+test "Core: with Remote Control off, off screen, or for a question Velo cannot show, the server hears not_supported" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, false);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"1\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
+    // Without a call there is nothing to answer.
+    try receiveFmt(core, "{{\"type\":\"event\",\"seq\":20,\"payload\":{{\"type\":\"client_prompt_requested\",\"payload\":{{\"prompt\":{s}}}}}}}", .{fruit_pick});
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    // A kind Velo does not know, and one it cannot read.
+    try promptRequested(core, "2", "{\"kind\":\"date\",\"title\":\"When\"}");
+    try expectPromptReply(core, "\"call_id\":\"2\",\"error\":{\"code\":\"not_supported\"");
+    try promptRequested(core, "3", "{\"kind\":\"pick\",\"title\":\"T\",\"items\":[{\"title\":\"no id\"}]}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"error\":{\"code\":\"not_supported\"");
+    // Velo left the phone's screen.
+    try onScreen(core, false);
+    try promptRequested(core, "4", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"4\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.away ++ "\"");
+    try onScreen(core, true);
+    // The app cannot read the question.
+    PromptTaker.takes = false;
+    try promptRequested(core, "5", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"5\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+    try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
+
+    // Turned off under a question: the phone leaves it, and the app closes it.
+    PromptTaker.takes = true;
+    try promptRequested(core, "6", fruit_pick);
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    try expectPromptReply(core, "\"call_id\":\"6\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try testing.expectEqualStrings("{\"call\":\"6\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"6\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
+
+    // The app has no workspace on screen to show it in: it declines, and the phone leaves the question.
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try promptRequested(core, "7", fruit_pick);
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"8\"}");
+    try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"7\"}");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 7), queued(core, reply_method));
+
+    // Another remote's question is on the phone: the app does not replace it, and this one is refused as busy.
+    try promptRequested(core, "9", fruit_pick);
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"9\",\"busy\":true}");
+    try expectPromptReply(core, "\"call_id\":\"9\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.busy ++ "\"");
+    try testing.expectEqual(@as(usize, 8), queued(core, reply_method));
+}
+
+test "Core: a question closes on the phone when the server stops waiting for it, once, and a late answer is not sent" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    const now = ds.nowMs(core.io);
+    // Due `timeout_ms` (300000) after it came.
+    const due = core.prompt_open.?.due_ms.?;
+    try testing.expect(due <= now + 300_000 and due > now + 299_000);
+    // Before its end the writer only waits for it, and the app hears nothing.
+    core.lock.lock();
+    core.prompt_open.?.due_ms = now + 500;
+    core.lock.unlock();
+    try testing.expectEqual(@as(i64, 500), core.watchLink(now).wait);
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+
+    core.lock.lock();
+    core.prompt_open.?.due_ms = now;
+    core.lock.unlock();
+    try testing.expect(core.watchLink(now) == .deliver);
+    // What the writer collected is delivered as a core call does.
+    core.requestState();
+    try testing.expectEqualStrings("{\"call\":\"1\",\"ended\":true}", PromptTaker.last().?);
+    try testing.expect(core.watchLink(now) == .wait);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"a\"]}}");
+    // The server's own end of it changes nothing, and the server hears nothing from the phone.
+    try promptEnded(core, "1", "timeout");
+    try testing.expectEqual(@as(usize, 2), PromptTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+}
+
+const script_prompt = @import("Prompt.zig");
