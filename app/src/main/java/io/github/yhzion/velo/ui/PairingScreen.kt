@@ -187,12 +187,13 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
         Text(if (waiting) "Waiting for Tailscale login…" else failure?.text ?: statusText(conn.state.status),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.secondary)
         if (offerLogin || waiting) {
-            val page = loginPageAgain(state)
-            VeloButton(if (login.waitingFor != null) "Open the login page again" else "Log in to Tailscale",
-                {
-                    loginRequested = true
-                    if (page == null) login.start() else login.open(uri, page)
-                }, enabled = !login.wanted, kind = ButtonKind.Primary)
+            if (waiting) {
+                VeloButton("Open the login page again", { app.reopenTailnetPage(uri) },
+                    enabled = !login.wanted, kind = ButtonKind.Primary)
+            } else ControlLoginAction(app.settings.tailnetControlUrl, app.settings.tailnetControlLocked, "Log in to Tailscale", {
+                loginRequested = true
+                app.logInToTailnet(uri, it)
+            })
             login.unopened?.let { SelectionContainer { Text("Open in a browser: $it") } }
         }
         if (connectionPhase(conn.state.status, false).canReconnect && !waiting) {

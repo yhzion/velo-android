@@ -32,7 +32,7 @@ class NoComputerCardTest {
         val model = StartCardModel(
             step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = "Connected as velo-phone",
             found = emptyList(), note = FoundNote.NothingFound, searching = false,
-            logIn = {}, loginPageAgain = { null }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+            logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         )
         var size by mutableStateOf(UiSize.Small)
         compose.setContent { VeloTheme(size = size) { StartScreenBody(model, onAddByQr = {}, onSettings = {}) } }
@@ -64,7 +64,7 @@ class NoComputerCardTest {
         val model = StartCardModel(
             step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = "Connected as velo-phone",
             found = emptyList(), note = FoundNote.NothingFound, searching = false,
-            logIn = {}, loginPageAgain = { null }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+            logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         )
         var size by mutableStateOf(UiSize.Small)
         compose.setContent { VeloTheme(size = size) { StartScreenBody(model, onAddByQr = {}, onSettings = {}) } }

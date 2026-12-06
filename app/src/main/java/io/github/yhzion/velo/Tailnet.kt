@@ -1,7 +1,7 @@
 package io.github.yhzion.velo
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -20,6 +20,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,7 +38,9 @@ sealed interface TailnetState {
     data object Starting : TailnetState
     data object NeedsLogs : TailnetState
     /** The node needs its owner to log in at [url] (in a browser). */
-    data class NeedsLogin(val url: String) : TailnetState
+    data class NeedsLogin(val url: String) : TailnetState {
+        override fun toString() = "NeedsLogin" // A registration URL is a bearer secret, even in debug builds.
+    }
     /** The node was logged in since it started and needs a login again (its key expired or was removed); it has no login page yet. */
     data object LoggedOut : TailnetState
     /** On the tailnet as [name] (MagicDNS name) with [ips]. */
@@ -58,7 +61,7 @@ object TailnetNative {
     }
 
     /** Null when the node started, else why not ("AlreadyStarted" when one runs). */
-    @JvmStatic external fun start(dir: String, hostname: String): String?
+    @JvmStatic external fun start(dir: String, hostname: String, controlUrl: String): String?
     /** Returns once the node is closed. */
     @JvmStatic external fun stop()
     /** Null when logged out, else why not. */
@@ -93,15 +96,17 @@ object Tailnet {
     var paused by mutableStateOf(false)
         private set
     private var watching = false
-    /**
-     * The app is a debug build, whose logcat may show the login URL (see [tailnetLogText]). False until [watchNetwork]
-     * has read the app's flags, so a line logged before that leaves the URL out.
-     */
-    @Volatile private var debuggable = false
+    private var control: TailnetControlSettings? = null
+
+    /** Reuse the store across controllers of the same Android application, never across preference files. */
+    internal fun controlSettings(prefs: SharedPreferences): TailnetControlSettings {
+        val existing = control
+        if (existing?.prefs === prefs) return existing
+        return TailnetControlSettings(prefs).also { control = it }
+    }
 
     /** Follow whether Android blocks the app's network ([paused]). Once per process. */
     fun watchNetwork(context: Context) {
-        debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         if (watching) return
         watching = true
         // Off the main thread: the app's controller asks for it before the first frame, and it is a call to
@@ -139,8 +144,9 @@ object Tailnet {
     private fun publish(next: TailnetState) {
         val was = state
         if (next == was) return
+        if (next is TailnetState.Running) control?.signedIn()
         state = next
-        Log.i(TAG, "state: ${tailnetLogText(next, debuggable)}")
+        Log.i(TAG, "state: ${tailnetLogText(next)}")
         stateListeners.toList().forEach { it(was, next) }
     }
 
@@ -152,18 +158,13 @@ object Tailnet {
     }
 
     /** Start the node as [hostname] with its state in [dir]; a running node is restarted. */
-    fun start(dir: File, hostname: String) {
+    fun start(dir: File, hostname: String, controlUrl: String) {
         val gen = generation.incrementAndGet()
         publish(TailnetState.Starting)
         forgetDiscovery()
         worker.execute {
             TailnetNative.stop()
-            val failed = TailnetNative.start(dir.path, hostname)
-            if (failed != null) {
-                main.post { if (generation.get() == gen) publish(TailnetState.Error(failed)) }
-                return@execute
-            }
-            readStatus(gen, loggedInBefore = false)
+            startStoppedNode(dir, hostname, controlUrl, gen)
         }
     }
 
@@ -179,7 +180,9 @@ object Tailnet {
      * Log the node out, then start it again as [hostname] in [dir]: tsnet asks for an
      * interactive login only when a node starts, so only a new node shows a new login URL.
      */
-    fun logout(dir: File, hostname: String) {
+    fun logout(dir: File, hostname: String, controlUrl: String) {
+        val settings = checkNotNull(control)
+        val login = settings.login
         val gen = generation.incrementAndGet()
         publish(TailnetState.Starting)
         forgetDiscovery()
@@ -189,19 +192,30 @@ object Tailnet {
                 // The node keeps its state: show why, then let the status poll show the real
                 // state again. No node at all (stopped meanwhile) is Off, not an error.
                 val after = logoutFailedState(failed, TailnetNative.statusJson())
-                Log.i(TAG, "logout failed ($failed): ${tailnetLogText(after, debuggable)}")
+                Log.i(TAG, "logout failed: ${tailnetLogText(after)}")
                 main.post { if (generation.get() == gen) publish(after) }
-                if (after != TailnetState.Off) worker.schedule({ readStatus(gen, loggedInBefore = false) }, STARTING_POLL_MS, TimeUnit.MILLISECONDS)
+                if (after != TailnetState.Off) worker.schedule({ readStatus(gen, controlUrl, loggedInBefore = false) }, STARTING_POLL_MS, TimeUnit.MILLISECONDS)
                 return@execute
             }
+            // Replacing a controller or switching the node off does not undo a successful logout.
+            main.post { settings.signedOut(login, controlUrl) }
             TailnetNative.stop()
-            val startFailed = TailnetNative.start(dir.path, hostname)
-            if (startFailed != null) {
-                main.post { if (generation.get() == gen) publish(TailnetState.Error(startFailed)) }
-                return@execute
-            }
-            readStatus(gen, loggedInBefore = false)
+            startStoppedNode(dir, hostname, controlUrl, gen)
         }
+    }
+
+    /** On the serial worker with the old node closed. Invalid saved settings fail closed. */
+    private fun startStoppedNode(dir: File, hostname: String, controlUrl: String, gen: Int) {
+        if (gen != generation.get()) return
+        val origin = controlOrigin(controlUrl)
+        val failed = if (origin == null) ControlUrlError else try {
+            prepareTailnetDir(dir, origin)
+            TailnetNative.start(dir.path, hostname, origin)
+        } catch (_: IOException) {
+            "Could not prepare the node's state directory."
+        }
+        if (failed != null) main.post { if (generation.get() == gen) publish(TailnetState.Error(failed)) }
+        else readStatus(gen, origin!!, loggedInBefore = false)
     }
 
     /** Sweep the tailnet for Rex servers now (the sidebar opened), unless one ran in the last few seconds. */
@@ -216,10 +230,10 @@ object Tailnet {
      * reads since this start have seen ([loggedInSince]); each start, stop and logout begins a new
      * chain of reads (a new [generation]) with it false.
      */
-    private fun readStatus(gen: Int, loggedInBefore: Boolean) {
+    private fun readStatus(gen: Int, controlUrl: String, loggedInBefore: Boolean) {
         if (generation.get() != gen) return
         val text = TailnetNative.statusJson()
-        val next = parseTailnetStatus(text, loggedInBefore)
+        val next = parseTailnetStatus(text, loggedInBefore, controlUrl)
         val loggedIn = loggedInSince(loggedInBefore, next)
         main.post {
             if (generation.get() != gen) return@post
@@ -230,7 +244,7 @@ object Tailnet {
         if (sweepDue(next is TailnetState.Running, paused, lastSweepMs, System.currentTimeMillis(), SWEEP_MS)) sweep(gen, text)
         // While Running, often enough that the native dialer's Running evidence (5 s) stays fresh.
         val delay = if (next is TailnetState.Running) RUNNING_POLL_MS else STARTING_POLL_MS
-        worker.schedule({ readStatus(gen, loggedIn) }, delay, TimeUnit.MILLISECONDS)
+        worker.schedule({ readStatus(gen, controlUrl, loggedIn) }, delay, TimeUnit.MILLISECONDS)
     }
 
     /** Probe the online peers of [statusText] for Rex servers, off the worker. */
@@ -279,7 +293,7 @@ private val statusJson = Json { ignoreUnknownKeys = true }
  * login without an address is still starting at first, and logged out after that: its key expired
  * while the app ran, and a new login page comes only when the node starts again.
  */
-fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false): TailnetState {
+fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl: String = ""): TailnetState {
     val root = runCatching { statusJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
         ?: return TailnetState.Error("unreadable node status")
     if (root.isEmpty()) return TailnetState.Off
@@ -295,6 +309,7 @@ fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false): TailnetSt
             TailnetState.Running(name, ips)
         }
         "NeedsLogin" -> when {
+            authUrl.isNotEmpty() && !trustedLoginPage(authUrl, controlUrl) -> TailnetState.Error("The control server returned an untrusted login address.")
             authUrl.isNotEmpty() -> TailnetState.NeedsLogin(authUrl)
             loggedInBefore -> TailnetState.LoggedOut
             else -> TailnetState.Starting
@@ -305,13 +320,8 @@ fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false): TailnetSt
     }
 }
 
-/**
- * What to write to logcat for [state]. Whoever opens a login URL first can log the node in to their own tailnet,
- * and logcat is readable over adb and lands in shared bug reports. So only a [debuggable] build keeps the URL
- * (the debug intents in MainActivity.debugIntent show it there); any other build names the state without it.
- */
-fun tailnetLogText(state: TailnetState, debuggable: Boolean): String =
-    if (state is TailnetState.NeedsLogin && !debuggable) "NeedsLogin" else state.toString()
+/** Native errors can contain URLs too; log the transition, not the server's error text. */
+internal fun tailnetLogText(state: TailnetState): String = if (state is TailnetState.Error) "Error" else state.toString()
 
 /** [loggedInBefore] after a read that found [now]: Running, or a login at an address, shows the node was logged in. */
 fun loggedInSince(loggedInBefore: Boolean, now: TailnetState): Boolean =

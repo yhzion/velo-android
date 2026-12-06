@@ -2355,7 +2355,10 @@ commit pinned in `native/tailscale/go.mod`, built by `native/tailscale/build.sh`
 tasks `tailscale_<abi>`, output `app/build/tailscale/jniLibs`, not committed) together with
 `native/tailscale/android.go` (an interface getter, since Android denies apps
 `net.Interfaces`, and `tailscale_setenv`). `libvelocore` loads it with `dlopen` on the
-first start. `start(dir, hostname)` sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
+first start. For a custom origin, `start(dir, hostname, controlUrl)` calls
+`tailscale_set_control_url` before starting. Kotlin reuses the same state directory for every
+start, clearing its previous identity before a different origin can use it. The adapter
+sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
 `TS_USE_CACHED_NETMAP=false`, then calls `tailscale_start` and returns; there is no
 `tailscale_up` thread. Without the cached network map the backend says Running only once
 the control plane has sent the map. With a cached map the backend could report Running too

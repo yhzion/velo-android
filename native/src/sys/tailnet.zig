@@ -27,6 +27,7 @@ const Api = struct {
     new: *const fn () callconv(.c) Sd,
     set_dir: *const fn (Sd, [*:0]const u8) callconv(.c) c_int,
     set_hostname: *const fn (Sd, [*:0]const u8) callconv(.c) c_int,
+    set_control_url: *const fn (Sd, [*:0]const u8) callconv(.c) c_int,
     set_logfd: *const fn (Sd, c_int) callconv(.c) c_int,
     start: *const fn (Sd) callconv(.c) c_int,
     close: *const fn (Sd) callconv(.c) c_int,
@@ -73,7 +74,7 @@ var log_fd: c_int = -1;
 /// Start the node with its state in `dir` (created if missing) under `hostname`.
 /// Returns once tsnet has started; it reaches the tailnet in the background (login
 /// may be needed). error.AlreadyStarted when a node runs.
-pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
+pub fn start(dir: [:0]const u8, hostname: [:0]const u8, control_url: [:0]const u8) !void {
     _ = std.c.pthread_mutex_lock(&life_lock);
     defer _ = std.c.pthread_mutex_unlock(&life_lock);
     if (current() != null) return error.AlreadyStarted;
@@ -95,8 +96,11 @@ pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
         return error.TailscaleConfig;
     const sd = a.new();
     var buf: [256]u8 = undefined;
-    if (a.set_dir(sd, dir) != 0 or a.set_hostname(sd, hostname) != 0) {
-        jni.log(.err, "tailnet: configure: {s}", .{a.lastError(sd, &buf)});
+    if (a.set_dir(sd, dir) != 0 or a.set_hostname(sd, hostname) != 0 or
+        !setControlUrl(sd, control_url, a.set_control_url))
+    {
+        var shown: [256]u8 = undefined;
+        jni.log(.err, "tailnet: configure: {s}", .{redactUrls(&shown, a.lastError(sd, &buf))});
         _ = a.close(sd);
         return error.TailscaleConfig;
     }
@@ -107,7 +111,8 @@ pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
     }
     if (a.start(sd) != 0) {
         // A failed tsnet start has closed what it opened; the handle is dropped.
-        jni.log(.err, "tailnet: start: {s}", .{a.lastError(sd, &buf)});
+        var shown: [256]u8 = undefined;
+        jni.log(.err, "tailnet: start: {s}", .{redactUrls(&shown, a.lastError(sd, &buf))});
         _ = a.close(sd);
         return error.TailscaleStart;
     }
@@ -115,6 +120,21 @@ pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
     node = sd;
     running_at = null;
     _ = std.c.pthread_mutex_unlock(&lock);
+}
+
+fn setControlUrl(sd: Sd, url: [:0]const u8, setter: @FieldType(Api, "set_control_url")) bool {
+    return url.len == 0 or setter(sd, url.ptr) == 0;
+}
+
+test "control URL: leave the default alone, pass a custom origin before start, propagate rejection" {
+    const fake = struct {
+        fn set(sd: Sd, url: [*:0]const u8) callconv(.c) c_int {
+            return if (sd == 3 and std.mem.eql(u8, std.mem.span(url), "https://hs.example:9443")) 0 else 1;
+        }
+    };
+    try std.testing.expect(setControlUrl(3, "", fake.set));
+    try std.testing.expect(setControlUrl(3, "https://hs.example:9443", fake.set));
+    try std.testing.expect(!setControlUrl(4, "https://hs.example:9443", fake.set));
 }
 
 /// Close the node and wait until it is closed. Connections it carries end; new ones use
@@ -265,15 +285,14 @@ fn startLogPipe() c_int {
 /// written to `out`, which must be as long as `line` (the result never is longer). The node
 /// writes the login URL to its log in three places (tsnet's login loop, which goes to stderr,
 /// and two lines of the control client), and whoever opens it first can log the node in to
-/// their own tailnet, while logcat is readable over adb and lands in shared bug reports. The
-/// app's debug builds show the URL themselves, from `velo.tailnet`, so no build needs it here.
+/// their own tailnet, while logcat is readable over adb and lands in shared bug reports.
 fn redactUrls(out: []u8, line: []const u8) []const u8 {
     const marker = "<url>";
     var n: usize = 0;
     var i: usize = 0;
     while (i < line.len) {
         const rest = line[i..];
-        if (std.mem.startsWith(u8, rest, "http://") or std.mem.startsWith(u8, rest, "https://")) {
+        if (std.ascii.startsWithIgnoreCase(rest, "http://") or std.ascii.startsWithIgnoreCase(rest, "https://")) {
             @memcpy(out[n..][0..marker.len], marker);
             n += marker.len;
             i += std.mem.findAny(u8, rest, " \t\r") orelse rest.len;
@@ -291,9 +310,11 @@ fn logMain(fd: c_int) void {
     var buf: [4096]u8 = undefined;
     var shown: [4096]u8 = undefined;
     var len: usize = 0;
+    var dropping_line = false;
     while (true) {
         if (len == buf.len) {
-            jni.log(.debug, "tailscale: {s}", .{redactUrls(&shown, buf[0..len])});
+            // Never log a fragment: a URL or its token may straddle the boundary.
+            dropping_line = true;
             len = 0;
         }
         const n = std.c.read(fd, buf[len..].ptr, buf.len - len);
@@ -301,7 +322,8 @@ fn logMain(fd: c_int) void {
         len += @intCast(n);
         var start_at: usize = 0;
         while (std.mem.findScalarPos(u8, buf[0..len], start_at, '\n')) |nl| {
-            jni.log(.debug, "tailscale: {s}", .{redactUrls(&shown, buf[start_at..nl])});
+            if (!dropping_line) jni.log(.debug, "tailscale: {s}", .{redactUrls(&shown, buf[start_at..nl])});
+            dropping_line = false;
             start_at = nl + 1;
         }
         std.mem.copyForwards(u8, &buf, buf[start_at..len]);
@@ -328,6 +350,7 @@ test "redactUrls: the login URL of the node's own log lines does not reach logca
 test "redactUrls: a plain http URL and every URL on a line go; a line without one stays" {
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings("a <url> b <url>", redactUrls(&buf, "a http://login.example/x b https://login.example/y"));
+    try std.testing.expectEqualStrings("register at <url>", redactUrls(&buf, "register at HtTpS://hs.example/register/sample"));
     try std.testing.expectEqualStrings("<url>", redactUrls(&buf, "https://x"));
     try std.testing.expectEqualStrings("magicsock: 3 peers, derp home is 1", redactUrls(&buf, "magicsock: 3 peers, derp home is 1"));
     try std.testing.expectEqualStrings("", redactUrls(&buf, ""));

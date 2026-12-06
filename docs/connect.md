@@ -20,6 +20,8 @@ Instead of step 3, you can scan the server's QR code. On the computer, run `rex 
 
 **Log in to Tailscale** and **Add by QR code or address** are on the start screen, which Velo shows only while no server is saved. After that, log in under **Settings → Remotes → Tailscale**, and add a server with **Add Remote…** in the sidebar or in **Settings → Remotes**. The sidebar also lists the servers found on the tailnet.
 
+To join Headscale or another self-hosted tailnet, open **Advanced** on the sign-in card and enter your HTTPS **Control server** address. Leave it empty for Tailscale. To change servers after signing in, log out first; turning the node off keeps its login.
+
 ## By address
 
 On the start screen, choose **Add by QR code or address**; later, choose **Add Remote…**. Type the address and tap **Add**.

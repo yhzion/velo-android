@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.IntSize
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.BackgroundConnection
@@ -98,6 +99,7 @@ internal interface SettingsHost {
     /** Android withholds the network from the app, so the node cannot reach the tailnet. */
     val tailnetPaused: Boolean
     val tailnetLogin: TailnetLogin
+    fun logInToTailnet(uri: UriHandler, controlUrl: String)
     fun setTailnet(on: Boolean)
     fun setTailnetName(name: String)
     fun logoutTailnet()
@@ -170,6 +172,7 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override val tailnetState get() = Tailnet.state
     override val tailnetPaused get() = Tailnet.paused
     override val tailnetLogin get() = app.tailnetLogin
+    override fun logInToTailnet(uri: UriHandler, controlUrl: String) = app.logInToTailnet(uri, controlUrl)
     override fun setTailnet(on: Boolean) = app.setTailnet(on)
     override fun setTailnetName(name: String) = app.setTailnetName(name)
     override fun logoutTailnet() = app.logoutTailnet()
