@@ -1983,6 +1983,8 @@ pub const Core = struct {
     fn askLayerBox(self: *Core, session: []const u8, layer: []const u8, to: [4]f64) void {
         if (self.askedOf(layer)) |kept| if (kept.wait.request != null) {
             kept.next = if (std.mem.eql(f64, &to, &kept.bounds)) null else to;
+            // The state draws the box that waits (#675).
+            self.dirty = true;
             return;
         };
         self.sendLayerBox(session, layer, to);
@@ -2017,6 +2019,8 @@ pub const Core = struct {
             }
             gpa.free(slot.value_ptr.session);
             slot.value_ptr.* = .{ .bounds = to, .session = in, .wait = .{ .request = request, .sent_ms = ds.nowMs(self.io) } };
+            // The state draws the box asked (#675).
+            self.dirty = true;
             break :kept slot.value_ptr;
         };
         if (kept == null) self.forgetAsked(layer);
@@ -2108,7 +2112,72 @@ pub const Core = struct {
         if (self.asked.fetchRemove(layer)) |kv| {
             self.gpa.free(kv.key);
             self.gpa.free(kv.value.session);
+            // The state draws the view's box again (#675).
+            self.dirty = true;
         }
+    }
+
+    /// The held view as the state draws it (#675): a floating layer whose box this device
+    /// asked, and the view may not show yet, is drawn at the box its next request builds on
+    /// (`layerBase`), each of its panes where it is in the layer. Else, back on a session
+    /// whose follow held a view older than the answer, the layer is drawn at its old box
+    /// until the new view, and a move or a resize preview starts there: the box asked is
+    /// what is sent, so the layer jumps when that view comes. The view itself stays the
+    /// server's word: what is kept is ended by it (`askedOver`). Null without a view; the
+    /// view itself when no layer is drawn otherwise. Made in `a`.
+    fn drawnView(self: *const Core, a: Allocator) Allocator.Error!?*const model.View {
+        const held = if (self.view) |*v| v else return null;
+        if (self.asked.count() == 0) return held;
+        const now = ds.nowMs(self.io);
+        var copy: ?*model.View = null;
+        for (held.windows, 0..) |w, wi| for (w.floating, 0..) |f, fi| {
+            const from = f.bounds orelse continue;
+            const to = self.drawnBox(held, f.layer, now) orelse continue;
+            if (std.mem.eql(f64, &from, &to)) continue;
+            const view = copy orelse made: {
+                const out = try a.create(model.View);
+                out.* = held.*;
+                out.windows = try a.dupe(model.Window, held.windows);
+                for (out.windows) |*win| win.floating = try a.dupe(model.Floating, win.floating);
+                copy = out;
+                break :made out;
+            };
+            view.windows[wi].floating[fi] = refitted(f, from, to);
+        };
+        return copy orelse held;
+    }
+
+    /// The box `layer` is drawn at in `view` instead of the view's, at `now`: the one this
+    /// device asked in the view's session, while the view is not as new as its answer and
+    /// the answer is not lost. A refusal, or anything else that ends the box
+    /// (`askedOver`), has taken it away already.
+    fn drawnBox(self: *const Core, view: *const model.View, layer: []const u8, now: i64) ?[4]f64 {
+        const kept = self.asked.get(layer) orelse return null;
+        if (kept.wait.lost(now) or kept.wait.shown(view.revision)) return null;
+        if (!std.mem.eql(u8, kept.session, view.session)) return null;
+        return kept.next orelse kept.bounds;
+    }
+
+    /// Pane `f` of a layer at `from`, with the layer at `to`: where it is in the layer stays.
+    /// The pane of a layer of one pane is the layer's box.
+    fn refitted(f: model.Floating, from: [4]f64, to: [4]f64) model.Floating {
+        var out = f;
+        out.bounds = to;
+        const own = [4]f64{ f.x, f.y, f.w, f.h };
+        const whole = for (own, from) |p, b| {
+            if (p != @as(f32, @floatCast(b))) break false;
+        } else true;
+        const box: [4]f64 = if (whole or from[2] <= 0 or from[3] <= 0) to else .{
+            to[0] + (own[0] - from[0]) * to[2] / from[2],
+            to[1] + (own[1] - from[1]) * to[3] / from[3],
+            own[2] * to[2] / from[2],
+            own[3] * to[3] / from[3],
+        };
+        out.x = @floatCast(box[0]);
+        out.y = @floatCast(box[1]);
+        out.w = @floatCast(box[2]);
+        out.h = @floatCast(box[3]);
+        return out;
     }
 
     /// Nothing is kept: the link the requests were sent on is gone.
@@ -2118,6 +2187,7 @@ pub const Core = struct {
             self.gpa.free(kv.key_ptr.*);
             self.gpa.free(kv.value_ptr.session);
         }
+        if (self.asked.count() > 0) self.dirty = true;
         self.asked.clearRetainingCapacity();
     }
 
@@ -3448,7 +3518,7 @@ pub const Core = struct {
             .server_api_revision = if (self.status == .connected and self.ready) self.server_api_revision else null,
             .sessions = sessions,
             .session = self.selected,
-            .view = if (self.view) |*v| v else null,
+            .view = try self.drawnView(a),
             .blocks = &self.blocks,
             .leads = &leads,
             .pane_watches = if (self.pane_watches) |watches| watches.targets.value else &.{},

@@ -10891,7 +10891,8 @@ test "back on its session before the answer, a layer is drawn at the box on its 
     try answerError(core, try requestId(core, resize_layer, "[0.05,0.25,0.7,0.7]"), "bad_request");
     try testing.expectEqual(0, askedBoxes(core));
     try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
-    try testing.expectEqual(0, recorder.errors.items.len);
+    // The refusal is told, as any is.
+    try testing.expectEqual(1, recorder.errors.items.len);
 }
 
 test "a box refused away, or kept no more, is not drawn back on its session (#675)" {
@@ -10940,7 +10941,8 @@ test "a box refused away, or kept no more, is not drawn back on its session (#67
         try testing.expectEqual(1, askedBoxes(core));
         try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
     }
-    try testing.expectEqual(0, recorder.errors.items.len);
+    // The refusal of the first is told, as any is.
+    try testing.expectEqual(1, recorder.errors.items.len);
 }
 
 test "a layer moved on its session is drawn at the box asked while its request is on its way (#675)" {
