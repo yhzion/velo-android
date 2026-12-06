@@ -123,6 +123,18 @@ class RemoteDisconnectSweepTest {
         assertEquals("[2001:db8::1]", remoteHost("https://[2001:db8::1]:8443"))
         assertEquals(null, remoteHost("/tmp/rex.sock"))
     }
+
+    @Test fun everyKnownAliasAndAddressExcludesOnlyItsPeer() {
+        val peer = parsePeers("""{"Peer":{"k":{"Online":true,"HostName":"original","DNSName":"studio.tail.ts.net.",
+            "TailscaleIPs":["100.64.0.9","fd7a:115c:a1e0::1"]}}}""").single()
+        for (host in listOf("studio.tail.ts.net.", "STUDIO", "original", "100.64.0.9", "[FD7A:115C:A1E0:0:0:0:0:1]")) {
+            Tailnet.quiet(listOf(nas.copy(url = "ssh://alice@$host:2222", disconnected = true)))
+            assertFalse(host, probed(peer, Tailnet.quietMachines))
+            assertTrue(host, probed(lab, Tailnet.quietMachines))
+        }
+        Tailnet.quiet(listOf(nas.copy(url = "https://studio.unrelated.example", disconnected = true)))
+        assertTrue("a shared DNS label alone does not alias two full names", probed(peer, Tailnet.quietMachines))
+    }
 }
 
 /** The app's Tailscale node, absent from a JVM test: it starts at once and runs, with three peers online. Each probe is counted in [gets]; when [hold] is set, the next probe waits on it first. */

@@ -783,11 +783,11 @@ class AppController(
      * Close the connection of the saved remote [id] and keep it on this phone (#630): its row, its name and icon, its
      * reconnect token, its last session and what the phone remembers for its SSH login stay, and Velo sends nothing to
      * it until [connectRemote]. It asks nothing, as it loses nothing. An ssh remote's login under way goes with its
-     * questions. Was it the remote the workspace draws, another one is, or the start screen shows. An unknown [id]
-     * changes nothing. No server is told.
+     * questions. Was it the remote the workspace draws, another one is, or the start screen shows. An unknown [id],
+     * or a remote already disconnected, changes nothing: its login is not dropped a second time. No server is told.
      */
     fun disconnectRemote(id: String) {
-        val remote = saved.firstOrNull { it.id == id } ?: return
+        val remote = saved.firstOrNull { it.id == id && !it.disconnected } ?: return
         if (pairingRemoteId == id) finishPairing()
         if (connectOffer?.id == id) connectOffer = null
         remotes.disconnect(id)

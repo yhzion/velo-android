@@ -93,7 +93,7 @@ internal class ScriptedPool(var next: String? = null) : SshPool {
     var reads = 0
     override fun questions(): String? { reads++; return next }
     override fun answer(id: Long, answer: String, ok: Boolean): Boolean = false
-    override fun installKey(target: String, publicLine: String, timeoutMs: Int): Int = 0
+    override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int = 0
 }
 
 /** A [SshQuestionReader]'s background that keeps what it is given: [run] runs the first, as its thread would. */

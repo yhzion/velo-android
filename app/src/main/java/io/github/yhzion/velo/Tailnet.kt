@@ -2,6 +2,7 @@ package io.github.yhzion.velo
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.net.InetAddresses
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -42,8 +43,11 @@ sealed interface TailnetState {
 /** A Rex server found on the tailnet: its machine [name] and the [url] to reach it. */
 data class DiscoveredServer(val name: String, val url: String)
 
-/** An online tailnet peer: its machine [name] and MagicDNS [dns] name (no trailing dot). */
-data class TailnetPeer(val name: String, val dns: String)
+/**
+ * An online tailnet peer: its machine [name] and MagicDNS [dns] name (no trailing dot), and its [ips] on the tailnet
+ * (`TailscaleIPs`), as a status lists them.
+ */
+data class TailnetPeer(val name: String, val dns: String, val ips: List<String> = emptyList())
 
 /** JNI bridge to the process-wide node (native/src/sys/tailnet.zig). Calls block. */
 object TailnetNative {
@@ -75,17 +79,15 @@ object Tailnet {
     var discovered by mutableStateOf<List<DiscoveredServer>>(emptyList())
         private set
     /**
-     * The machines of the saved remotes the user disconnected (#630), by [remoteHost]: a sweep sends nothing to their
-     * peers. [probed] asks as each peer is about to be probed, so a sweep planned before a Disconnect leaves them out
-     * too, and so does one after a restart (the app's controller sets them before a sweep can run). Every other peer
-     * stays discoverable. The main thread writes; the sweeper reads.
+     * Hosts of disconnected remotes. Checked just before each probe, including in a sweep already under way.
+     * The main thread writes; the sweeper reads.
      */
     @Volatile internal var quietMachines: Set<String> = emptySet()
         private set
 
     /** Main thread: the machines of the [remotes] the user disconnected are not probed until they are connected again. */
     fun quiet(remotes: List<Remote>) {
-        quietMachines = remotes.filter { it.disconnected }.mapNotNull { remoteHost(it.url) }.toSet()
+        quietMachines = remotes.mapNotNullTo(mutableSetOf()) { if (it.disconnected) remoteHost(it.url)?.let(::machineKey) else null }
     }
 
     /**
@@ -336,7 +338,8 @@ fun parsePeers(text: String): List<TailnetPeer> {
         val peer = p as? JsonObject ?: return@mapNotNull null
         if ((peer["Online"] as? JsonPrimitive)?.booleanOrNull != true) return@mapNotNull null
         val dns = peer.string("DNSName")?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        TailnetPeer(peer.string("HostName")?.takeIf { it.isNotEmpty() } ?: dns.substringBefore('.'), dns)
+        val ips = (peer["TailscaleIPs"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        TailnetPeer(peer.string("HostName")?.takeIf { it.isNotEmpty() } ?: dns.substringBefore('.'), dns, ips)
     }.sortedBy { it.name.lowercase() }
 }
 
@@ -373,7 +376,16 @@ fun redialOn(was: TailnetState, now: TailnetState): Redial = when {
 fun notYetRows(found: List<DiscoveredServer>, saved: List<Remote>): List<DiscoveredServer> =
     found.filter { remoteWithUrl(saved, it.url) == null }
 
-/** Whether a sweep may probe [peer] for a Rex server: not a machine of a remote the user disconnected ([quietMachines], #630). */
-internal fun probed(peer: TailnetPeer, quietMachines: Set<String>): Boolean = peer.dns.lowercase() !in quietMachines
+/** One comparison key for a DNS name or literal address. Parsing IPv6 numerically never does DNS. */
+private fun machineKey(host: String): String {
+    val bare = host.removeSurrounding("[", "]").trimEnd('.').lowercase()
+    return if (':' in bare && InetAddresses.isNumericAddress(bare)) InetAddresses.parseNumericAddress(bare).hostAddress ?: bare else bare
+}
+
+internal fun probed(peer: TailnetPeer, quietMachines: Set<String>): Boolean {
+    if (quietMachines.isEmpty()) return true
+    fun quiet(name: String) = machineKey(name) in quietMachines
+    return !quiet(peer.dns) && !quiet(peer.dns.substringBefore('.')) && !quiet(peer.name) && peer.ips.none(::quiet)
+}
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

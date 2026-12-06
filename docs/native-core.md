@@ -2222,7 +2222,7 @@ JNI types come from a HOST translate-c of NDK `jni.h` (it includes only `stdarg.
 and `__android_log_write` are declared `extern`.
 
 Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
-`Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKey,remembered,forgetSocket,forget}`
+`Java_io_github_yhzion_velo_SshNative_{init,questions,answer,setIdentities,generateKey,decryptKey,installKeyForLogin,remembered,forgetSocket,forget}`
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
@@ -2315,8 +2315,8 @@ offer order, phone key first; the JNI writes the JSON array `rexssh_set_identiti
 `identitiesJson`; a key that does not parse is left out and the others set, as OpenSSH skips
 a bad identity, and the result is then 1000+N, N the place of the first left out),
 `generateKey(comment): Array<String>?` (`[pem, publicLine]`),
-`decryptKey(pem, passphrase: String?, pemOut: Array<String?>): Int`, `installKey(locator,
-publicLine, timeoutMs): Int`, `remembered(locator): String?` (`{"socket","refused_until"}`),
+`decryptKey(pem, passphrase: String?, pemOut: Array<String?>): Int`, `installKeyForLogin(locator, loginId: Long,
+publicLine, timeoutMs): Int` (only on the live handshake that issued the answered password question; never redials), `remembered(locator): String?` (`{"socket","refused_until"}`),
 `forgetSocket(locator): Int`, `forget(locator): Int`. An Int is 0, an errno value of
 `ssh.go`, -1 without the pool, or 1000+N from `setIdentities`; a string argument that is null or holds U+0000 is
 `EINVAL`, one there was no memory for `ENOMEM` (`sys/jni.zig` `CText`, host-tested against a

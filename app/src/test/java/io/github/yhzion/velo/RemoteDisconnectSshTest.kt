@@ -128,7 +128,7 @@ class RemoteDisconnectSshTest {
         secrets.trustHostKey(HOST_PORT, "ssh-ed25519 other")
         val installs = mutableListOf<Runnable>()
         val questions = SshQuestions(pool, secrets, RecordingNotices(), background = { installs += it })
-        fun password(id: Long, retry: Boolean) = SshQuestion(id, "password", LOGIN, "Enter the SSH password for alice on studio.example.", retry = retry)
+        fun password(id: Long, retry: Boolean) = SshQuestion(id, "password", LOGIN, "Enter the SSH password for alice on studio.example.", retry = retry, loginId = id + 100)
         fun logIn(id: Long, retry: Boolean = false) {
             pool.queue = json(password(id, retry))
             questions.poll()
@@ -142,14 +142,14 @@ class RemoteDisconnectSshTest {
         // The remote is disconnected before that ran.
         questions.disconnected(LOGIN)
         installs.removeAt(0).run()
-        assertTrue("a closed login opens no connection to its remote", pool.installs.isEmpty())
+        assertTrue("a closed login gets no key", pool.installs.isEmpty())
         assertTrue("and what the phone remembers for the login stays", secrets.hasPassword(LOGIN))
 
         questions.opened(LOGIN)
         // A retry is the user's again, so the second login asks too, although a password is saved.
         logIn(2, retry = true)
         installs.removeAt(0).run()
-        assertEquals(listOf(LOGIN), pool.installs)
+        assertEquals("the install carries the authorizing handshake, not the question ID", listOf(LOGIN to 102L), pool.installs)
     }
 
     // The same through the app's controller.
@@ -184,6 +184,9 @@ class RemoteDisconnectSshTest {
         await("the drop began") { PoolStandIn.events.any { it.startsWith("forget-began") } }
         val dials = PoolStandIn.events.count { it == "connect" }
 
+        val firstClose = app.sshQuestions.loginsNow()
+        app.disconnectRemote(remote.id)
+        assertEquals("a repeat Disconnect must not start another close", firstClose, app.sshQuestions.loginsNow())
         app.connectRemote(remote.id, makeActive = true)
         // Still disconnected, and nothing was dialed: the pool still drops the old login.
         assertTrue(app.saved.single().disconnected)
@@ -196,6 +199,26 @@ class RemoteDisconnectSshTest {
         assertFalse(app.saved.single().disconnected)
         assertSame(app.connectionOf(remote), app.active)
         assertTrue("the dial follows the end of the drop", all.indexOfFirst { it.startsWith("forget-ended") } < all.lastIndexOf("connect"))
+    }
+
+    @Test fun aReadStartedWhileClosedRedeliversTheSameQuestionAfterReopen() {
+        val q = SshQuestion(7, "prompt", LOGIN, "Verification code:")
+        val pool = ScriptedPool(json(q))
+        val questions = SshQuestions(pool, SshSecrets(FakePrefs(), FakeSealer(), FakeKeys()))
+        val posted = ArrayDeque<Runnable>()
+        val reader = SshQuestionReader(pool, background = { it.run() }, post = { posted.addLast(it) }, handle = {},
+            loginsNow = questions::loginsNow, handleOf = questions::handle)
+        questions.disconnected(LOGIN)
+        reader.poll()
+        questions.opened(LOGIN)
+        posted.removeFirst().run()
+        assertNull(questions.pending.value)
+        reader.poll()
+        posted.removeFirst().run()
+        assertEquals(q, questions.pending.value)
+        reader.poll()
+        assertTrue("an unchanged snapshot in the same login is still deduplicated", posted.isEmpty())
+        reader.close()
     }
 
     /** Waits for the reader's thread, running nothing of main meanwhile (the looper is paused between the test's own runs). */
@@ -220,10 +243,10 @@ class RemoteDisconnectSshTest {
     private class RecordingPool : SshPool {
         var queue = "[]"
         val answers = mutableListOf<Triple<Long, String, Boolean>>()
-        val installs = mutableListOf<String>()
+        val installs = mutableListOf<Pair<String, Long>>()
         override fun questions(): String = queue
         override fun answer(id: Long, answer: String, ok: Boolean): Boolean { answers += Triple(id, answer, ok); return true }
-        override fun installKey(target: String, publicLine: String, timeoutMs: Int): Int { installs += target; return 0 }
+        override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int { installs += target to loginId; return 0 }
     }
 
     private class RecordingNotices : SshQuestions.Notices {
@@ -260,7 +283,7 @@ class PoolStandIn {
 
         @JvmStatic @Implementation fun answer(id: Long, answer: String, ok: Boolean): Boolean { events += "answer $id"; return true }
 
-        @JvmStatic @Implementation fun installKey(locator: String, publicLine: String, timeoutMs: Int): Int { events += "install $locator"; return 0 }
+        @JvmStatic @Implementation fun installKeyForLogin(locator: String, loginId: Long, publicLine: String, timeoutMs: Int): Int { events += "install $locator"; return 0 }
 
         @JvmStatic @Implementation fun setIdentities(pems: Array<String>): Int = 0
 

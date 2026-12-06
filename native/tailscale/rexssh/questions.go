@@ -52,6 +52,7 @@ const answerCancel = "cancel"
 // the login that tells of that refusal is the user's as well.
 type Question struct {
 	ID          int64  `json:"id"`
+	LoginID     int64  `json:"loginId,omitempty"` // handshake that asked the question, not a target identifier
 	Kind        string `json:"kind"`
 	Target      string `json:"target"`
 	Text        string `json:"text"`
