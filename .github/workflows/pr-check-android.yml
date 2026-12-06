@@ -113,10 +113,15 @@ jobs:
       # the build time; the release workflow still builds both. gradle-retry.sh runs the tests
       # again only when a repository could not be reached (a plugin that did not resolve, HTTP
       # 429, a timeout), never after a compile error or a failing test (#212).
+      # The build JVM heap is capped at 2g for this job only: with gradle.properties' 4g the
+      # unit tests' Gradle JVM measured 1.4 GiB used on 2026-12-07, and eight busy jobs pushed
+      # the host into swap. release.yml keeps 4g because it also runs assembleRelease.
       - name: Run Android unit tests
         run: >-
           bash .github/scripts/gradle-retry.sh
-          gradle --no-daemon --no-scan :app:testDebugUnitTest -x zigCore -x tailscale
+          gradle --no-daemon --no-scan
+          '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+          :app:testDebugUnitTest -x zigCore -x tailscale
 
       - name: Show the size of the dependency cache
         if: steps.restore.outputs.cache-hit != 'true'
