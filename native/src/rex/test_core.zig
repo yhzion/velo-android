@@ -3745,17 +3745,17 @@ test "Core: a jump moves the local viewport and writes nothing; Home and Shift+E
     try testing.expectEqualStrings("\x1b[1;2F", entry.input.items);
 }
 
-test "composer accepts literal Unicode, separates a file, and frames LF/tab only in paste mode" {
+test "composer accepts literal Unicode and frames LF/tab only in paste mode" {
     const gpa = testing.allocator;
-    const plain = try protocol.composerInput(gpa, "look Ω", true, false);
+    const plain = try protocol.composerInput(gpa, "look Ω", false);
     defer gpa.free(plain);
-    try testing.expectEqualStrings("look Ω ", plain);
-    const paste = try protocol.composerInput(gpa, "line\n\ttwo", false, true);
+    try testing.expectEqualStrings("look Ω", plain);
+    const paste = try protocol.composerInput(gpa, "line\n\ttwo", true);
     defer gpa.free(paste);
     try testing.expectEqualStrings("\x1b[200~line\n\ttwo\x1b[201~", paste);
-    try testing.expectError(error.PasteModeRequired, protocol.composerInput(gpa, "line\ntwo", false, false));
+    try testing.expectError(error.PasteModeRequired, protocol.composerInput(gpa, "line\ntwo", false));
     for ([_][]const u8{ "\r", "\x00", "\x7f", "\u{9b}201~", "end\x1b[201~" }) |bad|
-        try testing.expectError(error.ControlCharacter, protocol.composerInput(gpa, bad, false, true));
+        try testing.expectError(error.ControlCharacter, protocol.composerInput(gpa, bad, true));
 }
 
 test "composer reads the terminal's current paste mode and rejects a superseded target" {
@@ -3779,8 +3779,9 @@ test "composer reads the terminal's current paste mode and rejects a superseded 
     core.linkEnded();
     core.lock.unlock();
     // Found before anything is written: a name of its own, so the app need not warn of a partial write.
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", null, null));
-    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", null, null));
+    var progress: Core.ComposerProgress = .{};
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(epoch, "session:a", term_block, "no", &.{}, &progress));
+    try testing.expectError(error.TargetChangedBeforeWrite, core.sendComposer(0, "session:a", term_block, "no", &.{}, &progress));
 }
 
 test "composer upload_begin uses one canonical ref, basename and exact size under args" {
@@ -3794,7 +3795,8 @@ test "composer confirms only an exact matching write; a dropped link abandons th
     const Worker = struct {
         err: ?anyerror = null,
         fn send(w: *@This(), core: *Core, generation: u64) void {
-            core.sendComposer(generation, "session:a", term_block, "ok", null, null) catch |err| {
+            var progress: Core.ComposerProgress = .{};
+            core.sendComposer(generation, "session:a", term_block, "ok", &.{}, &progress) catch |err| {
                 w.err = err;
             };
         }
@@ -3813,7 +3815,8 @@ test "composer confirms only an exact matching write; a dropped link abandons th
                 if (try pendingId(core, .composer)) |id| break id;
                 try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
             } else return error.NoComposerRequest;
-            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", null, null));
+            var progress: Core.ComposerProgress = .{};
+            try testing.expectError(error.InputBusy, core.sendComposer(generation, "session:a", term_block, "again", &.{}, &progress));
             switch (i) {
                 0 => try answer(core, id, "{\"bytes_written\":2}"),
                 1 => try answer(core, id, "{\"bytes_written\":1}"),
@@ -18857,4 +18860,540 @@ test "Core: a split uses an unfocused or floating anchor's directory and skips p
     try answer(core, stale_id, "{\"pwd\":\"/tmp\"}");
     try testing.expectEqual(@as(usize, 0), queued(core, split_method));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+// ------------------------------------------------------- questions from Rex actions (#657)
+
+/// What the core handed its host about questions, in order. One test at a time uses it.
+const PromptTaker = struct {
+    var handed: std.ArrayList([]u8) = .empty;
+    /// False: the host takes no question, as an app that cannot read the handoff.
+    var takes: bool = true;
+
+    fn take(_: *anyopaque, text: []const u8) bool {
+        const gpa = testing.allocator;
+        if (!takes) return false;
+        handed.append(gpa, gpa.dupe(u8, text) catch @panic("out of memory")) catch @panic("out of memory");
+        return true;
+    }
+
+    fn reset() void {
+        for (handed.items) |text| testing.allocator.free(text);
+        handed.deinit(testing.allocator);
+        handed = .empty;
+        takes = true;
+    }
+
+    fn last() ?[]const u8 {
+        return if (handed.items.len == 0) null else handed.items[handed.items.len - 1];
+    }
+};
+
+/// A core whose host shows questions, with Velo on the phone's screen. With `on` the person
+/// turned Remote Control on.
+fn withPromptTaker(recorder: *Recorder, on: bool) !*Core {
+    PromptTaker.reset();
+    const core = try withTerminal(recorder, me);
+    core.host.onPrompt = PromptTaker.take;
+    if (on) core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try onScreen(core, true);
+    return core;
+}
+
+/// The single pick the server sent in the measurement (`probe/prompt-657.ts`), for the call `call`.
+const fruit_pick =
+    \\{"title":"Pick a fruit","confirm":"Use","kind":"pick","items":[{"id":"a","title":"Apple","subtitle":"red","icon":"star","detail":"1"},{"id":"b","title":"Banana"}]}
+;
+const branch_input =
+    \\{"kind":"input","title":"Branch name","placeholder":"feature/...","value":"main","confirm":"Create"}
+;
+const stage_pick =
+    \\{"kind":"pick","title":"Stage files","confirm":"Stage","multiple":true,"items":[
+    \\{"id":"stream.go","title":"stream.go","subtitle":"internal/server","icon":"document","detail":"M","selected":true},
+    \\{"id":"notes.txt","title":"notes.txt","icon":"document","detail":"??"},{"id":"go.mod","title":"go.mod"}]}
+;
+
+/// A `client_prompt_requested` event, the server's event 20, as the server sends it.
+fn promptRequested(core: *Core, call: []const u8, prompt: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":20,"payload":{{"type":"client_prompt_requested","payload":{{"call_id":"{s}",
+        \\"action":"p2_pick","prompt":{s},"timeout_ms":300000}}}}}}
+    , .{ call, prompt });
+}
+
+fn promptEnded(core: *Core, call: []const u8, reason: []const u8) !void {
+    try receiveFmt(core,
+        \\{{"type":"event","seq":21,"payload":{{"type":"client_prompt_ended","payload":{{"call_id":"{s}","reason":"{s}"}}}}}}
+    , .{ call, reason });
+}
+
+/// The newest `client.reply` has a payload that starts with `part`.
+fn expectPromptReply(core: *Core, comptime part: []const u8) !void {
+    try expectQueued(core, reply_method, "\"payload\":{" ++ part);
+}
+
+test "Core: a pick question goes to the app, and the chosen item goes back with client.reply" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "7", fruit_pick);
+    try testing.expectEqualStrings(
+        \\{"call":"7","action":"p2_pick","kind":"pick","title":"Pick a fruit","confirm":"Use","multiple":false,"allowOther":false,"items":[{"id":"a","title":"Apple","subtitle":"red","icon":"star","detail":"1","selected":false},{"id":"b","title":"Banana","selected":false}]}
+    , PromptTaker.last().?);
+    // The server waits for the person.
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    // An id the question did not offer, two ids for a single pick, typed text for a pick that
+    // takes none, two answers at once: none is sent, and the question stays open.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"zzz\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\",\"b\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"text\":\"Cherry\"}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"],\"cancelled\":true}}");
+    // An answer to another call goes nowhere.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"8\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"b\"]}}");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"result\":{\"ids\":[\"b\"]}");
+    // One answer for one question.
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+}
+
+test "Core: an input question is answered with text, a multiple pick with ids in its order, and a closed one cancelled" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", branch_input);
+    try testing.expectEqualStrings(
+        \\{"call":"1","action":"p2_pick","kind":"input","title":"Branch name","placeholder":"feature/...","value":"main","confirm":"Create","multiple":false,"allowOther":false,"items":[]}
+    , PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"main\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"text\":\"feature/\\\"p2\\\"\"}}");
+    try expectPromptReply(core, "\"call_id\":\"1\",\"result\":{\"text\":\"feature/\\\"p2\\\"\"}");
+
+    // Chosen out of order and with none of the ones it started with: sent in the question's order.
+    try promptRequested(core, "2", stage_pick);
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"multiple\":true") != null);
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"detail\":\"M\",\"selected\":true") != null);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"go.mod\",\"go.mod\"]}}");
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"go.mod\",\"stream.go\"]}}");
+    try expectPromptReply(core, "\"call_id\":\"2\",\"result\":{\"ids\":[\"stream.go\",\"go.mod\"]}");
+
+    // A multiple pick takes none.
+    try promptRequested(core, "3", stage_pick);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"3\",\"answer\":{\"ids\":[]}}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"result\":{\"ids\":[]}");
+
+    // The person closed the question.
+    try promptRequested(core, "4", fruit_pick);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"4\",\"answer\":{\"cancelled\":false}}");
+    try testing.expectEqual(@as(usize, 3), queued(core, reply_method));
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"4\",\"answer\":{\"cancelled\":true}}");
+    try expectPromptReply(core, "\"call_id\":\"4\",\"result\":{\"cancelled\":true}");
+
+    // A pick that allows other text takes it.
+    try promptRequested(core, "5", "{\"kind\":\"pick\",\"title\":\"Pick or type\",\"allow_other\":true,\"items\":[{\"id\":\"a\",\"title\":\"Apple\"}]}");
+    try testing.expect(std.mem.find(u8, PromptTaker.last().?, "\"allowOther\":true") != null);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"5\",\"answer\":{\"text\":\"Cherry\"}}");
+    try expectPromptReply(core, "\"call_id\":\"5\",\"result\":{\"text\":\"Cherry\"}");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+}
+
+test "Core: a question another device answered first closes on the phone, and a late answer is not sent" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    // The end of another call is not this question's.
+    try promptEnded(core, "9", "answered");
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+    try promptEnded(core, "1", "answered");
+    try testing.expectEqualStrings("{\"call\":\"1\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"a\"]}}");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"cancelled\":true}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+    // Told once.
+    try promptEnded(core, "1", "timeout");
+    try testing.expectEqual(@as(usize, 2), PromptTaker.handed.items.len);
+
+    // The link drops under a question: the server takes the phone out of it and sends no end.
+    try promptRequested(core, "2", fruit_pick);
+    try reconnect(core, me);
+    try testing.expectEqualStrings("{\"call\":\"2\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"2\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+}
+
+test "Core: with Remote Control off, off screen, or for a question Velo cannot show, the server hears not_supported" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, false);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"1\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
+    // Without a call there is nothing to answer.
+    try receiveFmt(core, "{{\"type\":\"event\",\"seq\":20,\"payload\":{{\"type\":\"client_prompt_requested\",\"payload\":{{\"prompt\":{s}}}}}}}", .{fruit_pick});
+    try testing.expectEqual(@as(usize, 1), queued(core, reply_method));
+
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    // A kind Velo does not know, and one it cannot read.
+    try promptRequested(core, "2", "{\"kind\":\"date\",\"title\":\"When\"}");
+    try expectPromptReply(core, "\"call_id\":\"2\",\"error\":{\"code\":\"not_supported\"");
+    try promptRequested(core, "3", "{\"kind\":\"pick\",\"title\":\"T\",\"items\":[{\"title\":\"no id\"}]}");
+    try expectPromptReply(core, "\"call_id\":\"3\",\"error\":{\"code\":\"not_supported\"");
+    // Velo left the phone's screen.
+    try onScreen(core, false);
+    try promptRequested(core, "4", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"4\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.away ++ "\"");
+    try onScreen(core, true);
+    // The app cannot read the question.
+    PromptTaker.takes = false;
+    try promptRequested(core, "5", fruit_pick);
+    try expectPromptReply(core, "\"call_id\":\"5\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    try testing.expectEqual(@as(usize, 5), queued(core, reply_method));
+    try testing.expectEqual(@as(usize, 0), PromptTaker.handed.items.len);
+
+    // Turned off under a question: the phone leaves it, and the app closes it.
+    PromptTaker.takes = true;
+    try promptRequested(core, "6", fruit_pick);
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    try expectPromptReply(core, "\"call_id\":\"6\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.turned_off ++ "\"");
+    try testing.expectEqualStrings("{\"call\":\"6\",\"ended\":true}", PromptTaker.last().?);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"6\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
+
+    // The app has no workspace on screen to show it in: it declines, and the phone leaves the question.
+    core.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try promptRequested(core, "7", fruit_pick);
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"8\"}");
+    try testing.expectEqual(@as(usize, 6), queued(core, reply_method));
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"7\"}");
+    try expectPromptReply(core, "\"call_id\":\"7\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.untaken ++ "\"");
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"7\",\"answer\":{\"ids\":[\"a\"]}}");
+    try testing.expectEqual(@as(usize, 7), queued(core, reply_method));
+
+    // Another remote's question is on the phone: the app does not replace it, and this one is refused as busy.
+    try promptRequested(core, "9", fruit_pick);
+    core.command("{\"op\":\"promptDeclined\",\"call\":\"9\",\"busy\":true}");
+    try expectPromptReply(core, "\"call_id\":\"9\",\"error\":{\"code\":\"not_supported\",\"message\":\"" ++ script_prompt.busy ++ "\"");
+    try testing.expectEqual(@as(usize, 8), queued(core, reply_method));
+}
+
+test "Core: a question closes on the phone when the server stops waiting for it, once, and a late answer is not sent" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withPromptTaker(&recorder, true);
+    defer core.destroy();
+    defer PromptTaker.reset();
+
+    try promptRequested(core, "1", fruit_pick);
+    const now = ds.nowMs(core.io);
+    // Due `timeout_ms` (300000) after it came.
+    const due = core.prompt_open.?.due_ms.?;
+    try testing.expect(due <= now + 300_000 and due > now + 299_000);
+    // Before its end the writer only waits for it, and the app hears nothing.
+    core.lock.lock();
+    core.prompt_open.?.due_ms = now + 500;
+    core.lock.unlock();
+    try testing.expectEqual(@as(i64, 500), core.watchLink(now).wait);
+    try testing.expectEqual(@as(usize, 1), PromptTaker.handed.items.len);
+
+    core.lock.lock();
+    core.prompt_open.?.due_ms = now;
+    core.lock.unlock();
+    try testing.expect(core.watchLink(now) == .deliver);
+    // What the writer collected is delivered as a core call does.
+    core.requestState();
+    try testing.expectEqualStrings("{\"call\":\"1\",\"ended\":true}", PromptTaker.last().?);
+    try testing.expect(core.watchLink(now) == .wait);
+    core.command("{\"op\":\"promptAnswered\",\"call\":\"1\",\"answer\":{\"ids\":[\"a\"]}}");
+    // The server's own end of it changes nothing, and the server hears nothing from the phone.
+    try promptEnded(core, "1", "timeout");
+    try testing.expectEqual(@as(usize, 2), PromptTaker.handed.items.len);
+    try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
+}
+
+const script_prompt = @import("Prompt.zig");
+
+// ------------------------------------------- composer: several files (#656)
+
+/// Plays the server for composer uploads: each dial gets one end of a socket pair, and a thread
+/// on the other end takes one upload the way the server's data endpoint does. Upload `drop`
+/// (counted from 0) loses its connection after the file's bytes, with no close: it is never
+/// confirmed. `received` holds the bytes of each confirmed file, in arrival order. The core's
+/// own control connection, which a server locator starts, is held unanswered until `release`,
+/// so the link the test set up stays as it was.
+const UploadFake = struct {
+    lock: pane.Lock = .{},
+    uploads: usize = 0,
+    drop: ?usize = null,
+    released: bool = false,
+    received: std.ArrayList([]u8) = .empty,
+    threads: std.ArrayList(std.Thread) = .empty,
+
+    fn net(self: *UploadFake) core_mod.Net {
+        return .{ .dialer = .{ .ctx = self, .dial = dial } };
+    }
+
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16, _: u32) anyerror!?std.posix.fd_t {
+        const self: *UploadFake = @ptrCast(@alignCast(ctx.?));
+        self.lock.lock();
+        defer self.lock.unlock();
+        const fds = try socketPair();
+        try self.threads.append(testing.allocator, try std.Thread.spawn(.{}, serve, .{ self, fds[1] }));
+        return fds[0];
+    }
+
+    fn serve(self: *UploadFake, fd: std.posix.fd_t) void {
+        defer _ = std.c.close(fd);
+        self.take(fd) catch {};
+    }
+
+    fn take(self: *UploadFake, fd: std.posix.fd_t) !void {
+        var wire: RexWire = .{ .fd = fd };
+        while (std.mem.find(u8, wire.buf[0..wire.len], "\r\n\r\n") == null) try wire.fill();
+        const head_len = std.mem.find(u8, wire.buf[0..wire.len], "\r\n\r\n").? + 4;
+        if (!std.mem.startsWith(u8, wire.buf[0..head_len], "GET /api/data ")) {
+            self.lock.lock();
+            defer self.lock.unlock();
+            while (!self.released) self.lock.wait();
+            return;
+        }
+        const dropped = blk: {
+            self.lock.lock();
+            defer self.lock.unlock();
+            self.uploads += 1;
+            break :blk self.drop == self.uploads - 1;
+        };
+        var key: []const u8 = "";
+        var lines = std.mem.splitSequence(u8, wire.buf[0..head_len], "\r\n");
+        while (lines.next()) |line| {
+            const name = "Sec-WebSocket-Key:";
+            if (std.ascii.startsWithIgnoreCase(line, name)) key = std.mem.trim(u8, line[name.len..], " ");
+        }
+        var accept: [28]u8 = undefined;
+        ws_mod.acceptKey(key, &accept);
+        wire.drop(head_len);
+        var response: [256]u8 = undefined;
+        try wire.writeAll(try std.fmt.bufPrint(&response, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" ++
+            "Connection: Upgrade\r\nSec-WebSocket-Accept: {s}\r\nSec-WebSocket-Protocol: rex.data.bytes.v1\r\n\r\n", .{&accept}));
+        var frame: [1024]u8 = undefined;
+        _ = try wire.frame(&frame); // HELLO and the ticket
+        const zero8 = "\x00\x00\x00\x00\x00\x00\x00\x00";
+        try wire.writeAll("\x82\x20\x81" ++ zero8 ++ zero8 ++ "\x00\x00\x00" ++ "\x60\xea\x00\x00" ++ "\x01\x00\x00\x00\x00\x00\x00\x00");
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(testing.allocator);
+        while (true) {
+            const chunk = try wire.frame(&frame);
+            if (chunk.len == 0) break; // EOF commits the file
+            try bytes.appendSlice(testing.allocator, chunk);
+        }
+        if (dropped) return;
+        {
+            self.lock.lock();
+            defer self.lock.unlock();
+            try self.received.append(testing.allocator, try bytes.toOwnedSlice(testing.allocator));
+        }
+        try wire.writeAll("\x88\x02\x03\xe8");
+    }
+
+    fn receivedCount(self: *UploadFake) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.received.items.len;
+    }
+
+    /// Lets the held control connection go. Before the core goes: it waits for that connection.
+    fn release(self: *UploadFake) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        self.released = true;
+        self.lock.signal();
+    }
+
+    fn uploadCount(self: *UploadFake) usize {
+        self.lock.lock();
+        defer self.lock.unlock();
+        return self.uploads;
+    }
+
+    /// Joins the threads, once the core is gone.
+    fn deinit(self: *UploadFake) void {
+        self.release();
+        for (self.threads.items) |t| t.join();
+        self.threads.deinit(testing.allocator);
+        for (self.received.items) |b| testing.allocator.free(b);
+        self.received.deinit(testing.allocator);
+    }
+};
+
+/// A core of `withTerminal` whose uploads go to `fake`: its control connection reached the
+/// fake's address, which the upload tickets are kept with (`Issued`).
+fn uploadingCore(recorder: *Recorder, fake: *UploadFake) !*Core {
+    const core = try withTerminal(recorder, me);
+    core.lock.lock();
+    defer core.lock.unlock();
+    core.gpa.free(core.server);
+    core.server = try core.gpa.dupe(u8, "http://rex.test:4000");
+    if (core.reached) |old| core.gpa.free(old);
+    core.reached = try core.gpa.dupe(u8, "http://rex.test:4000");
+    core.net = fake.net();
+    return core;
+}
+
+/// The answer to an upload_begin: a ticket of 16 zero bytes.
+const upload_ticket = "{\"ticket\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"expires_in_ms\":60000}";
+
+const ComposerWorker = struct {
+    text: []const u8,
+    files: []const Core.ComposerFile,
+    progress: Core.ComposerProgress = .{},
+    err: ?anyerror = null,
+
+    fn send(w: *ComposerWorker, core: *Core, generation: u64) void {
+        core.sendComposer(generation, "session:a", term_block, w.text, w.files, &w.progress) catch |err| {
+            w.err = err;
+        };
+    }
+};
+
+/// The id of the composer's request after `after`, once it waits for its answer; its frame
+/// must hold `method` and `part`. Fails when the send ends first.
+fn composerAsks(core: *Core, after: u64, method: []const u8, part: []const u8) !u64 {
+    for (0..1000) |_| {
+        if (try pendingId(core, .composer)) |id| if (id != after) {
+            core.lock.lock();
+            defer core.lock.unlock();
+            const frame = (core.composer orelse return error.NoComposer).unsent orelse return error.NoFrame;
+            if (std.mem.find(u8, frame, method) == null or std.mem.find(u8, frame, part) == null) {
+                std.debug.print("{s} lacks {s} or {s}\n", .{ frame, method, part });
+                return error.TestUnexpectedResult;
+            }
+            return id;
+        };
+        try std.Io.sleep(testing.io, .fromMilliseconds(5), .awake);
+    }
+    return error.NoComposerRequest;
+}
+
+test "composer files: two files and a sentence go as two uploads in order, each finished before the next, then the text" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "compare these", .files = &.{
+        .{ .name = "one.png", .data = "first image" },
+        .{ .name = "two.png", .data = "second image" },
+    } };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\",\"size\":11");
+        try answer(core, first, upload_ticket);
+        // The second file is asked for once the first one's path is typed: its upload is confirmed.
+        const second = try composerAsks(core, first, protocol.methods.uploadBegin, "\"name\":\"two.png\",\"size\":12");
+        try testing.expectEqual(1, fake.receivedCount());
+        try answer(core, second, upload_ticket);
+        // The text goes last, as it is: the server typed each path with a space after it.
+        const text = try composerAsks(core, second, protocol.methods.terminalWrite, "\"data\":\"compare these\"}");
+        try testing.expectEqual(2, fake.receivedCount());
+        try answer(core, text, "{\"bytes_written\":13}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(2, worker.progress.sent);
+    try testing.expectEqual(null, worker.progress.failed);
+    try testing.expectEqualStrings("first image", fake.received.items[0]);
+    try testing.expectEqualStrings("second image", fake.received.items[1]);
+}
+
+test "composer files: a failed second upload stops before the text and names that file" {
+    var fake: UploadFake = .{ .drop = 1 };
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "compare these", .files = &.{
+        .{ .name = "one.png", .data = "first image" },
+        .{ .name = "two.png", .data = "second image" },
+    } };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const first = try composerAsks(core, 0, protocol.methods.uploadBegin, "\"name\":\"one.png\"");
+        try answer(core, first, upload_ticket);
+        const second = try composerAsks(core, first, protocol.methods.uploadBegin, "\"name\":\"two.png\"");
+        try answer(core, second, upload_ticket);
+    }
+    // The send ended with the second upload unconfirmed: no text was asked for.
+    try testing.expect(worker.err != null);
+    try testing.expectEqual(1, worker.progress.sent);
+    try testing.expectEqual(1, worker.progress.failed);
+    try testing.expectEqual(1, fake.receivedCount());
+    try testing.expectEqual(null, try pendingId(core, .composer));
+    try testing.expectEqual(2, fake.uploadCount());
+}
+
+test "composer files: a file that cannot go fails the send before anything is asked, and names it" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    const generation = core.composerTarget("session:a", term_block, false);
+    const big = try testing.allocator.alloc(u8, 8 * 1024 * 1024 + 1);
+    defer testing.allocator.free(big);
+    var progress: Core.ComposerProgress = .{};
+    try testing.expectError(error.FileTooLarge, core.sendComposer(generation, "session:a", term_block, "hi", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "b.bin", .data = big } }, &progress));
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
+    try testing.expectError(error.BadFileName, core.sendComposer(generation, "session:a", term_block, "", &.{ .{ .name = "a.png", .data = "a" }, .{ .name = "../b", .data = "b" } }, &progress));
+    try testing.expectEqual(Core.ComposerProgress{ .sent = 0, .failed = 1 }, progress);
+    // A text the pane cannot take (a line break with no bracketed paste) sends no file either.
+    try testing.expectError(error.PasteModeRequired, core.sendComposer(generation, "session:a", term_block, "two\nlines", &.{.{ .name = "a.png", .data = "a" }}, &progress));
+    try testing.expectEqual(Core.ComposerProgress{}, progress);
+    try testing.expectError(error.EmptyDraft, core.sendComposer(generation, "session:a", term_block, "", &.{}, &progress));
+    try testing.expectEqual(0, fake.uploadCount());
+    try testing.expectEqual(null, try pendingId(core, .composer));
+}
+
+test "composer files: with no file a text goes as today, alone and with nothing after it" {
+    var fake: UploadFake = .{};
+    defer fake.deinit();
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try uploadingCore(&recorder, &fake);
+    defer core.destroy();
+    defer fake.release();
+    var worker: ComposerWorker = .{ .text = "just words", .files = &.{} };
+    const t = try std.Thread.spawn(.{}, ComposerWorker.send, .{ &worker, core, core.composerTarget("session:a", term_block, false) });
+    {
+        defer t.join();
+        const text = try composerAsks(core, 0, protocol.methods.terminalWrite, "\"data\":\"just words\"}");
+        try answer(core, text, "{\"bytes_written\":10}");
+    }
+    try testing.expectEqual(null, worker.err);
+    try testing.expectEqual(Core.ComposerProgress{}, worker.progress);
+    try testing.expectEqual(0, fake.uploadCount());
 }
