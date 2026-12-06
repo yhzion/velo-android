@@ -37,6 +37,7 @@ import io.github.yhzion.velo.ui.displayName
 import io.github.yhzion.velo.ui.hexOf
 import io.github.yhzion.velo.ui.readKeyOrder
 import io.github.yhzion.velo.ui.OverviewLayout
+import io.github.yhzion.velo.ui.LastTabClose
 import io.github.yhzion.velo.ui.NativeRailRules
 import io.github.yhzion.velo.ui.NativeRailTapJudge
 import io.github.yhzion.velo.ui.NativeRailShake
@@ -94,6 +95,9 @@ class Settings internal constructor(
         private set
     /** How the tab overview lays its cards out (Appearance → Interface → Overview); phone only, not sent with `app.setting`. */
     var overviewLayout by mutableStateOf(OverviewLayout.parse(prefs.getString("overviewLayout", null)))
+        private set
+    /** What closing a session's last tab does (Appearance → Interface → Closing last tab); phone only, not sent with `app.setting`. */
+    var lastTabClose by mutableStateOf(LastTabClose.parse(prefs.getString("lastTabClose", null)))
         private set
     /** Where the workspace rail sits (Appearance → Interface → Rail position); phone only, not sent with `app.setting`. */
     var railPosition by mutableStateOf(RailPosition.parse(prefs.getString("railPosition", null)))
@@ -255,6 +259,7 @@ class Settings internal constructor(
     fun saveForceCursorStyle(v: Boolean) { forceCursorStyle = v; prefs.edit().putBoolean("forceCursorStyle", v).apply() }
     fun saveUiSize(v: UiSize) { uiSize = v; prefs.edit().putString("uiSize", v.saved).apply() }
     fun saveOverviewLayout(v: OverviewLayout) { overviewLayout = v; prefs.edit().putString("overviewLayout", v.saved).apply() }
+    fun saveLastTabClose(v: LastTabClose) { lastTabClose = v; prefs.edit().putString("lastTabClose", v.saved).apply() }
     fun saveRailPosition(v: RailPosition) { railPosition = v; prefs.edit().putString("railPosition", v.saved).apply() }
     fun saveRailSwitchAction(v: RailSwitchAction) { railSwitchAction = v; prefs.edit().putString("railSwitchAction", v.saved).apply() }
     fun saveRailOnLeft(v: Boolean) { railOnLeft = v; prefs.edit().putBoolean("railOnLeft", v).apply() }

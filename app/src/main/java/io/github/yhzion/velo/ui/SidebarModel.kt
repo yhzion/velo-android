@@ -544,6 +544,36 @@ fun closeSessionQuestion(label: String, tabs: Int?): String = when (tabs) {
     else -> "Close $label? $tabs tabs will end."
 }
 
+/** What closing a session's last tab does (Appearance › Interface › Closing last tab, #661); kept on this phone only. */
+enum class LastTabClose(
+    /** The value kept in the settings. */
+    val saved: String,
+    /** The label on the control. */
+    val label: String,
+) {
+    KeepSession("keep", "Keep the session"), CloseSession("close", "Close the session");
+
+    companion object {
+        /** The choice a saved value stands for; a missing or unknown one is [KeepSession]. */
+        fun parse(value: String?): LastTabClose = entries.firstOrNull { it.saved == value } ?: KeepSession
+    }
+}
+
+/**
+ * What a person's close of the tab [tab] of [session] acts on. With [lastTab] at [LastTabClose.CloseSession] the
+ * session's only tab, as the state knows it now, stands for its session: the close asks the session's question
+ * ([closeSessionQuestion]) first, always, since another device may have added a tab meanwhile. Otherwise, and when
+ * the session's tabs are not known, it is the tab, asked about or not by [closeTabQuestion].
+ */
+fun tabCloseTarget(state: UiState, session: String, tab: String, lastTab: LastTabClose): CloseTarget {
+    if (lastTab == LastTabClose.CloseSession) {
+        val s = state.sessions.firstOrNull { it.id == session }
+        val tabs = s?.tabs?.map { it.id } ?: if (s != null && session == state.session) state.windows.map { it.id } else null
+        if (tabs == listOf(tab)) return CloseTarget.Session(session)
+    }
+    return CloseTarget.Tab(session, tab)
+}
+
 /** What a close acts on, by its ids: a pane, a tab of a session, or a session. */
 sealed interface CloseTarget {
     data class Pane(val block: String) : CloseTarget

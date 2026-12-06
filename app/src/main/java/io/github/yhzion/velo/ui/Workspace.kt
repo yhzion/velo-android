@@ -442,7 +442,9 @@ internal fun Workspace(
         val current = conn.state
         val session = current.session
         val tab = current.windows.firstOrNull { tabBlocks(it).singleOrNull() == block }
-        if (session != null && tab != null) askToClose(CloseTarget.LastPane(session, tab.id, block))
+        // The only pane of a session's only tab may close the session ([tabCloseTarget], Closing last tab).
+        if (session != null && tab != null) askToClose(tabCloseTarget(current, session, tab.id, s.lastTabClose).takeIf { it is CloseTarget.Session }
+            ?: CloseTarget.LastPane(session, tab.id, block))
         else askToClosePane(block)
     }
 
@@ -454,27 +456,32 @@ internal fun Workspace(
         tabStep(sessionTabOrder(c.state, session), tab, forward)?.let { c.moveTab(session, it) }
     }
 
-    /** Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]). */
+    /**
+     * Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
+     * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
+     */
     fun closeTab(c: HostConnection, row: TabRow) {
-        val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
+        val target = tabCloseTarget(c.state, row.session, row.tab, s.lastTabClose)
+        if (target is CloseTarget.Tab && closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
      * other close control, unasked when it holds only a shell with nothing unread, else after asking
-     * ([closeTabQuestion]). When nothing closes, the card comes back.
+     * ([closeTabQuestion]), or as its session's last tab after the session's question ([tabCloseTarget]). When nothing
+     * closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
         val session = conn.state.session
         val row = session?.let { tabOf(conn.state, it, id) }
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
-        val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
+        val target = tabCloseTarget(conn.state, row.session, row.tab, s.lastTabClose)
+        if (target is CloseTarget.Tab && closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
             // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
-                // Asked again when it is sent: meanwhile a program may have started in the tab.
+                // Asked again when it is sent: meanwhile a program may have started in the tab, or it became the last one.
                 val now = tabOf(conn.state, row.session, id)
-                if (!conn.connected || now == null || closeTabQuestion(now, conn.activityReadState, true) != null) false
+                if (!conn.connected || now == null || tabCloseTarget(conn.state, row.session, id, s.lastTabClose) != target ||
+                    closeTabQuestion(now, conn.activityReadState, true) != null) false
                 else {
                     close(conn, target)
                     true
