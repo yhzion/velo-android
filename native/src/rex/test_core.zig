@@ -11120,8 +11120,11 @@ test "a pane torn off on its session is drawn as the view has it until the view:
     const core = try stashView(&recorder, stash_tiled_ab);
     defer core.destroy();
     core.command(float_b_at);
+    // The state is published for anything else meanwhile: the pane is still tiled in it.
+    core.requestState();
     try expectTiledB(&recorder);
     try answer(core, try requestId(core, float_block, "\"block_id\":\"b\""), floated_b);
+    core.requestState();
     try expectTiledB(&recorder);
     try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.021804,0.7,0.7"));
     try expectTornB(&recorder, torn_b, true);
@@ -11132,6 +11135,7 @@ test "a pane torn off on its session is drawn as the view has it until the view:
     try expectTiledB(&recorder);
     core.command(float_b_at);
     try testing.expectEqual(2, queuedFor(core, float_block, "b"));
+    core.requestState();
     try expectTiledB(&recorder);
     try testing.expectEqual(0, recorder.errors.items.len);
 }
@@ -11198,6 +11202,21 @@ test "a tear whose answer is lost is drawn tiled at the writer's turn at that ti
     try testing.expectEqual(2, queuedFor(core, float_block, "b"));
 }
 
+test "a tear whose answer is lost is drawn tiled by any state published from that time (#680)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command(float_b_at);
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try expectTornB(&recorder, torn_b, false);
+    ageFloatB(core, core_mod.link_dead_ms);
+    // Published before the writer's turn forgets it: the view's tiled pane is drawn already.
+    core.requestState();
+    try expectTiledB(&recorder);
+}
+
 test "a pane drawn torn off has no layer to move or resize, and is not asked to float again (#680)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
@@ -11238,6 +11257,19 @@ test "a pane torn off a nested split is drawn with its split folded into the pan
     try testing.expectApproxEqAbs(0.4, model.num(model.get(layout, "ratio")).?, 1e-6);
     try testing.expectEqualStrings("a", model.str(model.get(model.get(layout, "first").?, "block")).?);
     try testing.expectEqualStrings("c", model.str(model.get(model.get(layout, "second").?, "block")).?);
+}
+
+test "a pane torn off whose tab went to another session is drawn there as that session's view has it (#680)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_ab);
+    defer core.destroy();
+    core.command(float_b_at);
+    // Before the answer the tab went to session:b, which is shown: its view tiles the pane, and its revisions are its own.
+    core.selectSession("session:b");
+    try answer(core, (try pendingId(core, .attach)).?, "{\"view\":{\"session_id\":\"session:b\",\"revision\":1,\"windows\":[{\"window_id\":\"w\",\"layers\":[" ++ stash_tiled_ab ++ "]}]}}");
+    try testing.expectEqual(1, floatingNoted(core));
+    try expectTiledB(&recorder);
 }
 
 test "a pane floated to be stashed is drawn as the view has it back on its session (#680)" {
