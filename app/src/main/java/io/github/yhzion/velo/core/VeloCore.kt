@@ -36,7 +36,8 @@ object VeloCore {
     @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)
-    @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, name: String?, data: ByteArray?): String?
+    /** The files one after another, then the text: "OK", or "<error> <files sent> <file that failed, -1 for none>". */
+    @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, names: Array<String>, data: Array<ByteArray>): String?
     @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
     @JvmStatic external fun sendText(core: Long, block: String, text: String): Boolean
     @JvmStatic external fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean
@@ -120,6 +121,12 @@ interface CoreListener {
      * False when the listener cannot read [json]: the core answers the request itself then.
      */
     fun onUrlOpen(json: String): Boolean
+    /**
+     * A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}` when it ended
+     * without this phone's answer; the `promptAnswered` op answers it. False when the listener cannot read [json]:
+     * the core answers the server itself then.
+     */
+    fun onPrompt(json: String): Boolean
     /** The token the Rex server at [address] issued for this phone (its welcome): it is kept for that address. */
     fun onReconnectToken(address: String, token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
