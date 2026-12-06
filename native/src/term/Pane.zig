@@ -820,8 +820,20 @@ pub const Pane = struct {
         if (bytes.len == 0) return;
         self.lock.lock();
         defer self.lock.unlock();
+        const screen = self.activeScreenLocked();
         c.ghostty_terminal_vt_write(self.term, bytes.ptr, bytes.len);
+        // Ghostty applies a default cursor shape to the active screen only, and a screen that
+        // becomes active (`CSI ?1049 h`/`l`) keeps the shape it had. Apply it again there: a
+        // shape the program chose stays, because Ghostty applies the default only while the
+        // cursor follows it.
+        if (self.activeScreenLocked() != screen) self.applyCursorStyleLocked();
         self.bump();
+    }
+
+    fn activeScreenLocked(self: *const Pane) c.GhosttyTerminalScreen {
+        var screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        _ = c.ghostty_terminal_get(self.term, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+        return screen;
     }
 
     /// Name this pane's threads (the render thread, the core's data stream) after `tag`.
