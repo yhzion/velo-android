@@ -46,6 +46,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - A pane you drag by its handle now shows a picture of its screen under your finger, so panes with similar output are easy to tell apart. Panes without one still show their first lines.
 - Scrolling the history with a finger or a fling is drawn at your display's full rate, such as 120 Hz, and goes back to 60 Hz when it stops.
 - Tapping a row in Activity now focuses the pane that reported (restoring or unzooming it when hidden) instead of only opening its tab, so your keyboard goes straight there.
+- The Activity eye at the top of the sidebar is filled in blue while Activity is on, like a switch that is on, so you can tell at a glance that the list shows only activity.
 
 ## 2.30.0 - 2026-12-06
 
