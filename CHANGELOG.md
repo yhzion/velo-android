@@ -10,6 +10,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - Mute a tab from its menu or a pane's menu to silence notifications and sounds for its panes, now and later, while keeping its sidebar and activity marks. Unmute is in the same menu.
+- Turn on Terminal notifications in Settings → Notifications to see a program's notification or hear its bell. A bell marks its tab without adding a notification.
 
 ## 2.30.0 - 2026-12-06
 

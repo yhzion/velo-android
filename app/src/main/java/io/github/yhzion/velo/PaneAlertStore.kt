@@ -32,6 +32,7 @@ internal enum class PaneAlertKind(val channel: String, val label: String, val de
     Done("pane_done", "Work completed", ActivitySound.Success, 2),
     Error("pane_error", "Work failed", ActivitySound.Error, 1),
     Working("pane_working", "Work started", ActivitySound.Loading, 3),
+    Terminal("pane_terminal", "Terminal notifications", ActivitySound.Ready, 4),
 }
 
 @Serializable
@@ -48,6 +49,7 @@ internal data class PaneReport(
     /** What the program says the work is ([title]) and how it goes ([msg]), as it reported them. */
     val title: String? = null,
     val msg: String? = null,
+    val terminal: String? = null,
 )
 
 /** The report in the core's JSON, or null when the text is not one. */
@@ -70,12 +72,14 @@ internal data class PaneSubscription(
     val seen: Map<String, SeenReport> = emptyMap(),
     val error: Boolean = false,
     val working: Boolean = false,
+    val terminal: Boolean = false,
 ) {
     fun enabled(kind: PaneAlertKind) = when (kind) {
         PaneAlertKind.Blocked -> blocked
         PaneAlertKind.Done -> done
         PaneAlertKind.Error -> error
         PaneAlertKind.Working -> working
+        PaneAlertKind.Terminal -> terminal
     }
 }
 
@@ -163,12 +167,13 @@ internal class PaneAlertStore(private val prefs: SharedPreferences, store: HostS
         val token = current?.token ?: UUID.randomUUID().toString()
         save(subscriptions + PaneSubscription(token, remote, target, label,
             blocked = enabled(PaneAlertKind.Blocked), done = enabled(PaneAlertKind.Done),
-            error = enabled(PaneAlertKind.Error), working = enabled(PaneAlertKind.Working), seen = current?.seen.orEmpty()))
+            error = enabled(PaneAlertKind.Error), working = enabled(PaneAlertKind.Working),
+            terminal = enabled(PaneAlertKind.Terminal), seen = current?.seen.orEmpty()))
     }
 
     fun inherit(remote: String, target: PaneAddress) {
         val sub = find(remote, target) ?: return
-        automatic[remote to target] = sub.copy(blocked = false, done = false, error = false, working = false)
+        automatic[remote to target] = sub.copy(blocked = false, done = false, error = false, working = false, terminal = false)
         save(subscriptions.filterNot { it.token == sub.token })
     }
 
@@ -181,6 +186,7 @@ internal class PaneAlertStore(private val prefs: SharedPreferences, store: HostS
             PaneAlertKind.Done -> sub.copy(done = enabled, label = label)
             PaneAlertKind.Error -> sub.copy(error = enabled, label = label)
             PaneAlertKind.Working -> sub.copy(working = enabled, label = label)
+            PaneAlertKind.Terminal -> sub.copy(terminal = enabled, label = label)
         }
         save(subscriptions.filter { it.token != sub.token } + next)
     }
@@ -201,6 +207,8 @@ internal class PaneAlertStore(private val prefs: SharedPreferences, store: HostS
                 PaneSubscription(token ?: UUID.randomUUID().toString(), remote, report.target, label)
             }.let { if (it.label == label) it else it.copy(label = label) }
         } ?: return emptyList()
+        // Live terminal events are not status records. Bell marks survive mute; delivery checks it at use.
+        report.terminal?.let { return listOf(PaneAlert(sub, PaneAlertKind.Terminal, it, report.title, report.msg)) }
         val seen = sub.seen.toMutableMap()
         val alerts = mutableListOf<PaneAlert>()
         val times = ReportTimes()

@@ -1645,6 +1645,7 @@ pub const Core = struct {
     cursor_force: bool = false,
 
     pane_watches: ?pane_events.Watches = null,
+    terminal_alerts: pane_events.TerminalAlerts = .{},
 
     // Host notifications collected under `lock`, delivered by `release`.
     dirty: bool = false,
@@ -4703,6 +4704,7 @@ pub const Core = struct {
         // Their answers come no more, and the server may never have had them.
         self.forgetAllAsked();
         self.awaited.clearRetainingCapacity();
+        self.terminal_alerts.reset(gpa);
         if (self.pane_watches) |watches| for (watches.items) |*w| w.reset(gpa);
         self.view_inflight = false;
         self.view_again = false;
@@ -6322,12 +6324,21 @@ pub const Core = struct {
     /// only part of what the methods return, so each one asks for the whole answer.
     fn handleBlockEvent(self: *Core, payload: json.Value) void {
         const block = model.str(model.get(payload, "block_id")) orelse return;
+        const name = model.str(model.get(payload, "name")) orelse return;
+        if (std.meta.stringToEnum(pane_events.TerminalEvent, name)) |kind| {
+            if (self.resume_pending) return;
+            const notice = pane_events.TerminalNotice.parse(kind, payload) orelse return;
+            if (!(self.terminal_alerts.admit(self.gpa, notice, ds.nowMs(self.io)) catch false)) return;
+            if (self.view) |view| if (notice.window(view)) |tab| return self.noteTerminal(notice, view.session, tab);
+            // The event can precede the attach answer or the new pane's view.
+            self.terminal_alerts.hold(self.gpa, notice) catch {};
+            return;
+        }
         const entry = self.shownEntry(block) orelse {
             // A minimized pane: named in the state, with no pane to refresh.
             if (self.stashed.get(block)) |lead| self.leadEvent(lead, payload);
             return;
         };
-        const name = model.str(model.get(payload, "name")) orelse return;
         if (std.mem.eql(u8, name, "process_changed")) {
             self.requestProcess(entry);
             if (entry.pane.hidePreedit()) self.checkPreedit(entry);
@@ -6339,6 +6350,11 @@ pub const Core = struct {
             const title = model.str(model.get(model.get(payload, "payload") orelse .null, "title")) orelse return;
             self.setEntryTitle(entry, title);
         }
+    }
+
+    fn noteTerminal(self: *Core, notice: pane_events.TerminalNotice, session: []const u8, tab: []const u8) void {
+        const r = notice.report(self.gpa, session, tab) catch return;
+        self.notes.append(self.gpa, .{ .pane_report = r }) catch self.gpa.free(r);
     }
 
     /// A program in `entry` copied (OSC 52). With the setting on and the pane the shown, focused
@@ -6557,6 +6573,7 @@ pub const Core = struct {
     }
 
     fn clearView(self: *Core) void {
+        self.terminal_alerts.reset(self.gpa);
         self.view = null;
         if (self.view_arena) |arena| arena.deinit();
         self.view_arena = null;
@@ -7066,6 +7083,19 @@ pub const Core = struct {
         if (reattached) self.resume_pending = false;
         if (!std.mem.eql(u8, focusedBlock(self.view) orelse "", focusedBlock(view) orelse "")) self.invalidateComposerLocked();
         self.view = view;
+        const pending = &self.terminal_alerts.pending;
+        var kept: usize = 0;
+        for (pending.items) |notice| {
+            if (notice.window(view)) |tab| {
+                self.noteTerminal(notice, view.session, tab);
+            } else if (view.revision < self.want_revision) {
+                pending.items[kept] = notice;
+                kept += 1;
+                continue;
+            }
+            pane_events.TerminalAlerts.freeHeld(self.gpa, notice);
+        }
+        pending.shrinkRetainingCapacity(kept);
         if (self.view_arena) |old| old.deinit();
         self.view_arena = arena;
         self.dirty = true;
