@@ -58,7 +58,8 @@ pub const WebSocket = struct {
     status_code: u16 = 0,
 
     /// HTTP/1.1 upgrade of `path` on the server at `locator` (`Endpoint.zig`; over TLS
-    /// for `https`) with `Sec-WebSocket-Protocol: subprotocol`. Fails with
+    /// for `https`) with `Sec-WebSocket-Protocol: subprotocol`, followed by
+    /// `rex.as.ACCOUNT` when the locator names an account (`https://alice@host`). Fails with
     /// error.UpgradeRejected (status in `status_code`) or error.BadSubprotocol, and as
     /// `Conn.open` does for the locator.
     pub fn connect(
@@ -76,6 +77,9 @@ pub const WebSocket = struct {
         offer_deflate: bool = false,
         status_out: ?*u16 = null,
         problem_out: ?*SshProblem = null,
+        /// Receives the body of an upgrade the server refused (error.UpgradeRejected).
+        /// Left as it was on any other outcome.
+        refusal_out: ?*Refusal = null,
     };
 
     /// `connect` that also reports the HTTP status of the upgrade response, which is
@@ -93,6 +97,8 @@ pub const WebSocket = struct {
         const endpoint = endpoint_mod.parse(locator) catch return error.BadLocator;
         var host_buffer: [Endpoint.max_host_header]u8 = undefined;
         const host = endpoint.hostHeader(&host_buffer);
+        // An ssh locator's user is its login, not an account.
+        const account = if (endpoint.kind == .https or endpoint.kind == .http) endpoint.user else "";
         const conn = try Conn.openExplained(gpa, io, locator, net, options.problem_out);
         errdefer conn.deinit();
 
@@ -101,7 +107,7 @@ pub const WebSocket = struct {
         var key_buffer: [24]u8 = undefined;
         const key = std.base64.standard.Encoder.encode(&key_buffer, &nonce);
 
-        writeUpgradeRequest(conn.writer(), host, path, key, subprotocol, options.offer_deflate) catch return conn.writeError();
+        writeUpgradeRequest(conn.writer(), host, path, key, subprotocol, account, options.offer_deflate) catch return conn.writeError();
         try conn.flush();
 
         var accept: [28]u8 = undefined;
@@ -112,6 +118,10 @@ pub const WebSocket = struct {
         };
         const deflate = readUpgradeResponse(conn.reader(), &accept, subprotocol, &status, options.offer_deflate) catch |err| switch (err) {
             error.ReadFailed => return conn.readError(),
+            error.UpgradeRejected => {
+                if (options.refusal_out) |out| readRefusal(conn.reader(), out);
+                return error.UpgradeRejected;
+            },
             else => |e| return e,
         };
 
@@ -347,13 +357,19 @@ pub const WebSocket = struct {
     }
 };
 
-/// `host` is the `Host:` header value (`Endpoint.hostHeader`).
+/// The protocol a connection offers after its own to name the account of its locator, as
+/// in `rex.as.alice`: the server answers only the first protocol.
+pub const account_protocol_prefix = "rex.as.";
+
+/// `host` is the `Host:` header value (`Endpoint.hostHeader`). `account` ("" for none) is
+/// offered after `subprotocol`, which a connection with an account always has.
 fn writeUpgradeRequest(
     w: *std.Io.Writer,
     host: []const u8,
     path: []const u8,
     key: []const u8,
     subprotocol: []const u8,
+    account: []const u8,
     offer_deflate: bool,
 ) std.Io.Writer.Error!void {
     try w.print("GET {s} HTTP/1.1\r\n" ++
@@ -362,9 +378,49 @@ fn writeUpgradeRequest(
         "Connection: Upgrade\r\n" ++
         "Sec-WebSocket-Key: {s}\r\n" ++
         "Sec-WebSocket-Version: 13\r\n", .{ path, host, key });
-    if (subprotocol.len != 0) try w.print("Sec-WebSocket-Protocol: {s}\r\n", .{subprotocol});
+    if (subprotocol.len != 0) {
+        try w.print("Sec-WebSocket-Protocol: {s}", .{subprotocol});
+        if (account.len != 0) try w.print("," ++ account_protocol_prefix ++ "{s}", .{account});
+        try w.writeAll("\r\n");
+    }
     if (offer_deflate) try w.writeAll("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; client_no_context_takeover\r\n");
     try w.writeAll("\r\n");
+}
+
+/// The body of an upgrade the server refused, when it said one: a login server says there
+/// why it refused the account (`{"error": …, "code": …}`).
+pub const Refusal = struct {
+    /// The longest body kept; a longer one is dropped whole.
+    pub const max_body = 2048;
+
+    buffer: [max_body]u8 = undefined,
+    len: usize = 0,
+
+    pub fn body(self: *const Refusal) []const u8 {
+        return self.buffer[0..self.len];
+    }
+};
+
+/// After a refused upgrade's status line: the rest of its head, then the `Content-Length`
+/// bytes of its body into `out`. A body without a length, too long for `out` or cut short
+/// leaves `out` empty.
+fn readRefusal(r: *std.Io.Reader, out: *Refusal) void {
+    out.len = 0;
+    const max_lines = 100;
+    var line_buffer: [max_line_len]u8 = undefined;
+    var length: ?usize = null;
+    for (0..max_lines) |_| {
+        const line = takeLine(r, &line_buffer) catch return;
+        if (line.len == 0) break;
+        const colon = std.mem.findScalar(u8, line, ':') orelse return;
+        if (std.ascii.eqlIgnoreCase(line[0..colon], "content-length")) {
+            length = std.fmt.parseInt(usize, std.mem.trim(u8, line[colon + 1 ..], " \t"), 10) catch return;
+        }
+    } else return;
+    const n = length orelse return;
+    if (n > out.buffer.len) return;
+    r.readSliceAll(out.buffer[0..n]) catch return;
+    out.len = n;
 }
 
 pub const UpgradeError = error{
@@ -379,8 +435,11 @@ pub const UpgradeError = error{
 };
 
 /// Read and verify the HTTP response to an upgrade request, up to and including the
-/// blank line. `accept` is the expected `Sec-WebSocket-Accept`. `status` receives the
-/// HTTP status as soon as the status line is parsed. Returns whether DEFLATE was agreed.
+/// blank line. `accept` is the expected `Sec-WebSocket-Accept`. `subprotocol` is the first
+/// protocol offered, the one the server must select: an account offered after it
+/// (`rex.as.ACCOUNT`) is never selected. `status` receives the HTTP status as soon as the
+/// status line is parsed; on any status but `101` the rest of the response is left unread.
+/// Returns whether DEFLATE was agreed.
 pub fn readUpgradeResponse(
     r: *std.Io.Reader,
     accept: []const u8,

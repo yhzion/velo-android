@@ -69,10 +69,10 @@ class ComposerTest {
         draft.cancel()
         draft.loading = false
         assertFalse(draft.beginSend(true))
-        val fileOnly = ComposerDraft().apply { attachment = ComposerAttachment("empty.txt", byteArrayOf()) }
+        val fileOnly = ComposerDraft().apply { attach(ComposerAttachment("empty.txt", byteArrayOf())) }
         assertTrue(fileOnly.beginSend(true))
         fileOnly.finish(null)
-        assertNull(fileOnly.attachment)
+        assertTrue(fileOnly.attachments.isEmpty())
         assertFalse(fileOnly.beginSend(true))
     }
 
@@ -86,20 +86,20 @@ class ComposerTest {
     }
 
     @Test fun aConfirmedSendShowsSentAndCanNeitherBeSentNorEditedAgain() {
-        val draft = ComposerDraft().apply { text = "hello"; attachment = ComposerAttachment("a.txt", byteArrayOf(1)) }
+        val draft = ComposerDraft().apply { text = "hello"; attach(ComposerAttachment("a.txt", byteArrayOf(1))) }
         assertFalse(draft.sent)
         assertTrue(draft.beginSend(true))
         // Not before the remote has confirmed: the draft is still whole and nothing says Sent.
         assertFalse(draft.sent)
         assertEquals("hello", draft.text)
-        assertNotNull(draft.attachment)
+        assertEquals(1, draft.attachments.size)
         assertFalse(draft.beginSend(true))
         draft.finish(null)
         assertTrue(draft.sent)
         assertFalse(draft.sending)
         assertFalse(draft.editable)
         assertEquals("", draft.text)
-        assertNull(draft.attachment)
+        assertTrue(draft.attachments.isEmpty())
         // Text that still reaches the draft while Sent is shown is not a second message.
         draft.text = "again"
         assertFalse(draft.ready)
@@ -130,21 +130,23 @@ class ComposerTest {
         assertEquals("hello", idle.text)
     }
 
-    @Test fun theAttachMenuRemovesAFileOrAFailedLoadButNotWhatIsBeingSent() {
+    @Test fun theAttachMenuRemovesAFailedLoadAndEachFileHasItsOwnRemoveButNotWhileItIsSent() {
         val draft = ComposerDraft().apply { text = "note" }
         assertEquals(listOf(AttachAction.Image, AttachAction.File), attachMenu(draft.removable).map { it.action })
         // A failed load blocks Send: the menu must offer the way out.
         draft.loadError = "Choose a file of 8 MiB or less."
         assertFalse(draft.beginSend(true))
         assertEquals(listOf(AttachAction.Image, AttachAction.File, AttachAction.Remove), attachMenu(draft.removable).map { it.action })
-        draft.removeAttachment()
+        draft.removeLoadError()
         assertFalse(draft.removable)
-        draft.attachment = ComposerAttachment("a.png", byteArrayOf(1))
-        assertTrue(draft.removable)
+        val file = ComposerAttachment("a.png", byteArrayOf(1))
+        draft.attach(file)
+        // The file's own Remove takes it away: the menu offers none for it.
+        assertFalse(draft.removable)
         assertTrue(draft.beginSend(true))
         // The bytes on their way stay the ones the dialog names.
-        draft.removeAttachment()
-        assertEquals("a.png", draft.attachment?.name)
+        draft.removeAttachment(file)
+        assertEquals(listOf("a.png"), draft.attachments.map { it.name })
     }
 
     @Test fun closingAnEmptyDraftDoesNotAsk() {
@@ -155,23 +157,23 @@ class ComposerTest {
 
     @Test fun closingADraftWithTextOrOnlyAnAttachmentAsksFirst() {
         val withText = ComposerDraft().apply { text = "hello" }
-        val fileOnly = ComposerDraft().apply { attachment = ComposerAttachment("a.png", byteArrayOf(1)) }
+        val fileOnly = ComposerDraft().apply { attach(ComposerAttachment("a.png", byteArrayOf(1))) }
         for (draft in listOf(withText, fileOnly)) {
             // The scrim, Back and Cancel all make this request: none of them closes the draft by itself.
             assertFalse(draft.requestClose())
             assertTrue(draft.discarding)
         }
         assertEquals("hello", withText.text)
-        assertEquals("a.png", fileOnly.attachment?.name)
+        assertEquals(listOf("a.png"), fileOnly.attachments.map { it.name })
     }
 
     @Test fun keepReturnsToTheDraftAsItWas() {
-        val draft = ComposerDraft().apply { text = "hello"; attachment = ComposerAttachment("a.png", byteArrayOf(1)) }
+        val draft = ComposerDraft().apply { text = "hello"; attach(ComposerAttachment("a.png", byteArrayOf(1))) }
         assertFalse(draft.requestClose())
         draft.keep()
         assertFalse(draft.discarding)
         assertEquals("hello", draft.text)
-        assertEquals("a.png", draft.attachment?.name)
+        assertEquals(listOf("a.png"), draft.attachments.map { it.name })
         assertTrue(draft.ready)
         // A second tap on the scrim, or Back, while the question is shown answers Keep.
         assertFalse(draft.requestClose())
@@ -182,12 +184,12 @@ class ComposerTest {
     }
 
     @Test fun discardEndsTheDraft() {
-        val draft = ComposerDraft().apply { text = "hello"; attachment = ComposerAttachment("a.png", byteArrayOf(1)) }
+        val draft = ComposerDraft().apply { text = "hello"; attach(ComposerAttachment("a.png", byteArrayOf(1))) }
         assertFalse(draft.requestClose())
         assertTrue(draft.discard())
         assertFalse(draft.discarding)
         assertEquals("", draft.text)
-        assertNull(draft.attachment)
+        assertTrue(draft.attachments.isEmpty())
         assertFalse(draft.beginSend(true))
     }
 
@@ -257,7 +259,7 @@ class ComposerTest {
         assertFalse(refused.beginSend(true))
         assertEquals(stale, refused.problem(current = true))
         // Without text there is nothing to copy, and the message does not ask for it.
-        val fileOnly = ComposerDraft().apply { attachment = ComposerAttachment("a.png", byteArrayOf(1)); invalidate() }
+        val fileOnly = ComposerDraft().apply { attach(ComposerAttachment("a.png", byteArrayOf(1))); invalidate() }
         assertFalse(fileOnly.copyable)
         val noText = "The pane changed or disconnected. Reopen Compose in the intended pane."
         assertEquals(noText, fileOnly.problem(current = true))

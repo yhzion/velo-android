@@ -6,6 +6,10 @@ test {
     _ = @import("net/test_net.zig");
     _ = @import("net/test_reach.zig");
     _ = @import("net/test_endpoint.zig");
+    // What a scanned QR code holds: an address, a pairing link or an install link (#659).
+    _ = @import("net/QrCode.zig");
+    // An account in an https or http address, on every connection (#641).
+    _ = @import("net/test_account.zig");
     _ = @import("net/test_tls.zig");
     // Its own tests: an import from Conn.zig alone does not run them.
     _ = @import("net/TlsClient.zig");
@@ -46,6 +50,10 @@ test {
     _ = @import("sidebar/RemoteTap.zig");
     _ = @import("sidebar/RemoteIcon.zig");
     _ = @import("sidebar/Reorder.zig");
+    // The sidebar's folds Velo keeps, and the ones it forgets (#668).
+    _ = @import("sidebar/Folds.zig");
+    // A tab row's swipe: show Rename and Close, hide them, or close the tab (#662).
+    _ = @import("sidebar/TabSwipe.zig");
     // The key bar's two layouts and every edit to them (#379).
     _ = @import("input/KeyLayout.zig");
     // Key sounds: the synthesizer and the mixer that plays its voices (#385).

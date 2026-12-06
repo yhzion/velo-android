@@ -111,10 +111,11 @@ internal fun remotesDotStatus(state: TailnetState, paused: Boolean): Status? =
     if (state == TailnetState.Off) null else tailnetChip(state, paused).status
 
 internal const val REMOTE_CONTROL_GROUP = "Remote Control"
-internal const val REMOTE_OPEN_LINKS = "Open links from Rex"
-/** What the switch lets a remote do, and what still asks: the forward question of a localhost link (#546). */
+internal const val REMOTE_OPEN_LINKS = "Links and questions from Rex"
+/** What the switch lets a remote do (#546, #657), and what still asks: the forward question of a localhost link. */
 internal const val REMOTE_OPEN_LINKS_LINE =
-    "The rex open command on a remote opens web links on this phone. Velo asks before it forwards a port for a localhost link."
+    "The rex open command on a remote opens web links on this phone, and Rex actions may ask questions on it. " +
+        "Velo asks before it forwards a port for a localhost link."
 internal const val REMOTE_PROGRAM_COPY = "Programs may copy to this phone"
 /** What the switch lets a program on a remote do: copy to the phone's clipboard, from the pane on screen only (#650). */
 internal const val REMOTE_PROGRAM_COPY_LINE =
@@ -124,8 +125,8 @@ internal const val REMOTE_PROGRAM_COPY_LINE =
  * Remotes (canvas SetRemotes block): This Device's Tailscale node and the phone's SSH key, each a
  * row that opens its page, then the saved remotes with their menus and forwarded ports, and Add
  * Remote… as the group's last row (owner decision: a row, not a button). Remote Control follows:
- * the switch that lets Rex users open links on this phone (#546) and the switch that lets programs copy to its
- * clipboard (#650), each off until the person turns it on.
+ * the switch that lets Rex users open links (#546) and Rex actions ask questions (#657) on this phone and the
+ * switch that lets programs copy to its clipboard (#650), each off until the person turns it on.
  */
 @Composable
 internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshKey: () -> Unit) {

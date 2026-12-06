@@ -51,7 +51,7 @@ internal fun LinkLaunch.outcome(): UrlOpenOutcome = when (this) {
 
 /**
  * Why the app opens nothing for a request the core handed on, before any screen takes it; null when the
- * workspace takes it. [enabled] is the person's switch (Settings → Remotes → Open links from Rex): the core
+ * workspace takes it. [enabled] is the person's switch (Settings → Remotes → Links and questions from Rex): the core
  * lets no request through with it off, and the app does not lean on that alone. [onScreen]: Velo shows a
  * workspace now.
  */

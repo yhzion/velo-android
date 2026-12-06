@@ -51,6 +51,7 @@ pub const methods = struct {
     pub const destroySession = "session.destroy";
     pub const setSessionLabel = "session.set_label";
     pub const setWindowLabel = "session.set_window_label";
+    pub const setBlockLabel = "session.set_block_label";
     pub const blockEvent = "block.event";
     pub const ownBlock = "session.own_block";
     pub const disownBlock = "session.disown_block";
@@ -718,7 +719,20 @@ pub fn setWindowLabel(gpa: Allocator, session: Id, window: Id, label: []const u8
     return b.finish();
 }
 
-pub const max_composer_text = 64 * 1024 - 13; // room for both paste delimiters and a separator
+/// `session.set_block_label`. An empty label restores the default made from the block's ID
+/// (`Block 89abcdef`), not the "shell" a terminal block starts with (#665).
+pub fn setBlockLabel(gpa: Allocator, session: Id, block: Id, label: []const u8) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("session_id", session);
+    b.field("block_id", block);
+    b.field("label", label);
+    b.end();
+    return b.finish();
+}
+
+pub const max_composer_text = 64 * 1024 - 13; // room for both paste delimiters, with one byte to spare
 
 fn validateLiteral(text: []const u8, paste: bool) !void {
     const view = std.unicode.Utf8View.init(text) catch return error.ControlCharacter;
@@ -730,11 +744,12 @@ fn validateLiteral(text: []const u8, paste: bool) !void {
     }
 }
 
-/// One terminal write, with no Enter. The server itself inserts a completed upload's path.
-pub fn composerInput(gpa: Allocator, text: []const u8, with_file: bool, paste: bool) ![]u8 {
+/// One terminal write, with no Enter. The server itself types a completed upload's path,
+/// followed by a space, so a text after the files needs no separator of its own.
+pub fn composerInput(gpa: Allocator, text: []const u8, paste: bool) ![]u8 {
     if (text.len > max_composer_text) return error.TextTooLarge;
     try validateLiteral(text, paste);
-    return std.mem.concat(gpa, u8, &.{ if (paste) "\x1b[200~" else "", text, if (with_file) " " else "", if (paste) "\x1b[201~" else "" });
+    return std.mem.concat(gpa, u8, &.{ if (paste) "\x1b[200~" else "", text, if (paste) "\x1b[201~" else "" });
 }
 
 const paste_start = "\x1b[200~";
@@ -956,6 +971,40 @@ pub fn clientReply(gpa: Allocator, call: []const u8, failure: ?ReplyError) Alloc
         b.field("message", f.message);
         b.end();
     } else b.fieldValue("result", null);
+    b.end();
+    return b.finish();
+}
+
+/// The answer to a `client_prompt_requested` question (#657), as `client.reply`'s `result` holds it.
+pub const PromptResult = union(enum) {
+    /// Typed text: an `input` question, or a `pick` that allows other text.
+    text: []const u8,
+    /// The chosen items of a `pick`, in the order the question listed them.
+    ids: []const []const u8,
+    /// The person closed the question.
+    cancelled,
+};
+
+/// `client.reply` to the `client_prompt_requested` event `call`: `{"result":{"text":…}}`,
+/// `{"result":{"ids":[…]}}` or `{"result":{"cancelled":true}}`.
+pub fn clientPromptReply(gpa: Allocator, call: []const u8, result: PromptResult) Allocator.Error![]u8 {
+    var b: Builder = .init(gpa);
+    defer b.deinit();
+    b.begin();
+    b.field("call_id", call);
+    b.key("result");
+    b.begin();
+    switch (result) {
+        .text => |text| b.field("text", text),
+        .ids => |ids| {
+            b.key("ids");
+            b.beginArray();
+            for (ids) |id| b.string(id);
+            b.endArray();
+        },
+        .cancelled => b.fieldValue("cancelled", true),
+    }
+    b.end();
     b.end();
     return b.finish();
 }
@@ -1318,6 +1367,8 @@ pub const Intent = union(enum) {
     unzoom: Id,
     close: Id,
     close_last_pane: model.PaneAddress,
+    /// Close every pane of tab `window` of `session` but `block`, minimized ones too (#663).
+    close_other_panes: model.PaneAddress,
     focus: Id,
     /// `tag`: the number the app sent the intent with, which its answer names again (`Host.onCreated`).
     new_session: struct { label: ?[]const u8, tag: ?i64 },
@@ -1326,6 +1377,8 @@ pub const Intent = union(enum) {
     /// Show tab `window` of `session`; null is the selected session.
     select_window: struct { session: ?Id, window: Id },
     close_window: struct { session: Id, window: Id },
+    /// Close every tab of `session` but `window` (#663).
+    close_other_windows: struct { session: Id, window: Id },
     /// Put tab `window` of `session` before tab `before`; null puts it at the end.
     move_window: struct { session: Id, window: Id, before: ?Id },
     transfer_window: struct { session: Id, window: Id, to: Id },
@@ -1334,6 +1387,8 @@ pub const Intent = union(enum) {
     undo_close: u64,
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
+    /// Name the pane `block` of `session`; an empty label gives its naming back to its terminal (#665).
+    rename_block: struct { session: Id, block: Id, label: []const u8 },
     send_text: struct { block: Id, text: []const u8 },
     /// Write `text` to the terminal `block` of `session`, whichever session is selected or
     /// none (parked), once the server says its program status still holds `expect`.
@@ -1359,6 +1414,13 @@ pub const Intent = union(enum) {
     move_session: struct { session: Id, before: ?Id },
     /// The app's answer to the `client.url.open` request `call` (`UrlOpen.outcome`).
     url_opened: struct { call: []const u8, outcome: []const u8, detail: []const u8 },
+    /// The person's answer to the question `call` (#657): `answer` is `{"text"}`, `{"ids"}` or
+    /// `{"cancelled":true}`, and the core checks it against the question (`Prompt.reply`).
+    prompt_answered: struct { call: []const u8, answer: json.Value },
+    /// The app does not show the question `call`, as when no workspace is on the phone's
+    /// screen: the core answers it `not_supported`, which takes only this phone out of it.
+    /// `busy`: the phone shows another remote's question, which a new one does not replace.
+    prompt_declined: struct { call: []const u8, busy: bool },
     unknown,
 };
 
@@ -1384,12 +1446,14 @@ pub const UndoMove = union(enum) {
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// closeSession{session}, undoClose{request},
-/// closeLastPane{session,window,block},
-/// renameSession{session,label}, renameWindow{session,window,label},
+/// closeLastPane{session,window,block}, closeOtherTabs{session,window},
+/// closeOtherPanes{session,window,block},
+/// renameSession{session,label}, renameWindow{session,window,label}, renameBlock{session,block,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// paneWrite{tag,session,block,text,expect:{id,kind?,updatedAt?}}, paneScreen{tag,session,block},
 /// park, resumeSession{session?}, fence{prefix?},
-/// moveSession{session,before?}, urlOpened{call,outcome,detail?}.
+/// moveSession{session,before?}, urlOpened{call,outcome,detail?},
+/// promptAnswered{call,answer:{text}|{ids}|{cancelled}}, promptDeclined{call,busy?}.
 /// An unknown op, or one missing a field, is `.unknown`, and so is an undoMove beside with a
 /// ratio outside (0, 1), a moveLayer to an x or y that is not finite, a float with one of x
 /// and y or with one that is not finite, and a resizeLayer to a
@@ -1403,7 +1467,7 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
     const session = model.str(model.get(root, "session"));
     const window = model.str(model.get(root, "window"));
 
-    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened };
+    const Op = enum { resizePane, balanceSplits, paneWatches, restorePane, minimizePane, minimizeFloating, moveLayer, resizeLayer, split, float, dock, movePane, swapPanes, moveToNewTab, restoreInNewTab, undoMove, zoom, unzoom, close, closeLastPane, closeOtherPanes, focus, fit, touch, newWindow, newSession, selectWindow, closeWindow, closeOtherTabs, moveWindow, transferWindow, closeSession, undoClose, renameSession, renameWindow, renameBlock, sendText, paneWrite, paneScreen, paste, setting, park, resumeSession, fence, moveSession, urlOpened, promptAnswered, promptDeclined };
     switch (std.meta.stringToEnum(Op, op) orelse return .unknown) {
         .resizePane => {
             const direction = model.str(model.get(root, "direction")) orelse return .unknown;
@@ -1500,6 +1564,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .window = window orelse return .unknown,
             .block = block orelse return .unknown,
         } },
+        .closeOtherPanes => return .{ .close_other_panes = .{
+            .session = session orelse return .unknown,
+            .window = window orelse return .unknown,
+            .block = block orelse return .unknown,
+        } },
         .focus => return .{ .focus = block orelse return .unknown },
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
@@ -1507,6 +1576,10 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .newWindow => return .{ .new_window = .{ .session = session, .tag = model.int(model.get(root, "tag")) } },
         .selectWindow => return .{ .select_window = .{ .session = session, .window = window orelse return .unknown } },
         .closeWindow => return .{ .close_window = .{
+            .session = session orelse return .unknown,
+            .window = window orelse return .unknown,
+        } },
+        .closeOtherTabs => return .{ .close_other_windows = .{
             .session = session orelse return .unknown,
             .window = window orelse return .unknown,
         } },
@@ -1533,6 +1606,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .renameWindow => return .{ .rename_window = .{
             .session = session orelse return .unknown,
             .window = window orelse return .unknown,
+            .label = model.str(model.get(root, "label")) orelse return .unknown,
+        } },
+        .renameBlock => return .{ .rename_block = .{
+            .session = session orelse return .unknown,
+            .block = block orelse return .unknown,
             .label = model.str(model.get(root, "label")) orelse return .unknown,
         } },
         .sendText => return .{ .send_text = .{
@@ -1581,6 +1659,14 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .call = model.str(model.get(root, "call")) orelse return .unknown,
             .outcome = model.str(model.get(root, "outcome")) orelse return .unknown,
             .detail = model.str(model.get(root, "detail")) orelse "",
+        } },
+        .promptAnswered => return .{ .prompt_answered = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .answer = model.get(root, "answer") orelse return .unknown,
+        } },
+        .promptDeclined => return .{ .prompt_declined = .{
+            .call = model.str(model.get(root, "call")) orelse return .unknown,
+            .busy = model.boolean(model.get(root, "busy")) orelse false,
         } },
     }
 }

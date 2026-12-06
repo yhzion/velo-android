@@ -51,16 +51,19 @@ private class PasteAsked(val title: String, val text: String)
  * in the menu's place: the menu counts as open until the dialog is answered. [onMoveToNewTab]
  * moves the pane out as the overview's New Tab card does, so that its notice and Undo follow.
  * Forward Port… only closes the menu: [onForwardPort] opens the workspace's dialog for the pane.
+ * [onCloseOthers] asks before the tab's other panes close (#663). [onRename] opens the dialog that names the pane
+ * (#665); without it the menu has no Rename Pane….
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PaneMenu(
     window: WindowInfo, block: String, onDismiss: () -> Unit, conn: HostConnection,
     onCopyMode: (String) -> Unit,
-    onAutoSplit: (String) -> Unit, onFind: (String) -> Unit, onNotifications: (String) -> Unit, onClose: (String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
+    onAutoSplit: (String) -> Unit, onFind: (String) -> Unit, onNotifications: (String) -> Unit, onClose: (String) -> Unit,
+    onCloseOthers: (tab: String, block: String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
     keyboard: Boolean = false, expanded: Boolean = true, onMoveToTab: ((String) -> Unit)? = null, onMoveToNewTab: (String) -> Unit,
     onForwardPort: (String) -> Unit,
-    beforePaste: () -> Boolean = { false },
+    beforePaste: () -> Boolean = { false }, onRename: ((String) -> Unit)? = null,
 ) {
     val panes = tabBlocks(window)
     val label = paneLabel(panes, block) ?: return
@@ -97,6 +100,9 @@ internal fun PaneMenu(
         PaneAction.Mute -> { mutedTabs.mute(conn.url, window.id); onDismiss() }
         PaneAction.Unmute -> { mutedTabs.unmute(conn.url, window.id); onDismiss() }
         PaneAction.Copy -> act { copyPane(context, conn, block) }
+        // The ID itself, as `rex` and an agent take it.
+        PaneAction.CopyId -> act { copyToClipboard(context, block) }
+        PaneAction.Rename -> { onDismiss(); onRename?.invoke(block) }
         // What the keyboard composes goes first ([TerminalInputView.finishCompositionBeforePaste]); a keyboard
         // paste that waits for its question keeps the pane, and the menu only closes.
         PaneAction.Paste -> if (beforePaste()) onDismiss() else {
@@ -116,6 +122,7 @@ internal fun PaneMenu(
         PaneAction.TextSmaller -> act { conn.textSize(block) { it / HostConnection.TEXT_SIZE_STEP } }
         PaneAction.TextReset -> act { conn.textSize(block) { 1f } }
         PaneAction.Close -> { onDismiss(); runPaneLayoutAction(action, block, conn::op, onClose, onAutoSplit) }
+        PaneAction.CloseOthers -> { onDismiss(); onCloseOthers(window.id, block) }
     }
     pasteAsked?.let { asked ->
         // Asked while connected: a connection lost meanwhile has nothing to paste into.
@@ -136,7 +143,8 @@ internal fun PaneMenu(
             connected = connected, canMoveToNewTab = canMoveToNewTab(window, block),
             canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block),
             tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null, unread = unread, muted = muted,
-            tunnels = conn.steady.canForwardPorts())
+            tunnels = conn.steady.canForwardPorts(), otherPanes = otherPanes(window, block)?.size ?: 0,
+            canRename = onRename != null)
         Text("Split", Modifier.padding(horizontal = VeloTheme.sizes.rowPadding), style = VeloTheme.type.caption)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (direction in listOf(PaneSplit.Left, PaneSplit.Right, PaneSplit.Above, PaneSplit.Below, PaneSplit.Auto)) {
@@ -152,7 +160,7 @@ internal fun PaneMenu(
                 }
             }
         }
-        for (item in items.filter { it.action !is PaneSplit && it.action != PaneAction.Close }) {
+        for (item in items.filter { it.action !is PaneSplit && it.action != PaneAction.Close && it.action != PaneAction.CloseOthers }) {
             val spoken = item.label.takeIf { item.action == PaneAction.MarkUnread || item.action == PaneAction.MarkRead }
             MenuItem(text = item.label, enabled = item.enabled, glyph = item.action.glyph(), note = item.note,
                 contentDescription = spoken, onClick = { run(item.action) })
@@ -162,8 +170,9 @@ internal fun PaneMenu(
             enabled = connected)
         MenuItem("Pane notifications…", { onDismiss(); onNotifications(block) }, icon = Icons.Default.Notifications,
             enabled = connected)
-        items.firstOrNull { it.action == PaneAction.Close }?.let { item ->
-            MenuDivider()
+        val closes = items.filter { it.action == PaneAction.Close || it.action == PaneAction.CloseOthers }
+        if (closes.isNotEmpty()) MenuDivider()
+        for (item in closes) {
             MenuItem(text = item.label, enabled = item.enabled, destructive = true, glyph = item.action.glyph(), onClick = { run(item.action) })
         }
         if (keyboard) LaunchedEffect(block) { first.requestFocus() }
@@ -235,12 +244,12 @@ private val PaneAction.icon
         PaneAction.MarkRead -> Icons.Default.MarkEmailRead
         PaneAction.Mute -> Icons.AutoMirrored.Filled.VolumeOff
         PaneAction.Unmute -> Icons.AutoMirrored.Filled.VolumeUp
-        PaneAction.Copy -> Icons.Default.ContentCopy
+        PaneAction.Copy, PaneAction.CopyId -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
         PaneAction.ForwardPort -> Icons.Default.SettingsEthernet
-        PaneAction.Compose -> Icons.Default.Edit
+        PaneAction.Compose, PaneAction.Rename -> Icons.Default.Edit
         PaneAction.TextLarger -> Icons.Default.TextIncrease
         PaneAction.TextSmaller -> Icons.Default.TextDecrease
         PaneAction.TextReset -> Icons.Default.FormatSize
-        PaneAction.Close -> Icons.Default.Close
+        PaneAction.Close, PaneAction.CloseOthers -> Icons.Default.Close
     }
