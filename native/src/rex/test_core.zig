@@ -10803,6 +10803,17 @@ test "the box that waits behind a request is dropped away, and the answer that c
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
+/// One turn of the writer with nothing to send (`writerMain`), and the release of the lock that follows it: what
+/// the turn changed is published, and nothing else is asked for. A message this client does not read stands in for
+/// the release the writer makes after `.deliver`, which publishes only a state that changed.
+fn writerTurn(core: *Core) core_mod.Watch {
+    core.lock.lock();
+    const step = core.watchLink(ds.nowMs(core.io));
+    core.lock.unlock();
+    chatter(core) catch unreachable;
+    return step;
+}
+
 /// Where the state published last draws the pane `block` of tab `w` (`x,y,w,h`), and its layer's box: `box`, else
 /// the pane's own.
 const Drawn = struct { pane: [4]f64, layer: [4]f64 };
@@ -10909,15 +10920,24 @@ test "a box refused away, or kept no more, is not drawn back on its session (#67
         try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
     }
     {
-        // Its answer lost: the server's box is drawn.
+        // Its answer lost: the writer wakes at that time, and its turn draws the server's box again. Nothing else
+        // tells of it on a quiet session, and a resize begun on the box drawn would build on the view's.
         const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
         defer core.destroy();
         core.command(move_f);
         try showSessionB(core);
         core.selectSession("session:a");
-        ageBoxF(core, core_mod.link_dead_ms + 1_000);
-        core.requestState();
+        ageBoxF(core, core_mod.link_dead_ms - 5_000);
+        const step = writerTurn(core);
+        try testing.expect(step == .wait and step.wait <= 5_000);
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+        ageBoxF(core, 6_000);
+        // The link talking says nothing of the box: the box asked is still drawn until the writer's turn.
+        try chatter(core);
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+        try testing.expect(writerTurn(core) == .deliver);
         try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+        try testing.expectEqual(0, askedBoxes(core));
     }
     {
         // Another client moved the layer since the answer: the view as new as it draws the server's box.

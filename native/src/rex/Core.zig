@@ -2117,6 +2117,36 @@ pub const Core = struct {
         }
     }
 
+    /// How long from `now` until the answer of a layer's box on its way is lost (`Wait.lost`):
+    /// the soonest of them. Null with none on its way.
+    fn askedLostIn(self: *const Core, now: i64) ?i64 {
+        var soonest: ?i64 = null;
+        var all = self.asked.valueIterator();
+        while (all.next()) |kept| if (kept.wait.request != null) {
+            const left = @max(0, link_dead_ms - (now - kept.wait.sent_ms));
+            soonest = if (soonest) |s| @min(s, left) else left;
+        };
+        return soonest;
+    }
+
+    /// Forget every layer whose box's answer is lost at `now`, as its next move or resize
+    /// would (`askedOf`): the state draws the view's box again (#675). Else the box asked
+    /// would be drawn until something else published the state, on a quiet session for
+    /// good, and a resize begun on it would build on the view's box. Whether one was.
+    fn loseAsked(self: *Core, now: i64) bool {
+        var lost = false;
+        again: while (true) {
+            var all = self.asked.iterator();
+            while (all.next()) |kv| {
+                if (!kv.value_ptr.wait.lost(now)) continue;
+                self.forgetAsked(kv.key_ptr.*);
+                lost = true;
+                continue :again;
+            }
+            return lost;
+        }
+    }
+
     /// The held view as the state draws it (#675): a floating layer whose box this device
     /// asked, and the view may not show yet, is drawn at the box its next request builds on
     /// (`layerBase`), each of its panes where it is in the layer. Else, back on a session
@@ -4003,10 +4033,13 @@ pub const Core = struct {
             return .sent;
         }
         if (self.loseAwaited(now)) return .deliver;
+        if (self.loseAsked(now)) return .deliver;
         if (self.probeAwaited(now)) return .sent;
         var next = if (quiet < link_probe_ms and self.ready) link_probe_ms - quiet else link_dead_ms - quiet;
         // Only while a request is awaited: at its time, and once the server read it.
         if (self.awaitedLostIn(now)) |left| next = @min(next, left);
+        // And while a layer's box is on its way: the state draws it until its answer is lost (#675).
+        if (self.askedLostIn(now)) |left| next = @min(next, left);
         return .{ .wait = next };
     }
 
