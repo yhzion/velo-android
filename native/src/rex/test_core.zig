@@ -19151,7 +19151,7 @@ const UploadFake = struct {
         return .{ .dialer = .{ .ctx = self, .dial = dial } };
     }
 
-    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16) anyerror!?std.posix.fd_t {
+    fn dial(ctx: ?*anyopaque, _: []const u8, _: u16, _: u32) anyerror!?std.posix.fd_t {
         const self: *UploadFake = @ptrCast(@alignCast(ctx.?));
         self.lock.lock();
         defer self.lock.unlock();
@@ -19243,13 +19243,16 @@ const UploadFake = struct {
     }
 };
 
-/// A core of `withTerminal` whose uploads go to `fake`.
+/// A core of `withTerminal` whose uploads go to `fake`: its control connection reached the
+/// fake's address, which the upload tickets are kept with (`Issued`).
 fn uploadingCore(recorder: *Recorder, fake: *UploadFake) !*Core {
     const core = try withTerminal(recorder, me);
     core.lock.lock();
     defer core.lock.unlock();
     core.gpa.free(core.server);
     core.server = try core.gpa.dupe(u8, "http://rex.test:4000");
+    if (core.reached) |old| core.gpa.free(old);
+    core.reached = try core.gpa.dupe(u8, "http://rex.test:4000");
     core.net = fake.net();
     return core;
 }
