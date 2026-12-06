@@ -29,6 +29,14 @@ object VeloCore {
     @JvmStatic external fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
+    // The key bar's Arrows key (`native/src/input/ArrowStick.zig`, #669): a pure rule that needs no core. Use it through
+    // io.github.yhzion.velo.ui's NativeArrowStickRules, which reads the Long it crosses as (`ArrowStick.pack`).
+    /**
+     * The Arrows key [state] after [event] (down 0, move 1, up 2, cancel 3, due 4) at [nowMillis] (uptime ms), the finger
+     * [dx], [dy] px from where it landed, with a dead zone of [slop] px and a long-press timeout of [holdMillis]: the key's
+     * next state, the arrow to send and the one whose sends end now, and when to ask again if nothing else comes.
+     */
+    @JvmStatic external fun arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)

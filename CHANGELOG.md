@@ -8,6 +8,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - When a tailnet requires logs that Velo does not send, Settings › Tailscale and the sign-in screen now show a reason you can copy.
 - Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
+- Place the Arrows key on the key bar from Keyboard settings: one key for all four arrows. Flick it to send one arrow, or hold and slide to repeat it.
 ## 2.30.0 - 2026-12-06
 
 ### Added
