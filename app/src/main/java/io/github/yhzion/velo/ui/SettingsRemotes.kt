@@ -61,6 +61,13 @@ import io.github.yhzion.velo.ui.theme.groupBleed
 import io.github.yhzion.velo.ui.theme.groupInset
 import io.github.yhzion.velo.ui.theme.statusColor
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import io.github.yhzion.velo.RemoteServer
+import io.github.yhzion.velo.ServerMark
 
 /** What the Remotes row of the phone key says while the keys are [list]: nothing while they load. */
 internal fun phoneKeyLine(list: KeyList): String = when (list) {
@@ -157,7 +164,7 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         GroupCard(Modifier.testTag("remotes-saved-group")) {
             for (remote in host.saved) {
                 key(remote.id) {
-                    SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id,
+                    SavedRemoteRow(remote, menuOpen = opened.remoteMenu == remote.id, server = host.remoteServer(remote), ago = host::ago,
                         // The sidebar's order (#317): its menu asks the rules only while it is open.
                         steps = { up -> remoteStep(host.reorderRules, host.saved.map { it.id }, remote.id, up) },
                         onMove = { move -> host.moveRemote(move.remote, move.before) }) { action ->
@@ -189,6 +196,10 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
             }
             ActionRow(AddRemoteCommand, Icons.Default.Add, { adding = true }, tag = "remotes-add-remote-row")
         }
+        // When the latest Stable the rows compare with is read (#620): with Velo's own update check, and not while it is off.
+        Text(if (host.checksUpdates) SAVED_NOTE_CHECKING else SAVED_NOTE_NOT_CHECKING,
+            Modifier.fillMaxWidth().testTag("remotes-saved-note").padding(start = VeloTheme.medium(4.dp), end = VeloTheme.medium(4.dp), top = VeloTheme.space.s8),
+            style = VeloTheme.type.caption, color = c.secondary)
         // What Rex on a remote may do on this phone (#546): nothing until the person turns it on.
         GroupHeader(REMOTE_CONTROL_GROUP, Modifier.testTag("remotes-control-header"))
         GroupCard(Modifier.testTag("remotes-control-group")) {
@@ -254,7 +265,7 @@ private fun PageRow(
  */
 @Composable
 private fun SavedRemoteRow(
-    remote: Remote, menuOpen: Boolean, steps: (up: Boolean) -> RemoteMove? = { null }, onMove: (RemoteMove) -> Unit = {},
+    remote: Remote, menuOpen: Boolean, server: RemoteServer? = null, ago: (Long) -> String = { agoText(it) }, steps: (up: Boolean) -> RemoteMove? = { null }, onMove: (RemoteMove) -> Unit = {},
     onAction: (RemoteAction) -> Unit,
 ) {
     val c = VeloTheme.surface
@@ -274,6 +285,7 @@ private fun SavedRemoteRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(remote.url, Modifier.fillMaxWidth().testTag("saved-remote-address-$name"), style = VeloTheme.type.caption, color = c.secondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (server != null) OlderServerLine(name, server, ago)
         }
         Box {
             RowIconButton(Icons.Default.MoreHoriz, "Actions for $name", { menu = true }, Modifier.testTag("saved-remote-menu-$name"))
@@ -297,6 +309,39 @@ private fun SavedRemoteRow(
         }
     }
     GroupDivider(full = true)
+}
+
+/** The note under the saved remotes while Velo checks its own update automatically (#620). */
+internal const val SAVED_NOTE_CHECKING = "The Latest Stable is read from Rex's release list at most as often as Velo checks its own update."
+
+/** The note while it does not: Velo reads the list only with that check. */
+internal const val SAVED_NOTE_NOT_CHECKING = "Check for updates automatically is off, so Velo does not read Rex's release list: " +
+    "the Latest Stable stays as last read."
+
+/**
+ * A saved remote's third line (#620), only when its server is older than the latest Stable: a caution dot and
+ * "Rex 1.0.0 · 1.0.1 available", with "(last seen …)" after the version of a remote not connected. Read as one item.
+ */
+@Composable
+private fun OlderServerLine(name: String, server: RemoteServer, ago: (Long) -> String) {
+    val latest = server.stable ?: return
+    if (server.mark != ServerMark.Older) return
+    val c = VeloTheme.surface
+    val warning = statusColor(Status.Warning)
+    val lastSeen = if (server.live) null else "last seen ${ago(server.seen.seenAt)}"
+    val version = server.seen.version
+    val said = listOfNotNull("Rex server $version", lastSeen, "${latest.version} available").joinToString(", ")
+    Row(Modifier.fillMaxWidth().testTag("saved-remote-server-$name").clearAndSetSemantics { contentDescription = said },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VeloTheme.medium(6.dp))) {
+        Box(Modifier.testTag("saved-remote-server-dot-$name").size(VeloTheme.sizes.mark).clip(Capsule).background(warning))
+        Text(buildAnnotatedString {
+            append("Rex $version")
+            if (lastSeen != null) append(" ($lastSeen)")
+            append(" · ")
+            withStyle(SpanStyle(color = warning)) { append("${latest.version} available") }
+        }, Modifier.weight(1f).testTag("saved-remote-server-text-$name"), style = VeloTheme.type.caption,
+            color = if (server.live) c.text else c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** A remote menu item's name in test tags, as the boards name it. */
