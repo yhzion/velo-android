@@ -421,7 +421,12 @@ func TestHostKeyChangedRefusesWithoutAsking(t *testing.T) {
 	if len(qs) != 1 {
 		t.Fatalf("questions = %+v, want only the host key question", qs)
 	}
+	loginID := qs[0].LoginID
+	if loginID <= 0 {
+		t.Fatalf("host key question has invalid login ID %d", loginID)
+	}
 	want := Question{
+		LoginID:     loginID,
 		Kind:        "hostkey",
 		Target:      srv.locator(),
 		Text:        fmt.Sprintf("127.0.0.1:%d", srv.port),
