@@ -813,6 +813,7 @@ class TerminalInputView(context: Context) : View(context) {
     var panesPaused: () -> Boolean = { false }
     /** Sticky modifier meta state from the key bar (e.g. Ctrl); consumed by the next key. */
     var stickyMeta: Int = 0
+    /** Told after every key sent to a pane, with the sticky meta or without: the key bar's modifiers were used (#654). */
     var onStickyConsumed: () -> Unit = {}
     /** Opens the pane picker while the workspace has panes available for keyboard actions. */
     internal var onPaneMenuShortcut: (() -> Unit)? = null
@@ -1269,6 +1270,9 @@ class TerminalInputView(context: Context) : View(context) {
     private fun sendFieldText(host: HostConnection, block: String, text: String): Boolean {
         if (!host.sendText(block, text)) return false
         if (text.isNotEmpty()) notifyFieldChange(host, block)
+        // Typed with no modifier waiting, it is a key between two taps of one: the next tap is a first tap (#654). Text
+        // that goes plain while one waits leaves it waiting, as before.
+        if (text.isNotEmpty() && stickyMeta == 0) consumeStickyMeta()
         return true
     }
 
@@ -1343,8 +1347,11 @@ class TerminalInputView(context: Context) : View(context) {
         if (event.action == KeyEvent.ACTION_UP) consumeStickyMeta()
     }
 
+    /**
+     * A key went to the pane: the key bar lets its armed modifiers go and keeps the locked ones ([onStickyConsumed]).
+     * Also with none armed, so that a modifier tapped after any key is a first tap again (#654).
+     */
     private fun consumeStickyMeta() {
-        if (stickyMeta == 0) return
         stickyMeta = 0
         onStickyConsumed()
     }

@@ -119,7 +119,7 @@ class KeyBarPreviewActivity : ComponentActivity() {
                 KeyBarBoard(keys, armed, size, enabled = !paused, grid = shown,
                     onTouch = { key, touch -> strokes.touch(key, rules.group(key), touch, key in REPEAT_KEYS, key in armed) }) { key, repeated ->
                     strokes.sent(key, rules.group(key), repeated, key in REPEAT_KEYS, key in armed)
-                    if (key in StickyKeys) armed = toggleSticky(armed, key)
+                    if (key in StickyKeys) armed = if (key in armed) armed - key else armed + key
                 }
             }
         }

@@ -29,6 +29,17 @@ object VeloCore {
     @JvmStatic external fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
+    // The key bar's modifiers (`native/src/input/ModifierLock.zig`, #654): pure rules that need no core. Use them through
+    // io.github.yhzion.velo.ui's NativeModifierLockRules, which reads the Long they cross as (`ModifierLock.pack`).
+    /**
+     * The modifiers [state] after a tap on [key] (Ctrl 0, Alt 1, Shift 2), its finger down at [downMillis] and up at
+     * [upMillis]; a second tap that comes down within [doubleTapMillis] of the first's leaving locks it.
+     */
+    @JvmStatic external fun modifierTap(state: Long, key: Int, downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long
+    /** The modifiers [state] after a key used them: the armed ones let go, the locked ones stay. */
+    @JvmStatic external fun modifierUsed(state: Long): Long
+    /** The modifiers [state] with only those of [keys] kept: the bit of each one's code. */
+    @JvmStatic external fun modifierOnly(state: Long, keys: Int): Long
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)

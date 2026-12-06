@@ -17,16 +17,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -61,6 +59,7 @@ import kotlinx.coroutines.launch
 // ([KeyBar], [KeyStrokes]), with nowhere to send its keys.
 
 /** What Typing's switches say under their names. */
+internal const val KeyboardButtonOnlyCaption = "A tap on a pane only selects it."
 internal const val HapticsCaption = "Each key clicks as it goes down and comes back up."
 internal const val KeySoundsCaption = "Only while your phone's sound is on."
 
@@ -145,8 +144,9 @@ private class AnsweringTap(private val scope: CoroutineScope, private val uptime
 }
 
 /**
- * Typing: Keep keyboard open, Haptic feedback and Key sounds; under Key sounds, what keeps them silent now (a phone on
- * vibrate or muted, an audio output too slow for them); Volume; the key feels; the Try it bar and the line under it. Each save is answered at once: a feel or a
+ * Typing: Keep keyboard open, Open keyboard from its button only (#654), Haptic feedback and Key sounds; under Key
+ * sounds, what keeps them silent now (a phone on vibrate or muted, an audio output too slow for them); Volume; the key
+ * feels; the Try it bar and the line under it. Each save is answered at once: a feel or a
  * loudness picked, or a sense switched on, taps the bar's Tab key ([AnsweringTap]).
  */
 @Composable
@@ -168,6 +168,9 @@ internal fun TypingSettings(s: Settings, sounds: TypingSounds) {
     GroupHeader("Typing", Modifier.testTag("keyboard-typing-header"))
     GroupCard(Modifier.testTag("keyboard-typing-group")) {
         SwitchRow("Keep keyboard open", s.keepKeyboard, s::saveKeepKeyboard, tag = "keyboard-keep-open")
+        GroupDivider()
+        SwitchRow("Open keyboard from its button only", s.keyboardButtonOnly, s::saveKeyboardButtonOnly,
+            subtitle = KeyboardButtonOnlyCaption, tag = "keyboard-button-only", subtitleLine = CaptionLine)
         GroupDivider()
         SwitchRow("Haptic feedback", s.haptics, { on ->
             s.saveHaptics(on)
@@ -243,14 +246,17 @@ private fun KeyFeelList(chosen: KeyFeelPreset, dimmed: Boolean, onPick: (KeyFeel
 /**
  * The Try it bar (board SetTyping): the workspace's key bar with [TryKeys] on the panes' black. Every press, release,
  * latch and repeat is seen, felt ([feel]) and heard ([sounds]) as on the workspace, from the same moments
- * ([KeyStrokes]); nothing is sent to a terminal. Ctrl latches, and lets go where the next key would have used it. The
- * sounds are kept ready while the bar is here.
+ * ([KeyStrokes]); nothing is sent to a terminal. Ctrl latches, and lets go where the next key would have used it; a
+ * double tap locks it until it is tapped again ([BarModifiers], #654). The sounds are kept ready while the bar is here.
  */
 @Composable
 private fun TryIt(s: Settings, sounds: TypingSounds, feel: KeyFeelPlayer, tap: AnsweringTap) {
     val layout = LocalKeyLayoutRules.current
     val groups = remember(layout) { TryKeys.associateWith(layout::group) }
-    var armed by remember { mutableStateOf(emptySet<String>()) }
+    val modifierRules = LocalModifierLockRules.current
+    val uptimeMillis = LocalUptimeMillis.current
+    val doubleTapMillis = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    val modifiers = remember(modifierRules, uptimeMillis, doubleTapMillis) { BarModifiers(modifierRules, uptimeMillis, doubleTapMillis) }
     val taps = remember(tap) { mapOf(TryTapKey to tap.shown) }
     val strokes = rememberKeyStrokes(feel, { stroke -> sounds.stroke(stroke, tryKeyPosition(stroke.key)) })
     val owner = remember { Any() }
@@ -262,14 +268,16 @@ private fun TryIt(s: Settings, sounds: TypingSounds, feel: KeyFeelPlayer, tap: A
         Text("Try it", Modifier.testTag("keyboard-try-title").semantics { contentDescription = TryBarName; heading() },
             style = textAt(12f).paragraph(TryTitleLine), color = VeloTheme.surface.secondary)
         // One row whatever the window: the bar is a sample of keys, not the saved layout.
-        KeyBar(TryKeys, armed, Modifier, radius = radius, upright = false,
+        KeyBar(TryKeys, modifiers.latched, Modifier, radius = radius, upright = false, locked = modifiers.locked,
             onTouch = { key, touch ->
                 if (key == TryTapKey) tap.finger(touch)
-                strokes.touch(key, groups.getValue(key), touch, key in REPEAT_KEYS, key in armed)
+                strokes.touch(key, groups.getValue(key), touch, key in REPEAT_KEYS, modifiers.touched(key, touch))
             },
             tag = "keyboard-try", spoken = ::tryKeyName, taps = taps) { key, repeated ->
-            strokes.sent(key, groups.getValue(key), repeated, key in REPEAT_KEYS, key in armed)
-            armed = if (key in StickyKeys) toggleSticky(armed, key) else emptySet()
+            val tapped = if (key in StickyKeys) modifiers.tapped(key) else null
+            strokes.sent(key, groups.getValue(key), repeated, key in REPEAT_KEYS, tapped != null && key !in tapped.latched)
+            // Any other key uses what is armed, as on the workspace: a locked modifier stays.
+            if (tapped != null) modifiers.state = tapped else modifiers.used()
         }
     }
 }

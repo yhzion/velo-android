@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -265,9 +266,12 @@ internal fun Workspace(
         files.activity = activity
         onDispose { if (files.activity === activity) files.activity = null }
     }
-    // The key bar's sticky keys (Ctrl, Alt) that wait for the next key. They wait for a key of
-    // this remote: they are let go when another remote is drawn, and when this screen goes.
-    var armed by remember(conn) { mutableStateOf(emptySet<String>()) }
+    // The key bar's modifiers (Ctrl, Alt, Shift), armed for the next key or locked by a double tap (#654), as the core
+    // keeps them. They are for keys of this remote: they are let go when another remote is drawn, and when this screen goes.
+    val modifierRules = LocalModifierLockRules.current
+    val uptimeMillis = LocalUptimeMillis.current
+    val doubleTapMillis = LocalViewConfiguration.current.doubleTapTimeoutMillis
+    val modifiers = remember(conn, modifierRules, uptimeMillis, doubleTapMillis) { BarModifiers(modifierRules, uptimeMillis, doubleTapMillis) }
     val keyRules = LocalKeyLayoutRules.current
     DisposableEffect(input, conn) {
         onDispose {
@@ -807,7 +811,12 @@ internal fun Workspace(
             val live = conn.state
             panesPaused(panesHidden, paneInputPaused(live.status), shownFirstPane(live))
         }
-        input.onStickyConsumed = { armed = emptySet() }
+        // Each key sent lets the armed modifiers go; the locked ones stay for the keys after it, and the next tap is a
+        // first tap again (#654).
+        input.onStickyConsumed = {
+            modifiers.used()
+            input.stickyMeta = stickyMeta(modifiers.latched)
+        }
         input.workspaceAcceptsInput = canAcceptInput
         input.refreshEditorTarget()
         input.onPaneMenuShortcut = if (input.workspaceAcceptsInput) ({ pickingPane = true }) else null
@@ -1138,7 +1147,8 @@ internal fun Workspace(
                                     open(tapped)
                                 }
                             }
-                            CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow) {
+                            CompositionLocalProvider(LocalLinkTaps provides linkTaps, LocalCaptionSaid provides captionSaidNow,
+                                LocalPaneTapOpensKeyboard provides !s.keyboardButtonOnly) {
                                 TabStage(conn, state, window, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
                                     grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
                                     handles = paneHandles.takeIf { showsMoveHandle(state.windows) && conn.connected }, strip = strip,
@@ -1219,33 +1229,36 @@ internal fun Workspace(
                     }
                     // Where the one row breaks into two on an upright window, the bar shows the two-row grid, and tells its width to the
                     // Keyboard settings' two-row preview (#380).
-                    KeyBar(s.keyBar, armed, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
-                        enabled = !paused && activeSearch == null && pendingSearch == null, radius = radius,
+                    KeyBar(s.keyBar, modifiers.latched, keyBarSlot(gap, keyBarClearance(compactStyle, outerY, sizes.gapCompact)).onPlaced { keyBarBox.value = it.boundsInParent() },
+                        enabled = !paused && activeSearch == null && pendingSearch == null, locked = modifiers.locked, radius = radius,
                         grid = rememberKeyBarGrid(s), onTwoRows = s::saveTwoRowWidth,
                         // A modifier armed on one layout and missing from the one now shown lets go, so that it does not
                         // reach the next key unseen (#380).
                         onShown = { shown ->
+                            val armed = modifiers.latched
                             if (armed.isNotEmpty()) keyRules.keepArmed(armed, shown)?.let { kept ->
-                                armed = kept
-                                input.stickyMeta = stickyMeta(kept)
+                                modifiers.only(kept)
+                                input.stickyMeta = stickyMeta(modifiers.latched)
                             }
                         },
-                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches (#384, #385).
-                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, k in armed) },
+                        // A key is felt and heard as the finger lands and as it leaves; a modifier's catch as it latches or
+                        // locks, its release as it lets go (#384, #385, #654).
+                        onTouch = { k, touch -> keyStrokes.touch(k, keyGroup(k), touch, k in REPEAT_KEYS, modifiers.touched(k, touch)) },
                         places = keyPlaces) { k, repeated ->
-                        keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, k in armed)
+                        // A modifier's tap as the core answers it, at the time its finger left.
+                        val tap = if (k in StickyKeys) modifiers.tapped(k) else null
+                        keyStrokes.sent(k, keyGroup(k), repeated, k in REPEAT_KEYS, tap != null && k !in tap.latched)
                         if (k.startsWith("Macro.")) {
                             // Reserve the namespace even when a stale layout still contains a deleted macro.
                             if (!repeated) s.macros.firstOrNull { it.id == k }?.let { macro ->
                                 io.github.yhzion.velo.parseMacro(macro.source)?.let { input.sendMacro(conn, it) }
                             }
-                        } else if (k in StickyKeys) {
-                            val next = toggleSticky(armed, k)
+                        } else if (tap != null) {
                             // Ctrl or Alt is for the key that follows it. What the keyboard composed
                             // before goes first and without it, and the next key arrives alone ([armedLatinKey]).
-                            if (takesComposedKey(stickyMeta(next)) && !takesComposedKey(input.stickyMeta)) input.finishBarComposition()
-                            armed = next
-                            input.stickyMeta = stickyMeta(armed)
+                            if (takesComposedKey(stickyMeta(tap.latched)) && !takesComposedKey(input.stickyMeta)) input.finishBarComposition()
+                            modifiers.state = tap
+                            input.stickyMeta = stickyMeta(tap.latched)
                         } else if (k == PasteKey) {
                             // The clipboard into the pane that takes the keys, as the pane menu's Paste puts it (#219):
                             // a file as its upload, text through the paste question. An armed modifier waits for a key.

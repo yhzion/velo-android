@@ -1871,6 +1871,37 @@ The app keeps each key's state in `ui.KeyStrokes` (`KeyStrokeRules`, `NativeKeyS
 `LocalKeyStrokeRules`; `KeyMoment`, `StrokeEvent`) and hands each moment to its outputs, which
 take a `KeyStroke(key, group, moment, latched)`; a JVM test passes `FakeKeyStrokeRules`.
 
+## `input/ModifierLock.zig` (Input)
+
+The key bar's modifiers, Ctrl, Alt and Shift (#654): a tap arms one for the next key, and a second
+tap on the same one within Android's double-tap timeout locks it for every key until it is tapped
+again. A tap on a locked modifier lets it go fully, and a quick tap after that arms it for one key,
+as a phone keyboard's Shift lock does. Pure, std only, with no state of its own: the caller keeps one `State` for its bar and
+passes it back with each change, the times in ms at which each tap's finger came down and left,
+and the timeout. Its tests are in the file
+(`zig build test -Dtest-filter=ModifierLock`).
+
+- `Key` (`enum(u2)`): `ctrl` 0, `alt` 1, `shift` 2. `Hold` (`enum(u2)`): `idle` 0, `armed` 1
+  (it goes with the next key), `locked` 2 (it goes with every key).
+- `tap(state, key, down_ms, up_ms, timeout_ms) State`: a locked modifier lets go; a tap that comes
+  down within the timeout of the last tap's leaving, on the same modifier, locks it (as Android
+  judges a double tap); any other tap arms an idle modifier or lets an armed one go, and may be the
+  first of a double tap. A tap that locks or unlocks begins none.
+- `used(state) State`: a key used the modifiers: the armed ones let go, the locked ones stay, and
+  the next tap is a first tap (Ctrl, C and Ctrl again soon after arms Ctrl and locks nothing).
+- `only(state, keep) State`: a layout that no longer shows a modifier lets it go, armed or locked.
+
+JNI (on `object VeloCore`, in `jni.zig`; they need no core): `modifierTap(state: Long, key: Int,
+downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long`, `modifierUsed(state: Long): Long` and
+`modifierOnly(state: Long, keys: Int): Long`. A state crosses as `pack` gives it: each modifier's
+hold in two bits from bit 2 × its code, the last tap's modifier code plus one in bits 6-7 (0 for
+none) and the time its finger left from bit 8; a set of modifiers as the bits of their codes. The
+app keeps a bar's state in `ui.BarModifiers` (`ModifierLockRules`, `NativeModifierLockRules`,
+`LocalModifierLockRules`, `ModifierState`), which times a tap as its finger lands and leaves and
+hands the next key's meta state to `TerminalInputView.stickyMeta`; every key the bar or a keyboard
+sends calls `used`, with a modifier or without (`TerminalInputView.onStickyConsumed`). A JVM test passes
+`FakeModifierLockRules`.
+
 ## `input/KeyFeel.zig` (Input)
 
 Which feel each touch of the key bar and each moment of its editor gets (#384, #401). A key is
@@ -2540,6 +2571,8 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
+`Java_io_github_yhzion_velo_core_VeloCore_{modifierTap,modifierUsed,modifierOnly}` (`input/ModifierLock.zig`; on
+Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin

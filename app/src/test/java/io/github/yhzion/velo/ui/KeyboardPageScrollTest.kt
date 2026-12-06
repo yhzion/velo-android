@@ -10,11 +10,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.toSize
 import io.github.yhzion.velo.fidelity.FakeSettingsHost
@@ -80,13 +83,29 @@ class KeyboardPageScrollTest {
     }
 
     /**
-     * A key at the end of the list is lifted with the bar ([editor]) above the page's view, the page scrolled until
-     * the node tagged [low] is in view; the page scrolls what the rule gives, the cap stays under the finger, and the
-     * bar comes into view.
+     * Scrolls the page on until the middle of the list's last key, F12, is its own height under the top of the page's
+     * view: inside the band where a held key scrolls the page, and far enough down that the lifted cap, which
+     * [LiftedKey] keeps inside the editor, can be under the finger once the editor reaches the top. Where the rows
+     * under the list would leave it is no part of what is tested.
      */
-    private fun liftAtTheEndOfTheListAndWaitForTheBar(editor: String, low: String = "keyboard-chip-f12") {
-        compose.onNodeWithTag(low).performScrollTo()
+    private fun holdTheLastKeyNearTheTop() {
+        val chip = compose.onNodeWithTag("keyboard-chip-f12", useUnmergedTree = true).fetchSemanticsNode()
+        val page = generateSequence(chip.parent) { it.parent }.first { SemanticsActions.ScrollBy in it.config }
+        val under = chip.boundsInRoot.center.y - page.boundsInRoot.top
+        compose.onNode(SemanticsMatcher("the page") { it.id == page.id })
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, under - chip.size.height) }
         compose.waitForIdle()
+    }
+
+    /**
+     * A key at the end of the list is lifted with the bar ([editor]) above the page's view, the page scrolled until
+     * that key is in view, and on until it is near the view's top where [nearTheTop] ([holdTheLastKeyNearTheTop]);
+     * the page scrolls what the rule gives, the cap stays under the finger, and the bar comes into view.
+     */
+    private fun liftAtTheEndOfTheListAndWaitForTheBar(editor: String, nearTheTop: Boolean = false) {
+        compose.onNodeWithTag("keyboard-chip-f12").performScrollTo()
+        compose.waitForIdle()
+        if (nearTheTop) holdTheLastKeyNearTheTop()
         compose.onNodeWithTag(editor).assertIsNotDisplayed()
         val chip = compose.onNodeWithTag("keyboard-chip-f12").assertIsDisplayed()
         // Stop when the editor reaches the top of the scroll viewport, as the real rule does.
@@ -143,8 +162,8 @@ class KeyboardPageScrollTest {
         val keyRules = FakeKeyLayoutRules(drop = BarDrop.Off)
         show(KeyBarLayout.OneRow, keyRules)
         compose.onNodeWithTag("settings-sheet").assertExists()
-        // A view this high shows the bar with the end of the list: the page is scrolled on into the group under the list.
-        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", low = "keyboard-volume-row")
+        // A view this high shows the bar with the end of the list: the page is scrolled on until that key is near the top.
+        liftAtTheEndOfTheListAndWaitForTheBar("keyboard-key-bar-editor", nearTheTop = true)
         keyRules.drop = BarDrop.OnCell(GridCell(0, 0))
         keyRules.row = listOf("F12") + bar
         dropAfterAMove("keyboard-key-bar-editor")
