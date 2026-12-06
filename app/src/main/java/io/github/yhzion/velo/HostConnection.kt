@@ -1,5 +1,6 @@
 package io.github.yhzion.velo
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -46,6 +47,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+internal fun clientLabel(state: TailnetState, deviceName: String?, model: String): String =
+    (state as? TailnetState.Running)?.name?.substringBefore('.')?.takeIf { it.isNotBlank() }
+        ?: deviceName?.takeIf { it.isNotBlank() } ?: model
+
 /**
  * What every core of the app shares: certificates, display scale and the glyph rasterizer. The
  * display scale is the current one: the activity handles a `density` change itself, so the app
@@ -77,6 +82,7 @@ class CoreEnv(
      * link for a request that came while Velo was behind another app (#559, `UrlOpen.Gate`).
      */
     var onScreen: Boolean = false,
+    var deviceName: String? = null,
 )
 
 /**
@@ -254,8 +260,17 @@ class HostConnection(
     private val nativeState = StateAccumulator(::postStateRequest)
 
     private val core: Long = VeloCore.start(this, env.caDirs, env.pxPerSp)
+    private var lastClientLabel: String? = null
+
+    internal fun refreshClientLabel(state: TailnetState) {
+        val label = clientLabel(state, env.deviceName, Build.MODEL)
+        if (destroyed || label == lastClientLabel) return
+        VeloCore.clientLabel(core, label)
+        lastClientLabel = label
+    }
 
     init {
+        refreshClientLabel(Tailnet.state)
         env.fencePrefix?.let { op("fence", "prefix" to it) }
         pushSettings()
         // Bootstrap can start streams before main learns that the control link is up.

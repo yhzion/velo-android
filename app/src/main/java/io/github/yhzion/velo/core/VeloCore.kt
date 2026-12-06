@@ -9,6 +9,7 @@ object VeloCore {
     }
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
+    @JvmStatic external fun clientLabel(core: Long, label: String)
     /**
      * [reconnectTokens]: what the app kept for the remote, a JSON object of the address that issued each token
      * (`native/src/rex/Tokens.zig`). An address that names no port is tried on more than one, and each gets the

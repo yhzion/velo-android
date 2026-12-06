@@ -9745,7 +9745,7 @@ const Live = struct {
             .arena = .init(gpa),
         };
         errdefer self.close();
-        const hello = try protocol.hello(gpa, "size-test", null);
+        const hello = try protocol.hello(gpa, "size-test", null, null);
         defer gpa.free(hello);
         try self.sock.sendText(hello);
         const first = (try self.sock.recv()) orelse return error.ClosedBeforeWelcome;
@@ -17389,6 +17389,52 @@ test "Core: a host that never said Velo is on screen opens nothing (#559)" {
     try openRequested(core, "1", "https://example.com/", from_pane);
     try expectReply(core, "1", "refused");
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+}
+
+test "Core: next hello on automatic retry uses the current label and reconnect token" {
+    var scratch: test_net.ScratchDir = .{};
+    try scratch.init();
+    defer scratch.deinit();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/label.sock", .{scratch.path()});
+    var server = try (try std.Io.net.UnixAddress.init(path)).listen(testing.io, .{});
+    defer server.deinit(testing.io);
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+    core.setClientLabel("bench-reader");
+    core.connect(path, null);
+
+    const labels = [_][]const u8{ "bench-reader", "Fixture Model", "renamed-reader" };
+    for (labels, 0..) |expected, i| {
+        var listener = [_]std.posix.pollfd{.{ .fd = server.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        try testing.expectEqual(@as(usize, 1), try std.posix.poll(&listener, 8000));
+        const peer = try server.accept(testing.io);
+        defer peer.close(testing.io); // the only trigger for the next dial
+        const fd = peer.socket.handle;
+        const timeout: std.posix.timeval = .{ .sec = 5, .usec = 0 };
+        try std.posix.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&timeout));
+        var wire: RexWire = .{ .fd = fd };
+        try wire.upgrade();
+        var buf: [511]u8 = undefined;
+        const parsed = try std.json.parseFromSlice(struct { client: struct { label: []const u8 }, reconnect_token: ?[]const u8 = null }, testing.allocator, try wire.frame(&buf), .{ .ignore_unknown_fields = true });
+        defer parsed.deinit();
+        try testing.expectEqualStrings(expected, parsed.value.client.label);
+        if (i == 0) {
+            try testing.expect(parsed.value.reconnect_token == null);
+            try wire.sendText(
+                \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:fixture","reconnect_token":"fixture-token"},"api_revision":22}
+            );
+            var request: [4096]u8 = undefined;
+            _ = try wire.frame(&request); // bootstrap: the welcome's token is now stored
+        } else try testing.expectEqualStrings("fixture-token", parsed.value.reconnect_token.?);
+        if (i + 1 < labels.len) {
+            core.setClientLabel(labels[i + 1]);
+            var current = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            try testing.expectEqual(@as(usize, 0), try std.posix.poll(&current, 50)); // neither a message nor EOF
+        }
+    }
 }
 
 // ------------------------------------------------------------ ports a pane's programs listen on (#633)
