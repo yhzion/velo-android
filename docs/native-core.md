@@ -2543,6 +2543,21 @@ panes as previews: nothing is taken and no size is asked for. What it asked for 
 composes anew keeps its streams, and shows its tile until its panes have drawn on its new views. A JVM test passes
 `FakeGlobalTabRules`.
 
+## Terminal notifications and bells (#658)
+
+On the existing session event stream, `com.superlogical.terminal` reports `desktop_notification`
+with `{title, body}` (OSC 9 or 777), and `bell` with `{}`. Only a pane in the shown session's
+view can deliver either. For a block not yet in that view, the core keeps the last admitted event
+per name, with notification-length text. Each new view delivers the events for blocks it contains;
+only a view at least as new as the latest known revision discards the rest.
+The core admits one event per name per pane per 100 ms; neither
+event is a status record or needs a new request. The opt-in Android channel replaces the previous
+notification for that pane. With sound enabled, a desktop notice rings only when it posts and
+its pane is not visible in the foreground. A bell rings with sound enabled, independently of
+the notification switch; that switch marks the tab only if the pane is not visible in the foreground. A bell never posts. Background
+sound requires Android notification access for the kind.
+Tab mute suppresses both posting and playing, not the mark.
+
 ## Program copy (`clipboard_written`, #650)
 
 A program that copies with OSC 52 (tmux, Neovim, Codex, Claude Code) makes the server send a

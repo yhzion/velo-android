@@ -29,6 +29,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Place the Arrows key on the key bar from Keyboard settings: one key for all four arrows. Flick it to send one arrow, or hold and slide to repeat it.
 - Save shells or commands such as `fish` or `npm run dev` in a remote's Details, then start a tab running one with New Tab with… in a tab's menu or the palette.
 - Add New Tab to Home Screen in a remote's or a session's `…` menu pins a shortcut that connects and opens a new tab there. It keeps working after a rename.
+- Turn on Terminal notifications in Settings → Notifications to see a program's notification or hear its bell. A bell marks its tab without adding a notification.
 
 ### Changed
 
@@ -41,6 +42,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Tabs on a Windows computer show the home folder as `~\Projects`, and titles in the sidebar, the overview and the pane caption show their Nerd Font icons, omp's task icon among them.
 - A pane you drag by its handle now shows a picture of its screen under your finger, so panes with similar output are easy to tell apart. Panes without one still show their first lines.
 - Scrolling the history with a finger or a fling is drawn at your display's full rate, such as 120 Hz, and goes back to 60 Hz when it stops.
+
 ## 2.30.0 - 2026-12-06
 
 ### Added

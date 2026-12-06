@@ -85,4 +85,5 @@ test {
     _ = @import("rex/ServerVersion.zig");
     // Which links a Rex user may open on the phone, and what each request is answered (#546).
     _ = @import("rex/UrlOpen.zig");
+    _ = @import("rex/test_terminal_alert.zig");
 }

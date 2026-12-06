@@ -67,6 +67,9 @@ class ShadowVeloCore {
         /** The core's QR rule (`net/QrCode.zig`, #659), for the frames its stand-in rows hold ([QrCodesTable]). */
         @JvmStatic @Implementation fun qrCodes(codes: Array<String>): Int = QrCodesTable.answer(codes)
 
+        var terminalEffectsAnswer: (Boolean, Boolean) -> Int = { _, _ -> 0 }
+        @JvmStatic @Implementation fun terminalEffects(bell: Boolean, muted: Boolean): Int = terminalEffectsAnswer(bell, muted)
+
         @JvmStatic @Implementation fun paneBracketedPaste(core: Long, block: String): Boolean = false
 
         /**

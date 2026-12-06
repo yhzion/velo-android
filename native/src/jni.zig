@@ -1265,6 +1265,11 @@ export fn Java_io_github_yhzion_velo_SshNative_forget(env: Env, _: c.jclass, loc
     return a.forget(target.bytes);
 }
 
+/// terminalEffects(bell: Boolean, muted: Boolean): Int — post (1), sound (2), mark the tab (4).
+export fn Java_io_github_yhzion_velo_core_VeloCore_terminalEffects(_: Env, _: c.jclass, bell: c.jboolean, muted: c.jboolean) callconv(.c) c.jint {
+    return @import("rex/PaneEvents.zig").terminalEffects(bell != 0, muted != 0);
+}
+
 // ---- io.github.yhzion.velo.core.VeloCore: when the SSH pool's questions are read (rex/SshQuestionPoll.zig, #580) ----
 //
 // Pure decisions with no state; they need no core and no pool. A remote crosses as one Int of

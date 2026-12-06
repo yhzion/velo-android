@@ -56,6 +56,9 @@ object VeloCore {
      * next state, the arrow to send and the one whose sends end now, and when to ask again if nothing else comes.
      */
     @JvmStatic external fun arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
+
+    /** The local effects of a terminal event: post (1), sound (2), mark the tab (4). */
+    @JvmStatic external fun terminalEffects(bell: Boolean, muted: Boolean): Int
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)

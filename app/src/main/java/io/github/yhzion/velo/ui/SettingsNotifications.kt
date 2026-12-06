@@ -61,6 +61,7 @@ internal fun alertTagId(kind: PaneAlertKind): String = when (kind) {
     PaneAlertKind.Done -> "work-completed"
     PaneAlertKind.Error -> "work-failed"
     PaneAlertKind.Working -> "work-started"
+    PaneAlertKind.Terminal -> "terminal"
 }
 
 /** The activity sound volume as the page says it: 0 % to 200 %, 100 % the sound as recorded. */
@@ -165,8 +166,10 @@ private fun AlertSettings(host: SettingsHost, kind: PaneAlertKind) {
             Text(kind.label, style = VeloTheme.type.body, fontWeight = FontWeight.Medium, color = c.text)
         }
         GroupDivider()
-        AlertRow("$id-notification-row", settings.posts(kind), { settings.savePosts(kind, it) }, "Background notification, ${kind.label}") { description ->
-            Text("Background notification", Modifier.weight(1f).saidBy(description), style = words, color = ink)
+        val noticeLabel = if (kind == PaneAlertKind.Terminal) "Notification" else "Background notification"
+        val noticeDescription = if (kind == PaneAlertKind.Terminal) kind.label else "$noticeLabel, ${kind.label}"
+        AlertRow("$id-notification-row", settings.posts(kind), { settings.savePosts(kind, it) }, noticeDescription) { description ->
+            Text(noticeLabel, Modifier.weight(1f).saidBy(description), style = words, color = ink)
             VeloSwitch(settings.posts(kind), Modifier.testTag("alert-$id-notification-switch"))
         }
         GroupDivider()
@@ -212,6 +215,6 @@ private fun alertColour(kind: PaneAlertKind): Color {
         PaneAlertKind.Blocked -> c.warning
         PaneAlertKind.Done -> c.ok
         PaneAlertKind.Error -> c.danger
-        PaneAlertKind.Working -> c.accent
+        PaneAlertKind.Working, PaneAlertKind.Terminal -> c.accent
     }
 }
