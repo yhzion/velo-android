@@ -110,10 +110,9 @@ class MenuSpeechTest(private val width: ScanWidth) {
         Opener("rail button", tagMatches(Regex("rail-(connection|pane-menu)")), open = tap),
         // The pane menu's Paste of a clip of two lines, which asks first: its question takes the menu's place.
         Opener("paste prompt", tagMatches(Regex("rail-pane-menu")), label = { "paste prompt of $it" }, open = ::askToPaste),
-        // The Compose dialog's attach control: "Attach…", or the attached file's name.
+        // The Compose dialog's attach control, "Attach…". An attached file's row opens nothing; its Remove is a button of its own.
         Opener("attach control", SemanticsMatcher("attaches a file") {
-            SemanticsActions.OnClick in it.config && (it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Attach…" } == true ||
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> d.startsWith("Attachment ") } == true)
+            SemanticsActions.OnClick in it.config && it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Attach…" } == true
         }, open = tap),
         // A zoomed tab's minimap in the caption, whose tap opens its picker of panes.
         Opener("minimap", tagMatches(Regex("caption-minimap")), open = tap),

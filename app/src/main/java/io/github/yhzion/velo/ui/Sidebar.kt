@@ -77,11 +77,23 @@ import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.ui.theme.*
 import io.github.yhzion.velo.ui.theme.MenuItem as VeloMenuItem
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * One remote row as the sidebar draws it: the remote, its connection's [state] and the reports seen
@@ -188,7 +200,10 @@ class SidebarActions(
     val renameTab: (Remote, TabRow) -> Unit,
     /** "Move Tab Forward" (one place toward the end of its session) or "Move Tab Backward". */
     val moveTab: (Remote, TabRow, forward: Boolean) -> Unit,
-    /** Close the tab: at once when it is known to hold only a shell, else after asking ([closeTabQuestion]). */
+    /**
+     * Close the tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
+     * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
+     */
     val closeTab: (Remote, TabRow) -> Unit,
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},
@@ -212,10 +227,10 @@ class SidebarActions(
     val connectRemote: (Remote) -> Unit = {},
 )
 
-/** The server as Rex for Mac names a remote: `account@name`. */
+/** The server as Rex for Mac names a remote: `account@name`, once when the address already names the account (#641). */
 fun hostName(state: UiState): String {
     val host = if (state.server.isBlank()) "Rex" else remoteLabel(state.server)
-    return if (state.account.isEmpty()) host else "${state.account}@$host"
+    return if (state.account.isEmpty() || host.startsWith("${state.account}@")) host else "${state.account}@$host"
 }
 
 /** The second line of a row the user disconnected (#630): its status word, as "Removed" is one. */
@@ -237,16 +252,109 @@ fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false
     }
 
 /**
- * What the sidebar keeps while it is open: whether Activity is on, the filter's text, the remotes
- * ([collapsed], by id) and sessions ([collapsedSessions], by the server's ids: one set serves every
- * remote) folded away, and the one tab row that shows Close after a left swipe ([revealed]).
+ * The remotes ([remotes], by id) and sessions ([sessions], by their remote's id, then the server's id) folded away in
+ * the sidebar (#668). A session is its remote's: one server saved under two addresses lists the same ids on both.
+ */
+@Immutable
+internal data class Folds(val remotes: Set<String> = emptySet(), val sessions: Map<String, Set<String>> = emptyMap()) {
+    /** The folded sessions of the remote [remote], by the server's ids. */
+    fun sessionsOf(remote: String): Set<String> = sessions[remote].orEmpty()
+
+    /** These folds with the session [session] of the remote [remote] [folded] or not. */
+    fun withSession(remote: String, session: String, folded: Boolean): Folds {
+        val now = sessionsOf(remote).let { if (folded) it + session else it - session }
+        return copy(sessions = if (now.isEmpty()) sessions - remote else sessions + (remote to now))
+    }
+}
+
+/**
+ * The folds of one sidebar ([Folds]). The app's outlive the sidebar (#668): the settings keep them, [save] writes each
+ * change where Velo keeps it, and they forget what is gone ([SidebarFoldRules]), so that a remote or session stays
+ * folded across the sidebar's closing and a restart until it is unfolded. A sidebar given none keeps its own while it
+ * is open, and they forget nothing.
  */
 @Stable
-internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
+internal class SidebarFolds(initial: Folds = Folds(), private val save: ((Folds) -> Unit)? = null) {
+    var value by mutableStateOf(initial)
+        private set
+
+    /** Whether these are kept beyond the sidebar ([save]): only those forget the remotes and sessions that are gone. */
+    val lasting: Boolean get() = save != null
+
+    /** [next] becomes the folds, and is saved when it changes anything. */
+    fun set(next: Folds) {
+        if (next == value) return
+        value = next
+        save?.invoke(next)
+    }
+}
+
+/** A saved remote as the fold rule sees it (#668): its [id], and its sessions' ids, null while its list is not known. */
+internal data class FoldRemote(val id: String, val sessions: List<String>?)
+
+/**
+ * The rule of the folds Velo keeps (#668, `native/src/sidebar/Folds.zig`). The app's is the core's
+ * ([NativeSidebarFoldRules]); a JVM test, which cannot load the core, provides its own through [LocalSidebarFoldRules].
+ */
+internal interface SidebarFoldRules {
+    /**
+     * Of [folds], the ones that stay with the saved remotes [saved]: a remote's fold while it is saved, a session's while
+     * its remote is saved and its list holds it or is not known.
+     */
+    fun kept(saved: List<FoldRemote>, folds: Folds): Folds
+}
+
+/** The core's fold rule ([VeloCore.keptFolds]): the folds as they are when the core answers nothing. */
+internal object NativeSidebarFoldRules : SidebarFoldRules {
+    override fun kept(saved: List<FoldRemote>, folds: Folds): Folds =
+        VeloCore.keptFolds(foldsInput(saved, folds))?.let(::foldsOutput) ?: folds
+}
+
+internal val LocalSidebarFoldRules = staticCompositionLocalOf<SidebarFoldRules> { NativeSidebarFoldRules }
+
+/** The core's input for [SidebarFoldRules.kept] (`sidebar/Folds.zig`): the saved remotes, then the folds. */
+internal fun foldsInput(saved: List<FoldRemote>, folds: Folds): String = buildJsonObject {
+    putJsonArray("remotes") {
+        for (remote in saved) addJsonObject {
+            put("remote", remote.id)
+            val sessions = remote.sessions
+            if (sessions == null) put("sessions", JsonNull) else putJsonArray("sessions") { sessions.forEach { add(it) } }
+        }
+    }
+    putJsonObject("folded") {
+        putJsonArray("remotes") { folds.remotes.forEach { add(it) } }
+        putJsonArray("sessions") {
+            for ((remote, sessions) in folds.sessions) for (session in sessions) addJsonObject {
+                put("remote", remote)
+                put("session", session)
+            }
+        }
+    }
+}.toString()
+
+/** The folds in the core's answer ([foldsInput]); null for an answer of another shape. */
+internal fun foldsOutput(text: String): Folds? = runCatching {
+    val root = Json.parseToJsonElement(text).jsonObject
+    val remotes = root.getValue("remotes").jsonArray.map { it.jsonPrimitive.content }.toSet()
+    val sessions = root.getValue("sessions").jsonArray.map { it.jsonObject }
+        .groupBy({ it.getValue("remote").jsonPrimitive.content }, { it.getValue("session").jsonPrimitive.content })
+        .mapValues { it.value.toSet() }
+    Folds(remotes, sessions)
+}.getOrNull()
+
+/**
+ * What the sidebar keeps while it is open: whether Activity is on, the filter's text, and the one tab row that shows
+ * Close after a left swipe ([revealed]). The remotes and sessions folded away ([folds]; [collapsed] are its remotes)
+ * are the settings' and outlive it: a closed sidebar and a restart keep them.
+ */
+@Stable
+internal class SidebarState(val folds: SidebarFolds = SidebarFolds()) {
     var activityOnly by mutableStateOf(false)
     var query by mutableStateOf("")
-    var collapsed by mutableStateOf(emptySet<String>())
-    var collapsedSessions by mutableStateOf(collapsedSessions)
+    /** The remotes folded away, by id ([folds]). */
+    var collapsed: Set<String>
+        get() = folds.value.remotes
+        set(value) = folds.set(folds.value.copy(remotes = value))
     var revealed by mutableStateOf<String?>(null)
     /** The session whose header's `…` menu is open: its remote's id and the server's id of it; null while none is. */
     var sessionMenu by mutableStateOf<Pair<String, String>?>(null)
@@ -291,11 +399,20 @@ internal fun Sidebar(
     var activityOnly by state::activityOnly
     var query by state::query
     var collapsed by state::collapsed
-    var collapsedSessions by state::collapsedSessions
     var revealed by state::revealed
     val tapRules = LocalRemoteTapRules.current
     // A remote's [UiState] is `state` where its rows are listed: this is what the sidebar keeps.
     val kept = state
+    // The folds Velo keeps forget what is gone (#668): a remote no longer saved (the removed one's row is not), and a
+    // session its remote, once connected, no longer lists. Until a remote connects its list is not known.
+    val sidebarFolds = state.folds
+    if (sidebarFolds.lasting) {
+        val foldRules = LocalSidebarFoldRules.current
+        val saved = hosts.filterNot { it.removed }.map { host ->
+            FoldRemote(host.remote.id, host.state.takeIf { it.status == "connected" }?.sessions?.map { it.id })
+        }
+        LaunchedEffect(saved, foldRules) { sidebarFolds.set(foldRules.kept(saved, sidebarFolds.value)) }
+    }
 
     // The head's height in px wherever it was last laid out, above the list or folded into it, -1 before that: the
     // column folds it by this (#209). Read here, not where the column measures: a node being measured does not measure
@@ -471,7 +588,8 @@ internal fun Sidebar(
                     val connected = state.status == "connected"
                     // What it lists when unfolded, whether it is folded or not: the core's rule folds a row only over
                     // something (RemoteTap.zig).
-                    val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, collapsedSessions, false, query)
+                    val foldedSessions = sidebarFolds.value.sessionsOf(key)
+                    val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, foldedSessions, false, query)
                     val tap = tapRules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
                     // Folded, the rows above it are the other remotes' rows (and the head's, where it is in the list).
                     val remoteTarget = if (remotesLiftable && !host.removed) LiftTarget(REMOTES_GROUP, key, remoteOrder, { "h:$it" }, 0,
@@ -518,7 +636,7 @@ internal fun Sidebar(
                         val lifted = lift?.takeIf { it.group == key }
                         val shown = lifted?.shown ?: order
                         // While a header is lifted every session of its remote shows folded; their own fold states stay.
-                        val shownGroups = sessionGroups(state, host.active, if (lifted != null) collapsedSessions + serverOrder else collapsedSessions, false, query)
+                        val shownGroups = sessionGroups(state, host.active, if (lifted != null) foldedSessions + serverOrder else foldedSessions, false, query)
                             .let { all -> if (shown == serverOrder) all else all.sortedBy { g -> shown.indexOf(g.id).let { if (it < 0) Int.MAX_VALUE else it } } }
                         val liftable = rules.liftable(activityOnly, query.isNotBlank(), connected, serverOrder.size)
                         // The tab rows above each header, which a lift folds away.
@@ -539,7 +657,7 @@ internal fun Sidebar(
                                 SessionHeader(group, connected,
                                     onTap = {
                                         when (headerTap(group)) {
-                                            HeaderTap.Collapse -> collapsedSessions = if (group.collapsed) collapsedSessions - group.id else collapsedSessions + group.id
+                                            HeaderTap.Collapse -> sidebarFolds.set(sidebarFolds.value.withSession(key, group.id, !group.collapsed))
                                             HeaderTap.Select -> actions.selectSession(remote, group.id)
                                         }
                                     },

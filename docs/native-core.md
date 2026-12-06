@@ -5,12 +5,12 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `sidebar/Folds.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
-| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
+| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Folds.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
@@ -22,7 +22,7 @@ root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoi
 `TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
-sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
+sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
@@ -91,8 +91,8 @@ follow dial the address it reached, which names a port.
 ```zig
 /// The addresses a locator is tried on. A caller of `dial` keeps one while it uses the address reached.
 pub const Addresses = struct { pub fn all(self: *const Addresses) []const []const u8; };
-/// `locator` and, for an http(s) locator that names no port, the same scheme and host with each later
-/// port of its kind written out: `https://h`, `https://h:7297`. The ports are `of`, else `Ports.candidates`.
+/// `locator` and, for an http(s) locator that names no port, the same scheme, account and host with each later
+/// port of its kind written out: `https://h`, `https://h:7297`, `https://alice@h:7297`. The ports are `of`, else `Ports.candidates`.
 pub fn addresses(locator: []const u8, of: ?*const fn (kind: Kind) []const u16, out: *Addresses) error{BadLocator}!void;
 pub const Handshake = struct {
     ctx: ?*anyopaque = null,
@@ -108,7 +108,8 @@ pub const Handshake = struct {
     stopped: ?*const fn (ctx: ?*anyopaque) bool = null,
 };
 pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
-pub const Failure = struct { err: anyerror, http_status: u16 = 0, in_greet: bool = false };
+/// `refusal`: the body of an upgrade the server rejected (`WebSocket.Refusal`), empty when it said none.
+pub const Failure = struct { err: anyerror, http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false };
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
 ```
@@ -255,7 +256,8 @@ pub const Opcode = enum { text, binary };
 pub const Message = struct { opcode: Opcode, data: []const u8 }; // valid until next recv()
 
 pub const WebSocket = struct {
-    /// HTTP/1.1 upgrade to wss://host{path} with `Sec-WebSocket-Protocol: subprotocol`.
+    /// HTTP/1.1 upgrade to wss://host{path} with `Sec-WebSocket-Protocol: subprotocol`, or
+    /// `subprotocol,rex.as.ACCOUNT` when an http(s) locator names an account (`https://alice@host`).
     /// Fails with error.UpgradeRejected (status in `status_code`) or error.BadSubprotocol.
     pub fn connect(gpa: std.mem.Allocator, io: std.Io, host: []const u8, path: []const u8,
         subprotocol: []const u8, net: Net) !*WebSocket;
@@ -279,6 +281,18 @@ pub const FrameHeader = struct { fin: bool, opcode: u4, masked: bool, mask: [4]u
 pub fn decodeHeader(bytes: []const u8) ?FrameHeader; // null = need more bytes
 pub fn acceptKey(key_b64: []const u8, out: *[28]u8) void; // Sec-WebSocket-Accept
 ```
+
+An account in an `https` or `http` locator (`https://alice@host`; `Endpoint.parse` takes a
+passwd-style name, ASCII letters, digits, `_`, `-` and `.`, not empty, not starting with `-`,
+and refuses anything else as `BadAccount`) is offered on every upgrade of that locator,
+control and data alike, as a second protocol after the connection's own:
+`Sec-WebSocket-Protocol: rex.control.v1,rex.as.alice`. This is what the official CLI sends; a
+login server hands the connection to that account's Rex server, and an ordinary server ignores
+it. The `Host` header, the path and `hello` do not change. The server selects only the first
+protocol, which the handshake checks. Without an account the request is as before. A refused
+upgrade's body (`Content-Length` bytes, at most `Refusal.max_body`) is kept in
+`Options.refusal_out`: a login server explains itself there as JSON
+`{"error": …, "code": …, "accounts": […]}`.
 
 ## `rex/model.zig` (Model) — pure data, no I/O
 
@@ -669,6 +683,9 @@ Behaviour:
   without a dial (`error.Canceled`), an upload is not sent (`error.TargetChanged`), and a
   forwarded connection is closed. `setReached` fails when the address cannot be kept, and
   then the connection is not served.
+- An upgrade the server refused is noted `connect_failed` with `the server refused the
+  connection (HTTP N)`, followed by the `error` of a JSON body (`Core.upgradeRefusal`); a
+  login server's `account_required` names the accounts it offers instead.
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
@@ -944,6 +961,14 @@ Behaviour:
     A split within 0.001 of its target is left as it is, so areas can differ by that much.
     Floating panes are left out. Nothing is sent for a zoomed tab, a tab not in the held
     view, or a tab whose splits are all within 0.001.
+    With setting `autoBalanceSplits` on (#666), the core runs the same balancing once after
+    this phone's own `split`, `close` or `closeLastPane` of a tiled pane: it notes the tab
+    with the request, and balances it when the request's success answer has come and the
+    held view shows the change, in either order (the closed pane gone from the tab's tiled
+    layout; the pane the split's answer names in `block_ids` in it). A refused request (in
+    either order), the tab leaving the view, another session shown, a dropped link
+    or the setting turned off drops the note. A layout change it did not ask for is left as
+    it is.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the
@@ -955,6 +980,15 @@ Behaviour:
   `paneBracketedPaste` answers the same test for the app, which asks the user before it
   sends; the core reads the mode again when the command runs, so a mode that changed in
   between lets no unconfirmed line break through.
+- Composer send (`Core.sendComposer`, the app's Compose and the palette's Insert Photo… and
+  Insert File…, #656): the draft's files go one after another, each as a
+  `com.superlogical.terminal.upload_begin` (`ref`, `name`, `size`) and its `rex.data.bytes.v1`
+  stream; the server types each file's path, then a space, once the file has arrived. The
+  text goes last as one terminal write (bracketed when the pane has bracketed paste), with no
+  Enter. Every name, size and the text are checked before the first file goes. A failure stops
+  the send there, and the app gets how many files went and which one failed. Upload batches
+  (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1 take at revision 22) are
+  not used: a batch types no path until its last file has arrived.
 - Terminal size: see "Terminal size" below. Failed `session.own_block` and
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or
@@ -2322,6 +2356,32 @@ exported over JNI. The app reaches them through `ui.RemoteIconRules` (`ui.Native
 in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid(columns)` returns
 `IconGrid(rows, places, columns)`); a JVM test passes its own (`FakeRemoteIconRules`).
 
+## `sidebar/Folds.zig` (Sidebar)
+
+The sidebar's folds that Velo keeps (#668): a remote or session folded with its chevron stays folded
+across the sidebar's closing and across restarts until it is unfolded, and a fold goes once what it
+folds is gone. Pure, std only; nothing is kept between calls. Its tests are in the file
+(`zig build test -Dtest-filter=SidebarFolds`).
+
+- `kept(gpa, input) ![]u8`: input
+  `{"remotes":[{"remote":"<saved remote id>","sessions":["session:…"]|null}],"folded":{"remotes":["<id>"],"sessions":[{"remote":"<id>","session":"session:…"}]}}`,
+  output `{"remotes":[…],"sessions":[{"remote":…,"session":…}]}`, in the folds' order. `remotes`
+  holds every saved remote; `sessions: null` is a list not known yet (offline, disconnected,
+  connecting, reconnecting). A remote's fold stays while the remote is saved. A session's fold stays
+  while its remote is saved and that remote's list holds it or is not known. A session is its
+  remote's: one server saved under two addresses lists the same ids on both. Input of another shape
+  is an error.
+
+JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `keptFolds(input: String): String?`,
+null for input of another shape. The app keeps the folds in `Settings.sidebarFolds`
+(`ui.SidebarFolds` of `ui.Folds`; preferences `foldedRemotes` and `foldedSessions`, a session as
+its remote's id and the server's id with a space between them) and asks the rule through
+`ui.SidebarFoldRules` (`NativeSidebarFoldRules`, `LocalSidebarFoldRules`; the JSON is written by
+`foldsInput` and read by `foldsOutput`) as the sidebar opens, and again whenever the saved remotes
+or what is known of their sessions change while it is open. A remote's list counts as known only
+while its status is `connected`: the core sets that status as it takes the server's session list. A
+JVM test passes `FakeSidebarFoldRules`.
+
 ## `rex/GlobalTabs.zig` (Overview and rail wheel)
 
 One order of every tab of every session of every connected remote (#504, #507): the order the
@@ -2495,6 +2555,55 @@ could not be passed on, or the app could not read it): the core answers `interna
 (`untaken`). The core holds one call: a newer request takes its place, and a dropped link
 ends it, since the server answers for a client that went away.
 
+## `rex/Prompt.zig` (Questions from Rex actions)
+
+The rules for a question a Rex action puts to the person (#657): an action from the server's
+configuration file (`rex.action{…}`) that calls `rex.ui.input` or `rex.ui.pick` waits for the
+answer. Pure decisions, no I/O; its tests are in `rex/test_core.zig`
+(`zig build test -Dtest-filter=question`).
+
+The server asks every connected client whose `kind` is `app`, that offers revision 17 or later
+and shows no other question, with a `client_prompt_requested` event (`call_id`, `action`,
+`timeout_ms`, `prompt{kind,title,placeholder,value,confirm,multiple,allow_other,items[{id,title,
+subtitle,icon,detail,selected}]}`). Velo's hello says `app`, so it is asked whatever the switch
+says. `Core.promptRequested` answers or hands on every question (`Prompt.read`):
+
+- Off (setting `remoteControl`, Settings → Remotes → Links and questions from Rex), off the
+  phone's screen (`UrlOpen.Gate.there`), a kind other than `input` and `pick`, a question it
+  cannot read, or a host without `onPrompt`:
+  `client.reply` with `error.code` `not_supported`, at once. That takes only this phone out of
+  the question; the other apps keep showing it.
+- Else the app gets it (`Host.onPrompt`, JSON: `call`, `action`, `kind`, `title`,
+  `placeholder`, `value`, `confirm`, `multiple`, `allowOther`, `items[{id,title,subtitle,icon,
+  detail,selected}]`), and the core keeps the question (`Prompt.Open`), due `timeout_ms` after
+  it came. The app shows it in the command palette (`ui/ScriptPrompts.kt`) and answers with the intent
+  `promptAnswered{call,answer}`, where `answer` is `{"text"}`, `{"ids":[…]}` or
+  `{"cancelled":true}`. `Prompt.reply` checks it as the server does and sends `client.reply`
+  with that `result`: one id of a single pick, any of a multiple pick in the question's order,
+  text only for an input or a pick with `allow_other`. An answer that does not fit is not sent,
+  and the question stays open. Closing the palette answers `{"cancelled":true}`, which ends the
+  question on every device.
+- The app declines a question it has no workspace on screen to show in (intent
+  `promptDeclined{call}`, or `Host.onPrompt` returning false): `not_supported`. While the phone
+  shows another remote's question, it declines a new one as busy (`promptDeclined{call,busy:true}`,
+  `Prompt.busy`): a question is not replaced while the person may be answering it.
+- `client_prompt_ended` (`call_id`, `reason`) for the kept question, as when another device
+  answered it first: the app hears `{"call","ended":true}` and closes it, and a later answer is
+  not sent. So does its due time (`Prompt.left`, checked by the writer in `Core.watchLink`, which
+  wakes for it), turning the switch off, which also answers `not_supported`, and a dropped link:
+  the server takes a client that went away out of the question and sends no end for it.
+
+Measured against Rex 1.0.1 (API 31) and 1.0.2-preview.1 (API 37), at hello 31 and 37, with two
+apps and an action run by `client.action` (`probe/prompt-657.ts` in the #629 campaign): each
+app gets the question with a `call_id` of its connection's own count (both read `"1"`); the
+first `{"ids":["b"]}` returns `"b"` to the script, and the
+other app gets `client_prompt_ended` `{"reason":"answered"}`; a reply after that fails
+`not_found`; `{"text"}` returns the text; `{"cancelled":true}` returns nothing to the script;
+an id the question did not offer, or two ids or none for a single pick, fails `bad_request`
+and leaves the question open; `not_supported` from one app leaves it with the other. An
+action that a client loads with `client.set_script` is not offered, and `rex.ui.pick` in a
+script run by `rex do` returns `nil, "unsupported"`: only the configuration file's actions ask.
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -2503,6 +2612,7 @@ paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
 `onReconnectToken(String,String)` (the address that issued the token, the token), `onError(String,String,String)` (code, message, fix),
+`onUrlOpen(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`, `rex/Prompt.zig`),
 `rasterizeGlyph([BZZIII)[B`. Callbacks attach the calling native thread
 (`AttachCurrentThread`, detach via a pthread key destructor). `paneSurface`,
 `panePreview` and `paneResume` convert `Surface` with `ANativeWindow_fromSurface` (Pane owns and releases
@@ -2540,6 +2650,8 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
+`Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
+`Java_io_github_yhzion_velo_core_VeloCore_keptFolds` (`sidebar/Folds.zig`; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
@@ -2661,6 +2773,20 @@ comes back 0 for no read. `questionPollMs` reads the arrays 16 remotes at a time
 stack (`Poll.add`), with no allocation: the timer asks every 300 ms while a login dials.
 Kotlin's side of the values (`SshPollWire`) is held to this file by
 `SshQuestionPollSignatureTest`.
+
+## `net/QrCode.zig` (what a scanned QR code holds)
+
+The pairing screens' scanner asks it before an address is normalised (#659, `RemoteAddressInput.scan`).
+`kind(code)`: an `https://` address `Endpoint.parse` accepts (the code of `rex server tailscale pair`);
+a pairing link, `rex://pair?…` (Rex for Mac's "Pair from Another Device", `server.pairing.open`);
+an install link, any `http(s)://` page on `apps.apple.com` or `itunes.apple.com`, also written with
+the root's trailing dot (Rex's App Store code); otherwise other. Spaces around a code, and the
+letter case of its scheme and host, do not count. `pick(codes)` takes one camera frame: the first
+address, else a pairing link's refusal, else an install link's, else the plain one. `qrCodes`
+returns the address's index, or -1 (no address), -2 (App Store code), -3 (pairing link); Kotlin's
+`QrRefusal` has the sentences. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
+tests' `ShadowVeloCore` answers only the frames of its `stand_in` rows, which those tests check
+against the rule.
 
 ## `sys/tailnet.zig` (the app's Tailscale node)
 
