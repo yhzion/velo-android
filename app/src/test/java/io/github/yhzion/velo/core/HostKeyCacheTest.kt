@@ -19,8 +19,8 @@ class HostKeyCacheTest {
             hostKeyOf(raw)
         }
 
-        assertEquals("https://a.example", cache.get("HTTPS://A.example:443/"))
-        assertEquals("https://a.example", cache.get("HTTPS://A.example:443/"))
+        assertEquals("https://a.example:443", cache.get("HTTPS://A.example:443/"))
+        assertEquals("https://a.example:443", cache.get("HTTPS://A.example:443/"))
         assertEquals(1, parses.get())
     }
 
@@ -84,7 +84,7 @@ class HostKeyCacheTest {
     @Test
     fun `the app's hostKey parses a URL once and keeps its bytes`() {
         val url = "https://Workstation.Tailnet.example:443/llms.txt"
-        val expected = "https://workstation.tailnet.example"
+        val expected = "https://workstation.tailnet.example:443"
         assertEquals(expected, hostKey(url))
         assertEquals(expected, hostKey(url))
         assertNotEquals(expected, hostKey("https://other.tailnet.example"))

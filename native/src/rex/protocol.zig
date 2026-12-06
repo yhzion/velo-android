@@ -71,6 +71,8 @@ pub const methods = struct {
     pub const terminalFormat = "com.superlogical.terminal.format";
     /// Takes `terminalBlobRead`.
     pub const terminalBlobRead = "com.superlogical.terminal.blob_read";
+    /// Takes `blockCall`. The TCP ports the programs of the terminal listen on (#633); revision 15.
+    pub const terminalPorts = "com.superlogical.terminal.ports";
     /// Takes `blockCall`. Whether the terminal echoes typed input; not_found on Windows.
     pub const terminalInputMode = "com.superlogical.terminal.input_mode";
     pub const terminalResize = "com.superlogical.terminal.resize";
@@ -995,6 +997,115 @@ pub fn terminalBlobRead(gpa: Allocator, session: Id, block: Id, id: i64, offset:
     return b.finish();
 }
 
+/// A port a program in a terminal listens on, as the app reads a `ports` answer: its number, the
+/// address it is bound to as the server wrote it, the loopback host a forward of it connects to
+/// (`target`, [loopbackTarget]), and the program that holds it (`processName`), "" when none is
+/// named for its pid.
+pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" };
+
+/// What a `com.superlogical.terminal.ports` answer says of a terminal. `status` is `ok` when the
+/// server looked at every program of the terminal, `unsupported` when it cannot list ports for
+/// this terminal (an operating system it has no scanner for, a terminal that started no program
+/// or whose program exited), and `partial` when the list may miss a port: the server says so, it
+/// left entries out of a reply that did not fit in one message, or it used a word Velo does not
+/// know, which its notes say to read as `partial`. `ports` holds at most [listed_ports_max]
+/// endpoints in the server's order; `total` counts every one of them.
+pub const PortsAnswer = struct { status: []const u8, ports: []const ListeningPort, total: usize = 0 };
+
+/// The endpoints an answer hands the app at most. The picker lists them as rows over its field: a
+/// long list would take long to draw and to read, and push the field away. The rest are counted.
+pub const listed_ports_max = 8;
+
+/// How a port's process is named, by the server's own rule for a `ports` reply: the first of its
+/// `script`, `argv0` and `name` that is there, as the last part of its path. (`name` alone shows
+/// Vite, Next and Rails as `node` or `ruby`.) "" for a process that names none of them.
+fn processName(process: json.Value) []const u8 {
+    for ([_][]const u8{ "script", "argv0", "name" }) |field| {
+        const value = model.str(model.get(process, field)) orelse continue;
+        const name = if (std.mem.lastIndexOfAny(u8, value, "/\\")) |i| value[i + 1 ..] else value;
+        if (name.len > 0) return name;
+    }
+    return "";
+}
+
+/// `ok` and `unsupported` as the server wrote them; `partial` for `partial`, for a word Velo does
+/// not know, and for none (an unknown one is read as `partial`, by the server's notes).
+fn portsStatus(status: ?[]const u8) []const u8 {
+    const word = status orelse return "partial";
+    if (std.mem.eql(u8, word, "ok") or std.mem.eql(u8, word, "unsupported")) return word;
+    return "partial";
+}
+
+/// The loopback host a tunnel connects to for a listener bound to `address`: the address itself when
+/// it is one Velo's links already forward to (`127.…` and `::1`: `isLoopbackHost` in
+/// `term/Links.zig`), the loopback of its family when it is a wildcard (`0.0.0.0` is `127.0.0.1`,
+/// `::` is `::1`), and null for any other bind, which no supported target reaches: a forward is
+/// not widened to it.
+fn loopbackTarget(address: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, address, "0.0.0.0")) return "127.0.0.1";
+    if (std.mem.eql(u8, address, "::") or std.mem.eql(u8, address, "::1")) return "::1";
+    if (!std.mem.startsWith(u8, address, "127.")) return null;
+    _ = std.Io.net.Ip4Address.parse(address, 0) catch return null;
+    return address;
+}
+
+/// The `com.superlogical.terminal.ports` answer `payload`, read defensively ([PortsAnswer]).
+/// An entry is listed when it names a port of 1 to 65535, the protocol `tcp` (which a tunnel relays
+/// alone: the server's notes say to skip one it does not know) and an address a forward can reach
+/// ([loopbackTarget]); its `address` is the original bind. Duplicate routes are offered only
+/// when the owner is unambiguous. Distinct loopback addresses remain distinct endpoints.
+/// Each port comes with the process its `pid` names in `processes`; a missing `processes`, a pid
+/// with no process and a port with no pid leave it with no program. At most [listed_ports_max] are
+/// returned and `total` counts them all. Fields Velo does not read change nothing. Everything
+/// returned lives in `arena`.
+pub fn portsAnswer(arena: Allocator, payload: ?json.Value) PortsAnswer {
+    const root = payload orelse json.Value.null;
+    // A missing listener could own the very loopback address a reported wildcard would dial.
+    const truncated = if (model.get(root, "truncated")) |value| model.boolean(value) orelse true else false;
+    const status = if (truncated) "partial" else portsStatus(model.str(model.get(root, "status")));
+    if (!std.mem.eql(u8, status, "ok")) return .{ .status = status, .ports = &.{} };
+    const listeners = model.items(model.get(root, "ports"));
+    const processes = model.items(model.get(root, "processes"));
+    // Do not scan an arbitrary inventory, or offer a prefix without checking later collisions.
+    if (listeners.len > 4096 or processes.len > 4096) return .{ .status = "partial", .ports = &.{} };
+    var names: std.AutoHashMapUnmanaged(i64, []const u8) = .empty;
+    for (processes) |process| {
+        const pid = model.int(model.get(process, "pid")) orelse continue;
+        const named = names.getOrPut(arena, pid) catch break;
+        if (!named.found_existing) named.value_ptr.* = processName(process);
+    }
+    const Route = struct { row: ListeningPort, pid: ?i64, ambiguous: bool = false };
+    var routes: std.StringArrayHashMapUnmanaged(Route) = .empty;
+    var ports: std.ArrayList(ListeningPort) = .empty;
+    for (listeners) |entry| {
+        const number = model.int(model.get(entry, "port")) orelse continue;
+        const protocol = model.str(model.get(entry, "protocol")) orelse continue;
+        const bound = model.str(model.get(entry, "address")) orelse continue;
+        if (number < 1 or number > 65535 or !std.mem.eql(u8, protocol, "tcp")) continue;
+        const port: u16 = @intCast(number);
+        const target = loopbackTarget(bound) orelse continue;
+        // One endpoint, named by the host a forward connects to and the port.
+        var key: [32]u8 = undefined;
+        const endpoint = std.fmt.bufPrint(&key, "{s}:{d}", .{ target, port }) catch unreachable;
+        const pid = model.int(model.get(entry, "pid"));
+        const kept = routes.getOrPut(arena, endpoint) catch return .{ .status = "partial", .ports = &.{} };
+        if (kept.found_existing) {
+            if (pid == null or pid != kept.value_ptr.pid) kept.value_ptr.ambiguous = true;
+        } else {
+            kept.key_ptr.* = arena.dupe(u8, endpoint) catch return .{ .status = "partial", .ports = &.{} };
+            const name = if (pid) |id| names.get(id) orelse "" else "";
+            kept.value_ptr.* = .{ .pid = pid, .row = .{ .port = port, .address = bound, .target = target, .process = if (name.len <= 256) name else "" } };
+        }
+    }
+    var total: usize = 0;
+    for (routes.values()) |route| {
+        if (route.ambiguous) continue;
+        total += 1;
+        if (ports.items.len < listed_ports_max) ports.append(arena, route.row) catch break;
+    }
+    return .{ .status = "ok", .ports = ports.items, .total = total };
+}
+
 /// The shell starts in `cwd` when it is given. The server takes an absolute path only: it
 /// does not expand `~`, and any other path starts the shell in the home directory.
 fn shellLayout(b: *Builder, cwd: ?[]const u8) void {
@@ -1189,9 +1300,10 @@ pub const Intent = union(enum) {
     close: Id,
     close_last_pane: model.PaneAddress,
     focus: Id,
-    new_session: struct { label: ?[]const u8 },
-    /// A new tab in `session`; null is the selected session.
-    new_window: struct { session: ?Id },
+    /// `tag`: the number the app sent the intent with, which its answer names again (`Host.onCreated`).
+    new_session: struct { label: ?[]const u8, tag: ?i64 },
+    /// A new tab in `session`; null is the selected session. `tag` as for `new_session`.
+    new_window: struct { session: ?Id, tag: ?i64 },
     /// Show tab `window` of `session`; null is the selected session.
     select_window: struct { session: ?Id, window: Id },
     close_window: struct { session: Id, window: Id },
@@ -1250,7 +1362,7 @@ pub const UndoMove = union(enum) {
 /// focus, fit, touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// closeSession{session}, undoClose{request},
 /// closeLastPane{session,window,block},
@@ -1372,8 +1484,8 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .focus => return .{ .focus = block orelse return .unknown },
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
-        .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")) } },
-        .newWindow => return .{ .new_window = .{ .session = session } },
+        .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")), .tag = model.int(model.get(root, "tag")) } },
+        .newWindow => return .{ .new_window = .{ .session = session, .tag = model.int(model.get(root, "tag")) } },
         .selectWindow => return .{ .select_window = .{ .session = session, .window = window orelse return .unknown } },
         .closeWindow => return .{ .close_window = .{
             .session = session orelse return .unknown,

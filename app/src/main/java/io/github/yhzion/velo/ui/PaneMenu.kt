@@ -48,6 +48,7 @@ private class PasteAsked(val title: String, val text: String)
  * Every item acts on that pane. A paste that must be confirmed ([pasteQuestion]) shows its dialog
  * in the menu's place: the menu counts as open until the dialog is answered. [onMoveToNewTab]
  * moves the pane out as the overview's New Tab card does, so that its notice and Undo follow.
+ * Forward Port… only closes the menu: [onForwardPort] opens the workspace's dialog for the pane.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,6 +57,7 @@ internal fun PaneMenu(
     onCopyMode: (String) -> Unit,
     onAutoSplit: (String) -> Unit, onFind: (String) -> Unit, onNotifications: (String) -> Unit, onClose: (String) -> Unit, onCompose: (String, String) -> Unit, showing: (() -> Unit) -> () -> Unit,
     keyboard: Boolean = false, expanded: Boolean = true, onMoveToTab: ((String) -> Unit)? = null, onMoveToNewTab: (String) -> Unit,
+    onForwardPort: (String) -> Unit,
     beforePaste: () -> Boolean = { false },
 ) {
     val panes = tabBlocks(window)
@@ -96,6 +98,8 @@ internal fun PaneMenu(
                 else act { if (text.isNotEmpty()) conn.paste(block, text, confirmed = false) }
             }
         }
+        // The workspace lists the pane's ports in its own dialog, so the menu only closes; it is no layout command.
+        PaneAction.ForwardPort -> { onDismiss(); onForwardPort(block) }
         PaneAction.Compose -> { onDismiss(); session?.let { onCompose(it, block) } }
         PaneAction.TextLarger -> act { conn.textSize(block) { it * HostConnection.TEXT_SIZE_STEP } }
         PaneAction.TextSmaller -> act { conn.textSize(block) { it / HostConnection.TEXT_SIZE_STEP } }
@@ -119,7 +123,7 @@ internal fun PaneMenu(
         val items = paneMenu(floating, zoomed, panes.size, canCompose, window.layout != null, minimized = window.minimized,
             connected = connected, canMoveToNewTab = canMoveToNewTab(window, block),
             canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block),
-            tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null)
+            tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null, tunnels = conn.steady.canForwardPorts())
         Text("Split", Modifier.padding(horizontal = VeloTheme.sizes.rowPadding), style = VeloTheme.type.caption)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (direction in listOf(PaneSplit.Left, PaneSplit.Right, PaneSplit.Above, PaneSplit.Below, PaneSplit.Auto)) {
@@ -215,6 +219,7 @@ private val PaneAction.icon
         PaneAction.MarkUnread -> Icons.Default.MarkEmailUnread
         PaneAction.Copy -> Icons.Default.ContentCopy
         PaneAction.Paste -> Icons.Default.ContentPaste
+        PaneAction.ForwardPort -> Icons.Default.SettingsEthernet
         PaneAction.Compose -> Icons.Default.Edit
         PaneAction.TextLarger -> Icons.Default.TextIncrease
         PaneAction.TextSmaller -> Icons.Default.TextDecrease

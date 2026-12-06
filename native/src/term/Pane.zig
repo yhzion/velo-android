@@ -687,6 +687,9 @@ pub const Pane = struct {
     /// Ends the names of this pane's threads (`Trace.blockTag` of its block); empty until set.
     thread_tag: [4]u8 = @splat(0),
     thread_tag_len: u8 = 0,
+    /// Setting `textContrast`: the render thread draws text too close to its background in
+    /// contrast in a colour that reads (`Contrast.text`). On, as the app's switch is by default.
+    text_contrast: bool = true,
     /// Render thread must rebuild every row (terminal replaced by a snapshot).
     force_full: bool = true,
     /// Render thread must drop every cached glyph (the glyph source draws another font).
@@ -1148,6 +1151,18 @@ pub const Pane = struct {
         self.line_height = std.math.clamp(line_height, 1, 2);
         self.glyphs_stale = true;
         self.clampPanLocked();
+        self.wake = true;
+        self.lock.signal();
+    }
+
+    /// Setting `textContrast`: whether text too close to its background in contrast is drawn
+    /// in a colour that reads (`Contrast.text`). A change draws every row again.
+    pub fn setTextContrast(self: *Pane, on: bool) void {
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (self.text_contrast == on) return;
+        self.text_contrast = on;
+        self.force_full = true;
         self.wake = true;
         self.lock.signal();
     }

@@ -38,7 +38,8 @@ private val PaneStyles = listOf("comfortable", "compact")
 /**
  * Appearance (canvas SetAppearance block): the interface's size, pane style, overview, where the
  * rail sits, where minimized windows sit and keeping the screen on; the active pane's highlight; the terminal's
- * font, which opens Terminal Font ([openFont]), its size with a sample, and the cursor's shape with Force style.
+ * font, which opens Terminal Font ([openFont]), its size with a sample, improving the contrast of text that
+ * is hard to read, and the cursor's shape with Force style.
  */
 @Composable
 internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
@@ -74,6 +75,12 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
             GroupDivider()
             FontSizeSetting(host)
             GroupDivider()
+            SwitchRow(TEXT_CONTRAST, s.textContrast, { on ->
+                s.saveTextContrast(on)
+                // Every remote's core draws its text by it.
+                host.pushSetting("textContrast", on)
+            }, subtitle = TEXT_CONTRAST_LINE, tag = "appearance-text-contrast")
+            GroupDivider()
             SettingRow("Cursor style", tag = "appearance-cursor-style") {
                 VeloSegmented(CursorStyle.entries, s.cursorStyle, { it.name }, Modifier.testTag("appearance-cursor-style-options"),
                     optionTag = { "appearance-cursor-style-${it.saved}" }) {
@@ -89,6 +96,11 @@ internal fun AppearanceSettings(host: SettingsHost, openFont: () -> Unit) {
         }
     }
 }
+
+internal const val TEXT_CONTRAST = "Improve text contrast"
+/** What the switch does: the core's rule for a cell's text against its background (#653). */
+internal const val TEXT_CONTRAST_LINE =
+    "Text whose color is too close to its background is lightened or darkened until it reads."
 
 /** A cursor shape for a program that asks for none ([Settings.cursorStyle]); [saved] is also its name in the core's `cursor` setting. */
 enum class CursorStyle(val saved: String) {

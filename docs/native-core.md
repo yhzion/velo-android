@@ -6,8 +6,8 @@ file-disjoint. Every file imports only what its row lists.
 | Unit | Files | Imports |
 |---|---|---|
 | Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
-| Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/test_net.zig` | std only |
-| Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
+| Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
+| Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
 | Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
@@ -18,8 +18,8 @@ Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty
 There is no `core` module: Zig 0.17 rejects imports outside a module's root directory, so
 every root that needs Core sits in `src/` and imports `rex/Core.zig` relatively:
 `src/jni.zig` (the library), `src/probe.zig` (host executable), `src/tests.zig` (host test
-root importing the tests of net/ (`test_net.zig`, `test_endpoint.zig`, `test_tls.zig`,
-`TlsClient.zig`), rex/ (`test_model.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
+root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoint.zig`, `test_tls.zig`,
+`TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
 sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
@@ -67,6 +67,102 @@ tests keep their own root `src/term/test_pane.zig`.
   `std.json.Stringify.valueAlloc(gpa, value, .{})`. Base64: `std.base64.url_safe_no_pad`.
 - `std.ArrayList(T)` is unmanaged: `.empty`, `append(gpa, x)`, `deinit(gpa)`.
 
+## `net/Ports.zig` (Net)
+
+The ports a locator that names none is tried on, in order: the one definition of the rule.
+
+```zig
+/// 443, then 7297 (where Tailscale Serve publishes a Rex server by default); 80; 22; none for a Unix socket path.
+pub fn candidates(kind: Kind) []const u16;
+/// The first of them: the port such a locator names (`Endpoint.port`), left out of an address again.
+pub fn primary(kind: Kind) u16;
+/// `candidates` by the scheme as a locator spells it (`TailnetNative.candidatePorts`, jni.zig).
+pub fn ofScheme(scheme: []const u8) []const u16;
+/// How long an address that names no port may take to reach one of them, all tries together (`Reach.zig`).
+pub const timeout_ms: u32 = 10_000;
+```
+
+## `net/Reach.zig` (Net)
+
+Where a locator that names no port is tried on more than one address, and nowhere else: the
+control connection of the core (`Core.runConnection`) calls `dial`, and the connections that
+follow dial the address it reached, which names a port.
+
+```zig
+/// The addresses a locator is tried on. A caller of `dial` keeps one while it uses the address reached.
+pub const Addresses = struct { pub fn all(self: *const Addresses) []const []const u8; };
+/// `locator` and, for an http(s) locator that names no port, the same scheme and host with each later
+/// port of its kind written out: `https://h`, `https://h:7297`. The ports are `of`, else `Ports.candidates`.
+pub fn addresses(locator: []const u8, of: ?*const fn (kind: Kind) []const u16, out: *Addresses) error{BadLocator}!void;
+pub const Handshake = struct {
+    ctx: ?*anyopaque = null,
+    path: []const u8,
+    subprotocol: []const u8,
+    /// The protocol's handshake on the upgraded WebSocket. An error: the address is not kept.
+    greet: *const fn (ctx: ?*anyopaque, ws: *WebSocket, address: []const u8) anyerror!void,
+    /// The owner's hooks, by which a core ends a greeting that is in progress (optional):
+    /// `connected` hands it the connection, `released` has it forgotten before the
+    /// connection is dropped, `stopped` says the owner gave up.
+    connected: ?*const fn (ctx: ?*anyopaque, ws: *WebSocket) void = null,
+    released: ?*const fn (ctx: ?*anyopaque, ws: *WebSocket) void = null,
+    stopped: ?*const fn (ctx: ?*anyopaque) bool = null,
+};
+pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
+pub const Failure = struct { err: anyerror, http_status: u16 = 0, in_greet: bool = false };
+pub const Result = union(enum) { reached: Reached, failed: Failure };
+pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
+```
+
+Each address gets the WebSocket upgrade of `path` with `subprotocol`, then `greet`, and is kept
+when both succeed. All tries share `Net.reach_timeout_ms`: an address that fails gives way at
+once, one that says nothing gives way at its share of the time at the latest (half, of two),
+and the last address ends when the whole time is up (`Net.limits`, `Dialer.dial`'s
+`timeout_ms`). A locator with one address (one that names its port, an ssh login, a socket
+path) is connected without a bound, as before. A failure that is the phone's own (no memory,
+no trust store, no name for the host) ends the tries. When nothing answered, the failure
+reported is the last one's, unless it only says that nothing listens there and an earlier
+address said more. The kept connection is no longer bound (`Conn.unlimit`). For the core
+`greet` is `ControlGreet`: the hello carries the token that address issued (`rex/Tokens.zig`),
+and the welcome must answer it. A greeting the owner stopped (`stopped`: `Core.destroy`,
+another `Core.connect`) is ended at once by its `connected` connection being shut down, and
+reports error.Canceled.
+
+## `net/Lookup.zig` (Net)
+
+A host's name resolved within a deadline, for a bounded connection (`net/Conn.zig`).
+`getaddrinfo` blocks for as long as the resolver takes and cannot be interrupted, so
+`bounded` makes the lookup on a thread of its own and waits no longer than until the
+deadline. A lookup that cannot be made, in memory or as a thread, fails: a name is never
+resolved without a bound on behalf of a bounded connection.
+
+```zig
+/// A time on the boot clock, in milliseconds.
+pub const Deadline = i64;
+pub fn afterMs(io: std.Io, ms: u32) Deadline; // the time `ms` milliseconds from now
+pub fn msUntil(io: std.Io, deadline: Deadline) i32; // 0 once it has passed
+/// What `getaddrinfo` found: the list (freed by whoever owns it, with `release`), or why nothing came.
+pub const Resolved = struct { first: ?*std.c.addrinfo = null, failure: ?anyerror = null };
+pub fn release(found: Resolved) void;
+/// Blocking, for as long as the resolver takes.
+pub fn resolve(host: []const u8) Resolved;
+/// error.Timeout once the deadline passed; a host that is no name fails at once; without
+/// memory, or without a thread, that failure is returned instead.
+pub fn bounded(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline) Resolved;
+/// `bounded` with the maker of the lookup's thread and the dropper of a late answer given.
+pub fn waitFor(gpa: std.mem.Allocator, io: std.Io, host: []const u8, deadline: Deadline, spawn: Spawn, drop: Drop) Resolved;
+pub const Lookup = struct {
+    pub fn run(self: *Lookup) void; // the thread: resolves, then publishes
+    /// While the waiter still waits, the answer becomes the lookup's, which the waiter takes
+    /// (and frees the lookup); once the waiter gave up, the answer is dropped and the thread
+    /// frees the lookup.
+    pub fn publish(self: *Lookup, found: Resolved) void;
+    pub fn take(self: *Lookup) Resolved;
+};
+```
+
+Exactly one of the thread and the waiter frees a lookup: the one that moves its state off 0.
+An answer that comes after the waiter gave up is dropped with its list.
+
 ## `net/Conn.zig` (Net)
 
 ```zig
@@ -80,12 +176,35 @@ pub const Net = struct {
     /// Opens every ssh connection (the app's SSH pool, `sys/ssh.zig`); without it they
     /// fail with error.SshUnavailable.
     ssh: ?SshDialer = null,
+    /// Bound the connection in time (`Limits`): for one address of a locator that names
+    /// no port (`Reach.zig`). Null, as for every other connection.
+    limits: ?Limits = null,
+    /// How long a locator that names no port may take to reach one of its addresses, all
+    /// tries together (`Reach.zig`).
+    reach_timeout_ms: u32 = ports_mod.timeout_ms,
+    /// The ports a locator that names none is tried on; `Ports.candidates` when null.
+    candidates: ?*const fn (kind: Kind) []const u16 = null,
 };
+/// A bound on one connection: its dial (the name's resolution within the deadline,
+/// `Lookup.bounded`, and every address included), its writes and each of its reads give up
+/// with error.Timeout at `until`. `Reach.zig` ends an address's bound at its share of the
+/// time at the latest, so the next one has the rest. While the bound lasts, a write is sent
+/// without waiting for the socket (`MSG_DONTWAIT`) and the socket is waited for only until
+/// the deadline; a failure of `poll` fails the read or the write. A connection without
+/// limits reads and writes as std does.
+pub const Limits = struct { until: Deadline };
+/// The time helpers of `net/Lookup.zig`, as `Conn` gives them.
+pub const Deadline = lookup_mod.Deadline;
+pub const afterMs = lookup_mod.afterMs;
+pub const msUntil = lookup_mod.msUntil;
+/// How long a dial through a `Dialer` takes at most when nothing bounds the connection.
+pub const dial_timeout_ms: u32 = 10_000;
 /// Another network to open TCP connections on (the app's tailnet node, `sys/tailnet.zig`).
 pub const Dialer = struct {
     ctx: ?*anyopaque = null,
     /// A connected stream socket to host:port, owned by the caller; null = use the system network.
-    dial: *const fn (ctx: ?*anyopaque, host: []const u8, port: u16) anyerror!?std.posix.fd_t,
+    /// The dial gives up with an error once `timeout_ms` have passed.
+    dial: *const fn (ctx: ?*anyopaque, host: []const u8, port: u16, timeout_ms: u32) anyerror!?std.posix.fd_t,
 };
 /// The app's SSH pool: logs in, finds the Rex server, carries the stream.
 pub const SshDialer = struct {
@@ -107,12 +226,15 @@ pub const SshProblem = struct {
 };
 pub const Conn = struct {
     /// Connect to `locator` over `net`: TLS for HTTPS, plain TCP for explicit HTTP,
-    /// a Unix socket for an absolute path (a bare host is HTTPS on 443),
-    /// and for an SSH locator, plain HTTP over the socket `net.ssh` hands back.
+    /// a Unix socket for an absolute path (a bare host is HTTPS),
+    /// and for an SSH locator, plain HTTP over the socket `net.ssh` hands back. A connection
+    /// with `net.limits` is bound by them until `unlimit`.
     pub fn open(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net) !*Conn;
     /// `open` that also says why an ssh connection failed: `problem` gets a code when the
     /// pool (or the lack of one) explains it. A problem with a working dial is cleared.
     pub fn openExplained(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, problem: ?*SshProblem) !*Conn;
+    /// End the limits of `Net`: from now on a read or a write waits for the server as long as it takes.
+    pub fn unlimit(self: *Conn) void;
     pub fn reader(self: *Conn) *std.Io.Reader;
     pub fn writer(self: *Conn) *std.Io.Writer;
     /// Flush TLS and socket writers.
@@ -295,8 +417,10 @@ pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
 pub fn setSessionLabel(gpa, session: Id, label: []const u8) ![]u8; // session.set_label; "" restores the server's name
 pub fn setWindowLabel(gpa, session: Id, window: Id, label: []const u8) ![]u8; // session.set_window_label; "" restores `Window 89abcdef`
-pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title)
+pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports)
 pub fn terminalWrite(gpa, session: Id, block: Id, data: []const u8) ![]u8; // method com.superlogical.terminal.write, args {data}
+pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" }; // a port of a ports answer: its bind, the loopback a forward connects to, and the program that holds it
+pub fn portsAnswer(arena, payload: ?std.json.Value) PortsAnswer; // a com.superlogical.terminal.ports answer read for the app (`Core.panePorts`)
 pub const methods = struct { pub const bootstrap = "session.bootstrap"; /* … one const per method above */ };
 
 // Data connection handshake:
@@ -335,7 +459,7 @@ pub const Intent = union(enum) {
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
 /// renameWindow{session,window,label},
@@ -414,6 +538,35 @@ Consequences for Velo:
   notification's lines are then those on the screen; below 37 lines from the scrollback can still fill in.
 - Where the gate is false Velo keeps today's calls. A `terminal.input` that fails sends nothing, so it must not be
   followed by the old two calls; the failure shows as `revision_too_low` or `method_not_found` and means the gate was wrong.
+- The Forward Port… dialog (`Core.panePorts`, #633) needs 15 for its list, and 14 for the tunnel blocks the
+  forward it feeds is made through. The pane menu and the palette list the command only where the remote is
+  connected and the welcome's `api_revision` is 14 or more (`canForwardPorts` in `ui/LocalForwards.kt`); a remote
+  that is not connected lists it disabled, as it does every command that asks the server. At 14 the list fails
+  with `revision_too_low`: the dialog says the server is too old to list ports and keeps its field, and a typed
+  port is forwarded all the same.
+
+### The ports a pane's programs listen on (`Core.panePorts`, #633)
+
+`panePorts(gpa, block) ![]u8` is blocking, for an app thread, as `forwardOpen` is: `HostConnection.panePorts`
+runs it on a forward's worker. The pane `block` must be one the selected session shows (`shownEntry`), else
+`error.UnknownBlock`; nothing is asked while the link is down (`error.NotConnected`). It sends
+`com.superlogical.terminal.ports` (`protocol.methods.terminalPorts`) with `blockCall`, so with the pane's
+`session_id` and `block_id` alone, and waits as `ask` does (`ticket_wait_ms`). The reply is read by
+`protocol.portsAnswer`, and the JNI `panePorts(core, block)` hands the app its JSON:
+`{"status":"ok"|"partial"|"unsupported","ports":[{"port","address","target","process"}],"total":N}`, or, when the server refused
+or nothing answered, `{"status":"error","code","message"}` (the app reads `not_found` as the pane being gone).
+
+`portsAnswer` reads the reply defensively. A port of `ports` is listed when it names a port of 1 to 65535 and
+the protocol `tcp`, which alone a tunnel relays (the server's notes say to skip a protocol the client does not
+know). Its `process` is the first of its pid's `script`, `argv0` and `name` in `processes`, as the last part of
+its path, by the server's rule for labelling a port (`name` alone shows Vite, Next and Rails as `node` or
+`ruby`); a port with no matching process has no label. The picker offers at most eight unambiguous loopback targets.
+IPv4 and IPv6 wildcards use their own family's loopback; other non-loopback binds are not offered. A route
+with competing owners is omitted rather than attributed to the first process. `status` is the server's `ok` or `unsupported`, and
+`partial` for the server's `partial`, for a word Velo does not know and for a reply that was `truncated` (its
+stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
+the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
+(`zig build test -Dtest-filter=ports`).
 
 ## `rex/StreamFilter.zig` (Model)
 
@@ -441,6 +594,20 @@ pub const StreamFilter = struct {
 };
 ```
 
+## `rex/Tokens.zig` (Model)
+
+Reconnect tokens by the address of the server that issued each: what the host keeps for a
+remote and gives to `Core.connect`, as a JSON object `{"https://h:7297":"…"}`. An address that
+names no port is tried on more than one (`net/Reach.zig`), and the token one server issued is
+sent to that address alone.
+
+```zig
+/// The token `address` issued, in `tokens`: a copy the caller frees. Null when there is none.
+pub fn get(gpa: std.mem.Allocator, tokens: ?[]const u8, address: []const u8) Allocator.Error!?[]u8;
+/// `tokens` with the token `address` issued being `token`: an object the caller frees.
+pub fn with(gpa: std.mem.Allocator, tokens: ?[]const u8, address: []const u8, token: []const u8) Allocator.Error![]u8;
+```
+
 ## `rex/Core.zig` + `rex/DataStream.zig` (Core)
 
 ```zig
@@ -449,14 +616,15 @@ pub const Host = struct {          // implemented by jni.zig (and by probe.zig /
     onState: *const fn (ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void,
     onPaneReport: ?*const fn (ctx: *anyopaque, json: []const u8) void = null,
     onPaneWrite: ?*const fn (ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, message: []const u8) void = null,
-    onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
+    onCreated: ?*const fn (ctx: *anyopaque, session: []const u8, window: []const u8, tag: ?i64) void = null,
+    onReconnectToken: *const fn (ctx: *anyopaque, address: []const u8, token: []const u8) void, // the token the server at `address` issued
     onError: *const fn (ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void,
     glyphs: pane.GlyphSource,
 };
 pub const Core = struct {
     pub fn create(gpa: std.mem.Allocator, host: Host, net: Net, px_per_sp: f32) !*Core;
     pub fn destroy(self: *Core) void;
-    pub fn connect(self: *Core, url: []const u8, reconnect_token: ?[]const u8) void; // e.g. https://rex.example.ts.net, ssh://user@rex.example.ts.net, or /path/to/rex.sock; also reconnects after a stop
+    pub fn connect(self: *Core, url: []const u8, tokens: ?[]const u8) void; // e.g. https://rex.example.ts.net, ssh://user@rex.example.ts.net, or /path/to/rex.sock; also reconnects after a stop. `tokens`: what the host kept, by the address that issued each (`rex/Tokens.zig`)
     pub fn disconnect(self: *Core) void;
     pub fn requestState(self: *Core) void;
     pub fn selectSession(self: *Core, session: []const u8) void; // before the first connect: the session the bootstrap names
@@ -479,10 +647,27 @@ pub const Core = struct {
 ```
 
 Behaviour:
-- One control thread: connect WebSocket `/api/control` (`rex.control.v1`), send hello,
-  read welcome (publish reconnect token), `session.bootstrap`, then loop on `recv`.
+- One control thread: reach the server (`net/Reach.zig`: a locator that names no port is
+  tried on 443, then 7297, all within one timeout; the first address whose Rex server answers
+  the hello with a welcome is kept, and the data streams, uploads, downloads and tunnels dial
+  it from then on: `Core.reached`), send hello with the token that address issued
+  (`rex/Tokens.zig`), read welcome (publish its token for that address), `session.bootstrap`,
+  then loop on `recv`.
+  A greeting in progress is ended at once by `destroy` and by another `connect`
+  (`endGreeting`).
   Publishes a full snapshot or a patch when state changes. On drop: status `reconnecting`, backoff
-  1 s → 15 s, reconnect with the latest reconnect token.
+  1 s → 15 s, reconnect with the latest tokens.
+- A ticket is kept with the address that issued it, as one value (`Issued`): what the
+  control connection reached when it answered the request. The ticket is sent to that
+  address, and nowhere else, whatever address the control connection reaches later. A
+  data stream is pointed at it before it dials (`DataStream.redirect`), so it follows the
+  remote when that answers on another port, while a RESUME goes where the stream got its
+  token; an upload, a download and a forwarded connection dial it. A reconnect, to the same
+  address or to another, cancels nothing by itself. Without the address nothing is sent: a
+  download ticket the core did not issue, or whose address could not be kept, is canceled
+  without a dial (`error.Canceled`), an upload is not sent (`error.TargetChanged`), and a
+  forwarded connection is closed. `setReached` fails when the address cannot be kept, and
+  then the connection is not served.
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
@@ -546,13 +731,17 @@ Behaviour:
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
   directory the tab shows (#351, #354); newSession →
-  `session.create` (one shell window) then `session.attach` to its answer;
+  `session.create` (one shell window) then `session.attach` to its answer; the id the answer
+  to either names is told to the app first, as `onCreated(session, window, tag)` with the number
+  `tag` the intent was sent with (#634);
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
   both with the negotiated hold; renameSession → `session.set_label`; renameWindow →
   `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
-  sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes. The Android
-  appearance preference is local to the UI; the core receives no setting or server request when it
-  changes.
+  sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes; setting
+  `textContrast` (true or false) → `setTextContrast` on all panes (#653: text too close to its
+  background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
+  Android appearance preference is local to the UI; the core receives no setting or server
+  request when it changes.
 - Stashing panes. A stashed pane is a block of a minimized floating layer: hidden, still
   running. Each request is checked against the held view of the selected session right
   before it is sent, like a pane move. The app never sends what the server would refuse
@@ -2287,7 +2476,7 @@ command,demandBlocks,key,paneSurface,panePreview,paneResume,paneSuspend,paneScal
 paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and `JNI_OnLoad`
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
-`onReconnectToken(String)`, `onError(String,String,String)` (code, message, fix),
+`onReconnectToken(String,String)` (the address that issued the token, the token), `onError(String,String,String)` (code, message, fix),
 `rasterizeGlyph([BZZIII)[B`. Callbacks attach the calling native thread
 (`AttachCurrentThread`, detach via a pthread key destructor). `paneSurface`,
 `panePreview` and `paneResume` convert `Surface` with `ANativeWindow_fromSurface` (Pane owns and releases
@@ -2302,6 +2491,10 @@ The command-line probe continues to print full snapshots.
 `onPaneReport(String)` carries only watch reports. A write completion instead calls
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.
+The tab, or session, that the `newWindow` or `newSession` intent made is told as
+`onCreated(session, window, tag)`: the id its answer named, no window for a session, and the number
+the intent was sent with (`tag`, -1 when it had none), before the state that shows it (#634). A
+tab made for a pane moved out to one is not told.
 
 `sys/glyphs.zig` implements `pane.GlyphSource` over `rasterizeGlyph`: the returned `byte[]`
 is a 4-byte little-endian header (`w: u16`, `offset_x: i16`) and then tightly packed pixels
@@ -2456,8 +2649,12 @@ the control plane has sent the map. With a cached map the backend could report R
 early and let a dial leave through the system network. The node's log and process stderr go to logcat
 (`velocore`, `tailscale: …`). Every core gets `dialer()`: while the backend is Running (by a
 status at most 5 s old, read again when older), `Conn` dials the locator's host and port (IPv6 in brackets) with
-`tailscale_dial_timeout` (10 s) and uses the returned socket; otherwise the system
-network. JNI: `Java_io_github_yhzion_velo_TailnetNative_{start,stop,logout,statusJson,get200}`
+`tailscale_dial_timeout` (10 s at most, or the time the connection's bound leaves the dial:
+`Conn.dial_timeout_ms`) and uses the returned socket; otherwise the system
+network. The sweep (`Tailnet.rexOn`) asks each online peer for `/llms.txt` on 443 and, when
+that did not answer with Rex's protocol reference, on 7297 (`candidatePorts`), within one
+budget per peer. JNI:
+`Java_io_github_yhzion_velo_TailnetNative_{start,stop,logout,statusJson,get200,candidatePorts}`
 (`app/…/Tailnet.kt`).
 
 ### Android pane notifications

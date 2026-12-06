@@ -14,8 +14,8 @@ class HostDialogsTest {
     @Test
     fun hostnamesAndFullHttpsUrlsFindTheSameSavedRemote() {
         val saved = Remote("remote:rex", "Workstation", "https://workstation.tailnet.example")
-        val hostnames = listOf("workstation.tailnet.example", " WORKSTATION.tailnet.example:443/ ")
-        val urls = listOf(saved.url, " HTTPS://WORKSTATION.tailnet.example:443/pair?x=1#top ")
+        val hostnames = listOf("workstation.tailnet.example", " Workstation.Tailnet.Example/ ")
+        val urls = listOf(saved.url, " HTTPS://Workstation.Tailnet.Example/pair?x=1#top ")
         val addresses = (hostnames + urls).map { RemoteAddressInput(it) } +
             urls.map { RemoteAddressInput().scan(listOf(it)) }
 
@@ -103,7 +103,8 @@ class HostDialogsTest {
             "https://second.example.net",
         ))
 
-        assertEquals("https://first.example.net", scanned.text)
+        // A typed 443 stays in the address (#632).
+        assertEquals("https://first.example.net:443", scanned.text)
         assertEquals(scanned.text, scanned.acceptedUrl)
         assertNull(scanned.problem)
     }
@@ -118,11 +119,11 @@ class HostDialogsTest {
         assertEquals("Scan a QR code that holds an HTTPS address", rejected.problem)
 
         val edited = RemoteAddressInput("new.example.net:443/")
-        assertEquals("https://new.example.net", edited.acceptedUrl)
+        assertEquals("https://new.example.net:443", edited.acceptedUrl)
         assertNull(edited.problem)
 
         val rescanned = rejected.scan(listOf("https://new.example.net:443/"))
-        assertEquals("https://new.example.net", rescanned.acceptedUrl)
+        assertEquals("https://new.example.net:443", rescanned.acceptedUrl)
         assertNull(rescanned.problem)
 
         val corrected = RemoteAddressInput(rescanned.text.removePrefix("https://"))
