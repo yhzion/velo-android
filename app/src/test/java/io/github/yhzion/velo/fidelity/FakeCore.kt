@@ -105,11 +105,14 @@ class ShadowVeloCore {
         /** Each command sent, since a test last cleared it. */
         val commands = mutableListOf<String>()
 
+        /** What [command] answers for each command, as the core's receipt of it: 0 (none) unless a test sets it and puts it back. */
+        var receipt: (json: String) -> Long = { 0 }
+
         @JvmStatic @Implementation fun command(core: Long, json: String): Long {
             commands += json
             if (json.contains("\"op\":\"fit\"")) json.substringAfter("\"block\":\"").substringBefore('"')
                 .let { if (it.isNotEmpty()) events += "fit $it" }
-            return 0
+            return receipt(json)
         }
 
         /** Each key a pane was sent, as (block, keyCode, action), since a test last cleared it. */
