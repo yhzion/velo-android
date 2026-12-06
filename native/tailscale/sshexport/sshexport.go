@@ -326,9 +326,8 @@ func clearAll[S ~[]byte](bs []S) {
 	}
 }
 
-// InstallKey appends publicLine to ~/.ssh/authorized_keys on the target within timeout
-// (0: no limit beyond the pool's own).
-func (e *Exports) InstallKey(locator, publicLine string, timeout time.Duration) int {
+// InstallKey installs only on the login named in the password question, or returns ENOTCONN.
+func (e *Exports) InstallKey(locator string, loginID int64, publicLine string, timeout time.Duration) int {
 	pool, _ := e.state()
 	if pool == nil {
 		return int(syscall.EPERM)
@@ -342,10 +341,12 @@ func (e *Exports) InstallKey(locator, publicLine string, timeout time.Duration) 
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	err := pool.InstallKey(ctx, locator, publicLine)
+	err := pool.InstallKey(ctx, locator, loginID, publicLine)
 	switch {
 	case err == nil:
 		return 0
+	case err == rexssh.ErrNoConnection:
+		return int(syscall.ENOTCONN)
 	case ctx.Err() != nil:
 		return int(syscall.ETIMEDOUT)
 	}

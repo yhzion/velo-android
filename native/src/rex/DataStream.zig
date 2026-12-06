@@ -312,6 +312,18 @@ pub const DataStream = struct {
         self.lock.unlock();
     }
 
+    /// The stream dials `locator` from now on. The owner calls it on the stream's thread,
+    /// from `Owner.ticket`, before it hands out a ticket: a ticket only ever goes to the
+    /// address that issued it. A ticket the stream was given at its start was issued by
+    /// the address it had then: it is not used for another one.
+    pub fn redirect(self: *DataStream, locator: []const u8) !void {
+        if (std.mem.eql(u8, self.locator, locator)) return;
+        const copy = try self.gpa.dupe(u8, locator);
+        self.gpa.free(self.locator);
+        self.locator = copy;
+        self.initial_len = 0;
+    }
+
     /// Free the stream. Only after (or during) `owner.exited`.
     pub fn destroy(self: *DataStream) void {
         const gpa = self.gpa;

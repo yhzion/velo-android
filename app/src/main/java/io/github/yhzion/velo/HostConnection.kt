@@ -22,7 +22,10 @@ import io.github.yhzion.velo.core.StateAccumulator
 import io.github.yhzion.velo.core.StateDelivery
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.steady
+import io.github.yhzion.velo.core.PlaceVisits
+import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.ForwardAnswer
+import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
@@ -72,8 +75,8 @@ class CoreEnv(
 
 /**
  * One native core connected to one remote ([url]), mirroring its published state into Compose.
- * Keeps the remote's reconnect token and last session in [CoreEnv.store]. The core retries by
- * itself, so a remote that was off connects when it comes back. All methods are main-thread only.
+ * Keeps the remote's reconnect tokens, by the address that issued each, and its last session in [CoreEnv.store].
+ * The core retries by itself, so a remote that was off connects when it comes back. All methods are main-thread only.
  *
  * With [waitForNode] the first dial waits until the app's node, which is starting, runs: a
  * dial before that goes out on the system network, where a tailnet name may not resolve, and
@@ -101,6 +104,7 @@ class HostConnection(
     private val onForwardsChanged: () -> Unit = {},
     /** The server said what it runs (#620), and the state while connected and as the link goes down: on the main thread. */
     private val onServerSaid: (UiState) -> Unit = {},
+    private val onCloseSettled: (HostConnection, Long, Long, Long) -> Unit = { _, _, _, _ -> },
 ) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
     private var waiting = waitForNode
@@ -120,10 +124,14 @@ class HostConnection(
     /** Receives each report the core delivers, decoded, on the main thread ([onPaneReport]). Its owner sets it before the panes are watched. */
     internal var receivePaneReport: (HostConnection, PaneReport) -> Unit = { _, _ -> }
 
+    internal var linkGeneration by mutableStateOf(0)
+        private set
+
     /** The core's state. [publish] sets [steady] with it; the setter sets [connected]. */
     var state: UiState
         get() = liveState
         private set(value) {
+            if (connectedNow && value.status != "connected") linkGeneration++
             liveState = value
             connectedNow = value.status == "connected"
         }
@@ -188,6 +196,13 @@ class HostConnection(
     /** True while it shows no session, to save the panes (see [rowsToPark]); it stays attached to them all. */
     var parked = initiallyParked
         private set
+
+    /**
+     * The places the person visited (#634), told of each navigation sent from here ([selectSession], and [op] for a
+     * tab, a new tab or a new session) and of the tab, or the session, the core made for one ([onCreated]). The
+     * controller sets it as it makes the connection.
+     */
+    internal var placeVisits: PlaceVisits? = null
 
     @Volatile private var destroyed = false
     // Owned on main. destroy() invalidates immediately but never frees a worker's handle.
@@ -271,7 +286,7 @@ class HostConnection(
             synchronized(coreLock) {
                 if (!destroyed) {
                     dials++
-                    VeloCore.connect(core, url, env.store.token(url))
+                    VeloCore.connect(core, url, env.store.tokens(url))
                 }
             }
         }
@@ -309,10 +324,12 @@ class HostConnection(
     fun selectSession(id: String) {
         if (destroyed) return
         if (parked) {
-            // An active but offline row may still be waiting for a stream slot.
+            // An active but offline row may still be waiting for a stream slot. Nothing is asked of the remote, so
+            // no place is gone to (#634).
             env.store.saveLastSession(url, id)
             return
         }
+        placeVisits?.navigated(hostKey(url), steady, "selectSession", id, null)
         restoring = null
         waitingForSessions = false
         VeloCore.selectSession(core, id)
@@ -350,10 +367,17 @@ class HostConnection(
         VeloCore.selectSession(core, id)
     }
 
-    fun op(op: String, vararg args: Pair<String, Any?>) {
-        if (destroyed) return
+    /** Returns the request ID only when this command queued an undoable close, otherwise zero. */
+    fun op(op: String, vararg args: Pair<String, Any?>): Long {
+        if (destroyed) return 0
+        // A tab, a new tab or a new session the person went to: the history of the places visited is told (#634). A new
+        // tab, or a new session, is sent with a number of its own, which the core's answer names again.
+        val visits = placeVisits?.takeIf { op == "selectWindow" || op == "newWindow" || op == "newSession" }
+        val tag = if (visits != null && op != "selectWindow") visits.tag() else null
+        visits?.navigated(hostKey(url), steady, op, args.string("session"), args.string("window"), tag)
         val json = buildJsonObject {
             put("op", op)
+            if (tag != null) put("tag", tag)
             for ((k, v) in args) when (v) {
                 null -> {}
                 is String -> put(k, v)
@@ -364,8 +388,10 @@ class HostConnection(
             }
         }
         if (env.logSelections && (op == "focus" || op == "selectWindow")) Log.d(SELECTION_LOG, "op=$op connected=$connected")
-        VeloCore.command(core, json.toString())
+        return VeloCore.command(core, json.toString())
     }
+
+    private fun Array<out Pair<String, Any?>>.string(key: String): String? = firstOrNull { it.first == key }?.second as? String
 
     fun setting(key: String, value: Any) = op("setting", "key" to key, "value" to value)
 
@@ -374,6 +400,7 @@ class HostConnection(
         pushDisplay()
         setting("fontSize", env.settings.fontSize)
         pushLineHeight()
+        setting("textContrast", env.settings.textContrast)
         // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
         setting("remoteControl", env.settings.remoteControl)
         setting("onScreen", env.onScreen)
@@ -658,8 +685,14 @@ class HostConnection(
         if (destroyed) return done(ForwardAnswer(code = "NotConnected"))
         forwardWork("forward-open", ForwardAnswer(code = "internal"), { ForwardAnswer.parse(VeloCore.forwardOpen(core, block, link.remoteHost, link.port)) }) { answer ->
             Log.i(FORWARD_LOG, "forward of ${link.label}: ${answer.status} ${answer.port} ${answer.code}")
-            done(answer)
+            done(if (destroyed) ForwardAnswer(code = "NotConnected") else answer)
         }
+    }
+
+    /** Read and decode the one-shot reply on the worker; deliver only the picker model on main. */
+    internal fun panePorts(block: String, done: (PortsAnswer) -> Unit) {
+        if (destroyed) return done(PortsAnswer(code = "NotConnected"))
+        forwardWork("pane-ports", PortsAnswer(code = "unreadable"), { PortsAnswer.parse(VeloCore.panePorts(core, block)) }, done)
     }
 
     /**
@@ -776,6 +809,7 @@ class HostConnection(
         for (wanted in streams.sent) VeloCore.paneSurface(core, wanted.block, null, 0, 0)
         invalidateComposer()
         destroyed = true
+        onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
         val forwarded = state.forwards.isNotEmpty()
         publish(UiState(), UiState().steady(), dials)
         // The core ends the forwards as it goes.
@@ -819,6 +853,9 @@ class HostConnection(
         val serverSaid = next.serverVersion != null && (next.serverVersion != state.serverVersion ||
             next.serverCommit != state.serverCommit || next.serverApiRevision != state.serverApiRevision || next.serverPlatform != state.serverPlatform)
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
+        if (next.confirmedCloseId != state.confirmedCloseId || next.settledCloseId != state.settledCloseId || next.undoCloseId != state.undoCloseId) {
+            onCloseSettled(this, next.settledCloseId, next.undoCloseId, next.confirmedCloseId)
+        }
         publish(next, if (waiting) next.steady() else delivery.steady, dial)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
@@ -904,8 +941,13 @@ class HostConnection(
         main.post { paneScreens.remove(tag)?.invoke(text.ifEmpty { null }) }
     }
 
-    override fun onReconnectToken(token: String) {
-        main.post { if (!destroyed) env.store.saveToken(url, token) }
+    override fun onCreated(session: String, window: String, tag: Long) {
+        // As the core tells it, before the state of the same moment is applied: the id is known when the tab shows.
+        main.post { if (!destroyed) placeVisits?.created(tag, hostKey(url), session, window.ifEmpty { null }) }
+    }
+
+    override fun onReconnectToken(address: String, token: String) {
+        main.post { if (!destroyed) env.store.saveToken(url, address, token) }
     }
 
     override fun onError(code: String, message: String, fix: String) {

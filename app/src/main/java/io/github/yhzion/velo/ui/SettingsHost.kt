@@ -80,6 +80,13 @@ internal interface SettingsHost {
     fun removeRemote(id: String)
     /** Moves the saved remote [id] just before the remote [before], or to the end for null (#317). */
     fun moveRemote(id: String, before: String?)
+    /**
+     * Closes the connection of the saved remote [id] and keeps it (#630): [Remote.disconnected] reads true for it
+     * from then on, until [connectRemote]. A host that overrides neither keeps its list as it is (a test's fake).
+     */
+    fun disconnectRemote(id: String) {}
+    /** Opens the saved remote [id] again after a Disconnect (#630), without making it the remote the workspace draws. */
+    fun connectRemote(id: String) {}
     // Keyboard
     /** The key sounds as the Typing group uses them (#402): the app's gate ([KeySounds], #385). */
     val typingSounds: TypingSounds
@@ -166,6 +173,8 @@ internal class AppSettingsHost(private val app: AppController, context: Context)
     override fun renameRemote(id: String, label: String) = app.renameRemote(id, label)
     override fun removeRemote(id: String) = app.removeRemote(id)
     override fun moveRemote(id: String, before: String?) = app.moveRemote(id, before)
+    override fun disconnectRemote(id: String) = app.disconnectRemote(id)
+    override fun connectRemote(id: String) = app.connectRemote(id)
     override val typingSounds: TypingSounds = AppTypingSounds(app.keySounds)
     @Composable override fun RemoteDetails(remote: Remote, onDismiss: () -> Unit) = RemoteDetailsPanel(app, remote, onDismiss)
     override fun remoteServer(remote: Remote) = app.rexServers.server(remote.id, app.connectionOf(remote)?.steady)

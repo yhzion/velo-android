@@ -2,6 +2,7 @@ package io.github.yhzion.velo
 
 import org.junit.Assert.*
 import org.junit.Test
+import io.github.yhzion.velo.core.Remote
 
 class PaneReplyTest {
     private val at = "2026-11-21T09:00:00.000Z"
@@ -147,5 +148,14 @@ class PaneReplyTest {
         assertNotEquals(target.prompt, ReplyTarget.of(alert.copy(updatedAt = "2026-11-21T09:00:05Z"), "").prompt)
         assertNotEquals(target.prompt, ReplyTarget.of(alert.copy(reason = "permission"), "").prompt)
         assertEquals(target.prompt, ReplyTarget.of(alert, "other title").prompt)
+    }
+
+    @Test fun aReplyForARemoteWithoutAConnectionSaysWhetherItIsDisconnectedOrGone() {
+        val studio = Remote("remote:studio", "Studio", "https://studio.example.com")
+        // Saved, but the user disconnected it (#630): nothing is written, and the words say how to go on.
+        assertEquals("Not sent: the remote is disconnected. Open Velo to connect it.", replyWithoutConnection(listOf(studio.copy(disconnected = true)), studio.id))
+        // Removed from the phone meanwhile: as before.
+        assertEquals("Not sent: the remote is no longer saved on this phone.", replyWithoutConnection(listOf(studio), "remote:gone"))
+        assertEquals("Not sent: the remote is no longer saved on this phone.", replyWithoutConnection(emptyList(), studio.id))
     }
 }

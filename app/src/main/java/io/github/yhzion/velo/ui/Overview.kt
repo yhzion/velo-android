@@ -73,7 +73,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -117,9 +116,7 @@ import androidx.compose.ui.zIndex
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
-import io.github.yhzion.velo.ui.theme.ButtonKind
 import io.github.yhzion.velo.ui.theme.Feel
-import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloMenu
 import io.github.yhzion.velo.ui.theme.feel
 import io.github.yhzion.velo.ui.theme.VeloSizes
@@ -180,9 +177,6 @@ private const val CLOSE_WAIT_MS = 2000L
 /** How long the overview says which tab it closed. */
 private const val NOTE_MS = 4000L
 
-/** How long a shell tab's close waits for Undo before it is sent (#228). */
-private const val UNDO_MS = 4000L
-
 /** How long New Tab waits for the server's new tab before it stops looking for it (#230). */
 private const val NEW_TAB_WAIT_MS = 2000L
 
@@ -224,10 +218,10 @@ private val RemoteNameWidth = 72.dp
 /** What TalkBack says a long press on a session's chip does (#236). */
 private const val SessionMenuLabel = "Show session menu"
 
-/** Around the Undo note, a margin that takes touches meant for it. */
-private val UndoMargin = 16.dp
+/** Around the note under the row, a margin that takes touches meant for it. */
+private val NoteMargin = 16.dp
 
-/** Under the Undo note, between it and the pane area's bottom edge. */
+/** Under the note, between it and the pane area's bottom edge. */
 private val NoteBottom = 12.dp
 
 /** How much of a neighbouring card shows at each side of the selected one in the row. */
@@ -237,10 +231,11 @@ private val RowPeek = 20.dp
 private val RowPad = 16.dp
 
 /**
- * From the pane area's bottom up to the top of the Undo note's touch area, as [RowNote] draws it: its bottom padding,
- * the margin and the glass padding on both sides of the button, and the button's least height.
+ * From the pane area's bottom up to the top of the note's room, as the stage is laid out around it: its bottom
+ * padding, the margin, and the room of a glass note with a button, which the note of a close had while its close
+ * waited here for Undo (#228). The room stays, so the cards keep their place.
  */
-internal fun noteRoom(sizes: VeloSizes): Dp = NoteBottom + UndoMargin * 2 + sizes.gapCompact * 2 + sizes.control
+internal fun noteRoom(sizes: VeloSizes): Dp = NoteBottom + NoteMargin * 2 + sizes.gapCompact * 2 + sizes.control
 
 /** How far a card picked up to move its tab (#218) rises above the row, so the hand sees that it holds the card. */
 private val PickupRaise = 16.dp
@@ -611,14 +606,6 @@ internal class OverviewState(
     /** The names of the tabs whose close was sent, until they are gone: a late answer still closes one. */
     private val sentNames = HashMap<String, String>()
 
-    /** A shell tab's close that waits for Undo: its tab and how it is sent (false when it cannot be). */
-    private class Waiting(val id: String, val send: () -> Boolean)
-    private val undo = UndoSlot<Waiting>()
-    /** The tab whose close waits for Undo, by name, shown under the row with the Undo button; null when none waits. */
-    var undoName by mutableStateOf<String?>(null)
-        private set
-    /** How long a close waits for Undo: [UNDO_MS], or longer when the accessibility setting asks for more time. */
-    var undoMillis = UNDO_MS
     private val liftMotion = HashMap<String, Job>()
     private val shiftMotion = HashMap<String, Job>()
     /** The top left corner each card was drawn at last, before its lift and the drop, in px. */
@@ -903,8 +890,6 @@ internal class OverviewState(
         // Opened by anything but the rail's wheel (the button, a pinch, the palette), even while the wheel's drum still
         // closes, the overview is the row's or the grid's: the drum takes no touch, and the wheel is let go.
         if (target == 1f) wheel = asWheel
-        // Leaving the overview sends the close that waits for Undo: Undo is offered only here.
-        if (target == 0f) sendWaiting()
         // And stops looking for a new tab: the server shows it in the workspace when it comes.
         if (target == 0f) endNewTab()
         resetPage()
@@ -1073,8 +1058,6 @@ internal class OverviewState(
 
     /** Nothing closes before the card is out of sight: as on a phone, the end of the flight is the close. */
     private fun fly(id: String, speed: Float, way: Float, onGone: (String) -> Unit) {
-        // Another card closes: the one that waited for Undo goes now.
-        sendWaiting()
         liftMotion.remove(id)?.cancel()
         // A grid card goes out aside ([liftDistance]): to the side a finger took it to or [dismiss] chose, else to the right.
         if (stage?.grid != null && id !in liftSides) liftSides[id] = 1f
@@ -1147,30 +1130,13 @@ internal class OverviewState(
     }
 
     /**
-     * The card of [id] flew away and nobody was asked, its tab holding only a shell: it leaves the
-     * row now, and its close waits [UNDO_MS] for Undo before [send] sends it (false when it cannot,
-     * the connection being down; the card then comes back). The last tab closes at once ([undoable]).
+     * The card of [id] flew away and nobody was asked, its tab holding only a shell: its close is sent now
+     * ([send], false when it cannot, the connection being down; the card then comes back). The server keeps
+     * the tab for Undo Close (#631), which the notice over the panes offers: nothing waits here.
      */
     fun closeLater(id: String, name: String, send: () -> Boolean) {
         if (id !in away) return
-        if (!undoable(lastTab = allTabs.all { it in away }, inSight = isOpen, stays = stripShown())) {
-            if (send()) flownAway(id, closed = true, name = name) else flownAway(id, closed = false)
-            return
-        }
-        // One close waits at a time: the one before goes now.
-        undo.hold(Waiting(id, send))?.let(::sendNow)
-        closing[id] = Unit
-        undoName = name
-        liftMotion.remove(id)?.cancel()
-        liftMotion[id] = scope.launch {
-            delay(undoMillis)
-            undo.takeIf { it.id == id }?.let(::sendNow)
-        }
-    }
-
-    /** The close that waits for Undo goes now: another card closes, or the overview is left. */
-    fun sendWaiting() {
-        undo.take()?.let(::sendNow)
+        if (send()) flownAway(id, closed = true, name = name) else flownAway(id, closed = false)
     }
 
     /** New Tab was tapped (#230): the session's tabs then and the session, until the new one is selected or the wait ends. */
@@ -1249,11 +1215,10 @@ internal class OverviewState(
 
     /**
      * The row is left for another session. A card still flying lands now, in this session: its close
-     * is the user's, and the tab is found only here. Then the close that waits for Undo is sent.
+     * is the user's, and the tab is found only here.
      */
     private fun leaveRow() {
         landFlights()
-        sendWaiting()
         endNewTab()
         // The session asked for now drops in as a row of its own, whatever card was landed on before.
         endLanding()
@@ -1280,12 +1245,11 @@ internal class OverviewState(
 
     /**
      * Another remote's chip was tapped (#236): this overview goes with its remote. As when another
-     * session is shown ([leaveRow]), a card still flying lands and the close that waits for Undo is
-     * sent. Returns what the overview of the next remote starts from.
+     * session is shown ([leaveRow]), a card still flying lands. Returns what the overview of the next
+     * remote starts from.
      */
     fun leaveForRemote(session: String, tab: String? = null): Arrival {
         landFlights()
-        sendWaiting()
         endNewTab()
         return Arrival(session, stripScroll.value, tab)
     }
@@ -1322,19 +1286,6 @@ internal class OverviewState(
             animate(1f, 0f, 0f, spring(dampingRatio = 1f, stiffness = 320f)) { value, _ -> drop = value.coerceIn(0f, 1f) }
             drop = 0f
         }
-    }
-
-    /** Undo: the waiting close is not sent, its gap opens again and its card comes back. */
-    fun undoClose() {
-        val waiting = undo.take() ?: return
-        undoName = null
-        flownAway(waiting.id, closed = false)
-    }
-
-    private fun sendNow(waiting: Waiting) {
-        if (undo.waiting == null) undoName = null
-        // Undo was offered under its name: once it is gone nothing more is said about it.
-        if (waiting.send()) awaitClose(waiting.id) else flownAway(waiting.id, closed = false)
     }
 
     /** The tabs whose close is sent and not yet answered. */
@@ -1522,10 +1473,9 @@ internal class OverviewState(
             }
             return true
         }
-        // The shown session is left, as when a chip shows another one ([leaveRow]): a card still flying lands in it, and
-        // the close that waits for Undo is sent. The row does not drop in anew: it is where the user put it.
+        // The shown session is left, as when a chip shows another one ([leaveRow]): a card still flying lands in it.
+        // The row does not drop in anew: it is where the user put it.
         landFlights()
-        sendWaiting()
         endNewTab()
         awaited = null
         arrivalWait?.cancel()
@@ -1603,7 +1553,6 @@ internal class OverviewState(
         if (!conn.connected || newTabFrom != null) return
         stayOpen()
         landFlights()
-        sendWaiting()
         newTabFrom = order.slots.filter { it.remote == slot.remote && it.session == slot.session }.mapNotNull { it.tab }.toSet()
         newTabSession = slot.session
         awaitLanding(slot, close = false)
@@ -1848,11 +1797,6 @@ internal class OverviewState(
     }
 
     private fun forget(id: String) {
-        // Its tab left the session's list (another session shown, or closed elsewhere) while its close waited: send it.
-        undo.takeIf { it.id == id }?.let { waiting ->
-            undoName = null
-            waiting.send()
-        }
         liftMotion.remove(id)?.cancel()
         flights.remove(id)
         shiftMotion.remove(id)?.cancel()
@@ -2219,7 +2163,6 @@ internal class OverviewState(
         pinching = false
         // A fast pinch's preview sends nothing: its text keeps the size it has, as any pinch's that was cut off.
         dropPreview()
-        sendWaiting()
         // A dragged card has no row to drop on: it goes back with nothing sent.
         cancelTabDrag()
         // A card that a finger held is put down; one that flew away waits for its tab to close.
@@ -2301,9 +2244,6 @@ internal fun TabStage(
     val density = LocalDensity.current
     val view = LocalView.current
     val dismiss by rememberUpdatedState(onDismiss)
-    // Undo holds a button: a person who needs more time to reach it gets it from the accessibility setting.
-    val accessibility = LocalAccessibilityManager.current
-    overview.undoMillis = accessibility?.calculateRecommendedTimeoutMillis(UNDO_MS, containsText = true, containsControls = true) ?: UNDO_MS
     overview.pickupRaise = with(density) { PickupRaise.toPx() }
     val haptic by rememberUpdatedState(haptics)
     // The row's own feel (#508): each card that comes in front and a pull past an end, as the rail's wheel says them.
@@ -3143,32 +3083,18 @@ internal fun CardName(row: TabRow, connected: Boolean, readState: ActivityReadSt
     }
 
 /**
- * Under the row: the close that waits for Undo, with its button (#228), else which tab was closed
- * once it is gone. In sight and read by a screen reader as it changes. While Undo is offered the
- * note takes every touch on it, so none reaches the stage under it.
+ * Under the row: which tab was closed, once it is gone. Read by a screen reader as it changes.
  */
 @Composable
 internal fun RowNote(overview: OverviewState, modifier: Modifier) {
     val backdrop = VeloTheme.colors.backdrop
     val sizes = VeloTheme.sizes
-    val waiting = overview.undoName
-    val text = waiting?.let(::closedTabNote) ?: overview.closedNote.orEmpty()
-    // A touch that just misses Undo is taken too: beside the cards it would close the overview and send the close.
-    val margin = if (waiting == null) Modifier else Modifier
-        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
-        .padding(UndoMargin)
-    val offer = if (waiting == null) Modifier else Modifier.glass()
-        .padding(start = sizes.rowPadding, end = sizes.gapCompact, top = sizes.gapCompact, bottom = sizes.gapCompact)
     Row(
-        modifier.padding(bottom = NoteBottom).graphicsLayer { alpha = overview.progress }.then(margin).then(offer),
+        modifier.padding(bottom = NoteBottom).graphicsLayer { alpha = overview.progress },
         horizontalArrangement = Arrangement.spacedBy(sizes.gapCompact), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-            // Read aloud, the note says Undo is there before the time runs out.
-            if (waiting != null) contentDescription = "$text. Undo is available"
-        }, color = if (waiting != null) backdrop.text else backdrop.secondary, style = VeloTheme.type.caption)
-        if (waiting != null) VeloButton("Undo", overview::undoClose, kind = ButtonKind.Primary)
+        Text(overview.closedNote.orEmpty(), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = backdrop.secondary, style = VeloTheme.type.caption)
     }
 }
 
@@ -3617,7 +3543,7 @@ internal fun SessionStrip(strip: StripSource, overview: OverviewState, modifier:
     Box(
         modifier.stripPlace(overview)
             // Every touch on the strip is the strip's: beside the chips it would be a tap beside the cards,
-            // which closes the overview and sends the close that waits for Undo.
+            // which closes the overview.
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
             // Inside the layer: the colour comes down and fades in with the chips.
             .then(if (opaque) Modifier.background(VeloTheme.colors.backdrop.surface) else Modifier),

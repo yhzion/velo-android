@@ -2,6 +2,7 @@
 //! `http`, a Unix socket path, and `ssh`. Parsing is pure and depends on std only.
 //! Whether a kind can be connected to is the caller's decision, not the parser's.
 const std = @import("std");
+const ports_mod = @import("Ports.zig");
 
 pub const Kind = enum { https, http, unix, ssh };
 
@@ -20,8 +21,12 @@ pub const Endpoint = struct {
     kind: Kind,
     /// A slice of the input. IPv6 addresses come without brackets.
     host: []const u8 = "",
-    /// 443 / 80 / 22 when the locator has none; 0 for unix.
+    /// The port the locator names; when it names none, the first it is tried on (443, 80 or
+    /// 22: `Ports.primary`); 0 for unix.
     port: u16 = 0,
+    /// The locator names its port (`rex.example.ts.net:8443`): it is used as it is. One that
+    /// names none is tried on the ports of its kind, one at a time (`Reach.zig`).
+    port_named: bool = false,
     /// unix only, verbatim.
     path: []const u8 = "",
     /// ssh only.
@@ -30,8 +35,9 @@ pub const Endpoint = struct {
     /// Room for the longest `hostHeader`: 253-byte name or 45-byte IPv6 in brackets, plus `:65535`.
     pub const max_host_header = 270;
 
-    /// `host`, `host:port` (port only when not the default), `[v6]:port`; "localhost" for
-    /// unix and ssh (whose stream ends at the server's Unix socket on the remote host).
+    /// `host`, `host:port` (the port only when it is not the one the address has without
+    /// it, `Ports.primary`), `[v6]:port`; "localhost" for unix and ssh (whose stream ends
+    /// at the server's Unix socket on the remote host).
     pub fn hostHeader(self: Endpoint, buf: *[max_host_header]u8) []const u8 {
         if (self.kind == .unix or self.kind == .ssh) return "localhost";
         var w: std.Io.Writer = .fixed(buf);
@@ -39,7 +45,24 @@ pub const Endpoint = struct {
         if (v6) w.writeByte('[') catch unreachable;
         w.writeAll(self.host) catch unreachable;
         if (v6) w.writeByte(']') catch unreachable;
-        if (self.port != defaultPort(self.kind)) w.print(":{d}", .{self.port}) catch unreachable;
+        if (self.port != ports_mod.primary(self.kind)) w.print(":{d}", .{self.port}) catch unreachable;
+        return w.buffered();
+    }
+
+    /// Room for the longest `atPort` writes: the scheme, a 253-byte name or a 45-byte IPv6
+    /// address in brackets, and `:65535`.
+    pub const max_address = 270;
+
+    /// The endpoint as a locator that names `port`: `https://h:7297`, `http://[v6]:8080`.
+    /// For `https` and `http`, the kinds whose port is part of the address.
+    pub fn atPort(self: Endpoint, buf: []u8, port: u16) []const u8 {
+        var w: std.Io.Writer = .fixed(buf);
+        w.print("{s}://", .{@tagName(self.kind)}) catch unreachable;
+        const v6 = std.mem.findScalar(u8, self.host, ':') != null;
+        if (v6) w.writeByte('[') catch unreachable;
+        w.writeAll(self.host) catch unreachable;
+        if (v6) w.writeByte(']') catch unreachable;
+        w.print(":{d}", .{port}) catch unreachable;
         return w.buffered();
     }
 
@@ -61,15 +84,6 @@ pub fn joinHostPort(buf: []u8, host: []const u8, port: u16) error{NoSpaceLeft}![
         return std.fmt.bufPrintSentinel(buf, "[{s}]:{d}", .{ host, port }, 0);
     }
     return std.fmt.bufPrintSentinel(buf, "{s}:{d}", .{ host, port }, 0);
-}
-
-fn defaultPort(kind: Kind) u16 {
-    return switch (kind) {
-        .https => 443,
-        .http => 80,
-        .ssh => 22,
-        .unix => 0,
-    };
 }
 
 const max_name = 253;
@@ -141,8 +155,8 @@ pub fn parse(text: []const u8) ParseError!Endpoint {
         if (!validName(host)) return error.Malformed;
     }
 
-    const port = if (port_text) |p| try parsePort(p) else defaultPort(kind);
-    return .{ .kind = kind, .host = host, .port = port, .user = user };
+    const port = if (port_text) |p| try parsePort(p) else ports_mod.primary(kind);
+    return .{ .kind = kind, .host = host, .port = port, .port_named = port_text != null, .user = user };
 }
 
 fn parsePort(text: []const u8) ParseError!u16 {

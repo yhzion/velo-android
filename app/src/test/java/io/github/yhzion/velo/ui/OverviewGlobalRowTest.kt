@@ -576,7 +576,6 @@ class OverviewGlobalRowTest {
         node.performTouchInput { down(Offset(width / 2f, height / 2f)); repeat(8) { advanceEventTime(16); moveBy(Offset(0f, -height / 12f)) }; up() }
         settle()
         assertEquals(emptyList<String>(), sent("closeWindow"))
-        assertEquals("no close waits for Undo", null, overview.undoName)
         // Its card offers a screen reader a click, and neither a close nor a move.
         val card = compose.onNodeWithContentDescription("tab b1, session beta on one").fetchSemanticsNode()
         assertNotNull(card.config.getOrNull(SemanticsActions.OnClick))
