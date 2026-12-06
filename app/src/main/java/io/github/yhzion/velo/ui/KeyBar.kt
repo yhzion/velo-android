@@ -531,8 +531,10 @@ internal fun KeyBar(
                             // The Arrows key takes its finger itself, drawn held while it is on it, and sends the arrows (#669).
                             val stick = if (key == ArrowsKey) remember { ShownTap() } else null
                             KeyCap(key, { if (stick == null) onKey(key, false) }, armed = key in armed,
-                                modifier = if (stick != null && enabled) arrowStick(stick, spoken, onTouch, onKey) else Modifier,
-                                modifier = if (key in locked) Modifier.semantics { stateDescription = LockedKeyState } else Modifier,
+                                // The Arrows key takes its own pointer input (#669); a locked modifier tells a screen reader its state (#654).
+                                // A key is one or the other: Arrows is no modifier, and a modifier is never Arrows.
+                                modifier = (if (stick != null && enabled) arrowStick(stick, spoken, onTouch, onKey) else Modifier)
+                                    .then(if (key in locked) Modifier.semantics { stateDescription = LockedKeyState } else Modifier),
                                 contentDescription = LocalMacroKeys.current.macroLabel(key) ?: spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
                                 capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)),
