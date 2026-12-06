@@ -10718,6 +10718,20 @@ test "a layer whose tab went to the session shown is moved and resized there, it
         try testing.expectEqual(2, queued(core, resize_layer));
         try testing.expectEqual(0, recorder.errors.items.len);
     }
+    {
+        // Revisions are each session's own: session:b's view ends the box of session:a however old it is next to
+        // that box's answer, and the move there goes on session:b's view.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":9}");
+        try layerWentToB(core, "3", "0.3,0.3,0.6,0.6");
+        try testing.expectEqual(0, askedBoxes(core));
+        core.command(move_f);
+        try expectRequest(core, resize_layer, "{\"session_id\":\"session:b\",\"layer_id\":\"layer:f\",\"bounds\":[0.05,0.25,0.6,0.6]}");
+        try testing.expectEqual(0, recorder.errors.items.len);
+    }
 }
 
 test "a box refused, or answered without a revision, while another session is shown is kept no more (#618)" {
