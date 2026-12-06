@@ -10,6 +10,7 @@ const glyphs = @import("sys/glyphs.zig");
 const png = @import("sys/png.zig");
 const tailnet = @import("sys/tailnet.zig");
 const ssh = @import("sys/ssh.zig");
+const net_ports = @import("net/Ports.zig");
 
 const Core = core_mod.Core;
 const c = jni.c;
@@ -92,7 +93,7 @@ const Handle = struct {
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
             .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
-            .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;)V"),
+            .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;Ljava/lang/String;)V"),
             .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .glyphs = source,
             .ca_dirs = ca_dirs,
@@ -174,9 +175,9 @@ fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) 
     })) self.delivered_gen = gen;
 }
 
-fn onReconnectToken(ctx: *anyopaque, token: []const u8) void {
+fn onReconnectToken(ctx: *anyopaque, address: []const u8, token: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
-    self.notify(self.on_reconnect_token, &.{token});
+    self.notify(self.on_reconnect_token, &.{ address, token });
 }
 
 fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void {
@@ -249,20 +250,22 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_start(
     return @bitCast(@as(u64, @intFromPtr(handle)));
 }
 
-/// connect(core: Long, url: String, reconnectToken: String?)
+/// connect(core: Long, url: String, reconnectTokens: String?)
+/// `reconnectTokens`: what the app kept for the remote, a JSON object of the address that
+/// issued each token (`rex/Tokens.zig`).
 export fn Java_io_github_yhzion_velo_core_VeloCore_connect(
     env: Env,
     _: c.jclass,
     handle: c.jlong,
     url: c.jstring,
-    reconnect_token: c.jstring,
+    reconnect_tokens: c.jstring,
 ) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
     const url_text = Text.init(env, url) orelse return;
     defer url_text.deinit();
-    const token_text: ?Text = if (reconnect_token == null) null else Text.init(env, reconnect_token);
-    defer if (token_text) |text| text.deinit();
-    self.core.connect(url_text.bytes, if (token_text) |text| text.bytes else null);
+    const tokens_text: ?Text = if (reconnect_tokens == null) null else Text.init(env, reconnect_tokens);
+    defer if (tokens_text) |text| text.deinit();
+    self.core.connect(url_text.bytes, if (tokens_text) |text| text.bytes else null);
 }
 
 /// requestState(core: Long)
@@ -941,6 +944,20 @@ export fn Java_io_github_yhzion_velo_TailnetNative_get200(
     const body = tailnet.get200(gpa, url_z, std.math.cast(u31, timeout_ms) orelse return null) orelse return null;
     defer gpa.free(body);
     return jni.newString(gpa, env, body);
+}
+
+/// candidatePorts(scheme: String): IntArray?  The ports a locator of the scheme that names
+/// none is tried on, first to last (net/Ports.zig); none for another scheme. Null without
+/// memory. The tailnet sweep asks them in turn (Tailnet.kt).
+export fn Java_io_github_yhzion_velo_TailnetNative_candidatePorts(env: Env, _: c.jclass, scheme: c.jstring) callconv(.c) c.jintArray {
+    const scheme_text = Text.init(env, scheme) orelse return null;
+    defer scheme_text.deinit();
+    const found = net_ports.ofScheme(scheme_text.bytes);
+    var ints: [net_ports.max]c.jint = undefined;
+    for (found, 0..) |port, i| ints[i] = @intCast(port);
+    const out = env.*.*.NewIntArray.?(env, @intCast(found.len)) orelse return null;
+    env.*.*.SetIntArrayRegion.?(env, out, 0, @intCast(found.len), &ints);
+    return out;
 }
 
 // ---- io.github.yhzion.velo.SshNative: the process-wide SSH pool (sys/ssh.zig) ----

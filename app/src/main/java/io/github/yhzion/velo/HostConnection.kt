@@ -68,8 +68,8 @@ class CoreEnv(
 
 /**
  * One native core connected to one remote ([url]), mirroring its published state into Compose.
- * Keeps the remote's reconnect token and last session in [CoreEnv.store]. The core retries by
- * itself, so a remote that was off connects when it comes back. All methods are main-thread only.
+ * Keeps the remote's reconnect tokens, by the address that issued each, and its last session in [CoreEnv.store].
+ * The core retries by itself, so a remote that was off connects when it comes back. All methods are main-thread only.
  *
  * With [waitForNode] the first dial waits until the app's node, which is starting, runs: a
  * dial before that goes out on the system network, where a tailnet name may not resolve, and
@@ -255,7 +255,7 @@ class HostConnection(
             synchronized(coreLock) {
                 if (!destroyed) {
                     dials++
-                    VeloCore.connect(core, url, env.store.token(url))
+                    VeloCore.connect(core, url, env.store.tokens(url))
                 }
             }
         }
@@ -891,8 +891,8 @@ class HostConnection(
         main.post { paneScreens.remove(tag)?.invoke(text.ifEmpty { null }) }
     }
 
-    override fun onReconnectToken(token: String) {
-        main.post { if (!destroyed) env.store.saveToken(url, token) }
+    override fun onReconnectToken(address: String, token: String) {
+        main.post { if (!destroyed) env.store.saveToken(url, address, token) }
     }
 
     override fun onError(code: String, message: String, fix: String) {

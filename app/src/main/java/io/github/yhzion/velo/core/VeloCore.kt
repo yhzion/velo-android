@@ -9,7 +9,12 @@ object VeloCore {
     }
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
-    @JvmStatic external fun connect(core: Long, url: String, reconnectToken: String?)
+    /**
+     * [reconnectTokens]: what the app kept for the remote, a JSON object of the address that issued each token
+     * (`native/src/rex/Tokens.zig`). An address that names no port is tried on more than one, and each gets the
+     * token its server issued.
+     */
+    @JvmStatic external fun connect(core: Long, url: String, reconnectTokens: String?)
     // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
     // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,
     // dialsWhenSshReady and reconnectingSince, which write the values as they cross (`SshQuestionPoll.wire`).
@@ -101,7 +106,8 @@ interface CoreListener {
      * False when the listener cannot read [json]: the core answers the request itself then.
      */
     fun onUrlOpen(json: String): Boolean
-    fun onReconnectToken(token: String)
+    /** The token the Rex server at [address] issued for this phone (its welcome): it is kept for that address. */
+    fun onReconnectToken(address: String, token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */
     fun onError(code: String, message: String, fix: String)
     /**
