@@ -177,6 +177,14 @@ class StartScreenTest {
         assertEquals(true, FoundNote.NothingFound.offersSearchAgain)
     }
 
+    @Test fun onTailscaleNothingFoundSaysToServeOverTheTailnetAndTurnOnCertificates() {
+        assertEquals("On the computer, run `rex server tailscale on`. The tailnet also needs MagicDNS and HTTPS certificates.", tailnetServerHint(""))
+    }
+
+    @Test fun onASelfHostedControlServerNothingFoundNamesTheTailnetListenerAndNoCertificates() {
+        assertEquals("On the computer, start the server with `rex server run --extra-listen tailnet://:7297`.", tailnetServerHint("https://hs.example:9443"))
+    }
+
     @Test fun theNodeIsNamedOnlyWhileItRunsWithAName() {
         val name = "velo.tailnet.example"
         val line = connectedAsLine(TailnetState.Running(name, listOf("192.0.2.40")))

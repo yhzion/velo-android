@@ -430,7 +430,6 @@ class OverviewGlobalGridTest {
         node.performTouchInput { down(middle); repeat(8) { advanceEventTime(16); moveBy(Offset(width / 12f, 0f)) }; up() }
         settle()
         assertEquals(emptyList<String>(), sent("closeWindow"))
-        assertEquals("no close waits for Undo", null, overview.undoName)
         // A tap shows its tab: one selectWindow names the session and the tab (D4), and the overview closes into it.
         ShadowVeloCore.commands.clear()
         compose.runOnIdle { overview.open() }
@@ -592,8 +591,12 @@ class OverviewGlobalGridTest {
         assertEquals("the overview closed on a3", 0f, overview.progress, 0f)
     }
 
-    /** A card the user closes in a grid of one column: the card below comes up into its place, and Undo brings it back there. */
-    @Test fun aCardClosedInAGridOfOneColumnLeavesItsPlaceToTheNext() {
+    /**
+     * A card the user closes in a grid of one column: its close is sent as the card is out of sight, with no wait for Undo
+     * (#631: the server keeps the tab, and the notice over the panes offers Undo Close), and the card below comes up into
+     * its place. A server that does not take the tab gives the place back.
+     */
+    @Test fun aCardClosedInAGridOfOneColumnIsSentAtOnceAndLeavesItsPlaceToTheNext() {
         val three = listOf("a1", "a2", "a3")
         val state = onA.copy(sessions = listOf(sessionA.copy(tabs = three.map { tab(it, shown = it == "a1") }), sessionB), windows = three.map(::window),
             window = "a1", focused = "block:a1")
@@ -603,11 +606,18 @@ class OverviewGlobalGridTest {
         settle()
         val stood = box(1).top
         val above = box(0).top
-        compose.runOnIdle { overview.dismiss("a2") { gone -> overview.closeLater(gone, "tab $gone") { true } } }
+        var closes = 0
+        compose.runOnIdle { overview.dismiss("a2") { gone -> overview.closeLater(gone, "tab $gone") { closes++; true } } }
+        // Sent as the card is out of sight: long before the four seconds the close used to wait for Undo.
+        repeat(30) { if (closes == 0) { compose.mainClock.advanceTimeBy(100); compose.waitForIdle() } }
+        assertEquals("the close was sent at once", 1, closes)
         settle()
         assertEquals("a3 came up into a2's place", stood, box(1).top, 0.5f)
         assertEquals("a1 stays where it was", above, box(0).top, 0.5f)
-        compose.runOnIdle { overview.undoClose() }
+        assertEquals(setOf("a2"), overview.closingTabs())
+        // The server does not take the tab: the card comes back into its place.
+        settle(2_500)
+        assertEquals(emptySet<String>(), overview.closingTabs())
         settle()
         assertEquals("a2 is back in its place", stood, box(1).top, 0.5f)
         assertEquals(above, box(0).top, 0.5f)

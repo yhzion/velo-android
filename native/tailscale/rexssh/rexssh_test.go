@@ -421,7 +421,12 @@ func TestHostKeyChangedRefusesWithoutAsking(t *testing.T) {
 	if len(qs) != 1 {
 		t.Fatalf("questions = %+v, want only the host key question", qs)
 	}
+	loginID := qs[0].LoginID
+	if loginID <= 0 {
+		t.Fatalf("host key question has invalid login ID %d", loginID)
+	}
 	want := Question{
+		LoginID:     loginID,
 		Kind:        "hostkey",
 		Target:      srv.locator(),
 		Text:        fmt.Sprintf("127.0.0.1:%d", srv.port),
@@ -643,17 +648,91 @@ func TestTimingsMatchTheDesktop(t *testing.T) {
 	}
 }
 
+// A synthetic transport: a session open is observable, but no channel or command can run.
+type installProbe struct {
+	ssh.Conn
+	opens int
+}
+
+var errInstallProbe = errors.New("synthetic session open")
+
+func (s *installProbe) OpenChannel(string, []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	s.opens++
+	return nil, nil, errInstallProbe
+}
+func (*installProbe) Close() error { return nil }
+
+func TestInstallKeyUsesOnlyAuthorizingLogin(t *testing.T) {
+	const locator = "ssh://tester@studio.invalid"
+	// Fixed SSH wire fixture (32 zero bytes), not a generated key pair.
+	const line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	p := NewPool("", func(context.Context, string, string) (net.Conn, error) {
+		panic("install dialed instead of using its existing login")
+	}, nil)
+	defer p.CloseAll()
+	attempt := func(id int64, want error) {
+		t.Helper()
+		if err := p.InstallKey(context.Background(), locator, id, line); !errors.Is(err, want) {
+			t.Fatalf("install for login %d: got %v, want %v", id, err, want)
+		}
+	}
+	attempt(41, ErrNoConnection)
+	if len(p.targets) != 0 {
+		t.Fatal("install created a target")
+	}
+	target, err := ParseTarget(locator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach := func(id int64) *installProbe {
+		probe := &installProbe{}
+		p.target(target).conn = &sshConn{client: &ssh.Client{Conn: probe}, loginID: id, done: make(chan struct{})}
+		return probe
+	}
+	first := attach(41)
+	attempt(41, errInstallProbe)
+	p.Forget(locator)
+	attempt(41, ErrNoConnection)
+	second := attach(42)
+	attempt(41, ErrNoConnection) // queued install, same locator but a replacement login
+	attempt(0, ErrNoConnection)
+	if first.opens != 1 || second.opens != 0 {
+		t.Fatalf("session opens: original %d, replacement %d", first.opens, second.opens)
+	}
+	attempt(42, errInstallProbe)
+	close(p.target(target).conn.done)
+	attempt(42, ErrNoConnection)
+	if second.opens != 1 {
+		t.Fatalf("replacement got %d opens, want only its own", second.opens)
+	}
+}
+
+// Existing SSH integration fixtures must explicitly establish a login before requesting an install.
+func fixtureLoginID(t *testing.T, p *Pool, locator string) int64 {
+	t.Helper()
+	target, err := ParseTarget(locator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := p.loggedIn(ctxFor(t, 10*time.Second), p.target(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.loginID
+}
+
 func TestInstallKeyAppendsOnce(t *testing.T) {
 	srv := newTestServer(t) // no rex: installing a key needs only the login
 	p := newTestPool(t, t.TempDir(), trusting())
 	useKey(t, p, srv)
+	loginID := fixtureLoginID(t, p, srv.locator())
 	_, line, err := GenerateKey("phone")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for range 2 {
-		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -680,7 +759,7 @@ func TestInstallKeyAppendsOnce(t *testing.T) {
 	}
 
 	// A line with options (command=, from=) would do more than authorize the key.
-	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), `command="echo hi" `+line); err == nil {
+	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, `command="echo hi" `+line); err == nil {
 		t.Fatal("a key line with options was installed")
 	}
 	if len(srv.Commands()) != 2 {
@@ -695,7 +774,7 @@ func TestInstallKeyAppendsOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(otherLine), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(sshDir, "authorized_keys")); string(b) != otherLine+"\n"+line+"\n" {
@@ -715,7 +794,7 @@ func TestInstallKeyAppendsOnce(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(there), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 			t.Fatal(err)
 		}
 		if b, _ := os.ReadFile(filepath.Join(sshDir, "authorized_keys")); string(b) != there {
@@ -734,7 +813,7 @@ func TestInstallKeyAppendsOnce(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(near), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 			t.Fatal(err)
 		}
 		if b, _ := os.ReadFile(filepath.Join(sshDir, "authorized_keys")); string(b) != near+line+"\n" {
@@ -746,7 +825,7 @@ func TestInstallKeyAppendsOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(odd), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(sshDir, "authorized_keys")); string(b) != odd+line+"\n" {
@@ -767,7 +846,7 @@ func TestRejectsLeadingDash(t *testing.T) {
 		if e := asError(t, err); e.Code != "malformed" {
 			t.Fatalf("%s: %+v, want malformed", locator, e)
 		}
-		if err := p.InstallKey(ctxFor(t, 5*time.Second), locator, "ssh-ed25519 AAAA"); asError(t, err).Code != "malformed" {
+		if err := p.InstallKey(ctxFor(t, 5*time.Second), locator, 1, "ssh-ed25519 AAAA"); asError(t, err).Code != "malformed" {
 			t.Fatalf("InstallKey %s: %v, want malformed", locator, err)
 		}
 	}
@@ -1366,11 +1445,12 @@ func TestUnansweredSessionOpenEnds(t *testing.T) {
 	p.probeTimeout = 300 * time.Millisecond
 	useKey(t, p, srv)
 	// Log in first (installing a key needs only the login), then go quiet.
+	loginID := fixtureLoginID(t, p, srv.locator())
 	_, line, err := GenerateKey("phone")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+	if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 		t.Fatal(err)
 	}
 	srv.set(func(s *testServer) { s.ignoreOpens = true })
@@ -1380,7 +1460,7 @@ func TestUnansweredSessionOpenEnds(t *testing.T) {
 		t.Fatalf("probe: %+v, want unreachable, took too long", e)
 	}
 	start := time.Now()
-	if err := p.InstallKey(ctxFor(t, 500*time.Millisecond), srv.locator(), line); err == nil {
+	if err := p.InstallKey(ctxFor(t, 500*time.Millisecond), srv.locator(), loginID, line); err == nil {
 		t.Fatal("InstallKey worked on a host that answers no channel open")
 	}
 	if d := time.Since(start); d > 3*time.Second {
@@ -1408,12 +1488,13 @@ func TestSessionLimitIsWaitedOut(t *testing.T) {
 		t.Fatal("the host refused no session: the test did not reach its limit")
 	}
 
+	loginID := fixtureLoginID(t, p, srv.locator())
 	_, line, err := GenerateKey("phone")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // the second right after the first one's session
-		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), line); err != nil {
+		if err := p.InstallKey(ctxFor(t, 10*time.Second), srv.locator(), loginID, line); err != nil {
 			t.Fatalf("InstallKey: %v", err)
 		}
 	}
@@ -2557,7 +2638,7 @@ func TestEndpointKeysOfAnotherCaseAreReadInLowerCase(t *testing.T) {
 			"ssh://rex@Studio.Example":    "/run/studio.sock",
 			"ssh://rex@Both.example:2222": "/run/upper.sock",
 			"ssh://rex@both.example:2222": "/run/lower.sock",
-			"not a target":              "/run/other.sock",
+			"not a target":                "/run/other.sock",
 		},
 		Refused: map[string]int64{"ssh://rex@Studio.Example": now.Add(-time.Hour).Unix()},
 	}
@@ -2583,7 +2664,7 @@ func TestEndpointKeysOfAnotherCaseAreReadInLowerCase(t *testing.T) {
 	want := map[string]string{
 		"ssh://rex@studio.example":    "/run/studio.sock",
 		"ssh://rex@both.example:2222": "/run/lower.sock",
-		"not a target":              "/run/other.sock",
+		"not a target":                "/run/other.sock",
 	}
 	if !maps.Equal(got.SSHSockets, want) {
 		t.Errorf("the file's sockets after the load: %v, want %v", got.SSHSockets, want)

@@ -12,15 +12,16 @@
 //! has not returned drops the handle without closing the node.
 const std = @import("std");
 const jni = @import("jni.zig");
-const Dialer = @import("../net/Conn.zig").Dialer;
+const conn_mod = @import("../net/Conn.zig");
+const Dialer = conn_mod.Dialer;
 const endpoint = @import("../net/Endpoint.zig");
 
 const Sd = c_int;
 
 /// How long a Running status counts as evidence for dialing through the node.
 const running_fresh_ms = 5_000;
-/// Bound of one dial through the node.
-const dial_timeout_ms = 10_000;
+/// The longest a dial through the node takes (`net/Conn.zig` asks for no more).
+const dial_timeout_ms: u32 = conn_mod.dial_timeout_ms;
 
 /// libtailscale's C API (tailscale.h) plus native/tailscale/android.go.
 const Api = struct {
@@ -191,8 +192,8 @@ pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
     return out.toOwnedSlice();
 }
 
-/// GET `url` (https://… on the tailnet) through the node. The body when the answer is
-/// 200, else null. Caller frees.
+/// GET `url` (http or https, on the tailnet) through the node. The body when the answer
+/// is 200, else null. Caller frees.
 pub fn get200(gpa: std.mem.Allocator, url: [:0]const u8, timeout_ms: u31) ?[]u8 {
     const sd = current(.traffic) orelse return null;
     var status: c_int = 0;
@@ -221,15 +222,16 @@ pub fn runningNode() ?Sd {
     return sd;
 }
 
-fn dial(_: ?*anyopaque, host: []const u8, port: u16) anyerror!?std.posix.fd_t {
-    // Through the node only while it is Running. The dial is bounded by `dial_timeout_ms`.
+fn dial(_: ?*anyopaque, host: []const u8, port: u16, timeout_ms: u32) anyerror!?std.posix.fd_t {
+    // Through the node only while it is Running. The dial gives up after `timeout_ms`,
+    // and never takes longer than `dial_timeout_ms`.
     const sd = runningNode() orelse return null;
 
     var addr_buf: [std.Io.net.HostName.max_len + 10]u8 = undefined;
     const addr = endpoint.joinHostPort(&addr_buf, host, port) catch return error.UnknownHostName;
     var fd: c_int = -1;
     const a = api.?;
-    if (a.dial_timeout(sd, addr, dial_timeout_ms, &fd) != 0) {
+    if (a.dial_timeout(sd, addr, @intCast(@min(timeout_ms, dial_timeout_ms)), &fd) != 0) {
         var buf: [256]u8 = undefined;
         jni.log(.warn, "tailnet: dial {s}: {s}", .{ addr, a.lastError(sd, &buf) });
         return error.TailnetDialFailed;

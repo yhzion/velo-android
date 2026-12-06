@@ -59,7 +59,7 @@ func TestCallsBeforeInitReturnEPERM(t *testing.T) {
 	if rc := e.ForgetSocket("ssh://me@h"); rc != int(syscall.EPERM) {
 		t.Errorf("ForgetSocket: rc %d", rc)
 	}
-	if rc := e.InstallKey("ssh://me@h", "ssh-ed25519 AAAA", time.Second); rc != int(syscall.EPERM) {
+	if rc := e.InstallKey("ssh://me@h", 1, "ssh-ed25519 AAAA", time.Second); rc != int(syscall.EPERM) {
 		t.Errorf("InstallKey: rc %d", rc)
 	}
 	if rc := e.Forget("ssh://me@h"); rc != int(syscall.EPERM) {
@@ -260,13 +260,11 @@ func keysJSON(t *testing.T, keys ...[]byte) []byte {
 func TestInstallKeyAndForgetCodes(t *testing.T) {
 	e := New(nil)
 	e.Init(t.TempDir())
-	if rc := e.InstallKey("ssh://h", "ssh-ed25519 AAAA", time.Second); rc != int(syscall.EINVAL) {
+	if rc := e.InstallKey("ssh://h", 1, "ssh-ed25519 AAAA", time.Second); rc != int(syscall.EINVAL) {
 		t.Errorf("InstallKey without a user: %d", rc)
 	}
-	_, line, _ := GenerateKey("")
-	host, port := closedPort(t)
-	if rc := e.InstallKey("ssh://me@"+host+":"+strconv.Itoa(port), line, 5*time.Second); rc != int(syscall.EIO) {
-		t.Errorf("InstallKey on a closed port: %d, want EIO", rc)
+	if rc := e.InstallKey("ssh://me@h.invalid", 1, "unused", time.Second); rc != int(syscall.ENOTCONN) {
+		t.Errorf("InstallKey without its login: %d, want ENOTCONN", rc)
 	}
 	if rc := e.Forget("ssh://h"); rc != int(syscall.EINVAL) {
 		t.Errorf("Forget without a user: %d", rc)

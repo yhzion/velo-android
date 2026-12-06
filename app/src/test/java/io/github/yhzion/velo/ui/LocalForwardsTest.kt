@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.core.ForwardInfo
+import io.github.yhzion.velo.core.UiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -157,5 +158,35 @@ class LocalForwardsTest {
         assertEquals(0, opened)
         shown.open()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun aPortAListensOnGoesThroughTheForwardQuestionAsATappedLinkDoes() {
+        val link = portLink(8765)
+        // The link a tap on `localhost:8765` would make, opened at the root of the port on the phone's forward.
+        assertEquals("http://localhost:8765", link.url)
+        assertEquals("localhost", link.remoteHost)
+        assertEquals("http://localhost:41000", link.onPhone(41000))
+        var forwarded = 0
+        val question = forwardTap(link, hidden = false, forwards = emptyList(), remote = "workstation", source = ForwardPortSource.Listener) { forwarded++ }!!
+        assertEquals("Forward port 8765?", question.title)
+        assertEquals(
+            "http://localhost:8765\n\nA program in this pane listens on this port. To open it, Velo forwards port 8765 of workstation to this phone. " +
+                "While the forward is open, apps on this phone can reach that port of workstation. It stays open until you stop it in Settings → Remotes.",
+            question.text,
+        )
+        assertEquals("Forward", question.confirm)
+        assertEquals(0, forwarded)
+        question.open()
+        assertEquals(1, forwarded)
+    }
+
+    @Test
+    fun forwardPortNeedsAServerOfTheRevisionThatHasTunnels() {
+        assertTrue(UiState(status = "connected", controlApiRevision = 14).canForwardPorts())
+        assertTrue(UiState(status = "connected", controlApiRevision = 22).canForwardPorts())
+        // A server before revision 14 has no tunnel blocks, and a remote that is not connected names no revision.
+        assertFalse(UiState(status = "connected", controlApiRevision = 13).canForwardPorts())
+        assertFalse(UiState(status = "connected").canForwardPorts())
     }
 }

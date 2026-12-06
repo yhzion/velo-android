@@ -427,8 +427,8 @@ class RuleWrapperOrderTest {
          * What there is now, exactly: a number that differs means the files are no longer read as they were, or a call,
          * a wrapper or an object was added or removed, and then the one who did changes the number with it.
          */
-        const val CALLS = 86
-        const val SWAPS = 304
+        const val CALLS = 85
+        const val SWAPS = 305
         const val OBJECTS = 18
         const val OVERRIDES = 53
 
@@ -458,7 +458,8 @@ class RuleWrapperOrderTest {
             "ReorderNative.slot:heights" to listOf("FloatArray(rows.size) { rows[it].height }"),
             "ReorderNative.within:tops" to listOf("FloatArray(rows.size) { rows[it].top }"),
             "ReorderNative.within:heights" to listOf("FloatArray(rows.size) { rows[it].height }"),
-            "SshNative.installKey:locator" to listOf("target"),
+            "SshNative.installKeyForLogin:locator" to listOf("target"),
+            "TailnetNative.start:controlUrl" to listOf("origin"),
             "VeloCore.key:metaState" to listOf("meta"),
             "VeloCore.paneSurface:surface" to listOf("s", "null"),
             "VeloCore.paneSurface:widthPx" to listOf("w", "0"),

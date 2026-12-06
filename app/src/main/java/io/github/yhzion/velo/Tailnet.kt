@@ -2,6 +2,7 @@ package io.github.yhzion.velo
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.InetAddresses
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -11,7 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.Remote
+import io.github.yhzion.velo.core.hostKey
+import io.github.yhzion.velo.core.remoteHost
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.core.usableUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -54,10 +58,16 @@ sealed interface TailnetState {
 /** A Rex server found on the tailnet: its machine [name] and the [url] to reach it. */
 data class DiscoveredServer(val name: String, val url: String)
 
-/** An online tailnet peer: its machine [name] and MagicDNS [dns] name (no trailing dot). */
-data class TailnetPeer(val name: String, val dns: String)
+/**
+ * An online tailnet peer: its machine [name] and MagicDNS [dns] name (no trailing dot), and its [ips] on the tailnet
+ * (`TailscaleIPs`), as a status lists them.
+ */
+data class TailnetPeer(val name: String, val dns: String, val ips: List<String> = emptyList(), val uniqueHostName: Boolean = true)
 
-/** JNI bridge to the process-wide node (native/src/sys/tailnet.zig). Calls block. */
+/**
+ * JNI bridge to the process-wide node (native/src/sys/tailnet.zig) and to the ports an address without one is
+ * tried on (native/src/net/Ports.zig). Calls block.
+ */
 object TailnetNative {
     init {
         System.loadLibrary("velocore")
@@ -73,6 +83,11 @@ object TailnetNative {
     @JvmStatic external fun statusJson(): String
     /** The body of a 200 answer to GET [url] through the node, else null. */
     @JvmStatic external fun get200(url: String, timeoutMs: Int): String?
+    /**
+     * The ports an address of [scheme] without a port is tried on, first to last; none for another scheme.
+     * Null without memory.
+     */
+    @JvmStatic external fun candidatePorts(scheme: String): IntArray?
 }
 
 /**
@@ -86,6 +101,18 @@ object Tailnet {
         private set
     var discovered by mutableStateOf<List<DiscoveredServer>>(emptyList())
         private set
+    /**
+     * Hosts of disconnected remotes. Checked just before each probe, including in a sweep already under way.
+     * The main thread writes; the sweeper reads.
+     */
+    @Volatile internal var quietMachines: Set<String> = emptySet()
+        private set
+
+    /** Main thread: the machines of the [remotes] the user disconnected are not probed until they are connected again. */
+    fun quiet(remotes: List<Remote>) {
+        quietMachines = remotes.mapNotNullTo(mutableSetOf()) { if (it.disconnected) remoteHost(it.url)?.let(::machineKey) else null }
+    }
+
     /**
      * How many sweeps have ended since the node last started or stopped, whatever they found (a
      * sweep that failed counts). 0 means nothing is known yet about who is on the tailnet.
@@ -134,6 +161,12 @@ object Tailnet {
     private val sweeper = Executors.newSingleThreadExecutor { Thread(it, "tailnet-sweep") }
     /** Bumped by start and stop: status reads of an older run stop and are not published. */
     private val generation = AtomicInteger()
+    /**
+     * The control server the node of the current [generation] runs with ("" is Tailscale's own).
+     * Worker thread only: [startStoppedNode] sets it and [sweep] reads it, since what a sweep
+     * asks for a peer depends on it ([rexOn]).
+     */
+    private var nodeControlUrl = ""
     private val stateListeners = mutableListOf<(was: TailnetState, now: TailnetState) -> Unit>()
     @Volatile private var lastSweepMs = 0L
     /** A sweep is probing; set by the thread that starts one (compareAndSet), cleared when it ends. */
@@ -272,8 +305,7 @@ object Tailnet {
         val savedOrigin = if (marker.exists()) marker.readText() else ""
         if (controlOrigin(origin) != origin || savedOrigin != origin) LogoutFailure.Origin
         else {
-            restoreLogoutCheckpoint(dir)
-            TailnetNative.start(dir.path, hostname, origin, logoutOnly = true)?.let { LogoutFailure.Control }
+            startPreparedNode(dir, hostname, origin, logoutOnly = true)?.let { LogoutFailure.Control }
         }
     } catch (_: IOException) {
         LogoutFailure.Storage
@@ -299,19 +331,27 @@ object Tailnet {
         return false
     }
 
+    /** Worker only, after validating the origin. Both start modes use the same native setup. */
+    private fun startPreparedNode(dir: File, hostname: String, origin: String, logoutOnly: Boolean): String? {
+        prepareTailnetDir(dir, origin)
+        restoreLogoutCheckpoint(dir)
+        return TailnetNative.start(dir.path, hostname, origin, logoutOnly)
+    }
+
     /** On the serial worker with the old node closed. Invalid saved settings fail closed. */
     private fun startStoppedNode(dir: File, hostname: String, controlUrl: String, gen: Int) {
         if (gen != generation.get()) return
         val origin = controlOrigin(controlUrl)
         val failed = if (origin == null) ControlUrlError else try {
-            prepareTailnetDir(dir, origin)
-            restoreLogoutCheckpoint(dir)
-            TailnetNative.start(dir.path, hostname, origin, logoutOnly = false)?.let { "Could not start the node." }
+            startPreparedNode(dir, hostname, origin, logoutOnly = false)?.let { "Could not start the node." }
         } catch (_: IOException) {
             "Could not prepare the node's state directory."
         }
         if (failed != null) main.post { if (generation.get() == gen) publish(TailnetState.Error(failed)) }
-        else readStatus(gen, origin!!, loggedInBefore = false)
+        else {
+            nodeControlUrl = origin!!
+            readStatus(gen, origin, loggedInBefore = false)
+        }
     }
 
     /** Sweep the tailnet for Rex servers now (the sidebar opened), unless one ran in the last few seconds. */
@@ -343,18 +383,24 @@ object Tailnet {
         worker.schedule({ readStatus(gen, controlUrl, loggedIn) }, delay, TimeUnit.MILLISECONDS)
     }
 
-    /** Probe the online peers of [statusText] for Rex servers, off the worker. */
+    /**
+     * Probe the online peers of [statusText] for Rex servers ([rexOn]), off the worker.
+     * Every probe is a GET through the node ([TailnetNative.get200]).
+     */
     private fun sweep(gen: Int, statusText: String) {
         if (!sweeping.compareAndSet(false, true)) return
         lastSweepMs = System.currentTimeMillis()
         main.post { if (generation.get() == gen) searching = true }
         val peers = parsePeers(statusText)
+        val controlUrl = nodeControlUrl
         sweeper.execute {
             try {
+                // 443 first; 7297 only when 443 did not answer with Rex's protocol reference.
+                val ports = TailnetNative.candidatePorts("https")?.toList().orEmpty()
                 val found = peers.mapNotNull { peer ->
-                    val url = "https://${peer.dns}"
-                    val body = TailnetNative.get200("$url/llms.txt", PROBE_TIMEOUT_MS)
-                    if (body != null && isRexLlmsTxt(body)) DiscoveredServer(peer.name, url) else null
+                    // Asked of each peer as it is probed, not when the sweep was planned: a remote disconnected meanwhile (#630).
+                    if (!probed(peer, quietMachines)) return@mapNotNull null
+                    rexOn(peer, ports, PROBE_TIMEOUT_MS, controlUrl) { url, timeout -> TailnetNative.get200(url, timeout) }
                 }
                 Log.i(TAG, "sweep: ${peers.size} online peers, Rex on ${found.map { it.name }}")
                 // One sweep at a time, and a sweep of an older node (generation) never publishes.
@@ -464,11 +510,27 @@ fun parsePeers(text: String): List<TailnetPeer> {
     val root = runCatching { statusJson.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyList()
     val status = root["status"] as? JsonObject ?: root
     val peers = status["Peer"] as? JsonObject ?: return emptyList()
+    // HostName is a fallback, not the (uniquified) MagicDNS name. Count all peers,
+    // including offline ones, so going offline cannot transfer their alias to another peer.
+    val names = mutableSetOf<String>()
+    val ambiguous = mutableSetOf<String>()
+    for (value in peers.values) {
+        val peer = value as? JsonObject ?: continue
+        val host = peer.string("HostName")?.let(::machineKey)
+        val dns = peer.string("DNSName")?.let(::machineKey)
+        val short = dns?.substringBefore('.')
+        fun record(key: String?) { if (!key.isNullOrEmpty() && !names.add(key)) ambiguous += key }
+        record(dns)
+        if (short != dns) record(short)
+        if (host != dns && host != short) record(host)
+    }
     return peers.values.mapNotNull { p ->
         val peer = p as? JsonObject ?: return@mapNotNull null
         if ((peer["Online"] as? JsonPrimitive)?.booleanOrNull != true) return@mapNotNull null
         val dns = peer.string("DNSName")?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        TailnetPeer(peer.string("HostName")?.takeIf { it.isNotEmpty() } ?: dns.substringBefore('.'), dns)
+        val ips = (peer["TailscaleIPs"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val name = peer.string("HostName")?.takeIf { it.isNotEmpty() } ?: dns.substringBefore('.')
+        TailnetPeer(name, dns, ips, uniqueHostName = machineKey(name) !in ambiguous)
     }.sortedBy { it.name.lowercase() }
 }
 
@@ -484,6 +546,53 @@ internal enum class LogoutFailure(val caption: String) {
 }
 
 internal fun logoutFailedState(reason: LogoutFailure) = TailnetState.Error("Log out failed: ${reason.caption}")
+
+/**
+ * 7297: the port Tailscale Serve publishes a Rex server on by default, the second one an address without a port is
+ * tried on (`TailnetNative.candidatePorts`), and the port of Rex's tailnet listener
+ * (`rex server run --extra-listen tailnet://:7297`), which serves plain HTTP.
+ */
+private const val REX_TAILNET_PORT = 7297
+
+/**
+ * Whether the node's control server is one its owner runs (Headscale), not Tailscale's own: the
+ * selected control origin is not empty ([controlOrigin] leaves tsnet's default for an empty one).
+ * The sweep ([rexOn]) and the start screen's hint (`tailnetServerHint`) read the same signal.
+ */
+fun isSelfHostedControl(controlUrl: String): Boolean = controlUrl.isNotEmpty()
+
+/**
+ * The Rex server on [peer], if one of its addresses answers within [budgetMs], all of them together: each is
+ * asked in turn for `/llms.txt` ([get200]: the body of a 200 answer, else null, after waiting at most the time it
+ * is given), and the first that answers with Rex's protocol reference is the server. Over HTTPS first, on the
+ * core's [ports] (`TailnetNative.candidatePorts`): the first port is the one the address has without naming any; a
+ * later one is named in the server's url, as an address that names a port is used as it is. Last, and only on a
+ * self-hosted control server ([isSelfHostedControl] of [controlUrl]), `http://<name>` on port [REX_TAILNET_PORT]:
+ * that server issues no HTTPS certificates, so a peer there cannot serve `https://<name>`, and Rex's tailnet
+ * listener serves plain HTTP instead. An address that says nothing is waited for at most half the budget while
+ * another follows, as the core waits for an address (`native/src/net/Reach.zig`); the last one gets what is left.
+ * A peer that answers nothing on every address takes one budget, as on one before. [elapsed] is the clock, in ms.
+ */
+internal fun rexOn(
+    peer: TailnetPeer,
+    ports: List<Int>,
+    budgetMs: Int,
+    controlUrl: String = "",
+    elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
+    get200: (url: String, timeoutMs: Int) -> String?,
+): DiscoveredServer? {
+    val addresses = ports.mapIndexed { index, port -> if (index == 0) "https://${peer.dns}" else "https://${peer.dns}:$port" } +
+        (if (isSelfHostedControl(controlUrl)) listOf("http://${peer.dns}:$REX_TAILNET_PORT") else emptyList())
+    val start = elapsed()
+    for ((index, url) in addresses.withIndex()) {
+        val left = budgetMs - (elapsed() - start)
+        if (left <= 0) break
+        val wait = if (index + 1 < addresses.size) minOf(left, budgetMs / 2L) else left
+        val body = get200("$url/llms.txt", wait.toInt()) ?: continue
+        if (isRexLlmsTxt(body)) return DiscoveredServer(peer.name, url)
+    }
+    return null
+}
 
 /**
  * Whether to sweep now: only on a Running node whose network Android does not withhold
@@ -507,8 +616,29 @@ fun redialOn(was: TailnetState, now: TailnetState): Redial = when {
     else -> Redial.None
 }
 
-/** The servers that are not a [saved] remote yet, however a URL is spelled: "Found on tailnet". */
-fun notYetRows(found: List<DiscoveredServer>, saved: List<Remote>): List<DiscoveredServer> =
-    found.filter { remoteWithUrl(saved, it.url) == null }
+/**
+ * The servers that are not a [saved] remote yet, however a URL is spelled: "Found on tailnet". An `https` address
+ * that names no port and the same address with `:443` typed, which stays in a saved one (#632), are one machine here.
+ */
+fun notYetRows(found: List<DiscoveredServer>, saved: List<Remote>): List<DiscoveredServer> {
+    fun key(url: String): String {
+        val address = usableUrl(url) ?: url
+        return hostKey(if (address.startsWith("https://")) usableUrl("$address:443") ?: address else address)
+    }
+    val savedKeys = saved.map { key(it.url) }.toSet()
+    return found.filter { key(it.url) !in savedKeys }
+}
+
+/** One comparison key for a DNS name or literal address. Parsing IPv6 numerically never does DNS. */
+private fun machineKey(host: String): String {
+    val bare = host.removeSurrounding("[", "]").trimEnd('.').lowercase()
+    return if (':' in bare && InetAddresses.isNumericAddress(bare)) InetAddresses.parseNumericAddress(bare).hostAddress ?: bare else bare
+}
+
+internal fun probed(peer: TailnetPeer, quietMachines: Set<String>): Boolean {
+    if (quietMachines.isEmpty()) return true
+    fun quiet(name: String) = machineKey(name) in quietMachines
+    return !quiet(peer.dns) && !quiet(peer.dns.substringBefore('.')) && !(peer.uniqueHostName && quiet(peer.name)) && peer.ips.none(::quiet)
+}
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

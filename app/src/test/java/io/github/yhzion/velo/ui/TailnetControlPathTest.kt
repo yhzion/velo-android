@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
+import io.github.yhzion.velo.DiscoveredServer
 import io.github.yhzion.velo.FakeKeySoundCore
 import io.github.yhzion.velo.PerProcess
 import io.github.yhzion.velo.Settings
@@ -55,13 +56,16 @@ class TailnetControlPathTest {
     @Before fun resetRecording() = RecordingNode.reset()
 
     // Status polls run on a real worker and post to Robolectric's paused main looper.
-    private fun awaitNode(done: () -> Boolean) {
-        compose.waitUntil(8_000) {
+    private fun awaitNode(timeoutMs: Long = 8_000, done: () -> Boolean) {
+        compose.waitUntil(timeoutMs) {
             shadowOf(Looper.getMainLooper()).idle()
             compose.waitForIdle()
             done()
         }
     }
+
+    /** Until a sweep of the current node has ended. One starts by itself once a minute only, so this keeps asking (at most one runs per 5 s). */
+    private fun awaitSweep() = awaitNode(15_000) { Tailnet.sweepSoon(); Tailnet.sweepsFinished > 0 }
 
     @Test fun loginCardReplacesPendingDefaultPageAndEveryRestartKeepsTheChosenServer() {
         val origin = "https://hs.example:9443"
@@ -501,6 +505,40 @@ class TailnetControlPathTest {
         }
     }
 
+    @Test fun aSelfHostedNodeFindsRexAtItsTailnetListenerAndADefaultNodeAsksHttpsOnly() {
+        val peer = "peer.hs.example"
+        val browser = object : UriHandler { override fun openUri(uri: String) {} }
+        prefs.edit().putString("tailnetControlUrl", "https://hs.example").putBoolean("tailnet", true).apply()
+        RecordingNode.running = true
+        RecordingNode.refuseLogout = false
+        RecordingNode.logoutGate = null
+        RecordingNode.onlinePeer = "$peer."
+        RecordingNode.gets.clear()
+        val app = controller()
+        try {
+            // A self-hosted control server issues no HTTPS certificates: nothing answers there, Rex does at its tailnet listener.
+            awaitSweep()
+            assertEquals(listOf("https://$peer/llms.txt", "https://$peer:7297/llms.txt", "http://$peer:7297/llms.txt"), RecordingNode.gets.toList())
+            assertEquals(listOf(DiscoveredServer("peer", "http://$peer:7297")), Tailnet.discovered)
+            // Servers change by logging out, which restarts the node, then choosing one: Tailscale's own here.
+            compose.runOnIdle { app.logoutTailnet() }
+            awaitNode { Tailnet.state is TailnetState.NeedsLogin && !app.settings.tailnetControlLocked }
+            compose.runOnIdle {
+                app.logInToTailnet(browser, "")
+                RecordingNode.running = true
+                RecordingNode.gets.clear()
+            }
+            awaitSweep()
+            assertEquals("", RecordingNode.starts.last().third)
+            // Rex would answer at the tailnet listener here too, but it is not asked.
+            assertEquals(listOf("https://$peer/llms.txt", "https://$peer:7297/llms.txt"), RecordingNode.gets.toList())
+            assertEquals(emptyList<DiscoveredServer>(), Tailnet.discovered)
+        } finally {
+            RecordingNode.onlinePeer = null
+            compose.runOnIdle { app.destroy(); Tailnet.stop() }
+        }
+    }
+
     @Test fun completionCannotUnlockAnotherOriginOrALaterLoginAtTheSameOrigin() {
         val s = Settings(prefs)
         val origin = "https://hs.example"
@@ -550,12 +588,18 @@ class RecordingNode {
         @Volatile var running = false
         @Volatile var startingReads = 0
         @Volatile var startError: String? = null
+        /** Every discovery GET (`get200`) the node was asked for, in order. */
+        val gets = CopyOnWriteArrayList<String>()
+        /** While running, the status lists one online peer with this DNS name (with its trailing dot). */
+        @Volatile var onlinePeer: String? = null
         @Volatile var refuseLogout = false
         @Volatile var logoutGate: CountDownLatch? = null
         @Volatile var statusGate: CountDownLatch? = null
         @Volatile var statusOverride: String? = null
         fun reset() {
             starts.clear()
+            gets.clear()
+            onlinePeer = null
             operations.clear()
             logoutOnlyStarts.clear()
             store = null
@@ -604,9 +648,19 @@ class RecordingNode {
                 return """{"status":{"BackendState":"Starting"}}"""
             }
             statusOverride?.let { return it }
-            if (running && !lostKeys) return """{"status":{"BackendState":"Running","Self":{"HostName":"phone"}}}"""
+            if (running && !lostKeys) {
+                val peer = onlinePeer ?: return """{"status":{"BackendState":"Running","Self":{"HostName":"phone"}}}"""
+                return """{"status":{"BackendState":"Running","Self":{"HostName":"phone"},"Peer":{"peer":{"HostName":"peer","DNSName":"$peer","Online":true}}}}"""
+            }
             val origin = starts.last().third.ifEmpty { "https://login.tailscale.com" }
             return """{"status":{"BackendState":"NeedsLogin","AuthURL":"$origin/register/sample"}}"""
         }
+        /** Nothing serves HTTPS; Rex answers at its tailnet listener, plain HTTP on port 7297. */
+        @JvmStatic @Implementation fun get200(url: String, timeoutMs: Int): String? {
+            gets += url
+            return if (url.startsWith("http://") && url.endsWith(":7297/llms.txt")) "# Rex\n" else null
+        }
+        /** The core's port list: 443, then 7297. */
+        @JvmStatic @Implementation fun candidatePorts(scheme: String): IntArray? = intArrayOf(443, 7297)
     }
 }

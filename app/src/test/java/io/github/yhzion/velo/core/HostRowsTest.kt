@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -38,7 +39,7 @@ class HostRowsTest {
 
     @Test
     fun aRemovedRemoteSavedAgainIsOneRow() {
-        val again = Remote("remote:m2", "mac again", "Lab-Laptop.tailnet.example:443/")
+        val again = Remote("remote:m2", "mac again", "Lab-Laptop.Tailnet.Example/")
 
         assertEquals(listOf(workstation, again), remoteRows(listOf(workstation, again), removed = mac, before = emptySet()))
     }
@@ -48,9 +49,10 @@ class HostRowsTest {
         val saved = listOf(workstation, mac)
 
         assertEquals(workstation, remoteWithUrl(saved, "https://workstation.tailnet.example"))
-        assertEquals(workstation, remoteWithUrl(saved, "WORKSTATION.tailnet.example:443/"))
+        assertEquals(workstation, remoteWithUrl(saved, "Workstation.Tailnet.Example/"))
         assertEquals(workstation, remoteWithUrl(saved, "  https://Workstation.tailnet.example/llms.txt?x=1 "))
-        assertEquals(mac, remoteWithUrl(saved, "https://lab-laptop.tailnet.example:443"))
+        // A typed 443 is kept: an address with it is another remote, tried on that port alone.
+        assertNull(remoteWithUrl(saved, "https://lab-laptop.tailnet.example:443"))
         assertNull(remoteWithUrl(saved, "https://workstation2.tailnet.example"))
         assertNull(remoteWithUrl(saved, "https://workstation.tailnet.example.other.example"))
     }
@@ -65,21 +67,21 @@ class HostRowsTest {
     @Test
     fun normalizationVariantsAreOneMachine() {
         assertEquals("https://x.example", normalizeEndpoint("https://X.example"))
-        assertEquals("https://x.example", normalizeEndpoint("X.EXAMPLE:443"))
+        assertEquals("https://x.example:443", normalizeEndpoint("X.EXAMPLE:443"))
         assertEquals("https://x.example", normalizeEndpoint("HTTPS://x.example/"))
-        assertEquals(hostKey("https://x.example/rex"), hostKey("https://X.example:443/llms.txt"))
+        assertEquals(hostKey("https://x.example:443/rex"), hostKey("https://X.example:443/llms.txt"))
     }
 
     @Test
     fun theDesktopsLocatorFormsAreUsableAndNormalized() {
         assertEquals("https://workstation.example.net:8443", usableUrl("  HTTPS://Workstation.Example.net:8443/ "))
-        assertEquals("https://workstation.tailnet.example", usableUrl("https://workstation.tailnet.example:443"))
-        assertEquals("https://workstation.tailnet.example", usableUrl("  HTTPS://Workstation.tailnet.example:443/llms.txt?x=1#y\n"))
+        assertEquals("https://workstation.tailnet.example:443", usableUrl("https://workstation.tailnet.example:443"))
+        assertEquals("https://workstation.tailnet.example:443", usableUrl("  HTTPS://Workstation.tailnet.example:443/llms.txt?x=1#y\n"))
         assertEquals("https://workstation.example.net", usableUrl("workstation.example.net"))
         assertEquals("https://workstation.example.net:8443", usableUrl("workstation.example.net:8443"))
         assertEquals("https://198.51.100.29", usableUrl("https://198.51.100.29"))
         assertEquals("https://[2001:db8::1]:8443", usableUrl("https://[2001:DB8::1]:8443"))
-        assertEquals("https://[2001:db8::1]", usableUrl("https://[2001:db8::1]:443"))
+        assertEquals("https://[2001:db8::1]:443", usableUrl("https://[2001:db8::1]:443"))
         assertEquals("https://[2001:db8::1]", usableUrl("[2001:db8::1]"))
         assertEquals("http://127.0.0.1", usableUrl("http://127.0.0.1:80"))
         assertEquals("http://127.0.0.1:7890", usableUrl("http://127.0.0.1:7890"))
@@ -88,8 +90,10 @@ class HostRowsTest {
         assertEquals("/tmp/rex forward/server.sock", usableUrl("/tmp/rex forward/server.sock"))
         assertEquals("/tmp/rex.sock", usableUrl("  /tmp/rex.sock\n"))
         // A port is its number: the core reads `0443` as 443.
-        assertEquals("https://host", usableUrl("https://host:0443"))
+        assertEquals("https://host:443", usableUrl("https://host:0443"))
         assertEquals("https://" + "a".repeat(253), usableUrl("https://" + "a".repeat(253)))
+        // A typed port is kept: that address is used as it is.
+        assertEquals("https://studio.example.net:7297", usableUrl("studio.example.net:7297/"))
     }
 
     @Test
@@ -107,6 +111,23 @@ class HostRowsTest {
         assertEquals("studio", remoteLabel("http://studio.example:7890"))
         assertEquals("2001:db8::1", remoteLabel("https://[2001:db8::1]:8443"))
         assertEquals("Remote", remoteLabel("/"))
+    }
+
+    @Test
+    fun anAddressKeepsThePortItWasTypedWithAndOneWithoutAPortIsAnotherRemote() {
+        // Saved without a port, however it was spelled without one: its key, so its tokens, stay the same strings.
+        assertEquals("https://studio.tailnet.example", hostKey("studio.tailnet.example"))
+        assertEquals("studio", remoteLabel("https://studio.tailnet.example"))
+        // Typed with a port, 443 too, it is saved with it: another remote, whose address is used as it is.
+        assertEquals("https://studio.tailnet.example:443", hostKey("https://Studio.tailnet.example:443/"))
+        assertEquals("https://studio.tailnet.example:7297", hostKey("https://studio.tailnet.example:7297/"))
+        assertNotEquals(hostKey("https://studio.tailnet.example"), hostKey("https://studio.tailnet.example:443"))
+        assertNotEquals(hostKey("https://studio.tailnet.example:443"), hostKey("https://studio.tailnet.example:7297"))
+        assertEquals("studio", remoteLabel("https://studio.tailnet.example:7297"))
+        assertEquals("studio", remoteLabel("https://studio.tailnet.example:443"))
+        // http and ssh addresses mean their one port without naming it, as before.
+        assertEquals(hostKey("http://a.example"), hostKey("HTTP://A.example:80/"))
+        assertEquals("ssh://me@a.example", hostKey("ssh://me@A.Example:22"))
     }
 
     @Test

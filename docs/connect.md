@@ -10,7 +10,7 @@ You need a 64-bit ARM device running Android 11 or later and a computer running 
 
 Velo runs its own Tailscale node, so the phone needs no Tailscale app or VPN.
 
-The tailnet needs MagicDNS and HTTPS certificates. Its admin turns them on in the DNS page of the admin console: enable MagicDNS if it is off, then under **HTTPS Certificates** select **Enable HTTPS** (see [Enabling HTTPS](https://tailscale.com/kb/1153/enabling-https)). Each certificate goes into a public ledger, so the machine name of the server's node and the tailnet DNS name become public. Without MagicDNS and HTTPS certificates, Velo finds no server ("No computer that runs Rex was found on this tailnet."), and `rex server tailscale pair` fails. After step 1, `rex server status` on the computer shows an `https:` address under `tailscale:` when the tailnet is ready.
+On Tailscale, the tailnet needs MagicDNS and HTTPS certificates. Its admin turns them on in the DNS page of the admin console: enable MagicDNS if it is off, then under **HTTPS Certificates** select **Enable HTTPS** (see [Enabling HTTPS](https://tailscale.com/kb/1153/enabling-https)). Each certificate goes into a public ledger, so the machine name of the server's node and the tailnet DNS name become public. Without MagicDNS and HTTPS certificates, Velo finds no server ("No computer that runs Rex was found on this tailnet."), and `rex server tailscale pair` fails. After step 1, `rex server status` on the computer shows an `https:` address under `tailscale:` when the tailnet is ready.
 
 1. On the computer running Rex, run `rex server tailscale on`. The server then serves its API on your tailnet. The first time, it asks you to log in: the login link appears in the server log and in `rex server status`. The setting lasts until the server restarts; start the server with `--tailscale` to keep it. To let other members of the tailnet in too, run `rex server tailscale on --allow-tailnet-members`; to keep that, start the server with `--tailscale-allow-tailnet-members`. Every member the tailnet's access rules admit can then reach the server. A later plain `rex server tailscale on` turns members off again, so pass `--allow-tailnet-members` every time you run it.
 2. In Velo, tap **Log in to Tailscale** and log in once, in the browser, with the Tailscale account that owns the server's node. If the server lets other members in (step 1), a member logs in with their own account.
@@ -18,9 +18,11 @@ The tailnet needs MagicDNS and HTTPS certificates. Its admin turns them on in th
 
 Instead of step 3, you can scan the server's QR code. On the computer, run `rex server tailscale pair`. In Velo, choose **Add by QR code or address**, then **Scan QR code**. The code holds only the server's tailnet address, so the phone must be on the tailnet first (step 2).
 
-**Log in to Tailscale** and **Add by QR code or address** are on the start screen, which Velo shows only while no server is saved. After that, log in under **Settings → Remotes → Tailscale**, and add a server with **Add Remote…** in the sidebar or in **Settings → Remotes**. The sidebar also lists the servers found on the tailnet.
+**Log in to Tailscale** and **Add by QR code or address** are on the start screen, which Velo shows while no server is saved, or while you disconnected every saved server ([Disconnect a server](#disconnect-a-server)). After that, log in under **Settings → Remotes → Tailscale**, and add a server with **Add Remote…** in the sidebar or in **Settings → Remotes**. The sidebar also lists the servers found on the tailnet.
 
 To join Headscale or another self-hosted tailnet, open **Advanced** on the sign-in card and enter your HTTPS **Control server** address. Leave it empty for Tailscale. To change servers after signing in, log out first; turning the node off keeps its login.
+
+A self-hosted control server issues no HTTPS certificates, so on such a tailnet Velo finds a Rex server at its tailnet listener. Start the server with `rex server run --extra-listen tailnet://:7297`; it serves plain HTTP inside the tailnet. With Tailscale's own control server nothing changes: a server is found at its `https:` address only.
 
 ## By address
 
@@ -32,11 +34,14 @@ An address outside a tailnet needs no Tailscale login. A tailnet name such as `r
 
 | You type | Velo connects to |
 | --- | --- |
-| `rex.example.ts.net` | HTTPS on port 443: an address without a scheme is HTTPS |
+| `rex.example.ts.net` | HTTPS on port 443, then on port 7297 if nothing there answers: an address without a scheme is HTTPS |
 | `rex.example.com:8443` | HTTPS on port 8443 |
+| `rex.example.ts.net:443` | HTTPS on port 443 only: a port you type is used as it is, and the address is saved with it |
 | `https://192.0.2.29`, `https://[2001:db8::1]:8443` | HTTPS to an IPv4 or IPv6 address |
 | `http://192.0.2.29:7890` | plain HTTP, without TLS |
 | `ssh://user@rex.example.com`, `ssh://user@host:2222` | that user's Rex server on that host, over SSH (port 22 unless you give one) |
+
+An address without a port is tried on 443 first, then on 7297, the port Tailscale Serve uses by default. Velo keeps the first port where a Rex server answers, so a server on 443 connects as before, a port that stays silent gives way after half the wait, and a computer that is off is reported after one wait, not one per port. Every later connection of that remote goes to the port that answered, and each port's server gets only the reconnect token it issued itself. An address that names a port is used as it is, `:443` too. The search for servers on the tailnet asks 7297 only after 443 did not answer, within the same time for both.
 
 HTTPS to an IP address works only when the server's certificate names that address. Rex's tailnet certificate names only its `ts.net` name, so `https://100.x.y.z` fails the certificate check: use the `ts.net` name instead.
 
@@ -47,6 +52,10 @@ Velo does not encrypt `http://`. To a server on your tailnet, Tailscale encrypts
 Over SSH, Velo logs in with the phone's own key, a key you import, a password or the host's prompts. The first time, it shows the host key's fingerprint and asks you to trust it. If the host later presents another key, Velo blocks the connection. It then finds the Rex server's socket on that host as the desktop app does, and starts the server if it is not running.
 
 Velo also takes a socket path (`/path/to/rex.sock` or `unix:///path/to/rex.sock`), but that path is on the phone. Android keeps each app's files to itself, so Velo cannot open the socket of a Rex server that another app, such as Termux, runs on the same phone. To reach a Rex server in Termux, use Termux's SSH server (`ssh://user@127.0.0.1:8022`) or that server's own tailnet name. To reach the socket on a computer, use its `ssh://` address.
+
+## Disconnect a server
+
+Choose **Disconnect** in a saved server's `…` menu, in the sidebar or in **Settings → Remotes**, to close the connection without removing the server. It asks nothing, because nothing is lost: Velo keeps the server, its sessions and your sign-in (its reconnect token, and for `ssh://` the host key you trusted and a saved password), and sends nothing to that computer until you choose **Connect** in the same menu: no connection, no retry, no SSH question, and no probe from the search for servers on the tailnet. A reply button on one of its old notifications says that the server is disconnected instead of sending. The choice survives a restart of Velo. In the sidebar the row stays, greyed and marked **Disconnected**, and its menu offers **Connect** instead of **New Session**. While every saved server is disconnected, the start screen lists them under **Saved computers**, each with **Connect**. A home screen shortcut or a notification that points to a disconnected server says so and offers **Connect** instead of connecting.
 
 ## QR scanning and privacy
 
