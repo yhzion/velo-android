@@ -18,6 +18,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
 - Rex's client list shows the name Tailscale assigned your phone when its built-in node is running. Otherwise it shows the Android device name, or the model if no name is set.
+- In the palette, **Clear Terminal** keeps only the current line at the top and does nothing in full-screen programs. **Reset Terminal** asks first, clears all lines and restores modes.
 
 ### Changed
 
@@ -25,6 +26,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
 - Tapping a row in Activity now focuses the pane that reported (restoring or unzooming it when hidden) instead of only opening its tab, so your keyboard goes straight there.
+
 ## 2.30.0 - 2026-12-06
 
 ### Added

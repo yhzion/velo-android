@@ -6,7 +6,7 @@ import org.junit.Test
 
 /** `undoCloseAvailable`, the state's word on whether Undo Close can be asked for now (#631). It travels with the other scalars. */
 class UndoCloseStateTest {
-    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
+    private val scalars = """"status":"connected","server":"rex","account":"me","canTransferWindow":false,"canClearTerminal":false,"canResetTerminal":false,"undoCloseAvailable":false,"undoCloseId":0,"settledCloseId":0,"confirmedCloseId":0,"serverVersion":null,"controlApiRevision":null,"serverCommit":null,"serverApiRevision":null,"serverPlatform":null,"session":"s","window":"w","focused":"b","forwards":[]"""
     private val full = """{$scalars,"sessions":[{"id":"s"}],"windows":[{"id":"w"}],"blocks":{}}"""
     private val offered = scalars.replace("\"undoCloseAvailable\":false", "\"undoCloseAvailable\":true").replace("\"undoCloseId\":0", "\"undoCloseId\":41")
 

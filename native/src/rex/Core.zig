@@ -816,6 +816,11 @@ const Pending = union(enum) {
     whoami,
     /// `server.version`: the running server's version, for the details panel.
     server_version,
+    /// `block_creator.list`: whether the server's terminal creator gives its blocks `reset` (#647).
+    creators,
+    clear_terminal,
+    /// `com.superlogical.terminal.reset`: a server without the method has no Reset Terminal (#647).
+    reset_terminal,
     /// Entry serial: `com.superlogical.terminal.input_mode`, for the pane's composition.
     input_mode: u64,
     /// Entry serial: `com.superlogical.terminal.process`, for the pane's composition.
@@ -1465,6 +1470,10 @@ pub const Core = struct {
     server_commit: []u8 = &.{},
     server_platform: []u8 = &.{},
     server_api_revision: ?i64 = null,
+    can_clear_terminal: bool = false,
+    /// The server's terminal creator gives its blocks `reset` (`block_creator.list`, #647): Reset
+    /// Terminal is offered while it does, on this connection.
+    can_reset_terminal: bool = false,
     /// A bootstrap succeeded for this server: later failures are `reconnecting`.
     ever_connected: bool = false,
     /// The epoch whose connection stopped on a failure retrying cannot fix
@@ -1992,6 +2001,15 @@ pub const Core = struct {
             // Reports about a pane, not requests of the user: never an error.
             .fit => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .fit),
             .touch => |block| if (self.entries.get(block)) |entry| self.sizeStep(entry, .used),
+            .clear_terminal => |block| if (self.sessionForCommand()) |session| {
+                const call = protocol.blockCall(gpa, session, block) catch return;
+                _ = self.sendRequest(protocol.methods.terminalClear, call, .clear_terminal);
+            },
+            // The program in the terminal goes on running; the server sends the reset on the stream.
+            .reset_terminal => |block| if (self.sessionForCommand()) |session| {
+                const call = protocol.blockCall(gpa, session, block) catch return;
+                _ = self.sendRequest(protocol.methods.terminalReset, call, .reset_terminal);
+            },
             .resize_pane => |resize| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
             .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
@@ -4129,6 +4147,8 @@ pub const Core = struct {
             .server = self.server,
             .account = self.account,
             .can_transfer_window = self.ready and self.canTransferWindow(),
+            .can_clear_terminal = self.ready and self.can_clear_terminal,
+            .can_reset_terminal = self.ready and self.can_reset_terminal,
             .confirmed_close_id = self.last_close_confirmed,
             .undo_close_id = self.undoCloseId(),
             .settled_close_id = if (self.pending_closes.items.len == 0) self.last_close_sent else 0,
@@ -4761,6 +4781,8 @@ pub const Core = struct {
         self.server_platform = &.{};
         self.server_api_revision = null;
         self.control_api_revision = null;
+        self.can_clear_terminal = false;
+        self.can_reset_terminal = false;
         self.forgetAllFloating();
         self.clearDockTab();
         self.forgetMove();
@@ -5465,6 +5487,28 @@ pub const Core = struct {
                     self.dirty = true;
                 }
             },
+            // Commands are offered independently, based on the terminal creator on this link.
+            .creators => {
+                const clear = err == null and protocol.terminalHasMethod(payload orelse .null, "clear");
+                const reset = err == null and protocol.terminalHasMethod(payload orelse .null, "reset");
+                if (self.can_clear_terminal == clear and self.can_reset_terminal == reset) return;
+                self.can_clear_terminal = clear;
+                self.can_reset_terminal = reset;
+                self.dirty = true;
+            },
+            // The pane follows the stream, not the reply. Retire only the unsupported command.
+            .clear_terminal, .reset_terminal => {
+                const e = err orelse return;
+                if (std.mem.eql(u8, e.code, "method_not_found") or std.mem.eql(u8, e.code, "revision_too_low")) {
+                    const offered = if (pending == .clear_terminal) &self.can_clear_terminal else &self.can_reset_terminal;
+                    if (offered.*) {
+                        offered.* = false;
+                        self.dirty = true;
+                    }
+                    return;
+                }
+                if (!std.mem.eql(u8, e.code, "not_found")) self.noteResponseError(e);
+            },
             .input_mode => |serial| {
                 const entry = self.entryBySerial(serial) orelse return;
                 const check = if (entry.preedit_ask) |*v| v else return;
@@ -5749,6 +5793,10 @@ pub const Core = struct {
             self.requestList();
             self.requestView();
         }
+        // Wait for this link's terminal capabilities before offering either command.
+        self.can_clear_terminal = false;
+        self.can_reset_terminal = false;
+        _ = self.sendRequest(protocol.methods.listCreators, &.{}, .creators);
         // Diagnostics never hold up bootstrap or turn an unavailable method into a connection error.
         _ = self.sendRequest(protocol.methods.serverVersion, &.{}, .server_version);
     }
