@@ -8,6 +8,9 @@ import io.github.yhzion.velo.notYetRows
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -210,6 +213,29 @@ internal fun Workspace(
             } else conn.error = "The pane is no longer available. Reopen its menu."
         }
     }
+    // Insert Photo… and Insert File… of the palette (#656): the pane they were chosen for, taken as Compose takes it,
+    // until the document picker answers. What it picks goes there as a draft of that one file, with no draft opened.
+    var inserting by remember(conn) { mutableStateOf<ComposerTarget?>(null) }
+    val insertContext = LocalContext.current.applicationContext
+    val insertPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = inserting
+        inserting = null
+        if (uri != null && target != null) insertDocument(insertContext.contentResolver, target, uri)
+    }
+    fun insert(mime: String?, session: String?, block: String?) {
+        if (mime == null) return
+        if (session == null || block == null) return
+        val epoch = conn.composerTarget(session, block)
+        if (epoch == 0L) {
+            conn.error = "The pane is no longer available."
+            return
+        }
+        inserting = ComposerTarget(conn, session, block, epoch, composerTargetLabel(app.activeRemote?.label, conn.state))
+        try { insertPicker.launch(arrayOf(mime)) } catch (_: ActivityNotFoundException) {
+            inserting = null
+            conn.error = "No document picker is available."
+        }
+    }
     var renaming by remember { mutableStateOf<Renaming?>(null) }
     var transferring by remember { mutableStateOf<TabTransfer?>(null) }
     // A paste from the keyboard that waits for its question ([TerminalInputView.onPasteQuestion]).
@@ -383,13 +409,15 @@ internal fun Workspace(
 
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
-     * it can be asked for (#631). When that changes what the panes show ([closeChangesThePanes]: the shown tab, the
-     * shown session, a pane) the rule of [showing] applies; closing anything else edits the sidebar's list, which stays
-     * open.
+     * it can be asked for (#631); after Close Other Tabs or Panes only when it closed one tab or pane, since an undo
+     * would bring back only the last of several ([closedNoticeText], #663). When that changes what the panes show
+     * ([closeChangesThePanes]: the shown tab, the shown session, a pane) the rule of [showing] applies; closing
+     * anything else edits the sidebar's list, which stays open.
      */
     fun close(c: HostConnection, target: CloseTarget) {
-        if ((target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
-        // Named while the state still holds what closes.
+        val batch = target is CloseTarget.OtherTabs || target is CloseTarget.OtherPanes
+        if ((batch || target is CloseTarget.Pane || target is CloseTarget.LastPane) && closeQuestion(c.state, target) == null) return
+        // Named while the state still holds what closes; null for a close of several, which offers no undo.
         val noticeText = closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
         val receipt = when (target) {
@@ -397,8 +425,10 @@ internal fun Workspace(
             is CloseTarget.LastPane -> c.op("closeLastPane", "session" to target.session, "window" to target.tab, "block" to target.block)
             is CloseTarget.Tab -> c.op("closeWindow", "session" to target.session, "window" to target.tab)
             is CloseTarget.Session -> c.op("closeSession", "session" to target.session)
+            is CloseTarget.OtherTabs -> c.op("closeOtherTabs", "session" to target.session, "window" to target.tab)
+            is CloseTarget.OtherPanes -> c.op("closeOtherPanes", "session" to target.session, "window" to target.tab, "block" to target.block)
         }
-        closeOffers.closed(c, receipt, noticeText)?.let { closeNotice = it }
+        noticeText?.let { closeOffers.closed(c, receipt, it) }?.let { closeNotice = it }
         if (seen) showing {}()
     }
 
@@ -416,8 +446,14 @@ internal fun Workspace(
         val current = conn.state
         val session = current.session
         val tab = current.windows.firstOrNull { tabBlocks(it).singleOrNull() == block }
-        if (session != null && tab != null) askToClose(CloseTarget.LastPane(session, tab.id, block))
+        // The only pane of a session's only tab may close the session ([tabCloseTarget], Closing last tab).
+        if (session != null && tab != null) askToClose(tabCloseTarget(current, session, tab.id, s.lastTabClose).takeIf { it is CloseTarget.Session }
+            ?: CloseTarget.LastPane(session, tab.id, block))
         else askToClosePane(block)
+    }
+    /** Close Other Panes of [block]'s tab [tab] in the shown session, after asking ([closeOtherPanesQuestion]). */
+    fun askToCloseOtherPanes(tab: String, block: String) {
+        conn.state.session?.let { askToClose(CloseTarget.OtherPanes(it, tab, block)) }
     }
 
     /**
@@ -428,27 +464,32 @@ internal fun Workspace(
         tabStep(sessionTabOrder(c.state, session), tab, forward)?.let { c.moveTab(session, it) }
     }
 
-    /** Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]). */
+    /**
+     * Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
+     * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
+     */
     fun closeTab(c: HostConnection, row: TabRow) {
-        val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
+        val target = tabCloseTarget(c.state, row.session, row.tab, s.lastTabClose)
+        if (target is CloseTarget.Tab && closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
      * other close control, unasked when it holds only a shell with nothing unread, else after asking
-     * ([closeTabQuestion]). When nothing closes, the card comes back.
+     * ([closeTabQuestion]), or as its session's last tab after the session's question ([tabCloseTarget]). When nothing
+     * closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
         val session = conn.state.session
         val row = session?.let { tabOf(conn.state, it, id) }
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
-        val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
+        val target = tabCloseTarget(conn.state, row.session, row.tab, s.lastTabClose)
+        if (target is CloseTarget.Tab && closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
             // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
-                // Asked again when it is sent: meanwhile a program may have started in the tab.
+                // Asked again when it is sent: meanwhile a program may have started in the tab, or it became the last one.
                 val now = tabOf(conn.state, row.session, id)
-                if (!conn.connected || now == null || closeTabQuestion(now, conn.activityReadState, true) != null) false
+                if (!conn.connected || now == null || tabCloseTarget(conn.state, row.session, id, s.lastTabClose) != target ||
+                    closeTabQuestion(now, conn.activityReadState, true) != null) false
                 else {
                     close(conn, target)
                     true
@@ -460,6 +501,8 @@ internal fun Workspace(
     }
     /** Open the rename dialog of [target]: every control that renames it starts from the same text ([renameText]). */
     fun rename(c: HostConnection, target: RenameTarget) { renaming = Renaming(c, target, renameText(target, app.saved, c.state)) }
+    /** Open the rename dialog of the pane [block] of the shown session (#665). */
+    fun renamePane(block: String) { conn.state.session?.let { rename(conn, RenameTarget.OfPane(it, block)) } }
 
     /**
      * The overview's session strip (#236): the sessions of every remote it shows ([stripRemotes]). A
@@ -994,6 +1037,7 @@ internal fun Workspace(
                 moveTab = { remote, row, forward -> app.connectionOf(remote)?.let { moveTabOnePlace(it, row.session, row.tab, forward) } },
                 transferTab = { remote, row -> app.connectionOf(remote)?.let { transferring = TabTransfer(remote, it, row) } },
                 closeTab = { remote, row -> app.connectionOf(remote)?.let { closeTab(it, row) } },
+                closeOtherTabs = { remote, row -> app.connectionOf(remote)?.let { confirm = Confirm(it, CloseTarget.OtherTabs(row.session, row.tab)) } },
                 toggleDock = ::toggleDock,
                 changeRemoteIcon = { remote, icon -> app.setRemoteIcon(remote.id, icon) },
                 disconnectRemote = { remote -> app.disconnectRemote(remote.id) },
@@ -1009,13 +1053,17 @@ internal fun Workspace(
                 // its Filter field, so that they lie over neither the field nor the rail (#165). With the keyboard
                 // up too: they stay where they are, so the keyboard neither covers the Filter field with them nor makes
                 // a screen reader read them again (#195). A sidebar too short for its head beside them folds the head into
-                // its list (#209), so they stay off the Filter field and the toolbar's buttons.
-                notices = if (panesHidden && anyNotice) {
+                // its list (#209), so they stay off the Filter field and the toolbar's buttons. A close made from it shows its
+                // Undo Close there at once (#662).
+                notices = if (panesHidden && (anyNotice || closeNotice != null)) {
                     {
+                        UndoCloseNotice(closeOffers, closeNotice, heard)
                         UploadToast(conn, heard, waits = true)
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
                     }
-                } else null)
+                } else null,
+                // The folds are the app's: they outlive the sidebar's closing, and a restart (#668).
+                state = remember(s) { SidebarState(s.sidebarFolds) })
             if (!covers) Spacer(Modifier.width(gap))
         }
         if (!panesHidden) Box(paneColumnSlot()) {
@@ -1197,8 +1245,8 @@ internal fun Workspace(
                         PaneMenu(window, b, onDismiss = { menuFor = null }, conn = conn,
                             onCopyMode = { copyModeFor = it },
                             onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
-                            onClose = ::askToCloseFromPaneMenu, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
-                            beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
+                            onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, keyboard = true, onMoveToTab = ::pickPlaceFor, onMoveToNewTab = ::moveToNewTab,
+                            beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane)
                     }
                 }
                 // What the hinge-high panes leave over under them, once the caption and the key bar took theirs (#261).
@@ -1209,7 +1257,10 @@ internal fun Workspace(
                 CaptionPlace({ squeezed && captionGaveWay || hingeSqueezed && captionGaveWayUnderHinge }) {
                     ShownCaption(conn, connected, host = hostLabel,
                         modifier = Modifier.onSizeChanged { captionRoom.intValue = it.height }.then(captionSlot(gap)),
-                        compact = compactStyle, notification = notification)
+                        compact = compactStyle, notification = notification,
+                        // On a narrow screen (a folded phone, a split-screen half) the minimap lists the minimized panes too, opened on this device alone (#667).
+                        minimized = if (compact) minimizedTerminals else emptyList(), local = openLocalView,
+                        viewLocal = { localView = it })
                 }
                 if (keyBarShown) {
                     // The key sounds' stream is open only while a key bar is on screen (#385).
@@ -1268,7 +1319,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
-                UndoCloseNotice(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
+                UndoCloseNotice(closeOffers, closeNotice, heard)
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1333,8 +1384,8 @@ internal fun Workspace(
                     PaneMenu(window, railTarget ?: focused, onDismiss = { railMenuFor = null }, conn = conn,
                         onCopyMode = { copyModeFor = it },
                         onAutoSplit = ::autoSplit, onFind = ::openSearch, onNotifications = ::editAlerts, onCompose = ::openComposer,
-                        onClose = ::askToCloseFromPaneMenu, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
-                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor)
+                        onClose = ::askToCloseFromPaneMenu, onCloseOthers = ::askToCloseOtherPanes, showing = ::showing, expanded = railTarget != null, onMoveToTab = ::pickPlaceFor,
+                        onMoveToNewTab = ::moveToNewTab, beforePaste = input::finishCompositionBeforePaste, onForwardPort = ::forwardPortFor, onRename = ::renamePane)
                 }
             },
             strip = {
@@ -1423,7 +1474,7 @@ internal fun Workspace(
             } else emptySet(),
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
-            acrossRemotes = acrossRemotes,
+            acrossRemotes = acrossRemotes, canNewFloating = state.canNewFloating,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun runAcrossRemote(action: PaletteAction) = runAcrossRemoteAction(
@@ -1461,8 +1512,12 @@ internal fun Workspace(
                 PaletteAction.RemoveRemote -> removing = activeRemote
                 PaletteAction.NewSession -> conn.op("newSession")
                 PaletteAction.NewTab -> conn.op("newWindow")
+                // The shell starts where the focused pane is; without one the core takes the tab's focused pane.
+                PaletteAction.NewFloatingPane -> conn.op("newFloating", "block" to pane)
                 PaletteAction.RenameSession -> session?.let { rename(conn, RenameTarget.OfSession(it)) }
                 PaletteAction.RenameTab -> tab?.let { rename(conn, RenameTarget.OfTab(it.session, it.tab)) }
+                PaletteAction.RenamePane -> pane?.let(::renamePane)
+                PaletteAction.CopyPaneId -> pane?.let { copyToClipboard(fileContext, it) }
                 PaletteAction.MoveTabForward -> tab?.let { moveTabOnePlace(conn, it.session, it.tab, true) }
                 PaletteAction.MoveTabBackward -> tab?.let { moveTabOnePlace(conn, it.session, it.tab, false) }
                 PaletteAction.CloseTab -> tab?.let { closeTab(conn, it) }
@@ -1493,6 +1548,7 @@ internal fun Workspace(
                 is PaletteAction.MovePane -> pane?.let { movePaneToward(it, action.direction) }
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
                 PaletteAction.UndoClose -> undo?.let(::undoClose)
+                PaletteAction.InsertPhoto, PaletteAction.InsertFile -> insert(insertMime(action), session, pane)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
                 PaletteAction.CopyMode -> pane?.let { copyModeFor = it }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
@@ -1554,6 +1610,8 @@ internal fun Workspace(
             onDismiss = { palette = false },
         )
     }
+    // A question a Rex action asks the person (#657), over the command palette when that is open.
+    ScriptPromptHost(app)
 
     confirm?.let { c ->
         // The question is what closing would end now, not at the tap; an unavailable target ends the dialog.
@@ -1563,6 +1621,8 @@ internal fun Workspace(
             is CloseTarget.Pane -> "Close Pane"
             is CloseTarget.LastPane, is CloseTarget.Tab -> "Close Tab"
             is CloseTarget.Session -> "Close Session"
+            is CloseTarget.OtherTabs -> CloseOtherTabsCommand
+            is CloseTarget.OtherPanes -> CloseOtherPanesCommand
         }, onConfirm = {
             c.closed()
             close(c.conn, c.target)
@@ -1646,6 +1706,9 @@ internal fun Workspace(
                 onRename = { r.conn.op("renameSession", "session" to t.session, "label" to it) }, onDismiss = { renaming = null })
             is RenameTarget.OfTab -> RenameDialog("Rename Tab", r.text, allowEmpty = true,
                 onRename = { r.conn.op("renameWindow", "session" to t.session, "window" to t.tab, "label" to it) }, onDismiss = { renaming = null })
+            // An empty name gives the pane's naming back to its terminal (#665).
+            is RenameTarget.OfPane -> RenameDialog("Rename Pane", r.text, allowEmpty = true,
+                onRename = { r.conn.op("renameBlock", "session" to t.session, "block" to t.block, "label" to it) }, onDismiss = { renaming = null })
         }
     }
     // Both dialogs act on the sidebar's rows: a sidebar that covers the panes stays open behind them.
@@ -1662,6 +1725,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
+    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar keeps its time (#662).
+    UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
 }
 
 /**
@@ -1708,6 +1773,7 @@ private data class UploadToastKey(val said: String)
 @Composable
 private fun ShownCaption(
     conn: HostConnection, connected: Boolean, host: String, modifier: Modifier, compact: Boolean, notification: PaneNotificationGate?,
+    minimized: List<String>, local: String?, viewLocal: (String?) -> Unit,
 ) {
     // Derived: a title that leaves the tab's row as it was (a tab named by its label) composes nothing again.
     val row by remember(conn) {
@@ -1715,13 +1781,14 @@ private fun ShownCaption(
     }
     // The zoomed tab's minimap (#141). One `zoom` switches: the server focuses the pane, which ends the old zoom,
     // and zooms it in the same call, so the split tab is never shown between them. It holds no pane's name, so a
-    // hidden pane's new title composes nothing; the open picker reads the names.
+    // hidden pane's new title composes nothing; the open picker reads the names. The [minimized] panes it lists open
+    // as the [local] view instead, with nothing sent ([chooseZoomed]).
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val zoom by remember(conn, connected, rtl) {
+    val zoom by remember(conn, connected, rtl, minimized, local) {
         derivedStateOf {
             conn.state.let { s ->
                 shownWindow(s)?.let { w ->
-                    zoomMap(w, rtl) { block -> conn.activityReadState.activity(w.paneRow(s, s.session.orEmpty(), block), connected).badge }
+                    zoomMap(w, rtl, minimized, local) { block -> conn.activityReadState.activity(w.paneRow(s, s.session.orEmpty(), block), connected).badge }
                 }
             }
         }
@@ -1729,7 +1796,9 @@ private fun ShownCaption(
     PaneCaption(row, connected, conn.activityReadState, host = host, modifier = modifier, compact = compact,
         zoom = zoom, paneName = { block -> conn.state.let { s -> shownWindow(s)?.let { zoomPaneName(s, it, block) }.orEmpty() } },
         // A zoom moves the focus, so it leaves the pane a notification opened, as a tap on another pane does.
-        onZoom = { notification?.leave?.invoke(); conn.op("zoom", "block" to it) })
+        onZoom = { block ->
+            zoom?.let { map -> chooseZoomed(map, block, viewLocal) { notification?.leave?.invoke(); conn.op("zoom", "block" to it) } }
+        })
 }
 
 /**

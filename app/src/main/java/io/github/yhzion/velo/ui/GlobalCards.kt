@@ -398,7 +398,7 @@ private fun OtherTile(card: OtherCard, row: TabRow, radius: Dp) {
         Box(Modifier.fillMaxSize().clip(rounded(radius)).background(colors.glass).testTag("other-card-tile-${row.tab}"), contentAlignment = Alignment.Center) {
             Column(Modifier.padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 TabCaption(tile, activity, row.name, colors.text, caption.copy(fontSize = OtherTileText, lineHeight = 1.2.em),
-                    tag = "other-card-name-${row.tab}", fill = false)
+                    tag = "other-card-name-${row.tab}", fill = false, drawnTitle = row.title)
                 for (line in otherCardLines(row, tile, activity)) {
                     Text(line, color = colors.secondary, style = caption.copy(fontSize = OtherLineText, lineHeight = 1.2.em), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)

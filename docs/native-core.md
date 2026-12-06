@@ -5,12 +5,12 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
-| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
+| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Folds.zig`, `sidebar/TabSwipe.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
@@ -22,7 +22,7 @@ root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoi
 `TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
-sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
+sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`, `TabSwipe.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
@@ -91,8 +91,8 @@ follow dial the address it reached, which names a port.
 ```zig
 /// The addresses a locator is tried on. A caller of `dial` keeps one while it uses the address reached.
 pub const Addresses = struct { pub fn all(self: *const Addresses) []const []const u8; };
-/// `locator` and, for an http(s) locator that names no port, the same scheme and host with each later
-/// port of its kind written out: `https://h`, `https://h:7297`. The ports are `of`, else `Ports.candidates`.
+/// `locator` and, for an http(s) locator that names no port, the same scheme, account and host with each later
+/// port of its kind written out: `https://h`, `https://h:7297`, `https://alice@h:7297`. The ports are `of`, else `Ports.candidates`.
 pub fn addresses(locator: []const u8, of: ?*const fn (kind: Kind) []const u16, out: *Addresses) error{BadLocator}!void;
 pub const Handshake = struct {
     ctx: ?*anyopaque = null,
@@ -108,7 +108,8 @@ pub const Handshake = struct {
     stopped: ?*const fn (ctx: ?*anyopaque) bool = null,
 };
 pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
-pub const Failure = struct { err: anyerror, http_status: u16 = 0, in_greet: bool = false };
+/// `refusal`: the body of an upgrade the server rejected (`WebSocket.Refusal`), empty when it said none.
+pub const Failure = struct { err: anyerror, http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false };
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
 ```
@@ -255,7 +256,8 @@ pub const Opcode = enum { text, binary };
 pub const Message = struct { opcode: Opcode, data: []const u8 }; // valid until next recv()
 
 pub const WebSocket = struct {
-    /// HTTP/1.1 upgrade to wss://host{path} with `Sec-WebSocket-Protocol: subprotocol`.
+    /// HTTP/1.1 upgrade to wss://host{path} with `Sec-WebSocket-Protocol: subprotocol`, or
+    /// `subprotocol,rex.as.ACCOUNT` when an http(s) locator names an account (`https://alice@host`).
     /// Fails with error.UpgradeRejected (status in `status_code`) or error.BadSubprotocol.
     pub fn connect(gpa: std.mem.Allocator, io: std.Io, host: []const u8, path: []const u8,
         subprotocol: []const u8, net: Net) !*WebSocket;
@@ -279,6 +281,18 @@ pub const FrameHeader = struct { fin: bool, opcode: u4, masked: bool, mask: [4]u
 pub fn decodeHeader(bytes: []const u8) ?FrameHeader; // null = need more bytes
 pub fn acceptKey(key_b64: []const u8, out: *[28]u8) void; // Sec-WebSocket-Accept
 ```
+
+An account in an `https` or `http` locator (`https://alice@host`; `Endpoint.parse` takes a
+passwd-style name, ASCII letters, digits, `_`, `-` and `.`, not empty, not starting with `-`,
+and refuses anything else as `BadAccount`) is offered on every upgrade of that locator,
+control and data alike, as a second protocol after the connection's own:
+`Sec-WebSocket-Protocol: rex.control.v1,rex.as.alice`. This is what the official CLI sends; a
+login server hands the connection to that account's Rex server, and an ordinary server ignores
+it. The `Host` header, the path and `hello` do not change. The server selects only the first
+protocol, which the handshake checks. Without an account the request is as before. A refused
+upgrade's body (`Content-Length` bytes, at most `Refusal.max_body`) is kept in
+`Options.refusal_out`: a login server explains itself there as JSON
+`{"error": …, "code": …, "accounts": […]}`.
 
 ## `rex/model.zig` (Model) — pure data, no I/O
 
@@ -354,8 +368,12 @@ pub fn leadBlock(w: *const Window) ?*const Block;
 /// tabs. `panes` = the tab's blocks, tiled and floating, without those of minimized
 /// layers (`parseView` skips them), `active` = the session's active window (its first
 /// when the view names none), `block` = the tab's lead block (`leadBlock`; left out for a
-/// tab without blocks), and `title`, `program`, `cwd`, `activity`, `attention` describe
-/// that block as its entry of `blocks` does (`title` falls back to the block's label).
+/// tab without blocks), and `title`, `program`, `cwd`, `activity`, `attention`, `givenName` describe
+/// that block as its entry of `blocks` does (`title` falls back to the block's label, with `titleIsLabel`;
+/// `givenName` is the label when someone gave it one (`givenLabel`: not empty, not Rex's "shell",
+/// not an ID-made "Block 89abcdef" or "Window 89abcdef"), left out otherwise. The app names the pane
+/// by it before the terminal's title, which stays `title` so its signs still show, and a tab with no
+/// label of its own follows its lead pane's name; #665).
 /// `minimized` (always written; the same value in the tab and in the selected session's
 /// entry of `windows`) is true when the tab has at least one block in a minimized layer:
 /// a program that runs where nothing draws it. Such a block is not in `panes`, never the
@@ -412,11 +430,15 @@ pub fn zoomBlock(gpa, session: Id, block: Id, zoom: bool) ![]u8;
 pub fn closeBlock(gpa, session: Id, block: Id) ![]u8;   // keep_last true
 pub fn focusBlock(gpa, session: Id, block: Id) ![]u8;
 pub fn newWindow(gpa, session: Id, cwd: ?[]const u8) ![]u8; // layout one shell block, focus true; options.cwd = `cwd` when given
+pub fn newLayer(gpa, session: Id, window: ?Id, bounds: [4]f64, cwd: ?[]const u8) ![]u8; // session.new_layer in tab `window` (null: the active tab): bounds, layout one shell block (options.cwd as newWindow's), focus true
+pub fn newLayerCheck(gpa, bounds: [4]f64) ![]u8;       // newLayer in session `new_layer_check_session` ("session:none", no UUID): asks whether the server has the method
+pub fn methodOffered(err: ?ResponseError) bool;          // false only for `method_not_found`: the server lacks the method
 pub fn focusWindow(gpa, session: Id, window: Id) ![]u8;
 pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window: the window and every block in it
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
 pub fn setSessionLabel(gpa, session: Id, label: []const u8) ![]u8; // session.set_label; "" restores the server's name
 pub fn setWindowLabel(gpa, session: Id, window: Id, label: []const u8) ![]u8; // session.set_window_label; "" restores `Window 89abcdef`
+pub fn setBlockLabel(gpa, session: Id, block: Id, label: []const u8) ![]u8; // session.set_block_label; "" restores `Block 89abcdef`
 pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports)
 pub fn terminalWrite(gpa, session: Id, block: Id, data: []const u8) ![]u8; // method com.superlogical.terminal.write, args {data}
 pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" }; // a port of a ports answer: its bind, the loopback a forward connects to, and the program that holds it
@@ -442,12 +464,14 @@ pub const Intent = union(enum) {
     },
     close: Id, focus: Id, new_session: struct { label: ?[]const u8 },
     new_window: struct { session: ?Id },                 // null = the selected session
+    new_floating: ?Id,                                   // #664; the pane whose tab gets the layer and whose directory the shell starts in, null = the active tab's focused pane
     select_window: struct { session: ?Id, window: Id },  // null = the selected session
     close_window: struct { session: Id, window: Id }, close_session: Id,
     move_window: struct { session: Id, window: Id, before: ?Id }, // null before = the end
     move_session: struct { session: Id, before: ?Id },   // null before = the end
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
+    rename_block: struct { session: Id, block: Id, label: []const u8 }, // #665
     send_text: struct { block: Id, text: []const u8 },
     paste: struct { block: Id, text: []const u8, confirmed: bool },
     fit: Id, touch: Id,
@@ -459,10 +483,11 @@ pub const Intent = union(enum) {
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newFloating{block?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, undoClose, renameSession{session,label},
-/// renameWindow{session,window,label},
+/// closeOtherTabs{session,window}, closeOtherPanes{session,window,block},
+/// renameWindow{session,window,label}, renameBlock{session,block,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
 /// hostsPut{id,label,url}, hostsRemove{id}, park, fence{prefix?}. An unknown op, or one
 /// missing a required field, is `.unknown`, and so is an undoMove beside with a ratio
@@ -544,6 +569,15 @@ Consequences for Velo:
   that is not connected lists it disabled, as it does every command that asks the server. At 14 the list fails
   with `revision_too_low`: the dialog says the server is too old to list ports and keeps its field, and a typed
   port is forwarded all the same.
+- `session.new_layer` (New Floating Pane, #664) is documented without a revision, so no revision tells a server that
+  lacks it. After each bootstrap the core sends `newLayerCheck`: every field the method requires, in session
+  `session:none`, which is no UUID and so names no session on any server. Measured on 1.0.1 and 1.0.2-preview.1 at
+  hello 22 and 37: `session.new_layer` refuses it with `bad_request` (invalid session ID) and makes no layer or
+  session, and an unknown method name with the same payload answers `method_not_found`. Inferred, as no server without
+  the method was at hand: such a server answers `method_not_found` too. A valid UUID of no session would not tell:
+  the server looks a valid session id up before the method, so an unknown method answers `session_not_found` (measured).
+  Only `method_not_found` reads as not offered. Until the answer, and on a server that lacks the method,
+  `canNewFloating` is false and neither the pane menu nor the palette lists the item.
 
 ### The ports a pane's programs listen on (`Core.panePorts`, #633)
 
@@ -669,6 +703,9 @@ Behaviour:
   without a dial (`error.Canceled`), an upload is not sent (`error.TargetChanged`), and a
   forwarded connection is closed. `setReached` fails when the address cannot be kept, and
   then the connection is not served.
+- An upgrade the server refused is noted `connect_failed` with `the server refused the
+  connection (HTTP N)`, followed by the `error` of a JSON body (`Core.upgradeRefusal`); a
+  login server's `account_required` names the accounts it offers instead.
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,
@@ -733,13 +770,20 @@ Behaviour:
   zoom/unzoom → `session.zoom_block`; close → `block.close` with the negotiated hold; focus →
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
-  directory the tab shows (#351, #354); newSession →
+  directory the tab shows (#351, #354); newFloating (#664) → the same question of the named pane, else the focused
+  one, then `session.new_layer` in the tab that pane is in (named when the intent comes, so a tab picked before the
+  answer does not get it; the active tab when no tab holds the pane), at the usual floating bounds (`FloatMove.floated`),
+  with that directory and `focus: true`; refused with `unsupported` while `canNewFloating` is false; newSession →
   `session.create` (one shell window) then `session.attach` to its answer; the id the answer
   to either names is told to the app first, as `onCreated(session, window, tag)` with the number
   `tag` the intent was sent with (#634);
   selectWindow → `session.focus_window`; closeWindow → `session.close_window` and closeSession → `session.destroy`,
-  both with the negotiated hold; renameSession → `session.set_label`; renameWindow →
-  `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
+  both with the negotiated hold; closeOtherTabs and closeOtherPanes (#663) → that `session.close_window`, or a
+  person's `block.close` (`keep_last`), for each other tab of the session or pane of the tab (minimized ones too),
+  all queued at once, as the server has no call that closes several: one answered with an error stops none of the
+  others. Nothing goes when the kept tab or pane is not in the view the core holds; renameSession → `session.set_label`; renameWindow →
+  `session.set_window_label`; renameBlock → `session.set_block_label` (#665; "" restores the server's `Block 89abcdef`,
+  which names nothing, so the terminal's title names the pane again); moveWindow → `session.move_window`; moveSession → `session.move`;
   sendText → terminal write; setting `fontSize` (sp) → `setFontSizePx` on all panes; setting
   `textContrast` (true or false) → `setTextContrast` on all panes (#653: text too close to its
   background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
@@ -892,7 +936,8 @@ Behaviour:
     `ratio`; retab → the new tab flow, then `session.set_window_label` with `label` and
     `session.move_window` before `before`, each when given. An Undo, and the next move,
     end what can be undone: an Undo has no redo.
-- Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, the core uses
+- Undo a close (#631). For `close`, `closeLastPane`, `closeWindow` and `closeSession`, and each close that
+  `closeOtherTabs` and `closeOtherPanes` send, the core uses
   `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
   running outside the view. `client.undo_close` on the same control connection restores the original IDs.
   The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
@@ -917,6 +962,8 @@ Behaviour:
     workspace only dismisses the notice. `{"op":"undoClose","request":42}` asks for close 42 only if
     it is still held under the core lock. The ID is local: `client.undo_close` still sends `{}`. The
     offer is consumed once (there is no redo). A successful answer names the session, window and block that came back.
+    Android offers no undo after a `closeOtherTabs` or `closeOtherPanes` that closes more than one tab or pane, as
+    the undo would bring back only the last of them; one that closes a single tab or pane is offered like that close.
     A destroyed session comes back attached to no client, and at revision 22 no event says it is back: the
     core asks for the list again, whose answer attaches it, and shows it again when it was the session
     shown and the person chose no session or tab since (`Core.explicit_selects`, `Core.undo_show`). The
@@ -944,6 +991,14 @@ Behaviour:
     A split within 0.001 of its target is left as it is, so areas can differ by that much.
     Floating panes are left out. Nothing is sent for a zoomed tab, a tab not in the held
     view, or a tab whose splits are all within 0.001.
+    With setting `autoBalanceSplits` on (#666), the core runs the same balancing once after
+    this phone's own `split`, `close` or `closeLastPane` of a tiled pane: it notes the tab
+    with the request, and balances it when the request's success answer has come and the
+    held view shows the change, in either order (the closed pane gone from the tab's tiled
+    layout; the pane the split's answer names in `block_ids` in it). A refused request (in
+    either order), the tab leaving the view, another session shown, a dropped link
+    or the setting turned off drops the note. A layout change it did not ask for is left as
+    it is.
 - paste → terminal write of the bytes of `protocol.pasteInput`. The terminal has bracketed paste
   when its pane has mode 2004 set and its stream shows a live snapshot (the test the
   composer uses); a terminal the core does not mirror has not. With bracketed paste the
@@ -955,10 +1010,19 @@ Behaviour:
   `paneBracketedPaste` answers the same test for the app, which asks the user before it
   sends; the core reads the mode again when the command runs, so a mode that changed in
   between lets no unconfirmed line break through.
+- Composer send (`Core.sendComposer`, the app's Compose and the palette's Insert Photo… and
+  Insert File…, #656): the draft's files go one after another, each as a
+  `com.superlogical.terminal.upload_begin` (`ref`, `name`, `size`) and its `rex.data.bytes.v1`
+  stream; the server types each file's path, then a space, once the file has arrived. The
+  text goes last as one terminal write (bracketed when the pane has bracketed paste), with no
+  Enter. Every name, size and the text are checked before the first file goes. A failure stops
+  the send there, and the app gets how many files went and which one failed. Upload batches
+  (`batch`, `index`, `count`, which both 1.0.1 and 1.0.2-preview.1 take at revision 22) are
+  not used: a batch types no path until its last file has arrived.
 - Terminal size: see "Terminal size" below. Failed `session.own_block` and
   `com.superlogical.terminal.resize` requests are never reported to the host.
 - Errors from requests → `host.onError(code, message)`. Not reported: a `closeWindow` or
-  `closeSession` answered `not_found` or `session_not_found` (the target is gone, which
+  `closeSession`, or a close of `closeOtherTabs` or `closeOtherPanes`, answered `not_found` or `session_not_found` (the target is gone, which
   is what was asked for); a `client.undo_close` answered `not_found` (#631, nothing is held);
   a `session.attach` answered `session_not_found` (the session
   went while this client did not see it: its row goes and the core picks, see below);
@@ -1186,11 +1250,13 @@ lists each session's tabs.
     selection ends the pick at once, and the state names the tab the server named. A
     `selectWindow` in the shown session while a pick is not settled replaces the pick.
   - `{"op":"closeWindow","session":S,"window":W}`, `{"op":"closeSession","session":S}`,
-    `{"op":"renameSession","session":S,"label":L}` and
-    `{"op":"renameWindow","session":S,"window":W,"label":L}` are sent for S whichever
+    `{"op":"renameSession","session":S,"label":L}`,
+    `{"op":"renameWindow","session":S,"window":W,"label":L}` and
+    `{"op":"renameBlock","session":S,"block":B,"label":L}` are sent for S whichever
     session is selected, and select nothing. (The server takes them from a connection
-    that called `session.bootstrap`, attached to S or not; run live for all four.) An
-    empty label restores the name the server made.
+    that called `session.bootstrap`, attached to S or not; run live for the first four, and
+    `renameBlock` from a connection attached to S, #665.) An empty label restores the name
+    the server made.
   - Each of them without a connection reports `not_connected`.
   - Tab moves: `{"op":"moveWindow","session":S,"window":W,"before":B}` puts tab W before tab
     B of S; without `before` it goes to the end. Without a connection it reports
@@ -1871,6 +1937,41 @@ The app keeps each key's state in `ui.KeyStrokes` (`KeyStrokeRules`, `NativeKeyS
 `LocalKeyStrokeRules`; `KeyMoment`, `StrokeEvent`) and hands each moment to its outputs, which
 take a `KeyStroke(key, group, moment, latched)`; a JVM test passes `FakeKeyStrokeRules`.
 
+## `input/ArrowStick.zig` (Input)
+
+The key bar's Arrows key (#669): one key for the four arrows, held like a joystick. Where the
+finger lands is the stick's centre, and within the dead zone around it (the caller passes
+Android's touch slop) nothing is sent. Slid out of it, the finger points to the arrow of the larger
+axis of its offset, sideways on a diagonal itself. Held there, the key sends that arrow one
+long-press timeout after the finger left the dead zone, then once each repeat interval
+(`KeyOnset.repeat_interval_ms`, 60 ms), as a held arrow key does. Slid to another arrow, it sends
+that one from the next place on the beat; back in the dead zone it stops, and the next slide out is
+a new hold. A finger that lifts outside the dead zone sends the arrow it lifts toward, once, unless
+that arrow is the last one the hold sent since the finger left the dead zone: before the hold sent
+anything that is a flick, and right after a turn to an arrow the beat had no place for yet it is
+that turn's one send; a lift on the arrow the hold sent sends nothing more. A send one interval late
+or more starts the beat anew, so the places missed are skipped. Pure, std only, with no state of its
+own. Its tests are in the file (`zig build test -Dtest-filter=ArrowStick`).
+
+- `Arrow` (`enum(u3)`): `up` 1, `down` 2, `left` 3, `right` 4, with 0 for none. `Event`
+  (`enum(u3)`): `down` 0, `move` 1, `up` 2, `cancel` 3, `due` 4 (the time a step named came).
+- `step(state, event, dx, dy, slop, now_ms, hold_ms) Step`: the next state, the arrow to `send` and
+  whether it is sent as a tap (`flick`), the arrow whose run of sends ends (`stop`), and `wake()`,
+  when to tell `due` if nothing else comes first.
+- `toward(dx, dy, slop) ?Arrow`: the arrow an offset from the landing point points to.
+
+JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `arrowStick(state: Long, event: Int,
+dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long`. A step crosses as
+`pack` gives it: the arrow pointed to in bits 0-2, a finger on the key in bit 3, the hold's run in
+bit 4, the last arrow it sent in bits 5-7, the arrow to send in bits 8-10, sent as a tap in bit 11,
+the arrow whose sends end in bits 12-14, whether there is a wake in bit 15, and the hold's next
+send in ms from bit 16 (signed, 48 bits). `ui.KeyBar` gives the Arrows cap its own pointer input
+(`ArrowStickRules`, `NativeArrowStickRules`, `LocalArrowStickRules`, `ArrowStep`, `ArrowStickEvent`):
+it takes the finger in the first pass, so the cap sees no tap and the bar no scroll, times each event on
+`LocalUptimeMillis`, waits for the wake, and sends the arrows through `onKey`, a hold's as repeats
+and a lift's as a tap. A screen reader hears the cap by its name with Up, Down, Left and Right as
+its actions, and no click. A JVM test passes `FakeArrowStickRules` with the answers it chooses.
+
 ## `input/KeyFeel.zig` (Input)
 
 Which feel each touch of the key bar and each moment of its editor gets (#384, #401). A key is
@@ -2322,6 +2423,58 @@ exported over JNI. The app reaches them through `ui.RemoteIconRules` (`ui.Native
 in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid(columns)` returns
 `IconGrid(rows, places, columns)`); a JVM test passes its own (`FakeRemoteIconRules`).
 
+## `sidebar/Folds.zig` (Sidebar)
+
+The sidebar's folds that Velo keeps (#668): a remote or session folded with its chevron stays folded
+across the sidebar's closing and across restarts until it is unfolded, and a fold goes once what it
+folds is gone. Pure, std only; nothing is kept between calls. Its tests are in the file
+(`zig build test -Dtest-filter=SidebarFolds`).
+
+- `kept(gpa, input) ![]u8`: input
+  `{"remotes":[{"remote":"<saved remote id>","sessions":["session:…"]|null}],"folded":{"remotes":["<id>"],"sessions":[{"remote":"<id>","session":"session:…"}]}}`,
+  output `{"remotes":[…],"sessions":[{"remote":…,"session":…}]}`, in the folds' order. `remotes`
+  holds every saved remote; `sessions: null` is a list not known yet (offline, disconnected,
+  connecting, reconnecting). A remote's fold stays while the remote is saved. A session's fold stays
+  while its remote is saved and that remote's list holds it or is not known. A session is its
+  remote's: one server saved under two addresses lists the same ids on both. Input of another shape
+  is an error.
+
+JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `keptFolds(input: String): String?`,
+null for input of another shape. The app keeps the folds in `Settings.sidebarFolds`
+(`ui.SidebarFolds` of `ui.Folds`; preferences `foldedRemotes` and `foldedSessions`, a session as
+its remote's id and the server's id with a space between them) and asks the rule through
+`ui.SidebarFoldRules` (`NativeSidebarFoldRules`, `LocalSidebarFoldRules`; the JSON is written by
+`foldsInput` and read by `foldsOutput`) as the sidebar opens, and again whenever the saved remotes
+or what is known of their sessions change while it is open. A remote's list counts as known only
+while its status is `connected`: the core sets that status as it takes the server's session list. A
+JVM test passes `FakeSidebarFoldRules`.
+
+## `sidebar/TabSwipe.zig` (Sidebar)
+
+A tab row's swipe in the sidebar (#309, #662): a left swipe past the reveal point shows Rename and Close at the
+row's end, one that goes on past the full point closes the tab when it is let go there, a right swipe past the
+reveal point hides the buttons, and a shorter drag leaves the row as it was. Pure, std only. Its tests are in the
+file (`zig build test -Dtest-filter=TabSwipe`).
+
+- `Row`: `{ shown: bool, reveal: f32, width: f32 }`: the row shows its buttons, the reveal point (40 dp in px),
+  the row's width in px (0 while not known). A drag is in px, left negative.
+- `fullPoint(row) f32`: `full_fraction` (0.6) of the width, never nearer than twice the reveal point; infinity for
+  a width not known, so such a row never closes.
+- `place(row, drag) Place`: `close` 2 at or past the full point to the left, else `buttons` 1 at or past the
+  reveal point to the left, else `hidden` 0 at or past it to the right, else as the row is (`shown`).
+- `feel(row, before, after) Feel`: `on` 1 when the place rises (hidden, buttons, close), `off` 2 when it falls,
+  else `none` 0: each point is felt both ways.
+- `step(row, from, to) Step` (`place` at `to`, `feel` from `from` to `to`); `code(step) u8` is the place's code plus
+  four times the feel's.
+
+JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `tabSwipe(shown: Boolean, fromPx: Float, toPx: Float,
+revealPx: Float, widthPx: Float): Int`, the `code`. The app reaches it through `ui.TabSwipeRules`
+(`NativeTabSwipeRules`, `LocalTabSwipeRules`; `tabSwipeStep` reads the code into `TabSwipeStep`): the row asks at
+each move of the drag, with the row's width, feels the crossing (`Feel.ThresholdOn`/`ThresholdOff`) and draws the
+place, and at its end shows or hides the buttons or closes the tab through `SidebarActions.closeTab`. Only a row
+with Close by swipe (not the shown tab's, which has its X) on a connected remote closes or feels. A JVM test passes
+`FakeTabSwipeRules`.
+
 ## `rex/GlobalTabs.zig` (Overview and rail wheel)
 
 One order of every tab of every session of every connected remote (#504, #507): the order the
@@ -2495,6 +2648,55 @@ could not be passed on, or the app could not read it): the core answers `interna
 (`untaken`). The core holds one call: a newer request takes its place, and a dropped link
 ends it, since the server answers for a client that went away.
 
+## `rex/Prompt.zig` (Questions from Rex actions)
+
+The rules for a question a Rex action puts to the person (#657): an action from the server's
+configuration file (`rex.action{…}`) that calls `rex.ui.input` or `rex.ui.pick` waits for the
+answer. Pure decisions, no I/O; its tests are in `rex/test_core.zig`
+(`zig build test -Dtest-filter=question`).
+
+The server asks every connected client whose `kind` is `app`, that offers revision 17 or later
+and shows no other question, with a `client_prompt_requested` event (`call_id`, `action`,
+`timeout_ms`, `prompt{kind,title,placeholder,value,confirm,multiple,allow_other,items[{id,title,
+subtitle,icon,detail,selected}]}`). Velo's hello says `app`, so it is asked whatever the switch
+says. `Core.promptRequested` answers or hands on every question (`Prompt.read`):
+
+- Off (setting `remoteControl`, Settings → Remotes → Links and questions from Rex), off the
+  phone's screen (`UrlOpen.Gate.there`), a kind other than `input` and `pick`, a question it
+  cannot read, or a host without `onPrompt`:
+  `client.reply` with `error.code` `not_supported`, at once. That takes only this phone out of
+  the question; the other apps keep showing it.
+- Else the app gets it (`Host.onPrompt`, JSON: `call`, `action`, `kind`, `title`,
+  `placeholder`, `value`, `confirm`, `multiple`, `allowOther`, `items[{id,title,subtitle,icon,
+  detail,selected}]`), and the core keeps the question (`Prompt.Open`), due `timeout_ms` after
+  it came. The app shows it in the command palette (`ui/ScriptPrompts.kt`) and answers with the intent
+  `promptAnswered{call,answer}`, where `answer` is `{"text"}`, `{"ids":[…]}` or
+  `{"cancelled":true}`. `Prompt.reply` checks it as the server does and sends `client.reply`
+  with that `result`: one id of a single pick, any of a multiple pick in the question's order,
+  text only for an input or a pick with `allow_other`. An answer that does not fit is not sent,
+  and the question stays open. Closing the palette answers `{"cancelled":true}`, which ends the
+  question on every device.
+- The app declines a question it has no workspace on screen to show in (intent
+  `promptDeclined{call}`, or `Host.onPrompt` returning false): `not_supported`. While the phone
+  shows another remote's question, it declines a new one as busy (`promptDeclined{call,busy:true}`,
+  `Prompt.busy`): a question is not replaced while the person may be answering it.
+- `client_prompt_ended` (`call_id`, `reason`) for the kept question, as when another device
+  answered it first: the app hears `{"call","ended":true}` and closes it, and a later answer is
+  not sent. So does its due time (`Prompt.left`, checked by the writer in `Core.watchLink`, which
+  wakes for it), turning the switch off, which also answers `not_supported`, and a dropped link:
+  the server takes a client that went away out of the question and sends no end for it.
+
+Measured against Rex 1.0.1 (API 31) and 1.0.2-preview.1 (API 37), at hello 31 and 37, with two
+apps and an action run by `client.action` (`probe/prompt-657.ts` in the #629 campaign): each
+app gets the question with a `call_id` of its connection's own count (both read `"1"`); the
+first `{"ids":["b"]}` returns `"b"` to the script, and the
+other app gets `client_prompt_ended` `{"reason":"answered"}`; a reply after that fails
+`not_found`; `{"text"}` returns the text; `{"cancelled":true}` returns nothing to the script;
+an id the question did not offer, or two ids or none for a single pick, fails `bad_request`
+and leaves the question open; `not_supported` from one app leaves it with the other. An
+action that a client loads with `client.set_script` is not offered, and `rex.ui.pick` in a
+script run by `rex do` returns `nil, "unsupported"`: only the configuration file's actions ask.
+
 ## `jni.zig` (Build + JNI)
 
 Exports `Java_io_github_yhzion_velo_core_VeloCore_{start,connect,disconnect,requestState,destroy,selectSession,
@@ -2503,6 +2705,7 @@ paneBracketedPaste,paneHasSelection,paneClearSelection,paneSwaps,paneReady}` and
 (caches `JavaVM`). Signatures per `app/src/main/java/io/github/yhzion/velo/core/VeloCore.kt`.
 `start` keeps a global ref to the listener and method IDs for `onState(long,boolean,String)`,
 `onReconnectToken(String,String)` (the address that issued the token, the token), `onError(String,String,String)` (code, message, fix),
+`onUrlOpen(String)Z` and `onPrompt(String)Z` (`rex/UrlOpen.zig`, `rex/Prompt.zig`),
 `rasterizeGlyph([BZZIII)[B`. Callbacks attach the calling native thread
 (`AttachCurrentThread`, detach via a pthread key destructor). `paneSurface`,
 `panePreview` and `paneResume` convert `Surface` with `ANativeWindow_fromSurface` (Pane owns and releases
@@ -2540,6 +2743,11 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
+`Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
+`Java_io_github_yhzion_velo_core_VeloCore_keptFolds` (`sidebar/Folds.zig`; on Kotlin `object VeloCore`, and it needs no core),
+`Java_io_github_yhzion_velo_core_VeloCore_tabSwipe` (`sidebar/TabSwipe.zig`; on Kotlin `object VeloCore`, and it needs no core),
+`Java_io_github_yhzion_velo_core_VeloCore_arrowStick` (`input/ArrowStick.zig`; on Kotlin `object VeloCore`, and it
+needs no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
@@ -2661,6 +2869,20 @@ comes back 0 for no read. `questionPollMs` reads the arrays 16 remotes at a time
 stack (`Poll.add`), with no allocation: the timer asks every 300 ms while a login dials.
 Kotlin's side of the values (`SshPollWire`) is held to this file by
 `SshQuestionPollSignatureTest`.
+
+## `net/QrCode.zig` (what a scanned QR code holds)
+
+The pairing screens' scanner asks it before an address is normalised (#659, `RemoteAddressInput.scan`).
+`kind(code)`: an `https://` address `Endpoint.parse` accepts (the code of `rex server tailscale pair`);
+a pairing link, `rex://pair?…` (Rex for Mac's "Pair from Another Device", `server.pairing.open`);
+an install link, any `http(s)://` page on `apps.apple.com` or `itunes.apple.com`, also written with
+the root's trailing dot (Rex's App Store code); otherwise other. Spaces around a code, and the
+letter case of its scheme and host, do not count. `pick(codes)` takes one camera frame: the first
+address, else a pairing link's refusal, else an install link's, else the plain one. `qrCodes`
+returns the address's index, or -1 (no address), -2 (App Store code), -3 (pairing link); Kotlin's
+`QrRefusal` has the sentences. Tests in the file (`zig build test -Dtest-filter=QrCode`); the JVM
+tests' `ShadowVeloCore` answers only the frames of its `stand_in` rows, which those tests check
+against the rule.
 
 ## `sys/tailnet.zig` (the app's Tailscale node)
 

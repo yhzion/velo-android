@@ -52,7 +52,8 @@ fun tabRowFill(selected: Boolean): Color = if (selected) VeloTheme.surface.selec
  * turns with the name); a screen reader still reads [title], unless [titleSaid] is false (a title
  * that only says again what the tile says, #150). A screen reader reads [subtitleSaid] for the subtitle when it is
  * given: words the line does not draw, such as a progress pie's percent (#251). The row keeps the outside room the
- * list gives it (the board's 8 from the sidebar's edge) in [modifier].
+ * list gives it (the board's 8 from the sidebar's edge) in [modifier]. The title is drawn as [drawnTitle], a tab's
+ * title with its Nerd Font icons ([rememberTitleText]); [title] is what is said (#670).
  *
  * The row says all of it as its own description, [tileSaid] (the tile's words, for a [tile] that leaves itself out)
  * first, and its texts are hidden (#238): Compose leaves out a node that a later one covers whole, so a row half under
@@ -64,7 +65,7 @@ fun TabListRow(
     title: String, onClick: () -> Unit, modifier: Modifier = Modifier, subtitle: String? = null, selected: Boolean = false,
     onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, id: String? = null,
     titleContent: (@Composable () -> Unit)? = null, titleSaid: Boolean = true, subtitleSaid: String? = null,
-    tileSaid: List<String> = emptyList(),
+    tileSaid: List<String> = emptyList(), drawnTitle: String = title,
     tile: @Composable () -> Unit,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -87,7 +88,7 @@ fun TabListRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VeloTheme.medium(2.dp))) {
             // The row says the title and the line; their texts stay for what reads them, hidden from a screen reader.
             if (titleContent != null) Box(Modifier.part("tab-title").fillMaxWidth().clearAndSetSemantics { text = AnnotatedString(title); hideFromAccessibility() }) { titleContent() }
-            else Text(title, Modifier.part("tab-title").fillMaxWidth().semantics { hideFromAccessibility() }, style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            else Text(rememberTitleText(drawnTitle), Modifier.part("tab-title").fillMaxWidth().semantics { hideFromAccessibility() }, style = type.body.naturalLines(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, Modifier.part("tab-status").fillMaxWidth()
                 .then(if (subtitleSaid != null) Modifier.clearAndSetSemantics { text = AnnotatedString(subtitleSaid); hideFromAccessibility() }
                     else Modifier.semantics { hideFromAccessibility() }), style = type.caption.naturalLines(), color = c.secondary,
