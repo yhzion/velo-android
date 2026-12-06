@@ -67,6 +67,8 @@ var lock: std.c.pthread_mutex_t = .{};
 var api: ?Api = null;
 /// The started node; null while stopped.
 var node: ?Sd = null;
+/// Published under `lock` with the handle, before status or traffic can observe it.
+var logout_only = false;
 /// Monotonic ms of the last status that showed Running; null when the last did not.
 var running_at: ?i64 = null;
 /// Write end of the pipe whose reader copies the node's log to logcat.
@@ -75,10 +77,10 @@ var log_fd: c_int = -1;
 /// Start the node with its state in `dir` (created if missing) under `hostname`.
 /// Returns once tsnet has started; it reaches the tailnet in the background (login
 /// may be needed). error.AlreadyStarted when a node runs.
-pub fn start(dir: [:0]const u8, hostname: [:0]const u8, control_url: [:0]const u8) !void {
+pub fn start(dir: [:0]const u8, hostname: [:0]const u8, control_url: [:0]const u8, only_for_logout: bool) !void {
     _ = std.c.pthread_mutex_lock(&life_lock);
     defer _ = std.c.pthread_mutex_unlock(&life_lock);
-    if (current() != null) return error.AlreadyStarted;
+    if (current(.lifecycle) != null) return error.AlreadyStarted;
     if (api == null) api = try Api.load();
     const a = api.?;
     if (log_fd < 0) log_fd = startLogPipe();
@@ -117,8 +119,13 @@ pub fn start(dir: [:0]const u8, hostname: [:0]const u8, control_url: [:0]const u
         _ = a.close(sd);
         return error.TailscaleStart;
     }
+    publishNode(sd, only_for_logout);
+}
+
+fn publishNode(sd: Sd, only_for_logout: bool) void {
     _ = std.c.pthread_mutex_lock(&lock);
     node = sd;
+    logout_only = only_for_logout;
     running_at = null;
     _ = std.c.pthread_mutex_unlock(&lock);
 }
@@ -156,7 +163,7 @@ pub fn stop() void {
 pub fn logout(buf: []u8) ?[]const u8 {
     _ = std.c.pthread_mutex_lock(&life_lock);
     defer _ = std.c.pthread_mutex_unlock(&life_lock);
-    const sd = current() orelse return "the node is not running";
+    const sd = current(.lifecycle) orelse return "the node is not running";
     if (api.?.logout(sd) != 0) return api.?.lastError(sd, buf);
     _ = std.c.pthread_mutex_lock(&lock);
     running_at = null;
@@ -167,7 +174,7 @@ pub fn logout(buf: []u8) ?[]const u8 {
 /// The node's status for the app as JSON: `{}` when stopped, else
 /// `{"statusError":"…" (only when unreadable), "status": <ipnstate.Status>}`. Caller frees.
 pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
-    const sd = current() orelse return gpa.dupe(u8, "{}");
+    const sd = current(.lifecycle) orelse return gpa.dupe(u8, "{}");
     const a = api.?;
     var raw: ?[*:0]u8 = null;
     var buf: [256]u8 = undefined;
@@ -188,7 +195,7 @@ pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
 /// GET `url` (http or https, on the tailnet) through the node. The body when the answer
 /// is 200, else null. Caller frees.
 pub fn get200(gpa: std.mem.Allocator, url: [:0]const u8, timeout_ms: u31) ?[]u8 {
-    const sd = current() orelse return null;
+    const sd = current(.traffic) orelse return null;
     var status: c_int = 0;
     var raw: ?[*:0]u8 = null;
     const rc = api.?.https_get(sd, url, timeout_ms, &status, &raw);
@@ -207,10 +214,10 @@ pub fn dialer() Dialer {
 /// key expired, no network) would hold a dial until its timeout instead of letting it
 /// use the system network.
 pub fn runningNode() ?Sd {
-    const sd = current() orelse return null;
-    if (!runningFresh()) {
+    const sd = current(.traffic) orelse return null;
+    if (!runningFresh(sd)) {
         refreshStatus(sd);
-        if (!runningFresh()) return null;
+        if (!runningFresh(sd)) return null;
     }
     return sd;
 }
@@ -232,9 +239,10 @@ fn dial(_: ?*anyopaque, host: []const u8, port: u16, timeout_ms: u32) anyerror!?
     return fd;
 }
 
-fn current() ?Sd {
+fn current(use: enum { lifecycle, traffic }) ?Sd {
     _ = std.c.pthread_mutex_lock(&lock);
     defer _ = std.c.pthread_mutex_unlock(&lock);
+    if (use == .traffic and logout_only) return null;
     return node;
 }
 
@@ -254,11 +262,30 @@ fn noteStatus(sd: Sd, status: []const u8) void {
     running_at = if (running) nowMs() else null;
 }
 
-fn runningFresh() bool {
+fn runningFresh(sd: Sd) bool {
     _ = std.c.pthread_mutex_lock(&lock);
     defer _ = std.c.pthread_mutex_unlock(&lock);
+    if (node != sd) return false;
     const at = running_at orelse return false;
     return nowMs() - at <= running_fresh_ms;
+}
+
+test "logout-only node never carries traffic, even when Running" {
+    defer {
+        node = null;
+        running_at = null;
+        logout_only = false;
+    }
+    publishNode(7, true);
+    try std.testing.expectEqual(@as(?Sd, 7), current(.lifecycle));
+    try std.testing.expectEqual(null, current(.traffic));
+    noteStatus(7, "{\"BackendState\":\"Running\"}");
+    try std.testing.expectEqual(null, runningNode());
+    try std.testing.expectEqual(null, get200(std.testing.allocator, "https://peer.example", 100));
+
+    publishNode(8, false);
+    noteStatus(8, "{\"BackendState\":\"Running\"}");
+    try std.testing.expectEqual(@as(?Sd, 8), runningNode());
 }
 
 fn nowMs() i64 {

@@ -25,6 +25,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -71,7 +74,7 @@ object TailnetNative {
     }
 
     /** Null when the node started, else why not ("AlreadyStarted" when one runs). */
-    @JvmStatic external fun start(dir: String, hostname: String, controlUrl: String): String?
+    @JvmStatic external fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String?
     /** Returns once the node is closed. */
     @JvmStatic external fun stop()
     /** Null when logged out, else why not. */
@@ -209,32 +212,130 @@ object Tailnet {
         worker.execute { TailnetNative.stop() }
     }
 
-    /**
-     * Log the node out, then start it again as [hostname] in [dir]: tsnet asks for an
-     * interactive login only when a node starts, so only a new node shows a new login URL.
-     */
-    fun logout(dir: File, hostname: String, controlUrl: String) {
+    private data class LogoutAttempt(val login: Any, val generation: Int)
+    private var loggingOut: LogoutAttempt? = null
+    private var queuedLogout: (() -> Unit)? = null
+
+    /** Main thread, after applying the previous result. Replay only a still-owned confirmation. */
+    private fun finishLogout() {
+        loggingOut = null
+        val next = queuedLogout
+        queuedLogout = null
+        next?.invoke()
+    }
+
+    /** A temporary node never changes the switch preference or publishes Running. */
+    fun logout(dir: File, hostname: String, controlUrl: String, enabled: Boolean) {
         val settings = checkNotNull(control)
-        val login = settings.login
+        val login = settings.login ?: return
+        if (settings.origin != controlUrl) return
+        val currentGen = generation.get()
+        loggingOut?.let { active ->
+            if (active.generation != currentGen || active.login !== login) {
+                queuedLogout = {
+                    if (generation.get() == currentGen && control === settings && settings.login === login)
+                        logout(dir, hostname, controlUrl, enabled)
+                }
+            }
+            return
+        }
         val gen = generation.incrementAndGet()
-        publish(TailnetState.Starting)
+        loggingOut = LogoutAttempt(login, gen)
+        if (enabled) publish(TailnetState.Starting)
         forgetDiscovery()
         worker.execute {
-            val failed = TailnetNative.logout()
-            if (failed != null) {
-                // The node keeps its state: show why, then let the status poll show the real
-                // state again. No node at all (stopped meanwhile) is Off, not an error.
-                val after = logoutFailedState(failed, TailnetNative.statusJson())
-                Log.i(TAG, "logout failed: ${tailnetLogText(after)}")
-                main.post { if (generation.get() == gen) publish(after) }
-                if (after != TailnetState.Off) worker.schedule({ readStatus(gen, controlUrl, loggedInBefore = false) }, STARTING_POLL_MS, TimeUnit.MILLISECONDS)
+            if (gen != generation.get()) {
+                main.post { finishLogout() }
                 return@execute
             }
-            // Replacing a controller or switching the node off does not undo a successful logout.
-            main.post { settings.signedOut(login, controlUrl) }
-            TailnetNative.stop()
-            startStoppedNode(dir, hostname, controlUrl, gen)
+            val status = if (enabled) TailnetNative.statusJson() else "{}"
+            val temporary = status == "{}"
+            var closed = false
+            val failed = try {
+                val startError = if (temporary) startForLogout(dir, hostname, controlUrl) else null
+                when {
+                    startError != null -> startError
+                    !logoutReady(gen, if (temporary) TailnetNative.statusJson() else status) -> LogoutFailure.Control
+                    gen != generation.get() -> LogoutFailure.Changed
+                    else -> {
+                        saveLogoutCheckpoint(dir)
+                        val error = try { TailnetNative.logout() } finally {
+                            TailnetNative.stop()
+                            closed = true
+                        }
+                        if (error == null) {
+                            Files.delete(logoutCheckpoint(dir).toPath())
+                            null
+                        } else {
+                            restoreLogoutCheckpoint(dir)
+                            LogoutFailure.Control
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                LogoutFailure.Storage
+            } finally {
+                if (temporary && !closed) TailnetNative.stop()
+            }
+            main.post {
+                // Switch changes do not undo server success, but an old answer never owns a new login.
+                if (failed == null) settings.signedOut(login, controlUrl)
+                if (gen == generation.get()) {
+                    if (failed != null) publish(logoutFailedState(failed))
+                    else if (!enabled) publish(TailnetState.Off)
+                }
+                finishLogout()
+            }
+            if (enabled && gen == generation.get()) {
+                if (failed == null) {
+                    // Closed above: the enabled node needs a new login page.
+                    startStoppedNode(dir, hostname, controlUrl, gen)
+                } else worker.schedule({
+                    if (gen != generation.get()) return@schedule
+                    if (closed || temporary && failed == LogoutFailure.Control) startStoppedNode(dir, hostname, controlUrl, gen)
+                    else if (!temporary) readStatus(gen, controlUrl, false)
+                }, STARTING_POLL_MS, TimeUnit.MILLISECONDS)
+            }
         }
+    }
+
+    // Unlike a login to a new origin, logout must never clear or replace another identity's files.
+    private fun startForLogout(dir: File, hostname: String, origin: String): LogoutFailure? = try {
+        val marker = File(dir, "control-origin")
+        val savedOrigin = if (marker.exists()) marker.readText() else ""
+        if (controlOrigin(origin) != origin || savedOrigin != origin) LogoutFailure.Origin
+        else {
+            startPreparedNode(dir, hostname, origin, logoutOnly = true)?.let { LogoutFailure.Control }
+        }
+    } catch (_: IOException) {
+        LogoutFailure.Storage
+    }
+
+    private fun logoutReady(gen: Int, firstStatus: String): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var text = firstStatus
+        while (gen == generation.get()) {
+            val status = (parseStatusObject(text)?.get("status") as? JsonObject) ?: return false
+            when (status.string("BackendState")) {
+                "Running", "NeedsMachineAuth" -> return true // Both have received an uncached map.
+                // This policy stop is imposed by a received network map, unlike a plain stop.
+                "Stopped" -> return loggingRequired(status["Health"] as? JsonArray)
+                "Starting", "NoState" -> Unit
+                "NeedsLogin" -> if (!status.string("AuthURL").isNullOrEmpty()) return false
+                else -> return false
+            }
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(250)
+            text = TailnetNative.statusJson()
+        }
+        return false
+    }
+
+    /** Worker only, after validating the origin. Both start modes use the same native setup. */
+    private fun startPreparedNode(dir: File, hostname: String, origin: String, logoutOnly: Boolean): String? {
+        prepareTailnetDir(dir, origin)
+        restoreLogoutCheckpoint(dir)
+        return TailnetNative.start(dir.path, hostname, origin, logoutOnly)
     }
 
     /** On the serial worker with the old node closed. Invalid saved settings fail closed. */
@@ -242,8 +343,7 @@ object Tailnet {
         if (gen != generation.get()) return
         val origin = controlOrigin(controlUrl)
         val failed = if (origin == null) ControlUrlError else try {
-            prepareTailnetDir(dir, origin)
-            TailnetNative.start(dir.path, hostname, origin)
+            startPreparedNode(dir, hostname, origin, logoutOnly = false)?.let { "Could not start the node." }
         } catch (_: IOException) {
             "Could not prepare the node's state directory."
         }
@@ -329,6 +429,42 @@ object Tailnet {
 
 private val statusJson = Json { ignoreUnknownKeys = true }
 
+private fun parseStatusObject(text: String) = runCatching { statusJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
+
+private fun nodeStore(dir: File) = File(dir, "tailscaled.state")
+private fun logoutCheckpoint(dir: File) = File(dir, "tailscaled.state.before-logout")
+private fun pendingCheckpoint(dir: File) = File(dir, "tailscaled.state.before-logout.tmp").toPath()
+
+/** Open one complete FileStore revision (tsnet replaces it by rename). Do not rely on hard
+ * links being permitted for an Android app. Only publish a fully written private snapshot. */
+private fun saveLogoutCheckpoint(dir: File) {
+    val checkpoint = logoutCheckpoint(dir).toPath()
+    if (!Files.notExists(checkpoint)) throw IOException("Unrecovered logout checkpoint")
+    val tmp = pendingCheckpoint(dir)
+    Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+    try {
+        nodeStore(dir).inputStream().use { input ->
+            tmp.toFile().outputStream().use { output ->
+                if (input.copyTo(output) == 0L) throw IOException("Empty node store")
+                output.fd.sync()
+            }
+        }
+        Files.move(tmp, checkpoint, ATOMIC_MOVE)
+    } finally {
+        Files.deleteIfExists(tmp)
+    }
+}
+
+/** Only with the node closed and the origin checked. Also recovers an interrupted local call. */
+private fun restoreLogoutCheckpoint(dir: File) {
+    Files.deleteIfExists(pendingCheckpoint(dir)) // An interrupted copy is never a checkpoint.
+    val checkpoint = logoutCheckpoint(dir).toPath()
+    if (Files.notExists(checkpoint)) return
+    Files.move(checkpoint, nodeStore(dir).toPath(), ATOMIC_MOVE)
+    // A legacy hard-link checkpoint may still name the same inode after rename.
+    Files.deleteIfExists(checkpoint)
+}
+
 /**
  * [TailnetState] from [TailnetNative.statusJson]'s text. [loggedInBefore]: since the node started,
  * it has been Running or has needed a login at an address ([loggedInSince]). A node that needs a
@@ -336,11 +472,11 @@ private val statusJson = Json { ignoreUnknownKeys = true }
  * while the app ran, and a new login page comes only when the node starts again.
  */
 fun parseTailnetStatus(text: String, loggedInBefore: Boolean = false, controlUrl: String = ""): TailnetState {
-    val root = runCatching { statusJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
+    val root = parseStatusObject(text)
         ?: return TailnetState.Error("unreadable node status")
     if (root.isEmpty()) return TailnetState.Off
     val status = root["status"] as? JsonObject
-        ?: return TailnetState.Error(root.string("statusError") ?: "no node status")
+        ?: return TailnetState.Error("Could not read the node status.")
     val backend = status.string("BackendState") ?: ""
     val authUrl = status.string("AuthURL") ?: ""
     return when (backend) {
@@ -401,6 +537,16 @@ fun parsePeers(text: String): List<TailnetPeer> {
 /** A Rex server answers `GET /llms.txt` with its protocol reference, which names Rex. */
 fun isRexLlmsTxt(body: String): Boolean = body.contains("Rex")
 
+/** A logout failure stays visible even after its temporary node has closed. */
+internal enum class LogoutFailure(val caption: String) {
+    Control("Could not reach the control server. Check your connection and try again."),
+    Storage("Could not access the saved sign-in."),
+    Origin("The saved node belongs to a different control server."),
+    Changed("The node changed."),
+}
+
+internal fun logoutFailedState(reason: LogoutFailure) = TailnetState.Error("Log out failed: ${reason.caption}")
+
 /**
  * 7297: the port Tailscale Serve publishes a Rex server on by default, the second one an address without a port is
  * tried on (`TailnetNative.candidatePorts`), and the port of Rex's tailnet listener
@@ -447,10 +593,6 @@ internal fun rexOn(
     }
     return null
 }
-
-/** The state after a failed logout: Off when there is no node any more ([statusText] `{}`), else the error. */
-fun logoutFailedState(message: String, statusText: String): TailnetState =
-    if (parseTailnetStatus(statusText) == TailnetState.Off) TailnetState.Off else TailnetState.Error("Log out failed: $message")
 
 /**
  * Whether to sweep now: only on a Running node whose network Android does not withhold

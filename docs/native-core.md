@@ -2642,7 +2642,7 @@ commit pinned in `native/tailscale/go.mod`, built by `native/tailscale/build.sh`
 tasks `tailscale_<abi>`, output `app/build/tailscale/jniLibs`, not committed) together with
 `native/tailscale/android.go` (an interface getter, since Android denies apps
 `net.Interfaces`, and `tailscale_setenv`). `libvelocore` loads it with `dlopen` on the
-first start. For a custom origin, `start(dir, hostname, controlUrl)` calls
+first start. For a custom origin, `start(dir, hostname, controlUrl, logoutOnly)` calls
 `tailscale_set_control_url` before starting. Kotlin reuses the same state directory for every
 start, clearing its previous identity before a different origin can use it. The adapter
 sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
@@ -2659,6 +2659,19 @@ that did not answer with Rex's protocol reference, on 7297 (`candidatePorts`), w
 budget per peer. JNI:
 `Java_io_github_yhzion_velo_TailnetNative_{start,stop,logout,statusJson,get200,candidatePorts}`
 (`app/…/Tailnet.kt`).
+A confirmed logout uses the enabled node or starts the saved node in logout-only mode. That
+mode permits status and logout, never ordinary dials, SSH or discovery GETs. Both paths wait
+for evidence of a control map: Running, NeedsMachineAuth, or Stopped with the required-logging
+health warning (not a generic Stopped status). Only then do they call `tailscale_logout`.
+If the switch changes during logout, a later confirmation for that login waits for the result:
+success satisfies it without another temporary start; failure permits a retry.
+The pinned tsnet FileStore replaces `tailscaled.state` atomically. Before calling logout,
+Velo copies one open revision to a private file in the same directory, syncs it, and renames
+it to the checkpoint. This needs no hard-link permission. If publication fails, Velo makes no
+logout call. After closing the node it discards the checkpoint on success or restores it by
+rename on failure. An interrupted staging copy is discarded, never restored.
+A leftover checkpoint is recovered before the next start for that origin. Only success releases
+the matching login. The switch stays as it was.
 
 ### Android pane notifications
 

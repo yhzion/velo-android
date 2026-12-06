@@ -78,18 +78,15 @@ class TailnetStatusTest {
     )
 
     @Test fun anUnreadableStatusIsAnError() = assertEquals(
-        TailnetState.Error("context deadline exceeded"),
-        parseTailnetStatus("""{"statusError":"context deadline exceeded","status":null}"""),
+        TailnetState.Error("Could not read the node status."),
+        parseTailnetStatus("""{"statusError":"register at https://hs.example/register/private","status":null}"""),
     )
 }
 
 class LogoutFailedStateTest {
-    @Test fun aLogoutAfterTheNodeStoppedIsOff() =
-        assertEquals(TailnetState.Off, logoutFailedState("the node is not running", "{}"))
-
-    @Test fun aLogoutThatFailsOnARunningNodeIsAnError() = assertEquals(
-        TailnetState.Error("Log out failed: context deadline exceeded"),
-        logoutFailedState("context deadline exceeded", """{"status":{"BackendState":"Running"}}"""),
+    @Test fun theReasonSurvivesClosingTheTemporaryNode() = assertEquals(
+        TailnetState.Error("Log out failed: Could not reach the control server. Check your connection and try again."),
+        logoutFailedState(LogoutFailure.Control),
     )
 }
 

@@ -735,10 +735,11 @@ class AppController(
         tailnetLogin.open(uri, page.url)
     }
 
-    /** Log the node out of the tailnet; it restarts and asks for a new login (Log in returns). */
+    /** Log out through the node without changing the switch. */
     fun logoutTailnet() {
-        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl)
-        reconnectAll()
+        if (!settings.tailnetControlLocked) return
+        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet)
+        if (settings.tailnet) reconnectAll()
     }
 
     private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl)
