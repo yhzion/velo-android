@@ -1,5 +1,6 @@
 package io.github.yhzion.velo
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -45,6 +46,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+/** Use the configured name, not the DNS name or IPs in the node's status. */
+internal fun clientLabel(state: TailnetState, nodeName: String, model: String): String =
+    if (state is TailnetState.Running && nodeName.isNotBlank()) nodeName else model
 
 /**
  * What every core of the app shares: certificates, display scale and the glyph rasterizer. The
@@ -254,8 +259,17 @@ class HostConnection(
     private val nativeState = StateAccumulator(::postStateRequest)
 
     private val core: Long = VeloCore.start(this, env.caDirs, env.pxPerSp)
+    private var lastClientLabel: String? = null
+
+    internal fun refreshClientLabel(state: TailnetState) {
+        val label = clientLabel(state, env.settings.tailnetName, Build.MODEL)
+        if (destroyed || label == lastClientLabel) return
+        VeloCore.clientLabel(core, label)
+        lastClientLabel = label
+    }
 
     init {
+        refreshClientLabel(Tailnet.state)
         env.fencePrefix?.let { op("fence", "prefix" to it) }
         pushSettings()
         // Bootstrap can start streams before main learns that the control link is up.

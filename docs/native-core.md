@@ -385,7 +385,7 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 pub const transfer_revision = 22; // session.transfer_window
 pub const format_area_revision = 37; // terminal.format honours area (#624)
 pub const api_revision = format_area_revision; // what the hello announces
-pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8) ![]u8; // < 512 bytes
+pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8, label: ?[]const u8) ![]u8; // < 512 bytes
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
 pub const Incoming = union(enum) {
     welcome: struct { client_id: []const u8, reconnect_token: []const u8, api_revision: i64 },
@@ -478,6 +478,8 @@ pub fn ownBlock(gpa, session: Id, block: Id) ![]u8;
 /// `com.superlogical.terminal.resize`; each value is sent as at least 1.
 pub fn terminalResize(gpa, session: Id, block: Id, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) ![]u8;
 ```
+
+The hello names the client Velo. Its optional `client.label` is the configured name of the running built-in Tailscale node, otherwise the device model. A change applies on the next hello, including automatic retries. Empty labels, labels with control characters and labels that would take the escaped hello to 512 bytes or more are omitted, without shortening the label or displacing a reconnect token.
 
 ### The announced control API revision (#626)
 
