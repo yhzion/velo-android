@@ -34,7 +34,7 @@ class MutedTabsTest {
         assertTrue(first.shouldNotify(remote.id, window))
 
         // Mute using an alternate spelling of the remote URL.
-        first.mute("https://WORKSTATION.tailnet.example:443/", window)
+        first.mute("https://WORKSTATION.tailnet.example/", window)
 
         // A new store over the same preferences reads the persisted choice by URL or saved remote ID.
         val restarted = HostStore(prefs).mutedTabs

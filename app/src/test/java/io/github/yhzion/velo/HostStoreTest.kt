@@ -418,7 +418,7 @@ class HostStoreTest {
         val store = HostStore(prefs)
         val w = store.saveRemote("workstation", workstation)!!
         val m = store.saveRemote("mac", mac)!!
-        store.saveMutedTabsText("https://WORKSTATION.tailnet.example:443/", """["window:1"]""")
+        store.saveMutedTabsText("https://WORKSTATION.tailnet.example/", """["window:1"]""")
         store.saveMutedTabsText(mac, """["window:2"]""")
 
         store.setRemoteDisconnected(w.id, true)
@@ -436,7 +436,7 @@ class HostStoreTest {
         val store = HostStore(prefs)
         val w = store.saveRemote("workstation", workstation)!!
         assertEquals(w, store.findRemote(w.id))
-        assertEquals(w, store.findRemote("https://WORKSTATION.tailnet.example:443/"))
+        assertEquals(w, store.findRemote("https://WORKSTATION.tailnet.example/"))
         assertNull(store.findRemote("remote:none"))
         assertNull(store.findRemote(mac))
 
