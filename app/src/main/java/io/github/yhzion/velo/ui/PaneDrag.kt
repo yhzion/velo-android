@@ -904,8 +904,8 @@ internal fun moveNoticeAfter(last: MoveNotice?, block: String, place: MovePlace,
 /** How long the app waits for a sent move to show in its state before it gives up on telling the user. */
 internal const val LandWaitMillis = 3000L
 
-/** How long the notice stays, which is long enough to reach Undo with a thumb. */
-private const val UndoNoticeMillis = 6000L
+/** How long a notice with an Undo stays, which is long enough to reach it with a thumb. */
+internal const val UndoNoticeMillis = 6000L
 
 /**
  * The notice after a move ("Moved vim", "Swapped vim and psql") with an Undo button when [MoveNotice.undo] exists.
@@ -930,16 +930,23 @@ internal fun UndoNotice(conn: HostConnection, notice: MoveNotice?, onDone: () ->
         onDone()
     }
     if (!landed) return
+    val undo = notice.undo
+    NoticeRow(modifier, undoCaption(notice.place, notice.block) { panePlace(conn.state.windows, it) }, if (undo != null) "Undo" else null) {
+        if (undo != null) conn.op("undoMove", *undoOp(undo).toTypedArray())
+        onDone()
+    }
+}
+
+/**
+ * A notice in a glass capsule over the panes: its [text], and a [button] that runs [onClick] where it has one. The
+ * notice of a pane move ([UndoNotice]) and of a close ([UndoCloseNotice]) share it.
+ */
+@Composable
+internal fun NoticeRow(modifier: Modifier, text: String, button: String?, onClick: () -> Unit) {
     val sizes = VeloTheme.sizes
     Row(modifier.height(sizes.capsule).glass(), verticalAlignment = Alignment.CenterVertically) {
-        Text(undoCaption(notice.place, notice.block) { panePlace(conn.state.windows, it) },
-            Modifier.weight(1f, fill = false).padding(horizontal = sizes.rowPadding).semantics { liveRegion = LiveRegionMode.Polite },
+        Text(text, Modifier.weight(1f, fill = false).padding(horizontal = sizes.rowPadding).semantics { liveRegion = LiveRegionMode.Polite },
             color = VeloTheme.surface.onGlass, style = VeloTheme.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        notice.undo?.let { undo ->
-            VeloButton("Undo", {
-                conn.op("undoMove", *undoOp(undo).toTypedArray())
-                onDone()
-            }, Modifier.padding(end = sizes.cellInset))
-        }
+        if (button != null) VeloButton(button, onClick, Modifier.padding(end = sizes.cellInset))
     }
 }

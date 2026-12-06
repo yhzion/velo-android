@@ -121,9 +121,10 @@ type Pool struct {
 	stepTimeout       time.Duration
 	now               func() time.Time
 
-	mu         sync.Mutex
-	identities []identity // in the order logins offer them; SetIdentities replaces the slice whole
-	targets    map[string]*target
+	mu          sync.Mutex
+	identities  []identity // in the order logins offer them; SetIdentities replaces the slice whole
+	lastLoginID int64      // under mu; never reused, even when a target is forgotten
+	targets     map[string]*target
 }
 
 // NewPool remembers server sockets in stateDir/host-endpoints.json ("" keeps them in
@@ -297,12 +298,28 @@ func (p *Pool) openOn(ctx context.Context, tg *target, c *sshConn) (net.Conn, er
 	return nil, &retryError{errForwardRefused(channel.Message)}
 }
 
-// InstallKey appends publicLine to ~/.ssh/authorized_keys on the target, once, over the
-// pool's connection (convenience A). It needs the login, not Rex.
-func (p *Pool) InstallKey(ctx context.Context, locator, publicLine string) error {
+// ErrNoConnection means the handshake that authorized the install is no longer connected.
+var ErrNoConnection = errors.New("rexssh: the authorized login is not connected")
+
+// InstallKey uses only the client that asked the password question. Never create a target,
+// wait for a login, or retry on another connection, even for the same locator.
+func (p *Pool) InstallKey(ctx context.Context, locator string, loginID int64, publicLine string) error {
 	t, err := ParseTarget(locator)
 	if err != nil {
 		return err
+	}
+	key := t.String()
+	p.mu.Lock()
+	tg := p.targets[key]
+	p.mu.Unlock()
+	if tg == nil {
+		return ErrNoConnection
+	}
+	tg.mu.Lock()
+	c := tg.conn
+	tg.mu.Unlock()
+	if c == nil || c.loginID != loginID || loginID <= 0 || !c.alive() {
+		return ErrNoConnection
 	}
 	line := strings.TrimSpace(publicLine)
 	if strings.ContainsAny(line, "\r\n") {
@@ -315,18 +332,7 @@ func (p *Pool) InstallKey(ctx context.Context, locator, publicLine string) error
 	if len(options) > 0 { // command=, from= and the like would restrict or run things on the host
 		return errors.New("rexssh: the public key line has options")
 	}
-	tg := p.target(t)
-	for range 2 {
-		c, err := p.loggedIn(ctx, tg)
-		if err != nil {
-			return err
-		}
-		err = installKey(ctx, c.client, line)
-		if err == nil || c.alive() || ctx.Err() != nil {
-			return err
-		}
-	}
-	return errConnectionClosed()
+	return installKey(ctx, c.client, line)
 }
 
 // installKeyCommand appends the line it reads on stdin to ~/.ssh/authorized_keys, on a line
@@ -623,12 +629,13 @@ func (p *Pool) runProbe(tg *target, c *sshConn, f *flight[route]) {
 
 // sshConn is one logged-in connection.
 type sshConn struct {
-	client *ssh.Client
-	done   chan struct{} // closed when the connection has ended
+	loginID int64
+	client  *ssh.Client
+	done    chan struct{} // closed when the connection has ended
 }
 
-func newSSHConn(client *ssh.Client) *sshConn {
-	c := &sshConn{client: client, done: make(chan struct{})}
+func newSSHConn(client *ssh.Client, loginID int64) *sshConn {
+	c := &sshConn{client: client, loginID: loginID, done: make(chan struct{})}
 	go func() {
 		client.Wait()
 		close(c.done)
@@ -772,6 +779,7 @@ var (
 // login is one connection's handshake: its questions and what the host did with the
 // answers, which decide the error when it fails.
 type login struct {
+	id             int64 // carried from questions through to the successful connection
 	p              *Pool
 	tg             *target
 	t              Target
@@ -908,12 +916,14 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 	// replaces the slice, and this is a copy anyway).
 	p.mu.Lock()
 	ids := slices.Clone(p.identities[:min(len(p.identities), maxKeysOffered)])
+	p.lastLoginID++
+	loginID := p.lastLoginID
 	p.mu.Unlock()
 	tg.mu.Lock()
 	// A carried refusal of an answer the user gave makes this login the user's as well.
 	afterStall, retryCarried := tg.afterStall || tg.retryNext && tg.retryKeep, tg.retryNext
 	tg.mu.Unlock()
-	l := &login{p: p, tg: tg, t: t, ctx: tg.ctx, ids: ids, conn: &sniffConn{Conn: raw}, watch: &watchdog{conn: raw},
+	l := &login{id: loginID, p: p, tg: tg, t: t, ctx: tg.ctx, ids: ids, conn: &sniffConn{Conn: raw}, watch: &watchdog{conn: raw},
 		afterStall: afterStall, retryCarried: retryCarried}
 	// The banner and key exchange, within what is left of the connect timeout, but never
 	// less than handshakeFloor: a slow connect is a slow network, not a host that says nothing.
@@ -938,7 +948,7 @@ func (p *Pool) login(tg *target) (*sshConn, error) {
 	tg.afterStall, tg.keyCloses, tg.retryNext, tg.retryKeep, tg.cutAnswers = false, 0, false, false, 0 // the login finished
 	tg.keyTurnAways = turnAwayCount{}
 	tg.mu.Unlock()
-	return newSSHConn(ssh.NewClient(cc, chans, reqs)), nil
+	return newSSHConn(ssh.NewClient(cc, chans, reqs), l.id), nil
 }
 
 // ended is the error of a login whose handshake failed with err, and records what it
@@ -1076,14 +1086,14 @@ func (l *login) banner(message string) error {
 // reader and its watchdog running; the host alone decides when the login continues.
 func (l *login) notice(message string) {
 	sink, ok := l.p.ask.(interface {
-		showNotice(target, text string) func()
+		showNotice(ctx context.Context, target, text string) func()
 	})
 	if !ok {
 		return
 	}
 	if text := hostNoticeText(message); text != "" {
 		l.clearNotice()
-		l.withdrawNotice = sink.showNotice(l.t.String(), text)
+		l.withdrawNotice = sink.showNotice(l.ctx, l.t.String(), text)
 	}
 }
 
@@ -1171,6 +1181,7 @@ func (l *login) failure() *Error {
 // may keep the answer for the next login.
 func (l *login) ask(q Question) (answer string, ok, withdrawn bool) {
 	q.Target = l.t.String()
+	q.LoginID = l.id
 	if l.p.ask == nil {
 		return "", false, false
 	}

@@ -28,6 +28,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import io.github.yhzion.velo.core.remoteWithUrl
+import io.github.yhzion.velo.ui.ConnectRemoteDialog
 import io.github.yhzion.velo.ui.FoldInfo
 import io.github.yhzion.velo.ui.LocalMacroKeys
 import io.github.yhzion.velo.ui.MovePaneModifiers
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private val paneMenuShortcut = PaneMenuShortcut()
     private val previousPlaceShortcut = PaneMenuShortcut()
     private val nextPlaceShortcut = PaneMenuShortcut()
+    private val undoCloseShortcut = PaneMenuShortcut()
     /** Ctrl+Shift+P, which opens the palette, is followed like the pane picker's F10, by a tracker of its own. */
     private val paletteShortcut = PaneMenuShortcut()
     private val movePaneShortcut = PaneMenuShortcut()
@@ -124,8 +126,10 @@ class MainActivity : ComponentActivity() {
                             key(notificationLaunches.generation) {
                                 val gate = notificationLaunches.token?.let { token ->
                                     val leave = { notificationLaunches.clear() }
-                                    // A shortcut's address names its target itself; a notification's token is looked up.
-                                    if (notificationLaunches.shortcut) homeShortcutGate(app, token, shortcuts, leave) else paneNotificationGate(app, token, leave)
+                                    // A remote the user disconnected is offered, not opened (#630): Connect lets the launch go on as before.
+                                    disconnectedLaunchGate(app, token, notificationLaunches.shortcut, shortcuts, leave)
+                                        // A shortcut's address names its target itself; a notification's token is looked up.
+                                        ?: if (notificationLaunches.shortcut) homeShortcutGate(app, token, shortcuts, leave) else paneNotificationGate(app, token, leave)
                                 }
                                 Screens(gate)
                             }
@@ -198,8 +202,9 @@ class MainActivity : ComponentActivity() {
                 onBack = { pairing = false },
             )
             tailscale -> TailscaleScreen(app, onBack = { tailscale = false })
-            // No remote saved: log in to the tailnet, pick a server found there, or scan a code.
-            // The computer picked there stays on the start screen while it opens: at once when it is fast, as step 3 when not.
+            // No remote connected: none is saved, or the user disconnected each (#630). Log in to the tailnet, pick a
+            // server found there, connect a saved one again, or scan a code. The computer picked there stays on the
+            // start screen while it opens: at once when it is fast, as step 3 when not.
             conn == null || openingView != OpeningView.None -> StartScreen(
                 app, onAddByQr = { pairing = true }, onSettings = { settings = true },
                 opening = opening.takeIf { openingView == OpeningView.Show }, keep = opening?.url,
@@ -224,6 +229,10 @@ class MainActivity : ComponentActivity() {
         if (!notice && !pairing && !tailscale && paired == null && conn?.connected == true) BackgroundPrompt(app)
         // An SSH login that waits for the user (a host key, a password): over whatever screen is up.
         SshQuestionDialog(app.sshQuestions)
+        // A remote the user disconnected was asked for (#630): the offer to connect it, over whatever screen is up.
+        app.connectOffer?.let { remote ->
+            ConnectRemoteDialog(remote, connect = { app.connectRemote(remote.id, makeActive = true) }, onDismiss = app::dismissConnectOffer)
+        }
     }
 
     /** Android's animator duration scale: 0 when animations are off (developer options, or Remove animations in Accessibility). */
@@ -268,9 +277,11 @@ class MainActivity : ComponentActivity() {
                 otherEditorFocused = focus != null && focus !== input && focus.onCheckIsTextEditor(),
             )
             if (fromHardware && !event.isSystem) {
+                val undo = if (activeWorkspace && event.keyCode == KeyEvent.KEYCODE_Z) input.onUndoCloseShortcut?.invoke() else null
                 if (dispatchShortcut(paneMenuShortcut, event, KeyEvent.KEYCODE_F10, if (activeWorkspace) input.onPaneMenuShortcut else null, PaneShortcutModifiers) ||
                     dispatchShortcut(previousPlaceShortcut, event, KeyEvent.KEYCODE_COMMA, if (activeWorkspace) input.onPreviousPlaceShortcut else null, PaneShortcutModifiers) ||
                     dispatchShortcut(nextPlaceShortcut, event, KeyEvent.KEYCODE_PERIOD, if (activeWorkspace) input.onNextPlaceShortcut else null, PaneShortcutModifiers) ||
+                    dispatchShortcut(undoCloseShortcut, event, KeyEvent.KEYCODE_Z, undo?.second, PaneShortcutModifiers, owner = undo?.first) ||
                     dispatchShortcut(paletteShortcut, event, KeyEvent.KEYCODE_P, if (activeWorkspace) input.onPaletteShortcut else null, PaneShortcutModifiers) ||
                     dispatchMovePane(event, activeWorkspace)
                 ) return true
@@ -306,7 +317,7 @@ class MainActivity : ComponentActivity() {
      * With no callback the key is not claimed: it takes the usual route ([hardwareKeyRoute]),
      * where it may be forwarded, swallowed or passed on.
      */
-    private fun dispatchShortcut(shortcut: PaneMenuShortcut, event: KeyEvent, keyCode: Int, open: (() -> Unit)?, modifiers: Int): Boolean {
+    private fun dispatchShortcut(shortcut: PaneMenuShortcut, event: KeyEvent, keyCode: Int, open: (() -> Unit)?, modifiers: Int, owner: Any? = null): Boolean {
         if (event.keyCode != keyCode) return false
         return shortcut.dispatch(
             deviceId = event.deviceId,
@@ -316,6 +327,7 @@ class MainActivity : ComponentActivity() {
             hasShortcutModifiers = metaStateIs(event.metaState, modifiers),
             canceled = event.isCanceled,
             open = open,
+            owner = owner,
         )
     }
 
@@ -323,6 +335,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Velo came to the foreground: an automatic update check, if one is due. It never waits here.
         AutoUpdateCheck.onForeground(this)
+        // And the latest Rex Stable, which the remotes' servers are compared with (#620), as often and only while it does.
+        app.rexStable.onForeground()
     }
 
     override fun onResume() {

@@ -48,7 +48,7 @@ const Probe = struct {
         self.state.appendSlice(self.gpa, text) catch {};
     }
 
-    fn onReconnectToken(ctx: *anyopaque, token: []const u8) void {
+    fn onReconnectToken(ctx: *anyopaque, _: []const u8, token: []const u8) void {
         const self: *Probe = @ptrCast(@alignCast(ctx));
         // The token is a secret: report only that one arrived.
         var buf: [64]u8 = undefined;

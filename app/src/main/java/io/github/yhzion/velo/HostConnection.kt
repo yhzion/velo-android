@@ -21,6 +21,7 @@ import io.github.yhzion.velo.core.steady
 import io.github.yhzion.velo.core.PlaceVisits
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.ForwardAnswer
+import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
 import io.github.yhzion.velo.ui.PaneCover
 import io.github.yhzion.velo.ui.RemoteFileAnswer
@@ -70,8 +71,8 @@ class CoreEnv(
 
 /**
  * One native core connected to one remote ([url]), mirroring its published state into Compose.
- * Keeps the remote's reconnect token and last session in [CoreEnv.store]. The core retries by
- * itself, so a remote that was off connects when it comes back. All methods are main-thread only.
+ * Keeps the remote's reconnect tokens, by the address that issued each, and its last session in [CoreEnv.store].
+ * The core retries by itself, so a remote that was off connects when it comes back. All methods are main-thread only.
  *
  * With [waitForNode] the first dial waits until the app's node, which is starting, runs: a
  * dial before that goes out on the system network, where a tailnet name may not resolve, and
@@ -97,6 +98,9 @@ class HostConnection(
     private val onReconnect: (HostConnection) -> Unit = {},
     /** The number of forwards changed: the background service may be needed now, or no more. */
     private val onForwardsChanged: () -> Unit = {},
+    /** The server said what it runs (#620), and the state while connected and as the link goes down: on the main thread. */
+    private val onServerSaid: (UiState) -> Unit = {},
+    private val onCloseSettled: (HostConnection, Long, Long, Long) -> Unit = { _, _, _, _ -> },
 ) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
     private var waiting = waitForNode
@@ -116,10 +120,14 @@ class HostConnection(
     /** Receives each report the core delivers, decoded, on the main thread ([onPaneReport]). Its owner sets it before the panes are watched. */
     internal var receivePaneReport: (HostConnection, PaneReport) -> Unit = { _, _ -> }
 
+    internal var linkGeneration by mutableStateOf(0)
+        private set
+
     /** The core's state. [publish] sets [steady] with it; the setter sets [connected]. */
     var state: UiState
         get() = liveState
         private set(value) {
+            if (connectedNow && value.status != "connected") linkGeneration++
             liveState = value
             connectedNow = value.status == "connected"
         }
@@ -261,7 +269,7 @@ class HostConnection(
             synchronized(coreLock) {
                 if (!destroyed) {
                     dials++
-                    VeloCore.connect(core, url, env.store.token(url))
+                    VeloCore.connect(core, url, env.store.tokens(url))
                 }
             }
         }
@@ -342,8 +350,9 @@ class HostConnection(
         VeloCore.selectSession(core, id)
     }
 
-    fun op(op: String, vararg args: Pair<String, Any?>) {
-        if (destroyed) return
+    /** Returns the request ID only when this command queued an undoable close, otherwise zero. */
+    fun op(op: String, vararg args: Pair<String, Any?>): Long {
+        if (destroyed) return 0
         // A tab, a new tab or a new session the person went to: the history of the places visited is told (#634). A new
         // tab, or a new session, is sent with a number of its own, which the core's answer names again.
         val visits = placeVisits?.takeIf { op == "selectWindow" || op == "newWindow" || op == "newSession" }
@@ -362,7 +371,7 @@ class HostConnection(
             }
         }
         if (env.logSelections && (op == "focus" || op == "selectWindow")) Log.d(SELECTION_LOG, "op=$op connected=$connected")
-        VeloCore.command(core, json.toString())
+        return VeloCore.command(core, json.toString())
     }
 
     private fun Array<out Pair<String, Any?>>.string(key: String): String? = firstOrNull { it.first == key }?.second as? String
@@ -658,8 +667,14 @@ class HostConnection(
         if (destroyed) return done(ForwardAnswer(code = "NotConnected"))
         forwardWork("forward-open", ForwardAnswer(code = "internal"), { ForwardAnswer.parse(VeloCore.forwardOpen(core, block, link.remoteHost, link.port)) }) { answer ->
             Log.i(FORWARD_LOG, "forward of ${link.label}: ${answer.status} ${answer.port} ${answer.code}")
-            done(answer)
+            done(if (destroyed) ForwardAnswer(code = "NotConnected") else answer)
         }
+    }
+
+    /** Read and decode the one-shot reply on the worker; deliver only the picker model on main. */
+    internal fun panePorts(block: String, done: (PortsAnswer) -> Unit) {
+        if (destroyed) return done(PortsAnswer(code = "NotConnected"))
+        forwardWork("pane-ports", PortsAnswer(code = "unreadable"), { PortsAnswer.parse(VeloCore.panePorts(core, block)) }, done)
     }
 
     /**
@@ -776,6 +791,7 @@ class HostConnection(
         for (wanted in streams.sent) VeloCore.paneSurface(core, wanted.block, null, 0, 0)
         invalidateComposer()
         destroyed = true
+        onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
         val forwarded = state.forwards.isNotEmpty()
         publish(UiState(), UiState().steady())
         // The core ends the forwards as it goes.
@@ -816,13 +832,20 @@ class HostConnection(
         val wasParked = parked
         val wasStatus = state.status
         val previousForwards = state.forwards.size
+        val serverSaid = next.serverVersion != null && (next.serverVersion != state.serverVersion ||
+            next.serverCommit != state.serverCommit || next.serverApiRevision != state.serverApiRevision || next.serverPlatform != state.serverPlatform)
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
+        if (next.confirmedCloseId != state.confirmedCloseId || next.settledCloseId != state.settledCloseId || next.undoCloseId != state.undoCloseId) {
+            onCloseSettled(this, next.settledCloseId, next.undoCloseId, next.confirmedCloseId)
+        }
         publish(next, if (waiting) next.steady() else delivery.steady)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
         failure = keptFailure(failure, next.status)
         if (connected) stoppedOn = stoppedAfter(stoppedOn, DialEvent.Connected)
         if (next.forwards.size != previousForwards) onForwardsChanged()
+        // While connected, and once as the link goes down: last seen is kept as when it went down.
+        if (serverSaid || connected || wasConnected) onServerSaid(next)
         if (connected != wasConnected) {
             if (connected) {
                 restoring = null
@@ -903,8 +926,8 @@ class HostConnection(
         main.post { if (!destroyed) placeVisits?.created(tag, hostKey(url), session, window.ifEmpty { null }) }
     }
 
-    override fun onReconnectToken(token: String) {
-        main.post { if (!destroyed) env.store.saveToken(url, token) }
+    override fun onReconnectToken(address: String, token: String) {
+        main.post { if (!destroyed) env.store.saveToken(url, address, token) }
     }
 
     override fun onError(code: String, message: String, fix: String) {

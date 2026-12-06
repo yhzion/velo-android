@@ -10,6 +10,7 @@ const glyphs = @import("sys/glyphs.zig");
 const png = @import("sys/png.zig");
 const tailnet = @import("sys/tailnet.zig");
 const ssh = @import("sys/ssh.zig");
+const net_ports = @import("net/Ports.zig");
 
 const Core = core_mod.Core;
 const c = jni.c;
@@ -94,7 +95,7 @@ const Handle = struct {
             .on_created = try jni.methodId(env, global, "onCreated", "(Ljava/lang/String;Ljava/lang/String;J)V"),
             .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
-            .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;)V"),
+            .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;Ljava/lang/String;)V"),
             .on_error = try jni.methodId(env, global, "onError", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .glyphs = source,
             .ca_dirs = ca_dirs,
@@ -191,9 +192,9 @@ fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) 
     })) self.delivered_gen = gen;
 }
 
-fn onReconnectToken(ctx: *anyopaque, token: []const u8) void {
+fn onReconnectToken(ctx: *anyopaque, address: []const u8, token: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
-    self.notify(self.on_reconnect_token, &.{token});
+    self.notify(self.on_reconnect_token, &.{ address, token });
 }
 
 fn onError(ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void {
@@ -266,26 +267,34 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_start(
     return @bitCast(@as(u64, @intFromPtr(handle)));
 }
 
-/// connect(core: Long, url: String, reconnectToken: String?)
+/// connect(core: Long, url: String, reconnectTokens: String?)
+/// `reconnectTokens`: what the app kept for the remote, a JSON object of the address that
+/// issued each token (`rex/Tokens.zig`).
 export fn Java_io_github_yhzion_velo_core_VeloCore_connect(
     env: Env,
     _: c.jclass,
     handle: c.jlong,
     url: c.jstring,
-    reconnect_token: c.jstring,
+    reconnect_tokens: c.jstring,
 ) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
     const url_text = Text.init(env, url) orelse return;
     defer url_text.deinit();
-    const token_text: ?Text = if (reconnect_token == null) null else Text.init(env, reconnect_token);
-    defer if (token_text) |text| text.deinit();
-    self.core.connect(url_text.bytes, if (token_text) |text| text.bytes else null);
+    const tokens_text: ?Text = if (reconnect_tokens == null) null else Text.init(env, reconnect_tokens);
+    defer if (tokens_text) |text| text.deinit();
+    self.core.connect(url_text.bytes, if (tokens_text) |text| text.bytes else null);
 }
 
 /// requestState(core: Long)
 export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
     self.core.requestState();
+}
+
+/// retireCloses(core: Long): Long
+export fn Java_io_github_yhzion_velo_core_VeloCore_retireCloses(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    return @intCast(self.core.retireCloses());
 }
 
 /// destroy(core: Long)
@@ -307,17 +316,17 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
     self.core.selectSession(session_text.bytes);
 }
 
-/// command(core: Long, json: String)
+/// command(core: Long, json: String): Long (the undoable close queued, else zero)
 export fn Java_io_github_yhzion_velo_core_VeloCore_command(
     env: Env,
     _: c.jclass,
     handle: c.jlong,
     json: c.jstring,
-) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const json_text = Text.init(env, json) orelse return;
+) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    const json_text = Text.init(env, json) orelse return 0;
     defer json_text.deinit();
-    self.core.command(json_text.bytes);
+    return @intCast(self.core.commandWithReceipt(json_text.bytes));
 }
 
 /// sendText(core: Long, block: String, text: String)
@@ -485,6 +494,24 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jcl
     const self = handleFrom(handle) orelse return c.JNI_FALSE;
     self.core.forwardSweep() catch return c.JNI_FALSE;
     return c.JNI_TRUE;
+}
+
+/// panePorts(core: Long, block: String): String?
+/// Blocking: asks the terminal `block` which ports its programs listen to (`Core.panePorts`).
+/// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N}`, or
+/// `{"status":"error","code","message"}` when the server refused (a pane it no longer knows: `not_found`), nothing answered
+/// or the pane is not shown.
+export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring) callconv(.c) c.jstring {
+    const self = handleFrom(handle) orelse return null;
+    const b = Text.init(env, block) orelse return null;
+    defer b.deinit();
+    const answer = self.core.panePorts(gpa, b.bytes) catch |err| {
+        var buf: [96]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{{\"status\":\"error\",\"code\":\"{s}\"}}", .{@errorName(err)}) catch return null;
+        return jni.newString(gpa, env, text);
+    };
+    defer gpa.free(answer);
+    return jni.newString(gpa, env, answer);
 }
 
 /// key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
@@ -954,6 +981,20 @@ export fn Java_io_github_yhzion_velo_TailnetNative_get200(
     return jni.newString(gpa, env, body);
 }
 
+/// candidatePorts(scheme: String): IntArray?  The ports a locator of the scheme that names
+/// none is tried on, first to last (net/Ports.zig); none for another scheme. Null without
+/// memory. The tailnet sweep asks them in turn (Tailnet.kt).
+export fn Java_io_github_yhzion_velo_TailnetNative_candidatePorts(env: Env, _: c.jclass, scheme: c.jstring) callconv(.c) c.jintArray {
+    const scheme_text = Text.init(env, scheme) orelse return null;
+    defer scheme_text.deinit();
+    const found = net_ports.ofScheme(scheme_text.bytes);
+    var ints: [net_ports.max]c.jint = undefined;
+    for (found, 0..) |port, i| ints[i] = @intCast(port);
+    const out = env.*.*.NewIntArray.?(env, @intCast(found.len)) orelse return null;
+    env.*.*.SetIntArrayRegion.?(env, out, 0, @intCast(found.len), &ints);
+    return out;
+}
+
 // ---- io.github.yhzion.velo.SshNative: the process-wide SSH pool (sys/ssh.zig) ----
 //
 // An Int result is 0 for success, an errno value as native/tailscale/ssh.go returns it
@@ -1110,13 +1151,12 @@ export fn Java_io_github_yhzion_velo_SshNative_decryptKey(
     return 0;
 }
 
-/// installKey(locator: String, publicLine: String, timeoutMs: Int): Int  Appends
-/// publicLine to ~/.ssh/authorized_keys on the target, once, over the pool's connection,
-/// within timeoutMs (0: the pool's own limits). ETIMEDOUT: out of time; EIO: it failed.
-export fn Java_io_github_yhzion_velo_SshNative_installKey(
+/// Install only over the connection identified by the answered password question. No redial.
+export fn Java_io_github_yhzion_velo_SshNative_installKeyForLogin(
     env: Env,
     _: c.jclass,
     locator: c.jstring,
+    login_id: c.jlong,
     public_line: c.jstring,
     timeout_ms: c.jint,
 ) callconv(.c) c.jint {
@@ -1125,7 +1165,7 @@ export fn Java_io_github_yhzion_velo_SshNative_installKey(
     defer target.deinit(gpa);
     const line = CText.init(gpa, env, public_line) catch |err| return CText.errno(err);
     defer line.deinit(gpa);
-    return a.install_key(target.bytes, line.bytes, timeout_ms);
+    return a.install_key_for_login(target.bytes, login_id, line.bytes, timeout_ms);
 }
 
 /// remembered(locator: String): String?  What the pool remembers for the target, as JSON:
@@ -2046,6 +2086,36 @@ export fn Java_io_github_yhzion_velo_ShortcutNative_open(env: Env, _: c.jclass, 
 /// ShortcutNative.lateMs(): Int  How long an opening waits before it offers to try again.
 export fn Java_io_github_yhzion_velo_ShortcutNative_lateMs(_: Env, _: c.jclass) callconv(.c) c.jint {
     return @intCast(shortcut.late_ms);
+}
+
+// ---- io.github.yhzion.velo.ServerVersionNative: a remote's server against the latest Stable (rex/ServerVersion.zig, #620) ----
+//
+// The release list and the versions cross as their text, the Stable as JSON, the verdict as its number.
+
+const server_version_rules = @import("rex/ServerVersion.zig");
+
+/// ServerVersionNative.stable(list: String): String?  The latest Stable in Rex's release list, as
+/// {"version":…,"commit":…}; null for text that is not that list, or without memory.
+export fn Java_io_github_yhzion_velo_ServerVersionNative_stable(env: Env, _: c.jclass, list_text: c.jstring) callconv(.c) c.jstring {
+    const list = jni.stringToUtf8(gpa, env, list_text) catch return null;
+    defer gpa.free(list);
+    const out = (server_version_rules.stable(gpa, list) catch return null) orelse return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
+/// ServerVersionNative.verdict(serverVersion, serverCommit, stableVersion, stableCommit: String): Int
+/// 0 unknown, 1 current, 2 older (`ServerVersion.Verdict`); unknown without memory.
+export fn Java_io_github_yhzion_velo_ServerVersionNative_verdict(env: Env, _: c.jclass, server_version: c.jstring, server_commit: c.jstring, stable_version: c.jstring, stable_commit: c.jstring) callconv(.c) c.jint {
+    const sv = jni.stringToUtf8(gpa, env, server_version) catch return 0;
+    defer gpa.free(sv);
+    const sc = jni.stringToUtf8(gpa, env, server_commit) catch return 0;
+    defer gpa.free(sc);
+    const lv = jni.stringToUtf8(gpa, env, stable_version) catch return 0;
+    defer gpa.free(lv);
+    const lc = jni.stringToUtf8(gpa, env, stable_commit) catch return 0;
+    defer gpa.free(lc);
+    return @intFromEnum(server_version_rules.verdict(sv, sc, lv, lc));
 }
 
 // ---- io.github.yhzion.velo.PaneOpenNative: opening a pane from its notification (rex/PaneOpen.zig, #603) ----

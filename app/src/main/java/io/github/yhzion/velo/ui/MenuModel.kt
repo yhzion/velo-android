@@ -13,7 +13,7 @@ import io.github.yhzion.velo.core.WindowInfo
 /** One item of a menu: [enabled] false keeps it listed, greyed out; a [note] says why, under the label. */
 data class MenuItem<out A>(val action: A, val label: String, val enabled: Boolean = true, val note: String? = null)
 
-enum class RemoteAction { NewSession, Rename, Details, Remove, ChangeIcon, MoveUp, MoveDown }
+enum class RemoteAction { NewSession, Rename, Details, Disconnect, Connect, Remove, ChangeIcon, MoveUp, MoveDown }
 
 /**
  * A remote row's `…` menu. A session can only be made on a connected remote; renaming, choosing
@@ -21,21 +21,26 @@ enum class RemoteAction { NewSession, Rename, Details, Remove, ChangeIcon, MoveU
  * Details also opens offline. For an [ssh] remote it includes what the phone remembers for its login,
  * each with a Forget. The removed remote has no menu. Move Up and Move Down (#317) change the
  * phone's order, also offline: [up] and [down] say whether there is a place on that side ([remoteStep]), and an item
- * at an end is greyed out.
+ * at an end is greyed out. Disconnect closes a remote's connection and keeps it (#630); a remote the user
+ * disconnected ([disconnected]) offers Connect in its place and has no New Session.
  */
-fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> = if (removed) emptyList() else listOf(
-    MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"),
-    MenuItem(RemoteAction.Rename, "Rename…"),
-    MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand),
-) + remoteMoveItems(up, down) + remoteDetailsItem(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+fun remoteMenu(status: String, removed: Boolean, ssh: Boolean = false, up: Boolean = false, down: Boolean = false,
+    disconnected: Boolean = false,
+): List<MenuItem<RemoteAction>> = if (removed) emptyList() else
+    (if (disconnected) emptyList() else listOf(MenuItem(RemoteAction.NewSession, "New Session", enabled = status == "connected"))) +
+        listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) +
+        remoteMoveItems(up, down) + remoteDetailsItem(ssh) + remoteConnectionItems(disconnected) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** A saved remote's `…` menu in Settings: a remote row's ([remoteMenu]) without New Session. */
-fun savedRemoteMenu(ssh: Boolean, up: Boolean = false, down: Boolean = false): List<MenuItem<RemoteAction>> =
+fun savedRemoteMenu(ssh: Boolean, up: Boolean = false, down: Boolean = false, disconnected: Boolean = false): List<MenuItem<RemoteAction>> =
     listOf(MenuItem(RemoteAction.Rename, "Rename…"), MenuItem(RemoteAction.ChangeIcon, ChangeIconCommand)) + remoteMoveItems(up, down) +
-        remoteDetailsItem(ssh) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
+        remoteDetailsItem(ssh) + remoteConnectionItems(disconnected) + MenuItem(RemoteAction.Remove, RemoveRemoteCommand)
 
 /** The remote menus' item that opens the icon dialog ([RemoteIconDialog]). */
 const val ChangeIconCommand = "Change Icon…"
+/** "Disconnect" closes a remote's connection and keeps it (#630); "Connect" opens one the user disconnected again. */
+const val DisconnectRemoteCommand = "Disconnect"
+const val ConnectRemoteCommand = "Connect"
 
 /** Move Up and Move Down of a remote (#317), greyed out where there is no place on that side. */
 private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAction>> =
@@ -43,6 +48,10 @@ private fun remoteMoveItems(up: Boolean, down: Boolean): List<MenuItem<RemoteAct
 
 /** "Details" for any remote, named "SSH details" for an [ssh] one. */
 private fun remoteDetailsItem(ssh: Boolean) = MenuItem(RemoteAction.Details, if (ssh) SSH_DETAILS else REMOTE_DETAILS)
+
+/** Disconnect, which closes a remote's connection and keeps it (#630), or Connect for one the user disconnected. */
+private fun remoteConnectionItems(disconnected: Boolean): List<MenuItem<RemoteAction>> =
+    listOf(MenuItem(if (disconnected) RemoteAction.Connect else RemoteAction.Disconnect, if (disconnected) ConnectRemoteCommand else DisconnectRemoteCommand))
 
 enum class SessionAction { Rename, Close, MoveUp, MoveDown, AddToHomeScreen }
 
@@ -133,6 +142,8 @@ sealed interface PaneAction {
     data object MarkUnread : PaneAction
     data object Copy : PaneAction
     data object Paste : PaneAction
+    /** Asks which of the pane's ports to forward (#633). */
+    data object ForwardPort : PaneAction
     data object Compose : PaneAction
     data object TextLarger : PaneAction
     data object TextSmaller : PaneAction
@@ -156,12 +167,15 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
  * enabled when the pane can be [canStash]ed, and a connected menu that cannot says why in a note.
  * `Balance Splits` follows Zoom for a tab of two or more [tiledPanes]. A [tabZoomed] tab shows one
  * tiled pane, so it cannot use it, even from the menu of a floating pane drawn over it, which
- * is not [zoomed] itself.
+ * is not [zoomed] itself. `Forward Port…` follows Paste: it needs, as a forward does, a connected
+ * server with tunnel blocks ([tunnels]). Without the connection it is disabled like the other
+ * commands; a connected server that has none does not list it.
  */
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
     tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
+    tunnels: Boolean = true,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -183,6 +197,7 @@ fun paneMenu(
     MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
+    if (connected && !tunnels) null else MenuItem(PaneAction.ForwardPort, ForwardPortCommand, connected && tunnels),
     MenuItem(PaneAction.Compose, "Compose…", canCompose && connected),
     MenuItem(PaneAction.TextLarger, "Text Size Larger"),
     MenuItem(PaneAction.TextSmaller, "Text Size Smaller"),
@@ -275,8 +290,12 @@ data class PaletteUnits(
     val removable: Boolean,
     val connected: Boolean,
     val session: Boolean,
+    /** Undo Close can be asked for now: the server holds what a person closed last (#631). */
+    val canUndoClose: Boolean = false,
     val tab: Boolean,
     val pane: Boolean,
+    /** The server has tunnel blocks, which `Forward Port…` needs as a forward does. */
+    val tunnels: Boolean = true,
     val paneCount: Int,
     val floating: Boolean,
     val zoomed: Boolean,
@@ -331,11 +350,15 @@ sealed interface PaletteAction {
     /** Swap the focused pane with its neighbour on that side. */
     data class MovePane(val direction: PaneDirection) : PaletteAction
     data object ClosePane : PaletteAction
+    /** Ask the server for what a person closed last back, with its programs running (#631). */
+    data object UndoClose : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
+    /** Asks which of the focused pane's ports to forward (#633). */
+    data object ForwardPort : PaletteAction
     data object Settings : PaletteAction
     /** The entry before, or the one after, the current one among the places the person visited (#634). */
     data object PreviousPlace : PaletteAction
@@ -361,7 +384,9 @@ const val BalanceSplitsCommand = "Balance Splits"
  * A command whose unit is not there is disabled. A lone pane hides the command to enter full screen.
  * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection. The jumps over
  * a pane's history are local too, as are the two places (#634): each is enabled only where the history of the
- * places visited has such an entry.
+ * places visited has such an entry. `Forward Port…` follows the text size: like a pane's split
+ * commands it needs a connected remote, and one whose server has tunnel blocks ([PaletteUnits.tunnels]):
+ * a connected remote whose server has none does not list it.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -406,9 +431,11 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         listOf(MenuItem(PaletteAction.PreviousPlace, "Previous place", u.previousPlace), MenuItem(PaletteAction.NextPlace, "Next place", u.nextPlace)) +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
+        MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),
+        if (u.connected && !u.tunnels) null else MenuItem(PaletteAction.ForwardPort, ForwardPortCommand, pane && u.tunnels),
         MenuItem(PaletteAction.Settings, "Settings…"),
     ).filterNotNull()
 }

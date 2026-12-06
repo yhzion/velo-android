@@ -47,6 +47,7 @@ data class SshQuestion(
     val echo: Boolean = false,
     val retry: Boolean = false,
     @SerialName("after_stall") val afterStall: Boolean = false,
+    val loginId: Long = 0, // native handshake that asked; zero cannot authorize an install
 )
 
 /** How a question is answered without the user: [Answer] it, [Decline] it, or [AskUser]. */
@@ -148,7 +149,7 @@ internal fun parseQuestions(json: String?): List<SshQuestion>? {
 interface SshPool {
     fun questions(): String?
     fun answer(id: Long, answer: String, ok: Boolean): Boolean
-    fun installKey(target: String, publicLine: String, timeoutMs: Int): Int
+    fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int
 }
 
 /**
@@ -224,6 +225,9 @@ internal fun firstDialWaits(url: String, nodeStarting: Boolean, sshReady: Boolea
  */
 internal fun dialsWhenSshReady(url: String, nodeStarting: Boolean): Boolean = VeloCore.dialsWhenSshReady(isSshLocator(url), nodeStarting)
 
+/** Guards what [SshQuestions] keeps of the logins the app closed, which its nested [SshQuestions.Logins] reads too. */
+private val LoginLock = Any()
+
 /**
  * Reads the SSH pool's questions off the main thread and gives the main thread each list that
  * differs from the last one it gave (#364): the read (JNI, into Go) and the decoding of its JSON
@@ -238,6 +242,13 @@ internal class SshQuestionReader(
     private val background: (Runnable) -> Unit,
     private val post: (Runnable) -> Unit,
     private val handle: (List<SshQuestion>) -> Unit,
+    /**
+     * Read on the reader's thread before each read of the pool, and given back with the list to [handleOf]: a login the
+     * app closes while the pool is read (#630) is not the list's, so the list is handled by what held when it was read.
+     * Null: [handle] alone.
+     */
+    private val loginsNow: (() -> SshQuestions.Logins)? = null,
+    private val handleOf: ((live: List<SshQuestion>, logins: SshQuestions.Logins) -> Unit)? = null,
 ) {
     private val lock = Any()
     /** [close] was called: nothing of this reader runs any more. */
@@ -246,8 +257,9 @@ internal class SshQuestionReader(
     private var reading = false
     /** [poll] came while [reading]: one more read follows the one under way. Under [lock]. */
     private var again = false
-    /** The last list the main thread was given; null until one was. Under [lock]. */
+    /** The last list the main thread was given, and the logins it was read under; null until one was. Under [lock]. */
     private var given: List<SshQuestion>? = null
+    private var givenLogins: SshQuestions.Logins? = null
     private val read = Runnable { readNow() }
 
     /** Read the pool now, or right after the read under way. */
@@ -266,12 +278,17 @@ internal class SshQuestionReader(
     private fun readNow() {
         if (closed) return
         // Not under [lock]: the main thread's [poll] does not wait for the pool.
+        // Taken before the read: a login the app closes while the pool is read is not one the list was read for.
+        val logins = loginsNow?.invoke()
         val live = parseQuestions(pool.questions())
         synchronized(lock) {
             // Nothing to read (no pool yet, JSON this app cannot read) is no news: the queue is not "empty".
-            if (!closed && live != null && live != given) {
+            // The same list is news again when the logins it was read under changed: one read before a login was
+            // opened again holds the new login's first question, which that read is refused for.
+            if (!closed && live != null && (live != given || logins != givenLogins)) {
                 given = live
-                post { if (!closed) handle(live) }
+                givenLogins = logins
+                post { if (!closed) if (logins != null && handleOf != null) handleOf(live, logins) else handle(live) }
             }
             if (again) {
                 again = false
@@ -338,8 +355,8 @@ class SshQuestions(
      * each with the host key trusted when it was given: the host it went to (#29).
      */
     private val candidates = HashMap<String, SavedPassword>()
-    /** Logins whose host gets the phone key once they connect. */
-    private val installs = HashSet<String>()
+    /** Target to the specific native handshake whose password answer authorized a key install. */
+    private val installs = HashMap<String, Long>()
     /**
      * The logins under way, by login: whether the login asked for a password or a prompt's
      * answer. Every new SSH connection asks about the host key first (the pool asks even for a
@@ -356,21 +373,28 @@ class SshQuestions(
 
     /** Read the pool's queue: answer what the stores can, ask the user the rest, drop what left. */
     fun poll() {
-        handle(parseQuestions(pool.questions()) ?: return)
+        val atRead = loginsNow()
+        handle(parseQuestions(pool.questions()) ?: return, atRead)
     }
+
+    fun handle(live: List<SshQuestion>) = handle(live, loginsNow())
 
     /**
      * What [poll] does with the pool's questions [live], which the app reads and decodes off the
      * main thread ([SshQuestionReader]): answer what the stores can, ask the user the rest, drop
-     * what left. The same list again changes nothing. Main thread only.
+     * what left. The same list again changes nothing. [atRead] is what [loginsNow] gave before the
+     * pool was read: a question of a login the app closed since, or of a remote removed or
+     * disconnected and not opened again, is dropped (#630): nothing is answered, asked or noticed
+     * for it. Main thread only.
      */
-    fun handle(live: List<SshQuestion>) {
+    fun handle(live: List<SshQuestion>, atRead: Logins) {
         val ids = live.mapTo(HashSet()) { it.id }
         // Timed out or withdrawn: no dialog can answer it any more. Its login stays in needsAnswer.
         asked.keys.retainAll(ids)
         hostNotices.keys.retainAll(ids)
         handled.retainAll(ids)
         for (q in live) {
+            if (!atRead.isCurrent(q.target)) continue
             if (!handled.add(q.id)) continue
             when (q.kind) {
                 "notice" -> {
@@ -469,8 +493,9 @@ class SshQuestions(
                     val hostKey = sshHostPort(q.target)?.let(secrets::hostKey)?.takeIf { it != SshSecrets.HOST_KEYS_DIFFER }
                     if (hostKey != null) candidates[q.target] = SavedPassword(text, hostKey) else candidates.remove(q.target)
                 }
-                if (installKey) installs += q.target
-                pool.answer(id, text, true)
+                pool.answer(id, text, true).also { accepted ->
+                    if (accepted && installKey && q.loginId > 0) installs[q.target] = q.loginId else installs.remove(q.target)
+                }
             }
             else -> pool.answer(id, text, true)
         }
@@ -521,7 +546,9 @@ class SshQuestions(
                 log("save password for $target: ${e.javaClass.simpleName}")
             }
         }
-        if (installs.remove(target)) background(Runnable {
+        val loginId = installs.remove(target)
+        val atConnect = loginsNow()
+        if (loginId != null) background(Runnable {
             // Here, not on the main thread: the public line takes the secrets' lock, which an
             // import holds for seconds, and may open the key in the Keystore.
             val line = try {
@@ -530,7 +557,10 @@ class SshQuestions(
                 log("phone key for $target: ${e.javaClass.simpleName}")
                 return@Runnable
             }
-            val rc = pool.installKey(target, line, INSTALL_TIMEOUT_MS)
+            // The key may have taken a while to read, and the login that asked for the install was closed meanwhile
+            // (#630): it installs nothing, which would be a new connection to a remote the user disconnected.
+            if (!atConnect.isCurrent(target)) return@Runnable log("phone key for $target: not installed, its login was closed")
+            val rc = pool.installKeyForLogin(target, loginId, line, INSTALL_TIMEOUT_MS)
             log("install key on $target: $rc")
         })
         if (target in needsAnswerFlow.value) settle(target)
@@ -549,7 +579,38 @@ class SshQuestions(
     }
 
     /** The remote [target] was removed: its questions are declined and its saved password goes with it. */
-    fun removed(target: String) {
+    fun removed(target: String) = loginClosed(target, forgetPassword = true)
+
+    /**
+     * The remote [target] was disconnected on purpose (#630): as [removed], but what the phone remembers for its
+     * login stays, the trusted host key and a saved password, for the login that connects it again.
+     */
+    fun disconnected(target: String) = loginClosed(target, forgetPassword = false)
+
+    /**
+     * A new login of [target] may start, the remote being connected or saved again: its questions are that login's.
+     * Until then nothing of the target is answered, asked or noticed, whichever list of the pool a read brings.
+     */
+    fun opened(target: String) = synchronized(LoginLock) { closedTargets -= target }
+
+    /**
+     * The logins under way as a read of the pool began: for each target how many of its logins the app closed by
+     * then, and the targets left with none. [isCurrent] says of a question read with it whether it is of the login
+     * under way now. ([SshQuestionReader.loginsNow].)
+     */
+    data class Logins internal constructor(internal val closedCount: Map<String, Long>, internal val none: Set<String>)
+
+    /** Whether a question of [target] read with [this] is of the login under way now. */
+    private fun Logins.isCurrent(target: String): Boolean = synchronized(LoginLock) { target !in none && closedLogins[target] == closedCount[target] }
+
+    /** By target, how many of its logins the app closed on purpose; and the targets closed and not opened again. Under [LoginLock]. */
+    private val closedLogins = HashMap<String, Long>()
+    private val closedTargets = HashSet<String>()
+
+    /** What a read of the pool's questions is handled by: the logins under way now. Any thread. */
+    fun loginsNow(): Logins = synchronized(LoginLock) { Logins(closedLogins.toMap(), closedTargets.toSet()) }
+
+    private fun loginClosed(target: String, forgetPassword: Boolean) {
         clearHostNotices(target)
         for (q in asked.values.filter { it.target == target }) {
             asked.remove(q.id)
@@ -558,7 +619,13 @@ class SshQuestions(
         candidates.remove(target)
         installs.remove(target)
         logins.remove(target)
-        secrets.forgetPassword(target)
+        if (forgetPassword) secrets.forgetPassword(target)
+        // The target has no login under way from now on: a list of the pool read before this is not its login's, and
+        // nothing is answered, asked or noticed for it until a new login opens it.
+        synchronized(LoginLock) {
+            closedLogins[target] = (closedLogins[target] ?: 0L) + 1
+            closedTargets += target
+        }
         settle(target)
         publish()
     }

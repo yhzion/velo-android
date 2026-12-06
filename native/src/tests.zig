@@ -2,12 +2,18 @@
 //! so that rex/Core.zig can reach ../net: a module only imports files below the
 //! directory of its root file. term/ has its own root (term/test_pane.zig).
 test {
+    _ = @import("net/Ports.zig");
     _ = @import("net/test_net.zig");
+    _ = @import("net/test_reach.zig");
     _ = @import("net/test_endpoint.zig");
     _ = @import("net/test_tls.zig");
     // Its own tests: an import from Conn.zig alone does not run them.
     _ = @import("net/TlsClient.zig");
+    // Its own tests: a name resolved within a deadline (#632).
+    _ = @import("net/Lookup.zig");
     _ = @import("rex/test_model.zig");
+    // Reconnect tokens by the address that issued each (#632).
+    _ = @import("rex/Tokens.zig");
     _ = @import("rex/test_core.zig");
     _ = @import("rex/Download.zig");
     // Its own tests: an import from Core.zig alone does not run them.
@@ -65,6 +71,8 @@ test {
     _ = @import("rex/GlobalTabs.zig");
     // A home-screen shortcut's address and what opening it does next (#545).
     _ = @import("rex/Shortcut.zig");
+    // Whether a remote's Rex server is older than the latest Stable (#620).
+    _ = @import("rex/ServerVersion.zig");
     // Which links a Rex user may open on the phone, and what each request is answered (#546).
     _ = @import("rex/UrlOpen.zig");
 }

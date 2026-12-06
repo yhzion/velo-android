@@ -223,7 +223,7 @@ test "stateSnapshot: whole changed groups reconstruct the next state" {
     // Each bit independently changes one group. Include disjoint groups to exercise
     // joining fragments whose original neighbours are not in the patch.
     const groups = [_][]const []const u8{
-        &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "session", "window", "focused", "forwards" },
+        &.{ "status", "server", "account", "canTransferWindow", "undoCloseAvailable", "undoCloseId", "settledCloseId", "confirmedCloseId", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "session", "window", "focused", "forwards" },
         &.{"sessions"},
         &.{"windows"},
         &.{"blocks"},
@@ -295,7 +295,7 @@ test "stateJson: view.json round-trips as the JSON UiState.kt decodes" {
     defer testing.allocator.free(text);
 
     const root = try parseValue(a, text);
-    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "serverVersion", "controlApiRevision", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
+    try expectFields(root, &.{ "status", "server", "account", "canTransferWindow", "undoCloseAvailable", "undoCloseId", "settledCloseId", "confirmedCloseId", "serverVersion", "controlApiRevision", "serverCommit", "serverApiRevision", "serverPlatform", "forwards", "sessions", "session", "windows", "window", "focused", "blocks" });
     try expectStr(root, "status", "connected");
     try expectStr(root, "server", "rex.test.example");
     try expectStr(root, "account", "alice");
@@ -1010,14 +1010,30 @@ test "parse: errors, server events, unknown types, copies out of the input" {
 
 // --- protocol builders ----------------------------------------------------------------
 
-test "hello: under 512 bytes, api_revision 22" {
+test "terminalFormat: area only for the live screen (#624)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
 
+    try testing.expectEqualStrings(
+        \\{"session_id":"session:a","block_id":"block:a","args":{"trim":true,"max_bytes":100}}
+    , try protocol.terminalFormat(a, "session:a", "block:a", 100, .all));
+    try testing.expectEqualStrings(
+        \\{"session_id":"session:a","block_id":"block:a","args":{"trim":true,"max_bytes":100,"area":{"from":{"tag":"active","x":0,"y":0}}}}
+    , try protocol.terminalFormat(a, "session:a", "block:a", 100, .live_screen));
+}
+
+test "hello: under 512 bytes, announces api_revision 37 (#624)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // 37 for terminal.format's area (#624); window transfer still needs only 22.
+    try testing.expectEqual(37, protocol.api_revision);
+    try testing.expectEqual(22, protocol.transfer_revision);
     const plain = try protocol.hello(a, "0.1.0", null);
     try testing.expect(plain.len < 512);
-    try testing.expect(std.mem.find(u8, plain, "\"api_revision\":22") != null);
+    try testing.expect(std.mem.find(u8, plain, "\"api_revision\":37") != null);
     const root = try parseValue(a, plain);
     try expectFields(root, &.{ "type", "api_revision", "client" });
     try expectStr(root, "type", "hello");

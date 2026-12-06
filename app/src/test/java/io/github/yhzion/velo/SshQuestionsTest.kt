@@ -35,7 +35,7 @@ private class FakePool(private val now: () -> Long) : SshPool {
     private var last = 0L
 
     fun ask(question: SshQuestion): SshQuestion {
-        val q = question.copy(id = ++last)
+        val q = question.copy(id = ++last, loginId = if (question.kind == "password") last + 100 else question.loginId)
         asked += q
         waiting[q.id] = q to now()
         return q
@@ -53,7 +53,7 @@ private class FakePool(private val now: () -> Long) : SshPool {
         answers += Triple(id, answer, ok)
         return true
     }
-    override fun installKey(target: String, publicLine: String, timeoutMs: Int): Int { installs += target to publicLine; return 0 }
+    override fun installKeyForLogin(target: String, loginId: Long, publicLine: String, timeoutMs: Int): Int { installs += target to publicLine; return 0 }
 }
 
 private class RecordingNotices : SshQuestions.Notices {
