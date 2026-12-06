@@ -56,7 +56,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 
 ## Also in Velo
 
-- A key bar above the on-screen keyboard holds keys such as Ctrl, Esc, Tab and the arrows. Keyboard settings add Space, Shift+Tab, Delete and Paste.
+- A key bar above the on-screen keyboard holds keys such as Ctrl, Esc, Tab and the arrows. Keyboard settings add Space, Shift+Tab, Delete, Paste and an Arrows key that sends all four arrows like a joystick.
 - Paste sends an image or file copied in another app to the remote and types its path into the pane.
 - The sidebar lists the sessions and tabs of several Rex servers. Tap a remote row to fold or unfold its sessions (or select it when nothing is listed or an SSH login waits for an answer), and tap **New Session** under an empty connected remote. Reorder sessions and saved remotes from each row's `…` menu (**Move Up** / **Move Down**, which keep the moved row on screen) or by long-pressing and dragging.
 - **Disconnect** in a remote's `…` menu (the sidebar or Settings → Remotes) closes the connection and keeps the remote, its sessions and your sign-in. Nothing is sent to it until you choose **Connect** in the same menu; its row stays, greyed, and a shortcut or a notification that points to it offers Connect ([disconnect a server](docs/connect.md#disconnect-a-server)).

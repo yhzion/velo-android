@@ -6,6 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Added
 
+- Place the Arrows key on the key bar from Keyboard settings: one key for all four arrows. Flick it to send one arrow, or hold and slide to repeat it.
 - Double-tap Ctrl, Alt or Shift on the key bar to lock it until you tap it again. With Keyboard › Typing › Open keyboard from its button only, a tap on a pane just selects it.
 
 ## 2.29.0 - 2026-12-06

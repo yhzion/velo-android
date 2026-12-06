@@ -2,6 +2,8 @@ package io.github.yhzion.velo.ui
 
 import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,7 +11,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Constraints
@@ -19,6 +28,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import io.github.yhzion.velo.core.VeloCore
@@ -224,12 +237,86 @@ internal class BarModifiers(private val rules: ModifierLockRules, private val no
     }
 }
 
+/**
+ * The one key for the four arrows (#669): held like a joystick, it sends the arrow the finger slides toward and repeats it as
+ * a held arrow key does, and a flick sends one. It sends no key of its own. The rule is the core's ([ArrowStickRules]).
+ */
+internal const val ArrowsKey = "Arrows"
+
+/** The arrows the Arrows key sends, in the order a screen reader offers them: each at its code - 1 in `ArrowStick.Arrow`. */
+internal val ArrowKeys = listOf("Up", "Down", "Left", "Right")
+
+private fun arrowOf(bits: Long): String? = ArrowKeys.getOrNull((bits and 7L).toInt() - 1)
+
+/**
+ * The Arrows key as the core keeps it (#669, `native/src/input/ArrowStick.zig`), and what its last event makes the bar do.
+ * [code] is the core's value as it crosses JNI (`ArrowStick.pack`): the bar passes it back with the next event, and reads
+ * from it only what to do now.
+ */
+@JvmInline
+value class ArrowStep(val code: Long) {
+    /** The arrow to send now, if any. */
+    val send: String? get() = arrowOf(code shr 8)
+
+    /**
+     * Whether [send] is sent as a tap of its key sends it, as the finger lifts (a flick, or a turn the hold had not sent
+     * yet), rather than a hold's.
+     */
+    val flick: Boolean get() = (code shr 11) and 1L == 1L
+
+    /** The arrow whose run of sends ends now: the finger left it, lifted or was taken away. */
+    val stop: String? get() = arrowOf(code shr 12)
+
+    /** When to ask the core again if nothing else comes first (uptime ms): the hold's next send; null for no time. */
+    val wakeMillis: Long? get() = if ((code shr 15) and 1L == 1L) code shr 16 else null
+
+    companion object {
+        /** No finger on the key. */
+        val Idle = ArrowStep(0L)
+    }
+}
+
+/** What the bar tells the core of the Arrows key, at the codes of `ArrowStick.Event`. */
+enum class ArrowStickEvent(val code: Int) {
+    /** A finger landed on the key. */
+    Down(0),
+    /** The finger moved. */
+    Move(1),
+    /** The finger left the screen. */
+    Up(2),
+    /** The touch was taken away. */
+    Cancel(3),
+    /** The time the last step named came ([ArrowStep.wakeMillis]), and nothing else did. */
+    Due(4),
+}
+
+/**
+ * The rule of the Arrows key (#669). The app's is the core's ([NativeArrowStickRules]); a JVM test, which cannot load the
+ * core, provides its own through [LocalArrowStickRules].
+ */
+interface ArrowStickRules {
+    /**
+     * The Arrows key after [event] at [nowMillis] (uptime ms), [state] the step before it: the finger [dx], [dy] px from
+     * where it landed, a dead zone of [slop] px around that point, and a hold that sends [holdMillis] after the finger
+     * left it, then every repeat interval.
+     */
+    fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): ArrowStep
+}
+
+/** The core's rule of the Arrows key ([VeloCore.arrowStick]). */
+object NativeArrowStickRules : ArrowStickRules {
+    override fun step(state: ArrowStep, event: ArrowStickEvent, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long) =
+        ArrowStep(VeloCore.arrowStick(state.code, event.code, dx, dy, slop, nowMillis, holdMillis))
+}
+
+val LocalArrowStickRules = staticCompositionLocalOf<ArrowStickRules> { NativeArrowStickRules }
+
 /** Categories in the settings picker. The first three also defined the order of the original fixed-order bar. */
 enum class KeyGroup(val caption: String) {
     Modifiers("Modifiers"), Editing("Editing"), Navigation("Navigation"), Function("Function keys")
 }
 
-private val NAVIGATION_KEYS = setOf("Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn")
+private val NAVIGATION_KEYS = setOf("Left", "Down", "Up", "Right", ArrowsKey, "Home", "End", "PgUp", "PgDn")
 
 /** Only movement by one step and deletion repeat; a held Enter never submits twice, nor a held Paste pastes twice. */
 internal val REPEAT_KEYS = setOf("Backspace", "Delete", "Left", "Down", "Up", "Right")
@@ -346,7 +433,9 @@ internal fun keyTestTag(key: String, prefix: String = "key"): String = "$prefix-
  * (the panes' input is paused: [paneInputPaused]) every key is drawn faded, whole, and takes no tap.
  * [onKey] sends a key, with whether a hold repeated it; [onTouch] tells what a finger does on a key as it
  * happens ([KeyTouch]): down, up before the key is sent, or a touch that ended as a scroll and sends nothing.
- * Each time the bar places its keys it tells [places] where they stand across it ([KeyPlaces]).
+ * Each time the bar places its keys it tells [places] where they stand across it ([KeyPlaces]). The Arrows key
+ * ([ArrowsKey], #669) sends no key of its own: it sends the arrows, as [arrowStick] tells them, and a slide on it
+ * never scrolls the bar.
  *
  * A bar that is not the workspace's (the Keyboard settings' Try it bar, #402) names its parts with its own [tag]
  * (`<tag>-bar`, `<tag>-esc`), says each key as [spoken] gives it, and shows on a key of [taps] the tap given for it
@@ -426,12 +515,15 @@ internal fun KeyBar(
                             val insets = with(density) {
                                 PaddingValues(start = start(i).toDp(), end = end(i).toDp(), top = top(i).toDp(), bottom = bottom(i).toDp())
                             }
-                            KeyCap(key, { onKey(key, false) }, armed = key in armed,
-                                modifier = if (key in locked) Modifier.semantics { stateDescription = LockedKeyState } else Modifier,
+                            // The Arrows key takes its finger itself, drawn held while it is on it, and sends the arrows (#669).
+                            val stick = if (key == ArrowsKey) remember { ShownTap() } else null
+                            val lockSaid = if (key in locked) Modifier.semantics { stateDescription = LockedKeyState } else Modifier
+                            KeyCap(key, { if (stick == null) onKey(key, false) }, armed = key in armed,
+                                modifier = if (stick != null && enabled) lockSaid.then(arrowStick(stick, spoken, onTouch, onKey)) else lockSaid,
                                 contentDescription = LocalMacroKeys.current.macroLabel(key) ?: spoken(key), enabled = enabled,
                                 holdRepeat = key in REPEAT_KEYS, onRepeat = { onKey(key, true) },
                                 capInsets = insets, capModifier = Modifier.testTag(keyTestTag(key, tag)),
-                                onTouch = { onTouch(key, it) }, shown = taps[key])
+                                onTouch = { onTouch(key, it) }, shown = taps[key] ?: stick)
                         }
                     }
                 }
@@ -452,6 +544,8 @@ internal fun KeyBar(
                         cells[i]?.let { key -> centres?.put(key, x + child.width / 2f) }
                         x += child.width
                     }
+                    // The arrows the Arrows key sends are heard from it, unless the bar has their own keys too (#669).
+                    centres?.get(ArrowsKey)?.let { stick -> for (arrow in ArrowKeys) if (arrow !in centres) centres[arrow] = stick }
                     if (centres != null) places?.laid(centres, viewport, layoutDirection == LayoutDirection.Rtl) { scroll.value }
                 }
             }
@@ -471,6 +565,90 @@ internal fun KeyBar(
 }
 
 private enum class KeyBarSlot { Labels, Keys }
+
+/**
+ * The Arrows key's touch (#669): the finger's way on the key, told to the core's rule ([ArrowStickRules]), which names the
+ * arrows to send. It goes before the cap's own pointer input, in the first pass, and takes every change of the finger that
+ * landed on the key: the cap sees no tap, and the bar no slide to scroll by. The finger's offset is counted from where it
+ * landed, in px; the dead zone is the touch slop and the hold waits the long-press timeout, both Android's
+ * ([androidx.compose.ui.platform.ViewConfiguration]). Each event is timed as it comes on [LocalUptimeMillis], the clock the
+ * wait for the hold's next send is counted on while the finger holds still. [shown] draws the cap held while the finger is on.
+ *
+ * The finger's landing and leaving are the Arrows key's own ([onTouch]). A hold's sends are told to [onKey] as repeats, its
+ * first one too, so that each is heard and felt as a held arrow key's repeat; the arrow whose run of sends ends is told
+ * cancelled ([KeyTouch.Cancel]), which ends its run and makes no sound. A flick, and a lift right after a turn to an arrow
+ * the hold has not sent yet, are heard and felt as a tap of that arrow: the press as the finger landed on the key, and the
+ * lift as the arrow's, which then is sent. A screen reader hears the key by its name ([spoken]) with the four arrows as its
+ * actions, each sent as a click, and not as a button: the key has no click of its own to offer.
+ */
+@Composable
+private fun arrowStick(shown: ShownTap, spoken: (String) -> String, onTouch: (String, KeyTouch) -> Unit, onKey: (String, Boolean) -> Unit): Modifier {
+    val rules = LocalArrowStickRules.current
+    val now by rememberUpdatedState(LocalUptimeMillis.current)
+    val touch by rememberUpdatedState(onTouch)
+    val send by rememberUpdatedState(onKey)
+    val actions = remember(spoken) { ArrowKeys.map { arrow -> CustomAccessibilityAction(spoken(arrow)) { send(arrow, false); true } } }
+    return Modifier.clearAndSetSemantics { contentDescription = spoken(ArrowsKey); customActions = actions }.pointerInput(rules, shown) {
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+            down.consume()
+            val slop = viewConfiguration.touchSlop
+            val holdMillis = viewConfiguration.longPressTimeoutMillis
+            var step = ArrowStep.Idle
+            var at = down.position
+            fun ask(event: ArrowStickEvent, position: Offset = at): ArrowStep =
+                rules.step(step, event, position.x - down.position.x, position.y - down.position.y, slop, now(), holdMillis).also { step = it }
+            fun tell(told: ArrowStep) {
+                told.stop?.let { touch(it, KeyTouch.Cancel) }
+                val arrow = told.send ?: return
+                if (!told.flick) return send(arrow, true)
+                touch(ArrowsKey, KeyTouch.Cancel)
+                touch(arrow, KeyTouch.Up)
+                send(arrow, false)
+            }
+            shown.down()
+            touch(ArrowsKey, KeyTouch.Down)
+            ask(ArrowStickEvent.Down)
+            var lifted: PointerInputChange? = null
+            try {
+                while (true) {
+                    val wake = step.wakeMillis
+                    val event = if (wake == null) awaitPointerEvent(PointerEventPass.Initial) else {
+                        val wait = wake - now()
+                        if (wait <= 0L) null else withTimeoutOrNull(wait) { awaitPointerEvent(PointerEventPass.Initial) }
+                    }
+                    if (event == null) {
+                        tell(ask(ArrowStickEvent.Due))
+                        continue
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+                    if (!change.pressed) {
+                        // A touch taken away comes as a lift that is consumed already.
+                        if (!change.isConsumed) lifted = change.also { it.consume() }
+                        break
+                    }
+                    if (change.positionChanged()) {
+                        change.consume()
+                        at = change.position
+                        tell(ask(ArrowStickEvent.Move))
+                    }
+                }
+            } finally {
+                val up = lifted
+                if (up != null) {
+                    val told = ask(ArrowStickEvent.Up, up.position)
+                    tell(told)
+                    if (!told.flick) touch(ArrowsKey, KeyTouch.Up)
+                } else {
+                    tell(ask(ArrowStickEvent.Cancel))
+                    touch(ArrowsKey, KeyTouch.Cancel)
+                }
+                shown.up(up?.uptimeMillis)
+            }
+        }
+    }
+}
 
 /**
  * Where each key of a key bar stands across it, so that a key's sound comes from the key's side (#385). The bar

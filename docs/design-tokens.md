@@ -257,7 +257,7 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
 | `escape` | Esc | `#F05A2E` → `#E9532A` | `#A93A1A` → `#8F3015` | `#1A0B05` | white 8 % |
 | `base` | Tab, BackTab, Enter, /, ~, \|, -, Space, Paste, Backspace, Delete, and a key the app does not know | `#303135` → `#2D2E32` | `#1D1E21` → `#18191B` | `#ECECEC` | white 8 % |
 | `modifier` | Ctrl, Alt, Shift | `#5A5C62` → `#56585E` | `#3C3D42` → `#333438` | `#F4F4F4` | white 8 % |
-| `navigation` | Left, Down, Up, Right, Home, End, PgUp, PgDn | `#D4D3CF` → `#CDCCC8` | `#9C9B97` → `#8A8985` | `#1A1A1C` | white 35 % |
+| `navigation` | Left, Down, Up, Right, Arrows, Home, End, PgUp, PgDn | `#D4D3CF` → `#CDCCC8` | `#9C9B97` → `#8A8985` | `#1A1A1C` | white 35 % |
 | `latched` | an armed Ctrl, Alt or Shift, and a locked one (#654) | `#86ABF6` → `#7FA6F5` | `#3F5E9C` → `#334E84` | `#0B0C11` | none: it is down |
 | `strip`, `stripEdge` | the strip under the caps | `#111214` | a 1 dp hairline `#26272B` | | a shadow inside its top, black 60 %, 2 dp |
 | `mark` | the Keyboard settings' marks on a key while the bar is arranged (#382): a lifted key's outline, the dashes of its slot and of the place it left | `#7FA6F5` | | | |
@@ -280,11 +280,12 @@ the key layout rules' answer (`KeyLayoutRules.group`, the core's `Group`; `remem
   of black 60 %.
 - **Legends.** `ESC`, `CTL` and `ALT` are words in JetBrains Mono SemiBold 11 (`type.key`, the face
   `fonts/JetBrainsMono-SemiBold.ttf`), 0.02 em between letters; every other key is an icon of
-  `keyIcon`, Home and End as arrows into a corner. A word follows Android's font scale, and the caps
+  `keyIcon`, Home and End as arrows into a corner, Arrows as the four arrows' heads pointing out from
+  its middle (#669). A word follows Android's font scale, and the caps
   widen to keep it `legendClear` inside the face. A screen reader says the full name (`spokenKeyName`).
 - **Motion.** The face is down in the frame after the touch, with no animation, and back in 90 ms
   (`KeyReleaseMillis`) counted from the moment the finger leaves, passing its rest by under 0.3 dp (`KeyReleaseEasing`). A touch that turns into
-  a scroll lifts it and sends no key. `KeyTouch` tells the finger's down, up and cancel. A repeating key (Backspace, Delete and the four arrows) held for the long-press timeout sends itself, then again every 60 ms (`KeyRepeatIntervalMillis`), and its feel repeats on that beat. The same moments, a finger's down, up, cancel, each repeat, and a click with no finger, are what the press feel follows (`KeyStroke.zig`, `KeyFeel.zig`; [Native core](native-core.md)).
+  a scroll lifts it and sends no key. `KeyTouch` tells the finger's down, up and cancel. A repeating key (Backspace, Delete and the four arrows) held for the long-press timeout sends itself, then again every 60 ms (`KeyRepeatIntervalMillis`), and its feel repeats on that beat. The Arrows key (#669) sends the arrow a finger slides toward from where it landed, past the touch slop, on that same delay and beat, and one arrow for a flick; a slide on it never scrolls the bar, and a screen reader gets the four arrows as its actions. The same moments, a finger's down, up, cancel, each repeat, and a click with no finger, are what the press feel follows (`KeyStroke.zig`, `KeyFeel.zig`; [Native core](native-core.md)).
 - A paused bar draws every cap whole at 40 % (`KeyCapColors.pausedAlpha`): skirt, face and legend in
   their own colours, so each group's legend stays readable on its face. In chrome's `disabled` grey a
   modifier's legend was 1.06 to 1 on its face.
