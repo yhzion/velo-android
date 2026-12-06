@@ -33,9 +33,9 @@ class RexServersTest {
     ) : ServerVersionRules {
         val asked = mutableListOf<Pair<String, StableRex>>()
         override fun stable(listText: String) = lists[listText]
-        override fun mark(version: String, commit: String, stable: StableRex): ServerMark {
-            asked += version to stable
-            return marks[version] ?: ServerMark.Unknown
+        override fun mark(serverVersion: String, serverCommit: String, stable: StableRex): ServerMark {
+            asked += serverVersion to stable
+            return marks[serverVersion] ?: ServerMark.Unknown
         }
     }
 

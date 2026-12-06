@@ -48,8 +48,8 @@ data class RemoteServer(val seen: ServerSeen, val live: Boolean, val stable: Sta
 interface ServerVersionRules {
     /** The latest Stable in Rex's release list [listText]; null for text that is not that list. */
     fun stable(listText: String): StableRex?
-    /** Whether the server that says [version] at [commit] ("" when it does not say one) is older than [stable]. */
-    fun mark(version: String, commit: String, stable: StableRex): ServerMark
+    /** Whether the server that says [serverVersion] at [serverCommit] ("" when it does not say one) is older than [stable]. */
+    fun mark(serverVersion: String, serverCommit: String, stable: StableRex): ServerMark
 }
 
 private val serverJson = Json { ignoreUnknownKeys = true }
@@ -59,8 +59,8 @@ object NativeServerVersionRules : ServerVersionRules {
     override fun stable(listText: String): StableRex? =
         ServerVersionNative.stable(listText)?.let { runCatching { serverJson.decodeFromString<StableRex>(it) }.getOrNull() }
 
-    override fun mark(version: String, commit: String, stable: StableRex): ServerMark =
-        when (ServerVersionNative.verdict(version, commit, stable.version, stable.commit)) {
+    override fun mark(serverVersion: String, serverCommit: String, stable: StableRex): ServerMark =
+        when (ServerVersionNative.verdict(serverVersion, serverCommit, stable.version, stable.commit)) {
             1 -> ServerMark.Current
             2 -> ServerMark.Older
             else -> ServerMark.Unknown
