@@ -1333,6 +1333,22 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_qrCodes(env: Env, _: c.jclass
     return qr_code.wire.code(qr_code.pick(strings));
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: the sidebar's folds Velo keeps (sidebar/Folds.zig, #668) ----
+
+const sidebar_folds = @import("sidebar/Folds.zig");
+
+/// keptFolds(input: String): String?  Of the folds in `input`, the ones whose remote is still
+/// saved and whose session its remote still lists (a list not known forgets nothing), as JSON
+/// (`sidebar/Folds.zig`); null for input of another shape or without memory. Needs no core.
+export fn Java_io_github_yhzion_velo_core_VeloCore_keptFolds(env: Env, _: c.jclass, input: c.jstring) callconv(.c) c.jstring {
+    if (input == null) return null;
+    const text = jni.stringToUtf8(gpa, env, input) catch return null;
+    defer gpa.free(text);
+    const out = sidebar_folds.kept(gpa, text) catch return null;
+    defer gpa.free(out);
+    return jni.newString(gpa, env, out);
+}
+
 // ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
 // The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the

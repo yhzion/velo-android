@@ -5,12 +5,12 @@ file-disjoint. Every file imports only what its row lists.
 
 | Unit | Files | Imports |
 |---|---|---|
-| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
+| Build + JNI | `native/build.zig`, `native/src/jni.zig`, `native/src/jni_rail.zig`, `native/src/tests.zig`, `native/src/sys/jni.zig`, `native/src/sys/glyphs.zig`, `native/src/sys/shake.zig` | `rex/Core.zig`, `input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`, `sidebar/RemoteTap.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Reorder.zig`, `sidebar/Folds.zig`, `audio/KeyStream.zig`, `audio/KeyGate.zig`, `audio/KeySynth.zig`, `audio/KeyMixer.zig` (relative), `pane`, `c`, `jni_c`, std |
 | Net | `native/src/net/Conn.zig`, `net/WebSocket.zig`, `net/Endpoint.zig`, `net/Ports.zig`, `net/Reach.zig`, `net/Lookup.zig`, `net/test_net.zig`, `net/test_reach.zig` | std only |
 | Model | `native/src/rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `rex/Tokens.zig`, `rex/test_model.zig`, `rex/testdata/*` | std only |
 | Core | `native/src/rex/Core.zig`, `rex/DataStream.zig`, `rex/test_core.zig`, `native/src/probe.zig` | `net/*`, `rex/model.zig`, `rex/protocol.zig`, `rex/StreamFilter.zig`, `pane` (named module), std |
 | Input | `native/src/input/*.zig` (`input/RailSide.zig`, `input/DoubleTap.zig`, `input/RailShake.zig`, `input/KeyLayout.zig`, `input/KeyStroke.zig`, `input/KeyFeel.zig`, `input/KeySound.zig`, `input/TypingFeel.zig`; `KeyFeel.zig` reads `KeyLayout.zig` and `KeyStroke.zig` relatively, `KeySound.zig` those two, `KeyFeel.zig` and `audio/KeySynth.zig`, `TypingFeel.zig` `KeyStroke.zig` and `audio/KeyGate.zig`) | each other (relative), `audio/KeySynth.zig` and `audio/KeyGate.zig` (relative), std |
-| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`) | std only |
+| Sidebar | `native/src/sidebar/*.zig` (`sidebar/RemoteTap.zig`, `sidebar/Reorder.zig`, `sidebar/RemoteIcon.zig`, `sidebar/Folds.zig`) | std only |
 | Audio | `native/src/audio/*.zig`: the key sounds (`audio/KeySynth.zig`, `audio/KeyMixer.zig`, `audio/KeyQueue.zig`, `audio/KeyPlayer.zig`, `audio/KeyGate.zig`) and their AAudio output (`audio/KeyStream.zig`) | each other (relative), std; `audio/KeyStream.zig` also `input/KeyFeel.zig` and `input/KeyStroke.zig` (relative), `sys/jni.zig` (logcat) and `pane` (its thread's name) |
 
 Named modules (set up in build.zig): `c` (host translate-c of `src/c.h`, ghostty only),
@@ -22,7 +22,7 @@ root importing the tests of net/ (`test_net.zig`, `test_reach.zig`, `test_endpoi
 `TlsClient.zig`), rex/ (`test_model.zig`, `Tokens.zig`, `test_core.zig`, `Download.zig`, `TabMetadata.zig`,
 `Balance.zig`, `FloatMove.zig`, `FloatResize.zig`, `Tunnel.zig`), the pure parts of `sys/ssh.zig`, `sys/tailnet.zig` and
 `sys/shake.zig`, input/ (`RailSide.zig`, `DoubleTap.zig`, `RailShake.zig`, `KeyLayout.zig`, `KeyStroke.zig`, `KeyFeel.zig`, `KeySound.zig`, `TypingFeel.zig`), `jni_rail.zig`,
-sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
+sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`), and audio/ (`KeySynth.zig`, `KeyMixer.zig`, `KeyQueue.zig`,
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
@@ -2356,6 +2356,32 @@ exported over JNI. The app reaches them through `ui.RemoteIconRules` (`ui.Native
 in `ui/RemoteIcons.kt`, via `LocalRemoteIconRules`, reading the list once; `grid(columns)` returns
 `IconGrid(rows, places, columns)`); a JVM test passes its own (`FakeRemoteIconRules`).
 
+## `sidebar/Folds.zig` (Sidebar)
+
+The sidebar's folds that Velo keeps (#668): a remote or session folded with its chevron stays folded
+across the sidebar's closing and across restarts until it is unfolded, and a fold goes once what it
+folds is gone. Pure, std only; nothing is kept between calls. Its tests are in the file
+(`zig build test -Dtest-filter=SidebarFolds`).
+
+- `kept(gpa, input) ![]u8`: input
+  `{"remotes":[{"remote":"<saved remote id>","sessions":["session:…"]|null}],"folded":{"remotes":["<id>"],"sessions":[{"remote":"<id>","session":"session:…"}]}}`,
+  output `{"remotes":[…],"sessions":[{"remote":…,"session":…}]}`, in the folds' order. `remotes`
+  holds every saved remote; `sessions: null` is a list not known yet (offline, disconnected,
+  connecting, reconnecting). A remote's fold stays while the remote is saved. A session's fold stays
+  while its remote is saved and that remote's list holds it or is not known. A session is its
+  remote's: one server saved under two addresses lists the same ids on both. Input of another shape
+  is an error.
+
+JNI (on `object VeloCore`, in `jni.zig`; it needs no core): `keptFolds(input: String): String?`,
+null for input of another shape. The app keeps the folds in `Settings.sidebarFolds`
+(`ui.SidebarFolds` of `ui.Folds`; preferences `foldedRemotes` and `foldedSessions`, a session as
+its remote's id and the server's id with a space between them) and asks the rule through
+`ui.SidebarFoldRules` (`NativeSidebarFoldRules`, `LocalSidebarFoldRules`; the JSON is written by
+`foldsInput` and read by `foldsOutput`) as the sidebar opens, and again whenever the saved remotes
+or what is known of their sessions change while it is open. A remote's list counts as known only
+while its status is `connected`: the core sets that status as it takes the server's session list. A
+JVM test passes `FakeSidebarFoldRules`.
+
 ## `rex/GlobalTabs.zig` (Overview and rail wheel)
 
 One order of every tab of every session of every connected remote (#504, #507): the order the
@@ -2625,6 +2651,7 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_core_VeloCore_qrCodes` (`net/QrCode.zig`; on Kotlin `object VeloCore`, no core),
+`Java_io_github_yhzion_velo_core_VeloCore_keptFolds` (`sidebar/Folds.zig`; on Kotlin `object VeloCore`, and it needs no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin

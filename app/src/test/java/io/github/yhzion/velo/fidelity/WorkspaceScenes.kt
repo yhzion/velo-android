@@ -91,6 +91,8 @@ import io.github.yhzion.velo.ui.Sidebar
 import io.github.yhzion.velo.ui.SidebarActions
 import io.github.yhzion.velo.ui.SidebarHost
 import io.github.yhzion.velo.ui.SidebarPlace
+import io.github.yhzion.velo.ui.Folds
+import io.github.yhzion.velo.ui.SidebarFolds
 import io.github.yhzion.velo.ui.SidebarState
 import io.github.yhzion.velo.ui.captionSlot
 import io.github.yhzion.velo.ui.composerTargetLabel
@@ -351,7 +353,7 @@ internal fun WorkspaceFrame(
                     // Only the docked board's window can dock: its pin is on (WsOpenDocked).
                     settingsBadge = true, docked = if (sidebar == SidebarPlace.Beside) true else null,
                     notices = if (notices) { { UploadToast(conn); ErrorNotice(conn) } } else null,
-                    state = remember(shape) { SidebarState(if (shape == Shape.Closed) setOf(Dev) else emptySet()) })
+                    state = remember(shape) { SidebarState(SidebarFolds(Folds(sessions = if (shape == Shape.Closed) mapOf("remote:studio" to setOf(Dev)) else emptyMap()))) })
             }
             if (sidebar == SidebarPlace.Beside) Spacer(Modifier.width(gap))
         }
@@ -748,7 +750,7 @@ internal fun BoardSidebar(folded: Set<String>) = VeloTheme(UiSize.Medium) {
         ) {
             Sidebar(deviceRow(TailnetState.Running("velo-fold8.tailnet.example", listOf("100.101.12.7")), paused = false, nodeName = "velo-fold8"),
                 hosts, sidebarSlot(SidebarPlace.Covers), BoardActions,
-                state = remember { SidebarState(setOf("session:dev")).apply { collapsed = folded } })
+                state = remember { SidebarState(SidebarFolds(Folds(sessions = mapOf("remote:studio-mac" to setOf("session:dev"))))).apply { collapsed = folded } })
         }
     }
 }
