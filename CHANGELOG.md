@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Double-tap Ctrl, Alt or Shift on the key bar to lock it until you tap it again. With Keyboard › Typing › Open keyboard from its button only, a tap on a pane just selects it.
+
 ## 2.29.0 - 2026-12-06
 
 ### Added

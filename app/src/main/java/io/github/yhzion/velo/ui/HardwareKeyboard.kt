@@ -101,9 +101,12 @@ internal class PaneMenuShortcut {
     }
 }
 
-/** A physical modifier leaves the key bar armed for the key it modifies. */
+/**
+ * A physical modifier leaves the key bar armed for the key it modifies. Any other physical key uses the key bar's
+ * modifiers, also when none is armed: a tap after it is a first tap again (#654).
+ */
 internal inline fun withHardwareStickyMeta(stickyMeta: Int, isModifier: Boolean, consume: () -> Unit, send: (Int) -> Unit) {
     val meta = if (isModifier) 0 else stickyMeta
     send(meta)
-    if (meta != 0) consume()
+    if (!isModifier) consume()
 }

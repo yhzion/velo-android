@@ -158,14 +158,6 @@ class CompactLayoutTest {
         assertFalse(closeChangesThePanes(parked, active = true, CloseTarget.Session(work.id)))
     }
 
-    @Test fun aStickyKeyIsArmedByATapAndTakenBackByAnother() {
-        assertEquals(setOf("Alt"), toggleSticky(emptySet(), "Alt"))
-        assertEquals(emptySet<String>(), toggleSticky(setOf("Alt"), "Alt"))
-        // Ctrl and Alt arm apart and together: Ctrl+Alt+key is one chord.
-        assertEquals(setOf("Ctrl", "Alt"), toggleSticky(setOf("Ctrl"), "Alt"))
-        assertEquals(setOf("Alt"), toggleSticky(setOf("Ctrl", "Alt"), "Ctrl"))
-    }
-
     @Test fun theNextKeyCarriesExactlyTheArmedModifiers() {
         val ctrl = stickyMeta(setOf("Ctrl"))
         val alt = stickyMeta(setOf("Alt"))
@@ -175,8 +167,10 @@ class CompactLayoutTest {
         assertEquals(0, ctrl and alt)
         // Both armed: one chord with both, and nothing else.
         assertEquals(ctrl or alt, stickyMeta(setOf("Ctrl", "Alt")))
-        // Alt taken back while Ctrl waits: the key is sent with Ctrl only.
-        assertEquals(ctrl, stickyMeta(toggleSticky(setOf("Ctrl", "Alt"), "Alt")))
+        // Alt let go while Ctrl waits, and Ctrl locked while Alt waits: the key is sent with what the bar holds, read as the
+        // workspace reads it ([ModifierState.latched]).
+        assertEquals(ctrl, stickyMeta(modifierState(armed = setOf("Ctrl")).latched))
+        assertEquals(ctrl or alt, stickyMeta(modifierState(armed = setOf("Alt"), locked = setOf("Ctrl")).latched))
     }
 
     @Test fun compactBarsScrollOnlyWhenEveryKeyIsAtItsLeastWidth() {

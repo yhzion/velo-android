@@ -533,6 +533,12 @@ private tailrec fun LayoutNode.lastBlock(): String? = block ?: second?.lastBlock
 internal val LocalCaptionSaid = staticCompositionLocalOf<() -> String?> { { null } }
 
 /**
+ * Whether a tap on the pane that takes the keys opens the keyboard (#654): not with Keyboard › Typing › Open keyboard
+ * from its button only, where a tap only selects the pane and the rail's Keyboard button opens the keyboard.
+ */
+internal val LocalPaneTapOpensKeyboard = staticCompositionLocalOf { true }
+
+/**
  * What a screen reader hears for a pane: its [label], and for the pane that takes the keys, the [caption]'s words after
  * it (#260), so that the tab and its program are heard while the caption is hidden ("Pane, input target, velo · build, Terminal").
  */
@@ -547,6 +553,7 @@ private fun PaneCard(
     val context = LocalContext.current
     val linkTaps = LocalLinkTaps.current
     val captionSaid = LocalCaptionSaid.current
+    val tapOpensKeyboard = LocalPaneTapOpensKeyboard.current
     var reading by remember(conn, block, preview) { mutableStateOf(false) }
     val label = (paneLabel(tabBlocks(window), block) ?: "Pane") + if (focused) ", input target" else ""
     if (reading && !preview) {
@@ -585,7 +592,7 @@ private fun PaneCard(
                 v.onTap = {
                     onFocus(block)
                     if (input.workspaceAcceptsInput) {
-                        if (focused) input.showTerminalKeyboard() else input.requestFocus()
+                        if (focused && tapOpensKeyboard) input.showTerminalKeyboard() else input.requestFocus()
                     }
                 }
                 // The app's run of tap gestures: it counts only on the pane that takes keys.

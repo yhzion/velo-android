@@ -81,7 +81,8 @@ class KeyBarBoardsTest {
             view = LocalView.current
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalKeyLayoutRules provides rules,
                 // A key pressed here is told and felt (#384): the core cannot load in a JVM test.
-                LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalKeyFeelRules provides FakeKeyFeelRules()) {
+                LocalKeyStrokeRules provides FakeKeyStrokeRules(), LocalKeyFeelRules provides FakeKeyFeelRules(),
+                LocalModifierLockRules provides FakeModifierLockRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, c, remember { TerminalInputView(view.context) }.also { input = it }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})
