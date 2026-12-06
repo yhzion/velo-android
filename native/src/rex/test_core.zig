@@ -19455,3 +19455,222 @@ test "account: a forwarded connection's data stream offers the account" {
     try testing.expectStringStartsWith(head, "GET /api/data HTTP/1.1\r\n");
     try testing.expectEqualStrings("rex.data.bytes.v1,rex.as.alice", test_account.header(head, "Sec-WebSocket-Protocol").?);
 }
+
+// --- Balance splits after opening or closing (#666) -------------------------------------
+
+/// `A | B | C`, a third each.
+const thirds_layout =
+    \\{"split":{"direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":
+    \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:b"},"after":{"block_id":"block:c"}}}}}
+;
+
+/// `A | C` as the server leaves `A | B | C` without B: the outer split keeps its third.
+const without_middle_layout =
+    \\{"split":{"direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":{"block_id":"block:c"}}}
+;
+
+const auto_balance_on = "{\"op\":\"setting\",\"key\":\"autoBalanceSplits\",\"value\":true}";
+const auto_balance_off = "{\"op\":\"setting\",\"key\":\"autoBalanceSplits\",\"value\":false}";
+
+/// The server says `session:a` changed, and answers the view request that follows with tab
+/// `window` alone, holding `layout`.
+fn answerChangedView(core: *Core, revision: i64, window: []const u8, layout: []const u8) !void {
+    var buf: [32]u8 = undefined;
+    try sessionEvent(core, "session:a", "session_view_changed", try std.fmt.bufPrint(&buf, "{{\"revision\":{d}}}", .{revision}));
+    const id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"session_id":"session:a","label":"a","revision":{d},
+        \\"active_window_id":"{s}","windows":[{{"window_id":"{s}","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}}]}}}}
+    , .{ id, revision, window, window, layout });
+}
+
+test "Core: autoBalanceSplits on: closing the middle of three panes leaves two equal panes" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    for ([_]bool{ false, true }) |view_first| {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        const close_id = try requestId(core, protocol.methods.closeBlock, "\"block:b\"");
+        if (view_first) {
+            // The layout alone changes nothing: the close may yet be refused.
+            try answerChangedView(core, 2, "window:w", without_middle_layout);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answer(core, close_id, "{\"block_id\":\"block:b\",\"revision\":2}");
+        } else {
+            try answer(core, close_id, "{\"block_id\":\"block:b\",\"revision\":2}");
+            // The answer alone changes nothing: the layout it left is not known yet.
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answerChangedView(core, 2, "window:w", without_middle_layout);
+        }
+
+        const sent_now = try sentResizes(core, arena.allocator());
+        try testing.expectEqual(@as(usize, 1), sent_now.len);
+        try testing.expectEqualStrings("block:a", sent_now[0].before);
+        try testing.expectEqualStrings("block:c", sent_now[0].after);
+        try testing.expectEqualStrings("horizontal", sent_now[0].direction);
+        try testing.expectApproxEqAbs(@as(f64, 0.5), sent_now[0].ratio, 1e-9);
+        // Once: the next view of the tab is not balanced again.
+        try answerChangedView(core, 3, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+    }
+}
+
+test "Core: autoBalanceSplits off, or turned off before the close took effect: a close is not balanced" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:b\""), "{}");
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        core.command(auto_balance_off);
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+}
+
+test "Core: autoBalanceSplits on: a layout change this phone did not ask for is not balanced, nor a divider it dragged" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBalanceView(&recorder, thirds_layout, "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    // Another device closed B: the tab is uneven, and stays so.
+    try answerChangedView(core, 2, "window:w", without_middle_layout);
+    // Another device split C: still nothing.
+    try answerChangedView(core, 3, "window:w",
+        \\{"split":{"direction":"horizontal","ratio":0.3333333,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"direction":"vertical","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:d"}}}}}
+    );
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    // A divider this phone dragged is sent as it is, and its new layout is left alone.
+    core.command("{\"op\":\"resizePane\",\"before\":\"block:a\",\"after\":\"block:c\",\"direction\":\"horizontal\",\"ratio\":0.8}");
+    try answerChangedView(core, 4, "window:w",
+        \\{"split":{"direction":"horizontal","ratio":0.8,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"direction":"vertical","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:d"}}}}}
+    );
+    try testing.expectEqual(@as(usize, 1), queued(core, protocol.methods.resizePane));
+    try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+}
+
+test "Core: autoBalanceSplits on: a split on this phone is balanced once its new pane is in the view" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const halves =
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":{"block_id":"block:c"}}}
+    ;
+    // C split in two: A keeps its half, C and N a quarter each.
+    const split_layout =
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:a"},"after":
+        \\{"split":{"direction":"horizontal","ratio":0.5,"before":{"block_id":"block:c"},"after":{"block_id":"block:n"}}}}}
+    ;
+    for ([_]bool{ true, false }) |view_first| {
+        const core = try withBalanceView(&recorder, halves, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"split\",\"block\":\"block:c\",\"dir\":\"right\"}");
+        const split_id = try requestId(core, protocol.methods.newSplit, "\"block:c\"");
+        const answered = "{\"anchor_id\":\"block:c\",\"block_ids\":[\"block:n\"],\"split_ids\":[],\"revision\":2}";
+        if (view_first) {
+            // Which pane is new is not known before the answer: nothing yet.
+            try answerChangedView(core, 2, "window:w", split_layout);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answer(core, split_id, answered);
+        } else {
+            try answer(core, split_id, answered);
+            try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+            try answerChangedView(core, 2, "window:w", split_layout);
+        }
+        const sent_now = try sentResizes(core, arena.allocator());
+        try testing.expectEqual(@as(usize, 1), sent_now.len);
+        try testing.expectEqualStrings("block:a", sent_now[0].before);
+        try testing.expectEqualStrings("block:c", sent_now[0].after);
+        try testing.expectApproxEqAbs(@as(f64, 1.0 / 3.0), sent_now[0].ratio, 1e-9);
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+    }
+}
+
+test "Core: autoBalanceSplits on: a pending balance is dropped when its tab goes away or its close is refused" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        try testing.expectEqual(@as(usize, 1), core.balance_notes.items.len);
+        // The tab went before the close took effect (closed elsewhere): its note goes too.
+        try answerChangedView(core, 2, "window:x", thirds_layout);
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        try answerError(core, try requestId(core, protocol.methods.closeBlock, "\"block:b\""), "conflict");
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+        // B goes later, closed by another device: nothing is balanced.
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+    {
+        // Another device closed B first: its layout comes before this phone's close is
+        // refused (`not_found`). The tab was not changed by this phone, and is not balanced.
+        const core = try withBalanceView(&recorder, thirds_layout, "", "");
+        defer core.destroy();
+        core.command(auto_balance_on);
+        core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+        const close_id = try requestId(core, protocol.methods.closeBlock, "\"block:b\"");
+        try answerChangedView(core, 2, "window:w", without_middle_layout);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+        try answerError(core, close_id, "not_found");
+        try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+        try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+    }
+}
+
+test "Core: autoBalanceSplits on: a pending balance is dropped when the link ends" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withBalanceView(&recorder, thirds_layout, "", "");
+    defer core.destroy();
+    core.command(auto_balance_on);
+    core.command("{\"op\":\"close\",\"block\":\"block:b\"}");
+    // The close succeeded, but its layout has not come yet when the link drops.
+    try answer(core, try requestId(core, protocol.methods.closeBlock, "\"block:b\""), "{\"block_id\":\"block:b\",\"revision\":2}");
+    try testing.expectEqual(@as(usize, 1), core.balance_notes.items.len);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expectEqual(@as(usize, 0), core.balance_notes.items.len);
+    // The new link's first view of the tab, without B, is left as it is.
+    const id = registerBootstrap(core);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":
+        \\{{"session_id":"session:a","label":"a","revision":2,"active_window_id":"window:w","windows":[
+        \\{{"window_id":"window:w","label":"w","layers":[{{"layer_id":"layer:l","kind":"tiled",
+        \\"bounds":[0,0,1,1],"layout":{s},"blocks":[]}}]}}]}}}}],"data_tickets":[]}}}}
+    , .{ id, without_middle_layout });
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.resizePane));
+}

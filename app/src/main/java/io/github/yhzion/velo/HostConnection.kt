@@ -429,6 +429,7 @@ class HostConnection(
         setting("remoteControl", env.settings.remoteControl)
         // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
         setting("programCopy", env.settings.programCopy)
+        setting("autoBalanceSplits", env.settings.autoBalanceSplits)
         setting("onScreen", env.onScreen)
     }
 
