@@ -73,15 +73,28 @@ import io.github.yhzion.velo.DiscoveredServer
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Settings
+import io.github.yhzion.velo.TabStart
 import io.github.yhzion.velo.TailnetState
 import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
+import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.isSshLocator
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.ui.theme.*
 import io.github.yhzion.velo.ui.theme.MenuItem as VeloMenuItem
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * One remote row as the sidebar draws it: the remote, its connection's [state] and the reports seen
@@ -188,8 +201,13 @@ class SidebarActions(
     val renameTab: (Remote, TabRow) -> Unit,
     /** "Move Tab Forward" (one place toward the end of its session) or "Move Tab Backward". */
     val moveTab: (Remote, TabRow, forward: Boolean) -> Unit,
-    /** Close the tab: at once when it is known to hold only a shell, else after asking ([closeTabQuestion]). */
+    /**
+     * Close the tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]).
+     * A session's last tab with Closing last tab at Close the session asks to close its session instead ([tabCloseTarget]).
+     */
     val closeTab: (Remote, TabRow) -> Unit,
+    /** "Close Other Tabs": every other tab of the row's session, after asking ([closeOtherTabsQuestion], #663). */
+    val closeOtherTabs: (Remote, TabRow) -> Unit = { _, _ -> },
     /** App: the toolbar's pin, where the window can dock the sidebar. Docks it beside the panes or undocks it ([toggleSidebarDock]). */
     val toggleDock: () -> Unit = {},
     /** Remote: "Change Icon…" saved the icon [icon] (its id) for the remote on this phone ([RemoteIconDialog]). */
@@ -210,12 +228,16 @@ class SidebarActions(
     val disconnectRemote: (Remote) -> Unit = {},
     /** Remote: "Connect" opens one the user disconnected again ([RemoteAction.Connect], #630). */
     val connectRemote: (Remote) -> Unit = {},
+    /** Remote: the shells and commands saved for it (#672), which a tab's New Tab with… offers; none leaves it out. */
+    val tabStarts: (Remote) -> List<TabStart> = { emptyList() },
+    /** Tab: New Tab with… picked [TabStart]: a new tab of the same session running it, where New Tab would start. */
+    val newTabWith: (Remote, session: String, TabStart) -> Unit = { _, _, _ -> },
 )
 
-/** The server as Rex for Mac names a remote: `account@name`. */
+/** The server as Rex for Mac names a remote: `account@name`, once when the address already names the account (#641). */
 fun hostName(state: UiState): String {
     val host = if (state.server.isBlank()) "Rex" else remoteLabel(state.server)
-    return if (state.account.isEmpty()) host else "${state.account}@$host"
+    return if (state.account.isEmpty() || host.startsWith("${state.account}@")) host else "${state.account}@$host"
 }
 
 /** The second line of a row the user disconnected (#630): its status word, as "Removed" is one. */
@@ -237,16 +259,109 @@ fun remoteRowNote(status: String, removed: Boolean, needsAnswer: Boolean = false
     }
 
 /**
- * What the sidebar keeps while it is open: whether Activity is on, the filter's text, the remotes
- * ([collapsed], by id) and sessions ([collapsedSessions], by the server's ids: one set serves every
- * remote) folded away, and the one tab row that shows Close after a left swipe ([revealed]).
+ * The remotes ([remotes], by id) and sessions ([sessions], by their remote's id, then the server's id) folded away in
+ * the sidebar (#668). A session is its remote's: one server saved under two addresses lists the same ids on both.
+ */
+@Immutable
+internal data class Folds(val remotes: Set<String> = emptySet(), val sessions: Map<String, Set<String>> = emptyMap()) {
+    /** The folded sessions of the remote [remote], by the server's ids. */
+    fun sessionsOf(remote: String): Set<String> = sessions[remote].orEmpty()
+
+    /** These folds with the session [session] of the remote [remote] [folded] or not. */
+    fun withSession(remote: String, session: String, folded: Boolean): Folds {
+        val now = sessionsOf(remote).let { if (folded) it + session else it - session }
+        return copy(sessions = if (now.isEmpty()) sessions - remote else sessions + (remote to now))
+    }
+}
+
+/**
+ * The folds of one sidebar ([Folds]). The app's outlive the sidebar (#668): the settings keep them, [save] writes each
+ * change where Velo keeps it, and they forget what is gone ([SidebarFoldRules]), so that a remote or session stays
+ * folded across the sidebar's closing and a restart until it is unfolded. A sidebar given none keeps its own while it
+ * is open, and they forget nothing.
  */
 @Stable
-internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
+internal class SidebarFolds(initial: Folds = Folds(), private val save: ((Folds) -> Unit)? = null) {
+    var value by mutableStateOf(initial)
+        private set
+
+    /** Whether these are kept beyond the sidebar ([save]): only those forget the remotes and sessions that are gone. */
+    val lasting: Boolean get() = save != null
+
+    /** [next] becomes the folds, and is saved when it changes anything. */
+    fun set(next: Folds) {
+        if (next == value) return
+        value = next
+        save?.invoke(next)
+    }
+}
+
+/** A saved remote as the fold rule sees it (#668): its [id], and its sessions' ids, null while its list is not known. */
+internal data class FoldRemote(val id: String, val sessions: List<String>?)
+
+/**
+ * The rule of the folds Velo keeps (#668, `native/src/sidebar/Folds.zig`). The app's is the core's
+ * ([NativeSidebarFoldRules]); a JVM test, which cannot load the core, provides its own through [LocalSidebarFoldRules].
+ */
+internal interface SidebarFoldRules {
+    /**
+     * Of [folds], the ones that stay with the saved remotes [saved]: a remote's fold while it is saved, a session's while
+     * its remote is saved and its list holds it or is not known.
+     */
+    fun kept(saved: List<FoldRemote>, folds: Folds): Folds
+}
+
+/** The core's fold rule ([VeloCore.keptFolds]): the folds as they are when the core answers nothing. */
+internal object NativeSidebarFoldRules : SidebarFoldRules {
+    override fun kept(saved: List<FoldRemote>, folds: Folds): Folds =
+        VeloCore.keptFolds(foldsInput(saved, folds))?.let(::foldsOutput) ?: folds
+}
+
+internal val LocalSidebarFoldRules = staticCompositionLocalOf<SidebarFoldRules> { NativeSidebarFoldRules }
+
+/** The core's input for [SidebarFoldRules.kept] (`sidebar/Folds.zig`): the saved remotes, then the folds. */
+internal fun foldsInput(saved: List<FoldRemote>, folds: Folds): String = buildJsonObject {
+    putJsonArray("remotes") {
+        for (remote in saved) addJsonObject {
+            put("remote", remote.id)
+            val sessions = remote.sessions
+            if (sessions == null) put("sessions", JsonNull) else putJsonArray("sessions") { sessions.forEach { add(it) } }
+        }
+    }
+    putJsonObject("folded") {
+        putJsonArray("remotes") { folds.remotes.forEach { add(it) } }
+        putJsonArray("sessions") {
+            for ((remote, sessions) in folds.sessions) for (session in sessions) addJsonObject {
+                put("remote", remote)
+                put("session", session)
+            }
+        }
+    }
+}.toString()
+
+/** The folds in the core's answer ([foldsInput]); null for an answer of another shape. */
+internal fun foldsOutput(text: String): Folds? = runCatching {
+    val root = Json.parseToJsonElement(text).jsonObject
+    val remotes = root.getValue("remotes").jsonArray.map { it.jsonPrimitive.content }.toSet()
+    val sessions = root.getValue("sessions").jsonArray.map { it.jsonObject }
+        .groupBy({ it.getValue("remote").jsonPrimitive.content }, { it.getValue("session").jsonPrimitive.content })
+        .mapValues { it.value.toSet() }
+    Folds(remotes, sessions)
+}.getOrNull()
+
+/**
+ * What the sidebar keeps while it is open: whether Activity is on, the filter's text, and the one tab row that shows
+ * Rename and Close after a left swipe ([revealed]). The remotes and sessions folded away ([folds]; [collapsed] are its remotes)
+ * are the settings' and outlive it: a closed sidebar and a restart keep them.
+ */
+@Stable
+internal class SidebarState(val folds: SidebarFolds = SidebarFolds()) {
     var activityOnly by mutableStateOf(false)
     var query by mutableStateOf("")
-    var collapsed by mutableStateOf(emptySet<String>())
-    var collapsedSessions by mutableStateOf(collapsedSessions)
+    /** The remotes folded away, by id ([folds]). */
+    var collapsed: Set<String>
+        get() = folds.value.remotes
+        set(value) = folds.set(folds.value.copy(remotes = value))
     var revealed by mutableStateOf<String?>(null)
     /** The session whose header's `…` menu is open: its remote's id and the server's id of it; null while none is. */
     var sessionMenu by mutableStateOf<Pair<String, String>?>(null)
@@ -259,6 +374,12 @@ internal class SidebarState(collapsedSessions: Set<String> = emptySet()) {
  * provides its own.
  */
 internal val LocalRemoteTapRules = staticCompositionLocalOf<RemoteTapRules> { NativeRemoteTapRules }
+
+/**
+ * The rule of a tab row's swipe ([TabSwipeRules], #662): the core's in the app. A JVM test, which cannot load the core,
+ * provides its own.
+ */
+internal val LocalTabSwipeRules = staticCompositionLocalOf<TabSwipeRules> { NativeTabSwipeRules }
 
 /** A length the Sidebar board gives, at the current size ([VeloTheme.medium]). */
 private val Int.bd: Dp @Composable @ReadOnlyComposable get() = VeloTheme.medium(this.dp)
@@ -291,11 +412,20 @@ internal fun Sidebar(
     var activityOnly by state::activityOnly
     var query by state::query
     var collapsed by state::collapsed
-    var collapsedSessions by state::collapsedSessions
     var revealed by state::revealed
     val tapRules = LocalRemoteTapRules.current
     // A remote's [UiState] is `state` where its rows are listed: this is what the sidebar keeps.
     val kept = state
+    // The folds Velo keeps forget what is gone (#668): a remote no longer saved (the removed one's row is not), and a
+    // session its remote, once connected, no longer lists. Until a remote connects its list is not known.
+    val sidebarFolds = state.folds
+    if (sidebarFolds.lasting) {
+        val foldRules = LocalSidebarFoldRules.current
+        val saved = hosts.filterNot { it.removed }.map { host ->
+            FoldRemote(host.remote.id, host.state.takeIf { it.status == "connected" }?.sessions?.map { it.id })
+        }
+        LaunchedEffect(saved, foldRules) { sidebarFolds.set(foldRules.kept(saved, sidebarFolds.value)) }
+    }
 
     // The head's height in px wherever it was last laid out, above the list or folded into it, -1 before that: the
     // column folds it by this (#209). Read here, not where the column measures: a node being measured does not measure
@@ -471,7 +601,8 @@ internal fun Sidebar(
                     val connected = state.status == "connected"
                     // What it lists when unfolded, whether it is folded or not: the core's rule folds a row only over
                     // something (RemoteTap.zig).
-                    val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, collapsedSessions, false, query)
+                    val foldedSessions = sidebarFolds.value.sessionsOf(key)
+                    val groups = if (host.removed) emptyList() else sessionGroups(state, host.active, foldedSessions, false, query)
                     val tap = tapRules.remoteTap(RemoteRowFacts(connected, groups.size, host.needsAnswer, host.removed))
                     // Folded, the rows above it are the other remotes' rows (and the head's, where it is in the list).
                     val remoteTarget = if (remotesLiftable && !host.removed) LiftTarget(REMOTES_GROUP, key, remoteOrder, { "h:$it" }, 0,
@@ -501,15 +632,17 @@ internal fun Sidebar(
                             forward = tabStep(order, row.tab, true) != null, backward = tabStep(order, row.tab, false) != null,
                             transfer = canTransferTab(state, row.session, row.tab), onTransfer = { actions.transferTab(remote, row) },
                             homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, row.session, row) },
+                            tabStarts = { actions.tabStarts(remote) }, onNewTabWith = { start -> actions.newTabWith(remote, row.session, start) },
                             onReveal = { show -> if (show) revealed = id else if (revealed == id) revealed = null },
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
-                            onRename = { actions.renameTab(remote, row) },
+                            onRename = { revealed = null; actions.renameTab(remote, row) },
                             onMarkUnread = { readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                             onMarkRead = { readState.markRead(row, connected) },
                             muted = host.mutedTabs?.isMuted(remote.url, row.tab) == true,
                             onSetMuted = { mute -> host.mutedTabs?.setMuted(remote.url, row.tab, mute) },
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
-                            onClose = { revealed = null; actions.closeTab(remote, row) })
+                            onClose = { revealed = null; actions.closeTab(remote, row) },
+                            others = order.size > 1, onCloseOthers = { revealed = null; actions.closeOtherTabs(remote, row) })
                     }
                     if (expanded) {
                         // The server's order, the one held after a move until the server lists it, or the one a drag shows.
@@ -518,7 +651,7 @@ internal fun Sidebar(
                         val lifted = lift?.takeIf { it.group == key }
                         val shown = lifted?.shown ?: order
                         // While a header is lifted every session of its remote shows folded; their own fold states stay.
-                        val shownGroups = sessionGroups(state, host.active, if (lifted != null) collapsedSessions + serverOrder else collapsedSessions, false, query)
+                        val shownGroups = sessionGroups(state, host.active, if (lifted != null) foldedSessions + serverOrder else foldedSessions, false, query)
                             .let { all -> if (shown == serverOrder) all else all.sortedBy { g -> shown.indexOf(g.id).let { if (it < 0) Int.MAX_VALUE else it } } }
                         val liftable = rules.liftable(activityOnly, query.isNotBlank(), connected, serverOrder.size)
                         // The tab rows above each header, which a lift folds away.
@@ -539,7 +672,7 @@ internal fun Sidebar(
                                 SessionHeader(group, connected,
                                     onTap = {
                                         when (headerTap(group)) {
-                                            HeaderTap.Collapse -> collapsedSessions = if (group.collapsed) collapsedSessions - group.id else collapsedSessions + group.id
+                                            HeaderTap.Collapse -> sidebarFolds.set(sidebarFolds.value.withSession(key, group.id, !group.collapsed))
                                             HeaderTap.Select -> actions.selectSession(remote, group.id)
                                         }
                                     },
@@ -595,7 +728,7 @@ internal fun Sidebar(
             lift?.takeIf { it.group != REMOTES_GROUP }?.let { l ->
                 val label = hosts.firstOrNull { it.remote.id == l.group }?.state?.sessions?.firstOrNull { it.id == l.id }?.label?.ifEmpty { "Session" }.orEmpty()
                 LiftedRow(l, 44.bd, Modifier.testTag("lifted-$label")) {
-                    Text(label, Modifier.weight(1f), style = VeloTheme.type.header.naturalLines(), color = c.text, maxLines = 1,
+                    Text(rememberTitleText(label), Modifier.weight(1f), style = VeloTheme.type.header.naturalLines(), color = c.text, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -796,6 +929,8 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                 onMarkRead = { host.readState.markRead(row, connected = true) },
                 onClose = { actions.closeTab(host.remote, row) },
+                // As the session list's row: the session's whole order, whatever the Activity list shows of it.
+                others = sessionTabOrder(host.state, row.session).size > 1, onCloseOthers = { actions.closeOtherTabs(host.remote, row) },
                 homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(host.remote, row.session, row) })
         }
     }
@@ -907,7 +1042,7 @@ private fun SessionHeader(
             .padding(start = 20.bd, end = 4.bd),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.bd),
     ) {
-        Text(label, Modifier.weight(1f).testTag("session-name-$label").saidBy(label), style = VeloTheme.type.header.naturalLines(),
+        Text(rememberTitleText(label), Modifier.weight(1f).testTag("session-name-$label").saidBy(label), style = VeloTheme.type.header.naturalLines(),
             color = VeloTheme.colors.textOnRaised, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // The chevron says what a tap on the header does; the header takes the tap.
         if (folds) Box(button.testTag("session-collapse-$label"), contentAlignment = Alignment.Center) {
@@ -947,8 +1082,10 @@ private fun SessionHeader(
 /**
  * A tab's row ([TabListRow]): its tile ([tabTile]), name, what its program reports and its folder,
  * and at its end what the program does now ([rowMark]). A tap selects it, a long press opens its
- * menu ([tabMenu]). The shown tab's row has an X; any other shows Close after a left swipe
- * ([TabRow.closeControl], [closeRevealed]) until a right swipe or a tap takes it away. As in Rex for
+ * menu ([tabMenu]). The shown tab's row has an X; any other shows Rename and Close after a left swipe
+ * ([TabRow.closeControl], [TabSwipeRules]) until a right swipe or a tap takes them away, and a swipe that
+ * goes on past the full point closes the tab when it is let go there, Close filling the swiped area
+ * meanwhile (#662). A screen reader has Rename and Close as actions of the row (Rename alone where the X closes). As in Rex for
  * Mac, the tile of a tab with an unread waiting or failed report bounces ([bouncesIcon]) and a
  * waiting program's [message] takes turns with the name ([showsTicker]).
  */
@@ -962,16 +1099,28 @@ private fun TabRowView(
     onMarkRead: () -> Unit,
     muted: Boolean = false,
     onSetMuted: (Boolean) -> Unit = {},
+    /** Close Other Tabs ([tabMenu]'s others: the session has another tab) and what it does. */
+    others: Boolean = false, onCloseOthers: () -> Unit = {},
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
+    /** The remote's saved shells and commands, read as the menu opens, and New Tab with… one of them (#672). */
+    tabStarts: () -> List<TabStart> = { emptyList() }, onNewTabWith: (TabStart) -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
+    // New Tab with…: its menu lists the saved entries in the place of the tab menu.
+    var picking by remember { mutableStateOf(false) }
     val threshold = with(LocalDensity.current) { 40.dp.toPx() }
     val shown by rememberUpdatedState(revealed)
     val feel = rememberFeel()
-    // Felt only where letting go shows or hides Close: the shown tab has its X, and offline there is no Close (#309).
+    // Felt, and closed by a swipe, only where the row swipes: the shown tab has its X, and offline there is no Close (#309).
     val swipes by rememberUpdatedState(row.closeControl == CloseControl.Swipe && connected)
     val reveal by rememberUpdatedState(onReveal)
+    val closeTab by rememberUpdatedState(onClose)
+    val rules by rememberUpdatedState(LocalTabSwipeRules.current)
+    // Where the drag under way would leave the row, null while there is none, and how far it went in px (#662).
+    var dragging by remember { mutableStateOf<TabSwipe?>(null) }
+    var dragged by remember { mutableFloatStateOf(0f) }
+    val showing = if (swipes) dragging ?: if (revealed) TabSwipe.Buttons else TabSwipe.Hidden else TabSwipe.Hidden
     val since = activity.since
     val age = if (connected && since != null && activity.indicator != TabIndicator.Idle) {
         val reportAge by produceState(reportAge(since, System.currentTimeMillis()), since) {
@@ -993,19 +1142,31 @@ private fun TabRowView(
     val tile = tabTile(row, activity)
     val said = tabRowTileSpeech(tile, activity.icon ?: row.icon, row.name, activity.badge, mark)
     val id = row.tab
+    // A screen reader renames and closes the tab from the row, not by swiping (#662). The shown tab's X is its Close already.
+    val actions = if (!connected) emptyList()
+        else listOfNotNull(CustomAccessibilityAction("Rename") { onRename(); true },
+            CustomAccessibilityAction("Close") { onClose(); true }.takeIf { row.closeControl != CloseControl.X })
     Box {
         TabListRow(row.name, onSelect, Modifier.padding(horizontal = 8.bd).pointerInput(threshold) {
-            var drag = 0f
-            detectHorizontalDragGestures(onDragStart = { drag = 0f },
-                onDragEnd = { reveal(closeRevealed(shown, drag, threshold)) }) { _, dx ->
-                if (swipes) revealFeel(shown, drag, drag + dx, threshold)?.let(feel)
-                drag += dx
+            detectHorizontalDragGestures(onDragStart = { dragged = 0f },
+                onDragEnd = {
+                    val place = rules.step(shown, dragged, dragged, threshold, size.width.toFloat()).place
+                    dragging = null
+                    if (place == TabSwipe.Close && swipes) closeTab() else reveal(place != TabSwipe.Hidden)
+                },
+                onDragCancel = { dragging = null }) { _, dx ->
+                val step = rules.step(shown, dragged, dragged + dx, threshold, size.width.toFloat())
+                dragged += dx
+                if (swipes) {
+                    step.feel?.let(feel)
+                    dragging = step.place
+                }
             }
-        }, subtitle = subtitle, subtitleSaid = progressSaid(tile, subtitle, PercentAt.AfterState), selected = row.shown, onLongClick = { menu = true }, id = id, titleSaid = said.nameSaid,
+        }.semantics { if (actions.isNotEmpty()) customActions = actions }, subtitle = subtitle, subtitleSaid = progressSaid(tile, subtitle, PercentAt.AfterState), selected = row.shown, onLongClick = { menu = true }, id = id, titleSaid = said.nameSaid,
             // The row says the tile's words, so they stay with it half under the Filter field (#238).
-            tileSaid = listOfNotNull(said.description, said.state, "Muted".takeIf { muted }),
+            tileSaid = listOfNotNull(said.description, said.state, "Muted".takeIf { muted }), drawnTitle = row.title,
             titleContent = if (ticker != null) {
-                { TitleTicker(row.name, ticker, type.body.naturalLines(), VeloTheme.surface.text, motion) }
+                { TitleTicker(row.title, ticker, type.body.naturalLines(), VeloTheme.surface.text, motion) }
             } else null,
             tile = {
                 BouncingMark(connected && bouncesIcon(activity.badge), motion) {
@@ -1026,14 +1187,31 @@ private fun TabRowView(
                 when (row.closeControl) {
                     CloseControl.X -> RowIconButton(Icons.Default.Close, closeTabDescription(row.name), onClose,
                         Modifier.size(40.bd, 44.bd).testTag("tab-close-$id"), enabled = connected)
-                    CloseControl.Swipe -> if (revealed && connected) VeloButton("Close", onClose, kind = ButtonKind.Destructive)
+                    CloseControl.Swipe -> if (showing == TabSwipe.Buttons) {
+                        VeloButton("Rename", onRename, tag = "tab-rename-$id")
+                        VeloButton("Close", onClose, kind = ButtonKind.Destructive, tag = "tab-swipe-close-$id")
+                    }
                 }
             })
+        if (showing == TabSwipe.Close) {
+            // Past the full point Close fills the swiped area: letting go here closes the tab (#662).
+            val fill = with(LocalDensity.current) { (-dragged).coerceAtLeast(0f).toDp() }
+            Box(Modifier.matchParentSize().padding(horizontal = 8.bd), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.testTag("tab-swipe-fill-$id").fillMaxHeight().width(fill).clip(Capsule).background(VeloTheme.surface.danger)
+                    .semantics { hideFromAccessibility() }, contentAlignment = Alignment.Center) {
+                    // The words of the buttons it takes over ([VeloButton]'s), so they do not shrink as it does.
+                    Text("Close", style = type.body.copy(fontWeight = FontWeight.Medium), color = VeloTheme.surface.onDanger, maxLines = 1)
+                }
+            }
+        }
+        // The remote's entries are read from the store each time a menu opens, so one saved in Settings shows the next time.
+        val starts = if (menu || picking) tabStarts() else emptyList()
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null, muted = muted)) {
-                val close = item.action == TabAction.Close
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null, muted = muted, others = others, newTabWith = starts.isNotEmpty())) {
+                val close = item.action == TabAction.Close || item.action == TabAction.CloseOthers
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
+                    TabAction.NewTabWith -> Icons.Default.Add
                     TabAction.Rename -> Icons.Default.Edit
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread
                     TabAction.MarkRead -> Icons.Default.MarkEmailRead
@@ -1043,12 +1221,13 @@ private fun TabRowView(
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen
-                    TabAction.Close -> Icons.Default.Close
+                    TabAction.Close, TabAction.CloseOthers -> Icons.Default.Close
                 }
                 val spoken = item.label.takeIf { item.action == TabAction.MarkUnread || item.action == TabAction.MarkRead }
                 VeloMenuItem(item.label, {
                     menu = false
                     when (item.action) {
+                        TabAction.NewTabWith -> picking = true
                         TabAction.Rename -> onRename()
                         TabAction.MarkUnread -> onMarkUnread()
                         TabAction.MarkRead -> onMarkRead()
@@ -1059,8 +1238,15 @@ private fun TabRowView(
                         TabAction.Transfer -> onTransfer()
                         TabAction.AddToHomeScreen -> onAddToHomeScreen()
                         TabAction.Close -> onClose()
+                        TabAction.CloseOthers -> onCloseOthers()
                     }
                 }, icon = icon, enabled = item.enabled, destructive = close, note = item.note, contentDescription = spoken)
+            }
+        }
+        VeloMenu(picking && starts.isNotEmpty(), onDismissRequest = { picking = false }) {
+            for (start in starts) {
+                VeloMenuItem(start.name, { picking = false; onNewTabWith(start) }, icon = Icons.Default.Add, enabled = connected,
+                    note = tabStartNote(start, starts))
             }
         }
     }

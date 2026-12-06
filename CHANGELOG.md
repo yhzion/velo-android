@@ -17,12 +17,27 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
+- Turn on Links and questions from Rex in Settings → Remotes to answer a Rex action's `rex.ui.pick` or `rex.ui.input` question in the command palette; it closes when another device answers first.
+- Attach several files to one Compose draft, each with its own Remove, or use Insert Photo… and Insert File… in the palette to upload one and type its path into the focused pane.
+- Put an account in a remote's address, as in `https://alice@studio.example`, to save several accounts of one machine. A server that refuses the account says why.
+- Settings → Appearance → Closing last tab can close the session with its last tab. It asks first and names the session's tabs, in case another device added one.
+- Settings → Appearance → Balance splits after opening or closing evens out a tab's panes after you split or close one on this phone. Other devices' changes stay as they are.
+- Close Other Tabs in a tab's menu and Close Other Panes in a pane's menu close the rest after one question that names what closes.
+- Copy Pane ID and Rename Pane… in a pane's menu and the palette. A pane's name stays when its program changes the title; an empty name brings the title back.
+- New Floating Pane in a pane's menu and the palette opens a shell in a floating window over the tab, in that pane's directory, on servers that support it.
+- On a narrow screen such as a folded phone, the full-screen minimap lists minimized panes last. Picking or swiping to one opens it on this phone alone; your other devices' layout stays.
+- Place the Arrows key on the key bar from Keyboard settings: one key for all four arrows. Flick it to send one arrow, or hold and slide to repeat it.
+- Save shells or commands such as `fish` or `npm run dev` in a remote's Details, then start a tab running one with New Tab with… in a tab's menu or the palette.
 
 ### Changed
 
 - When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
 - Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
+- Scanning Rex's App Store code or a Rex pairing link no longer adds a remote or gives a vague error: Velo says to scan the address code of `rex server tailscale pair`.
+- Remotes and sessions you fold in the sidebar stay folded when you close the sidebar and after Velo restarts, until you unfold them.
+- Swiping a tab in the sidebar now shows Rename beside Close. Swipe it all the way across to close it, with Undo Close after.
+- Tabs on a Windows computer show the home folder as `~\Projects`, and titles in the sidebar, the overview and the pane caption show their Nerd Font icons, omp's task icon among them.
 ## 2.30.0 - 2026-12-06
 
 ### Added

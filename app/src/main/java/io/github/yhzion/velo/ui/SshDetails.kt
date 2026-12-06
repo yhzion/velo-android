@@ -372,6 +372,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 }
                 ServerDetail("Last connection ended", lastEnd)
                 end?.node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
+                TabStartsEditor(app.store, remote)
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
             }

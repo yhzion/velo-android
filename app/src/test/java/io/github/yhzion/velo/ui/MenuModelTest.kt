@@ -201,7 +201,7 @@ class MenuModelTest {
 
         assertEquals(
             listOf(
-                PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Mute, PaneAction.Copy, PaneAction.Paste,
+                PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Mute, PaneAction.Copy, PaneAction.CopyId, PaneAction.Paste,
                 PaneAction.ForwardPort, PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
             ),
             menu.map { it.action },
@@ -611,7 +611,7 @@ class MenuModelTest {
         assertEquals("Full Screen Pane: $label · Terminal", fullScreenPaneCommands(window, state).single().label)
         assertEquals("Focus Pane: $label · Terminal", focusPaneCommands(window.copy(zoomed = null), state, focused = "a").single().label)
         // A label the user gave the block still names it.
-        val named = state.copy(blocks = state.blocks + ("b" to BlockInfo(title = "Block notes", titleIsLabel = true)))
+        val named = state.copy(blocks = state.blocks + ("b" to BlockInfo(title = "Block notes", titleIsLabel = true, givenName = "Block notes")))
         assertEquals("Block notes", zoomPaneName(named, window, "b"))
     }
 
@@ -638,7 +638,7 @@ class MenuModelTest {
         val window = tiled("a", "b", "c").copy(zoomed = "a")
         val state = UiState(session = "s", blocks = mapOf(
             "a" to BlockInfo(program = "2.1.3"),
-            "b" to BlockInfo(program = "zsh", title = "server", titleIsLabel = true),
+            "b" to BlockInfo(program = "zsh", title = "server", titleIsLabel = true, givenName = "server"),
             "c" to BlockInfo(program = "zsh", title = "build\nlog"),
         ))
 

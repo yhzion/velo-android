@@ -15,6 +15,12 @@ object VeloCore {
      * token its server issued.
      */
     @JvmStatic external fun connect(core: Long, url: String, reconnectTokens: String?)
+    // What a scanned QR code holds (`native/src/net/QrCode.zig`, #659): a pure rule that needs no core.
+    /**
+     * What one camera frame's QR [codes] come to: the index of the address to take, or below 0 the refusal to
+     * show. Use it through io.github.yhzion.velo.ui's RemoteAddressInput.scan.
+     */
+    @JvmStatic external fun qrCodes(codes: Array<String>): Int
     // When the SSH pool's questions are read, and when a first dial waits (`native/src/rex/SshQuestionPoll.zig`,
     // #580): pure rules that need no core. Use them through io.github.yhzion.velo's questionPollMs, firstDialWaits,
     // dialsWhenSshReady and reconnectingSince, which write the values as they cross (`SshQuestionPoll.wire`).
@@ -29,6 +35,27 @@ object VeloCore {
     @JvmStatic external fun dialsWhenSshReady(sshLogin: Boolean, nodeStarting: Boolean): Boolean
     /** When a remote now in the status of code [status] entered `reconnecting` ([previous] or [now]); below 0 for none, as [previous]. */
     @JvmStatic external fun reconnectingSince(previous: Long, status: Int, now: Long): Long
+    /**
+     * Of the sidebar's folds in [input], the ones whose remote is still saved and whose session its remote still lists
+     * (`native/src/sidebar/Folds.zig`, #668), as JSON; null for input of another shape. A pure rule that needs no core:
+     * use it through io.github.yhzion.velo.ui's NativeSidebarFoldRules, which writes and reads the JSON.
+     */
+    @JvmStatic external fun keptFolds(input: String): String?
+    /**
+     * A tab row's swipe in the sidebar (`native/src/sidebar/TabSwipe.zig`, #662): the drag of the row [shown] with its
+     * buttons moves from [fromPx] to [toPx] (left negative), on a row [widthPx] wide whose reveal point is [revealPx].
+     * Answers where letting go leaves the row (hidden 0, buttons 1, close 2) plus four times what is felt (none 0, on 1,
+     * off 2). A pure rule that needs no core: use it through io.github.yhzion.velo.ui's NativeTabSwipeRules.
+     */
+    @JvmStatic external fun tabSwipe(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): Int
+    // The key bar's Arrows key (`native/src/input/ArrowStick.zig`, #669): a pure rule that needs no core. Use it through
+    // io.github.yhzion.velo.ui's NativeArrowStickRules, which reads the Long it crosses as (`ArrowStick.pack`).
+    /**
+     * The Arrows key [state] after [event] (down 0, move 1, up 2, cancel 3, due 4) at [nowMillis] (uptime ms), the finger
+     * [dx], [dy] px from where it landed, with a dead zone of [slop] px and a long-press timeout of [holdMillis]: the key's
+     * next state, the arrow to send and the one whose sends end now, and when to ask again if nothing else comes.
+     */
+    @JvmStatic external fun arrowStick(state: Long, event: Int, dx: Float, dy: Float, slop: Float, nowMillis: Long, holdMillis: Long): Long
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)
@@ -36,7 +63,8 @@ object VeloCore {
     @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)
-    @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, name: String?, data: ByteArray?): String?
+    /** The files one after another, then the text: "OK", or "<error> <files sent> <file that failed, -1 for none>". */
+    @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, names: Array<String>, data: Array<ByteArray>): String?
     @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
     @JvmStatic external fun sendText(core: Long, block: String, text: String): Boolean
     @JvmStatic external fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean
@@ -120,6 +148,12 @@ interface CoreListener {
      * False when the listener cannot read [json]: the core answers the request itself then.
      */
     fun onUrlOpen(json: String): Boolean
+    /**
+     * A question a Rex action asks the person (`Prompt.read`, #657), or `{"call","ended":true}` when it ended
+     * without this phone's answer; the `promptAnswered` op answers it. False when the listener cannot read [json]:
+     * the core answers the server itself then.
+     */
+    fun onPrompt(json: String): Boolean
     /** The token the Rex server at [address] issued for this phone (its welcome): it is kept for that address. */
     fun onReconnectToken(address: String, token: String)
     /** [fix]: a one-line command that fixes the failure, for "Copy command" (from the SSH pool); "" when none. */

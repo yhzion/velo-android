@@ -24,6 +24,8 @@ import io.github.yhzion.velo.ui.RowPlace
 import io.github.yhzion.velo.ui.Sidebar
 import io.github.yhzion.velo.ui.SidebarActions
 import io.github.yhzion.velo.ui.SidebarHost
+import io.github.yhzion.velo.ui.Folds
+import io.github.yhzion.velo.ui.SidebarFolds
 import io.github.yhzion.velo.ui.SidebarState
 import io.github.yhzion.velo.ui.deviceRow
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -89,7 +91,7 @@ private fun boardHosts(sessions: List<SessionInfo>, now: Long): List<SidebarHost
 )
 
 /** What the board folds: build-server and fold8-rex, and every session of studio-mac but agents. */
-private fun boardState(folded: Set<String>) = SidebarState(collapsedSessions = folded).apply {
+private fun boardState(folded: Set<String>) = SidebarState(SidebarFolds(Folds(sessions = mapOf(studio.id to folded)))).apply {
     collapsed = setOf(build.id, fold8.id)
 }
 

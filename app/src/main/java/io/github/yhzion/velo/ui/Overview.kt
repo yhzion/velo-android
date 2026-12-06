@@ -126,6 +126,7 @@ import io.github.yhzion.velo.ui.theme.tileBox
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import io.github.yhzion.velo.ui.theme.glass
 import io.github.yhzion.velo.ui.theme.rounded
+import io.github.yhzion.velo.ui.theme.rememberTitleText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -3078,7 +3079,7 @@ internal fun CardName(row: TabRow, connected: Boolean, readState: ActivityReadSt
             if (room == null) caption.copy(fontSize = DrumLabelText, lineHeight = 1.2.em) else caption, tag,
             Modifier.testTag(tag).padding(top = drop ?: 0.dp), fill = false,
             // The tile as the design boards name it, for their measurements.
-            tileTag = "card-tile-${row.tab}",
+            tileTag = "card-tile-${row.tab}", drawnTitle = row.title,
         )
     }
 
@@ -3641,7 +3642,7 @@ private fun SessionChipView(remote: StripRemote, chip: SessionChip, strip: Strip
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(chip.label, Modifier.weight(1f, fill = false), color = if (chip.current) backdrop.text else backdrop.secondary,
+                Text(rememberTitleText(chip.label), Modifier.weight(1f, fill = false), color = if (chip.current) backdrop.text else backdrop.secondary,
                     style = VeloTheme.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 chip.tabs?.let { Text("$it", color = backdrop.secondary, style = VeloTheme.type.caption, maxLines = 1) }
             }

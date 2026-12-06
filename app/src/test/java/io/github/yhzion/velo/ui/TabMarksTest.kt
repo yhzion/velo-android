@@ -37,16 +37,29 @@ class TabMarksTest {
     }
 
     @Test
-    fun ompTitlesLoseTheirPiStateAndIconPrefix() {
+    fun ompTitlesLoseTheirPiAndStateAndTheirNamesLoseTheirIcon() {
         val tab = TabInfo("w", program = "omp")
-        // Example omp titles: π, a state, a Nerd Font icon (U+F011C, U+F06D6).
-        for ((title, name) in listOf(
-            "π ⠼ \uDB80\uDD1C ISSUE: 예제 제목" to "ISSUE: 예제 제목",
-            "π ⠇ \uDB81\uDED6 FONT: Fix the font picker" to "FONT: Fix the font picker",
-            "π ⁝ \uDB81\uDED6 Waiting topic" to "Waiting topic",
-            "π > \uF013 HYDRA: Deploy" to "HYDRA: Deploy",
-            "π Plain topic" to "Plain topic",
-        )) assertEquals(name, row(tab.copy(title = title)).name)
+        // Example omp titles: π, a state, a Nerd Font icon (U+F011C, U+F06D6, U+F013). The row's title keeps the icon,
+        // which a title's text draws; its name, for strings, menus and a screen reader, leaves it out (#670).
+        for ((title, drawn, name) in listOf(
+            Triple("π ⠼ \uDB80\uDD1C ISSUE: 예제 제목", "\uDB80\uDD1C ISSUE: 예제 제목", "ISSUE: 예제 제목"),
+            Triple("π ⠇ \uDB81\uDED6 FONT: Fix the font picker", "\uDB81\uDED6 FONT: Fix the font picker", "FONT: Fix the font picker"),
+            Triple("π ⁝ \uDB81\uDED6 Waiting topic", "\uDB81\uDED6 Waiting topic", "Waiting topic"),
+            Triple("π > \uF013 HYDRA: Deploy", "\uF013 HYDRA: Deploy", "HYDRA: Deploy"),
+            Triple("π Plain topic", "Plain topic", "Plain topic"),
+        )) {
+            val r = row(tab.copy(title = title))
+            assertEquals(drawn, r.title)
+            assertEquals(name, r.name)
+        }
+        // A title that is only omp's icon names the tab after omp, as a title with no topic does.
+        val bare = row(tab.copy(title = "π ⠼ \uDB80\uDD1C"))
+        assertEquals("omp", bare.name)
+        assertEquals("\uDB80\uDD1C", bare.title)
+        // A label with a glyph is drawn with it and named without it.
+        val labelled = row(TabInfo("w", program = "bash", label = "\uF120 build"))
+        assertEquals("\uF120 build", labelled.title)
+        assertEquals("build", labelled.name)
         assertEquals("π ⠼ topic", row(TabInfo("w", program = "bash", title = "π ⠼ topic")).name)
     }
 
@@ -167,7 +180,7 @@ class TabMarksTest {
     fun statusSummaryIsOneLineAndYieldsToManualAndConversationTitles() {
         val tab = TabInfo("w", icon = "claude", statusSummary = "Checking\npatch")
         assertEquals("Checking patch", row(tab).name)
-        assertEquals("Checking patch", row(tab.copy(title = "Shell", titleIsLabel = true)).name)
+        assertEquals("Checking patch", row(tab.copy(title = "shell", titleIsLabel = true)).name)
         assertEquals("Checking patch", row(tab.copy(icon = "codex", title = "⠋ codex")).name)
         assertEquals("OSC thread", row(tab.copy(title = "OSC thread")).name)
         assertEquals("Reported thread", row(tab.copy(statusTitle = "Reported thread")).name)
@@ -191,10 +204,10 @@ class TabMarksTest {
     fun aStatusTitleChangeReachesBothRowsTheCaptionAndSearch() {
         fun snapshot(topic: String) = UiState.decode("""{
             "status":"connected","session":"active","window":"w","focused":"b",
-            "sessions":[{"id":"active","tabs":[{"id":"w","block":"b","icon":"claude","program":"2.1.329","title":"Shell","statusTitle":"$topic"}]},
+            "sessions":[{"id":"active","tabs":[{"id":"w","block":"b","icon":"claude","program":"2.1.329","title":"shell","statusTitle":"$topic"}]},
                 {"id":"other","tabs":[{"id":"v","icon":"claude","program":"2.1.329","statusTitle":"$topic"}]}],
             "windows":[{"id":"w","icon":"claude","layout":{"block":"b"}}],
-            "blocks":{"b":{"program":"2.1.329","title":"Shell","statusTitle":"$topic"}}}""")
+            "blocks":{"b":{"program":"2.1.329","title":"shell","statusTitle":"$topic"}}}""")
         for (topic in listOf("QA64 Claude thread · 배포 점검", "Renamed thread")) {
             val state = snapshot(topic)
             val rows = sessionGroups(state, true, emptySet(), false, topic).flatMap { it.rows }

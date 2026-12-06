@@ -46,6 +46,8 @@ private val keyIcons = mapOf(
     "Right" to keyVector("Right", "M4 12 H20 M13 5 L20 12 L13 19"),
     "Up" to keyVector("Up", "M12 20 V4 M5 11 L12 4 L19 11"),
     "Down" to keyVector("Down", "M12 4 V20 M5 13 L12 20 L19 13"),
+    // The four heads of the arrows, each pointing out from the middle, as far apart as the icon lets them stand (#669).
+    "Arrows" to keyVector("Arrows", "M8.5 5.5 L12 2 L15.5 5.5 M8.5 18.5 L12 22 L15.5 18.5 M5.5 8.5 L2 12 L5.5 15.5 M18.5 8.5 L22 12 L18.5 15.5"),
     "PgUp" to keyVector("PageUp", "M6 11 L12 5 L18 11 M6 18 L12 12 L18 18"),
     "PgDn" to keyVector("PageDown", "M6 6 L12 12 L18 6 M6 13 L12 19 L18 13"),
     // An arrow into a corner, as an extended keyboard prints them (Legends board): Home to the top left, End to the bottom right.
