@@ -29,6 +29,8 @@ data class UiState(
     /** The remote's ports this phone forwards (#226), in the order they were made. */
     val forwards: List<ForwardInfo> = emptyList(),
     val canTransferWindow: Boolean = false,
+    /** The server's terminals can be reset (`block_creator.list` names `reset`), so the palette offers Reset Terminal (#647). */
+    val canResetTerminal: Boolean = false,
     /** True while Undo Close can ask the server for what a person closed last back (#631): the server holds it still, on this connection. */
     val undoCloseAvailable: Boolean = false,
     val undoCloseId: Long = 0,
@@ -134,6 +136,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         var server = base?.server
         var account = base?.account
         var canTransferWindow = base?.canTransferWindow
+        var canResetTerminal = base?.canResetTerminal
         var undoCloseAvailable = base?.undoCloseAvailable
         var undoCloseId = base?.undoCloseId
         var settledCloseId = base?.settledCloseId
@@ -162,6 +165,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
                 "server" -> server = decodeStringElement(descriptor, i)
                 "account" -> account = decodeStringElement(descriptor, i)
                 "canTransferWindow" -> canTransferWindow = decodeBooleanElement(descriptor, i)
+                "canResetTerminal" -> canResetTerminal = decodeBooleanElement(descriptor, i)
                 "undoCloseAvailable" -> undoCloseAvailable = decodeBooleanElement(descriptor, i)
                 "undoCloseId" -> undoCloseId = decodeLongElement(descriptor, i)
                 "settledCloseId" -> settledCloseId = decodeLongElement(descriptor, i)
@@ -189,6 +193,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         UiState(status = requireNotNull(status), server = requireNotNull(server),
             account = requireNotNull(account), session = session, window = window, focused = focused,
             canTransferWindow = requireNotNull(canTransferWindow),
+            canResetTerminal = requireNotNull(canResetTerminal),
             undoCloseAvailable = requireNotNull(undoCloseAvailable),
             undoCloseId = requireNotNull(undoCloseId),
             settledCloseId = requireNotNull(settledCloseId),
@@ -209,6 +214,7 @@ private class StateDecoder(private val base: UiState?) : DeserializationStrategy
         private val fields = UiState.serializer().descriptor
         private val fullMask = (1 shl fields.elementsCount) - 1
         private val scalarMask = listOf("status", "server", "account", "session", "window", "focused", "forwards", "canTransferWindow",
+            "canResetTerminal",
             "undoCloseAvailable",
             "undoCloseId",
             "settledCloseId",
