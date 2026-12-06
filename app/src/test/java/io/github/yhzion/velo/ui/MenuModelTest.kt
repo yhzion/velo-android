@@ -99,9 +99,36 @@ class MenuModelTest {
     fun aSessionsAndATabsMenuRenameAndCloseTheirOwnUnit() {
         assertEquals(listOf(SessionAction.Rename, SessionAction.Close), sessionMenu().map { it.action })
         val tab = tabMenu(true, true, true)
-        assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close), tab.map { it.action })
-        assertEquals(listOf("Rename…", "Mark as Unread", "Move Tab Forward", "Move Tab Backward", "Close Tab"), tab.map { it.label })
+        assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.Mute, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close), tab.map { it.action })
+        assertEquals(listOf("Rename…", "Mark as Unread", "Mute", "Move Tab Forward", "Move Tab Backward", "Close Tab"), tab.map { it.label })
         assertTrue((sessionMenu() + tab).all { it.enabled })
+    }
+
+    @Test
+    fun tabAndPaneMenusOfferMuteOrUnmuteAfterMarkAsUnread() {
+        val unmutedTab = tabMenu(true, true, true, muted = false)
+        assertEquals(unmutedTab.indexOfFirst { it.action == TabAction.MarkUnread } + 1, unmutedTab.indexOfFirst { it.action == TabAction.Mute })
+        assertEquals("Mute", unmutedTab.single { it.action == TabAction.Mute }.label)
+        assertTrue(unmutedTab.none { it.action == TabAction.Unmute })
+
+        val mutedTab = tabMenu(false, true, true, muted = true)
+        assertEquals(mutedTab.indexOfFirst { it.action == TabAction.MarkUnread } + 1, mutedTab.indexOfFirst { it.action == TabAction.Unmute })
+        val tabUnmute = mutedTab.single { it.action == TabAction.Unmute }
+        assertEquals("Unmute", tabUnmute.label)
+        assertTrue(tabUnmute.enabled)
+        assertTrue(mutedTab.none { it.action == TabAction.Mute })
+
+        val unmutedPane = paneMenu(false, false, 2, muted = false)
+        assertEquals(unmutedPane.indexOfFirst { it.action == PaneAction.MarkUnread } + 1, unmutedPane.indexOfFirst { it.action == PaneAction.Mute })
+        assertEquals("Mute", unmutedPane.single { it.action == PaneAction.Mute }.label)
+        assertTrue(unmutedPane.none { it.action == PaneAction.Unmute })
+
+        val mutedPane = paneMenu(false, false, 2, connected = false, muted = true)
+        assertEquals(mutedPane.indexOfFirst { it.action == PaneAction.MarkUnread } + 1, mutedPane.indexOfFirst { it.action == PaneAction.Unmute })
+        val paneUnmute = mutedPane.single { it.action == PaneAction.Unmute }
+        assertEquals("Unmute", paneUnmute.label)
+        assertTrue(paneUnmute.enabled)
+        assertTrue(mutedPane.none { it.action == PaneAction.Mute })
     }
 
     @Test fun transferOffersOnlyOtherListedSessionsWhileTheSourceStillOwnsTheTab() {
@@ -156,7 +183,7 @@ class MenuModelTest {
     fun aSessionAndATabOfARemoteThatIsOfflineCannotBeRenamedOrClosed() {
         // Its rows may still be listed from before it went away; both items ask the remote.
         assertEquals(listOf(SessionAction.Rename, SessionAction.Close), sessionMenu(connected = false).map { it.action })
-        assertEquals(listOf(TabAction.MarkUnread), (sessionMenu(connected = false) + tabMenu(false, true, true)).filter { it.enabled }.map { it.action })
+        assertEquals(listOf(TabAction.MarkUnread, TabAction.Mute), (sessionMenu(connected = false) + tabMenu(false, true, true)).filter { it.enabled }.map { it.action })
     }
 
     @Test
@@ -165,7 +192,7 @@ class MenuModelTest {
 
         assertEquals(
             listOf(
-                PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Copy, PaneAction.Paste,
+                PaneSplit.Right, PaneSplit.Below, PaneSplit.Left, PaneSplit.Above, PaneSplit.Auto, PaneAction.Float, PaneAction.Minimize, PaneAction.Zoom, PaneAction.MarkUnread, PaneAction.Mute, PaneAction.Copy, PaneAction.Paste,
                 PaneAction.ForwardPort, PaneAction.Compose, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset, PaneAction.Close,
             ),
             menu.map { it.action },
@@ -228,12 +255,12 @@ class MenuModelTest {
         val offline = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false)
         assertEquals(online.map { it.action }, offline.map { it.action })
         assertEquals(
-            setOf(PaneAction.MarkUnread, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset),
+            setOf(PaneAction.MarkUnread, PaneAction.Mute, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset),
             offline.filter { it.enabled }.map { it.action }.toSet(),
         )
         // Every state of the pane: float, dock, restore in a new tab, full screen, the last pane.
         for (menu in listOf(paneMenu(true, true, 3, connected = false), paneMenu(true, false, 1, hasTiledPane = false, connected = false))) {
-            assertTrue(menu.filter { it.action !in setOf(PaneAction.MarkUnread, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset) }
+            assertTrue(menu.filter { it.action !in setOf(PaneAction.MarkUnread, PaneAction.Mute, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset) }
                 .none { it.enabled })
         }
     }
@@ -778,7 +805,7 @@ class MenuModelTest {
     fun aSessionsAndATabsMenuAddThemToTheHomeScreenWhereTheirCallerOffersIt() {
         // Just before Close, enabled offline too: a shortcut names its target by ids alone (#545).
         val tab = tabMenu(false, true, true, homeScreen = true)
-        assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.MoveForward, TabAction.MoveBackward, TabAction.AddToHomeScreen,
+        assertEquals(listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.Mute, TabAction.MoveForward, TabAction.MoveBackward, TabAction.AddToHomeScreen,
             TabAction.Close), tab.map { it.action })
         val session = sessionMenu(connected = false, up = true, down = true, homeScreen = true)
         assertEquals(listOf(SessionAction.Rename, SessionAction.MoveUp, SessionAction.MoveDown, SessionAction.AddToHomeScreen, SessionAction.Close),

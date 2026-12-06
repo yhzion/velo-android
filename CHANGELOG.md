@@ -12,6 +12,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - You can now log out of Tailscale while Velo’s node is off, without switching it back on.
 - Remote Details shows when a connection last ended and why. Settings › About can copy version or debug info without remote names or addresses.
 - Mark an unread tab or pane as read from its menu without opening it. The menu switches between Mark as Unread and Mark as Read, and read state stays on this phone.
+- Mute a tab from its menu or a pane's menu to silence notifications and sounds for its panes, now and later, while keeping its sidebar and activity marks. Unmute is in the same menu.
 
 ### Changed
 

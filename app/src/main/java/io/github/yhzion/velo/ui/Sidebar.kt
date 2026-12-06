@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AddToPhotos
 import androidx.compose.material.icons.outlined.Info
@@ -72,6 +74,7 @@ import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.R
 import io.github.yhzion.velo.Settings
 import io.github.yhzion.velo.TailnetState
+import io.github.yhzion.velo.core.MutedTabs
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.isSshLocator
@@ -85,28 +88,31 @@ import kotlinx.coroutines.delay
  * on it ([readState]); [removed] is the active remote the user removed. [needsAnswer]: its SSH login
  * waits for the user's answer, or for Reconnect after none came ([io.github.yhzion.velo.SshQuestions.needsAnswer]).
  * [disconnected]: the user closed its connection and kept the remote (#630). It has no connection and lists
- * nothing.
+ * nothing. [mutedTabs] keeps the tabs muted on it (#644) where it has a connection: a remote of a fixed
+ * state has none, so its rows neither show nor change a mute.
  */
 internal class SidebarHost private constructor(
     val remote: Remote, private val stateNow: () -> UiState, val readState: ActivityReadState, val active: Boolean, val removed: Boolean,
-    val needsAnswer: Boolean, val disconnected: Boolean, val noNetwork: Boolean,
+    val needsAnswer: Boolean, val disconnected: Boolean, val noNetwork: Boolean, val mutedTabs: MutedTabs?,
 ) {
     /** Read where the sidebar draws it, so that a change of another remote's state redraws the sidebar, not the workspace. */
     val state: UiState get() = stateNow()
 
     constructor(remote: Remote, conn: HostConnection, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
-        this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork)
+        this(remote, { conn.state }, conn.activityReadState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork,
+            mutedTabs = conn.store.mutedTabs)
 
     /** A remote of a fixed [state], such as a fidelity scene draws. */
     constructor(remote: Remote, state: UiState, readState: ActivityReadState, active: Boolean, removed: Boolean, needsAnswer: Boolean = false, noNetwork: Boolean = false) :
-        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork)
+        this(remote, { state }, readState, active, removed, needsAnswer, disconnected = false, noNetwork = noNetwork, mutedTabs = null)
 
     /**
      * A saved remote without a connection, as the saved list says of it (#630): one the user disconnected has no
      * state and no reports, and shows "Disconnected" until they connect it again.
      */
     constructor(remote: Remote, active: Boolean) :
-        this(remote, { UiState() }, ActivityReadState(), active, removed = false, needsAnswer = false, disconnected = remote.disconnected, noNetwork = false)
+        this(remote, { UiState() }, ActivityReadState(), active, removed = false, needsAnswer = false, disconnected = remote.disconnected, noNetwork = false,
+            mutedTabs = null)
 }
 
 /**
@@ -500,6 +506,8 @@ internal fun Sidebar(
                             onRename = { actions.renameTab(remote, row) },
                             onMarkUnread = { readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                             onMarkRead = { readState.markRead(row, connected) },
+                            muted = host.mutedTabs?.isMuted(remote.url, row.tab) == true,
+                            onSetMuted = { mute -> host.mutedTabs?.setMuted(remote.url, row.tab, mute) },
                             onMove = { forward -> actions.moveTab(remote, row, forward) },
                             onClose = { revealed = null; actions.closeTab(remote, row) })
                     }
@@ -952,6 +960,8 @@ private fun TabRowView(
     onSelect: () -> Unit, onRename: () -> Unit, onMove: (forward: Boolean) -> Unit, onClose: () -> Unit,
     onMarkUnread: () -> Unit,
     onMarkRead: () -> Unit,
+    muted: Boolean = false,
+    onSetMuted: (Boolean) -> Unit = {},
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -993,7 +1003,7 @@ private fun TabRowView(
             }
         }, subtitle = subtitle, subtitleSaid = progressSaid(tile, subtitle, PercentAt.AfterState), selected = row.shown, onLongClick = { menu = true }, id = id, titleSaid = said.nameSaid,
             // The row says the tile's words, so they stay with it half under the Filter field (#238).
-            tileSaid = listOfNotNull(said.description, said.state),
+            tileSaid = listOfNotNull(said.description, said.state, "Muted".takeIf { muted }),
             titleContent = if (ticker != null) {
                 { TitleTicker(row.name, ticker, type.body.naturalLines(), VeloTheme.surface.text, motion) }
             } else null,
@@ -1003,6 +1013,8 @@ private fun TabRowView(
                         contentDescription = null, progress = tile.progress)
                 }
             }, trailing = {
+                if (muted) Icon(Icons.AutoMirrored.Filled.VolumeOff, null,
+                    Modifier.size(VeloTheme.sizes.statusIcon).testTag("tab-muted-$id"), tint = VeloTheme.surface.secondary)
                 // The second line says what the program does now: the marks are drawn only (#150).
                 when (rowMark(mark, tile)) {
                     RowMark.Working -> WorkingDots(5.bd, 4.bd, Modifier.testTag("tab-working-$id").padding(end = 8.bd), description = null)
@@ -1018,13 +1030,15 @@ private fun TabRowView(
                 }
             })
         VeloMenu(menu, onDismissRequest = { menu = false }) {
-            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null)) {
+            for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null, muted = muted)) {
                 val close = item.action == TabAction.Close
                 // The list runs top to bottom, so forward points down and backward up.
                 val icon = when (item.action) {
                     TabAction.Rename -> Icons.Default.Edit
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread
                     TabAction.MarkRead -> Icons.Default.MarkEmailRead
+                    TabAction.Mute -> Icons.AutoMirrored.Filled.VolumeOff
+                    TabAction.Unmute -> Icons.AutoMirrored.Filled.VolumeUp
                     TabAction.MoveForward -> Icons.Default.ArrowDownward
                     TabAction.MoveBackward -> Icons.Default.ArrowUpward
                     TabAction.Transfer -> Icons.Default.DriveFileMove
@@ -1038,6 +1052,8 @@ private fun TabRowView(
                         TabAction.Rename -> onRename()
                         TabAction.MarkUnread -> onMarkUnread()
                         TabAction.MarkRead -> onMarkRead()
+                        TabAction.Mute -> onSetMuted(true)
+                        TabAction.Unmute -> onSetMuted(false)
                         TabAction.MoveForward -> onMove(true)
                         TabAction.MoveBackward -> onMove(false)
                         TabAction.Transfer -> onTransfer()

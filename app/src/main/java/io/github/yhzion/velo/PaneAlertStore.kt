@@ -114,10 +114,15 @@ internal class ReportTimes(private val parse: (String) -> Instant = Instant::par
     }
 }
 
-/** Main thread only. A baseline updates deduplication state silently. */
-internal class PaneAlertStore(private val prefs: SharedPreferences) {
+/**
+ * Main thread only. A baseline updates deduplication state silently. [store] keeps the muted tabs
+ * (#644) whose reports alert nothing: the app gives its own [HostStore], the one the sidebar and the
+ * pane menus mute through.
+ */
+internal class PaneAlertStore(private val prefs: SharedPreferences, store: HostStore = HostStore(prefs)) {
     private val json = Json { ignoreUnknownKeys = true }
     private val key = "paneSubscriptions"
+    private val muted = store.mutedTabs
     private val automatic = mutableMapOf<Pair<String, PaneAddress>, PaneSubscription>()
     private var routes = prefs.getString("activityRoutes", null)?.let {
         runCatching { json.decodeFromString<List<PaneSubscription>>(it) }.getOrNull()
@@ -231,7 +236,7 @@ internal class PaneAlertStore(private val prefs: SharedPreferences) {
         }
         val updated = sub.copy(seen = seen)
         if (explicit == null) automatic[remote to report.target] = updated else replace(updated)
-        return alerts
+        return if (muted.shouldNotify(remote, report.target.window)) alerts else emptyList()
     }
 
     private fun applyLive(sub: PaneSubscription, seen: MutableMap<String, SeenReport>, report: PaneReport, global: Boolean, times: ReportTimes): PaneAlert? {

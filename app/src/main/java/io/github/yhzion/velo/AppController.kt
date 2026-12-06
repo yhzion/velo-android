@@ -430,12 +430,12 @@ class AppController(
         // The rankings the removed dials learned (#422) stay on no phone.
         context.deleteSharedPreferences("next-actions")
     }
-    internal val paneAlerts = PaneAlertStore(prefs)
+    internal val paneAlerts = PaneAlertStore(prefs, store)
     /** What each saved remote's Rex server last said, and the latest Stable (#620). */
     val rexServers = RexServers(context.getSharedPreferences("rex_servers", Context.MODE_PRIVATE), serverVersionRules)
     /** Reads the latest Stable when Velo comes to the foreground, as often as and while Velo checks its own update. */
     val rexStable = RexStableCheck(rexServers, automatic = { UpdateSettings.automatic(context.applicationContext) })
-    internal val notifications = PaneNotifications(context.applicationContext)
+    internal val notifications = PaneNotifications(context.applicationContext, store)
     internal val background = BackgroundConnection(context.applicationContext)
     /**
      * The key sounds (#385): the stream is open only while an activity is on screen, the Key sounds setting is on, the

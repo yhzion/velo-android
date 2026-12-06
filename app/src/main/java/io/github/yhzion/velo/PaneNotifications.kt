@@ -106,9 +106,10 @@ internal class NoteWaits {
     }
 }
 
-internal class PaneNotifications(private val context: Context) {
+internal class PaneNotifications(private val context: Context, store: HostStore) {
     private val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
     private val waits = NoteWaits()
+    private val muted = store.mutedTabs
 
     fun activeTokens() = manager.activeNotifications.mapNotNull { it.tag }.toSet()
 
@@ -144,6 +145,8 @@ internal class PaneNotifications(private val context: Context) {
         val tag = alert.subscription.token
         val id = alert.kind.ordinal
         waits.drop(tag, id)
+        val sub = alert.subscription
+        if (!muted.shouldNotify(sub.remote, sub.target.window)) return
         if (access(alert.kind) != NotificationAccess.Allowed) return
         if (!asksScreen(alert)) {
             if (show(alert, null)) posted()
@@ -154,8 +157,9 @@ internal class PaneNotifications(private val context: Context) {
     }
 
     private fun show(alert: PaneAlert, screen: String?): Boolean {
-        if (access(alert.kind) != NotificationAccess.Allowed) return false
         val sub = alert.subscription
+        if (!muted.shouldNotify(sub.remote, sub.target.window)) return false
+        if (access(alert.kind) != NotificationAccess.Allowed) return false
         val text = paneNoteText(alert, screen)
         val target = ReplyTarget.of(alert, text.title)
         val plan = replyPlan(alert.kind, alert.reason, alert.agent, target.choices, alert.updatedAt)
