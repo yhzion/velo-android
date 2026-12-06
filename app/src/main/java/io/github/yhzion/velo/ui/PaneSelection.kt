@@ -33,6 +33,8 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     private var pointX = 0
     private var pointY = 0
     private var grabbed: SelectionEnd? = null
+    /** Select All chose the range: it may reach past the screen, so it lasts without grips while the pane keeps a selection. */
+    private var all = false
     val active get() = owner != null
 
     private val back = object : OnBackPressedCallback(true) {
@@ -40,7 +42,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     }
     private fun canPaste() = clipboard?.hasPrimaryClip() == true
     private val clipChanged = ClipboardManager.OnPrimaryClipChangedListener {
-        if (bounds == null && !canPaste() && link == null) close() else mode?.invalidate()
+        if (bounds == null && !all && !canPaste() && link == null) close() else mode?.invalidate()
     }
 
     fun open(x: Float, y: Float): Boolean {
@@ -82,6 +84,13 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     }
     private fun applyRange(fresh: IntArray?): Boolean {
         if (fresh == null) {
+            if (all && owner?.let(conn::hasSelection) == true) {
+                if (bounds != null) {
+                    place(null)
+                    mode?.invalidateContentRect()
+                }
+                return true
+            }
             close()
             return false
         }
@@ -119,6 +128,11 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
     }
     private fun moveCell(end: SelectionEnd, x: Float, y: Float) {
         val block = owner ?: return
+        // A grip moved: the range is no longer everything.
+        if (all) {
+            all = false
+            mode?.invalidate()
+        }
         // The move answers with its own range: one call per pointer move.
         applyRange(conn.moveSelectionHandle(block, end == SelectionEnd.Start,
             x.coerceIn(0f, (view.width - 1).coerceAtLeast(0).toFloat()),
@@ -141,6 +155,7 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
         val block = owner ?: return
         owner = null
         link = null
+        all = false
         val old = mode
         mode = null
         release()
@@ -158,27 +173,46 @@ internal class PaneSelection(private val view: PaneSurfaceView, private val conn
             val open = target?.let(::linkTap)
             if (open != null) menu.add(Menu.NONE, R.id.open_terminal_link, 0, if (open.file != null) "Open file" else "Open link")
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            if (bounds != null) menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy)
-                .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy).apply {
+                isVisible = bounds != null
+                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
             menu.add(Menu.NONE, android.R.id.paste, 1, android.R.string.paste).apply {
                 isVisible = canPaste()
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
             if (target != null) menu.add(Menu.NONE, R.id.copy_terminal_link, 2, if (target.kind == "file") "Copy path" else "Copy link")
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(Menu.NONE, android.R.id.selectAll, 3, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             return menu.hasVisibleItems()
         }
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-            val paste = menu.findItem(android.R.id.paste) ?: return false
-            val available = canPaste()
-            if (paste.isVisible == available) return false
-            paste.isVisible = available
-            return true
+            var changed = false
+            fun show(id: Int, visible: Boolean) {
+                val item = menu.findItem(id) ?: return
+                if (item.isVisible == visible) return
+                item.isVisible = visible
+                changed = true
+            }
+            show(android.R.id.copy, bounds != null || all)
+            show(android.R.id.paste, canPaste())
+            show(android.R.id.selectAll, !all)
+            return changed
         }
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             if (mode !== this@PaneSelection.mode || owner != view.block) return false
             when (item.itemId) {
-                android.R.id.copy -> if (bounds != null) view.onCopySelection()
+                android.R.id.copy -> if (bounds != null || all) view.onCopySelection()
+                android.R.id.selectAll -> {
+                    // The whole kept history with the screen (the core's Select All); Copy then takes it all.
+                    if (conn.selectAll(view.block)) {
+                        all = true
+                        view.removeCallbacks(checkRange)
+                        if (refreshRange()) view.postDelayed(checkRange, CHECK_RANGE_MS)
+                        mode.invalidate()
+                    }
+                    return true
+                }
                 android.R.id.paste -> if (canPaste()) view.onPasteSelection()
                 R.id.open_terminal_link -> link?.let(::linkTap)?.let { tap ->
                     // Chosen from the menu, a path that is no file there gets a word, not a tap.

@@ -85,9 +85,10 @@ fun sessionMenu(connected: Boolean = true, up: Boolean? = null, down: Boolean? =
     MenuItem(SessionAction.Close, "Close Session", connected),
 )
 
-enum class TabAction { Rename, MarkUnread, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
+enum class TabAction { Rename, MarkUnread, MarkRead, Mute, Unmute, MoveForward, MoveBackward, Transfer, AddToHomeScreen, Close }
 
 internal const val MarkUnreadCommand = "Mark as Unread"
+internal const val MarkReadCommand = "Mark as Read"
 internal const val MuteTabCommand = "Mute"
 internal const val UnmuteTabCommand = "Unmute"
 
@@ -98,11 +99,12 @@ const val MoveTabBackwardCommand = "Move Tab Backward"
  * A tab row's long-press menu. A tab moves one place toward the end of its session's order
  * ([forward]) or toward the start ([backward]) only while there is a place on that side
  * ([tabStep]); each caller says, as no default fits all of them. [homeScreen] lists Add to
- * Home Screen ([homeScreenItem]). [muted] switches Mute to Unmute (#644).
+ * Home Screen ([homeScreenItem]). When [unread], Mark as Read takes the place of Mark as Unread. [muted] switches Mute to
+ * Unmute (#644).
  */
-fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, muted: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
+fun tabMenu(connected: Boolean, forward: Boolean, backward: Boolean, transfer: Boolean = false, homeScreen: Boolean? = null, unread: Boolean = false, muted: Boolean = false): List<MenuItem<TabAction>> = listOfNotNull(
     MenuItem(TabAction.Rename, "Rename…", connected),
-    MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
+    if (unread) MenuItem(TabAction.MarkRead, MarkReadCommand) else MenuItem(TabAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) TabAction.Unmute else TabAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
     MenuItem(TabAction.MoveForward, MoveTabForwardCommand, connected && forward),
     MenuItem(TabAction.MoveBackward, MoveTabBackwardCommand, connected && backward),
@@ -143,6 +145,7 @@ sealed interface PaneAction {
     /** Gives every tiled pane of the tab the same area (#324); the core computes the ratios. */
     data object Balance : PaneAction
     data object MarkUnread : PaneAction
+    data object MarkRead : PaneAction
     data object Mute : PaneAction
     data object Unmute : PaneAction
     data object Copy : PaneAction
@@ -164,7 +167,7 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
 /**
  * A pane's menu (long press on it, the rail's `…`). Closing its only pane also ends the tab.
  * Without a [connected] server the items that send it a command stay listed and are disabled;
- * Mark as Unread, Mute/Unmute, Copy and the text size, which this phone does alone, stay enabled. The move items follow
+ * Mark as Unread / Mark as Read, Mute/Unmute, Copy and the text size, which this phone does alone, stay enabled. The move items follow
  * Float or Dock: [canMoveToTab] lists `Move Pane to Tab…` (its caller has a picker for it and
  * somewhere to move the pane to), and [canMoveToNewTab] lists `Move Pane to New Tab`. A floating
  * pane alone in its tab has `Restore Pane in New Tab` for that, so it is not listed twice.
@@ -179,9 +182,8 @@ private const val MoveToNewTabLabel = "Move Pane to New Tab"
 fun paneMenu(
     floating: Boolean, zoomed: Boolean, paneCount: Int, canCompose: Boolean = true, hasTiledPane: Boolean = true, minimized: Boolean = false,
     connected: Boolean = true, canMoveToNewTab: Boolean = false, canMoveToTab: Boolean = false, canStash: Boolean = false,
-    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed,
+    tiledPanes: Int = 0, tabZoomed: Boolean = zoomed, unread: Boolean = false, muted: Boolean = false,
     tunnels: Boolean = true,
-    muted: Boolean = false,
 ): List<MenuItem<PaneAction>> = PaneSplit.entries.map { MenuItem<PaneAction>(it, it.label, connected) } + listOf<MenuItem<PaneAction>?>(
     when {
         !floating -> MenuItem(PaneAction.Float, "Float", connected)
@@ -200,7 +202,7 @@ fun paneMenu(
         else -> null
     },
     if (tiledPanes >= 2) MenuItem(PaneAction.Balance, BalanceSplitsCommand, connected && !tabZoomed) else null,
-    MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
+    if (unread) MenuItem(PaneAction.MarkRead, MarkReadCommand) else MenuItem(PaneAction.MarkUnread, MarkUnreadCommand),
     MenuItem(if (muted) PaneAction.Unmute else PaneAction.Mute, if (muted) UnmuteTabCommand else MuteTabCommand),
     MenuItem(PaneAction.Copy, "Copy"),
     MenuItem(PaneAction.Paste, "Paste", connected),
@@ -326,6 +328,8 @@ data class PaletteUnits(
     /** The way back, or on, through the places the person visited (#634) is open: an entry on that side is still there, and no navigation is on its way. */
     val previousPlace: Boolean = false,
     val nextPlace: Boolean = false,
+    /** Across-remote session, tab and new-session commands matched for the palette's query (#645). */
+    val acrossRemotes: List<MenuItem<PaletteAction>> = emptyList(),
 )
 
 sealed interface PaletteAction {
@@ -361,6 +365,8 @@ sealed interface PaletteAction {
     data object UndoClose : PaletteAction
     /** Move the focused pane's viewport over its local history; the program gets no key. */
     data class Jump(val to: PaneJump) : PaletteAction
+    /** Open copy mode on the focused pane, as its menu's Copy mode does. */
+    data object CopyMode : PaletteAction
     data object TextLarger : PaletteAction
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
@@ -370,6 +376,12 @@ sealed interface PaletteAction {
     /** The entry before, or the one after, the current one among the places the person visited (#634). */
     data object PreviousPlace : PaletteAction
     data object NextPlace : PaletteAction
+    /** Switch to [session] on [remote] (#645). */
+    data class GoToSession(val remote: Remote, val session: String) : PaletteAction
+    /** Switch to [tab] of [session] on [remote] (#645). */
+    data class GoToTab(val remote: Remote, val session: String, val tab: String) : PaletteAction
+    /** Create a new session on [remote] and switch to it (#645). */
+    data class NewSessionOn(val remote: Remote) : PaletteAction
 }
 
 const val AddRemoteCommand = "Add Remote…"
@@ -439,12 +451,13 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
         MenuItem(PaletteAction.UndoClose, UndoCloseCommand, u.canUndoClose),
+        MenuItem(PaletteAction.CopyMode, "Copy Mode", pane),
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),
         MenuItem(PaletteAction.TextSmaller, "Text Size Smaller", shownPane),
         MenuItem(PaletteAction.TextReset, "Text Size Reset", shownPane),
         if (u.connected && !u.tunnels) null else MenuItem(PaletteAction.ForwardPort, ForwardPortCommand, pane && u.tunnels),
         MenuItem(PaletteAction.Settings, "Settings…"),
-    ).filterNotNull()
+    ).filterNotNull() + u.acrossRemotes
 }
 
 /** A palette command that moves the focus to [block]. */
@@ -505,6 +518,7 @@ enum class ConnectionPhase(val words: String, val level: ConnectionLevel, val ca
     Reconnecting("Reconnecting…", ConnectionLevel.Busy, canReconnect = true),
     Failed("Connection failed", ConnectionLevel.Down, canReconnect = true),
     Offline("Offline", ConnectionLevel.Down, canReconnect = true),
+    NoNetwork("No network", ConnectionLevel.Down, canReconnect = false),
     /** The active remote the user removed: its connection is gone. */
     Removed("Removed", ConnectionLevel.Down, canReconnect = false),
 }
@@ -514,9 +528,10 @@ enum class ConnectionPhase(val words: String, val level: ConnectionLevel, val ca
  * first report, so it is the first attempt too. A status this app does not know is Offline:
  * it is not taken for a working connection. The [removed] remote is Removed whatever it says.
  */
-fun connectionPhase(status: String, removed: Boolean): ConnectionPhase = when {
+fun connectionPhase(status: String, removed: Boolean, noNetwork: Boolean = false): ConnectionPhase = when {
     removed -> ConnectionPhase.Removed
     status == "connected" -> ConnectionPhase.Connected
+    noNetwork -> ConnectionPhase.NoNetwork
     status == "connecting" || status == "idle" -> ConnectionPhase.Connecting
     status == "reconnecting" -> ConnectionPhase.Reconnecting
     status == "error" -> ConnectionPhase.Failed
@@ -530,8 +545,8 @@ data class ConnectionMark(val level: ConnectionLevel, val word: String, val canR
  * The mark for a remote's connection [status] ([connectionPhase]). The rail draws it, and so do
  * the capsule over paused panes and the sidebar's dot, so all three read alike.
  */
-fun connectionMark(status: String, removed: Boolean): ConnectionMark =
-    connectionPhase(status, removed).let { ConnectionMark(it.level, it.words, it.canReconnect) }
+fun connectionMark(status: String, removed: Boolean, noNetwork: Boolean = false): ConnectionMark =
+    connectionPhase(status, removed, noNetwork).let { ConnectionMark(it.level, it.words, it.canReconnect) }
 
 /**
  * Whether the panes take no input because their connection [status] is down. A key typed then

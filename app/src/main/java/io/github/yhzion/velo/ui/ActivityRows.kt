@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,6 +92,7 @@ internal fun ActivityRow(
     onSelect: () -> Unit, onRename: () -> Unit, onClose: () -> Unit,
     onTransfer: (() -> Unit)? = null,
     onMarkUnread: () -> Unit,
+    onMarkRead: () -> Unit,
     /** Add to Home Screen ([tabMenu]'s homeScreen) and what it does. */
     homeScreen: Boolean? = null, onAddToHomeScreen: () -> Unit = {},
 ) {
@@ -166,17 +168,20 @@ internal fun ActivityRow(
         }
         VeloMenu(menu, onDismissRequest = { menu = false }) {
             // Reordering is meaningful only in the session list; transferring is meaningful here too.
-            for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null, homeScreen = homeScreen)) {
+            for (item in tabMenu(true, forward = false, backward = false, transfer = onTransfer != null, homeScreen = homeScreen,
+                unread = activity.badge != null)) {
                 val (icon, run) = when (item.action) {
                     TabAction.MarkUnread -> Icons.Default.MarkEmailUnread to onMarkUnread
+                    TabAction.MarkRead -> Icons.Default.MarkEmailRead to onMarkRead
                     TabAction.Rename -> Icons.Default.Edit to onRename
                     TabAction.Transfer -> Icons.Default.DriveFileMove to (onTransfer ?: continue)
                     TabAction.AddToHomeScreen -> Icons.AutoMirrored.Filled.AddToHomeScreen to onAddToHomeScreen
                     TabAction.Close -> Icons.Default.Close to onClose
                     else -> continue
                 }
+                val spoken = item.label.takeIf { item.action == TabAction.MarkUnread || item.action == TabAction.MarkRead }
                 VeloMenuItem(item.label, { menu = false; run() }, icon = icon, enabled = item.enabled, destructive = item.action == TabAction.Close,
-                    note = item.note)
+                    note = item.note, contentDescription = spoken)
             }
         }
     }

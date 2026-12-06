@@ -217,7 +217,7 @@ class ShadowTailnetNative {
         /** What the node's status reads find, on its worker; a test sets it back. */
         @Volatile var status = STARTING
 
-        @JvmStatic @Implementation fun start(dir: String, hostname: String): String? = null
+        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String? = null
 
         @JvmStatic @Implementation fun statusJson(): String = status
     }

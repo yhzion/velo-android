@@ -13,7 +13,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.UriHandler
+import io.github.yhzion.velo.core.DefaultNetwork
 import io.github.yhzion.velo.core.SessionInfo
+import io.github.yhzion.velo.core.ConnectionEnds
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.remoteWithUrl
 import io.github.yhzion.velo.core.hostKey
@@ -54,10 +57,13 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /** Client-local appearance and keyboard settings, global to every host, persisted in private SharedPreferences. */
-class Settings(
+class Settings internal constructor(
     private val prefs: SharedPreferences,
-    findFont: (String?) -> TerminalFont? = { TerminalFont.bundledFor(it) },
+    internal val tailnetControl: TailnetControlSettings,
+    findFont: (String?) -> TerminalFont?,
 ) {
+    constructor(prefs: SharedPreferences, findFont: (String?) -> TerminalFont? = { TerminalFont.bundledFor(it) }) :
+        this(prefs, TailnetControlSettings(prefs), findFont)
 
     var keepScreenOn by mutableStateOf(prefs.getBoolean("keepScreenOn", false))
         private set
@@ -229,6 +235,8 @@ class Settings(
     /** The node's name on the tailnet. */
     var tailnetName by mutableStateOf(prefs.getString("tailnetName", DEFAULT_TAILNET_NAME)!!)
         private set
+    val tailnetControlUrl get() = tailnetControl.origin
+    val tailnetControlLocked get() = tailnetControl.login != null
     /** The node has run with its login: at a start the connections wait for it ([HostConnection]). */
     var tailnetRan = prefs.getBoolean("tailnetRan", false)
         private set
@@ -418,7 +426,7 @@ class AppController(
     }
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val fonts = TerminalFonts(context.applicationContext)
-    val settings = Settings(prefs, fonts::find)
+    val settings = Settings(prefs, Tailnet.controlSettings(prefs), fonts::find)
     /**
      * What the app knows of the sensor a shake is felt with, for the core's rules ([RailRules.activeAction],
      * [RailRules.unselectable]): the code [RailShakeSource.askSensor] answered, or [RailNative.SENSOR_UNKNOWN] until it
@@ -721,6 +729,8 @@ class AppController(
         }
     }
 
+    internal val defaultNetwork = DefaultNetwork(context.applicationContext, ::retryAfterNetworkReturn)
+
     init {
         Tailnet.addStateListener(onTailnetState)
     }
@@ -748,13 +758,36 @@ class AppController(
         }
     }
 
-    /** Log the node out of the tailnet; it restarts and asks for a new login (Log in returns). */
-    fun logoutTailnet() {
-        Tailnet.logout(tailnetDir, settings.tailnetName)
-        reconnectAll()
+    /** A changed origin needs a fresh start; never open the old node's outstanding login page. */
+    fun logInToTailnet(uri: UriHandler, input: String) {
+        val origin = controlOrigin(input) ?: return
+        val state = Tailnet.state
+        if (origin != settings.tailnetControlUrl) {
+            if (settings.tailnetControlLocked || state is TailnetState.Running || state == TailnetState.Starting) return
+            settings.tailnetControl.select(origin)
+            settings.saveTailnet(true)
+            tailnetLogin.start(::startTailnet)
+        } else if (state is TailnetState.NeedsLogin) {
+            tailnetLogin.open(uri, state.url)
+        } else {
+            tailnetLogin.start()
+        }
     }
 
-    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName)
+    /** Reopen only the page the node still has. Never select a server or start a new login from a stale tap. */
+    fun reopenTailnetPage(uri: UriHandler) {
+        val page = Tailnet.state as? TailnetState.NeedsLogin ?: return
+        tailnetLogin.open(uri, page.url)
+    }
+
+    /** Log out through the node without changing the switch. */
+    fun logoutTailnet() {
+        if (!settings.tailnetControlLocked) return
+        Tailnet.logout(tailnetDir, settings.tailnetName, settings.tailnetControlUrl, settings.tailnet)
+        if (settings.tailnet) reconnectAll()
+    }
+
+    private fun startTailnet() = Tailnet.start(tailnetDir, settings.tailnetName, settings.tailnetControlUrl)
 
     /** The connection of the row [remote]: a saved remote's, or the removed active one's. */
     fun connectionOf(remote: Remote): HostConnection? = remotes.connectionOf(remote)
@@ -834,6 +867,7 @@ class AppController(
         for (token in paneAlerts.postedTokens(id)) for (kind in PaneAlertKind.entries) notifications.cancel(token, kind)
         paneAlerts.removeRemote(id)
         rexServers.forget(id)
+        if (url != null) ConnectionEnds.forget(url)
         if (url != null && isSshLocator(url)) {
             // After the connection: its core no longer dials. This frees a dial waiting on a
             // question. On a thread of its own: closing the connection and writing
@@ -1012,6 +1046,14 @@ class AppController(
         for (conn in conns) if (conn.url in urls) conn.reconnect(byUser = false)
     }
 
+    /** Wake only a core in retry backoff. A first dial, an SSH question or a stopped login has no wait to shorten. */
+    private fun retryAfterNetworkReturn() {
+        for (conn in remotes.all) {
+            if (!conn.retryOnNetworkReturn || conn.url in sshQuestions.needsAnswer.value || conn.url in sshKeys.waiting) continue
+            conn.reconnect(byUser = false)
+        }
+    }
+
     /**
      * The user's Reconnect of [conn] (the rail, the empty pane area, the palette). An ssh login
      * while a key the Keystore could not open is left out first gives the pool the keys again,
@@ -1143,6 +1185,7 @@ class AppController(
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
+        defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.
         // No remote is opened again by a cleanup of this controller: what waited for it is dropped with the controller.

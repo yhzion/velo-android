@@ -122,6 +122,7 @@ internal class FakeSettingsHost(val context: Context) : SettingsHost {
     override var tailnetState: TailnetState = TailnetState.Off
     override val tailnetPaused = false
     override val tailnetLogin = TailnetLogin(startNode = {})
+    override fun logInToTailnet(uri: androidx.compose.ui.platform.UriHandler, controlUrl: String) {}
     override fun setTailnet(on: Boolean) {}
     override fun setTailnetName(name: String) {}
     override fun logoutTailnet() {}

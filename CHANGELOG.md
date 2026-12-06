@@ -8,10 +8,22 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 - When a tailnet requires logs that Velo does not send, Settings › Tailscale and the sign-in screen now show a reason you can copy.
 - Choose the cursor's shape in Settings › Appearance: Block, Bar or Underline. Force style keeps it when a program such as Vim asks for another.
+- You can now sign in to Headscale or another self-hosted Tailscale control server from the sign-in card, and Velo lists the Rex servers on that tailnet.
+- You can now log out of Tailscale while Velo’s node is off, without switching it back on.
+- Remote Details shows when a connection last ended and why. Settings › About can copy version or debug info without remote names or addresses.
+- Mark an unread tab or pane as read from its menu without opening it. The menu switches between Mark as Unread and Mark as Read, and read state stays on this phone.
+- Mute a tab from its menu or a pane's menu to silence notifications and sounds for its panes, now and later, while keeping its sidebar and activity marks. Unmute is in the same menu.
+- Type in the command palette to find sessions and tabs across every connected remote and jump straight to them, or run New Session on › to pick a remote.
+- Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - Mute a tab from its menu or a pane's menu to silence notifications and sounds for its panes, now and later, while keeping its sidebar and activity marks. Unmute is in the same menu.
 - Turn on Terminal notifications in Settings → Notifications to see a program's notification or hear its bell. A bell marks its tab without adding a notification.
 
+### Changed
+
+- When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
+- Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
+- Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
 ## 2.30.0 - 2026-12-06
 
 ### Added

@@ -179,23 +179,25 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
         }
     }
     val waiting = login.wanted || login.waitingFor != null
+    val phase = connectionPhase(conn.state.status, removed = false, noNetwork = app.defaultNetwork.noNetwork)
     val offerLogin = pairingOffersLogin(failure, state)
     Column(Modifier.fillMaxSize().background(VeloTheme.surface.surface).windowInsetsPadding(WindowInsets.safeDrawing)
         .verticalScroll(rememberScrollState()).padding(VeloTheme.sizes.rowPadding),
         verticalArrangement = Arrangement.spacedBy(VeloTheme.sizes.menuPadding, Alignment.CenterVertically)) {
         Text(conn.url, style = VeloTheme.type.screenTitle, color = VeloTheme.surface.text)
-        Text(if (waiting) "Waiting for Tailscale login…" else failure?.text ?: statusText(conn.state.status),
+        Text(if (waiting) "Waiting for Tailscale login…" else failure?.text ?: phase.words,
             Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.secondary)
         if (offerLogin || waiting) {
-            val page = loginPageAgain(state)
-            VeloButton(if (login.waitingFor != null) "Open the login page again" else "Log in to Tailscale",
-                {
-                    loginRequested = true
-                    if (page == null) login.start() else login.open(uri, page)
-                }, enabled = !login.wanted, kind = ButtonKind.Primary)
+            if (waiting) {
+                VeloButton("Open the login page again", { app.reopenTailnetPage(uri) },
+                    enabled = !login.wanted, kind = ButtonKind.Primary)
+            } else ControlLoginAction(app.settings.tailnetControlUrl, app.settings.tailnetControlLocked, "Log in to Tailscale", {
+                loginRequested = true
+                app.logInToTailnet(uri, it)
+            })
             login.unopened?.let { SelectionContainer { Text("Open in a browser: $it") } }
         }
-        if (connectionPhase(conn.state.status, false).canReconnect && !waiting) {
+        if (phase.canReconnect && !waiting) {
             VeloButton("Reconnect", { app.reconnect(conn) })
         }
         VeloButton("Done", onDone, kind = ButtonKind.Text)

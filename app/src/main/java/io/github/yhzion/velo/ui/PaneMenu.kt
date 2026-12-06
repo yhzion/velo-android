@@ -72,6 +72,7 @@ internal fun PaneMenu(
     val mutedTabs = conn.store.mutedTabs
     val muted = mutedTabs.isMuted(conn.url, window.id)
     val canCompose = expanded && session != null && conn.steady.showsComposerPane(session, block)
+    val paneRow = if (expanded && session != null) window.paneRow(conn.steady, session, block) else null
     // Kept by the menu, which stays open (unseen) while it asks; closing the menu, or another pane, ends the question.
     var pasteAsked by remember(block, expanded) { mutableStateOf<PasteAsked?>(null) }
     // Every action changes or reads the panes, so it follows the compact rule; Close only opens its dialog.
@@ -87,6 +88,10 @@ internal fun PaneMenu(
         PaneAction.MoveToTab -> { onDismiss(); onMoveToTab?.invoke(block) }
         PaneAction.MarkUnread -> {
             session?.let { conn.activityReadState.manual.mark(UnreadTarget(it, window.id, block)) }
+            onDismiss()
+        }
+        PaneAction.MarkRead -> {
+            paneRow?.let { conn.activityReadState.markRead(it, conn.connected) }
             onDismiss()
         }
         PaneAction.Mute -> { mutedTabs.mute(conn.url, window.id); onDismiss() }
@@ -126,11 +131,12 @@ internal fun PaneMenu(
         MenuDivider()
         // Commands go to the server: without the connection they are listed and disabled.
         val connected = conn.connected
+        val unread = paneRow != null && conn.activityReadState.activity(paneRow, connected).badge != null
         val items = paneMenu(floating, zoomed, panes.size, canCompose, window.layout != null, minimized = window.minimized,
             connected = connected, canMoveToNewTab = canMoveToNewTab(window, block),
             canMoveToTab = onMoveToTab != null && showsMoveHandle(conn.steady.windows), canStash = canStash(window, block),
-            tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null,
-            tunnels = conn.steady.canForwardPorts(), muted = muted)
+            tiledPanes = window.layout?.blocks()?.size ?: 0, tabZoomed = window.zoomed != null, unread = unread, muted = muted,
+            tunnels = conn.steady.canForwardPorts())
         Text("Split", Modifier.padding(horizontal = VeloTheme.sizes.rowPadding), style = VeloTheme.type.caption)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (direction in listOf(PaneSplit.Left, PaneSplit.Right, PaneSplit.Above, PaneSplit.Below, PaneSplit.Auto)) {
@@ -147,7 +153,9 @@ internal fun PaneMenu(
             }
         }
         for (item in items.filter { it.action !is PaneSplit && it.action != PaneAction.Close }) {
-            MenuItem(text = item.label, enabled = item.enabled, glyph = item.action.glyph(), note = item.note, onClick = { run(item.action) })
+            val spoken = item.label.takeIf { item.action == PaneAction.MarkUnread || item.action == PaneAction.MarkRead }
+            MenuItem(text = item.label, enabled = item.enabled, glyph = item.action.glyph(), note = item.note,
+                contentDescription = spoken, onClick = { run(item.action) })
         }
         MenuItem("Copy mode", { act { onCopyMode(block) } }, icon = Icons.Default.ContentCopy, enabled = connected)
         MenuItem("Find in Pane…", { act { onFind(block) } }, icon = Icons.Default.Search,
@@ -224,6 +232,7 @@ private val PaneAction.icon
         PaneAction.Restore -> Icons.Default.FullscreenExit
         PaneAction.Balance -> Icons.Default.GridView
         PaneAction.MarkUnread -> Icons.Default.MarkEmailUnread
+        PaneAction.MarkRead -> Icons.Default.MarkEmailRead
         PaneAction.Mute -> Icons.AutoMirrored.Filled.VolumeOff
         PaneAction.Unmute -> Icons.AutoMirrored.Filled.VolumeUp
         PaneAction.Copy -> Icons.Default.ContentCopy

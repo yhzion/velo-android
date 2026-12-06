@@ -28,6 +28,7 @@ const Api = struct {
     new: *const fn () callconv(.c) Sd,
     set_dir: *const fn (Sd, [*:0]const u8) callconv(.c) c_int,
     set_hostname: *const fn (Sd, [*:0]const u8) callconv(.c) c_int,
+    set_control_url: *const fn (Sd, [*:0]const u8) callconv(.c) c_int,
     set_logfd: *const fn (Sd, c_int) callconv(.c) c_int,
     start: *const fn (Sd) callconv(.c) c_int,
     close: *const fn (Sd) callconv(.c) c_int,
@@ -66,6 +67,8 @@ var lock: std.c.pthread_mutex_t = .{};
 var api: ?Api = null;
 /// The started node; null while stopped.
 var node: ?Sd = null;
+/// Published under `lock` with the handle, before status or traffic can observe it.
+var logout_only = false;
 /// Monotonic ms of the last status that showed Running; null when the last did not.
 var running_at: ?i64 = null;
 /// Write end of the pipe whose reader copies the node's log to logcat.
@@ -74,10 +77,10 @@ var log_fd: c_int = -1;
 /// Start the node with its state in `dir` (created if missing) under `hostname`.
 /// Returns once tsnet has started; it reaches the tailnet in the background (login
 /// may be needed). error.AlreadyStarted when a node runs.
-pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
+pub fn start(dir: [:0]const u8, hostname: [:0]const u8, control_url: [:0]const u8, only_for_logout: bool) !void {
     _ = std.c.pthread_mutex_lock(&life_lock);
     defer _ = std.c.pthread_mutex_unlock(&life_lock);
-    if (current() != null) return error.AlreadyStarted;
+    if (current(.lifecycle) != null) return error.AlreadyStarted;
     if (api == null) api = try Api.load();
     const a = api.?;
     if (log_fd < 0) log_fd = startLogPipe();
@@ -96,8 +99,11 @@ pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
         return error.TailscaleConfig;
     const sd = a.new();
     var buf: [256]u8 = undefined;
-    if (a.set_dir(sd, dir) != 0 or a.set_hostname(sd, hostname) != 0) {
-        jni.log(.err, "tailnet: configure: {s}", .{a.lastError(sd, &buf)});
+    if (a.set_dir(sd, dir) != 0 or a.set_hostname(sd, hostname) != 0 or
+        !setControlUrl(sd, control_url, a.set_control_url))
+    {
+        var shown: [256]u8 = undefined;
+        jni.log(.err, "tailnet: configure: {s}", .{redactUrls(&shown, a.lastError(sd, &buf))});
         _ = a.close(sd);
         return error.TailscaleConfig;
     }
@@ -108,14 +114,35 @@ pub fn start(dir: [:0]const u8, hostname: [:0]const u8) !void {
     }
     if (a.start(sd) != 0) {
         // A failed tsnet start has closed what it opened; the handle is dropped.
-        jni.log(.err, "tailnet: start: {s}", .{a.lastError(sd, &buf)});
+        var shown: [256]u8 = undefined;
+        jni.log(.err, "tailnet: start: {s}", .{redactUrls(&shown, a.lastError(sd, &buf))});
         _ = a.close(sd);
         return error.TailscaleStart;
     }
+    publishNode(sd, only_for_logout);
+}
+
+fn publishNode(sd: Sd, only_for_logout: bool) void {
     _ = std.c.pthread_mutex_lock(&lock);
     node = sd;
+    logout_only = only_for_logout;
     running_at = null;
     _ = std.c.pthread_mutex_unlock(&lock);
+}
+
+fn setControlUrl(sd: Sd, url: [:0]const u8, setter: @FieldType(Api, "set_control_url")) bool {
+    return url.len == 0 or setter(sd, url.ptr) == 0;
+}
+
+test "control URL: leave the default alone, pass a custom origin before start, propagate rejection" {
+    const fake = struct {
+        fn set(sd: Sd, url: [*:0]const u8) callconv(.c) c_int {
+            return if (sd == 3 and std.mem.eql(u8, std.mem.span(url), "https://hs.example:9443")) 0 else 1;
+        }
+    };
+    try std.testing.expect(setControlUrl(3, "", fake.set));
+    try std.testing.expect(setControlUrl(3, "https://hs.example:9443", fake.set));
+    try std.testing.expect(!setControlUrl(4, "https://hs.example:9443", fake.set));
 }
 
 /// Close the node and wait until it is closed. Connections it carries end; new ones use
@@ -136,7 +163,7 @@ pub fn stop() void {
 pub fn logout(buf: []u8) ?[]const u8 {
     _ = std.c.pthread_mutex_lock(&life_lock);
     defer _ = std.c.pthread_mutex_unlock(&life_lock);
-    const sd = current() orelse return "the node is not running";
+    const sd = current(.lifecycle) orelse return "the node is not running";
     if (api.?.logout(sd) != 0) return api.?.lastError(sd, buf);
     _ = std.c.pthread_mutex_lock(&lock);
     running_at = null;
@@ -147,7 +174,7 @@ pub fn logout(buf: []u8) ?[]const u8 {
 /// The node's status for the app as JSON: `{}` when stopped, else
 /// `{"statusError":"…" (only when unreadable), "status": <ipnstate.Status>}`. Caller frees.
 pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
-    const sd = current() orelse return gpa.dupe(u8, "{}");
+    const sd = current(.lifecycle) orelse return gpa.dupe(u8, "{}");
     const a = api.?;
     var raw: ?[*:0]u8 = null;
     var buf: [256]u8 = undefined;
@@ -165,10 +192,10 @@ pub fn statusJson(gpa: std.mem.Allocator) ![]u8 {
     return out.toOwnedSlice();
 }
 
-/// GET `url` (https://… on the tailnet) through the node. The body when the answer is
-/// 200, else null. Caller frees.
+/// GET `url` (http or https, on the tailnet) through the node. The body when the answer
+/// is 200, else null. Caller frees.
 pub fn get200(gpa: std.mem.Allocator, url: [:0]const u8, timeout_ms: u31) ?[]u8 {
-    const sd = current() orelse return null;
+    const sd = current(.traffic) orelse return null;
     var status: c_int = 0;
     var raw: ?[*:0]u8 = null;
     const rc = api.?.https_get(sd, url, timeout_ms, &status, &raw);
@@ -187,10 +214,10 @@ pub fn dialer() Dialer {
 /// key expired, no network) would hold a dial until its timeout instead of letting it
 /// use the system network.
 pub fn runningNode() ?Sd {
-    const sd = current() orelse return null;
-    if (!runningFresh()) {
+    const sd = current(.traffic) orelse return null;
+    if (!runningFresh(sd)) {
         refreshStatus(sd);
-        if (!runningFresh()) return null;
+        if (!runningFresh(sd)) return null;
     }
     return sd;
 }
@@ -212,9 +239,10 @@ fn dial(_: ?*anyopaque, host: []const u8, port: u16, timeout_ms: u32) anyerror!?
     return fd;
 }
 
-fn current() ?Sd {
+fn current(use: enum { lifecycle, traffic }) ?Sd {
     _ = std.c.pthread_mutex_lock(&lock);
     defer _ = std.c.pthread_mutex_unlock(&lock);
+    if (use == .traffic and logout_only) return null;
     return node;
 }
 
@@ -234,11 +262,30 @@ fn noteStatus(sd: Sd, status: []const u8) void {
     running_at = if (running) nowMs() else null;
 }
 
-fn runningFresh() bool {
+fn runningFresh(sd: Sd) bool {
     _ = std.c.pthread_mutex_lock(&lock);
     defer _ = std.c.pthread_mutex_unlock(&lock);
+    if (node != sd) return false;
     const at = running_at orelse return false;
     return nowMs() - at <= running_fresh_ms;
+}
+
+test "logout-only node never carries traffic, even when Running" {
+    defer {
+        node = null;
+        running_at = null;
+        logout_only = false;
+    }
+    publishNode(7, true);
+    try std.testing.expectEqual(@as(?Sd, 7), current(.lifecycle));
+    try std.testing.expectEqual(null, current(.traffic));
+    noteStatus(7, "{\"BackendState\":\"Running\"}");
+    try std.testing.expectEqual(null, runningNode());
+    try std.testing.expectEqual(null, get200(std.testing.allocator, "https://peer.example", 100));
+
+    publishNode(8, false);
+    noteStatus(8, "{\"BackendState\":\"Running\"}");
+    try std.testing.expectEqual(@as(?Sd, 8), runningNode());
 }
 
 fn nowMs() i64 {
@@ -267,15 +314,14 @@ fn startLogPipe() c_int {
 /// written to `out`, which must be as long as `line` (the result never is longer). The node
 /// writes the login URL to its log in three places (tsnet's login loop, which goes to stderr,
 /// and two lines of the control client), and whoever opens it first can log the node in to
-/// their own tailnet, while logcat is readable over adb and lands in shared bug reports. The
-/// app's debug builds show the URL themselves, from `velo.tailnet`, so no build needs it here.
+/// their own tailnet, while logcat is readable over adb and lands in shared bug reports.
 fn redactUrls(out: []u8, line: []const u8) []const u8 {
     const marker = "<url>";
     var n: usize = 0;
     var i: usize = 0;
     while (i < line.len) {
         const rest = line[i..];
-        if (std.mem.startsWith(u8, rest, "http://") or std.mem.startsWith(u8, rest, "https://")) {
+        if (std.ascii.startsWithIgnoreCase(rest, "http://") or std.ascii.startsWithIgnoreCase(rest, "https://")) {
             @memcpy(out[n..][0..marker.len], marker);
             n += marker.len;
             i += std.mem.findAny(u8, rest, " \t\r") orelse rest.len;
@@ -293,9 +339,11 @@ fn logMain(fd: c_int) void {
     var buf: [4096]u8 = undefined;
     var shown: [4096]u8 = undefined;
     var len: usize = 0;
+    var dropping_line = false;
     while (true) {
         if (len == buf.len) {
-            jni.log(.debug, "tailscale: {s}", .{redactUrls(&shown, buf[0..len])});
+            // Never log a fragment: a URL or its token may straddle the boundary.
+            dropping_line = true;
             len = 0;
         }
         const n = std.c.read(fd, buf[len..].ptr, buf.len - len);
@@ -303,7 +351,8 @@ fn logMain(fd: c_int) void {
         len += @intCast(n);
         var start_at: usize = 0;
         while (std.mem.findScalarPos(u8, buf[0..len], start_at, '\n')) |nl| {
-            jni.log(.debug, "tailscale: {s}", .{redactUrls(&shown, buf[start_at..nl])});
+            if (!dropping_line) jni.log(.debug, "tailscale: {s}", .{redactUrls(&shown, buf[start_at..nl])});
+            dropping_line = false;
             start_at = nl + 1;
         }
         std.mem.copyForwards(u8, &buf, buf[start_at..len]);
@@ -330,6 +379,7 @@ test "redactUrls: the login URL of the node's own log lines does not reach logca
 test "redactUrls: a plain http URL and every URL on a line go; a line without one stays" {
     var buf: [256]u8 = undefined;
     try std.testing.expectEqualStrings("a <url> b <url>", redactUrls(&buf, "a http://login.example/x b https://login.example/y"));
+    try std.testing.expectEqualStrings("register at <url>", redactUrls(&buf, "register at HtTpS://hs.example/register/sample"));
     try std.testing.expectEqualStrings("<url>", redactUrls(&buf, "https://x"));
     try std.testing.expectEqualStrings("magicsock: 3 peers, derp home is 1", redactUrls(&buf, "magicsock: 3 peers, derp home is 1"));
     try std.testing.expectEqualStrings("", redactUrls(&buf, ""));

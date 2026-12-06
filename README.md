@@ -29,6 +29,8 @@ While a pane is full screen, a minimap at the end of the caption shows the tab's
 
 Turn on the eye in the sidebar to list the busy and finished tabs of every remote in one list: Blocked, Failed, Working and Done. A waiting or failed tab shows what it waits for and its program's message; a working tab shows its program's latest message. A working tab whose program reports how far it is shows a green pie.
 
+Long-press a tab in the sidebar, or open a pane's menu, to **Mark as Unread** as a local reminder or **Mark as Read** to clear its dot without opening it.
+
 Choose which panes notify you when a task finishes, needs a reply or fails, and tap the notification to return to that pane. Choose **Mute** in a tab's or pane's menu to silence notifications and sounds for that tab's current and future panes while keeping its marks in the sidebar and activity list; **Unmute** sits in the same place.
 In Settings → Notifications, turn on **Terminal notifications** to see messages from programs in the shown session. Expand a notification to see its remote, session and tab. With **Activity sound** on, a program's message plays a sound only when its notification posts and its pane is not visible in the foreground. A bell can ring without posting a notification; with **Notification** on, it marks the tab unless you are viewing the pane in the foreground. In the background, sound requires Android to allow the channel.
 
@@ -49,7 +51,7 @@ Tap a file path, and Velo copies that file from the server and hands it to the a
 
 ## One layout per shape
 
-Rex keeps the split, so you pick the direction that suits the way you hold the phone. Side by side uses the width of an unfolded Fold, or of any phone turned on its side. Stacked gives each pane the full width when the phone stands upright. Drag the divider to resize either way. Fold the phone and the tab moves to the cover screen, where a fast spread fills the screen too.
+Rex keeps the split, so you pick the direction that suits the way you hold the phone. Side by side uses the width of an unfolded Fold, or of any phone turned on its side. Stacked gives each pane the full width when the phone stands upright. Drag the divider to resize either way. A new split starts in the directory of the pane you split from. Fold the phone and the tab moves to the cover screen, where a fast spread fills the screen too.
 
 <p align="center">
   <img src="docs/media/layout-unfolded-stacked.png" width="265" alt="The unfolded Fold held upright: the code pane above the game pane, with the key bar at the bottom.">
@@ -63,11 +65,12 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - Paste sends an image or file copied in another app to the remote and types its path into the pane.
 - The sidebar lists the sessions and tabs of several Rex servers. Tap a remote row to fold or unfold its sessions (or select it when nothing is listed or an SSH login waits for an answer), and tap **New Session** under an empty connected remote. Reorder sessions and saved remotes from each row's `…` menu (**Move Up** / **Move Down**, which keep the moved row on screen) or by long-pressing and dragging.
 - **Disconnect** in a remote's `…` menu (the sidebar or Settings → Remotes) closes the connection and keeps the remote, its sessions and your sign-in. Nothing is sent to it until you choose **Connect** in the same menu; its row stays, greyed, and a shortcut or a notification that points to it offers Connect ([disconnect a server](docs/connect.md#disconnect-a-server)).
+- If the phone loses its network, disconnected panes say **No network** and their scrollback stays readable. Remotes waiting to retry connect again as soon as a network returns, even on a LAN without Internet.
 - Pick an icon for each remote (**Change Icon…** in its `…` menu) or for This Device (**Sidebar icon** under Settings → Remotes → This Device → Tailscale).
 - Closed a pane, tab or session by mistake? **Undo Close** brings it back with its programs still running: in the notice over the panes right after the close, in the command palette, or with **Ctrl+Shift+Z**. The palette and shortcut also work after closing the last session or returning from This Device, while the same connection still holds the close (about a minute).
-- With a hardware keyboard, the command palette moves focus or full screen to any pane.
+- The command palette searches sessions and tabs across connected remotes as you type, offers **New Session on ›** to pick a remote, and with a hardware keyboard moves focus or full screen to any pane.
 - **Previous place** and **Next place** in the palette, or **Ctrl+Shift+,** and **Ctrl+Shift+.** with a hardware keyboard, step back and forward through the tabs, sessions and remotes you opened, also from a notification's tap. A place you open after going back drops the way forward; the list lasts while Velo is running.
-- To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu). Use arrows or **Page Up / Page Down** to move the highlight and **Home / End** to reach either end of the history; hold **Shift** with any of them to extend it. Press **Ctrl+C** to copy and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior.
+- To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu, or **Copy Mode** in the command palette for the focused pane). Use arrows or **Page Up / Page Down** to move the highlight and **Home / End** to reach either end of the history; hold **Shift** with any of them to extend it, and **Shift+Up / Shift+Down** take whole lines. **Ctrl+A** selects all of it, and **/** opens **Find in Pane…**: the match it moves to becomes the highlight, and **Esc** goes back to copy mode. Press **Ctrl+C** to copy and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior. The menu over a finger selection also has **Select All**.
 - A screen reader names each pane, key and tab state.
 - Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).
 
@@ -76,7 +79,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 You need a 64-bit ARM phone running Android 11 or later, and a Rex server you can reach. Velo connects to the server; it does not run one. Rex for macOS runs its own Rex server, so a Mac with Rex needs no separate server. On Linux, FreeBSD or Windows, follow the [official installation guide](https://www.superlogical.com/rex/docs/installation) to install the standalone Rex server. Velo shows terminal blocks only.
 
 1. Download `velo-<tag>-arm64-v8a.apk` from [GitHub Releases](https://github.com/yhzion/velo-android/releases/latest) and install it. The `.sha256` file beside it holds the APK's digest.
-2. In Rex for macOS, open **Settings → Server → Tailscale** and turn on **Serve over Tailscale**. On a standalone Rex server, run `rex server tailscale on` for the current run, or start the server with `--tailscale`. The tailnet needs MagicDNS and HTTPS certificates. In Velo, tap **Log in to Tailscale**, then **Connect** beside your server. You don't need a separate Tailscale app on the phone.
+2. In Rex for macOS, open **Settings → Server → Tailscale** and turn on **Serve over Tailscale**. On a standalone Rex server, run `rex server tailscale on` for the current run, or start the server with `--tailscale`. On Tailscale, the tailnet needs MagicDNS and HTTPS certificates. A self-hosted control server such as Headscale issues none, so there start the server with `rex server run --extra-listen tailnet://:7297`; it serves plain HTTP inside the tailnet. In Velo, tap **Log in to Tailscale**, then **Connect** beside your server. You don't need a separate Tailscale app on the phone.
 3. Open the server and select the session and tab you want to continue.
 
 You can also add a server by its `https://` or `ssh://` address, or scan its QR code. Velo does not encrypt `http://`: use it only to a server on your tailnet. The [connection guide](docs/connect.md) covers Tailscale, addresses, SSH, sockets, QR codes and privacy.

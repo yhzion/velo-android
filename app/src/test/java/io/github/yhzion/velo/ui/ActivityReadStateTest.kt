@@ -276,4 +276,132 @@ class ActivityReadStateTest {
             assertEquals("Gemini, 2 panes", tabTileDescription(tile, activity.icon ?: node.icon))
         }
     }
+
+    @Test fun unmarkRemovesManualRemindersAndPersistsWithoutTouchingOtherTargets() {
+        var saves = 0
+        var saved: String? = null
+        val state = ActivityReadState(manual = ManualUnread { saves++; saved = it })
+        val tabTarget = UnreadTarget(row.session, row.tab)
+        val leadTarget = UnreadTarget(row.session, row.tab, lead.block)
+        val splitTarget = UnreadTarget(row.session, row.tab, split.block)
+        val otherTab = row.copy(tab = "other", block = "other-b", terminalBlocks = listOf("other-b"))
+        val splitRow = row.copy(pane = true, block = split.block, terminalBlocks = listOf(split.block))
+        val leadRow = row.copy(pane = true, block = lead.block, terminalBlocks = listOf(lead.block))
+
+        // Unmarking when nothing is marked does not write.
+        state.manual.unmark(tabTarget)
+        assertEquals(0, saves)
+
+        // Pane unmark clears only that pane; sibling pane and tab-level marks survive.
+        state.manual.mark(tabTarget)
+        state.manual.mark(leadTarget)
+        state.manual.mark(splitTarget)
+        state.manual.mark(UnreadTarget(otherTab.session, otherTab.tab))
+        val savesBeforeUnmark = saves
+        state.manual.unmark(splitTarget)
+        assertEquals(savesBeforeUnmark + 1, saves)
+        assertNull(state.activity(splitRow, true).badge)
+        assertEquals(TabIndicator.Unread, state.activity(leadRow, true).badge)
+        assertEquals(TabIndicator.Unread, state.activity(row, true).badge)
+
+        // Tab unmark clears both the tab mark and any remaining pane marks in that tab, leaving other tabs untouched.
+        state.manual.unmark(tabTarget)
+        assertNull(state.activity(row, true).badge)
+        assertNull(tabTile(row, state.activity(row, true)).dot)
+        assertNull(state.activity(leadRow, true).badge)
+        assertEquals(TabIndicator.Unread, state.activity(otherTab, true).badge)
+
+        val restored = ActivityReadState(manual = ManualUnread(saved))
+        assertNull(restored.activity(row, false).badge)
+        assertNull(restored.activity(leadRow, false).badge)
+        assertEquals(TabIndicator.Unread, restored.activity(otherTab, false).badge)
+    }
+
+    @Test fun markReadClearsManualRemindersAndUnseenReportsWithoutOpeningTheTab() {
+        var savedReceipts: String? = null
+        var savedManual: String? = null
+        val state = ActivityReadState(
+            manual = ManualUnread { savedManual = it },
+            persist = { savedReceipts = it },
+        )
+        // A manual reminder clears its dot and stays out of the activity list.
+        state.manual.mark(UnreadTarget(row.session, row.tab))
+        assertEquals(TileDot.Unread, tabTile(row, state.activity(row, true)).dot)
+        assertNull(activityPriority(row, state.activity(row, true)))
+        state.markRead(row, connected = true)
+        assertNull(state.activity(row, true).badge)
+        assertNull(tabTile(row, state.activity(row, true)).dot)
+        assertNull(ActivityReadState(manual = ManualUnread(savedManual)).activity(row, true).badge)
+
+        // Unseen reports (both live records and snapshot fallback) also clear locally while keeping the agent icon.
+        state.update(lead, mapOf("turn" to SeenReport("done", time, agent = "claude")))
+        state.update(split, mapOf("err" to SeenReport("error", time)))
+        assertEquals(TabIndicator.Error, state.activity(node, true).badge)
+        assertEquals(TileDot.Failed, tabTile(node, state.activity(node, true)).dot)
+
+        // Offline markRead clears only manual reminders and does not consume hidden server reports.
+        state.manual.mark(UnreadTarget(node.session, node.tab))
+        state.markRead(node, connected = false)
+        assertNull(state.activity(node, false).badge)
+        assertEquals(TabIndicator.Error, state.activity(node, true).badge)
+
+        // Online markRead clears the unseen reports, persists receipts, and preserves the agent's tile.
+        state.markRead(node, connected = true)
+        val after = state.activity(node, true)
+        assertNull(after.badge)
+        assertNull(tabTile(node, after).dot)
+        assertEquals("claude", after.icon)
+        // A restored read state remembers the receipt, and a newer report becomes unread again.
+        val restored = ActivityReadState(savedReceipts, ManualUnread(savedManual))
+        restored.update(lead, mapOf("turn" to SeenReport("done", time, agent = "claude")))
+        restored.update(split, mapOf("err" to SeenReport("error", time)))
+        assertNull(restored.activity(node, true).badge)
+        restored.update(split, mapOf("err" to SeenReport("error", later)))
+        assertEquals(TabIndicator.Error, restored.activity(node, true).badge)
+
+        // Snapshot-only report (before records arrive) also clears and bridges to the matching record.
+        val ms = java.time.Instant.parse(time).toEpochMilli()
+        val snapshot = row.copy(tab = "snap", block = "b-snap", terminalBlocks = listOf("b-snap"),
+            activity = "done", since = ms, indicator = TabIndicator.Done)
+        assertEquals(TabIndicator.Done, state.activity(snapshot, true).badge)
+        state.markRead(snapshot, connected = true)
+        assertNull(state.activity(snapshot, true).badge)
+        state.update(PaneAddress(snapshot.session, snapshot.tab, "b-snap"), mapOf("r" to SeenReport("done", time)))
+        assertNull(state.activity(snapshot, true).badge)
+    }
+
+    @Test fun manualUnmarkAloneDoesNotConsumeAnUnseenReport() {
+        val state = ActivityReadState()
+        val target = UnreadTarget(row.session, row.tab, split.block)
+        state.manual.mark(target)
+        state.update(split, mapOf("turn" to SeenReport("error", time)))
+        state.manual.unmark(target)
+        assertEquals(TabIndicator.Error, state.activity(row, true).badge)
+    }
+
+    @Test fun markReadReadsEachPaneAsAVisitToItWould() {
+        val state = ActivityReadState()
+        val ms = java.time.Instant.parse(time).toEpochMilli()
+        val mixed = row.copy(activity = "done", since = ms, indicator = TabIndicator.Done)
+        // The focused pane has only its snapshot and its sibling a record: both are read, as a visit reads them.
+        state.update(split, mapOf("err" to SeenReport("error", time)))
+        assertEquals(TabIndicator.Error, state.activity(mixed, true).badge)
+        state.markRead(mixed, connected = true)
+        assertNull(state.activity(mixed, true).badge)
+        val visited = ActivityReadState()
+        visited.update(split, mapOf("err" to SeenReport("error", time)))
+        visited.show(1, mapOf(lead to BlockInfo(activity = "done", since = ms), split to null))
+        assertEquals(state.activity(mixed, true).badge, visited.activity(mixed, true).badge)
+
+        // Of a sibling without records the row knows nothing: the first report there still shows.
+        val silent = mixed.copy(tab = "silent")
+        val silentLead = lead.copy(window = "silent")
+        val silentSplit = split.copy(window = "silent")
+        state.update(silentLead, mapOf("turn" to SeenReport("done", time)))
+        assertEquals(TabIndicator.Done, state.activity(silent, true).badge)
+        state.markRead(silent, connected = true)
+        assertNull(state.activity(silent, true).badge)
+        state.update(silentSplit, mapOf("turn" to SeenReport("done", time)))
+        assertEquals(TabIndicator.Done, state.activity(silent, true).badge)
+    }
 }

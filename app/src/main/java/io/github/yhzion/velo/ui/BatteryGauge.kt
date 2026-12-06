@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Wifi
@@ -75,6 +76,8 @@ internal fun gaugeDescription(battery: BatteryState, network: DeviceNetwork): St
         DeviceNetwork.Ethernet -> "Ethernet"
         is DeviceNetwork.Cellular -> network.generation ?: "mobile network"
         DeviceNetwork.None -> "no network"
+        DeviceNetwork.Other -> "network available"
+        DeviceNetwork.Unknown -> return parts.joinToString(", ")
     }
     return parts.joinToString(", ")
 }
@@ -131,6 +134,8 @@ private fun NetworkMark(network: DeviceNetwork, box: Dp, color: Color) {
         DeviceNetwork.Wifi -> Icons.Default.Wifi
         DeviceNetwork.Ethernet -> Icons.Default.SettingsEthernet
         DeviceNetwork.None -> Icons.Default.WifiOff
+        DeviceNetwork.Other -> Icons.Default.Link
+        DeviceNetwork.Unknown -> return
         is DeviceNetwork.Cellular -> if (network.generation == null) Icons.Default.SignalCellularAlt else null
     }
     if (icon != null) Icon(icon, null, Modifier.size(box), tint = color)

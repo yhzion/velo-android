@@ -400,7 +400,7 @@ pub const Attach = union(enum) { pick, none, sessions: []const Id }; // the serv
 pub fn bootstrap(gpa, attach: Attach) ![]u8;            // event_scope "all" (every session's events, block events too); data_tickets terminal
 pub fn sessionView(gpa, session: Id) ![]u8;
 pub fn dataConnect(gpa, session: Id, block: Id) ![]u8;  // data_ref_id "terminal", subprotocol rex.data.terminal.v1
-pub fn newSplit(gpa, session: Id, anchor_block: Id, below: bool) ![]u8; // direction vertical|horizontal, side "after", layout {block:{flavor:"com.superlogical.terminal.shell"}}, focus true
+pub fn newSplit(gpa, session: Id, anchor_block: Id, direction: SplitDirection, cwd: ?[]const u8) ![]u8; // direction vertical|horizontal, side before|after, layout one shell block (options.cwd = `cwd` when given), focus true
 pub fn floatBlock(gpa, session: Id, block: Id) ![]u8;   // bounds [0.15,0.15,0.7,0.7]
 pub fn resizeLayer(gpa, session: Id, layer: Id, bounds: [4]f64) ![]u8; // session.resize_layer {session_id, layer_id, bounds:[x,y,w,h]}; each number its shortest decimal; a move (#567) and a resize (#571) both send it
 pub fn moveBlock(gpa, session: Id, block: Id, anchor: Id) ![]u8; // dock: moveTo(…, .right, null)
@@ -719,7 +719,9 @@ Behaviour:
   `pane.encodeKey` and sends `com.superlogical.terminal.write`. Touch actions from
   Android `MotionEvent`: 0 down, 1 up, 2 move, 3 cancel → Pane expects 0 down, 1 move,
   2 up: map 0→0, 2→1, 1/3→2.
-- Intents: split → `session.new_split`; float → `session.float_block` with bounds: the
+- Intents: split → `com.superlogical.terminal.pwd` of the anchor pane (when known as a
+  terminal), then `session.new_split` with the directory it names, else the absolute
+  directory Velo keeps for that pane (#646); float → `session.float_block` with bounds: the
   usual ones (`FloatMove.floated`, `[0.15, 0.15, 0.7, 0.7]`), or with `x` and `y` (a pane
   torn off its layout, #573) a box of that size starting there, fitted into the window
   (`FloatMove.tornTo`). An op with one of the two, or with one that is no finite number,
@@ -2681,7 +2683,10 @@ commit pinned in `native/tailscale/go.mod`, built by `native/tailscale/build.sh`
 tasks `tailscale_<abi>`, output `app/build/tailscale/jniLibs`, not committed) together with
 `native/tailscale/android.go` (an interface getter, since Android denies apps
 `net.Interfaces`, and `tailscale_setenv`). `libvelocore` loads it with `dlopen` on the
-first start. `start(dir, hostname)` sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
+first start. For a custom origin, `start(dir, hostname, controlUrl, logoutOnly)` calls
+`tailscale_set_control_url` before starting. Kotlin reuses the same state directory for every
+start, clearing its previous identity before a different origin can use it. The adapter
+sets `TS_LOGS_DIR=dir`, `TS_NO_LOGS_NO_SUPPORT` and
 `TS_USE_CACHED_NETMAP=false`, then calls `tailscale_start` and returns; there is no
 `tailscale_up` thread. Without the cached network map the backend says Running only once
 the control plane has sent the map. With a cached map the backend could report Running too
@@ -2695,6 +2700,19 @@ that did not answer with Rex's protocol reference, on 7297 (`candidatePorts`), w
 budget per peer. JNI:
 `Java_io_github_yhzion_velo_TailnetNative_{start,stop,logout,statusJson,get200,candidatePorts}`
 (`app/…/Tailnet.kt`).
+A confirmed logout uses the enabled node or starts the saved node in logout-only mode. That
+mode permits status and logout, never ordinary dials, SSH or discovery GETs. Both paths wait
+for evidence of a control map: Running, NeedsMachineAuth, or Stopped with the required-logging
+health warning (not a generic Stopped status). Only then do they call `tailscale_logout`.
+If the switch changes during logout, a later confirmation for that login waits for the result:
+success satisfies it without another temporary start; failure permits a retry.
+The pinned tsnet FileStore replaces `tailscaled.state` atomically. Before calling logout,
+Velo copies one open revision to a private file in the same directory, syncs it, and renames
+it to the checkpoint. This needs no hard-link permission. If publication fails, Velo makes no
+logout call. After closing the node it discards the checkpoint on success or restores it by
+rename on failure. An interrupted staging copy is discarded, never restored.
+A leftover checkpoint is recovered before the next start for that origin. Only success releases
+the matching login. The switch stays as it was.
 
 ### Android pane notifications
 

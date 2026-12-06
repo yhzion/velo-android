@@ -32,7 +32,7 @@ class NoComputerCardTest {
         val model = StartCardModel(
             step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = "Connected as velo-phone",
             found = emptyList(), note = FoundNote.NothingFound, searching = false,
-            logIn = {}, loginPageAgain = { null }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+            logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         )
         var size by mutableStateOf(UiSize.Small)
         compose.setContent { VeloTheme(size = size) { StartScreenBody(model, onAddByQr = {}, onSettings = {}) } }
@@ -56,6 +56,22 @@ class NoComputerCardTest {
     }
 
     /**
+     * A self-hosted control server (Headscale) issues no HTTPS certificates, so there the server listens on its tailnet
+     * address: the same line says that, in the same place, instead of the two Tailscale sentences (#636).
+     */
+    @Test fun onASelfHostedControlServerTheCardNamesTheTailnetListenerInstead() {
+        val model = StartCardModel(
+            step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = "Connected as velo-phone",
+            found = emptyList(), note = FoundNote.NothingFound, searching = false,
+            logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+            controlUrl = "https://hs.example",
+        )
+        compose.setContent { VeloTheme(size = UiSize.Medium) { StartScreenBody(model, onAddByQr = {}, onSettings = {}) } }
+        compose.onNodeWithTag("tailnet-https-hint").performScrollTo().assertIsDisplayed()
+            .assertTextEquals("On the computer, start the server with `rex server run --extra-listen tailnet://:7297`.")
+    }
+
+    /**
      * A tailnet member who is not the server node's owner gets 403 for `/llms.txt`, so the search lists no server
      * (#72): the step about someone else's computer also says what its owner must run, in the same sentence, so the
      * card gains no paragraph and Search again stays near the first screen.
@@ -64,7 +80,7 @@ class NoComputerCardTest {
         val model = StartCardModel(
             step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = "Connected as velo-phone",
             found = emptyList(), note = FoundNote.NothingFound, searching = false,
-            logIn = {}, loginPageAgain = { null }, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+            logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
         )
         var size by mutableStateOf(UiSize.Small)
         compose.setContent { VeloTheme(size = size) { StartScreenBody(model, onAddByQr = {}, onSettings = {}) } }

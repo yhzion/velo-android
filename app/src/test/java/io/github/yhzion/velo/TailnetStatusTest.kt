@@ -18,8 +18,8 @@ class TailnetStatusTest {
     @Test fun stoppedNodeIsOff() = assertEquals(TailnetState.Off, parseTailnetStatus("{}"))
 
     @Test fun needsLoginCarriesTheLoginUrl() = assertEquals(
-        TailnetState.NeedsLogin("https://login.example/abc123"),
-        parseTailnetStatus("""{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.example/abc123","Self":null}}"""),
+        TailnetState.NeedsLogin("https://login.tailscale.com/abc123"),
+        parseTailnetStatus("""{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/abc123","Self":null}}"""),
     )
 
     @Test fun needsLoginBeforeTheUrlIsStarting() = assertEquals(
@@ -29,7 +29,7 @@ class TailnetStatusTest {
 
     private val running = """{"status":{"BackendState":"Running","TailscaleIPs":["192.0.2.9"],"Self":{"HostName":"velo"}}}"""
     private val loginWithoutUrl = """{"status":{"BackendState":"NeedsLogin","AuthURL":""}}"""
-    private val loginWithUrl = """{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.example/abc123"}}"""
+    private val loginWithUrl = """{"status":{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/abc123"}}"""
 
     @Test fun theFirstStartWithoutAnAddressIsStarting() =
         assertEquals(TailnetState.Starting, parseTailnetStatus(loginWithoutUrl, loggedInBefore = false))
@@ -49,7 +49,7 @@ class TailnetStatusTest {
 
     @Test fun needsLoginWithAnAddressIsNeedsLoginWhateverCameBefore() {
         for (before in listOf(false, true))
-            assertEquals(TailnetState.NeedsLogin("https://login.example/abc123"), parseTailnetStatus(loginWithUrl, before))
+            assertEquals(TailnetState.NeedsLogin("https://login.tailscale.com/abc123"), parseTailnetStatus(loginWithUrl, before))
     }
 
     @Test fun onlyRunningAndNeedsLoginWithAnAddressCountAsLoggedIn() {
@@ -78,18 +78,15 @@ class TailnetStatusTest {
     )
 
     @Test fun anUnreadableStatusIsAnError() = assertEquals(
-        TailnetState.Error("context deadline exceeded"),
-        parseTailnetStatus("""{"statusError":"context deadline exceeded","status":null}"""),
+        TailnetState.Error("Could not read the node status."),
+        parseTailnetStatus("""{"statusError":"register at https://hs.example/register/private","status":null}"""),
     )
 }
 
 class LogoutFailedStateTest {
-    @Test fun aLogoutAfterTheNodeStoppedIsOff() =
-        assertEquals(TailnetState.Off, logoutFailedState("the node is not running", "{}"))
-
-    @Test fun aLogoutThatFailsOnARunningNodeIsAnError() = assertEquals(
-        TailnetState.Error("Log out failed: context deadline exceeded"),
-        logoutFailedState("context deadline exceeded", """{"status":{"BackendState":"Running"}}"""),
+    @Test fun theReasonSurvivesClosingTheTemporaryNode() = assertEquals(
+        TailnetState.Error("Log out failed: Could not reach the control server. Check your connection and try again."),
+        logoutFailedState(LogoutFailure.Control),
     )
 }
 

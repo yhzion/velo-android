@@ -12,6 +12,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.yhzion.velo.core.CoreListener
+import io.github.yhzion.velo.core.ConnectionEnds
+import io.github.yhzion.velo.core.FailureReason
+import io.github.yhzion.velo.core.LocalEnd
+import io.github.yhzion.velo.core.nodeAtEnd
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.VeloCore
 import io.github.yhzion.velo.core.StateAccumulator
@@ -138,7 +142,18 @@ class HostConnection(
             connectedNow = value.status == "connected"
         }
     /** Sets [state] and [steady], from the copy made off the main thread ([StateDelivery]). */
-    private fun publish(value: UiState, steadyCopy: UiState) {
+    private fun publish(value: UiState, steadyCopy: UiState, dial: Long) {
+        if (connected && value.status != "connected") {
+            val reason = when {
+                destroyed -> LocalEnd.Closed
+                failure?.code == "link_interrupted" -> ConnectionEnds.lastError(url)
+                dial != connectedDial -> LocalEnd.Redial
+                else -> null
+            }
+            ConnectionEnds.record(url, if (destroyed) "offline" else value.status, reason, state.controlApiRevision,
+                nodeAtEnd(url, Tailnet.state, Tailnet.paused))
+        }
+        if (!connected && value.status == "connected") connectedDial = dial
         state = value
         steady = steadyCopy
     }
@@ -152,6 +167,8 @@ class HostConnection(
         private set
     private var connectedNow by mutableStateOf(liveState.status == "connected")
     override val connected: Boolean get() = connectedNow
+    // The local dial that established this link. Automatic retries inside the core do not change it.
+    private var connectedDial = 0L
     private val errorNote = ErrorNote()
     /** The failure notice's text ([io.github.yhzion.velo.ui.ErrorNotice]); null hides it. */
     var error: String?
@@ -181,6 +198,15 @@ class HostConnection(
      */
     var stoppedOn: String? = null
         private set
+
+    /** A transport retry the return of a default network can help. HTTP access refusals don't stop
+     * the core's ordinary backoff, but a route change isn't a reason to accelerate those either. */
+    internal val retryOnNetworkReturn: Boolean get() {
+        if (state.status != "error" && state.status != "reconnecting") return false
+        if (!mayReconnectAutomatically(stoppedOn)) return false
+        val why = failure ?: return true
+        return why.code != "connect_failed" || ("(HTTP 401)" !in why.text && "(HTTP 403)" !in why.text)
+    }
 
     /** True while it shows no session, to save the panes (see [rowsToPark]); it stays attached to them all. */
     var parked = initiallyParked
@@ -578,6 +604,8 @@ class HostConnection(
     fun copy(block: String): String = if (destroyed) "" else VeloCore.paneCopy(core, block, false)
     fun copyModeKey(block: String, key: Int, extend: Boolean): Boolean =
         !destroyed && VeloCore.paneCopyModeKey(core, block, key, extend)
+    /** Selects the pane's whole kept history and screen, in copy mode or over a finger selection (the core's copy-mode A). */
+    fun selectAll(block: String): Boolean = copyModeKey(block, android.view.KeyEvent.KEYCODE_A, false)
     /** A palette jump of the pane's viewport; true when it moved. Local: nothing is sent to the program. */
     fun jump(block: String, to: PaneJump): Boolean = !destroyed && VeloCore.paneJump(core, block, to.ordinal)
     fun find(block: String, needle: String, direction: Int = 0): Long =
@@ -803,7 +831,7 @@ class HostConnection(
         destroyed = true
         onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
         val forwarded = state.forwards.isNotEmpty()
-        publish(UiState(), UiState().steady())
+        publish(UiState(), UiState().steady(), dials)
         // The core ends the forwards as it goes.
         if (forwarded) onForwardsChanged()
         error = null
@@ -832,7 +860,7 @@ class HostConnection(
     internal var focusMoves = 0L
         private set
 
-    private fun apply(delivery: StateDelivery) {
+    private fun apply(delivery: StateDelivery, dial: Long) {
         // Waiting for the node is connecting, whatever the core says before its first dial. That is the
         // only state whose steady copy is made here: the delivered copy has the core's status.
         val next = if (waiting) delivery.state.copy(status = "connecting") else delivery.state
@@ -848,7 +876,7 @@ class HostConnection(
         if (next.confirmedCloseId != state.confirmedCloseId || next.settledCloseId != state.settledCloseId || next.undoCloseId != state.undoCloseId) {
             onCloseSettled(this, next.settledCloseId, next.undoCloseId, next.confirmedCloseId)
         }
-        publish(next, if (waiting) next.steady() else delivery.steady)
+        publish(next, if (waiting) next.steady() else delivery.steady, dial)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()
         failure = keptFailure(failure, next.status)
@@ -894,8 +922,10 @@ class HostConnection(
     }
 
     override fun onState(gen: Long, full: Boolean, json: String) {
+        // Capture on receipt, not on main: a later local redial cannot explain an already queued drop.
+        val dial = dials
         val decoded = nativeState.accept(gen, full, json) ?: return
-        main.post { if (!destroyed) apply(decoded) }
+        main.post { if (!destroyed) apply(decoded, dial) }
     }
 
     internal val activityReadState = io.github.yhzion.velo.ui.ActivityReadState(env.store.activityReadReceipts(url),
@@ -962,6 +992,7 @@ class HostConnection(
                     else -> message
                 }
                 failure = ConnectionFailure(code, reason)
+                ConnectionEnds.recordError(url, FailureReason.from(code, message))
                 failureDial = dial
                 return@post
             }
@@ -971,7 +1002,10 @@ class HostConnection(
             // hands over the errors first), so the status here is still the attempt's own.
             val reported = connectionFailure(code, message, fix)
             failure = keptFailure(failure, state.status, reported)
-            if (reported != null && failure === reported) failureDial = dial
+            if (reported != null && failure === reported) {
+                failureDial = dial
+                ConnectionEnds.recordError(url, FailureReason.from(code, message))
+            }
             stoppedOn = stoppedAfter(stoppedOn, DialEvent.Failed(code))
             onStatusChanged(this)
         }

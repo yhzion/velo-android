@@ -180,6 +180,15 @@ class MenuModelTest {
     }
 
     @Test
+    fun thePalettesCopyModeNeedsAFocusedPaneOnALiveConnection() {
+        assertEquals("Copy Mode", paletteItems(full).single { it.action == PaletteAction.CopyMode }.label)
+        assertTrue(PaletteAction.CopyMode in full.enabled())
+        assertFalse(PaletteAction.CopyMode in full.copy(pane = false).enabled())
+        assertFalse(PaletteAction.CopyMode in full.copy(connected = false).enabled())
+        assertTrue(PaletteAction.CopyMode in full.copy(connected = false).listed())
+    }
+
+    @Test
     fun aSessionAndATabOfARemoteThatIsOfflineCannotBeRenamedOrClosed() {
         // Its rows may still be listed from before it went away; both items ask the remote.
         assertEquals(listOf(SessionAction.Rename, SessionAction.Close), sessionMenu(connected = false).map { it.action })
@@ -1033,11 +1042,11 @@ class MenuModelTest {
             assertEquals(status, ConnectionPhase.Removed, connectionPhase(status, removed = true))
         }
         assertEquals(
-            listOf("Connected", "Connecting…", "Reconnecting…", "Connection failed", "Offline", "Removed"),
+            listOf("Connected", "Connecting…", "Reconnecting…", "Connection failed", "Offline", "No network", "Removed"),
             ConnectionPhase.entries.map { it.words },
         )
         assertEquals(
-            listOf(ConnectionLevel.Up, ConnectionLevel.Busy, ConnectionLevel.Busy, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down),
+            listOf(ConnectionLevel.Up, ConnectionLevel.Busy, ConnectionLevel.Busy, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down),
             ConnectionPhase.entries.map { it.level },
         )
         assertEquals(
@@ -1057,13 +1066,24 @@ class MenuModelTest {
             if (phase == ConnectionPhase.Connected) continue
             // The empty pane area and the capsule's text, which are seen while the remote is down.
             assertEquals(status, phase.words, emptyText(UiState(status = status), "mac"))
-            assertEquals(status, "${phase.words} · Input is paused", inputPausedText(status))
+            assertEquals(status, "${phase.words} · Input is paused", inputPausedText(connectionMark(status, removed = false)))
         }
         // The removed remote has no dot, no capsule, and its own sentence in the empty pane area.
         for (status in listOf("connected", "idle", "error")) {
             assertEquals(status, ConnectionMark(ConnectionLevel.Down, "Removed", canReconnect = false), connectionMark(status, removed = true))
             assertEquals(status, "Removed", remoteRowNote(status, removed = true))
         }
+    }
+
+    @Test fun absentNetworkHasOneMarkAndNoReconnect() {
+        val mark = connectionMark("reconnecting", removed = false, noNetwork = true)
+        assertEquals(ConnectionMark(ConnectionLevel.Down, "No network", canReconnect = false), mark)
+        assertEquals("No network · Input is paused", inputPausedText(mark))
+        assertEquals("no network", remoteRowNote("error", removed = false, noNetwork = true))
+        assertEquals("No network", emptyText(UiState(status = "error"), "mac", noNetwork = true))
+        assertEquals(listOf(EmptyAction.ShowRemotes), emptyActions(UiState(status = "error"), false, false, noNetwork = true))
+        assertEquals(ConnectionPhase.Connected, connectionPhase("connected", false, noNetwork = true))
+        assertEquals(ConnectionPhase.Removed, connectionPhase("error", true, noNetwork = true))
     }
 
     @Test
@@ -1175,5 +1195,56 @@ class MenuModelTest {
         assertEquals(true, bottom[RemoteAction.MoveUp])
         assertEquals(false, bottom[RemoteAction.MoveDown])
         assertTrue(remoteMenu("connected", removed = true, up = true, down = true).isEmpty())
+    }
+
+    @Test
+    fun tabAndPaneMenusOfferMarkAsReadWhenUnreadAndMarkAsUnreadWhenRead() {
+        val readTab = tabMenu(connected = true, forward = true, backward = true, unread = false)
+        val unreadTab = tabMenu(connected = true, forward = true, backward = true, unread = true)
+        assertEquals(
+            listOf(TabAction.Rename, TabAction.MarkUnread, TabAction.Mute, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close),
+            readTab.map { it.action },
+        )
+        assertEquals(
+            listOf(TabAction.Rename, TabAction.MarkRead, TabAction.Mute, TabAction.MoveForward, TabAction.MoveBackward, TabAction.Close),
+            unreadTab.map { it.action },
+        )
+        assertEquals(MarkUnreadCommand, readTab[1].label)
+        assertEquals("Mark as Unread", readTab[1].label)
+        assertEquals(MarkReadCommand, unreadTab[1].label)
+        assertEquals("Mark as Read", unreadTab[1].label)
+        // Local read state and a mute need no connection: Mark as Read and Mute stay enabled offline too.
+        val offlineUnreadTab = tabMenu(connected = false, forward = true, backward = true, unread = true)
+        assertEquals(listOf(TabAction.MarkRead, TabAction.Mute), offlineUnreadTab.filter { it.enabled }.map { it.action })
+
+        val readPane = paneMenu(floating = false, zoomed = false, paneCount = 2, unread = false)
+        val unreadPane = paneMenu(floating = false, zoomed = false, paneCount = 2, unread = true)
+        val markIndex = readPane.indexOfFirst { it.action == PaneAction.MarkUnread }
+        assertEquals(PaneAction.MarkRead, unreadPane[markIndex].action)
+        assertTrue(unreadPane.none { it.action == PaneAction.MarkUnread })
+        assertTrue(readPane.none { it.action == PaneAction.MarkRead })
+        assertEquals("Mark as Read", unreadPane[markIndex].label)
+        assertEquals(readPane.map { if (it.action == PaneAction.MarkUnread) PaneAction.MarkRead else it.action }, unreadPane.map { it.action })
+        val offlineUnreadPane = paneMenu(floating = false, zoomed = false, paneCount = 2, connected = false, unread = true)
+        assertEquals(
+            setOf(PaneAction.MarkRead, PaneAction.Mute, PaneAction.Copy, PaneAction.TextLarger, PaneAction.TextSmaller, PaneAction.TextReset),
+            offlineUnreadPane.filter { it.enabled }.map { it.action }.toSet(),
+        )
+    }
+
+    @Test
+    fun thePaletteAppendsAcrossRemoteCommandsAfterSettingsOnlyWhenPresent() {
+        // Empty acrossRemotes leaves the palette's list unchanged, ending with Settings….
+        assertEquals(PaletteAction.Settings, paletteItems(full).last().action)
+
+        val extra = listOf(
+            MenuItem<PaletteAction>(PaletteAction.GoToSession(mac, "session:m1"), "Go to Session: api · mac"),
+            MenuItem<PaletteAction>(PaletteAction.GoToTab(mac, "session:m1", "window:m1"), "Go to Tab: deploy · mac"),
+            MenuItem<PaletteAction>(PaletteAction.NewSessionOn(mac), "New Session on › mac"),
+        )
+        val withAcross = paletteItems(full.copy(acrossRemotes = extra))
+        assertEquals(paletteItems(full) + extra, withAcross)
+        val settingsAt = withAcross.indexOfLast { it.action == PaletteAction.Settings }
+        assertEquals(extra, withAcross.drop(settingsAt + 1))
     }
 }

@@ -855,6 +855,10 @@ const Pending = union(enum) {
     /// `session.new_window` of the intent `newWindow`: the tab it makes is told to the app by the id its answer
     /// names, for the number `tag` the intent was sent with (`Host.onCreated`). Owned.
     new_tab: struct { session: []u8, tag: ?i64 },
+    /// `com.superlogical.terminal.pwd` of the anchor pane before `session.new_split` splits
+    /// it. `cwd` is the directory Velo keeps for the pane, sent when the answer names none.
+    /// Owned.
+    new_split_pwd: struct { session: []u8, anchor: []u8, direction: protocol.SplitDirection, cwd: []u8 },
     dock_tab_created,
     dock_tab_moved,
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
@@ -1977,8 +1981,16 @@ pub const Core = struct {
             .resize_pane => |resize| if (self.sessionForCommand()) |session|
                 self.sendCommand(protocol.methods.resizePane, protocol.resizePane(gpa, session, resize)),
             .balance_splits => |window| if (self.sessionForCommand()) |session| self.balanceSplits(session, window),
-            .split => |s| if (self.sessionForCommand()) |session|
-                self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction)),
+            .split => |s| if (self.sessionForCommand()) |session| {
+                if (self.shownEntry(s.block) != null or self.stashed.contains(s.block)) {
+                    var buf: [2 * (std.fs.max_path_bytes + 1)]u8 = undefined;
+                    const cwd = self.newTabCwd(s.block, &buf);
+                    self.askNewSplit(session, s.block, s.direction, cwd);
+                } else {
+                    // A pane the core does not know gets its split at once, in the home directory.
+                    self.sendCommand(protocol.methods.newSplit, protocol.newSplit(gpa, session, s.block, s.direction, null));
+                }
+            },
             // With a place, the pane was torn off its layout by its handle (#573): its box starts
             // there, fitted as a move's is (`FloatMove.tornTo`). Without, the usual place.
             .float => |f| if (self.sessionForCommand()) |session| self.floatPane(session, f.block, f.at),
@@ -3367,6 +3379,39 @@ pub const Core = struct {
         self.sendFor(session, protocol.methods.newWindow, protocol.newWindow(self.gpa, session, cwd), asked);
     }
 
+    /// Split `block` of `session` on `direction` where the shell of `block` last reported it
+    /// was, as `askNewTab` does for a new tab: the pane is asked first, and `session.new_split`
+    /// follows with that directory, or with `cwd` when the answer names none.
+    fn askNewSplit(self: *Core, session: []const u8, block: []const u8, direction: protocol.SplitDirection, cwd: ?[]const u8) void {
+        const gpa = self.gpa;
+        const owner = gpa.dupe(u8, session) catch return;
+        const anchor = gpa.dupe(u8, block) catch {
+            gpa.free(owner);
+            return;
+        };
+        const shown = gpa.dupe(u8, cwd orelse "") catch {
+            gpa.free(anchor);
+            gpa.free(owner);
+            return;
+        };
+        const payload = protocol.blockCall(gpa, session, block) catch {
+            gpa.free(shown);
+            gpa.free(anchor);
+            gpa.free(owner);
+            return;
+        };
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_split_pwd = .{
+            .session = owner,
+            .anchor = anchor,
+            .direction = direction,
+            .cwd = shown,
+        } })) {
+            gpa.free(shown);
+            gpa.free(anchor);
+            gpa.free(owner);
+        }
+    }
+
     fn composerGeneration(self: *Core, session: []const u8, block: []const u8) u64 {
         if (self.quit or !self.ready or self.status != .connected or self.resume_pending or
             !self.isSelected(session) or self.shownEntry(block) == null) return 0;
@@ -4747,6 +4792,11 @@ pub const Core = struct {
                 gpa.free(question.session);
                 gpa.free(question.cwd);
             },
+            .new_split_pwd => |question| {
+                gpa.free(question.session);
+                gpa.free(question.anchor);
+                gpa.free(question.cwd);
+            },
             .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
             .new_tab => |asked| gpa.free(asked.session),
             .undo_close => |sent| sent.free(gpa),
@@ -5582,6 +5632,16 @@ pub const Core = struct {
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
                 self.sendNewTab(question.session, cwd, question.tag);
+            },
+            .new_split_pwd => |question| {
+                // The directory the shell reported, else the one the pane shows.
+                var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+                const reported = if (err == null)
+                    model.reportedPath(&buf, model.str(model.get(payload orelse .null, "pwd")) orelse "")
+                else
+                    null;
+                const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
+                self.sendFor(question.session, protocol.methods.newSplit, protocol.newSplit(gpa, question.session, question.anchor, question.direction, cwd), .command);
             },
             // `handleIncoming` takes a mark's answer: it knows the answer's count.
             .url_mark => {},

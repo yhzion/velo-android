@@ -22,6 +22,14 @@ internal class ManualUnread(saved: String? = null, private val persist: (String)
     }
 
     fun mark(target: UnreadTarget) { if (marks.add(target)) save() }
+    fun unmark(target: UnreadTarget) {
+        val removed = if (target.block == null) {
+            marks.removeAll { it.session == target.session && it.tab == target.tab }
+        } else {
+            marks.remove(target)
+        }
+        if (removed) save()
+    }
     fun visit(target: UnreadTarget) { if (marks.remove(target)) save() }
 
     fun includes(row: TabRow): Boolean {
@@ -107,16 +115,9 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
         views[owner] = panes.keys
         var changed = false
         for ((target, info) in panes) {
-            val latest = records[target]
-            if (latest != null) {
-                for ((id, record) in latest) if (record.state in badgeStates) {
-                    changed = remember(Receipt(target, id, record.state, record.updatedAt)) || changed
-                }
-            } else if (info != null) {
-                if (info.activity in badgeStates) {
-                    changed = remember(Receipt(target, null, info.activity, instant(info.since))) || changed
-                } else changed = forget(target, null) || changed
-            }
+            // A snapshot without a badge ends the receipt of the one before it that had one.
+            if (info != null && info.activity !in badgeStates && records[target] == null) changed = forget(target, null) || changed
+            changed = readPane(target, info?.activity, info?.since) || changed
         }
         if (changed) save()
         return views.values.flatten().toSet()
@@ -125,6 +126,19 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
     fun hide(owner: Any): Set<PaneAddress> {
         views.remove(owner)
         return views.values.flatten().toSet()
+    }
+
+    /** Marks [row]'s local reminder and, while [connected], its panes' unseen reports read without opening it. */
+    fun markRead(row: TabRow, connected: Boolean = true) {
+        if (!row.pane) manual.unmark(UnreadTarget(row.session, row.tab))
+        else row.terminalBlocks.ifEmpty { listOfNotNull(row.block) }.forEach { manual.unmark(UnreadTarget(row.session, row.tab, it)) }
+        if (!connected) return
+        var changed = false
+        // The row carries its focused pane's report ([TabRow.block]); of a sibling pane only its records are known.
+        for (block in row.terminalBlocks.ifEmpty { listOfNotNull(row.block) }) {
+            changed = readPane(PaneAddress(row.session, row.tab, block), row.activity.takeIf { block == row.block }, row.since) || changed
+        }
+        if (changed) save()
     }
 
     /**
@@ -182,6 +196,25 @@ internal class ActivityReadState(saved: String? = null, val manual: ManualUnread
     /** Whether [candidate] beats [best] for the tile: the higher rank, then the newer report. */
     private fun outranks(candidate: Candidate, best: Candidate?) =
         best == null || compareValuesBy(candidate, best, { it.rank }, { it.at }) > 0
+
+    /**
+     * What a visit reads in one pane, the same for [show] and [markRead] so that neither leaves a badge the other
+     * clears: each record of [target] that shows a badge or, until its records arrive, the snapshot of [activity] at
+     * [since] when that shows one. A null [activity] means nothing is known of the pane without its records. Returns
+     * whether a receipt was added, for the caller to save.
+     */
+    private fun readPane(target: PaneAddress, activity: String?, since: Long?): Boolean {
+        val latest = records[target]
+        if (latest != null) {
+            var changed = false
+            for ((id, record) in latest) if (record.state in badgeStates) {
+                changed = remember(Receipt(target, id, record.state, record.updatedAt)) || changed
+            }
+            return changed
+        }
+        if (activity == null || activity !in badgeStates) return false
+        return remember(Receipt(target, null, activity, instant(since)))
+    }
 
     private fun forget(target: PaneAddress, id: String?): Boolean {
         val key = target to id

@@ -363,7 +363,8 @@ internal fun Workspace(
     fun noticeText(error: String) = errorNotice(error, conn.failure, waitsForAnswer, remoteName)
     val connected = !removedActive && state.status == "connected"
     // One mark for the connection: the rail and the cover over paused panes both show it.
-    val mark = connectionMark(state.status, removedActive)
+    val noNetwork = app.defaultNetwork.noNetwork
+    val mark = connectionMark(state.status, removedActive, noNetwork)
     // While the connection is down, nothing typed reaches a pane ([paneInputPaused]).
     val paused = paneInputPaused(state.status)
     // Paused panes lie under InputPausedCover and draw no controls: each control is a command to
@@ -427,14 +428,14 @@ internal fun Workspace(
         tabStep(sessionTabOrder(c.state, session), tab, forward)?.let { c.moveTab(session, it) }
     }
 
-    /** Close a tab: at once when it is known to hold only a shell, else after asking ([closeTabQuestion]). */
+    /** Close a tab: at once when it is known to hold only a shell with nothing unread, else after asking ([closeTabQuestion]). */
     fun closeTab(c: HostConnection, row: TabRow) {
         val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row.name, row.program, row.panes, row.minimized) == null) close(c, target) else confirm = Confirm(c, target)
+        if (closeTabQuestion(row, c.activityReadState, c.connected) == null) close(c, target) else confirm = Confirm(c, target)
     }
     /**
      * A card of the overview was lifted away and is out of sight (#216): its tab closes as by every
-     * other close control, unasked when it holds only a shell, else after asking
+     * other close control, unasked when it holds only a shell with nothing unread, else after asking
      * ([closeTabQuestion]). When nothing closes, the card comes back.
      */
     fun closeFlownTab(id: String) {
@@ -442,12 +443,12 @@ internal fun Workspace(
         val row = session?.let { tabOf(conn.state, it, id) }
         if (row == null || !conn.connected) return overview.flownAway(id, closed = false)
         val target = CloseTarget.Tab(row.session, row.tab)
-        if (closeTabQuestion(row.name, row.program, row.panes, row.minimized) == null) {
+        if (closeTabQuestion(row, conn.activityReadState, conn.connected) == null) {
             // Nobody is asked: the close goes once the card is out of sight.
             overview.closeLater(id, row.name) {
                 // Asked again when it is sent: meanwhile a program may have started in the tab.
                 val now = tabOf(conn.state, row.session, id)
-                if (!conn.connected || now == null || closeTabQuestion(now.name, now.program, now.panes, now.minimized) != null) false
+                if (!conn.connected || now == null || closeTabQuestion(now, conn.activityReadState, true) != null) false
                 else {
                     close(conn, target)
                     true
@@ -955,7 +956,7 @@ internal fun Workspace(
             }
             val hosts = app.rows.map { remote ->
                 app.connectionOf(remote)?.let {
-                    SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer)
+                    SidebarHost(remote, it, active = remote == activeRemote, removed = remote == app.removed, needsAnswer = remote.url in needsAnswer, noNetwork = noNetwork)
                 }
                     ?: SidebarHost(remote, active = remote == activeRemote)
             }
@@ -1071,7 +1072,7 @@ internal fun Workspace(
                         blankStage(window) -> Unit
                         window == null || !drawsPanes(window) -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (removedActive) "${activeRemote?.label ?: "This remote"} was removed from this phone" else emptyText(state, activeRemote?.label.orEmpty()),
+                            Text(if (removedActive) "${activeRemote?.label ?: "This remote"} was removed from this phone" else emptyText(state, activeRemote?.label.orEmpty(), noNetwork),
                                 color = backdrop.secondary, style = VeloTheme.type.body)
                             // Why the remote is down, after the notice that said it has gone. A connected
                             // remote, and the removed one (its connection is destroyed), keep none.
@@ -1080,7 +1081,7 @@ internal fun Workspace(
                                     style = VeloTheme.type.caption, textAlign = TextAlign.Center)
                             }
                             // Nothing to show: the way out is on the screen, not in a menu.
-                            val actions = emptyActions(state, removedActive, sidebar = sidebar, copyCommand = notice?.fix != null)
+                            val actions = emptyActions(state, removedActive, sidebar = sidebar, copyCommand = notice?.fix != null, noNetwork = noNetwork)
                             if (actions.isNotEmpty()) {
                                 Spacer(Modifier.height(sizes.rowGap))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(sizes.gap, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(sizes.gap)) {
@@ -1172,7 +1173,7 @@ internal fun Workspace(
                     }
                     // The panes stay to be read; the cover says that nothing typed reaches them.
                     if (covered && window != null && drawsPanes(window)) InputPausedCover(
-                        mark, state.status, radius, activeRemote?.icon.orEmpty(), notice?.text,
+                        mark, radius, activeRemote?.icon.orEmpty(), notice?.text,
                         onReconnect = { app.reconnect(conn) },
                     )
                     // The row of capsules is a child of this box: a drag drops it at the nearest of its four places in this box.
@@ -1302,7 +1303,7 @@ internal fun Workspace(
                 railPage(all.map { it.key }, all.getOrNull(wheelShown.value)?.key, front = if (overview.wheel) overview.wheelIndex else -1)
             }
         }
-        WorkspaceRail(mark, remoteName, notice?.text, keyboard, icon = activeRemote?.icon.orEmpty(),
+        WorkspaceRail(mark, remoteName, notice?.text, keyboard, icon = activeRemote?.icon.orEmpty(), route = app.defaultNetwork.route,
             onReconnect = { app.reconnect(conn) },
             fix = notice?.fix, onCopyCommand = ::copyFix,
             // The rail's `…` is the focused pane's menu: without a pane there is nothing for it to act on.
@@ -1388,6 +1389,18 @@ internal fun Workspace(
     }
 
     if (palette) {
+        var paletteQuery by remember { mutableStateOf("") }
+        val connectedPaletteRemotes = app.saved.mapNotNull { remote ->
+            val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+            PaletteRemote(remote, UiState(status = "connected"), active = c === conn, connected = true)
+        }
+        val acrossRemotes = if (paletteQuery.isNotBlank()) {
+            val snapshot = app.saved.mapNotNull { remote ->
+                val c = app.connectionOf(remote)?.takeIf { it.connected } ?: return@mapNotNull null
+                PaletteRemote(remote, c.state, active = c === conn, connected = c.connected)
+            }
+            acrossRemoteCommands(snapshot, paletteQuery)
+        } else emptyList()
         // The commands name panes and tabs by their titles. The workspace reads them while the palette is open.
         val live = conn.state
         val pane = focused
@@ -1410,8 +1423,33 @@ internal fun Workspace(
             } else emptySet(),
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
             previousPlace = canGoBack, nextPlace = canGoForward,
+            acrossRemotes = acrossRemotes,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
+        fun runAcrossRemote(action: PaletteAction) = runAcrossRemoteAction(
+            action,
+            activate = { remote ->
+                val target = app.connectionOf(remote)?.takeIf { it.connected }
+                if (target == null) false else {
+                    if (remote != activeRemote) notification?.leave?.invoke()
+                    app.activate(remote.url)
+                    app.active === target && target.connected
+                }
+            },
+            selectSession = { remote, targetSession ->
+                app.connectionOf(remote)?.let { c ->
+                    if (c.state.session != targetSession) notification?.leave?.invoke()
+                    c.selectSession(targetSession)
+                }
+            },
+            selectTab = { remote, targetSession, targetTab ->
+                app.connectionOf(remote)?.let { c ->
+                    if (c.state.session != targetSession || c.state.window != targetTab) notification?.leave?.invoke()
+                    c.op("selectWindow", "session" to targetSession, "window" to targetTab)
+                }
+            },
+            newSession = { remote -> app.connectionOf(remote)?.op("newSession") },
+        )
         fun run(action: PaletteAction) {
             when (action) {
                 is PaletteAction.GoToRemote -> {
@@ -1456,6 +1494,7 @@ internal fun Workspace(
                 PaletteAction.ClosePane -> pane?.let(::askToClosePane)
                 PaletteAction.UndoClose -> undo?.let(::undoClose)
                 is PaletteAction.Jump -> pane?.let { conn.jump(it, action.to) }
+                PaletteAction.CopyMode -> pane?.let { copyModeFor = it }
                 PaletteAction.TextLarger -> textSize { it * HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextSmaller -> textSize { it / HostConnection.TEXT_SIZE_STEP }
                 PaletteAction.TextReset -> textSize { 1f }
@@ -1470,9 +1509,13 @@ internal fun Workspace(
                 }
                 PaletteAction.PreviousPlace -> stepPlace(forward = false)
                 PaletteAction.NextPlace -> stepPlace(forward = true)
+                is PaletteAction.GoToSession -> runAcrossRemote(action)
+                is PaletteAction.GoToTab -> runAcrossRemote(action)
+                is PaletteAction.NewSessionOn -> runAcrossRemote(action)
             }
         }
-        val commands = paletteItems(units).map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(
+        val (unitItems, acrossItems) = paletteItems(units).partition { !it.action.isAcrossRemotes() }
+        val commands = unitItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(
             PaletteCommand(ToggleSidebarCommand) { sidebar = !sidebar },
         ) + listOfNotNull(dockCommand(dockable, s.sidebarDocked)?.let { title ->
             PaletteCommand(title, run = ::toggleDock)
@@ -1497,17 +1540,24 @@ internal fun Workspace(
             PaletteCommand("Switch to Session: ${s.label.ifEmpty { "Session" }}") { notification?.leave?.invoke(); conn.selectSession(s.id) }
         } + state.windows.filter { it.id != state.window }.map { w ->
             PaletteCommand("Go to Tab: ${tabTitle(live, w)}", connected) { notification?.leave?.invoke(); conn.op("selectWindow", "window" to w.id) }
-        }
+        } + acrossItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } }
         CommandPalette(
+            query = paletteQuery,
+            onQueryChange = { paletteQuery = it },
             // A sidebar that covers the panes hides what commands change: they close it.
-            if (covers) closingSidebarAfter(commands) { sidebar = false } else commands,
+            commands = if (covers) closingSidebarAfter(commands) { sidebar = false } else commands,
+            connectedRemotes = connectedPaletteRemotes,
+            onNewSessionOn = { remote ->
+                run(PaletteAction.NewSessionOn(remote))
+                if (covers) sidebar = false
+            },
             onDismiss = { palette = false },
         )
     }
 
     confirm?.let { c ->
         // The question is what closing would end now, not at the tap; an unavailable target ends the dialog.
-        val question = closeQuestion(c.conn.state, c.target)
+        val question = closeQuestion(c.conn.state, c.target) { unreadOutput(it, c.conn.activityReadState, c.conn.connected) }
         if (question == null) LaunchedEffect(c) { if (confirm === c) confirm = null }
         else ConfirmDialog(question, when (c.target) {
             is CloseTarget.Pane -> "Close Pane"

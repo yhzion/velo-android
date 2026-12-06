@@ -73,7 +73,7 @@ class RemoteDisconnectSweepTest {
     @Test fun aSweepUnderWayWhenARemoteIsDisconnectedProbesThatRemoteNoMore() {
         val held = CountDownLatch(1)
         ProbingTailnet.hold = held
-        Tailnet.start(context.cacheDir.resolve("tailnet"), "velo")
+        Tailnet.start(context.cacheDir.resolve("tailnet"), "velo", "")
         await("the node's run") { Tailnet.state is TailnetState.Running }
         // The sweep is under way, held on its first peer, and its plan was made before the Disconnect.
         await("the first probe") { ProbingTailnet.gets.size == 1 }
@@ -153,7 +153,7 @@ class ProbingTailnet {
     companion object {
         @JvmStatic @Implementation fun __staticInitializer__() {}
 
-        @JvmStatic @Implementation fun start(dir: String, hostname: String): String? = null
+        @JvmStatic @Implementation fun start(dir: String, hostname: String, controlUrl: String, logoutOnly: Boolean): String? = null
 
         @JvmStatic @Implementation fun statusJson(): String = """{"status":{"BackendState":"Running","Self":{"DNSName":"phone.example.ts.net."},
             "TailscaleIPs":["100.64.0.80"],"Peer":{
