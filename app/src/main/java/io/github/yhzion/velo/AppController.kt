@@ -130,6 +130,13 @@ class Settings(
     var remoteControl by mutableStateOf(prefs.getBoolean("remoteControl", false))
         private set
     fun saveRemoteControl(on: Boolean) { remoteControl = on; prefs.edit().putBoolean("remoteControl", on).apply() }
+    /**
+     * A program on a remote may copy to this phone's clipboard, as tmux or Neovim does with OSC 52 (Settings →
+     * Remotes → Remote Control, #650). Off until the person turns it on; each core hears it (`setting{programCopy}`).
+     */
+    var programCopy by mutableStateOf(prefs.getBoolean("programCopy", false))
+        private set
+    fun saveProgramCopy(on: Boolean) { programCopy = on; prefs.edit().putBoolean("programCopy", on).apply() }
     fun saveBackgroundAsked() { backgroundAsked = true; prefs.edit().putBoolean("backgroundAsked", true).apply() }
 
     fun saveActivitySounds(on: Boolean) { activitySounds = on; prefs.edit().putBoolean("activitySounds", on).apply() }
@@ -415,6 +422,7 @@ class AppController(
     val rexStable = RexStableCheck(rexServers, automatic = { UpdateSettings.automatic(context.applicationContext) })
     internal val notifications = PaneNotifications(context.applicationContext)
     internal val background = BackgroundConnection(context.applicationContext)
+    private val clipboardContext = context.applicationContext
     /**
      * The key sounds (#385): the stream is open only while an activity is on screen, the Key sounds setting is on, the
      * phone rings, and a key bar is on screen or a sound was tried in the settings a moment ago ([KeySounds.preview]).
@@ -445,6 +453,17 @@ class AppController(
      * back ([io.github.yhzion.velo.ui.UrlOpens]).
      */
     internal var urlOpenTaker: ((HostConnection, io.github.yhzion.velo.ui.UrlOpenRequest) -> Unit)? = null
+
+    /**
+     * What a program on [conn]'s shown, focused pane copied (#650): the core decided that, and read the copy to
+     * its end. The app looks once more at the switch, at the remote on screen and at Velo being resumed, then writes
+     * the phone's clipboard as Velo's own Copy does. Velo writes nothing while the person is not looking at it: a copy
+     * that arrives while another app or a system dialog is in front is dropped, not kept for later. Android 13 and
+     * later show their own notice of it.
+     */
+    private fun receiveProgramCopy(conn: HostConnection, text: String) {
+        if (settings.programCopy && conn === active && resumedActivities > 0) io.github.yhzion.velo.ui.copyToClipboard(clipboardContext, text)
+    }
 
     /**
      * A link for the phone to open, from [conn]'s core. Off screen nothing opens: Android lets no app behind
@@ -608,6 +627,7 @@ class AppController(
             }
             conn.watchPanes(paneAlerts.forRemote(remote.id).map { sub -> sub.target }.toSet())
             conn.receiveUrlOpen = ::receiveUrlOpen
+            conn.receiveProgramCopy = ::receiveProgramCopy
         }
     }
 
