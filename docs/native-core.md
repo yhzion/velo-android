@@ -1337,7 +1337,9 @@ the pane's tab went meanwhile, it is sent and noted there.
   takes the pane out of its tab's layout as the server does (the split that held it is
   its other side, every other split keeps its ratio) and floats it on top in the box,
   with no layer named, so that nothing moves or resizes it before the view names its
-  layer. Before, the pane was drawn tiled until the view, and jumped to its place then.
+  layer. Panes torn off one tab go on top in the order they were asked (`FloatNote.asked`,
+  the request's id), and a tab whose zoomed pane floats is zoomed no more, while another
+  pane zoomed stays so: as measured on the server. Before, the pane was drawn tiled until the view, and jumped to its place then.
   Whatever ends the note (a refusal, a view of the session as new as the answer, the
   pane's tab gone to another session, a lost answer) draws the pane as the view has it
   again. A note whose answer is lost is drawn so from that time, whatever publishes the
