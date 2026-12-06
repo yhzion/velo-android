@@ -155,7 +155,7 @@ const stand_in = struct {
         .{ .codes = &.{ "rex://pair?a=x&n=studio&t=y", "https://apps.apple.com/app/id6813649254", "https://studio.tailnet-1234.ts.net" }, .pick = 2 },
         .{ .codes = &.{"https://studio.tailnet-1234.ts.net"}, .pick = 0 },
         .{ .codes = &.{"https://workstation.tailnet.example"}, .pick = 0 },
-        .{ .codes = &.{" HTTPS://WORKSTATION.tailnet.example:443/pair?x=1#top "}, .pick = 0 },
+        .{ .codes = &.{" HTTPS://Workstation.Tailnet.Example/pair?x=1#top "}, .pick = 0 },
         .{ .codes = &.{"https://workstation.example.net:8443"}, .pick = 0 },
         .{ .codes = &.{"https://new.example.net:443/"}, .pick = 0 },
         .{ .codes = &.{ "Just some text", "https://FIRST.example.net:443/pair", "https://second.example.net" }, .pick = 1 },
