@@ -718,7 +718,7 @@ pub fn setWindowLabel(gpa: Allocator, session: Id, window: Id, label: []const u8
     return b.finish();
 }
 
-pub const max_composer_text = 64 * 1024 - 13; // room for both paste delimiters and a separator
+pub const max_composer_text = 64 * 1024 - 13; // room for both paste delimiters, with one byte to spare
 
 fn validateLiteral(text: []const u8, paste: bool) !void {
     const view = std.unicode.Utf8View.init(text) catch return error.ControlCharacter;
@@ -730,11 +730,12 @@ fn validateLiteral(text: []const u8, paste: bool) !void {
     }
 }
 
-/// One terminal write, with no Enter. The server itself inserts a completed upload's path.
-pub fn composerInput(gpa: Allocator, text: []const u8, with_file: bool, paste: bool) ![]u8 {
+/// One terminal write, with no Enter. The server itself types a completed upload's path,
+/// followed by a space, so a text after the files needs no separator of its own.
+pub fn composerInput(gpa: Allocator, text: []const u8, paste: bool) ![]u8 {
     if (text.len > max_composer_text) return error.TextTooLarge;
     try validateLiteral(text, paste);
-    return std.mem.concat(gpa, u8, &.{ if (paste) "\x1b[200~" else "", text, if (with_file) " " else "", if (paste) "\x1b[201~" else "" });
+    return std.mem.concat(gpa, u8, &.{ if (paste) "\x1b[200~" else "", text, if (paste) "\x1b[201~" else "" });
 }
 
 const paste_start = "\x1b[200~";

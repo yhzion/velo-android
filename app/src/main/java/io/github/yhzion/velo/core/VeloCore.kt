@@ -36,7 +36,8 @@ object VeloCore {
     @JvmStatic external fun command(core: Long, json: String): Long
     @JvmStatic external fun composerTarget(core: Long, session: String, block: String, requirePaste: Boolean): Long
     @JvmStatic external fun invalidateComposer(core: Long)
-    @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, name: String?, data: ByteArray?): String?
+    /** The files one after another, then the text: "OK", or "<error> <files sent> <file that failed, -1 for none>". */
+    @JvmStatic external fun sendComposer(core: Long, epoch: Long, session: String, block: String, text: String, names: Array<String>, data: Array<ByteArray>): String?
     @JvmStatic external fun key(core: Long, block: String, keyCode: Int, metaState: Int, unicode: Int, action: Int)
     @JvmStatic external fun sendText(core: Long, block: String, text: String): Boolean
     @JvmStatic external fun paste(core: Long, block: String, text: String, confirmed: Boolean): Boolean
