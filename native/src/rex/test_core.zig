@@ -10803,6 +10803,180 @@ test "the box that waits behind a request is dropped away, and the answer that c
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
+/// Where the state published last draws the pane `block` of tab `w` (`x,y,w,h`), and its layer's box: `box`, else
+/// the pane's own.
+const Drawn = struct { pane: [4]f64, layer: [4]f64 };
+
+fn drawnPane(recorder: *Recorder, block: []const u8) !Drawn {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const root = try lastState(recorder, arena.allocator());
+    for (model.items(model.get(root, "windows"))) |w| {
+        if (!std.mem.eql(u8, model.str(model.get(w, "id")) orelse "", "w")) continue;
+        for (model.items(model.get(w, "floating"))) |f| {
+            if (!std.mem.eql(u8, model.str(model.get(f, "block")) orelse "", block)) continue;
+            var own: [4]f64 = undefined;
+            inline for (.{ "x", "y", "w", "h" }, 0..) |name, i| own[i] = model.num(model.get(f, name)) orelse return error.NoPlace;
+            var layer = own;
+            const box = model.items(model.get(f, "box"));
+            if (box.len == 4) for (box, 0..) |v, i| {
+                layer[i] = model.num(v) orelse return error.NoPlace;
+            };
+            return .{ .pane = own, .layer = layer };
+        }
+    }
+    return error.NotDrawn;
+}
+
+/// The state published last draws `layer:f`, a layer of pane `b` alone, at `want`.
+fn expectDrawnF(recorder: *Recorder, want: [4]f64) !void {
+    const drawn = try drawnPane(recorder, "b");
+    for (want, drawn.layer) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+    for (want, drawn.pane) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+}
+
+test "back on its session's older view, a layer is drawn at the box a move answered away asked, and its view changes nothing (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":2}");
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    // The view held is the follow's, with the layer at 0.15,0.15: the layer is drawn where the move put it.
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    // The resize right away grows it from there, and it is drawn so while its request is on its way.
+    core.command(resize_f);
+    try expectBoxF(core, "0.05,0.25,0.5,0.4");
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    // Answered, and then the view of it: the state draws the same box, and is published no more for it.
+    try answerBox(core, "[0.05,0.25,0.5,0.4]", "{\"revision\":3}");
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try floatViewAt(core, "3", stash_tiled_a ++ "," ++ comptime floatF("0.05,0.25,0.5,0.4"));
+    try testing.expectEqual(0, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "back on its session's older view, a layer is drawn at the size a resize asked before leaving, and a move keeps it (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(resize_f);
+    try answerBox(core, "[0.15,0.15,0.5,0.4]", "{\"revision\":2}");
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try testing.expectEqual(1, heldRevision(core));
+    try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.5, 0.4 });
+    core.command(move_f);
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try answerBox(core, "[0.05,0.25,0.5,0.4]", "{\"revision\":3}");
+    try floatViewAt(core, "3", stash_tiled_a ++ "," ++ comptime floatF("0.05,0.25,0.5,0.4"));
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "back on its session before the answer, a layer is drawn at the box on its way, and the server's when it is refused (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    core.selectSession("session:a");
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    try answerError(core, try requestId(core, resize_layer, "[0.05,0.25,0.7,0.7]"), "bad_request");
+    try testing.expectEqual(0, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a box refused away, or kept no more, is not drawn back on its session (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    {
+        // Refused while session:b is shown.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        try answerError(core, try requestId(core, resize_layer, "[0.05,0.25,0.7,0.7]"), "bad_request");
+        core.selectSession("session:a");
+        try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+    }
+    {
+        // Its answer lost: the server's box is drawn.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        core.selectSession("session:a");
+        ageBoxF(core, core_mod.link_dead_ms + 1_000);
+        core.requestState();
+        try expectDrawnF(&recorder, .{ 0.15, 0.15, 0.7, 0.7 });
+    }
+    {
+        // Another client moved the layer since the answer: the view as new as it draws the server's box.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        try boxAnsweredAway(core);
+        core.selectSession("session:a");
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+        try floatViewAt(core, "4", stash_tiled_a ++ "," ++ comptime floatF("0.3,0.3,0.6,0.6"));
+        try expectDrawnF(&recorder, .{ 0.3, 0.3, 0.6, 0.6 });
+    }
+    {
+        // A view older than the answer draws the box still.
+        const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+        defer core.destroy();
+        core.command(move_f);
+        try showSessionB(core);
+        try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":3}");
+        core.selectSession("session:a");
+        try floatViewAt(core, "2", stash_tiled_a ++ "," ++ comptime floatF("0.15,0.15,0.7,0.7"));
+        try testing.expectEqual(1, askedBoxes(core));
+        try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    }
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "a layer moved on its session is drawn at the box asked while its request is on its way (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.7, 0.7 });
+    // A resize let go meanwhile waits behind the move, and is drawn already: it is what the layer's next request builds on.
+    core.command(resize_f);
+    try testing.expectEqual(1, queued(core, resize_layer));
+    try expectDrawnF(&recorder, .{ 0.05, 0.25, 0.5, 0.4 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "the panes of a layer with a split are drawn in the box asked, each where it is in the layer (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const split = "{\"kind\":\"floating\",\"layer_id\":\"layer:f\",\"bounds\":[0.1,0.1,0.6,0.6],\"layout\":{\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5," ++
+        "\"before\":{\"block_id\":\"b\",\"rect\":[0.1,0.1,0.3,0.6]},\"after\":{\"block_id\":\"c\",\"rect\":[0.4,0.1,0.3,0.6]}}},\"blocks\":[{\"block_id\":\"b\"},{\"block_id\":\"c\"}]}";
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ split);
+    defer core.destroy();
+    core.command("{\"op\":\"moveLayer\",\"layer\":\"layer:f\",\"x\":0.2,\"y\":0.3}");
+    try expectBoxF(core, "0.2,0.3,0.6,0.6");
+    try showSessionB(core);
+    try answerBox(core, "[0.2,0.3,0.6,0.6]", "{\"revision\":2}");
+    core.selectSession("session:a");
+    for ([_][]const u8{ "b", "c" }, [_][4]f64{ .{ 0.2, 0.3, 0.3, 0.6 }, .{ 0.5, 0.3, 0.3, 0.6 } }) |block, want| {
+        const drawn = try drawnPane(&recorder, block);
+        for ([4]f64{ 0.2, 0.3, 0.6, 0.6 }, drawn.layer) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+        for (want, drawn.pane) |w, d| try testing.expectApproxEqAbs(w, d, 1e-6);
+    }
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "a pane asked to float is not asked again to be floated and minimized, nor the other way round (#597)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
