@@ -4,6 +4,8 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+## 2.28.0 - 2026-12-06
+
 ### Added
 
 - Settings › Remotes marks a remote whose Rex server is older than the latest Stable, with both versions. Its Details shows the Latest Stable and how to update it there, even while not connected.
