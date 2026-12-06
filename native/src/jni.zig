@@ -806,6 +806,25 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneMoveSelectionHandle(
     return out;
 }
 
+/// panePointerSelect(core: Long, block: String, step: Int, x: Float, y: Float, clicks: Int, extend: Boolean): Int
+/// A step of a mouse's or a trackpad's selection (`Pane.pointerSelect`); bit 0 selected, bit 1 scroll up, bit 2 down.
+export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerSelect(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+    step: c.jint,
+    x: c.jfloat,
+    y: c.jfloat,
+    clicks: c.jint,
+    extend: c.jboolean,
+) callconv(.c) c.jint {
+    const self = handleFrom(handle) orelse return 0;
+    const id = Text.init(env, block) orelse return 0;
+    defer id.deinit();
+    return self.core.panePointerSelect(id.bytes, step, x, y, clicks, extend != 0);
+}
+
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectionBounds(
     env: Env,
     _: c.jclass,
