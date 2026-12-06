@@ -197,6 +197,7 @@ pub const Refusal = struct {
             error.NoUser => return w.print("Missing SSH username in {s}. For example: ssh://user@{s}.", .{ self.locator, sshHost(self.locator) }),
             error.NotAbsolute => "Use a full Unix socket path starting with /, for example /tmp/rex.sock.",
             error.Malformed => "Check the format of the server address.",
+            error.BadAccount => "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -.",
             error.UnsupportedScheme => {
                 const scheme = self.locator[0 .. std.mem.find(u8, self.locator, "://") orelse 0];
                 try w.writeAll("Velo doesn't support ");
@@ -252,6 +253,43 @@ fn sshHost(locator: []const u8) []const u8 {
         return authority[0 .. close + 1];
     }
     return authority[0 .. std.mem.findScalar(u8, authority, ':') orelse authority.len];
+}
+
+/// The sentence for an upgrade the server answered with `status` instead of `101`, and with
+/// `body`. A login server's body is JSON: `{"error": …, "code": …, "accounts": […]}`; its
+/// `error` is told after the status, and for `account_required` the accounts it offers. A
+/// body that says nothing of the kind keeps the status alone. Written into `buf`.
+pub fn upgradeRefusal(buf: []u8, status: u16, body: []const u8) []const u8 {
+    const Said = struct {
+        @"error": []const u8 = "",
+        code: []const u8 = "",
+        accounts: []const []const u8 = &.{},
+    };
+    var memory: [ws_mod.Refusal.max_body * 2]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&memory);
+    const said = std.json.parseFromSliceLeaky(Said, fixed.allocator(), body, .{ .ignore_unknown_fields = true }) catch
+        return plainRefusal(buf, status);
+    var w: std.Io.Writer = .fixed(buf);
+    const told = if (std.mem.eql(u8, said.code, "account_required") and said.accounts.len > 0)
+        writeAccountsNeeded(&w, status, said.accounts)
+    else if (said.@"error".len > 0)
+        w.print("the server refused the connection (HTTP {d}): {s}", .{ status, said.@"error" })
+    else
+        return plainRefusal(buf, status);
+    told catch return plainRefusal(buf, status);
+    return w.buffered();
+}
+
+/// The sentence of a login server that needs an account named in the address, with the ones it
+/// offers. It keeps the status marker `(HTTP N)` that the app reads as "the host was reached".
+fn writeAccountsNeeded(w: *std.Io.Writer, status: u16, accounts: []const []const u8) std.Io.Writer.Error!void {
+    try w.print("the server refused the connection (HTTP {d}): it needs an account in the address, one of: ", .{status});
+    for (accounts, 0..) |account, i| try w.print("{s}{s}", .{ if (i == 0) "" else ", ", account });
+}
+
+/// A refused upgrade told by its status alone.
+fn plainRefusal(buf: []u8, status: u16) []const u8 {
+    return std.fmt.bufPrint(buf, "the server refused the connection (HTTP {d})", .{status}) catch "the server refused the connection";
 }
 
 /// Android `KeyEvent` action → Pane key action (0 down, 1 up, 2 repeat).
@@ -4352,11 +4390,11 @@ pub const Core = struct {
             return if (stop) .stopped else .failed;
         }
         const err = failure.err;
-        var buf: [128]u8 = undefined;
+        var buf: [ws_mod.Refusal.max_body + 128]u8 = undefined;
         const message = if (failure.in_greet and err != error.Timeout)
             reason
         else if (err == error.UpgradeRejected)
-            std.fmt.bufPrint(&buf, "the server refused the connection (HTTP {d})", .{failure.http_status}) catch "the server refused the connection"
+            upgradeRefusal(&buf, failure.http_status, failure.refusal.body())
         else if (err == error.NameTooLong)
             // Only a Unix socket path gives it (`UnixAddress.init`).
             socket_path_too_long

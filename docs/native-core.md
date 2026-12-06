@@ -91,8 +91,8 @@ follow dial the address it reached, which names a port.
 ```zig
 /// The addresses a locator is tried on. A caller of `dial` keeps one while it uses the address reached.
 pub const Addresses = struct { pub fn all(self: *const Addresses) []const []const u8; };
-/// `locator` and, for an http(s) locator that names no port, the same scheme and host with each later
-/// port of its kind written out: `https://h`, `https://h:7297`. The ports are `of`, else `Ports.candidates`.
+/// `locator` and, for an http(s) locator that names no port, the same scheme, account and host with each later
+/// port of its kind written out: `https://h`, `https://h:7297`, `https://alice@h:7297`. The ports are `of`, else `Ports.candidates`.
 pub fn addresses(locator: []const u8, of: ?*const fn (kind: Kind) []const u16, out: *Addresses) error{BadLocator}!void;
 pub const Handshake = struct {
     ctx: ?*anyopaque = null,
@@ -108,7 +108,8 @@ pub const Handshake = struct {
     stopped: ?*const fn (ctx: ?*anyopaque) bool = null,
 };
 pub const Reached = struct { ws: *WebSocket, address: []const u8 }; // the address points into `found`
-pub const Failure = struct { err: anyerror, http_status: u16 = 0, in_greet: bool = false };
+/// `refusal`: the body of an upgrade the server rejected (`WebSocket.Refusal`), empty when it said none.
+pub const Failure = struct { err: anyerror, http_status: u16 = 0, refusal: WebSocket.Refusal = .{}, in_greet: bool = false };
 pub const Result = union(enum) { reached: Reached, failed: Failure };
 pub fn dial(gpa: std.mem.Allocator, io: std.Io, locator: []const u8, net: Net, handshake: Handshake, problem: ?*SshProblem, found: *Addresses) Result;
 ```
@@ -255,7 +256,8 @@ pub const Opcode = enum { text, binary };
 pub const Message = struct { opcode: Opcode, data: []const u8 }; // valid until next recv()
 
 pub const WebSocket = struct {
-    /// HTTP/1.1 upgrade to wss://host{path} with `Sec-WebSocket-Protocol: subprotocol`.
+    /// HTTP/1.1 upgrade to wss://host{path} with `Sec-WebSocket-Protocol: subprotocol`, or
+    /// `subprotocol,rex.as.ACCOUNT` when an http(s) locator names an account (`https://alice@host`).
     /// Fails with error.UpgradeRejected (status in `status_code`) or error.BadSubprotocol.
     pub fn connect(gpa: std.mem.Allocator, io: std.Io, host: []const u8, path: []const u8,
         subprotocol: []const u8, net: Net) !*WebSocket;
@@ -279,6 +281,18 @@ pub const FrameHeader = struct { fin: bool, opcode: u4, masked: bool, mask: [4]u
 pub fn decodeHeader(bytes: []const u8) ?FrameHeader; // null = need more bytes
 pub fn acceptKey(key_b64: []const u8, out: *[28]u8) void; // Sec-WebSocket-Accept
 ```
+
+An account in an `https` or `http` locator (`https://alice@host`; `Endpoint.parse` takes a
+passwd-style name, ASCII letters, digits, `_`, `-` and `.`, not empty, not starting with `-`,
+and refuses anything else as `BadAccount`) is offered on every upgrade of that locator,
+control and data alike, as a second protocol after the connection's own:
+`Sec-WebSocket-Protocol: rex.control.v1,rex.as.alice`. This is what the official CLI sends; a
+login server hands the connection to that account's Rex server, and an ordinary server ignores
+it. The `Host` header, the path and `hello` do not change. The server selects only the first
+protocol, which the handshake checks. Without an account the request is as before. A refused
+upgrade's body (`Content-Length` bytes, at most `Refusal.max_body`) is kept in
+`Options.refusal_out`: a login server explains itself there as JSON
+`{"error": …, "code": …, "accounts": […]}`.
 
 ## `rex/model.zig` (Model) — pure data, no I/O
 
@@ -667,6 +681,9 @@ Behaviour:
   without a dial (`error.Canceled`), an upload is not sent (`error.TargetChanged`), and a
   forwarded connection is closed. `setReached` fails when the address cannot be kept, and
   then the connection is not served.
+- An upgrade the server refused is noted `connect_failed` with `the server refused the
+  connection (HTTP N)`, followed by the `error` of a JSON body (`Core.upgradeRefusal`); a
+  login server's `account_required` names the accounts it offers instead.
 - An ssh connection that fails gets the note of the SSH pool: its code and sentence, and
   `fix` for `onError` (otherwise `connect_failed`, fix ""). Codes retrying cannot fix
   (`declined`, `host_key_changed`, `password_refused`, `key_refused`, `not_installed`,

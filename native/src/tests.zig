@@ -6,6 +6,8 @@ test {
     _ = @import("net/test_net.zig");
     _ = @import("net/test_reach.zig");
     _ = @import("net/test_endpoint.zig");
+    // An account in an https or http address, on every connection (#641).
+    _ = @import("net/test_account.zig");
     _ = @import("net/test_tls.zig");
     // Its own tests: an import from Conn.zig alone does not run them.
     _ = @import("net/TlsClient.zig");

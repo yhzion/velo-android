@@ -845,7 +845,8 @@ test "Core: a refused locator explains why it was refused" {
         .{ .locator = "FTP://h", .code = "bad_url", .message = "Velo doesn't support ftp:// server addresses." },
         .{ .locator = "wss://rex.example.ts.net", .code = "bad_url", .message = "Velo doesn't support wss:// server addresses." },
         .{ .locator = "https://rex.example.ts.net:0", .code = "bad_url", .message = "Check the format of the server address." },
-        .{ .locator = "https://user@rex.example.ts.net", .code = "bad_url", .message = "Check the format of the server address." },
+        .{ .locator = "https://-user@rex.example.ts.net", .code = "bad_url", .message = "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -." },
+        .{ .locator = "https://@rex.example.ts.net", .code = "bad_url", .message = "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -." },
         .{ .locator = "ssh://h", .code = "no_user", .message = "Missing SSH username in ssh://h. For example: ssh://user@h." },
         // An ssh locator without a host lacks the host first.
         .{ .locator = "ssh://", .code = "bad_url", .message = "Enter the hostname or IP address of the server." },
@@ -18389,4 +18390,61 @@ test "undo close history: success is published while a newer close waits and sur
         try testing.expectEqual(@as(i64, @intCast(c)), model.int(try recorder.lastValue(a, "settledCloseId")).?);
         try testing.expectEqual(false, try undoOffered(&recorder, a));
     }
+}
+
+// ---- An account in the address (#641) ----
+
+const test_account = @import("../net/test_account.zig");
+const tunnel_mod = @import("Tunnel.zig");
+
+test "account: a refused upgrade is told in the server's own words" {
+    var buf: [ws_mod.Refusal.max_body + 128]u8 = undefined;
+    const cases = [_]struct { status: u16, body: []const u8, message: []const u8 }{
+        .{ .status = 403, .body = "{\"error\":\"anonymous may not act as bob\",\"code\":\"account_not_permitted\"}\n", .message = "the server refused the connection (HTTP 403): anonymous may not act as bob" },
+        .{ .status = 400, .body = "{\"error\":\"no account named alice\",\"code\":\"account_unknown\"}\n", .message = "the server refused the connection (HTTP 400): no account named alice" },
+        .{ .status = 403, .body = "{\"error\":\"account nobody is not available for login\",\"code\":\"account_unavailable\"}", .message = "the server refused the connection (HTTP 403): account nobody is not available for login" },
+        .{ .status = 502, .body = "{\"error\":\"account server for user is unavailable\"}", .message = "the server refused the connection (HTTP 502): account server for user is unavailable" },
+        // A server that needs an account names the ones it offers.
+        .{ .status = 400, .body = "{\"error\":\"choose an account: nobody, user\",\"code\":\"account_required\",\"accounts\":[\"nobody\",\"user\"]}\n", .message = "the server refused the connection (HTTP 400): it needs an account in the address, one of: nobody, user" },
+        .{ .status = 400, .body = "{\"error\":\"choose an account\",\"code\":\"account_required\",\"accounts\":[]}", .message = "the server refused the connection (HTTP 400): choose an account" },
+        // A body that says nothing of the kind: the status alone, as before.
+        .{ .status = 403, .body = "", .message = "the server refused the connection (HTTP 403)" },
+        .{ .status = 404, .body = "404 page not found\n", .message = "the server refused the connection (HTTP 404)" },
+        .{ .status = 403, .body = "{\"code\":\"account_not_listed\"}", .message = "the server refused the connection (HTTP 403)" },
+        .{ .status = 403, .body = "[\"anonymous\"]", .message = "the server refused the connection (HTTP 403)" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("body '{s}'\n", .{case.body});
+        try testing.expectEqualStrings(case.message, core_mod.upgradeRefusal(&buf, case.status, case.body));
+    }
+    // Words that do not fit are left out, not cut.
+    var small: [60]u8 = undefined;
+    try testing.expectEqualStrings("the server refused the connection (HTTP 403)", core_mod.upgradeRefusal(&small, 403, cases[0].body));
+}
+
+test "Core: an account the server refuses is named in the error note" {
+    var server: test_account.Recorder = undefined;
+    try server.start(.{ .refuse = .{ .status = "403 Forbidden", .body = "{\"error\":\"anonymous may not act as bob\",\"code\":\"account_not_permitted\"}\n" } });
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var text: [64]u8 = undefined;
+    const locator = try std.fmt.bufPrint(&text, "http://bob@127.0.0.1:{d}", .{server.port()});
+    const first = firstConnectError(arena.allocator(), locator);
+    const head = server.finish();
+    const note = try first;
+    try testing.expectEqualStrings("connect_failed", note.code);
+    try testing.expectEqualStrings("the server refused the connection (HTTP 403): anonymous may not act as bob", note.message);
+    try testing.expectEqualStrings("rex.control.v1,rex.as.bob", test_account.header(head, "Sec-WebSocket-Protocol").?);
+}
+
+test "account: a forwarded connection's data stream offers the account" {
+    var server: test_account.Recorder = undefined;
+    try server.start(.hang_up);
+    var text: [64]u8 = undefined;
+    const locator = try std.fmt.bufPrint(&text, "http://alice@127.0.0.1:{d}", .{server.port()});
+    const result = tunnel_mod.open(testing.allocator, testing.io, locator, .{}, own_ticket);
+    const head = server.finish();
+    if (result) |sock| sock.deinit() else |_| {}
+    try testing.expectStringStartsWith(head, "GET /api/data HTTP/1.1\r\n");
+    try testing.expectEqualStrings("rex.data.bytes.v1,rex.as.alice", test_account.header(head, "Sec-WebSocket-Protocol").?);
 }

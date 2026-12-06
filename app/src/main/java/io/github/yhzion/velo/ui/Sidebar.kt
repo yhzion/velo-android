@@ -206,10 +206,10 @@ class SidebarActions(
     val connectRemote: (Remote) -> Unit = {},
 )
 
-/** The server as Rex for Mac names a remote: `account@name`. */
+/** The server as Rex for Mac names a remote: `account@name`, once when the address already names the account (#641). */
 fun hostName(state: UiState): String {
     val host = if (state.server.isBlank()) "Rex" else remoteLabel(state.server)
-    return if (state.account.isEmpty()) host else "${state.account}@$host"
+    return if (state.account.isEmpty() || host.startsWith("${state.account}@")) host else "${state.account}@$host"
 }
 
 /** The second line of a row the user disconnected (#630): its status word, as "Removed" is one. */
