@@ -1042,9 +1042,11 @@ internal fun Workspace(
                 // its Filter field, so that they lie over neither the field nor the rail (#165). With the keyboard
                 // up too: they stay where they are, so the keyboard neither covers the Filter field with them nor makes
                 // a screen reader read them again (#195). A sidebar too short for its head beside them folds the head into
-                // its list (#209), so they stay off the Filter field and the toolbar's buttons.
-                notices = if (panesHidden && anyNotice) {
+                // its list (#209), so they stay off the Filter field and the toolbar's buttons. A close made from it shows its
+                // Undo Close there at once (#662).
+                notices = if (panesHidden && (anyNotice || closeNotice != null)) {
                     {
+                        UndoCloseNotice(closeOffers, closeNotice, heard)
                         UploadToast(conn, heard, waits = true)
                         ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
                     }
@@ -1303,7 +1305,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
-                UndoCloseNotice(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
+                UndoCloseNotice(closeOffers, closeNotice, heard)
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1700,6 +1702,8 @@ internal fun Workspace(
         else LaunchedEffect(asked) { remoteDetailsFor = null }
     }
     ErrorNoticeTimer(conn, heard)
+    // Beside the notice, wherever that is drawn: a move between the pane column and the sidebar keeps its time (#662).
+    UndoCloseNoticeTimer(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
 }
 
 /**

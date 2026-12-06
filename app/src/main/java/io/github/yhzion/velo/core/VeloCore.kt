@@ -41,6 +41,13 @@ object VeloCore {
      * use it through io.github.yhzion.velo.ui's NativeSidebarFoldRules, which writes and reads the JSON.
      */
     @JvmStatic external fun keptFolds(input: String): String?
+    /**
+     * A tab row's swipe in the sidebar (`native/src/sidebar/TabSwipe.zig`, #662): the drag of the row [shown] with its
+     * buttons moves from [fromPx] to [toPx] (left negative), on a row [widthPx] wide whose reveal point is [revealPx].
+     * Answers where letting go leaves the row (hidden 0, buttons 1, close 2) plus four times what is felt (none 0, on 1,
+     * off 2). A pure rule that needs no core: use it through io.github.yhzion.velo.ui's NativeTabSwipeRules.
+     */
+    @JvmStatic external fun tabSwipe(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): Int
     @JvmStatic external fun requestState(core: Long)
     @JvmStatic external fun retireCloses(core: Long): Long
     @JvmStatic external fun destroy(core: Long)

@@ -52,6 +52,8 @@ test {
     _ = @import("sidebar/Reorder.zig");
     // The sidebar's folds Velo keeps, and the ones it forgets (#668).
     _ = @import("sidebar/Folds.zig");
+    // A tab row's swipe: show Rename and Close, hide them, or close the tab (#662).
+    _ = @import("sidebar/TabSwipe.zig");
     // The key bar's two layouts and every edit to them (#379).
     _ = @import("input/KeyLayout.zig");
     // Key sounds: the synthesizer and the mixer that plays its voices (#385).

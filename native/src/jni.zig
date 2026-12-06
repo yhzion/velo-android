@@ -1349,6 +1349,18 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_keptFolds(env: Env, _: c.jcla
     return jni.newString(gpa, env, out);
 }
 
+// ---- io.github.yhzion.velo.core.VeloCore: a tab row's swipe in the sidebar (sidebar/TabSwipe.zig, #662) ----
+
+const tab_swipe = @import("sidebar/TabSwipe.zig");
+
+/// tabSwipe(shown: Boolean, fromPx: Float, toPx: Float, revealPx: Float, widthPx: Float): Int
+/// A tab row's drag moving from fromPx to toPx (left negative): where letting go leaves the row
+/// (hidden 0, buttons 1, close 2) plus four times what is felt (none 0, on 1, off 2). Needs no core.
+export fn Java_io_github_yhzion_velo_core_VeloCore_tabSwipe(_: Env, _: c.jclass, shown: c.jboolean, from_px: c.jfloat, to_px: c.jfloat, reveal_px: c.jfloat, width_px: c.jfloat) callconv(.c) c.jint {
+    const row: tab_swipe.Row = .{ .shown = shown != 0, .reveal = reveal_px, .width = width_px };
+    return tab_swipe.code(tab_swipe.step(row, from_px, to_px));
+}
+
 // ---- io.github.yhzion.velo.RailNative: the rail side rules and the strip's double tap ----
 //
 // The functions that take no JNIEnv are in jni_rail.zig, so that the host tests call them as the

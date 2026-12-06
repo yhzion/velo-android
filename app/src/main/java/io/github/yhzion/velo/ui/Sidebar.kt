@@ -344,7 +344,7 @@ internal fun foldsOutput(text: String): Folds? = runCatching {
 
 /**
  * What the sidebar keeps while it is open: whether Activity is on, the filter's text, and the one tab row that shows
- * Close after a left swipe ([revealed]). The remotes and sessions folded away ([folds]; [collapsed] are its remotes)
+ * Rename and Close after a left swipe ([revealed]). The remotes and sessions folded away ([folds]; [collapsed] are its remotes)
  * are the settings' and outlive it: a closed sidebar and a restart keep them.
  */
 @Stable
@@ -367,6 +367,12 @@ internal class SidebarState(val folds: SidebarFolds = SidebarFolds()) {
  * provides its own.
  */
 internal val LocalRemoteTapRules = staticCompositionLocalOf<RemoteTapRules> { NativeRemoteTapRules }
+
+/**
+ * The rule of a tab row's swipe ([TabSwipeRules], #662): the core's in the app. A JVM test, which cannot load the core,
+ * provides its own.
+ */
+internal val LocalTabSwipeRules = staticCompositionLocalOf<TabSwipeRules> { NativeTabSwipeRules }
 
 /** A length the Sidebar board gives, at the current size ([VeloTheme.medium]). */
 private val Int.bd: Dp @Composable @ReadOnlyComposable get() = VeloTheme.medium(this.dp)
@@ -621,7 +627,7 @@ internal fun Sidebar(
                             homeScreen = actions.homeScreen, onAddToHomeScreen = { actions.addToHomeScreen(remote, row.session, row) },
                             onReveal = { show -> if (show) revealed = id else if (revealed == id) revealed = null },
                             onSelect = { revealed = null; actions.selectTab(remote, row) },
-                            onRename = { actions.renameTab(remote, row) },
+                            onRename = { revealed = null; actions.renameTab(remote, row) },
                             onMarkUnread = { readState.manual.mark(UnreadTarget(row.session, row.tab)) },
                             onMarkRead = { readState.markRead(row, connected) },
                             muted = host.mutedTabs?.isMuted(remote.url, row.tab) == true,
@@ -1065,8 +1071,10 @@ private fun SessionHeader(
 /**
  * A tab's row ([TabListRow]): its tile ([tabTile]), name, what its program reports and its folder,
  * and at its end what the program does now ([rowMark]). A tap selects it, a long press opens its
- * menu ([tabMenu]). The shown tab's row has an X; any other shows Close after a left swipe
- * ([TabRow.closeControl], [closeRevealed]) until a right swipe or a tap takes it away. As in Rex for
+ * menu ([tabMenu]). The shown tab's row has an X; any other shows Rename and Close after a left swipe
+ * ([TabRow.closeControl], [TabSwipeRules]) until a right swipe or a tap takes them away, and a swipe that
+ * goes on past the full point closes the tab when it is let go there, Close filling the swiped area
+ * meanwhile (#662). A screen reader has Rename and Close as actions of the row (Rename alone where the X closes). As in Rex for
  * Mac, the tile of a tab with an unread waiting or failed report bounces ([bouncesIcon]) and a
  * waiting program's [message] takes turns with the name ([showsTicker]).
  */
@@ -1087,9 +1095,15 @@ private fun TabRowView(
     val threshold = with(LocalDensity.current) { 40.dp.toPx() }
     val shown by rememberUpdatedState(revealed)
     val feel = rememberFeel()
-    // Felt only where letting go shows or hides Close: the shown tab has its X, and offline there is no Close (#309).
+    // Felt, and closed by a swipe, only where the row swipes: the shown tab has its X, and offline there is no Close (#309).
     val swipes by rememberUpdatedState(row.closeControl == CloseControl.Swipe && connected)
     val reveal by rememberUpdatedState(onReveal)
+    val closeTab by rememberUpdatedState(onClose)
+    val rules by rememberUpdatedState(LocalTabSwipeRules.current)
+    // Where the drag under way would leave the row, null while there is none, and how far it went in px (#662).
+    var dragging by remember { mutableStateOf<TabSwipe?>(null) }
+    var dragged by remember { mutableFloatStateOf(0f) }
+    val showing = if (swipes) dragging ?: if (revealed) TabSwipe.Buttons else TabSwipe.Hidden else TabSwipe.Hidden
     val since = activity.since
     val age = if (connected && since != null && activity.indicator != TabIndicator.Idle) {
         val reportAge by produceState(reportAge(since, System.currentTimeMillis()), since) {
@@ -1111,15 +1125,27 @@ private fun TabRowView(
     val tile = tabTile(row, activity)
     val said = tabRowTileSpeech(tile, activity.icon ?: row.icon, row.name, activity.badge, mark)
     val id = row.tab
+    // A screen reader renames and closes the tab from the row, not by swiping (#662). The shown tab's X is its Close already.
+    val actions = if (!connected) emptyList()
+        else listOfNotNull(CustomAccessibilityAction("Rename") { onRename(); true },
+            CustomAccessibilityAction("Close") { onClose(); true }.takeIf { row.closeControl != CloseControl.X })
     Box {
         TabListRow(row.name, onSelect, Modifier.padding(horizontal = 8.bd).pointerInput(threshold) {
-            var drag = 0f
-            detectHorizontalDragGestures(onDragStart = { drag = 0f },
-                onDragEnd = { reveal(closeRevealed(shown, drag, threshold)) }) { _, dx ->
-                if (swipes) revealFeel(shown, drag, drag + dx, threshold)?.let(feel)
-                drag += dx
+            detectHorizontalDragGestures(onDragStart = { dragged = 0f },
+                onDragEnd = {
+                    val place = rules.step(shown, dragged, dragged, threshold, size.width.toFloat()).place
+                    dragging = null
+                    if (place == TabSwipe.Close && swipes) closeTab() else reveal(place != TabSwipe.Hidden)
+                },
+                onDragCancel = { dragging = null }) { _, dx ->
+                val step = rules.step(shown, dragged, dragged + dx, threshold, size.width.toFloat())
+                dragged += dx
+                if (swipes) {
+                    step.feel?.let(feel)
+                    dragging = step.place
+                }
             }
-        }, subtitle = subtitle, subtitleSaid = progressSaid(tile, subtitle, PercentAt.AfterState), selected = row.shown, onLongClick = { menu = true }, id = id, titleSaid = said.nameSaid,
+        }.semantics { if (actions.isNotEmpty()) customActions = actions }, subtitle = subtitle, subtitleSaid = progressSaid(tile, subtitle, PercentAt.AfterState), selected = row.shown, onLongClick = { menu = true }, id = id, titleSaid = said.nameSaid,
             // The row says the tile's words, so they stay with it half under the Filter field (#238).
             tileSaid = listOfNotNull(said.description, said.state, "Muted".takeIf { muted }),
             titleContent = if (ticker != null) {
@@ -1144,9 +1170,23 @@ private fun TabRowView(
                 when (row.closeControl) {
                     CloseControl.X -> RowIconButton(Icons.Default.Close, closeTabDescription(row.name), onClose,
                         Modifier.size(40.bd, 44.bd).testTag("tab-close-$id"), enabled = connected)
-                    CloseControl.Swipe -> if (revealed && connected) VeloButton("Close", onClose, kind = ButtonKind.Destructive)
+                    CloseControl.Swipe -> if (showing == TabSwipe.Buttons) {
+                        VeloButton("Rename", onRename, tag = "tab-rename-$id")
+                        VeloButton("Close", onClose, kind = ButtonKind.Destructive, tag = "tab-swipe-close-$id")
+                    }
                 }
             })
+        if (showing == TabSwipe.Close) {
+            // Past the full point Close fills the swiped area: letting go here closes the tab (#662).
+            val fill = with(LocalDensity.current) { (-dragged).coerceAtLeast(0f).toDp() }
+            Box(Modifier.matchParentSize().padding(horizontal = 8.bd), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.testTag("tab-swipe-fill-$id").fillMaxHeight().width(fill).clip(Capsule).background(VeloTheme.surface.danger)
+                    .semantics { hideFromAccessibility() }, contentAlignment = Alignment.Center) {
+                    // The words of the buttons it takes over ([VeloButton]'s), so they do not shrink as it does.
+                    Text("Close", style = type.body.copy(fontWeight = FontWeight.Medium), color = VeloTheme.surface.onDanger, maxLines = 1)
+                }
+            }
+        }
         VeloMenu(menu, onDismissRequest = { menu = false }) {
             for (item in tabMenu(connected, forward, backward, transfer, homeScreen, unread = activity.badge != null, muted = muted)) {
                 val close = item.action == TabAction.Close

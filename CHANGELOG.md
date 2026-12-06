@@ -30,6 +30,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
 - Scanning Rex's App Store code or a Rex pairing link no longer adds a remote or gives a vague error: Velo says to scan the address code of `rex server tailscale pair`.
 - Remotes and sessions you fold in the sidebar stay folded when you close the sidebar and after Velo restarts, until you unfold them.
+- Swiping a tab in the sidebar now shows Rename beside Close. Swipe it all the way across to close it, with Undo Close after.
 ## 2.30.0 - 2026-12-06
 
 ### Added
