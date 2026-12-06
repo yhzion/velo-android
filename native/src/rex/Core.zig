@@ -2303,8 +2303,10 @@ pub const Core = struct {
         self.notes.append(self.gpa, .{ .pane_write = .{ .text = text, .tag_len = tag.len, .result = result } }) catch self.gpa.free(text);
     }
 
-    /// Intent `paneScreen`: read the last lines of the pane's text from the server
-    /// (`screenTail`), for the notification of a prompt (#32). The server keeps a terminal's
+    /// Intent `paneScreen`: read the last lines of the pane's screen from the server
+    /// (`screenTail`), for the notification of a prompt (#32). Only the live screen is asked
+    /// for (#624): a server below revision 37 sends the scrollback too, and the answer is
+    /// read the same way. The server keeps a terminal's
     /// text whether or not a client shows it, so this works for a pane that has no view, in
     /// a session that is not selected, and for a parked core; the core's own copy of a pane
     /// exists only for the selected session's. Nothing is queued while the link is down. One
@@ -2313,7 +2315,7 @@ pub const Core = struct {
         if (!self.ready or !self.exists(s.session)) return self.notePaneScreen(s.tag, "");
         const gpa = self.gpa;
         const op = PaneScreenOp.create(gpa, s.tag, s.session, s.block) catch return self.notePaneScreen(s.tag, "");
-        const payload = protocol.terminalFormat(gpa, s.session, s.block, screen_tail_bytes) catch {
+        const payload = protocol.terminalFormat(gpa, s.session, s.block, screen_tail_bytes, .live_screen) catch {
             op.free(gpa);
             return self.notePaneScreen(s.tag, "");
         };
@@ -2324,8 +2326,8 @@ pub const Core = struct {
     }
 
     /// The answer to a `paneScreen` format: all of the text, or its start. The text is the
-    /// scrollback and then the screen, so only its end is wanted: when more remains, the
-    /// last `screen_tail_bytes` of it are read.
+    /// screen, or from an older server the scrollback and then the screen, so only its end is
+    /// wanted: when more remains, the last `screen_tail_bytes` of it are read.
     fn paneScreenFormatted(self: *Core, op: PaneScreenOp, payload: ?json.Value, err: ?protocol.ResponseError) void {
         const result = payload orelse .null;
         const content = model.str(model.get(result, "content"));
