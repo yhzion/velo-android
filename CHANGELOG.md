@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- A pane you tore off by its handle, then left for another session and came back to before it floated, is now drawn floating where you let go, instead of tiled until it jumps there.
+
 ## 2.28.0 - 2026-12-06
 
 ### Added

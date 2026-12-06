@@ -1247,8 +1247,9 @@ pub const Core = struct {
     asked: std.StringHashMapUnmanaged(AskedBox) = .empty,
     /// The panes this device asked to float (intents `float` and `minimizePane`) whose
     /// request is on its way, or which the held view may still tile, by block id (owned
-    /// keys), each with the wait for its request and its session: a second request to
-    /// float one sends nothing (#573, `floatAsked`).
+    /// keys), each with the wait for its request, its session and its box: a second request
+    /// to float one sends nothing (#573, `floatAsked`), and back on its session the state
+    /// draws it floating (#680, `drawnView`).
     floating: std.StringHashMapUnmanaged(FloatNote) = .empty,
     /// Numbers the pane moves. Answers of an older move, or of an Undo (serial 0), leave
     /// `undo_revision` alone.
@@ -1789,8 +1790,11 @@ pub const Core = struct {
     //     is waited for whatever the view: the pane is not asked again there and back.
     //   - The pane's session gone from the list: over, once the answer came.
     //   - The link: everything.
-    //   - An answer that is lost (`Wait.lost`): when the pane is next asked to float, which
-    //     then goes out. The late answer is the answer to no request that is waited for.
+    //   - An answer that is lost (`Wait.lost`): at the writer's turn at that time
+    //     (`loseFloating`, #680), or when the pane is next asked to float first, which then
+    //     goes out. The late answer is the answer to no request that is waited for.
+    // Back on its session, a pane torn off there is drawn floating in the box it was asked
+    // to float in until a view of the session ends the note (`drawnView`, #680).
 
     /// Intent `float`: one `session.float_block` for `block`, at the usual place or with
     /// its box starting at `at`, where a finger let go of the pane (#573). Nothing is sent
