@@ -1247,4 +1247,46 @@ class MenuModelTest {
         val settingsAt = withAcross.indexOfLast { it.action == PaletteAction.Settings }
         assertEquals(extra, withAcross.drop(settingsAt + 1))
     }
+
+    @Test
+    fun clearTerminalNeedsItsOwnMethodAndAFocusedPane() {
+        val clear = PaletteAction.ClearTerminal
+        assertFalse(clear in full.copy(canResetTerminal = true).listed())
+        val offered = full.copy(canClearTerminal = true)
+        assertEquals(MenuItem(clear, "Clear Terminal", enabled = true), paletteItems(offered).single { it.action == clear })
+        assertFalse(PaletteAction.ResetTerminal in offered.listed())
+        val both = offered.copy(canResetTerminal = true).listed()
+        assertEquals(listOf(clear, PaletteAction.ResetTerminal), both.drop(both.indexOf(PaletteAction.TextReset) + 1).take(2))
+        for (units in listOf(offered.copy(connected = false), offered.copy(session = false), offered.copy(tab = false), offered.copy(pane = false))) {
+            assertFalse(clear in units.enabled())
+        }
+    }
+
+    @Test
+    fun resetTerminalFollowsTheTextSizeAndIsListedOnlyWhereTheServerCanReset() {
+        val listed = full.listed()
+        // Reset Terminal asks the server: a server whose terminals cannot be reset is not offered it.
+        assertFalse(PaletteAction.ResetTerminal in listed)
+        val offered = full.copy(canResetTerminal = true)
+        assertEquals(listed.indexOf(PaletteAction.TextReset) + 1, offered.listed().indexOf(PaletteAction.ResetTerminal))
+        assertEquals(offered.listed().indexOf(PaletteAction.ResetTerminal) + 1, offered.listed().indexOf(PaletteAction.ForwardPort))
+        assertEquals(MenuItem(PaletteAction.ResetTerminal, "Reset Terminal", enabled = true), paletteItems(offered).single { it.action == PaletteAction.ResetTerminal })
+        assertTrue(PaletteAction.ResetTerminal in offered.enabled())
+        // It runs for a focused pane, and is disabled without one.
+        for (units in listOf(offered.copy(session = false), offered.copy(tab = false), offered.copy(pane = false, paneCount = 0))) {
+            assertFalse("$units", PaletteAction.ResetTerminal in units.enabled())
+            assertEquals(offered.listed(), units.listed())
+        }
+        // The core publishes the flag only on a connection whose server lists `reset`, and takes it back
+        // when the link ends: after the link drops the item is not listed at all, and the next bootstrap
+        // on a server that lists `reset` offers it again.
+        val linkEnded = full.copy(connected = false)
+        assertFalse(PaletteAction.ResetTerminal in linkEnded.listed())
+        val bootstrapped = linkEnded.copy(connected = true, canResetTerminal = true)
+        assertTrue(PaletteAction.ResetTerminal in bootstrapped.enabled())
+        // The question it asks first.
+        assertEquals("Reset Terminal?", ResetTerminalTitle)
+        assertEquals("Reset", ResetTerminalConfirm)
+        assertEquals("The screen and the scrollback are cleared and the terminal's modes are put back. A program that is running keeps running.", ResetTerminalText)
+    }
 }

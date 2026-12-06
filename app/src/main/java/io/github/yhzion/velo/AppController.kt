@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.Resources
+import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings.Global
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -189,6 +191,9 @@ class Settings internal constructor(
         private set
     var keepKeyboard by mutableStateOf(prefs.getBoolean("keepKeyboard", false))
         private set
+    /** Settings › Keyboard › Typing › Open keyboard from its button only (#654): a tap on a pane only selects it. Off until turned on. */
+    var keyboardButtonOnly by mutableStateOf(prefs.getBoolean("keyboardButtonOnly", false))
+        private set
     /** Whether a key of the key bar is heard (Settings → Keyboard → Typing → Key sounds, #385): on until turned off. */
     var keySounds by mutableStateOf(prefs.getBoolean("keySounds", true))
         private set
@@ -322,6 +327,7 @@ class Settings internal constructor(
     }
     fun saveHaptics(v: Boolean) { haptics = v; prefs.edit().putBoolean("haptics", v).apply() }
     fun saveKeepKeyboard(v: Boolean) { keepKeyboard = v; prefs.edit().putBoolean("keepKeyboard", v).apply() }
+    fun saveKeyboardButtonOnly(v: Boolean) { keyboardButtonOnly = v; prefs.edit().putBoolean("keyboardButtonOnly", v).apply() }
     fun saveKeySounds(v: Boolean) { keySounds = v; prefs.edit().putBoolean("keySounds", v).apply(); onKeySoundSetting() }
     fun saveKeySound(v: String) { keySound = v; prefs.edit().putString("keySound", v).apply(); onKeySoundSetting() }
     fun saveKeySoundVolume(v: String) { keySoundVolume = v; prefs.edit().putString("keySoundVolume", v).apply(); onKeySoundSetting() }
@@ -523,6 +529,17 @@ class AppController(
             prefs.getString("debugFencePrefix", null).orEmpty() else null,
         logSelections = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
     )
+    private val resolver = context.contentResolver
+    private val deviceNameObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+            env.deviceName = Global.getString(resolver, Global.DEVICE_NAME)
+            remotes.all.forEach { it.refreshClientLabel(Tailnet.state) }
+        }
+    }
+    init {
+        resolver.registerContentObserver(Global.getUriFor(Global.DEVICE_NAME), false, deviceNameObserver)
+        env.deviceName = Global.getString(resolver, Global.DEVICE_NAME)
+    }
     private val tailnetDir = File(context.filesDir, "tailscale")
     private val sshDir = File(context.filesDir, "ssh")
     /** The SSH values' own prefs file, which no backup or device transfer takes; an earlier build's values move there once. */
@@ -699,6 +716,7 @@ class AppController(
     private val onTailnetState: (TailnetState, TailnetState) -> Unit = { was, now ->
         if (now is TailnetState.Running) settings.saveTailnetRan(true)
         if (now is TailnetState.NeedsLogin || now == TailnetState.LoggedOut) settings.saveTailnetRan(false)
+        remotes.all.forEach { it.refreshClientLabel(now) }
         val redial = redialOn(was, now)
         if (redial != Redial.None) Log.i("velo.tailnet", "redial $redial")
         when (redial) {
@@ -1164,6 +1182,7 @@ class AppController(
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
+        resolver.unregisterContentObserver(deviceNameObserver)
         defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.

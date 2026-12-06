@@ -210,6 +210,8 @@ class SidebarActions(
     val disconnectRemote: (Remote) -> Unit = {},
     /** Remote: "Connect" opens one the user disconnected again ([RemoteAction.Connect], #630). */
     val connectRemote: (Remote) -> Unit = {},
+    /** Activity: open the tab and the pane whose ID is given, the one that reported (#642), as a notification opens a pane. */
+    val selectActivity: (Remote, TabRow, block: String?) -> Unit = { remote, row, _ -> selectTab(remote, row) },
 )
 
 /** The server as Rex for Mac names a remote: `account@name`. */
@@ -412,10 +414,10 @@ internal fun Sidebar(
             }
             Spacer(Modifier.weight(1f))
             GlassCapsule(Modifier.testTag("sidebar-actions")) {
-                // Rex for Mac draws eye while Activity is off and eye.fill while it is on.
+                // Rex for Mac draws eye while Activity is off and eye.fill while it is on; on, its cell is the accent (#660).
                 CapsuleIcon(painterResource(if (activityOnly) R.drawable.ic_toolbar_eye_fill else R.drawable.ic_toolbar_eye),
                     "Toggle Activity", { activityOnly = !activityOnly }, Modifier.testTag("activity-toggle"), selected = activityOnly,
-                    badge = anyUnread, stateDescription = if (activityOnly) "On" else "Off")
+                    accent = true, badge = anyUnread, stateDescription = if (activityOnly) "On" else "Off")
                 CapsuleIcon(painterResource(R.drawable.ic_toolbar_command), "Command Palette", actions.openPalette,
                     Modifier.testTag("command-palette-button"))
                 CapsuleIcon(painterResource(R.drawable.ic_toolbar_gear), "Settings", actions.openSettings, Modifier.testTag("settings-gear"),
@@ -790,7 +792,7 @@ private fun LazyListScope.activityList(hosts: List<SidebarHost>, query: String, 
             val host = byId.getValue(entry.host)
             val row = entry.row
             ActivityRow(entry, motion, Modifier.zIndex(if (rememberLifted(entry.priority, motion)) 1f else 0f).activityItem(this, motion),
-                onSelect = { actions.selectTab(host.remote, row) },
+                onSelect = { actions.selectActivity(host.remote, row, entry.drawn.block) },
                 onTransfer = if (canTransferTab(host.state, row.session, row.tab)) ({ actions.transferTab(host.remote, row) }) else null,
                 onRename = { actions.renameTab(host.remote, row) },
                 onMarkUnread = { host.readState.manual.mark(UnreadTarget(row.session, row.tab)) },

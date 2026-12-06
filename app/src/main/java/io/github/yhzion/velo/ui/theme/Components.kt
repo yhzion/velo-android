@@ -143,17 +143,19 @@ fun GlassCapsule(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 
 /**
  * An icon inside a [GlassCapsule]: a round control (Sidebar board, 48). [selected] fills its cell;
- * [badge] puts the raised accent dot on its corner ([AttentionBadge]; [badgeModifier] goes on the
- * dot). [stateDescription] says a toggle's state aloud.
+ * with [accent] that cell is the accent and the glyph `onAccent`, as a switch that is on (the
+ * Activity eye, #660), else `glassSelected`. [badge] puts the raised accent dot on its corner, `onAccent` on a lit
+ * cell ([AttentionBadge]; [badgeModifier] goes on the dot). [stateDescription] says a toggle's state aloud.
  */
 @Composable
 fun CapsuleIcon(
     icon: Painter, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, selected: Boolean = false, badge: Boolean = false, stateDescription: String? = null,
-    badgeModifier: Modifier = Modifier,
+    enabled: Boolean = true, selected: Boolean = false, accent: Boolean = false, badge: Boolean = false,
+    stateDescription: String? = null, badgeModifier: Modifier = Modifier,
 ) {
     val c = VeloTheme.surface
     val s = VeloTheme.sizes
+    val lit = selected && accent
     Box(
         modifier.size(s.control).clip(Capsule)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -163,13 +165,16 @@ fun CapsuleIcon(
             },
     ) {
         // The selected cell stays a little inside the control, as a segmented track's cell does.
-        Box(Modifier.matchParentSize().padding(s.cellInset).clip(Capsule).background(if (selected) c.glassSelected else Color.Transparent),
+        val cell = when { lit -> c.accent; selected -> c.glassSelected; else -> Color.Transparent }
+        Box(Modifier.matchParentSize().padding(s.cellInset).clip(Capsule).background(cell),
             contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription, Modifier.size(s.icon), tint = if (enabled) c.onGlass else c.disabled)
+            Icon(icon, contentDescription, Modifier.size(s.icon), tint = if (!enabled) c.disabled else if (lit) c.onAccent else c.onGlass)
         }
-        // The dot 9 in from the control's top right (Sidebar board, update-dot).
+        // The dot 9 in from the control's top right (Sidebar board, update-dot). On a lit cell it is the glyph's colour
+        // in a ring of the accent, the place it sits on (#660): an accent dot there would vanish into the cell.
         val inset = VeloTheme.medium(9.dp)
-        if (badge) AttentionBadge(c.accent, Modifier.align(Alignment.TopEnd).offset(x = -inset, y = inset).then(badgeModifier).size(s.dot), ring = c.glass)
+        val (dot, ring) = if (lit) c.onAccent to c.accent else c.accent to c.glass
+        if (badge) AttentionBadge(dot, Modifier.align(Alignment.TopEnd).offset(x = -inset, y = inset).then(badgeModifier).size(s.dot), ring = ring)
     }
 }
 

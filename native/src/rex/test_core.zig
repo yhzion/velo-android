@@ -5926,6 +5926,55 @@ test "Core: the session intents without a connection report not_connected" {
     try testing.expectEqual(@as(usize, 0), recorder.states.items.len);
 }
 
+test "Core: an Activity row selects the tab then focuses its reporting second pane" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+    const windows =
+        \\"windows":[{"window_id":"window:shell","layers":[{"kind":"tiled","layer_id":"layer:shell",
+        \\"layout":{"block_id":"block:shell"},"blocks":[{"block_id":"block:shell"}]}]},
+        \\{"window_id":"window:agents","focused_block_id":"block:3","layers":[{"kind":"tiled","layer_id":"layer:agents",
+        \\"layout":{"split":{"direction":"horizontal","before":{"block_id":"block:1"},"after":{"split":{
+        \\"direction":"vertical","before":{"block_id":"block:2"},"after":{"block_id":"block:3"}}}}},
+        \\"blocks":[{"block_id":"block:1"},{"block_id":"block:2","creator_name":"com.superlogical.terminal"},{"block_id":"block:3"}]}]}]}
+    ;
+    try answer(core, try shownAttachId(core), "{\"view\":" ++ comptime moveView("1", "\"active_window_id\":\"window:shell\"," ++ windows) ++ "}");
+    try testing.expectEqualStrings("window:shell", try recorder.lastString(a, "window"));
+
+    // The second pane's question is the only report the Activity list has to show.
+    core.command(
+        \\{"op":"paneWatches","panes":[{"session":"session:a","window":"window:agents","block":"block:2"}]}
+    );
+    try answer(core, (try pendingId(core, .pane_baseline)).?, "{\"records\":[]}");
+    try blockEvent(core, "session:a", "block:2", "program_status_changed",
+        \\{"id":"agent","record":{"state":"blocked","kind":"question"}}
+    );
+    try testing.expectEqual(2, recorder.reports.items.len); // baseline, then the question
+    const question = try std.json.parseFromSliceLeaky(std.json.Value, a, recorder.reports.items[1], .{});
+    try testing.expectEqualStrings("question", field(question, "kind"));
+    const target = model.get(question, "target").?;
+
+    // Send openPane's two commands with the address delivered to the app. Between them the
+    // server shows the selected tab with its last-focused pane, not the one that reported.
+    core.command(try std.json.Stringify.valueAlloc(a, .{ .op = "selectWindow", .session = field(target, "session"), .window = field(target, "window") }, .{}));
+    try expectRequest(core, "session.focus_window",
+        \\{"session_id":"session:a","window_id":"window:agents"}
+    );
+    try testing.expectEqual(0, queued(core, "session.focus_block"));
+    try viewChanged(core, "2", "\"active_window_id\":\"window:agents\"," ++ windows);
+    try testing.expectEqualStrings("window:agents", try recorder.lastString(a, "window"));
+    try testing.expectEqualStrings("block:3", try recorder.lastString(a, "focused"));
+    core.command(try std.json.Stringify.valueAlloc(a, .{ .op = "focus", .block = field(target, "block") }, .{}));
+    try expectRequest(core, "session.focus_block",
+        \\{"session_id":"session:a","block_id":"block:2"}
+    );
+    try testing.expectEqual(1, queued(core, "session.focus_block"));
+}
+
 test "Core: selectWindow in another session ends on that tab, whichever the server runs first" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -9745,7 +9794,7 @@ const Live = struct {
             .arena = .init(gpa),
         };
         errdefer self.close();
-        const hello = try protocol.hello(gpa, "size-test", null);
+        const hello = try protocol.hello(gpa, "size-test", null, null);
         defer gpa.free(hello);
         try self.sock.sendText(hello);
         const first = (try self.sock.recv()) orelse return error.ClosedBeforeWelcome;
@@ -17391,6 +17440,52 @@ test "Core: a host that never said Velo is on screen opens nothing (#559)" {
     try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
 }
 
+test "Core: next hello on automatic retry uses the current label and reconnect token" {
+    var scratch: test_net.ScratchDir = .{};
+    try scratch.init();
+    defer scratch.deinit();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/label.sock", .{scratch.path()});
+    var server = try (try std.Io.net.UnixAddress.init(path)).listen(testing.io, .{});
+    defer server.deinit(testing.io);
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+    core.setClientLabel("bench-reader");
+    core.connect(path, null);
+
+    const labels = [_][]const u8{ "bench-reader", "Fixture Model", "renamed-reader" };
+    for (labels, 0..) |expected, i| {
+        var listener = [_]std.posix.pollfd{.{ .fd = server.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        try testing.expectEqual(@as(usize, 1), try std.posix.poll(&listener, 8000));
+        const peer = try server.accept(testing.io);
+        defer peer.close(testing.io); // the only trigger for the next dial
+        const fd = peer.socket.handle;
+        const timeout: std.posix.timeval = .{ .sec = 5, .usec = 0 };
+        try std.posix.setsockopt(fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, std.mem.asBytes(&timeout));
+        var wire: RexWire = .{ .fd = fd };
+        try wire.upgrade();
+        var buf: [511]u8 = undefined;
+        const parsed = try std.json.parseFromSlice(struct { client: struct { label: []const u8 }, reconnect_token: ?[]const u8 = null }, testing.allocator, try wire.frame(&buf), .{ .ignore_unknown_fields = true });
+        defer parsed.deinit();
+        try testing.expectEqualStrings(expected, parsed.value.client.label);
+        if (i == 0) {
+            try testing.expect(parsed.value.reconnect_token == null);
+            try wire.sendText(
+                \\{"type":"welcome","protocol":"rex.control.v1","client":{"id":"client:fixture","reconnect_token":"fixture-token"},"api_revision":22}
+            );
+            var request: [4096]u8 = undefined;
+            _ = try wire.frame(&request); // bootstrap: the welcome's token is now stored
+        } else try testing.expectEqualStrings("fixture-token", parsed.value.reconnect_token.?);
+        if (i + 1 < labels.len) {
+            core.setClientLabel(labels[i + 1]);
+            var current = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
+            try testing.expectEqual(@as(usize, 0), try std.posix.poll(&current, 50)); // neither a message nor EOF
+        }
+    }
+}
+
 // ------------------------------------------------------------ ports a pane's programs listen on (#633)
 
 const ports_method = protocol.methods.terminalPorts;
@@ -18857,4 +18952,421 @@ test "Core: a split uses an unfocused or floating anchor's directory and skips p
     try answer(core, stale_id, "{\"pwd\":\"/tmp\"}");
     try testing.expectEqual(@as(usize, 0), queued(core, split_method));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+// ------------------------------------------------------- reset terminal (#647)
+
+const reset_method = protocol.methods.terminalReset;
+const creators_method = protocol.methods.listCreators;
+
+/// What a server answers whose terminal gives its blocks `reset` (the shape of Stable 1.0.1's
+/// `block_creator.list`, shortened).
+const creators_with_reset =
+    \\{"creators":[{"name":"com.superlogical.fs","title":"Files","api":{"events":{},"methods":{"download_begin":{}}}},
+    \\{"name":"com.superlogical.terminal","title":"Terminal","api":{"events":{},"methods":{"title":{},"reset":{"description":"Reset the terminal to its starting state and clear the screen and scrollback."}}}}]}
+;
+
+/// A server whose terminals cannot be reset.
+const creators_without_reset =
+    \\{"creators":[{"name":"com.superlogical.terminal","title":"Terminal","api":{"events":{},"methods":{"title":{}}}}]}
+;
+
+/// Wait up to 10 s for the published state to say whether Reset Terminal is offered.
+fn expectResetOffered(recorder: *Recorder, a: std.mem.Allocator, want: bool) !void {
+    try expectTerminalOffered(recorder, a, "canResetTerminal", want);
+}
+
+fn expectTerminalOffered(recorder: *Recorder, a: std.mem.Allocator, key: []const u8, want: bool) !void {
+    for (0..200) |_| {
+        if ((model.boolean(try recorder.lastValue(a, key)) orelse !want) == want) return;
+        try std.Io.sleep(testing.io, .fromMilliseconds(50), .awake);
+    }
+    std.debug.print("{s} never said {}\n", .{ key, want });
+    return error.TestExpectedEqual;
+}
+
+/// A core with `session:a` shown whose server's terminal gives `reset`: Reset Terminal is offered.
+fn resetOfferedCore(recorder: *Recorder, a: std.mem.Allocator) !*Core {
+    const core = try withTerminal(recorder, me);
+    errdefer core.destroy();
+    const asked = (try pendingId(core, .creators)) orelse return error.NoCreatorsRequest;
+    try answer(core, asked, creators_with_reset);
+    try expectResetOffered(recorder, a, true);
+    return core;
+}
+
+/// What the phone holds for the pane `block`: its scrollback, its cursor and two modes.
+const PaneFacts = struct {
+    /// Rows above the live screen.
+    scrollback: usize = 0,
+    x: u16 = 0,
+    y: u16 = 0,
+    rows: u16 = 0,
+    /// Insert mode (ANSI 4) and mouse reporting (DEC 1000): a program turns them on, a shell
+    /// does not touch them, and a reset puts them back.
+    insert: bool = false,
+    mouse: bool = false,
+};
+
+fn paneFacts(core: *Core, block: []const u8) PaneFacts {
+    core.lock.lock();
+    const entry = core.entries.get(block) orelse {
+        core.lock.unlock();
+        return .{};
+    };
+    const p = entry.pane;
+    core.lock.unlock();
+    p.lock.lock();
+    defer p.lock.unlock();
+    var f: PaneFacts = .{};
+    _ = vt.ghostty_terminal_get(p.term, vt.GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, &f.scrollback);
+    _ = vt.ghostty_terminal_get(p.term, vt.GHOSTTY_TERMINAL_DATA_CURSOR_X, &f.x);
+    _ = vt.ghostty_terminal_get(p.term, vt.GHOSTTY_TERMINAL_DATA_CURSOR_Y, &f.y);
+    _ = vt.ghostty_terminal_get(p.term, vt.GHOSTTY_TERMINAL_DATA_ROWS, &f.rows);
+    var insert: vt.GhosttyTerminalModeConfig = .{ .mode = vt.ghostty_mode_new(4, true), .value = false };
+    var mouse: vt.GhosttyTerminalModeConfig = .{ .mode = vt.ghostty_mode_new(1000, false), .value = false };
+    f.insert = vt.ghostty_terminal_get(p.term, vt.GHOSTTY_TERMINAL_DATA_MODE, &insert) == vt.GHOSTTY_SUCCESS and insert.value;
+    f.mouse = vt.ghostty_terminal_get(p.term, vt.GHOSTTY_TERMINAL_DATA_MODE, &mouse) == vt.GHOSTTY_SUCCESS and mouse.value;
+    return f;
+}
+
+/// The pane's text once nothing has changed it for a second (its program printed its prompt and
+/// waits). The caller frees it.
+fn waitQuiet(core: *Core, block: []const u8) ![]u8 {
+    const gpa = testing.allocator;
+    var last: ?[]u8 = null;
+    var still: usize = 0;
+    for (0..300) |_| {
+        const seen = try core.paneCopy(gpa, block);
+        const same = if (last) |l| std.mem.eql(u8, l, seen) else false;
+        if (last) |l| gpa.free(l);
+        last = seen;
+        still = if (same) still + 1 else 0;
+        if (still >= 10) return seen;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    }
+    if (last) |l| gpa.free(l);
+    return error.NeverSettled;
+}
+
+test "resetTerminal (#647): offered once the server's terminal creator says reset, then sent for the pane under the method's own name" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    // Bootstrap asked what the server makes blocks with. Until it answers, Reset Terminal is not offered.
+    try expectResetOffered(&recorder, a, false);
+    const asked = (try pendingId(core, .creators)) orelse return error.NoCreatorsRequest;
+    const list = try lastQueued(core, creators_method);
+    defer testing.allocator.free(list);
+    try testing.expect(std.mem.endsWith(u8, list, "\"method\":\"" ++ creators_method ++ "\"}"));
+    try answer(core, asked, creators_with_reset);
+    try expectResetOffered(&recorder, a, true);
+
+    // The pane of the selected session, the method's name, and nothing else.
+    try commandFmt(core, "{{\"op\":\"resetTerminal\",\"block\":\"{s}\"}}", .{term_block});
+    try expectRequest(core, reset_method, "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    // The server reset its terminal: no error, and the item stays.
+    try answer(core, (try pendingId(core, .reset_terminal)).?, "{}");
+    try expectResetOffered(&recorder, a, true);
+    try testing.expect((try pendingId(core, .reset_terminal)) == null);
+    // A pane that is gone while its request was on its way closed: nothing is reported.
+    try commandFmt(core, "{{\"op\":\"resetTerminal\",\"block\":\"{s}\"}}", .{term_block});
+    try answerError(core, (try pendingId(core, .reset_terminal)).?, "not_found");
+    try expectResetOffered(&recorder, a, true);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "resetTerminal (#647): a server without the method, or too old for the request, has no Reset Terminal from then on" {
+    for ([_][]const u8{ "method_not_found", "revision_too_low" }) |code| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try resetOfferedCore(&recorder, a);
+        defer core.destroy();
+        try commandFmt(core, "{{\"op\":\"resetTerminal\",\"block\":\"{s}\"}}", .{term_block});
+        try answerError(core, (try pendingId(core, .reset_terminal)).?, code);
+        try expectResetOffered(&recorder, a, false);
+        // Nothing is reported: the palette leaves the item out.
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "resetTerminal (#647): another refusal of the request is reported, and the item stays" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try resetOfferedCore(&recorder, a);
+    defer core.destroy();
+    try commandFmt(core, "{{\"op\":\"resetTerminal\",\"block\":\"{s}\"}}", .{term_block});
+    try answerError(core, (try pendingId(core, .reset_terminal)).?, "conflict");
+    try expectResetOffered(&recorder, a, true);
+    try recorder.waitErrors(1, 1000);
+    const err = try recorder.errorAt(a, 0);
+    try testing.expectEqualStrings("conflict", err.code);
+}
+
+test "resetTerminal (#647): a server whose creator list names no reset, or that has no list, offers none" {
+    for ([_][]const u8{ creators_without_reset, "{\"creators\":[]}", "{}" }) |creators| {
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        try answer(core, (try pendingId(core, .creators)).?, creators);
+        try expectResetOffered(&recorder, a, false);
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+    {
+        // An older server has no `block_creator.list` at all: no error, and nothing offered.
+        var recorder: Recorder = .{};
+        defer recorder.deinit();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const core = try withTerminal(&recorder, me);
+        defer core.destroy();
+        try answerError(core, (try pendingId(core, .creators)).?, "method_not_found");
+        try expectResetOffered(&recorder, a, false);
+        try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+    }
+}
+
+test "resetTerminal (#647): a link that ends offers nothing until the next bootstrap's list says so again" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try resetOfferedCore(&recorder, a);
+    defer core.destroy();
+
+    try reconnect(core, me);
+    // Asked again on the new connection, and not offered until it answers.
+    try expectResetOffered(&recorder, a, false);
+    const asked = (try pendingId(core, .creators)) orelse return error.NoCreatorsRequest;
+    try answer(core, asked, creators_without_reset);
+    try expectResetOffered(&recorder, a, false);
+
+    try reconnect(core, me);
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_reset);
+    try expectResetOffered(&recorder, a, true);
+}
+
+test "resetTerminal (#647): an op without its block is unknown" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("block:t", (try protocol.parseIntent(a, "{\"op\":\"resetTerminal\",\"block\":\"block:t\"}")).reset_terminal);
+    try std.testing.expect(try protocol.parseIntent(a, "{\"op\":\"resetTerminal\"}") == .unknown);
+}
+
+test "terminalHasMethod (#647): reads the terminal creator's methods, and nothing else" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const with = try std.json.parseFromSliceLeaky(std.json.Value, a, creators_with_reset, .{});
+    try std.testing.expect(protocol.terminalHasMethod(with, "reset"));
+    try std.testing.expect(protocol.terminalHasMethod(with, "title"));
+    try std.testing.expect(!protocol.terminalHasMethod(with, "write"));
+    const without = try std.json.parseFromSliceLeaky(std.json.Value, a, creators_without_reset, .{});
+    try std.testing.expect(!protocol.terminalHasMethod(without, "reset"));
+    // Another creator's `reset` is not the terminal's; a method that is not an object is none.
+    const elsewhere = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"creators\":[{\"name\":\"com.superlogical.fs\",\"api\":{\"methods\":{\"reset\":{}}}},{\"name\":\"com.superlogical.terminal\",\"api\":{\"methods\":{\"reset\":null}}}]}", .{});
+    try std.testing.expect(!protocol.terminalHasMethod(elsewhere, "reset"));
+    try std.testing.expect(!protocol.terminalHasMethod(.null, "reset"));
+    try std.testing.expect(!protocol.terminalHasMethod(try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"creators\":\"none\"}", .{}), "reset"));
+}
+
+test "clearTerminal (#647): queues only the server clear and retires its offer independently" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const both =
+        \\{"creators":[{"name":"com.superlogical.terminal","api":{"methods":{"clear":{},"reset":{}}}}]}
+    ;
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+    try answer(core, (try pendingId(core, .creators)).?, both);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", true);
+    try reconnect(core, me);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+    try answer(core, (try pendingId(core, .creators)).?, creators_with_reset);
+    try expectResetOffered(&recorder, a, true);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+
+    try reconnect(core, me);
+    try answer(core, (try pendingId(core, .creators)).?, both);
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", true);
+    try testing.expect(try protocol.parseIntent(a, "{\"op\":\"clearTerminal\"}") == .unknown);
+    core.entries.get(term_block).?.pane.write("Only the stream changes this pane\r\nkeep");
+    const clear_op = "{\"op\":\"clearTerminal\",\"block\":\"block:t\"}";
+    core.command(clear_op);
+    try expectRequest(core, "com.superlogical.terminal.clear", "{\"session_id\":\"session:a\",\"block_id\":\"block:t\"}");
+    try answer(core, (try pendingId(core, .clear_terminal)).?, "{}");
+    const text = try core.paneCopy(a, term_block);
+    try testing.expect(std.mem.indexOf(u8, text, "Only the stream changes this pane\nkeep") != null);
+    core.command(clear_op);
+    try answerError(core, (try pendingId(core, .clear_terminal)).?, "method_not_found");
+    try expectTerminalOffered(&recorder, a, "canClearTerminal", false);
+    try expectResetOffered(&recorder, a, true);
+    try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+/// Label prefix of the sessions the live test of #647 makes and destroys on a disposable server.
+const qa_prefix = "velo-qa-647-";
+
+test "live: Reset Terminal puts the modes back and clears the screen and the scrollback while the program goes on (#647)" {
+    try liveTerminalAction(.reset);
+}
+
+test "live: Clear Terminal keeps only the current line on server and pane while the same shell answers (#647)" {
+    try liveTerminalAction(.clear);
+}
+
+fn liveTerminalAction(action: enum { clear, reset }) !void {
+    const url = try liveUrl();
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Makes the session, guards every request by its label, and cleans up.
+    var desk: Live = undefined;
+    try desk.open(url);
+    defer desk.close();
+    desk.prefix = qa_prefix;
+    try desk.sweep();
+    const made = try desk.createLabelled(if (action == .clear) qa_prefix ++ "clear" else qa_prefix ++ "reset");
+    defer desk.remove(made.session);
+
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var gate: Gate = .{};
+    const core = try Core.create(gpa, recorder.host(), gate.net(), 1);
+    defer core.destroy();
+    // Before `destroy`, which waits for a connect in progress.
+    defer gate.set(false);
+    core.command("{\"op\":\"fence\",\"prefix\":\"" ++ qa_prefix ++ "\"}");
+    core.connect(url, null);
+    core.selectSession(made.session);
+    pin(core);
+    try expectCoreOn(core, &desk, made.session);
+    gate.set(true);
+    _ = try expectLive(&recorder, a, .{ .session = made.session, .tabs = 1, .selected = true, .program = true });
+    for (0..200) |_| {
+        if (core.paneReady(made.block)) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    } else return error.PaneNotReady;
+    try expectTerminalOffered(&recorder, a, if (action == .clear) "canClearTerminal" else "canResetTerminal", true);
+    const shell = try shellPid(&desk, made.session, made.block);
+    try std.testing.expect(shell != null);
+
+    // The shell printed its first prompt and waits: typed earlier, the line is echoed by the
+    // terminal itself and the starting shell never runs it (measured on 1.0.1).
+    const first = try waitQuiet(core, made.block);
+    gpa.free(first);
+    for (0..300) |_| {
+        const text = try core.paneCopy(gpa, made.block);
+        defer gpa.free(text);
+        if (text.len > 0) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    } else return error.NoPrompt;
+
+    if (action == .clear) {
+        try liveClearTerminal(core, &desk, made, shell.?);
+        try testing.expectEqual(@as(usize, 0), recorder.errorCount());
+        return;
+    }
+
+    // As after `cat` of a long file: more lines than the screen has rows, then the prompt on its
+    // last row. A program also left two modes changed: insert mode and mouse reporting.
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block, "printf 'VELO-QA-647-SENTINEL\\n'; seq 1 60; printf '\\033[4h\\033[?1000h'\r"));
+    const before = try waitQuiet(core, made.block);
+    defer gpa.free(before);
+    // The command ran: its output, not only the echoed line.
+    try std.testing.expect(std.mem.indexOf(u8, before, "VELO-QA-647-SENTINEL\n1\n2\n3\n") != null);
+    const facts = paneFacts(core, made.block);
+    try std.testing.expect(facts.scrollback > 0);
+    try std.testing.expectEqual(@as(u16, facts.rows - 1), facts.y);
+    try std.testing.expect(facts.insert and facts.mouse);
+
+    try liveCommand(core, &desk, made.session, "{{\"op\":\"resetTerminal\",\"block\":\"{s}\"}}", .{made.block});
+
+    // The server puts its terminal back and sends the reset on the stream; the pane follows: the
+    // scrollback that was there is gone, and so are the two modes the program left on.
+    var after = paneFacts(core, made.block);
+    for (0..100) |_| {
+        after = paneFacts(core, made.block);
+        if (after.scrollback == 0 and !after.insert and !after.mouse) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    } else return error.NotReset;
+    try std.testing.expectEqual(@as(u16, 0), after.x);
+    try std.testing.expectEqual(@as(u16, 0), after.y);
+    const empty = try waitQuiet(core, made.block);
+    defer gpa.free(empty);
+    try std.testing.expectEqualStrings("", empty);
+    // The server's terminal is back at its modes' defaults too.
+    const modes = try desk.callOn(made.session, "com.superlogical.terminal.modes", protocol.blockCall(gpa, made.session, made.block));
+    for (model.items(model.get(modes, "modes"))) |m| {
+        const number = model.int(model.get(m, "number")) orelse continue;
+        if (number != 4 and number != 1000) continue;
+        try std.testing.expect(!(model.boolean(model.get(m, "set")) orelse false));
+    }
+    // The program kept running: it is the same shell, and it answers on the empty screen.
+    try std.testing.expectEqual(shell, try shellPid(&desk, made.session, made.block));
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block, "echo VELO-QA-$((647+1))-AFTER-RESET\r"));
+    for (0..300) |_| {
+        const text = try core.paneCopy(gpa, made.block);
+        defer gpa.free(text);
+        if (std.mem.indexOf(u8, text, "VELO-QA-648-AFTER-RESET") != null) break;
+        try std.Io.sleep(testing.io, .fromMilliseconds(100), .awake);
+    } else return error.ShellDidNotAnswer;
+    try std.testing.expectEqual(@as(usize, 0), recorder.errorCount());
+}
+
+fn liveClearTerminal(core: *Core, desk: *Live, made: Live.Created, shell: i64) !void {
+    const gpa = testing.allocator;
+    const current = "VELO-CURRENT";
+    // read holds the shell on a known current line instead of an environment-dependent prompt.
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block,
+        "printf 'VELO-SENTINEL\\n'; seq 1 100; printf '\\033[?1000h" ++ current ++ "'; read reply; echo ANSWER-$reply-$$\r"));
+    const before = try waitQuiet(core, made.block);
+    defer gpa.free(before);
+    try testing.expect(std.mem.indexOf(u8, before, "VELO-SENTINEL\n1\n2\n") != null);
+    try testing.expect(std.mem.endsWith(u8, before, "\n99\n100\n" ++ current));
+    const facts = paneFacts(core, made.block);
+    try testing.expect(facts.scrollback > 0 and facts.mouse);
+    try testing.expect(facts.y > 0);
+
+    try liveCommand(core, desk, made.session, "{{\"op\":\"clearTerminal\",\"block\":\"{s}\"}}", .{made.block});
+    const after = try waitQuiet(core, made.block);
+    defer gpa.free(after);
+    try testing.expectEqualStrings(current, after);
+    const cleared = paneFacts(core, made.block);
+    try testing.expectEqual(@as(u16, 0), cleared.y);
+    try testing.expectEqual(@as(usize, 0), cleared.scrollback);
+    try testing.expect(cleared.mouse);
+    const capture = try desk.callOn(made.session, protocol.methods.terminalFormat, protocol.terminalFormat(gpa, made.session, made.block, 65536, .all));
+    try testing.expect(model.get(capture, "id") == null);
+    try testing.expectEqualStrings(current, model.str(model.get(capture, "content")) orelse return error.NoCapture);
+
+    try testing.expectEqual(shell, (try shellPid(desk, made.session, made.block)).?);
+    _ = try desk.callOn(made.session, protocol.methods.terminalWrite, protocol.terminalWrite(gpa, made.session, made.block, "647\r"));
+    var buf: [64]u8 = undefined;
+    const expected = try std.fmt.bufPrint(&buf, "ANSWER-647-{d}", .{shell});
+    const reply = try waitQuiet(core, made.block);
+    defer gpa.free(reply);
+    try testing.expect(std.mem.indexOf(u8, reply, expected) != null);
 }

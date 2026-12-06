@@ -445,6 +445,10 @@ pub const UiState = struct {
     /// Operating system account the server runs as; "" until the server says.
     account: []const u8 = "",
     can_transfer_window: bool = false,
+    can_clear_terminal: bool = false,
+    /// The server's terminal creator gives its blocks `reset` (`block_creator.list`), so Reset
+    /// Terminal is offered (#647); false until it says so, and while not connected.
+    can_reset_terminal: bool = false,
     /// The close request currently offered on this connection, or zero.
     undo_close_id: u64 = 0,
     /// The last close sent, once no close answer is outstanding.
@@ -482,7 +486,7 @@ pub fn leadBlock(w: *const Window) ?*const Block {
 }
 
 /// The JSON Kotlin consumes (app/src/main/java/io/github/yhzion/velo/core/UiState.kt):
-/// {status, server, account, canTransferWindow, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
+/// {status, server, account, canTransferWindow, canClearTerminal, canResetTerminal, undoCloseAvailable, undoCloseId, settledCloseId, confirmedCloseId, serverVersion, controlApiRevision,
 ///  forwards:[{block,host,port,localPort,connections}], sessions:[{id,label,tabs:[{id,label,icon?,panes,active,minimized,block,title,program,cwd,
 ///  activity,since?,progress?,others?,layout?,zoomed?,floating?,floatingLayouts?}]}], session, windows:[{id,label,icon?,
 ///  layout,zoomed,minimized, floating:[{block,x,y,w,h,layer?,box?}], floatingLayouts?:[{layer,layout}]}], window, focused,
@@ -575,6 +579,10 @@ fn writeState(jw: *json.Stringify, state: UiState) std.Io.Writer.Error![4]usize 
     try writeString(jw, state.account);
     try jw.objectField("canTransferWindow");
     try jw.write(state.can_transfer_window);
+    try jw.objectField("canClearTerminal");
+    try jw.write(state.can_clear_terminal);
+    try jw.objectField("canResetTerminal");
+    try jw.write(state.can_reset_terminal);
     try jw.objectField("undoCloseAvailable");
     try jw.write(state.undo_close_id != 0);
     try jw.objectField("undoCloseId");

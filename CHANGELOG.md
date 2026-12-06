@@ -17,12 +17,18 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
 - With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
+- Rex's client list shows the name Tailscale assigned your phone when its built-in node is running. Otherwise it shows the Android device name, or the model if no name is set.
+- In the palette, **Clear Terminal** keeps only the current line at the top and does nothing in full-screen programs. **Reset Terminal** asks first, clears all lines and restores modes.
+- Double-tap Ctrl, Alt or Shift to lock it until tapped again. A macro between taps won't lock it. With Keyboard › Typing › Open keyboard from its button only, tapping a pane just selects it.
 
 ### Changed
 
 - When the phone loses its network, panes say “No network” and keep their scrollback readable. Remotes waiting to retry connect again as soon as a network returns.
 - Splitting a pane starts the new pane in the directory of the pane you split from, including floating panes, instead of always in the home directory.
 - Closing a shell tab you marked unread, or one waiting for an answer, now asks first. The question for a tab with several panes names the programs running in them.
+- Tapping a row in Activity now focuses the pane that reported (restoring or unzooming it when hidden) instead of only opening its tab, so your keyboard goes straight there.
+- The Activity eye at the top of the sidebar is filled in blue while Activity is on, like a switch that is on, so you can tell at a glance that the list shows only activity.
+
 ## 2.30.0 - 2026-12-06
 
 ### Added

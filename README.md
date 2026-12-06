@@ -27,7 +27,7 @@ While a pane is full screen, a minimap at the end of the caption shows the tab's
 
 ## See what your agents are doing
 
-Turn on the eye in the sidebar to list the busy and finished tabs of every remote in one list: Blocked, Failed, Working and Done. A waiting or failed tab shows what it waits for and its program's message; a working tab shows its program's latest message. A working tab whose program reports how far it is shows a green pie.
+Turn on the eye in the sidebar to list the busy and finished tabs of every remote in one list: Blocked, Failed, Working and Done. A waiting or failed tab shows what it waits for and its program's message; a working tab shows its program's latest message. A working tab whose program reports how far it is shows a green pie. Tap a row to open its tab and focus the pane that reported.
 
 Long-press a tab in the sidebar, or open a pane's menu, to **Mark as Unread** as a local reminder or **Mark as Read** to clear its dot without opening it.
 
@@ -61,6 +61,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 ## Also in Velo
 
 - A key bar above the on-screen keyboard holds keys such as Ctrl, Esc, Tab and the arrows. Keyboard settings add Space, Shift+Tab, Delete and Paste.
+- Double-tap Ctrl, Alt or Shift to lock it; tap it once to release it. Macro keys use their own modifiers and interrupt a double tap. To select panes without opening the keyboard, enable **Keyboard › Typing › Open keyboard from its button only**.
 - Paste sends an image or file copied in another app to the remote and types its path into the pane.
 - The sidebar lists the sessions and tabs of several Rex servers. Tap a remote row to fold or unfold its sessions (or select it when nothing is listed or an SSH login waits for an answer), and tap **New Session** under an empty connected remote. Reorder sessions and saved remotes from each row's `…` menu (**Move Up** / **Move Down**, which keep the moved row on screen) or by long-pressing and dragging.
 - **Disconnect** in a remote's `…` menu (the sidebar or Settings → Remotes) closes the connection and keeps the remote, its sessions and your sign-in. Nothing is sent to it until you choose **Connect** in the same menu; its row stays, greyed, and a shortcut or a notification that points to it offers Connect ([disconnect a server](docs/connect.md#disconnect-a-server)).
@@ -71,6 +72,7 @@ Rex keeps the split, so you pick the direction that suits the way you hold the p
 - **Previous place** and **Next place** in the palette, or **Ctrl+Shift+,** and **Ctrl+Shift+.** with a hardware keyboard, step back and forward through the tabs, sessions and remotes you opened, also from a notification's tap. A place you open after going back drops the way forward; the list lasts while Velo is running.
 - To copy terminal history, press **Ctrl+Shift+F10**, choose a pane, then **Copy mode** (also in the rail’s `…` pane menu, or **Copy Mode** in the command palette for the focused pane). Use arrows or **Page Up / Page Down** to move the highlight and **Home / End** to reach either end of the history; hold **Shift** with any of them to extend it, and **Shift+Up / Shift+Down** take whole lines. **Ctrl+A** selects all of it, and **/** opens **Find in Pane…**: the match it moves to becomes the highlight, and **Esc** goes back to copy mode. Press **Ctrl+C** to copy and **Esc** to return to the terminal. Outside copy mode these keys keep their usual remote behavior. The menu over a finger selection also has **Select All**.
 - With a mouse or trackpad, drag over a pane to select its text, double-click a word or triple-click a line, and Shift-click to extend the selection; dragging past the top or bottom scrolls into the history. A right-click opens **Copy**, **Paste** and **Select All** where the pointer is. The program in the pane sees none of it, even one that uses the mouse; a plain click still clicks.
+- In the command palette, **Clear Terminal** clears the focused pane's screen and scrollback, leaving the current line at the top. It preserves the program's modes and does nothing while a full-screen program such as an editor is running. **Reset Terminal** asks first, then clears the screen and scrollback, including the current line, and restores the terminal modes. Neither command stops the program. Each appears only if the connected server supports it.
 - A screen reader names each pane, key and tab state.
 - Pick OpenMono Nerd for Nerd Font icons in the terminal, or import a Nerd Font of your own ([terminal fonts](docs/fonts.md)).
 

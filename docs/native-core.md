@@ -385,7 +385,7 @@ pub fn stateJson(gpa: std.mem.Allocator, state: UiState) ![]u8;
 pub const transfer_revision = 22; // session.transfer_window
 pub const format_area_revision = 37; // terminal.format honours area (#624)
 pub const api_revision = format_area_revision; // what the hello announces
-pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8) ![]u8; // < 512 bytes
+pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8, label: ?[]const u8) ![]u8; // < 512 bytes
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
 pub const Incoming = union(enum) {
     welcome: struct { client_id: []const u8, reconnect_token: []const u8, api_revision: i64 },
@@ -417,10 +417,11 @@ pub fn closeWindow(gpa, session: Id, window: Id) ![]u8;  // session.close_window
 pub fn destroySession(gpa, session: Id) ![]u8;           // session.destroy
 pub fn setSessionLabel(gpa, session: Id, label: []const u8) ![]u8; // session.set_label; "" restores the server's name
 pub fn setWindowLabel(gpa, session: Id, window: Id, label: []const u8) ![]u8; // session.set_window_label; "" restores `Window 89abcdef`
-pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports)
+pub fn blockCall(gpa, session: Id, block: Id) ![]u8;     // a block method without arguments (terminal process, program_status, title, ports, reset)
 pub fn terminalWrite(gpa, session: Id, block: Id, data: []const u8) ![]u8; // method com.superlogical.terminal.write, args {data}
 pub const ListeningPort = struct { port: u16, address: []const u8 = "", target: []const u8 = "", process: []const u8 = "" }; // a port of a ports answer: its bind, the loopback a forward connects to, and the program that holds it
 pub fn portsAnswer(arena, payload: ?std.json.Value) PortsAnswer; // a com.superlogical.terminal.ports answer read for the app (`Core.panePorts`)
+pub fn terminalHasMethod(payload: std.json.Value, method: []const u8) bool; // a block_creator.list answer says the terminal creator gives its blocks `method` (`creators[].api.methods`), as `reset` (#647)
 pub const methods = struct { pub const bootstrap = "session.bootstrap"; /* … one const per method above */ };
 
 // Data connection handshake:
@@ -478,6 +479,8 @@ pub fn ownBlock(gpa, session: Id, block: Id) ![]u8;
 /// `com.superlogical.terminal.resize`; each value is sent as at least 1.
 pub fn terminalResize(gpa, session: Id, block: Id, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) ![]u8;
 ```
+
+The hello names the client Velo. Its optional `client.label` is the first DNS label of the running built-in Tailscale node's reported name (for example, `velo-1`). Without a node name, Velo uses the Android device name if non-blank, otherwise the model. A change applies on the next hello, including automatic retries. Empty labels, labels with control characters and labels that would take the escaped hello to 512 bytes or more are omitted, without shortening the label or displacing a reconnect token.
 
 ### The announced control API revision (#626)
 
@@ -567,6 +570,28 @@ with competing owners is omitted rather than attributed to the first process. `s
 stored whole copy is not read with `blob_read`). Only a complete inventory yields selectable rows; otherwise the picker accepts a typed port only. The list is read when
 the dialog opens; `ports_changed` is not followed. Its tests end `rex/test_core.zig`
 (`zig build test -Dtest-filter=ports`).
+
+### Clear or reset a terminal (#647)
+
+**Reset Terminal** asks the server. Intent `resetTerminal{block}` → `com.superlogical.terminal.reset`
+with `blockCall`, pending `reset_terminal`. The server resets its terminal and sends `CAN RIS`
+(`18 1B 63`) on the pane's data stream (measured on Stable 1.0.1 and Preview 1.0.2-preview.1): the
+pane follows by what it receives, its modes back and its screen and scrollback empty, while the
+program keeps running (the same pid answers the next command). The app asks first
+(`ui/Workspace.kt`, `ResetTerminalDialog`).
+
+**Clear Terminal** sends `clearTerminal{block}` → `com.superlogical.terminal.clear` with the same
+`blockCall` payload, without confirmation. The pane follows the stream. On the normal screen,
+only the current line remains, at the top; the program and its modes are unchanged. Clear does
+nothing while a full-screen program such as an editor is running.
+
+After bootstrap, `block_creator.list` (pending `creators`) determines `canClearTerminal` and
+`canResetTerminal` independently from the terminal creator's `api.methods`. A failed list offers
+neither. A `method_not_found` or `revision_too_low` reply retires just that command, without an
+error message; `not_found` means the pane has gone. Both flags expire when the link ends.
+
+Tests: `zig build test -Dtest-filter=647`; set `VELO_URL` to a disposable server to run the
+Clear and Reset live tests as well.
 
 ## `rex/StreamFilter.zig` (Model)
 
@@ -745,6 +770,7 @@ Behaviour:
   background in contrast is drawn in a color that reads, the rule of `term/Contrast.zig`). The
   Android appearance preference is local to the UI; the core receives no setting or server
   request when it changes.
+- Clear and Reset Terminal (#647; see "Clear or reset a terminal"): both ask the server by block ID.
 - Stashing panes. A stashed pane is a block of a minimized floating layer: hidden, still
   running. Each request is checked against the held view of the selected session right
   before it is sent, like a pane move. The app never sends what the server would refuse
@@ -1871,6 +1897,38 @@ The app keeps each key's state in `ui.KeyStrokes` (`KeyStrokeRules`, `NativeKeyS
 `LocalKeyStrokeRules`; `KeyMoment`, `StrokeEvent`) and hands each moment to its outputs, which
 take a `KeyStroke(key, group, moment, latched)`; a JVM test passes `FakeKeyStrokeRules`.
 
+## `input/ModifierLock.zig` (Input)
+
+The key bar's modifiers, Ctrl, Alt and Shift (#654): a tap arms one for the next key, and a second
+tap on the same one within Android's double-tap timeout locks it for every key until it is tapped
+again. A tap on a locked modifier lets it go fully, and a quick tap after that arms it for one key,
+as a phone keyboard's Shift lock does. Pure, std only, with no state of its own: the caller keeps one `State` for its bar and
+passes it back with each change, the times in ms at which each tap's finger came down and left,
+and the timeout. Its tests are in the file
+(`zig build test -Dtest-filter=ModifierLock`).
+
+- `Key` (`enum(u2)`): `ctrl` 0, `alt` 1, `shift` 2. `Hold` (`enum(u2)`): `idle` 0, `armed` 1
+  (it goes with the next key), `locked` 2 (it goes with every key).
+- `tap(state, key, down_ms, up_ms, timeout_ms) State`: a locked modifier lets go; a tap that comes
+  down within the timeout of the last tap's leaving, on the same modifier, locks it (as Android
+  judges a double tap); any other tap arms an idle modifier or lets an armed one go, and may be the
+  first of a double tap. A tap that locks or unlocks begins none.
+- `used(state) State`: a key used the modifiers: the armed ones let go, the locked ones stay, and
+  the next tap is a first tap (Ctrl, C and Ctrl again soon after arms Ctrl and locks nothing).
+- `intervened(state) State`: a macro sent its own keys. End the double tap but keep every hold.
+- `only(state, keep) State`: a layout that no longer shows a modifier lets it go, armed or locked.
+
+JNI (on `object VeloCore`, in `jni.zig`; they need no core): `modifierTap(state: Long, key: Int,
+downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long`, `modifierUsed(state: Long): Long`, `modifierIntervened(state: Long): Long` and
+`modifierOnly(state: Long, keys: Int): Long`. A state crosses as `pack` gives it: each modifier's
+hold in two bits from bit 2 × its code, the last tap's modifier code plus one in bits 6-7 (0 for
+none) and the time its finger left from bit 8; a set of modifiers as the bits of their codes. The
+app keeps a bar's state in `ui.BarModifiers` (`ModifierLockRules`, `NativeModifierLockRules`,
+`LocalModifierLockRules`, `ModifierState`), which times a tap as its finger lands and leaves and
+hands the next key's meta state to `TerminalInputView.stickyMeta`; every key the bar or a keyboard
+sends ends a possible double tap (`used` for ordinary keys, `intervened` for macros). A JVM test passes
+`FakeModifierLockRules`.
+
 ## `input/KeyFeel.zig` (Input)
 
 Which feel each touch of the key bar and each moment of its editor gets (#384, #401). A key is
@@ -2540,6 +2598,8 @@ Also `Java_io_github_yhzion_velo_TailnetNative_*` (`sys/tailnet.zig`),
 (`sys/ssh.zig`; Kotlin `object SshNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_core_VeloCore_{questionPollMs,firstDialWaits,dialsWhenSshReady,reconnectingSince}`
 (`rex/SshQuestionPoll.zig`; on Kotlin `object VeloCore`, and they need no core),
+`Java_io_github_yhzion_velo_core_VeloCore_{modifierTap,modifierUsed,modifierIntervened,modifierOnly}` (`input/ModifierLock.zig`; on
+Kotlin `object VeloCore`, and they need no core),
 `Java_io_github_yhzion_velo_RailNative_{effectiveOnLeft,flip,activeAction,shownAction,unselectable,savesPick,enter,tapNew,tapStep,tapFree,shakeSensor,shakeStart,shakeRotate,shakeStop}`
 (`input/RailSide.zig`, `input/DoubleTap.zig`, `sys/shake.zig`; Kotlin `object RailNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_SidebarNative_{remoteTap,emptyRow}` (`sidebar/RemoteTap.zig`; Kotlin
@@ -2735,3 +2795,7 @@ cannot show it, the user can return to the workspace explicitly. A disconnect
 keeps an open Compose draft visible and read-only. A focus change from another
 client blocks input to the other pane. Tapping a notification during composition
 defers navigation until the user sends or closes the original draft.
+
+A row of the sidebar's Activity list opens the pane that reported (#642) through
+the same steps (`PaneOpen.open`): it selects the tab, restores or unzooms as the
+view needs, and focuses that pane. A pane that left its tab only selects the tab.
