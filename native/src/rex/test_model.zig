@@ -2044,3 +2044,41 @@ test "parseView: a floating layer with a split and no box of its own has no tree
     try testing.expectEqualStrings("layer:r", w.floating_layouts[0].layer);
     try testing.expectEqual([4]f64{ 0.1, 0.1, 0.6, 0.6 }, w.floating[2].bounds.?);
 }
+
+test "tildePath and absolutePath shorten a Windows home with its backslash and read it back (#670)" {
+    var buf: [64]u8 = undefined;
+    var back: [64]u8 = undefined;
+    const home = "C:\\Users\\me";
+    const shown = model.tildePath(&buf, "C:\\Users\\me\\Projects", home);
+    try testing.expectEqualStrings("~\\Projects", shown);
+    try testing.expectEqualStrings("C:\\Users\\me\\Projects", model.absolutePath(&back, shown, home).?);
+    try testing.expectEqualStrings("~", model.tildePath(&buf, "C:\\Users\\me", home));
+    try testing.expectEqualStrings("C:\\Users\\me", model.absolutePath(&back, "~", home).?);
+    // Another account whose name starts the same way is not under this home.
+    try testing.expectEqualStrings("C:\\Users\\meow\\x", model.tildePath(&buf, "C:\\Users\\meow\\x", home));
+    try testing.expectEqualStrings("C:\\Users\\meow", model.tildePath(&buf, "C:\\Users\\meow", home));
+    // The separator stays as the host wrote it.
+    try testing.expectEqualStrings("~/x", model.tildePath(&buf, "C:\\Users\\me/x", home));
+    try testing.expectEqualStrings("C:\\Users\\me/x", model.absolutePath(&back, "~/x", home).?);
+    try testing.expectEqualStrings("~\\x", model.tildePath(&buf, "C:/Users/me\\x", "C:/Users/me"));
+    // A home that ends in its separator reads as the same directory, both ways.
+    try testing.expectEqualStrings("~\\Projects", model.tildePath(&buf, "C:\\Users\\me\\Projects", "C:\\Users\\me\\"));
+    try testing.expectEqualStrings("C:\\Users\\me\\Projects", model.absolutePath(&back, "~\\Projects", "C:\\Users\\me\\").?);
+    // A share is a Windows home too.
+    try testing.expectEqualStrings("~\\src", model.tildePath(&buf, "\\\\srv\\home\\me\\src", "\\\\srv\\home\\me"));
+    try testing.expectEqualStrings("\\\\srv\\home\\me\\src", model.absolutePath(&back, "~\\src", "\\\\srv\\home\\me").?);
+    // A drive with no root after it is not a place to start in.
+    try testing.expect(model.absolutePath(&back, "~\\x", "C:") == null);
+}
+
+test "tildePath and absolutePath keep a backslash a POSIX home's name character (#670)" {
+    var buf: [64]u8 = undefined;
+    var back: [64]u8 = undefined;
+    try testing.expectEqualStrings("~/x", model.tildePath(&buf, "/home/me/x", "/home/me"));
+    try testing.expectEqualStrings("/home/me/x", model.absolutePath(&back, "~/x", "/home/me").?);
+    // `me\x` is a sibling of `me` on a POSIX host, and `~\x` names no directory there.
+    try testing.expectEqualStrings("/home/me\\x", model.tildePath(&buf, "/home/me\\x", "/home/me"));
+    try testing.expect(model.absolutePath(&back, "~\\x", "/home/me") == null);
+    // The root stays the root.
+    try testing.expectEqualStrings("/etc", model.tildePath(&buf, "/etc", "/"));
+}

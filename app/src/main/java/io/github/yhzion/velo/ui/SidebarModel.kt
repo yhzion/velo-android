@@ -7,6 +7,8 @@ import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.ui.theme.Feel
+import io.github.yhzion.velo.ui.theme.nerdFontIconRuns
+import io.github.yhzion.velo.ui.theme.withoutNerdFontIcons
 
 /**
  * What the sidebar lists under a remote, as pure functions of the core's state: one group per
@@ -19,7 +21,8 @@ enum class CloseControl { X, Swipe }
 
 /**
  * One tab of a session. [name] is the manual label, else the name someone gave the lead pane
- * (the tab's name follows its lead pane's, #665), else that pane's display title; [folder]
+ * (the tab's name follows its lead pane's, #665), else that pane's display title, without Nerd Font icons;
+ * [title] is the same with them, for the places that draw a title with them (#670). [folder]
  * is that pane's directory and [program] what it runs ("" when that is not known). [panes]
  * counts the panes the tab draws; [minimized] says it has more that are not drawn and still
  * run, how many is not known. [ownLabel] is the label the user gave ("" for the server's automatic
@@ -50,6 +53,8 @@ data class TabRow(
     val progress: Int? = null,
     /** A pane-only row must not inherit a reminder on the enclosing tab. */
     val pane: Boolean = false,
+    /** [name] with its Nerd Font icons, which only a title's text draws ([rememberTitleText]) (#670). */
+    val title: String = name,
 ) {
     /** The shown tab's row carries an X; any other row shows Rename and Close after a left swipe ([TabSwipeRules]). */
     val closeControl: CloseControl get() = if (shown) CloseControl.X else CloseControl.Swipe
@@ -118,8 +123,8 @@ private val CodexSpinner = Regex("""(?<!\S)[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\s
 private val CodexActionPrefix = Regex("""^(● )?\[ [.!] ] Action Required(?=\s|$)""")
 // omp's title starts with its π, its state (a braille spinner frame, ⁝ or >) and a Nerd Font
 // icon of the task, as in "π ⠼ <icon> ISSUE: ...". The sidebar draws omp's mark and the activity
-// in their own places, and the app's text font has no Nerd Font icons.
-private val OmpTitlePrefix = Regex("""^π\s+(?:[\u2800-\u28ff⁝⋮:>]\s+)?[\x{E000}-\x{F8FF}\x{F0000}-\x{10FFFD}]?\s*""")
+// in their own places; the icon stays in the row's title, drawn in the terminal's Nerd Font, and leaves its name (#670).
+private val OmpTitlePrefix = Regex("""^π\s+(?:[\u2800-\u28ff⁝⋮:>]\s+)?""")
 // OpenCode titles a session "OC | <session title>" and a plugin's screen "OC | <id>"; its home
 // screen is "OpenCode", which the program-name check already skips.
 private val OpenCodeTitlePrefix = Regex("""^OC \| """)
@@ -173,16 +178,22 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
     // Codex's OSC title includes the thread and any action-required prefix. The
     // structured title can instead name a task, even when that thread is available.
     val reported = statusTitle.singleLine()
-    val titles = if (agent == TabAgent.Codex) listOf(subject, reported) else listOf(reported, subject)
-    val topic = titles.firstOrNull {
-        it.isNotEmpty() && agent?.matchesProgramName(it) != true &&
-            (agent != TabAgent.Codex || !CodexActionPrefix.matches(it))
+    // The name with its Nerd Font icons is the row's title (#670). The name leaves them out, for the places that
+    // cannot draw them, and a text that is only icons gives way to the next, as an empty one does.
+    fun named(clean: (String) -> String): String {
+        val titles = (if (agent == TabAgent.Codex) listOf(subject, reported) else listOf(reported, subject)).map(clean)
+        val topic = titles.firstOrNull {
+            it.isNotEmpty() && agent?.matchesProgramName(it) != true &&
+                (agent != TabAgent.Codex || !CodexActionPrefix.matches(it))
+        }
+        return clean(own).ifEmpty { clean(paneLabel) }.ifEmpty { topic.orEmpty() }.ifEmpty { clean(statusSummary.singleLine()) }
+            .ifEmpty { titles.firstOrNull { it.isNotEmpty() }.orEmpty() }
+            .ifEmpty { agent?.label.orEmpty() }.ifEmpty { executable.takeUnless(VersionName::matches).orEmpty() }
+            // Only Rex's "shell" gets this far as a label: a given one named the row first ([paneLabel]).
+            .ifEmpty { title.takeIf { titleIsLabel }?.singleLine()?.let(::ownTabLabel)?.let(clean).orEmpty() }.ifEmpty { if (program.isEmpty() && !pane) "Tab" else "Terminal" }
     }
-    val name = own.ifEmpty { paneLabel }.ifEmpty { topic.orEmpty() }.ifEmpty { statusSummary.singleLine() }
-        .ifEmpty { titles.firstOrNull { it.isNotEmpty() }.orEmpty() }
-        .ifEmpty { agent?.label.orEmpty() }.ifEmpty { executable.takeUnless(VersionName::matches).orEmpty() }
-        // Only Rex's "shell" gets this far as a label: a given one named the row first ([paneLabel]).
-        .ifEmpty { title.takeIf { titleIsLabel }?.singleLine()?.let(::ownTabLabel).orEmpty() }.ifEmpty { if (program.isEmpty() && !pane) "Tab" else "Terminal" }
+    val display = named { it }
+    val name = if (nerdFontIconRuns(display).isEmpty()) display else named(::withoutNerdFontIcons)
     val mark = when (activity) {
         "working" -> TabIndicator.Working
         "blocked" -> blockedIndicator(kind)
@@ -195,7 +206,7 @@ private fun TabInfo.derivedRow(session: String, shown: Boolean, pane: Boolean, o
         }
     }
     return TabRow(session, id, name, cwd, hint, program, panes, minimized, activity, own, shown,
-        since, mark, block, terminalBlocks, kind, others, progress, pane)
+        since, mark, block, terminalBlocks, kind, others, progress, pane, display)
 }
 
 /** What names a pane's program: its [icon] hint, else its [program]'s file name; null when neither says. */

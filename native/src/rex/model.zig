@@ -993,12 +993,15 @@ fn activeWindow(view: ?*const View) ?*const Window {
     return if (v.windows.len > 0) &v.windows[0] else null;
 }
 
-/// `path` with a leading `home` written as `~`, the way a shell prompt shows it. The
-/// result is `path` itself or lives in `buf`.
+/// `path` with a leading `home` written as `~`, the way a shell prompt shows it: `~/…` on
+/// a POSIX host, and `~\…` on Windows, where the home is `C:\Users\me` (#670). The
+/// separator after the home is kept as the host wrote it. The result is `path` itself or
+/// lives in `buf`.
 pub fn tildePath(buf: []u8, path: []const u8, home: []const u8) []const u8 {
-    if (home.len < 2 or !std.mem.startsWith(u8, path, home)) return path;
-    const rest = path[home.len..];
-    if (rest.len > 0 and rest[0] != '/') return path;
+    const dir = homeDir(home);
+    if (dir.len < 2 or !std.mem.startsWith(u8, path, dir)) return path;
+    const rest = path[dir.len..];
+    if (rest.len > 0 and !separates(rest[0], dir)) return path;
     if (rest.len + 1 > buf.len) return path;
     buf[0] = '~';
     @memcpy(buf[1 .. 1 + rest.len], rest);
@@ -1006,18 +1009,44 @@ pub fn tildePath(buf: []u8, path: []const u8, home: []const u8) []const u8 {
 }
 
 /// The inverse of `tildePath`: `path` with a leading `~` read as `home`. A path that is
-/// empty, that is not `~` or `~/…`, or whose `home` is not an absolute path, has no form
-/// the server can start in, and gives null. The result is `path` itself or lives in `buf`.
+/// empty, that is not `~`, `~/…` or (on a Windows home) `~\…`, or whose `home` is not an
+/// absolute path, has no form the server can start in, and gives null. The result is
+/// `path` itself or lives in `buf`.
 pub fn absolutePath(buf: []u8, path: []const u8, home: []const u8) ?[]const u8 {
     if (path.len == 0) return null;
     if (path[0] != '~') return path;
     const rest = path[1..];
-    if (rest.len > 0 and rest[0] != '/') return null;
-    if (home.len == 0 or home[0] != '/') return null;
-    if (home.len + rest.len > buf.len) return null;
-    @memcpy(buf[0..home.len], home);
-    @memcpy(buf[home.len..][0..rest.len], rest);
-    return buf[0 .. home.len + rest.len];
+    const dir = homeDir(home);
+    if (rest.len > 0 and !separates(rest[0], dir)) return null;
+    if (!absoluteDir(dir)) return null;
+    if (dir.len + rest.len > buf.len) return null;
+    @memcpy(buf[0..dir.len], dir);
+    @memcpy(buf[dir.len..][0..rest.len], rest);
+    return buf[0 .. dir.len + rest.len];
+}
+
+/// Whether `path` is a Windows path: a drive (`C:`) or a share (`\\server`).
+fn windowsPath(path: []const u8) bool {
+    return (path.len >= 2 and path[1] == ':' and std.ascii.isAlphabetic(path[0])) or std.mem.startsWith(u8, path, "\\\\");
+}
+
+/// Whether `c` separates directories under `home`: `/`, and `\` too on a Windows home. On a
+/// POSIX host `\` is a character of a name.
+fn separates(c: u8, home: []const u8) bool {
+    return c == '/' or (c == '\\' and windowsPath(home));
+}
+
+/// `home` without a separator it ends in, unless that separator is the root's (`/`, `C:\`).
+fn homeDir(home: []const u8) []const u8 {
+    if (home.len < 2 or !separates(home[home.len - 1], home) or home[home.len - 2] == ':') return home;
+    return home[0 .. home.len - 1];
+}
+
+/// Whether `dir` names a directory from a root: `/…`, `C:\…`, `C:/…` or `\\server\…`.
+fn absoluteDir(dir: []const u8) bool {
+    if (dir.len == 0) return false;
+    if (dir[0] == '/' or std.mem.startsWith(u8, dir, "\\\\")) return true;
+    return windowsPath(dir) and dir.len >= 3 and separates(dir[2], dir);
 }
 
 /// The directory a `com.superlogical.terminal.pwd` answer names, as an absolute path. The
