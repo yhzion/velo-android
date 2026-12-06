@@ -38,35 +38,57 @@ class UndoCloseTest {
         assertEquals("Undo Close", UndoCloseCommand)
     }
 
-    @Test fun theChordIsTakenOnlyWhileAnUndoCanBeAskedFor() {
-        assertTrue(undoCloseChord(accepting = true, overlayOpen = false, connected = true, available = true))
-        // Nothing held for an undo, an overlay open, the remote down, or a workspace that takes no keys: Z is not claimed.
-        assertFalse(undoCloseChord(accepting = true, overlayOpen = false, connected = true, available = false))
-        assertFalse(undoCloseChord(accepting = true, overlayOpen = true, connected = true, available = true))
-        assertFalse(undoCloseChord(accepting = true, overlayOpen = false, connected = false, available = true))
-        assertFalse(undoCloseChord(accepting = false, overlayOpen = false, connected = true, available = true))
+    @Test fun theChordNeedsAnOfferAndAnUncoveredConnection() {
+        assertTrue(undoCloseChord(overlayOpen = false, connected = true, available = true))
+        assertFalse(undoCloseChord(overlayOpen = false, connected = true, available = false))
+        assertFalse(undoCloseChord(overlayOpen = true, connected = true, available = true))
+        assertFalse(undoCloseChord(overlayOpen = false, connected = false, available = true))
     }
 
-    @Test fun onlyTheLatestCloseCanSendUndoOrDismissItsNotice() {
+    @Test fun rejectedLastPaneLeavesTheOriginalOfferAndStaleStateNeverEnablesTheReplacement() {
+        val offers = CloseOffers<Any>()
+        val conn = Any()
+        val a = offers.closed(conn, 11, "A")!!
+        offers.settled(conn, 11, 11, 11)
+        assertEquals(null, offers.closed(conn, 0, "B"))
+        assertEquals(a, offers.offered(conn, 11))
+        val b = offers.closed(conn, 12, "B")!!
+        assertEquals(null, offers.offered(conn, 11)) // Main thread hasn't received B's state yet.
+        val sent = mutableListOf<Long>()
+        fun send(owner: Any, id: Long) { assertEquals(conn, owner); sent += id }
+        offers.settled(conn, 12, 12, 12)
+        offers.undo(a, 12, ::send)
+        offers.undo(b, 11, ::send)
+        assertEquals(b, offers.offered(conn, 12))
+        offers.undo(b, 12, ::send)
+        offers.undo(b, 12, ::send)
+        assertEquals(listOf(12L), sent)
+    }
+
+    @Test fun serverRefusalRestoresOnlyTheConfirmedPredecessor() {
+        val offers = CloseOffers<Any>()
+        val owner = Any()
+        val a = offers.closed(owner, 8, "A")!!
+        offers.closed(owner, 9, "B")
+        offers.settled(owner, 8, 8, 8) // Delayed state from before B was sent.
+        assertEquals(null, offers.offered(owner, 8))
+        assertEquals(null, offers.offered(owner, 9))
+        offers.settled(owner, 9, 8, 8)
+        assertEquals(a, offers.offered(owner, 8))
+        assertEquals(null, offers.offered(owner, 9))
+    }
+
+    @Test fun aNewRemoteWithTheSameReceiptSupersedesTheFirst() {
         val offers = CloseOffers<Any>()
         val a = Any()
         val b = Any()
-        val sent = mutableListOf<Any>()
-        offers.closed(a, "first")
-        val old = offers.notice!!
-        offers.closed(b, "second")
-        val current = offers.notice!!
-        assertEquals(null, offers.offered(a, true)) // Even if A's server still holds its last close.
-        offers.undo(old, true, sent::add)
-        offers.dismiss(old)
-        assertEquals(current, offers.notice)
-        offers.dismiss(current) // Timeout hides the button, not the palette action.
-        assertEquals(current, offers.offered(b, true))
-        assertEquals(null, offers.offered(b, false))
-        offers.undo(current, false, sent::add)
-        offers.undo(current, true, sent::add)
-        offers.undo(current, true, sent::add)
-        assertEquals(listOf(b), sent)
+        val old = offers.closed(a, 1, "first")!!
+        offers.settled(a, 1, 1, 1)
+        val current = offers.closed(b, 1, "second")!!
+        assertEquals(null, offers.offered(a, 1))
+        offers.undo(old, 1) { _, _ -> error("undo on previous remote") }
+        offers.settled(b, 1, 1, 1)
+        assertEquals(current, offers.offered(b, 1))
     }
 
     @Test fun shortcutReleaseCannotUndoOnANewOwnerAndAnUnavailablePressPassesThrough() {

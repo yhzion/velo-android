@@ -271,6 +271,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jcl
     self.core.requestState();
 }
 
+/// retireCloses(core: Long): Long
+export fn Java_io_github_yhzion_velo_core_VeloCore_retireCloses(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    return @intCast(self.core.retireCloses());
+}
+
 /// destroy(core: Long)
 export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
@@ -290,17 +296,17 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
     self.core.selectSession(session_text.bytes);
 }
 
-/// command(core: Long, json: String)
+/// command(core: Long, json: String): Long (the undoable close queued, else zero)
 export fn Java_io_github_yhzion_velo_core_VeloCore_command(
     env: Env,
     _: c.jclass,
     handle: c.jlong,
     json: c.jstring,
-) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const json_text = Text.init(env, json) orelse return;
+) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    const json_text = Text.init(env, json) orelse return 0;
     defer json_text.deinit();
-    self.core.command(json_text.bytes);
+    return @intCast(self.core.commandWithReceipt(json_text.bytes));
 }
 
 /// sendText(core: Long, block: String, text: String)

@@ -3,6 +3,7 @@ package io.github.yhzion.velo.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,31 +20,43 @@ internal const val UndoCloseCommand = "Undo Close"
  * A close a person made, for the notice that offers [UndoCloseCommand] (#631): on the remote of [conn], whose state
  * says whether the undo can still be asked for, in the words [text] names what was closed.
  */
-internal class ClosedNotice<C : Any>(val conn: C, val text: String)
+internal class ClosedNotice<C : Any>(val conn: C, val request: Long, val text: String)
 
 /** Dismissing the notice doesn't expire the palette action. Both still belong to one close. */
 internal class CloseOffers<C : Any> {
-    private var latest by mutableStateOf<ClosedNotice<C>?>(null)
-    var notice by mutableStateOf<ClosedNotice<C>?>(null)
-        private set
+    // Send order across remotes. Only the last entry can be offered; unresolved receipts
+    // keep earlier names suspended until Core publishes the result for this batch of closes.
+    private val candidates = mutableStateListOf<ClosedNotice<C>>()
+    private var confirmed by mutableStateOf<ClosedNotice<C>?>(null)
 
-    fun closed(owner: C, text: String) {
-        latest = ClosedNotice(owner, text)
-        notice = latest
+    fun closed(owner: C, request: Long, text: String): ClosedNotice<C>? {
+        if (request == 0L) return null
+        return ClosedNotice(owner, request, text).also(candidates::add)
     }
 
-    fun offered(owner: C, available: Boolean) = latest?.takeIf { available && it.conn === owner }
-
-    fun dismiss(shown: ClosedNotice<C>) {
-        if (notice === shown) notice = null
+    fun settled(owner: C, through: Long, held: Long, succeeded: Long) {
+        // Retire every older app-wide offer before dropping expired/disconnected local receipts.
+        // The snapshot that first tells us B succeeded may already say B can no longer be undone.
+        val winner = candidates.indexOfFirst { it.conn === owner && it.request == succeeded }
+        if (winner >= 0) {
+            confirmed = candidates[winner]
+            if (winner > 0) candidates.removeRange(0, winner)
+        }
+        candidates.removeAll { it.conn === owner && it.request <= through && it.request != held }
+        if (confirmed?.conn === owner && confirmed !in candidates) confirmed = null
     }
 
-    fun undo(offer: ClosedNotice<C>, available: Boolean, send: (C) -> Unit) {
-        if (offer !== latest || !available) return
-        latest = null
-        dismiss(offer)
-        send(offer.conn)
+    fun offered(owner: C, request: Long) = confirmed?.takeIf {
+        it === candidates.lastOrNull() && it.conn === owner && it.request == request
     }
+
+    fun undo(offer: ClosedNotice<C>, request: Long, send: (C, Long) -> Unit) {
+        if (offered(offer.conn, request) !== offer) return
+        candidates.clear()
+        confirmed = null
+        send(offer.conn, request)
+    }
+
 }
 
 /**
@@ -65,16 +78,16 @@ private fun named(name: String?, unnamed: String = "tab"): String = name?.takeIf
 /**
  * The notice after a person closed something (#631), "Closed “name”." with Undo Close, in the shape of a move's
  * notice ([NoticeRow]). It shows once the remote's state says the server holds what was closed
- * ([UiState.undoCloseAvailable]); if the state does not say so within [LandWaitMillis], the close was not made and
- * nothing is shown. It then stays [UndoNoticeMillis] (longer with the accessibility timeout setting), until the state
+ * ([UiState.undoCloseId]); if the matching state does not arrive within [LandWaitMillis], nothing is shown.
+ * It stays [UndoNoticeMillis] (longer with the accessibility timeout setting), until the state
  * says nothing is held any more (the hold ended, or the undo was asked for elsewhere), or until the next close, which
  * replaces [notice]. Undo Close asks for it back once, on the remote it was closed on, and hides the notice.
  */
 @Composable
-internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, modifier: Modifier = Modifier) {
-    val notice = offers.notice ?: return
+internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, notice: ClosedNotice<HostConnection>?, dismiss: (ClosedNotice<HostConnection>) -> Unit, modifier: Modifier = Modifier) {
+    if (notice == null) return
     var held by remember(notice) { mutableStateOf(false) }
-    val available = notice.conn.connected && notice.conn.steady.undoCloseAvailable
+    val available = notice.conn.connected && offers.offered(notice.conn, notice.conn.steady.undoCloseId) === notice
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(notice, available) {
         if (available) {
@@ -83,10 +96,10 @@ internal fun UndoCloseNotice(offers: CloseOffers<HostConnection>, modifier: Modi
         } else if (!held) {
             delay(LandWaitMillis)
         }
-        offers.dismiss(notice)
+        dismiss(notice)
     }
     if (!available) return
     NoticeRow(modifier, notice.text, UndoCloseCommand) {
-        offers.undo(notice, notice.conn.connected && notice.conn.state.undoCloseAvailable) { it.op("undoClose") }
+        if (notice.conn.connected) offers.undo(notice, notice.conn.state.undoCloseId) { c, id -> c.op("undoClose", "request" to id) }
     }
 }

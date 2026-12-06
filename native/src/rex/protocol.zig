@@ -1200,7 +1200,7 @@ pub const Intent = union(enum) {
     transfer_window: struct { session: Id, window: Id, to: Id },
     close_session: Id,
     /// Ask the server for the last close a person made on this connection back (#631).
-    undo_close,
+    undo_close: u64,
     rename_session: struct { session: Id, label: []const u8 },
     rename_window: struct { session: Id, window: Id, label: []const u8 },
     send_text: struct { block: Id, text: []const u8 },
@@ -1252,7 +1252,7 @@ pub const UndoMove = union(enum) {
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
 /// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
-/// closeSession{session}, undoClose,
+/// closeSession{session}, undoClose{request},
 /// closeLastPane{session,window,block},
 /// renameSession{session,label}, renameWindow{session,window,label},
 /// sendText{block,text}, paste{block,text,confirmed?}, setting{key,value},
@@ -1390,7 +1390,11 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
             .before = model.str(model.get(root, "before")),
         } },
         .closeSession => return .{ .close_session = session orelse return .unknown },
-        .undoClose => return .undo_close,
+        .undoClose => {
+            const id = model.int(model.get(root, "request")) orelse return .unknown;
+            if (id <= 0) return .unknown;
+            return .{ .undo_close = @intCast(id) };
+        },
         .renameSession => return .{ .rename_session = .{
             .session = session orelse return .unknown,
             .label = model.str(model.get(root, "label")) orelse return .unknown,

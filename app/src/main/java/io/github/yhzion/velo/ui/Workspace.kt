@@ -315,7 +315,8 @@ internal fun Workspace(
         return taken
     }
 
-    val closeOffers = remember { CloseOffers<HostConnection>() }
+    val closeOffers = app.closeOffers
+    var closeNotice by remember { mutableStateOf<ClosedNotice<HostConnection>?>(null) }
 
     /**
      * Close [target] on [c] now. The server keeps what was closed for Undo Close, which [closeOffers] offers while
@@ -328,20 +329,21 @@ internal fun Workspace(
         // Named while the state still holds what closes.
         val noticeText = closedNoticeText(c.state, target)
         val seen = closeChangesThePanes(c.state, active = c === conn, target)
-        when (target) {
+        val receipt = when (target) {
             is CloseTarget.Pane -> c.op("close", "block" to target.block)
             is CloseTarget.LastPane -> c.op("closeLastPane", "session" to target.session, "window" to target.tab, "block" to target.block)
             is CloseTarget.Tab -> c.op("closeWindow", "session" to target.session, "window" to target.tab)
             is CloseTarget.Session -> c.op("closeSession", "session" to target.session)
         }
-        closeOffers.closed(c, noticeText)
+        closeOffers.closed(c, receipt, noticeText)?.let { closeNotice = it }
         if (seen) showing {}()
     }
 
     // Read the owner and capability at dispatch, not at the last composition.
-    fun activeUndo() = closeOffers.offered(conn, app.active === conn && app.removed == null && conn.connected && conn.state.undoCloseAvailable)
+    fun activeCloseId() = if (app.active === conn && app.removed == null && conn.connected) conn.state.undoCloseId else 0L
+    fun activeUndo() = closeOffers.offered(conn, activeCloseId())
     fun undoClose(offer: ClosedNotice<HostConnection>) {
-        closeOffers.undo(offer, activeUndo() === offer) { it.op("undoClose") }
+        if (offer.conn === conn) closeOffers.undo(offer, activeCloseId()) { c, id -> c.op("undoClose", "request" to id) }
     }
     fun askToClose(target: CloseTarget) {
         if (closeQuestion(conn.state, target) != null) confirm = Confirm(conn, target)
@@ -761,7 +763,7 @@ internal fun Workspace(
         // not claimed, and Z follows its usual route.
         input.onUndoCloseShortcut = {
             val offer = activeUndo()
-            if (undoCloseChord(canAcceptInput, overlayOpen || settingsOpen, conn.connected, offer != null) && offer != null)
+            if (undoCloseChord(overlayOpen || settingsOpen || panesHidden, conn.connected, offer != null) && offer != null)
                 offer to { undoClose(offer) } else null
         }
         input.onPasteQuestion = { keyboardPaste = it }
@@ -1199,7 +1201,7 @@ internal fun Workspace(
             PaneNotices({ paneBox.value }, { if (keyBarShown) keyBarBox.value else null }, sizes.overlayPadding, sizes.gap,
                 lift = noticeLift(hasMinimized, corner, MinimizedCapsuleHeight, sizes.gap), modifier = Modifier.matchParentSize()) {
                 UndoNotice(conn, moveNotice, onDone = { moveNotice = null })
-                UndoCloseNotice(closeOffers)
+                UndoCloseNotice(closeOffers, closeNotice, dismiss = { if (closeNotice === it) closeNotice = null })
                 // These two wait behind newer notices where the row has no room (#192); the Undo never does.
                 UploadToast(conn, heard, waits = true)
                 ErrorNotice(conn, text = ::noticeText, heard = heard, waits = true)
@@ -1298,7 +1300,7 @@ internal fun Workspace(
                     },
                     onOpen = { overview.openWheel(windows.map { it.slot })?.let { drumWindows(it, windows) } },
                     onTurn = overview::turnWheel,
-                    onPick = { w -> overview.pickWheel(w.slot, select = w.id != state.window) },
+                    onPick = { w -> overview.pickWheel(w.slot, select = true) },
                     // A screen reader's step shows the window at once: a tab of the shown session as before, another one
                     // with its session and its remote ([OverviewState.land]).
                     onSelect = { w ->

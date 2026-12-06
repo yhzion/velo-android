@@ -366,6 +366,7 @@ class AppController(
     /** Whether a remote's Rex server is older than the latest Stable (#620): the core's (`native/src/rex/ServerVersion.zig`); a JVM test passes its own. */
     serverVersionRules: ServerVersionRules = NativeServerVersionRules,
 ) {
+    internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
     // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it runs on
@@ -589,6 +590,7 @@ class AppController(
                 }
             },
             onForwardsChanged = ::updateBackground,
+            onCloseSettled = closeOffers::settled,
             onServerSaid = { state -> rexServers.seen(remote.id, state, System.currentTimeMillis()) },
             updateActivityTargets = update@{ conn, state ->
                 val targets = activityTargets.update(state.sessions) ?: return@update

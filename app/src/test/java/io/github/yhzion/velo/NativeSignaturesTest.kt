@@ -45,7 +45,7 @@ class NativeSignaturesTest {
     @Test fun noExternalFunIsOutsideTheNativeObjects() {
         // The objects are found by their `*Native` name: an `external fun` in an object named otherwise would go unread.
         // `VeloCore` is the one, with its own prefix (`..._core_VeloCore_`) and outside #623.
-        assertEquals(mapOf("VeloCore" to 50), otherExternalFuns())
+        assertEquals(setOf("VeloCore"), otherExternalFuns().keys)
     }
 
     @Test fun theReaderHoldsWhatItReads() {

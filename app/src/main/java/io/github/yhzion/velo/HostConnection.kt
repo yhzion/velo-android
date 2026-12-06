@@ -97,6 +97,7 @@ class HostConnection(
     private val onForwardsChanged: () -> Unit = {},
     /** The server said what it runs (#620), and the state while connected and as the link goes down: on the main thread. */
     private val onServerSaid: (UiState) -> Unit = {},
+    private val onCloseSettled: (HostConnection, Long, Long, Long) -> Unit = { _, _, _, _ -> },
 ) : CoreListener, RemoteLink, BlockStreams {
     private val main = Handler(Looper.getMainLooper())
     private var waiting = waitForNode
@@ -333,8 +334,9 @@ class HostConnection(
         VeloCore.selectSession(core, id)
     }
 
-    fun op(op: String, vararg args: Pair<String, Any?>) {
-        if (destroyed) return
+    /** Returns the request ID only when this command queued an undoable close, otherwise zero. */
+    fun op(op: String, vararg args: Pair<String, Any?>): Long {
+        if (destroyed) return 0
         val json = buildJsonObject {
             put("op", op)
             for ((k, v) in args) when (v) {
@@ -347,7 +349,7 @@ class HostConnection(
             }
         }
         if (env.logSelections && (op == "focus" || op == "selectWindow")) Log.d(SELECTION_LOG, "op=$op connected=$connected")
-        VeloCore.command(core, json.toString())
+        return VeloCore.command(core, json.toString())
     }
 
     fun setting(key: String, value: Any) = op("setting", "key" to key, "value" to value)
@@ -759,6 +761,7 @@ class HostConnection(
         for (wanted in streams.sent) VeloCore.paneSurface(core, wanted.block, null, 0, 0)
         invalidateComposer()
         destroyed = true
+        onCloseSettled(this, Long.MAX_VALUE, 0L, VeloCore.retireCloses(core))
         val forwarded = state.forwards.isNotEmpty()
         publish(UiState(), UiState().steady())
         // The core ends the forwards as it goes.
@@ -802,6 +805,9 @@ class HostConnection(
         val serverSaid = next.serverVersion != null && (next.serverVersion != state.serverVersion ||
             next.serverCommit != state.serverCommit || next.serverApiRevision != state.serverApiRevision || next.serverPlatform != state.serverPlatform)
         if (next.focused != state.focused || next.window != state.window || next.session != state.session) focusMoves++
+        if (next.confirmedCloseId != state.confirmedCloseId || next.settledCloseId != state.settledCloseId || next.undoCloseId != state.undoCloseId) {
+            onCloseSettled(this, next.settledCloseId, next.undoCloseId, next.confirmedCloseId)
+        }
         publish(next, if (waiting) next.steady() else delivery.steady)
         if (connected) updateActivityTargets(this, next)
         if (connected) noteActivity()

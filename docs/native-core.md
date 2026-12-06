@@ -704,21 +704,30 @@ Behaviour:
   `protocol.CloseHold.negotiated` to request a 60-second hold when supported. The server keeps the programs
   running outside the view. `client.undo_close` on the same control connection restores the original IDs.
   The closes the core makes itself stay final with the plain builders: a forward's tunnel block, the
-  sweep, and a dock tab's temporary anchor. The core keeps the last such close (`Core.kept_close`) and
-  writes `undoCloseAvailable` in the state's scalars (after `canTransferWindow`): true from the moment
-  the close is queued, false again when the undo was sent, when the close or the undo is answered with
-  an error (`not_found`: nothing is held, and nothing is said), when each block the server held sent
+  sweep, and a dock tab's temporary anchor. Sending an undoable close suspends every Undo on that
+  connection until its outstanding closes settle. Only a successful close replaces the previous hold;
+  a refused close leaves it available if it has not expired, been consumed or otherwise ended.
+  `undoCloseId` is the confirmed, actionable request (zero if none); `undoCloseAvailable` reflects it.
+  `settledCloseId` identifies the last queued close once all closes through it have settled, even if
+  that close failed. `confirmedCloseId` records the latest successful close independently of either
+  field, including while a newer close waits and after the link drops. Android uses that success
+  to discard superseded offers across remotes before removing a disconnected owner's receipts.
+  IDs on different cores are never compared numerically: app-wide order is the order of user closes.
+  Undo stops being available when sent, when each block the server held sent
   `block_closed` (at the end of the hold; a tab's blocks are taken from the view the core holds for its
   session), when their session is destroyed (a session kept for an undo is destroyed to every client all
   the same, so its own event ends nothing), and when the link ends (`clearLink`: a new connection's
   history is empty). A destroyed session sends no `block_closed`, nor does a tab whose blocks the core
   does not know: a kept close also ends `undo_hold_ms` (61 s) after it was queued, the writer waking
   once for it (`Core.watchLink`).
-  - `{"op":"undoClose"}` sends `client.undo_close` with `{}` and offers nothing from then on, whatever the
-    answer (there is no redo). A successful answer names the session, window and block that came back.
+  - Android gets the ID of the close queued by its command synchronously (zero if none), not from a
+    possibly older state delivery. Its app-wide offer matches both connection and ID; leaving the
+    workspace only dismisses the notice. `{"op":"undoClose","request":42}` asks for close 42 only if
+    it is still held under the core lock. The ID is local: `client.undo_close` still sends `{}`. The
+    offer is consumed once (there is no redo). A successful answer names the session, window and block that came back.
     A destroyed session comes back attached to no client, and at revision 22 no event says it is back: the
     core asks for the list again, whose answer attaches it, and shows it again when it was the session
-    shown and the person chose no other session since (`Core.explicit_selects`, `Core.undo_show`). The
+    shown and the person chose no session or tab since (`Core.explicit_selects`, `Core.undo_show`). The
     request's pending entry (`UndoAsk`) carries all of that itself: a close made after the undo was
     asked for replaces the kept one, and the answer leaves that one as it is, on success and on error.
     A returned pane's data stream opens again as any view change opens one

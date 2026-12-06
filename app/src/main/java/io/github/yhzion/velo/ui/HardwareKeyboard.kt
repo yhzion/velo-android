@@ -59,11 +59,11 @@ internal fun movePaneChord(
 
 /**
  * Whether the app takes Ctrl+Shift+Z to undo the last close (#631). When this is false the chord is not claimed, so Z
- * goes on to the terminal like any other key. The app takes it only while the workspace takes keys ([accepting]), no
- * overlay is open, the remote is [connected], and [available] is what the state says (`undoCloseAvailable`).
+ * goes on to the terminal like any other key. Undo needs a matching offer, not an input pane: closing the last
+ * session leaves none. Overlays still own their keys.
  */
-internal fun undoCloseChord(accepting: Boolean, overlayOpen: Boolean, connected: Boolean, available: Boolean): Boolean =
-    accepting && !overlayOpen && connected && available
+internal fun undoCloseChord(overlayOpen: Boolean, connected: Boolean, available: Boolean): Boolean =
+    !overlayOpen && connected && available
 
 /** Tracks the local F10 shortcut while the workspace offers it. */
 internal class PaneMenuShortcut {
