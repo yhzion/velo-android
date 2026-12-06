@@ -89,7 +89,9 @@ run separately in Kotlin.
 - Stream: Ghostty snapshot, then program output with Rex APCs
   `ESC _ rex1;<nonce>;<json> ESC \` (`resize`, `theme`, `child_exited`). APCs with another
   nonce are program output.
-- Full protocol reference: `GET https://rex.example.ts.net/llms.txt` (API revision 18).
+- Full protocol reference: `GET https://rex.example.ts.net/llms.txt`, which describes the server's own API revision
+  (31 on 1.0.x servers, 37 on 1.0.2-preview.1). Velo announces 37 (`protocol.api_revision`) and the connection runs at
+  the lower of the two ([native-core.md](native-core.md#the-announced-control-api-revision-626)).
 - Move to Session uses [`session.transfer_window`](https://www.superlogical.com/rex/docs/reference/api#sessiontransfer_window), first shipped in [server preview.24](https://dl.superlogical.com/public/changelog/server/0.1.0-preview.24.json). It requires **negotiated** revision 22; a newer server still refuses it on a revision-21 connection.
 
 ## JNI contract
