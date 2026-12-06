@@ -2148,12 +2148,13 @@ pub const Core = struct {
     }
 
     /// The box `layer` is drawn at in `view` instead of the view's, at `now`: the one this
-    /// device asked in the view's session, while the view is not as new as its answer and
-    /// the answer is not lost. A refusal, or anything else that ends the box
-    /// (`askedOver`), has taken it away already.
+    /// device asked in the view's session, unless its answer is lost. Revisions are each
+    /// session's own, so another session's view is drawn as it is. A view of the session as
+    /// new as the answer, a refusal, or anything else that ends the box (`askedOver`), has
+    /// taken it away already.
     fn drawnBox(self: *const Core, view: *const model.View, layer: []const u8, now: i64) ?[4]f64 {
         const kept = self.asked.get(layer) orelse return null;
-        if (kept.wait.lost(now) or kept.wait.shown(view.revision)) return null;
+        if (kept.wait.lost(now)) return null;
         if (!std.mem.eql(u8, kept.session, view.session)) return null;
         return kept.next orelse kept.bounds;
     }
@@ -2187,7 +2188,6 @@ pub const Core = struct {
             self.gpa.free(kv.key_ptr.*);
             self.gpa.free(kv.value_ptr.session);
         }
-        if (self.asked.count() > 0) self.dirty = true;
         self.asked.clearRetainingCapacity();
     }
 

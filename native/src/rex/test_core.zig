@@ -10959,6 +10959,23 @@ test "a layer moved on its session is drawn at the box asked while its request i
     try testing.expectEqual(0, recorder.errors.items.len);
 }
 
+test "a layer whose tab went to the session shown is drawn at that session's box while a move of the other is on its way (#675)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try stashView(&recorder, stash_tiled_a ++ "," ++ float_f_b);
+    defer core.destroy();
+    core.command(move_f);
+    try showSessionB(core);
+    // Revisions are each session's own: session:b's view is drawn as it is, the move of session:a on its way or not.
+    try layerWentToB(core, "5", "0.3,0.3,0.6,0.6");
+    try testing.expectEqual(1, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.3, 0.3, 0.6, 0.6 });
+    try answerBox(core, "[0.05,0.25,0.7,0.7]", "{\"revision\":6}");
+    try testing.expectEqual(0, askedBoxes(core));
+    try expectDrawnF(&recorder, .{ 0.3, 0.3, 0.6, 0.6 });
+    try testing.expectEqual(0, recorder.errors.items.len);
+}
+
 test "the panes of a layer with a split are drawn in the box asked, each where it is in the layer (#675)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
