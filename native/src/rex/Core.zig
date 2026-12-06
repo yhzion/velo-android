@@ -136,6 +136,11 @@ pub const Host = struct { // implemented by jni.zig (and by probe.zig / tests)
     onState: *const fn (ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void,
     onPaneReport: ?*const fn (ctx: *anyopaque, json: []const u8) void = null,
     onPaneWrite: ?*const fn (ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, message: []const u8) void = null,
+    /// A session, or a tab of one, that the server made for this phone's `newSession`, or `newWindow`, intent
+    /// (#634): its id as the answer named it, and the number `tag` the intent was sent with (null when it had
+    /// none). `window` is "" for a session. Told before the state that shows it; a tab made for any other
+    /// purpose (a pane moved out to one) is not told.
+    onCreated: ?*const fn (ctx: *anyopaque, session: []const u8, window: []const u8, tag: ?i64) void = null,
     /// The answer to the `paneScreen` intent `tag`: the last lines of the pane's text
     /// (`screenTail`), "" when they could not be read.
     onPaneScreen: ?*const fn (ctx: *anyopaque, tag: []const u8, text: []const u8) void = null,
@@ -709,8 +714,9 @@ const Pending = union(enum) {
     attach: []u8,
     /// `session.focus_window` of the tab in `Core.picked` with this serial.
     focus_picked: u64,
-    /// Whether to show the created session when the answer arrives.
-    create_session: bool,
+    /// The created session: whether to show it when the answer arrives, and the number the intent was sent with
+    /// (`Host.onCreated`).
+    create_session: struct { show: bool, tag: ?i64 },
     /// Entry serial.
     ticket: u64,
     /// Entry serial.
@@ -754,8 +760,11 @@ const Pending = union(enum) {
     float_sent,
     /// `com.superlogical.terminal.pwd` of the focused pane before `session.new_window` makes
     /// a tab there. `cwd` is the directory the pane's tab shows, sent when the answer names
-    /// none. Owned.
-    new_tab_pwd: struct { session: []u8, cwd: []u8 },
+    /// none; `tag` is the number the intent was sent with. Owned.
+    new_tab_pwd: struct { session: []u8, cwd: []u8, tag: ?i64 },
+    /// `session.new_window` of the intent `newWindow`: the tab it makes is told to the app by the id its answer
+    /// names, for the number `tag` the intent was sent with (`Host.onCreated`). Owned.
+    new_tab: struct { session: []u8, tag: ?i64 },
     dock_tab_created,
     dock_tab_moved,
     /// The `block.close` of a dock tab's temporary anchor, as `close`. Its revision counts
@@ -1156,6 +1165,9 @@ const Note = union(enum) {
     err: struct { code: []u8, message: []u8, fix: []u8 },
     /// The call of a request the host opens (the first `call_len` bytes), then its `UrlOpen.handoff`.
     url_open: struct { text: []u8, call_len: usize },
+    /// A session, or a tab, made for a `newSession` or `newWindow` intent: its id, then the tab's ("" for a session),
+    /// and the number the intent was sent with.
+    created: struct { text: []u8, session_len: usize, tag: ?i64 },
 };
 
 extern "android" fn ANativeWindow_release(window: *anyopaque) void;
@@ -1619,7 +1631,7 @@ pub const Core = struct {
             .park => {
                 var pending = self.pending.valueIterator();
                 while (pending.next()) |p| {
-                    if (p.* == .create_session) p.create_session = false;
+                    if (p.* == .create_session) p.create_session.show = false;
                 }
                 self.auto_pick = false;
                 // Parked: with no session selected the only panes and streams left are
@@ -1693,7 +1705,7 @@ pub const Core = struct {
             .new_session => |s| {
                 if (!self.ready) return self.noteError("not_connected", "not connected to the server");
                 const payload = protocol.createSession(gpa, s.label) catch return;
-                _ = self.sendRequest(protocol.methods.createSession, payload, .{ .create_session = true });
+                _ = self.sendRequest(protocol.methods.createSession, payload, .{ .create_session = .{ .show = true, .tag = s.tag } });
             },
             .new_window => |n| {
                 // Read first: selecting a followed session ends its follow and its leads.
@@ -1702,7 +1714,7 @@ pub const Core = struct {
                 const cwd = if (focused) |block| self.newTabCwd(block, &buf) else null;
                 if (self.sessionFor(n.session)) |session| {
                     // A pane the core does not know gets its tab at once, in the home directory.
-                    if (focused) |block| self.askNewTab(session, block, cwd) else self.sendCommand(protocol.methods.newWindow, protocol.newWindow(gpa, session, null));
+                    if (focused) |block| self.askNewTab(session, block, cwd, n.tag) else self.sendNewTab(session, null, n.tag);
                 }
             },
             // Sent with the `session.view` that showing another session asks, not after its
@@ -2298,6 +2310,15 @@ pub const Core = struct {
         self.notes.append(self.gpa, .{ .pane_write = .{ .text = text, .tag_len = tag.len, .result = result } }) catch self.gpa.free(text);
     }
 
+    /// Tell the app (`Host.onCreated`) of a session, or a tab of one, the server made for an intent of the person's
+    /// (#634) that was sent with the number `tag`. `release` hands the notes over before the state of the same
+    /// moment, so the app knows the id first.
+    fn noteCreated(self: *Core, session: []const u8, window: []const u8, tag: ?i64) void {
+        if (self.host.onCreated == null) return;
+        const text = std.mem.concat(self.gpa, u8, &.{ session, window }) catch return;
+        self.notes.append(self.gpa, .{ .created = .{ .text = text, .session_len = session.len, .tag = tag } }) catch self.gpa.free(text);
+    }
+
     /// Intent `paneScreen`: read the last lines of the pane's text from the server
     /// (`screenTail`), for the notification of a prompt (#32). The server keeps a terminal's
     /// text whether or not a client shows it, so this works for a pane that has no view, in
@@ -2772,7 +2793,7 @@ pub const Core = struct {
     /// Make a tab of `session` where the shell of `block` last reported it was, as the
     /// desktop app does: the pane is asked first, and `session.new_window` follows with that
     /// directory, or with `cwd` when the answer names none.
-    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8) void {
+    fn askNewTab(self: *Core, session: []const u8, block: []const u8, cwd: ?[]const u8, tag: ?i64) void {
         const gpa = self.gpa;
         const owner = gpa.dupe(u8, session) catch return;
         const shown = gpa.dupe(u8, cwd orelse "") catch {
@@ -2784,10 +2805,18 @@ pub const Core = struct {
             gpa.free(owner);
             return;
         };
-        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown } })) {
+        if (!self.sendRequest(protocol.methods.terminalPwd, payload, .{ .new_tab_pwd = .{ .session = owner, .cwd = shown, .tag = tag } })) {
             gpa.free(shown);
             gpa.free(owner);
         }
+    }
+
+    /// `session.new_window` of the intent `newWindow`: a tab the person asked for, told to the app by the id its
+    /// answer names for the number `tag` the intent was sent with (`Host.onCreated`, #634). A tab made for another
+    /// purpose, as a pane moved out to one is (`startDockTab`), is asked as any command.
+    fn sendNewTab(self: *Core, session: []const u8, cwd: ?[]const u8, tag: ?i64) void {
+        const asked: Pending = if (self.gpa.dupe(u8, session)) |copy| .{ .new_tab = .{ .session = copy, .tag = tag } } else |_| .command;
+        self.sendFor(session, protocol.methods.newWindow, protocol.newWindow(self.gpa, session, cwd), asked);
     }
 
     fn composerGeneration(self: *Core, session: []const u8, block: []const u8) u64 {
@@ -3368,6 +3397,7 @@ pub const Core = struct {
             .pane_report => |r| if (host.onPaneReport) |callback| callback(host.ctx, r),
             .pane_write => |w| if (host.onPaneWrite) |callback| callback(host.ctx, w.text[0..w.tag_len], w.result, w.text[w.tag_len..]),
             .pane_screen => |s| if (host.onPaneScreen) |callback| callback(host.ctx, s.text[0..s.tag_len], s.text[s.tag_len..]),
+            .created => |c| if (host.onCreated) |callback| callback(host.ctx, c.text[0..c.session_len], c.text[c.session_len..], c.tag),
             .token => |t| host.onReconnectToken(host.ctx, t),
             .err => |e| host.onError(host.ctx, e.code, e.message, e.fix),
             .url_open => |u| if (host.onUrlOpen) |callback| {
@@ -3452,6 +3482,7 @@ pub const Core = struct {
             .pane_report => |r| gpa.free(r),
             .pane_write => |w| gpa.free(w.text),
             .pane_screen => |s| gpa.free(s.text),
+            .created => |c| gpa.free(c.text),
             .token => |t| gpa.free(t),
             .err => |e| {
                 gpa.free(e.code);
@@ -4013,6 +4044,7 @@ pub const Core = struct {
                 gpa.free(question.cwd);
             },
             .attach, .follow_view, .late_follow, .window_moved, .stash_floated => |session| gpa.free(session),
+            .new_tab => |asked| gpa.free(asked.session),
             .window_transferred => |m| {
                 gpa.free(m.from);
                 gpa.free(m.to);
@@ -4575,16 +4607,18 @@ pub const Core = struct {
                 // (`syncFollows`): the one in this answer is not used.
                 if (shown) self.applyView(model.get(payload orelse .null, "view"), null, .attach);
             },
-            .create_session => |attach_on_success| {
+            .create_session => |asked| {
                 if (err) |e| return self.noteResponseError(e);
                 const id = model.str(model.get(payload orelse .null, "session_id")) orelse
                     return self.noteError("bad_response", "session.create named no session");
+                // Told before the state that shows it (#634).
+                self.noteCreated(id, "", asked.tag);
                 if (self.track_creations and !self.made.contains(id)) if (gpa.dupe(u8, id)) |copy| {
                     self.made.put(gpa, copy, {}) catch gpa.free(copy);
                 } else |_| {};
                 // The server does not attach the caller; switch to it like a session tap.
                 // Its `session_created` attaches one that is not shown.
-                if (attach_on_success) {
+                if (asked.show) {
                     self.auto_pick = true;
                     self.show(id);
                 }
@@ -4722,6 +4756,11 @@ pub const Core = struct {
             },
             .close => if (err) |e| self.noteCloseError(e),
             .command => if (err) |e| self.noteResponseError(e),
+            // The tab the `newWindow` intent asked for: the app is told the id its answer named (#634).
+            .new_tab => |asked| {
+                if (err) |e| return self.noteResponseError(e);
+                if (model.str(model.get(payload orelse .null, "window_id"))) |window| self.noteCreated(asked.session, window, asked.tag);
+            },
             .layer_box => {
                 self.layerBoxAnswered(request_id, payload);
                 if (err) |e| self.noteResponseError(e);
@@ -4755,7 +4794,7 @@ pub const Core = struct {
                 else
                     null;
                 const cwd = reported orelse (if (question.cwd.len > 0) question.cwd else null);
-                self.sendFor(question.session, protocol.methods.newWindow, protocol.newWindow(gpa, question.session, cwd), .command);
+                self.sendNewTab(question.session, cwd, question.tag);
             },
             // `handleIncoming` takes a mark's answer: it knows the answer's count.
             .url_mark => {},

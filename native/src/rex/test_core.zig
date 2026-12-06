@@ -545,6 +545,8 @@ const Recorder = struct {
     reports: std.ArrayList([]u8) = .empty,
     writes: std.ArrayList(struct { tag: []u8, result: Core.PaneWriteResult, has_message: bool }) = .empty,
     screens: std.ArrayList(struct { tag: []u8, text: []u8 }) = .empty,
+    /// Each session, or tab of one, the core told it made (`Host.onCreated`), in order: the session's id, the tab's ("" for a session), and the number the intent was sent with (-1 when it had none).
+    created: std.ArrayList(struct { session: []u8, window: []u8, tag: i64 }) = .empty,
 
     fn deinit(self: *Recorder) void {
         const gpa = testing.allocator;
@@ -553,6 +555,11 @@ const Recorder = struct {
             gpa.free(s.text);
         }
         self.screens.deinit(gpa);
+        for (self.created.items) |c| {
+            gpa.free(c.session);
+            gpa.free(c.window);
+        }
+        self.created.deinit(gpa);
         for (self.states.items) |s| gpa.free(s);
         for (self.errors.items) |s| gpa.free(s);
         for (self.messages.items) |s| gpa.free(s);
@@ -568,7 +575,7 @@ const Recorder = struct {
     }
 
     fn host(self: *Recorder) core_mod.Host {
-        return .{ .ctx = self, .onState = onState, .onPaneReport = onPaneReport, .onPaneWrite = onPaneWrite, .onPaneScreen = onPaneScreen, .onReconnectToken = onToken, .onError = onError, .glyphs = no_glyphs };
+        return .{ .ctx = self, .onState = onState, .onPaneReport = onPaneReport, .onPaneWrite = onPaneWrite, .onPaneScreen = onPaneScreen, .onCreated = onCreated, .onReconnectToken = onToken, .onError = onError, .glyphs = no_glyphs };
     }
 
     fn onPaneScreen(ctx: *anyopaque, tag: []const u8, text: []const u8) void {
@@ -589,6 +596,27 @@ const Recorder = struct {
         defer testing.allocator.free(s.text);
         try testing.expectEqualStrings(tag, s.tag);
         try testing.expectEqualStrings(text, s.text);
+    }
+
+    fn onCreated(ctx: *anyopaque, session: []const u8, window: []const u8, tag: ?i64) void {
+        const self: *Recorder = @ptrCast(@alignCast(ctx));
+        self.lock.lock();
+        defer self.lock.unlock();
+        const gpa = testing.allocator;
+        const session_copy = gpa.dupe(u8, session) catch @panic("out of memory");
+        const window_copy = gpa.dupe(u8, window) catch @panic("out of memory");
+        self.created.append(gpa, .{ .session = session_copy, .window = window_copy, .tag = tag orelse -1 }) catch @panic("out of memory");
+    }
+
+    /// Consume the one tab, or session, the core told it made, and the number it was asked with.
+    fn expectCreated(self: *Recorder, session: []const u8, window: []const u8, tag: i64) !void {
+        try testing.expectEqual(1, self.created.items.len);
+        const c = self.created.pop().?;
+        defer testing.allocator.free(c.session);
+        defer testing.allocator.free(c.window);
+        try testing.expectEqualStrings(session, c.session);
+        try testing.expectEqualStrings(window, c.window);
+        try testing.expectEqual(tag, c.tag);
     }
 
     fn onState(ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void {
@@ -3985,6 +4013,82 @@ test "Core: a new tab in a followed session starts where that session's active t
     try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
     try expectRequest(core, "session.new_window", "{\"session_id\":\"session:b\",\"layout\":{\"block\":{\"flavor\":\"com.superlogical.terminal.shell\",\"options\":{\"cwd\":\"/home/alice/notes\"}}},\"focus\":true}");
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: the tab the newWindow intent made is told to the app by the id its answer named (#634)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // Asked at once, where the focused pane is no terminal: nothing is told before the answer. Without a number, -1 is told.
+    core.command("{\"op\":\"newWindow\"}");
+    const at_once = try requestId(core, "session.new_window", "\"session:a\"");
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+    try answer(core, at_once, "{\"window_id\":\"window:a9\",\"block_ids\":[\"block:a9\"]}");
+    try recorder.expectCreated("session:a", "window:a9", -1);
+
+    // The pane is asked first, and the tab comes with that answer: told then, not when the pane answered.
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:b\",\"tag\":41}");
+    try expectAsk(core, "\"block:b3\"", 1);
+    try answer(core, try requestId(core, pwd_method, "\"block:b3\""), "{}");
+    const asked = try requestId(core, "session.new_window", "\"session:b\"");
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+    try answer(core, asked, "{\"window_id\":\"window:b9\",\"block_ids\":[\"block:b9\"]}");
+    try recorder.expectCreated("session:b", "window:b9", 41);
+
+    // Refused: the error is the app's, and no tab is.
+    core.command("{\"op\":\"newWindow\",\"session\":\"session:a\",\"tag\":42}");
+    try answerError(core, try requestId(core, "session.new_window", "\"session:a\""), "internal");
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
+}
+
+test "Core: a link that ends before the answer tells of no tab, and keeps none (#634)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    core.command("{\"op\":\"newWindow\"}");
+    try testing.expect(try pendingId(core, .new_tab) != null);
+    core.lock.lock();
+    core.linkEnded();
+    core.lock.unlock();
+    try testing.expect(try pendingId(core, .new_tab) == null);
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+}
+
+test "Core: the session the newSession intent made is told to the app by the id its answer named (#634)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try bootstrapped(&recorder);
+    defer core.destroy();
+
+    core.command("{\"op\":\"newSession\",\"tag\":7}");
+    const id = (try pendingId(core, .create_session)) orelse return error.NoCreateRequest;
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+    try answer(core, id, "{\"session_id\":\"session:new\"}");
+    try recorder.expectCreated("session:new", "", 7);
+
+    // Parked when its answer came: not shown, and still the session the person made.
+    core.command("{\"op\":\"newSession\",\"tag\":8}");
+    core.command("{\"op\":\"park\"}");
+    try answer(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "{\"session_id\":\"session:later\"}");
+    try testing.expect(core.selected == null);
+    try recorder.expectCreated("session:later", "", 8);
+
+    // Refused: an error, and no session told.
+    core.command("{\"op\":\"newSession\",\"tag\":9}");
+    try answerError(core, (try pendingId(core, .create_session)) orelse return error.NoCreateRequest, "internal");
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+    try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
 }
 
 test "Core: a new tab right after selecting a followed session starts where that session's active tab is" {
@@ -11107,6 +11211,26 @@ test "moveToNewTab moves a tiled pane out of a tab that keeps another pane" {
         \\{"session_id":"session:a","block_id":"block:a"}
     );
     try testing.expectEqual(0, recorder.errors.items.len);
+}
+
+test "Core: a tab made to move a pane out to it is not told as one the person asked for (#634)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withMoveView(&recorder);
+    defer core.destroy();
+
+    core.command(
+        \\{"op":"moveToNewTab","block":"block:a"}
+    );
+    try answer(core, (try pendingId(core, .dock_tab_created)).?,
+        \\{"window_id":"window:new","block_ids":["block:temporary"],"revision":5}
+    );
+    try answer(core, (try pendingId(core, .dock_tab_moved)).?,
+        \\{"created_split_id":"split:temporary","revision":6}
+    );
+    // The tab was made and its answer read (the pane moved into it), and the app is told of none.
+    try testing.expectEqual(@as(usize, 0), recorder.created.items.len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
 test "moveToNewTab refuses the only tiled pane of a tab" {

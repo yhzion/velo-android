@@ -333,7 +333,7 @@ pub const Intent = union(enum) {
 /// touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// moveSession{session,before?}, closeSession{session}, renameSession{session,label},
 /// renameWindow{session,window,label},
@@ -431,6 +431,7 @@ pub const Host = struct {          // implemented by jni.zig (and by probe.zig /
     onState: *const fn (ctx: *anyopaque, gen: u64, snapshot: []const u8, patch: ?[]const u8) void,
     onPaneReport: ?*const fn (ctx: *anyopaque, json: []const u8) void = null,
     onPaneWrite: ?*const fn (ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, message: []const u8) void = null,
+    onCreated: ?*const fn (ctx: *anyopaque, session: []const u8, window: []const u8, tag: ?i64) void = null,
     onReconnectToken: *const fn (ctx: *anyopaque, token: []const u8) void,
     onError: *const fn (ctx: *anyopaque, code: []const u8, message: []const u8, fix: []const u8) void,
     glyphs: pane.GlyphSource,
@@ -528,7 +529,9 @@ Behaviour:
   `session.focus_block`; newWindow → `com.superlogical.terminal.pwd` of the focused pane of
   the active tab, then `session.new_window` with the directory it names, else the absolute
   directory the tab shows (#351, #354); newSession →
-  `session.create` (one shell window) then `session.attach` to its answer;
+  `session.create` (one shell window) then `session.attach` to its answer; the id the answer
+  to either names is told to the app first, as `onCreated(session, window, tag)` with the number
+  `tag` the intent was sent with (#634);
   selectWindow → `session.focus_window`; closeWindow → `session.close_window`;
   closeSession → `session.destroy`; renameSession → `session.set_label`; renameWindow →
   `session.set_window_label`; moveWindow → `session.move_window`; moveSession → `session.move`;
@@ -2208,6 +2211,10 @@ The command-line probe continues to print full snapshots.
 `onPaneReport(String)` carries only watch reports. A write completion instead calls
 `onPaneWrite(tag, result, message)`. The tag identifies the pending write; the result
 is `sent`, `changed`, `not_sent`, or `unconfirmed`. Neither side encodes the reply as JSON.
+The tab, or session, that the `newWindow` or `newSession` intent made is told as
+`onCreated(session, window, tag)`: the id its answer named, no window for a session, and the number
+the intent was sent with (`tag`, -1 when it had none), before the state that shows it (#634). A
+tab made for a pane moved out to one is not told.
 
 `sys/glyphs.zig` implements `pane.GlyphSource` over `rasterizeGlyph`: the returned `byte[]`
 is a 4-byte little-endian header (`w: u16`, `offset_x: i16`) and then tightly packed pixels

@@ -297,6 +297,9 @@ data class PaletteUnits(
     val tiledPanes: Int = 0,
     /** The shown tab is zoomed, whichever pane has the focus. */
     val tabZoomed: Boolean = zoomed,
+    /** The way back, or on, through the places the person visited (#634) is open: an entry on that side is still there, and no navigation is on its way. */
+    val previousPlace: Boolean = false,
+    val nextPlace: Boolean = false,
 )
 
 sealed interface PaletteAction {
@@ -334,6 +337,9 @@ sealed interface PaletteAction {
     data object TextSmaller : PaletteAction
     data object TextReset : PaletteAction
     data object Settings : PaletteAction
+    /** The entry before, or the one after, the current one among the places the person visited (#634). */
+    data object PreviousPlace : PaletteAction
+    data object NextPlace : PaletteAction
 }
 
 const val AddRemoteCommand = "Add Remote…"
@@ -354,7 +360,8 @@ const val BalanceSplitsCommand = "Balance Splits"
  * The palette's commands on the remotes and on the active remote's session, tab and pane.
  * A command whose unit is not there is disabled. A lone pane hides the command to enter full screen.
  * The text size is the phone's own, as in the pane's menu: it needs a pane and no connection. The jumps over
- * a pane's history are local too.
+ * a pane's history are local too, as are the two places (#634): each is enabled only where the history of the
+ * places visited has such an entry.
  */
 fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
     val session = u.connected && u.session
@@ -396,6 +403,7 @@ fun paletteItems(u: PaletteUnits): List<MenuItem<PaletteAction>> {
         // They come after the jumps too: "top" and "bottom" are the ends of the history before they are corners (#543).
     ).filterNotNull() + PaneDirection.entries.map { MenuItem<PaletteAction>(PaletteAction.MovePane(it), it.label, pane && it in u.moves) } +
         PaneJump.entries.map { MenuItem<PaletteAction>(PaletteAction.Jump(it), jumpLabel(it), shownPane) } +
+        listOf(MenuItem(PaletteAction.PreviousPlace, "Previous place", u.previousPlace), MenuItem(PaletteAction.NextPlace, "Next place", u.nextPlace)) +
         CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), moveCornerLabel(it), it != u.capsuleCorner) } + listOf<MenuItem<PaletteAction>?>(
         if (u.paneCount != 1) MenuItem(PaletteAction.ClosePane, "Close Pane", pane && u.paneCount > 1) else null,
         MenuItem(PaletteAction.TextLarger, "Text Size Larger", shownPane),

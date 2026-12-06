@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- Previous place and Next place in the palette, or Ctrl+Shift+, and Ctrl+Shift+. with a hardware keyboard, step back and forward through the tabs, sessions and remotes you visited.
+
 ## 2.27.0 - 2026-12-06
 
 ### Fixed

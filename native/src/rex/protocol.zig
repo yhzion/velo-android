@@ -1068,9 +1068,10 @@ pub const Intent = union(enum) {
     close: Id,
     close_last_pane: model.PaneAddress,
     focus: Id,
-    new_session: struct { label: ?[]const u8 },
-    /// A new tab in `session`; null is the selected session.
-    new_window: struct { session: ?Id },
+    /// `tag`: the number the app sent the intent with, which its answer names again (`Host.onCreated`).
+    new_session: struct { label: ?[]const u8, tag: ?i64 },
+    /// A new tab in `session`; null is the selected session. `tag` as for `new_session`.
+    new_window: struct { session: ?Id, tag: ?i64 },
     /// Show tab `window` of `session`; null is the selected session.
     select_window: struct { session: ?Id, window: Id },
     close_window: struct { session: Id, window: Id },
@@ -1127,7 +1128,7 @@ pub const UndoMove = union(enum) {
 /// focus, fit, touch (each {block}), movePane{block,anchor,dir:"left"|"right"|"above"|"below"},
 /// swapPanes{block,other}, moveToNewTab{block} (alias restoreInNewTab{block}),
 /// undoMove{kind:"swap",block,other} | undoMove{kind:"beside",block,anchor,dir,ratio} |
-/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?}, newSession{label?},
+/// undoMove{kind:"retab",block,label?,before?}, newWindow{session?,tag?}, newSession{label?,tag?},
 /// selectWindow{session?,window}, closeWindow{session,window}, moveWindow{session,window,before?},
 /// closeSession{session},
 /// closeLastPane{session,window,block},
@@ -1249,8 +1250,8 @@ pub fn parseIntent(arena: Allocator, text: []const u8) !Intent {
         .focus => return .{ .focus = block orelse return .unknown },
         .fit => return .{ .fit = block orelse return .unknown },
         .touch => return .{ .touch = block orelse return .unknown },
-        .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")) } },
-        .newWindow => return .{ .new_window = .{ .session = session } },
+        .newSession => return .{ .new_session = .{ .label = model.str(model.get(root, "label")), .tag = model.int(model.get(root, "tag")) } },
+        .newWindow => return .{ .new_window = .{ .session = session, .tag = model.int(model.get(root, "tag")) } },
         .selectWindow => return .{ .select_window = .{ .session = session, .window = window orelse return .unknown } },
         .closeWindow => return .{ .close_window = .{
             .session = session orelse return .unknown,

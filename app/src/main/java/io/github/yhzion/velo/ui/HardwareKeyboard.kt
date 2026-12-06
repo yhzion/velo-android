@@ -3,7 +3,10 @@ package io.github.yhzion.velo.ui
 import android.view.KeyEvent
 import io.github.yhzion.velo.core.WindowInfo
 
-/** Ctrl+Shift: the chord of the local shortcuts that open the pane picker (F10) and the palette (P). */
+/**
+ * Ctrl+Shift: the chord of the local shortcuts that open the pane picker (F10) and the palette (P), and that go to
+ * the previous and the next place visited (comma and period, #634). They act on key up, as those do ([PaneMenuShortcut]).
+ */
 internal const val PaneShortcutModifiers = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
 
 /** Ctrl+Alt+Shift: the chord that moves the focused pane with an arrow key. */

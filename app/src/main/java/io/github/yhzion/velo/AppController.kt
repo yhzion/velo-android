@@ -41,6 +41,7 @@ import io.github.yhzion.velo.ui.RailPosition
 import io.github.yhzion.velo.ui.RailRules
 import io.github.yhzion.velo.ui.RailTapJudge
 import io.github.yhzion.velo.ui.RailSwitchAction
+import io.github.yhzion.velo.ui.PlaceMemory
 import io.github.yhzion.velo.ui.theme.UiSize
 import kotlinx.serialization.json.Json
 import io.github.yhzion.velo.ui.TapKey
@@ -550,6 +551,13 @@ class AppController(
         if (settings.tailnet && Tailnet.state == TailnetState.Off) startTailnet()
     }
 
+    /**
+     * The places the person visited (#634), with what Compose reads of them. The app's own, as [remotes] is: it lives
+     * through every reconnect and whoever's workspace is drawn, and is saved nowhere. Before [remotes]: each
+     * connection is told of it as it is made.
+     */
+    internal val places = PlaceMemory()
+
     // A node that never ran (no login yet) is not waited for: the system network is the only way.
     private val remotes = RemoteConnections(store) { url, initiallyParked, onConnectivityChanged ->
         val remote = store.remotes().first { it.url == url }
@@ -580,6 +588,7 @@ class AppController(
                 conn.watchPanes(targets)
             },
         ).also { conn ->
+            conn.placeVisits = places.visits
             conn.receivePaneReport = { c, report ->
                 val label = saved.firstOrNull { it.id == remote.id }?.label ?: remote.label
                 val alerts = activityTargets.receive(label, c.state.sessions, report)
@@ -676,7 +685,12 @@ class AppController(
     internal fun savedConnection(id: String): HostConnection? = saved.firstOrNull { it.id == id }?.let(::connectionOf)
 
     /** Make the saved remote at [url] the one the workspace draws. */
-    fun activate(url: String) = remotes.activate(url)
+    fun activate(url: String) {
+        val before = activeRemote
+        remotes.activate(url)
+        // Another remote became the one drawn: the person went to it, and the place it shows is a visit when it shows (#634).
+        if (activeRemote != before) places.visits.wentToRemote(hostKey(url))
+    }
 
     /** Move the saved remote [id] just before the row [before], or to the end for null (#317). No server is told. */
     fun moveRemote(id: String, before: String?) = remotes.move(id, before)
@@ -686,7 +700,12 @@ class AppController(
      * URL or a scanned QR code. Returns the label of the saved remote that already has [url]
      * (nothing changes), else null. No server is told.
      */
-    fun addRemote(label: String, url: String): String? = remotes.add(label, url)
+    fun addRemote(label: String, url: String): String? {
+        val taken = remotes.add(label, url)
+        // It became the active remote: the person is at its place (#634).
+        if (taken == null && activeRemote?.let { hostKey(it.url) == hostKey(url) } == true) places.visits.wentToRemote(hostKey(url))
+        return taken
+    }
 
     /** The remote just saved by an address form, while its first connection or login finishes. */
     var pairingRemoteId by mutableStateOf(prefs.getString("pairingRemoteId", null))

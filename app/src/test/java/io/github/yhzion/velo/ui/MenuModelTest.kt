@@ -326,14 +326,14 @@ class MenuModelTest {
     @Test
     fun theCapsuleCornerCommandsFollowThePaneMovesAndDisableTheShownCorner() {
         val items = paletteItems(full.copy(capsuleCorner = CapsuleCorner.TopRight))
-        // The jumps over the history stand between the two (#543).
+        // The jumps over the history and the two places (#634) stand between the two (#543).
         assertTrue(items.indexOfLast { it.action is PaletteAction.MovePane } < items.indexOfFirst { it.action is PaletteAction.Jump })
         val moves = items.indexOfLast { it.action is PaletteAction.Jump }
         assertEquals(
             CapsuleCorner.entries.map { MenuItem<PaletteAction>(PaletteAction.MoveCapsules(it), "Move Minimized Windows to ${it.label}", it != CapsuleCorner.TopRight) },
-            items.subList(moves + 1, moves + 5),
+            items.subList(moves + 3, moves + 7),
         )
-        assertEquals("Move Minimized Windows to Top Left", items[moves + 1].label)
+        assertEquals("Move Minimized Windows to Top Left", items[moves + 3].label)
         assertFalse(PaletteAction.MoveCapsules(CapsuleCorner.TopRight) in full.copy(capsuleCorner = CapsuleCorner.TopRight).enabled())
         assertTrue(PaletteAction.MoveCapsules(CapsuleCorner.TopLeft) in full.copy(capsuleCorner = CapsuleCorner.TopRight).enabled())
         // The unit's default is the app's default corner.
@@ -788,11 +788,11 @@ class MenuModelTest {
         val moves = PaneDirection.entries.toSet()
         assertEquals(
             listed.toSet() - PaletteAction.Reconnect - PaletteAction.MoveCapsules(DefaultCapsuleCorner),
-            full.copy(tabForward = true, tabBackward = true, canStash = true, floatingToggle = true, moves = moves).enabled(),
+            full.copy(tabForward = true, tabBackward = true, canStash = true, floatingToggle = true, moves = moves, previousPlace = true, nextPlace = true).enabled(),
         )
         assertEquals(
             setOf(PaletteAction.Minimize, PaletteAction.MinimizeAll, PaletteAction.MoveCapsules(DefaultCapsuleCorner)),
-            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves).enabled() - PaletteAction.Reconnect,
+            listed.toSet() - full.copy(tabForward = true, tabBackward = true, moves = moves, previousPlace = true, nextPlace = true).enabled() - PaletteAction.Reconnect,
         )
     }
 
@@ -846,6 +846,24 @@ class MenuModelTest {
         // The history is on this device, as the text size is: the jumps need a shown pane and no connection.
         assertTrue(full.copy(connected = false).enabled().containsAll(jumps))
         assertTrue(full.copy(pane = false, paneCount = 0).enabled().none { it in jumps })
+    }
+
+    @Test
+    fun thePaletteListsPreviousAndNextPlaceAfterTheJumpsEachEnabledWhereThereIsSuchAPlace() {
+        val items = paletteItems(full)
+        val jumps = items.indexOfLast { it.action is PaletteAction.Jump }
+        assertEquals(
+            listOf(MenuItem<PaletteAction>(PaletteAction.PreviousPlace, "Previous place", false), MenuItem<PaletteAction>(PaletteAction.NextPlace, "Next place", false)),
+            items.subList(jumps + 1, jumps + 3),
+        )
+        // Each only where the history of the places visited has such an entry.
+        assertEquals(setOf(PaletteAction.PreviousPlace), full.copy(previousPlace = true).enabled() - full.enabled())
+        assertEquals(setOf(PaletteAction.NextPlace), full.copy(nextPlace = true).enabled() - full.enabled())
+        // The places are this phone's own, as the jumps and the text size are: no session, pane or connection is needed.
+        val bare = full.copy(connected = false, session = false, tab = false, pane = false, paneCount = 0, previousPlace = true, nextPlace = true)
+        assertTrue(bare.enabled().containsAll(listOf(PaletteAction.PreviousPlace, PaletteAction.NextPlace)))
+        // Typing "place" finds the two and nothing else.
+        assertEquals(listOf("Previous place", "Next place"), items.filter { it.label.contains("place", true) }.map { it.label })
     }
 
     @Test
