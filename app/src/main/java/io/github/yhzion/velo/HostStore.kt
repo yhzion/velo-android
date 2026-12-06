@@ -6,6 +6,7 @@ import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.core.remoteLabel
 import io.github.yhzion.velo.core.remoteWithUrl
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -17,7 +18,8 @@ import java.util.UUID
 
 /**
  * What the app remembers about the computers it reaches: the remotes saved on the phone, and
- * each one's reconnect tokens and last session (stored by URL), and the active row. Only
+ * each one's reconnect tokens and last session (stored by URL), the shells and commands its new
+ * tabs can start (stored by the remote's id, [tabStarts]), and the active row. Only
  * [SharedPreferences], so the JVM tests run it on a fake.
  */
 class HostStore(private val prefs: SharedPreferences) {
@@ -104,7 +106,7 @@ class HostStore(private val prefs: SharedPreferences) {
         if (next != saved) writeRemotes(next)
     }
 
-    /** Forget the remote [id]: it, its reconnect token and its last session. Other remotes stay. */
+    /** Forget the remote [id]: it, its reconnect token, its last session and its shells and commands. Other remotes stay. */
     fun removeRemote(id: String) {
         val saved = remotes()
         val gone = saved.firstOrNull { it.id == id } ?: return
@@ -115,8 +117,51 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(ACTIVITY_READ + key(gone.url))
             .remove(MANUAL_UNREAD + key(gone.url))
             .remove(MUTED_TABS + key(gone.url))
+            .remove(TAB_STARTS + gone.id)
             .apply()
     }
+
+    /**
+     * The shells and commands a new tab of the remote [id] can run (#672), in the order the person keeps them: what
+     * New Tab with… offers. Kept on this phone by the remote's id, so a rename or a moved URL keeps them.
+     */
+    fun tabStarts(id: String): List<TabStart> {
+        val text = prefs.getString(TAB_STARTS + id, null) ?: return emptyList()
+        return runCatching { json.decodeFromString(tabStartList, text) }.getOrNull() ?: emptyList()
+    }
+
+    /**
+     * Add [start] at the end of the remote [id]'s list ([tabStarts]), its name and value trimmed, a blank name
+     * becoming the value. A blank value, or an unknown [id], changes nothing. The same shell or command twice is kept
+     * once. Returns whether it was added.
+     */
+    fun addTabStart(id: String, start: TabStart): Boolean {
+        val value = start.value.trim()
+        if (value.isEmpty() || remotes().none { it.id == id }) return false
+        val entry = TabStart(start.name.trim().ifEmpty { value }, start.kind, value)
+        val list = tabStarts(id)
+        if (list.any { it.kind == entry.kind && it.value == entry.value }) return false
+        writeTabStarts(id, list + entry)
+        return true
+    }
+
+    /** Remove the entry at [index] of the remote [id]'s list ([tabStarts]); an index out of the list changes nothing. */
+    fun removeTabStart(id: String, index: Int) {
+        val list = tabStarts(id)
+        if (index !in list.indices) return
+        writeTabStarts(id, list.filterIndexed { i, _ -> i != index })
+    }
+
+    /** Move the entry at [index] of the remote [id]'s list one place up or down; at an end it stays. */
+    fun moveTabStart(id: String, index: Int, up: Boolean) {
+        val list = tabStarts(id)
+        val to = if (up) index - 1 else index + 1
+        if (index !in list.indices || to !in list.indices) return
+        writeTabStarts(id, list.toMutableList().apply { add(to, removeAt(index)) })
+    }
+
+    private fun writeTabStarts(id: String, list: List<TabStart>) =
+        prefs.edit().apply { if (list.isEmpty()) remove(TAB_STARTS + id) else putString(TAB_STARTS + id, json.encodeToString(tabStartList, list)) }.apply()
 
     /** The reconnect token the server at [url] itself issued: [token] with the remote's own address. */
     fun token(url: String): String? = token(url, ownAddress(url))
@@ -204,6 +249,7 @@ class HostStore(private val prefs: SharedPreferences) {
         const val MANUAL_UNREAD = "manualUnread:"
         const val MUTED_TABS = "mutedTabs:"
         const val SESSION = "session:"
+        const val TAB_STARTS = "tabStarts:"
         const val ACTIVE = "active"
         const val HOME = "home"
         const val OLD_URL = "url"
@@ -213,6 +259,7 @@ class HostStore(private val prefs: SharedPreferences) {
 
         val json = Json { ignoreUnknownKeys = true }
         val remoteList = ListSerializer(Remote.serializer())
+        val tabStartList = ListSerializer(TabStart.serializer())
 
         /** One machine, one key, however the URL is spelled. */
         fun key(url: String) = hostKey(url)
@@ -224,6 +271,22 @@ class HostStore(private val prefs: SharedPreferences) {
         private fun earlierHostKey(url: String): String = hostKey(url).let { if (it.startsWith("https://") && it.endsWith(":443")) it.dropLast(4) else it }
     }
 }
+
+/**
+ * What a new tab of a remote can run in place of its default shell (#672): a [kind] of entry, its [value] (a shell such
+ * as `fish` or `wsl.exe`, or a command line such as `npm run dev`), and the [name] New Tab with… shows for it.
+ */
+@Serializable
+data class TabStart(val name: String, val kind: Kind, val value: String) {
+    enum class Kind { Shell, Command }
+}
+
+/**
+ * The arguments of the `newWindow` intent that opens a tab of [session] (null: the selected one) running [start]: its
+ * value as `shell` or as `command`, which the core sends as the block's options (`protocol.parseIntent`).
+ */
+fun newTabWithArgs(session: String?, start: TabStart): Array<Pair<String, Any?>> =
+    arrayOf("session" to session, (if (start.kind == TabStart.Kind.Shell) "shell" else "command") to start.value)
 
 /**
  * The session to select once a host is connected: the one saved for it, when the host still

@@ -28,6 +28,7 @@ import io.github.yhzion.velo.core.PointerAnswer
 import io.github.yhzion.velo.core.PointerStep
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -316,10 +317,20 @@ class PaneSurfaceView(
         super.onDetachedFromWindow()
     }
 
+    /**
+     * The display's full rate, in frames a second, which the surface asks for while its history moves (#655). Read
+     * at each start of a move, so a fold or a mode switch since is followed. A test sets it.
+     */
+    internal var displayRate: () -> Float = { display?.let { fullFrameRate(it.mode, it.supportedModes) } ?: StillFrameRate }
+    /** Where the surface's rate goes: the surface itself, while it is valid. Robolectric's holder has no surface. */
+    internal var frameRateSink: (Float) -> Unit = { rate ->
+        holder.surface?.takeIf { it.isValid }?.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+    }
+    private val frameRate = PaneFrameRate({ displayRate() }, { frameRateSink(it) })
+
     override fun surfaceCreated(h: SurfaceHolder) {
-        // A terminal changes at most as fast as its program prints, and 60 frames a second show that as well as
-        // 120: the hint lets a 120 Hz screen run lower while only panes change. It asks; it does not cap.
-        h.surface.setFrameRate(60f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        // A new surface has no rate until it is asked: 60 while the history is still (#440), the display's while it moves.
+        frameRate.surface()
     }
     override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
         // The core sizes a terminal when its pane is first shown. A later size (keyboard,
@@ -398,10 +409,11 @@ class PaneSurfaceView(
         if (f.moving) postOnAnimation(coast) else stopFling()
     }
 
-    /** The pane coasts on [f]: a frame at a time, from the next one. */
+    /** The pane coasts on [f]: a frame at a time, from the next one, at the display's full rate while it moves. */
     private fun startFling(f: ScrollFling) {
         fling = f
         flingAt = SystemClock.uptimeMillis()
+        if (f.moving) frameRate.move(true)
         postOnAnimation(coast)
     }
 
@@ -409,6 +421,7 @@ class PaneSurfaceView(
     private fun stopFling() {
         fling = null
         removeCallbacks(coast)
+        frameRate.move(false)
     }
 
     /** The gesture is not this pane's (more fingers, the overview): nothing of it is left. */
@@ -522,7 +535,10 @@ class PaneSurfaceView(
             selection.close()
             taps?.cancel()
             // onScroll reports previous − current; the core wants how far the finger moved.
-            finger.drag(-dx, -dy)?.let { (x, y) -> conn.pan(block, x, y, e2.x, e2.y) }
+            finger.drag(-dx, -dy)?.let { (x, y) ->
+                frameRate.move(true)
+                conn.pan(block, x, y, e2.x, e2.y)
+            }
             return true
         }
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
@@ -714,6 +730,8 @@ class PaneSurfaceView(
         gestures.onTouchEvent(event)
         // An up that was no tap (the detector saw a long hold or a fling) leaves no line behind.
         if (event.actionMasked == MotionEvent.ACTION_UP && pressedLink != null) releaseLink()
+        // The finger left the history where it was, unless a fling carries it on.
+        if (event.actionMasked == MotionEvent.ACTION_UP && fling == null) frameRate.move(false)
         return true
     }
 
@@ -1354,4 +1372,51 @@ class TerminalInputView(context: Context) : View(context) {
 internal inline fun sendSurroundingDeletes(before: Int, after: Int, send: (Int) -> Unit) {
     repeat(before.coerceAtLeast(0)) { send(KeyEvent.KEYCODE_DEL) }
     repeat(after.coerceAtLeast(0)) { send(KeyEvent.KEYCODE_FORWARD_DEL) }
+}
+
+/** The rate a pane's surface asks for while its history is still (#440): a terminal shows what its program prints as well at 60 frames a second as at 120. */
+internal const val StillFrameRate = 60f
+
+/**
+ * The fastest rate the display gives at the size of its [current] mode, of its [modes], in frames a second (#655). A
+ * display whose rates are modes of their own (60 and 120 Hz) may run the slower one while panes ask for 60: the
+ * fastest of them is asked for, not the current one. Modes of another size would change the resolution.
+ */
+internal fun fullFrameRate(current: android.view.Display.Mode, modes: Array<android.view.Display.Mode>): Float =
+    modes.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+        .fold(current.refreshRate) { fastest, mode -> maxOf(fastest, mode.refreshRate) }
+
+/**
+ * The rate a pane's surface asks for (#655): [StillFrameRate] while its history is still, and while a finger or a
+ * fling moves it the display's full rate ([display]), never less than the still one. [ask] runs only when the rate
+ * changes, never at each frame: a display of 60 frames a second is asked nothing more, and rates less than half a
+ * frame a second apart are one rate, as 60.00002 is 60.
+ */
+internal class PaneFrameRate(private val display: () -> Float, private val ask: (Float) -> Unit) {
+    private var moving = false
+    /** The rate the surface was last asked for; 0 for a surface asked nothing yet. */
+    private var asked = 0f
+
+    /** The history moves ([on]) or is still again. */
+    fun move(on: Boolean) {
+        if (moving == on) return
+        moving = on
+        apply()
+    }
+
+    /** A new surface, which takes no rate of the one before. */
+    fun surface() {
+        asked = 0f
+        apply()
+    }
+
+    private fun apply() {
+        val rate = if (moving) maxOf(display(), StillFrameRate) else StillFrameRate
+        if (sameRate(rate, asked)) return
+        asked = rate
+        ask(rate)
+    }
+
+    /** A 60 Hz panel need not report exactly 60, as 60.00002: rates less than half a frame a second apart are one. */
+    private fun sameRate(a: Float, b: Float) = abs(a - b) < 0.5f
 }

@@ -27,16 +27,18 @@ import kotlinx.coroutines.delay
 
 /**
  * Opens a home-screen shortcut's target (#545) the way a pane notification opens its pane ([paneNotificationGate]):
- * its saved remote becomes the active one, and its session or tab is shown as soon as the remote can show it. What
- * to do at each state of the remote is the core's rule ([ShortcutRules.open]); this sends what it says. The opening
- * ends at once when the target shows ([leave]): from there the workspace is as the sidebar would have left it.
+ * its saved remote becomes the active one, and its session or tab is shown as soon as the remote can show it, or a new
+ * tab's shortcut (#671) opens its tab there, once. What to do at each state of the remote is the core's rule
+ * ([ShortcutRules.open]); this sends what it says. The opening ends at once when the target shows ([leave]): from
+ * there the workspace is as the sidebar would have left it.
  *
  * Until then its notice takes the workspace's place ([HomeShortcutNotice]). A remote that cannot be reached, or a
  * target that does not show in time, offers Try Again; a session or a tab that is gone offers the others of its remote
  * or session, and a choice is opened the same way. The shortcut itself is not changed.
  *
- * Where the opening is ([ShortcutProgress]) outlives a recreated activity: a choice the user made, the attempt and
- * the time it has waited. An opening that ended is not kept ([leave] drops the address), so it does not open again.
+ * Where the opening is ([ShortcutProgress]) outlives a recreated activity: a choice the user made, the attempt, the
+ * time it has waited and what a new tab's attempt asked for. An opening that ended is not kept ([leave] drops the
+ * address), so it does not open again.
  */
 @Composable
 internal fun homeShortcutGate(
@@ -78,9 +80,17 @@ internal fun homeShortcutGate(
     val step = opening.step
     LaunchedEffect(shown, progress.attempt, step) {
         val t = shown ?: return@LaunchedEffect
+        val session = opening.session ?: t.session
         when (step) {
-            ShortcutStep.SelectSession -> conn?.selectSession(t.session)
-            ShortcutStep.SelectTab -> conn?.op("selectWindow", "session" to t.session, "window" to t.tab)
+            ShortcutStep.SelectSession -> session?.let { conn?.selectSession(it) }
+            ShortcutStep.SelectTab -> conn?.op("selectWindow", "session" to session, "window" to t.tab)
+            ShortcutStep.NewTab, ShortcutStep.NewSession -> {
+                val c = conn ?: return@LaunchedEffect
+                // Kept before it is sent: the rule then waits for its tab and asks no second one in this attempt.
+                progress = progress.copy(asked = opening.asked)
+                // The request New Tab sends (#671): the session it names is shown first, then the new tab.
+                if (step == ShortcutStep.NewTab) c.op("newWindow", "session" to session) else c.op("newSession")
+            }
             ShortcutStep.Ready -> leave()
             else -> Unit
         }
@@ -98,8 +108,8 @@ internal fun homeShortcutGate(
             },
             onChoose = { choice ->
                 val t = shown ?: return@HomeShortcutNotice
-                // A choice asks for no dial.
-                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), null, ShortcutTarget(t.remote, choice.session, choice.tab))
+                // A choice asks for no dial. A new tab's choice opens its new tab in the chosen session.
+                progress = progress.nextAttempt(SystemClock.elapsedRealtime(), null, t.copy(session = choice.session, tab = choice.tab))
             })
     }
 }
@@ -113,18 +123,23 @@ internal fun shortcutProgressSaver(first: () -> ShortcutProgress) = Saver<Shortc
     restore = { text -> ShortcutProgress.decode(text)?.restoredIn(ShortcutProcess.id, SystemClock.elapsedRealtime()) ?: first() },
 )
 
-/** The words the notice says for [opening] of [target], naming it by what [state] calls it. */
+/**
+ * The words the notice says for [opening] of [target], naming it by what [state] calls it. A new tab's (#671) says where
+ * it opens: in its session once one is known (the shortcut's, or the one its rule names), else on its remote.
+ */
 internal fun shortcutNoticeText(target: ShortcutTarget?, opening: ShortcutOpening, remote: Remote?, state: UiState?): String {
     val remoteName = remote?.label?.ifEmpty { "Remote" } ?: "Remote"
-    val session = target?.let { t -> state?.sessions?.firstOrNull { it.id == t.session } }
+    val session = target?.let { t -> (t.session ?: opening.session)?.let { id -> state?.sessions?.firstOrNull { it.id == id } } }
     val sessionName = session?.label?.ifEmpty { "Session" }
     val tabName = if (state == null || session == null) null else target.tab?.let { id -> session.tabs?.firstOrNull { it.id == id } }
         ?.let { tabName(state, session.id, it) }
-    val name = tabName ?: sessionName ?: remoteName
+    val newTab = if (target?.newTab == true) "new tab " + (sessionName?.let { "in $it" } ?: "on $remoteName") else null
+    val name = newTab?.let { "a $it" } ?: tabName ?: sessionName ?: remoteName
     return when (opening.step) {
-        ShortcutStep.Wait, ShortcutStep.SelectSession, ShortcutStep.SelectTab, ShortcutStep.Ready -> "Opening $name…"
+        ShortcutStep.Wait, ShortcutStep.SelectSession, ShortcutStep.SelectTab, ShortcutStep.NewTab, ShortcutStep.NewSession,
+        ShortcutStep.Ready -> "Opening $name…"
         ShortcutStep.Offline -> "$remoteName is not reachable."
-        ShortcutStep.Stalled -> "$name did not open."
+        ShortcutStep.Stalled -> "${newTab?.let { "The $it" } ?: name} did not open."
         ShortcutStep.RemoteGone -> "This shortcut's remote is no longer on this phone."
         ShortcutStep.SessionGone ->
             if (opening.choices.isEmpty()) "This shortcut's session is closed." else "This shortcut's session is closed. Choose another session on $remoteName."

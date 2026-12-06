@@ -13,11 +13,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * What a home-screen shortcut opens (#545): [session] of the saved remote [remote], or its [tab]. Ids only: the
- * address that carries them names no server ([ShortcutRules.address]).
+ * What a home-screen shortcut opens (#545): [session] of the saved remote [remote], or its [tab]; or with [newTab]
+ * (#671) a new tab on [remote], in [session] or, with none, where the workspace's New Tab would open it. Ids only: the
+ * address that carries them names no server ([ShortcutRules.address]), and a rename changes none of them.
  */
 @Serializable
-internal data class ShortcutTarget(val remote: String, val session: String, val tab: String? = null)
+internal data class ShortcutTarget(
+    val remote: String,
+    /** Null only for a new tab's shortcut that names no session. */
+    val session: String?,
+    val tab: String? = null,
+    @SerialName("new_tab") val newTab: Boolean = false,
+)
 
 /** What opening a shortcut does next (`Shortcut.Step` in `native/src/rex/Shortcut.zig`); [wire] is its name there. */
 internal enum class ShortcutStep(val wire: String) {
@@ -27,6 +34,10 @@ internal enum class ShortcutStep(val wire: String) {
     SelectSession("selectSession"),
     /** Show the target tab, naming its session. */
     SelectTab("selectTab"),
+    /** Open a new tab in [ShortcutOpening.session] (`newWindow` naming it, #671). */
+    NewTab("newTab"),
+    /** Open a new session, which comes with its first tab (`newSession`, #671). */
+    NewSession("newSession"),
     /** The target is shown: the opening is over. */
     Ready("ready"),
     /** The remote is not connected, and it said why or the opening is late: Try Again. */
@@ -41,15 +52,27 @@ internal enum class ShortcutStep(val wire: String) {
     TabGone("tabGone");
 
     /** The steps that wait for the remote or for the server: the opening goes on by itself. */
-    val opening: Boolean get() = this == Wait || this == SelectSession || this == SelectTab
+    val opening: Boolean get() = this == Wait || this == SelectSession || this == SelectTab || this == NewTab || this == NewSession
 }
 
 /** Another target on the same remote that a gone one offers. */
 @Serializable
 internal data class ShortcutChoice(val session: String, val tab: String? = null)
 
-/** The answer of [ShortcutRules.open]: the [step], and the [choices] of a gone target (else none). */
-internal data class ShortcutOpening(val step: ShortcutStep, val choices: List<ShortcutChoice> = emptyList())
+/**
+ * What a new tab's opening asked for (#671), kept for the rest of its attempt ([ShortcutProgress.asked]): the [session]
+ * a `newWindow` named and its tabs then, or for a `newSession` no session and the remote's sessions then ([before]).
+ */
+@Serializable
+internal data class ShortcutAsked(val session: String?, val before: List<String>)
+
+/**
+ * The answer of [ShortcutRules.open]: the [step], and the [choices] of a gone target (else none). [session] is the
+ * session a step names (the session to select, or to open a new tab in), and [asked] what a new tab's step asks for.
+ */
+internal data class ShortcutOpening(
+    val step: ShortcutStep, val choices: List<ShortcutChoice> = emptyList(), val session: String? = null, val asked: ShortcutAsked? = null,
+)
 
 @Serializable
 internal data class ShortcutSessionIn(val session: String, val tabs: List<String>?)
@@ -76,6 +99,8 @@ internal data class ShortcutInput(
      * follow's while its own screen is lost, and the rule then selects it again.
      */
     val screen: Boolean,
+    /** What this attempt's new tab step asked for ([ShortcutProgress.asked], #671); null until it asked. */
+    val asked: ShortcutAsked? = null,
 )
 
 /**
@@ -89,14 +114,15 @@ internal fun shortcutInput(
     target = target, saved = saved.map { it.id }, connected = connected, failureDial = failureDial,
     sinceDial = progress.sinceDial, waitedMs = waitedMs.coerceAtLeast(0),
     sessions = state?.sessions.orEmpty().map { s -> ShortcutSessionIn(s.id, s.tabs?.map { it.id }) },
-    session = state?.session, tab = state?.window, screen = state?.windows?.isNotEmpty() == true,
+    session = state?.session, tab = state?.window, screen = state?.windows?.isNotEmpty() == true, asked = progress.asked,
 )
 
 /**
  * Where an opening is (#545): the [target] it opens now (the shortcut's, or a choice the user made for a gone one),
  * its [attempt] (each Try Again and each choice is one), when that attempt started ([startedAt], elapsed realtime),
- * and the first dial it counts a failure of ([sinceDial], [HostConnection.dials]). Kept through a recreated
- * activity ([restoredIn]), with the [process] it was made in.
+ * and the first dial it counts a failure of ([sinceDial], [HostConnection.dials]). A new tab's attempt keeps what it
+ * asked for ([asked], #671), so that it asks once. Kept through a recreated activity ([restoredIn]), with the
+ * [process] it was made in.
  */
 @Serializable
 internal data class ShortcutProgress(
@@ -105,6 +131,7 @@ internal data class ShortcutProgress(
     val startedAt: Long,
     val sinceDial: Long,
     val process: String,
+    val asked: ShortcutAsked? = null,
 ) {
     /**
      * This progress in [process] at [now]. In the same process it goes on as it was: its target, its attempt and the
@@ -119,10 +146,11 @@ internal data class ShortcutProgress(
      * asked. One that asks for a dial gives [dials], the connection's count then: a failure of that dial counts,
      * however soon it comes, and one of an earlier dial does not, however late it comes. One that asks for none
      * (null: a choice, or a Try Again while the remote is connected) counts what the attempt before it counted: a
-     * failure of the core's own redial, which carries the app's last dial, is still its answer (#555 recheck).
+     * failure of the core's own redial, which carries the app's last dial, is still its answer (#555 recheck). A new
+     * tab's attempt asks for its tab again.
      */
     fun nextAttempt(now: Long, dials: Long?, next: ShortcutTarget? = target): ShortcutProgress =
-        copy(target = next, attempt = attempt + 1, startedAt = now, sinceDial = dials?.let { it + 1 } ?: sinceDial)
+        copy(target = next, attempt = attempt + 1, startedAt = now, sinceDial = dials?.let { it + 1 } ?: sinceDial, asked = null)
 
     companion object {
         /** The first attempt at [target]: any failure the connection keeps counts, as the remote is down already. */
@@ -154,11 +182,15 @@ internal interface ShortcutRules {
 private val shortcutJson = Json { ignoreUnknownKeys = true }
 
 @Serializable
-private data class OpeningOut(val step: String, val choices: List<ShortcutChoice> = emptyList())
+private data class OpeningOut(
+    val step: String, val choices: List<ShortcutChoice> = emptyList(), val session: String? = null, val asked: ShortcutAsked? = null,
+)
 
 /** The core's rules (`native/src/rex/Shortcut.zig`) through [ShortcutNative]. */
 internal object NativeShortcutRules : ShortcutRules {
-    override fun address(target: ShortcutTarget) = ShortcutNative.address(target.remote, target.session, target.tab)
+    override fun address(target: ShortcutTarget): String? =
+        if (target.newTab) ShortcutNative.newTabAddress(target.remote, target.session)
+        else target.session?.let { session -> ShortcutNative.address(target.remote, session, target.tab) }
 
     override fun parse(address: String): ShortcutTarget? =
         ShortcutNative.parse(address)?.let { runCatching { shortcutJson.decodeFromString<ShortcutTarget>(it) }.getOrNull() }
@@ -167,7 +199,7 @@ internal object NativeShortcutRules : ShortcutRules {
         val text = ShortcutNative.open(shortcutJson.encodeToString(ShortcutInput.serializer(), input)) ?: return null
         val out = runCatching { shortcutJson.decodeFromString<OpeningOut>(text) }.getOrNull() ?: return null
         val step = ShortcutStep.entries.firstOrNull { it.wire == out.step } ?: return null
-        return ShortcutOpening(step, out.choices)
+        return ShortcutOpening(step, out.choices, out.session, out.asked)
     }
 
     override val lateMs: Long by lazy { ShortcutNative.lateMs().toLong() }
@@ -186,9 +218,31 @@ internal fun shortcutLabels(remote: String, session: String, tab: String? = null
 }
 
 /**
- * Home-screen shortcuts to a session or a tab (#545): Rex for Mac's Quick Terminal on Android. A shortcut is pinned
- * with the launcher's own dialog ([pin]); its intent starts [MainActivity] with [OPEN] and the target's address as its
- * data, which [address] reads back.
+ * A new tab's shortcut's labels (#671): "New tab" and where it opens under its icon (its [session], else its [remote]),
+ * and "New tab" · [remote] · [session] where there is room. A shortcut with no session has no [session].
+ */
+internal fun newTabShortcutLabels(remote: String, session: String? = null): ShortcutLabels {
+    val where = listOfNotNull(remote, session).filter { it.isNotBlank() }
+    return ShortcutLabels(listOfNotNull(NEW_TAB_LABEL, where.lastOrNull()).joinToString(" · "), (listOf(NEW_TAB_LABEL) + where).joinToString(" · "))
+}
+
+/** What a new tab's shortcut is called before where it opens. */
+private const val NEW_TAB_LABEL = "New tab"
+
+/**
+ * The target and labels of a shortcut that opens a new tab on [remote] (#671), in [session] or, with none, where New
+ * Tab would, named by what the remote's [state] calls them. The target holds ids alone: a later rename changes no
+ * pinned shortcut's way, only the labels a new pin gets.
+ */
+internal fun newTabShortcut(remote: Remote, session: String?, state: UiState?): Pair<ShortcutTarget, ShortcutLabels> {
+    val sessionName = session?.let { id -> state?.sessions?.firstOrNull { it.id == id }?.label?.ifEmpty { null } ?: "Session" }
+    return ShortcutTarget(remote.id, session, newTab = true) to newTabShortcutLabels(remote.label.ifEmpty { "Remote" }, sessionName)
+}
+
+/**
+ * Home-screen shortcuts to a session or a tab (#545), Rex for Mac's Quick Terminal on Android, and to a new tab on a
+ * remote (#671). A shortcut is pinned with the launcher's own dialog ([pin]); its intent starts [MainActivity] with
+ * [OPEN] and the target's address as its data, which [address] reads back.
  */
 internal object HomeShortcuts {
     /** The action of a shortcut's intent. */

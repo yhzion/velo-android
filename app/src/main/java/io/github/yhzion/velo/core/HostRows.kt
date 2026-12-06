@@ -8,7 +8,8 @@ import kotlinx.serialization.Serializable
  */
 
 /**
- * A Rex server saved on the phone: [url] is its canonical locator ([usableUrl]): `https://NAME`, `http://NAME:PORT`, `ssh://USER@NAME:PORT` or a socket path.
+ * A Rex server saved on the phone: [url] is its canonical locator ([usableUrl]): `https://NAME`, `https://ACCOUNT@NAME`,
+ * `http://NAME:PORT`, `ssh://USER@NAME:PORT` or a socket path.
  * [icon] is the id of the icon its row shows (`native/src/sidebar/RemoteIcon.zig`), "" until one is chosen, which shows the
  * laptop; a list saved before icons existed reads with "".
  *
@@ -40,10 +41,13 @@ fun normalizeEndpoint(raw: String): String {
 
 private const val maxNameLength = 253
 private const val maxIpv6Length = 45
+/** The longest account of an `https` or `http` address: `max_account` in `native/src/net/Endpoint.zig`. */
+private const val maxAccountLength = 255
 private const val whitespace = " \t\r\n"
 /**
  * Besides letters and digits, what an ssh user may hold: the SSH pool's rule. Nothing a shell
- * reads as more than a word, since the login goes into commands the user copies into one.
+ * reads as more than a word, since the login goes into commands the user copies into one. An
+ * account of an `https` or `http` address may hold the same (`validAccount` in `Endpoint.zig`).
  */
 private const val userMarks = "-._"
 
@@ -56,7 +60,7 @@ private const val userMarks = "-._"
 private fun portLeftOut(scheme: String): Int? = when (scheme) { "http" -> 80; "ssh" -> 22; else -> null }
 
 /** Why a locator is refused: the reasons of `Endpoint.parse`. */
-enum class LocatorProblem { Empty, Whitespace, Password, NoHost, NoUser, NotAbsolute, UnsupportedScheme, Malformed }
+enum class LocatorProblem { Empty, Whitespace, Password, NoHost, NoUser, NotAbsolute, UnsupportedScheme, Malformed, BadAccount }
 
 /**
  * The verdict on a locator: its canonical [url] when the core would connect to it, otherwise the
@@ -74,16 +78,23 @@ private fun isAsciiDigit(ch: Char) = ch in '0'..'9'
 private fun isAsciiHex(ch: Char) = isAsciiDigit(ch) || ch in 'a'..'f' || ch in 'A'..'F'
 private fun isAsciiAlphanumeric(ch: Char) = isAsciiDigit(ch) || ch in 'a'..'z' || ch in 'A'..'Z'
 
+/** An account as `validAccount` in `Endpoint.zig` takes it: not empty, not starting with `-`, of letters, digits and [userMarks]. */
+private fun isAccount(text: String) =
+    text.length in 1..maxAccountLength && !text.startsWith('-') && text.all { isAsciiAlphanumeric(it) || it in userMarks }
+
 /**
  * What the core makes of a locator, by the rules of `Endpoint.parse` (`native/src/net/Endpoint.zig`),
  * in the same order: a socket path (`/abs/path`, or `unix:///abs/path`); `https://`, `http://` with
  * a DNS name, an IPv4 address or a bracketed IPv6 address and an optional port 1-65535, a bare
- * host being `https://`; the path, query and fragment of those mean nothing and are dropped;
+ * host being `https://`, and an optional account before the host (`https://alice@host`,
+ * [LocatorProblem.BadAccount] when it is no passwd-style name, [isAccount]); the path, query and
+ * fragment of those mean nothing and are dropped;
  * `ssh://USER@HOST[:PORT]` with nothing after it. An ssh locator without a user is
  * [LocatorProblem.NoUser] once its host and port are good (`Core.locate`), and a user or host
  * that starts with `-` (it would read as an ssh option), or a user outside [userMarks], is
+ * [LocatorProblem.Malformed]. The canonical [LocatorCheck.url] has the scheme and host in lower
  * case, the port typed kept unless an `http` or ssh address means it without one ([portLeftOut]:
- * 22 for ssh, the SSH pool's own form of the login), the user as typed, a socket path verbatim.
+ * 22 for ssh, the SSH pool's own form of the login), the user or account as typed, a socket path verbatim.
  * An `https` address keeps a typed port, 443 too: only one without a port is tried on more
  * than one (`native/src/net/Reach.zig`), which is the core's rule alone; nothing here decides it.
  */
@@ -119,7 +130,7 @@ fun checkLocator(raw: String): LocatorCheck {
     if (at >= 0) {
         val info = authority.substring(0, at)
         if (info.contains(':')) return refused(LocatorProblem.Password)
-        if (!ssh) return refused(LocatorProblem.Malformed)
+        if (!ssh && !isAccount(info)) return refused(LocatorProblem.BadAccount)
         user = info
         authority = authority.substring(at + 1)
     }
@@ -169,7 +180,7 @@ fun checkLocator(raw: String): LocatorCheck {
     val shownHost = if (host.contains(':')) "[${host.lowercase()}]" else host.lowercase()
     // The port as typed, unless an http or ssh address means it without one.
     val shownPort = if (number == null || number == portLeftOut(scheme)) "" else ":$number"
-    val login = if (ssh) "$user@" else ""
+    val login = if (user.isNotEmpty()) "$user@" else ""
     return LocatorCheck("$scheme://$login$shownHost$shownPort", null)
 }
 
@@ -188,6 +199,7 @@ fun locatorSentence(check: LocatorCheck): String? {
         LocatorProblem.NotAbsolute -> "Use a full Unix socket path starting with /, for example /tmp/rex.sock."
         LocatorProblem.UnsupportedScheme -> "Velo doesn't support ${check.scheme}:// server addresses."
         LocatorProblem.Malformed -> "Check the format of the server address."
+        LocatorProblem.BadAccount -> "Check the account in the server address: use only letters, digits, ., _ and -, and don't start it with -."
     }
 }
 
@@ -263,13 +275,13 @@ fun remoteRows(saved: List<Remote>, removed: Remote?, before: Set<String>): List
 /**
  * A label for a remote saved without one: the machine name (the first part of its DNS name), an
  * IP address as it is, or the file name of a socket path without its extension. An ssh login
- * keeps its user: `alice@studio`.
+ * keeps its user and an address its account: `alice@studio`.
  */
 fun remoteLabel(url: String): String {
     val key = hostKey(url)
     if (key.startsWith('/')) return key.substringAfterLast('/').substringBeforeLast('.').ifEmpty { "Remote" }
     val host = key.substringAfter("://").substringBefore('/')
-    if (isSshLocator(key) && host.contains('@')) return host.substringBefore('@') + "@" + remoteLabel("https://" + host.substringAfter('@'))
+    if (host.contains('@') && usableUrl(key) != null) return host.substringBefore('@') + "@" + remoteLabel("https://" + host.substringAfter('@'))
     if (host.startsWith('[')) return host.substringAfter('[').substringBefore(']').ifEmpty { "Remote" }
     val name = host.substringBefore(':')
     val address = name.isNotEmpty() && name.all { it in '0'..'9' || it == '.' }

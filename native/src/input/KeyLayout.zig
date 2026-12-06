@@ -32,11 +32,12 @@ pub const Group = enum(u8) {
 };
 
 const modifiers = [_][]const u8{ "Ctrl", "Alt", "Shift" };
-const navigation = [_][]const u8{ "Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn" };
+// Arrows is the one key for the four arrows (#669, `ArrowStick.zig`).
+const navigation = [_][]const u8{ "Left", "Down", "Up", "Right", "Arrows", "Home", "End", "PgUp", "PgDn" };
 
 /// The group of the key named `name`: Esc is Escape; Ctrl, Alt and Shift are Modifier; the
-/// arrows, Home, End, PgUp and PgDn are Navigation; every other key, also one the app does not
-/// know, is Base.
+/// arrows, Arrows, Home, End, PgUp and PgDn are Navigation; every other key, also one the app
+/// does not know, is Base.
 pub fn group(name: []const u8) Group {
     if (std.mem.eql(u8, name, "Esc")) return .escape;
     if (contains(&modifiers, name)) return .modifier;
@@ -609,8 +610,8 @@ const a = testing.allocator;
 test "group: Esc, the modifiers, the navigation keys, and every other key is Base" {
     try testing.expectEqual(Group.escape, group("Esc"));
     for ([_][]const u8{ "Ctrl", "Alt", "Shift" }) |k| try testing.expectEqual(Group.modifier, group(k));
-    for ([_][]const u8{ "Left", "Down", "Up", "Right", "Home", "End", "PgUp", "PgDn" }) |k| try testing.expectEqual(Group.navigation, group(k));
-    for ([_][]const u8{ "Tab", "BackTab", "Enter", "/", "~", "|", "-", "Space", "Paste", "Backspace", "Delete", "F13", "esc", "" }) |k|
+    for ([_][]const u8{ "Left", "Down", "Up", "Right", "Arrows", "Home", "End", "PgUp", "PgDn" }) |k| try testing.expectEqual(Group.navigation, group(k));
+    for ([_][]const u8{ "Tab", "BackTab", "Enter", "/", "~", "|", "-", "Space", "Paste", "Backspace", "Delete", "F13", "esc", "arrows", "" }) |k|
         try testing.expectEqual(Group.base, group(k));
 }
 
