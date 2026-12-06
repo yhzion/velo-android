@@ -104,6 +104,12 @@ interface CoreListener {
     /** The last lines of a pane's text for the `paneScreen` intent [tag]; "" when they could not be read. */
     fun onPaneScreen(tag: String, text: String)
     /**
+     * The server made, for a `newWindow` or a `newSession` intent of this phone, the tab [window] of the session
+     * [session], or the session itself ([window] is then ""). [tag] is the number the intent was sent with, or -1 when
+     * it had none. Told before the state that shows it (#634); a tab made for any other purpose is not told.
+     */
+    fun onCreated(session: String, window: String, tag: Long)
+    /**
      * A link a Rex user asked this phone to open (`UrlOpen.handoff`); the `urlOpened` op answers it (#546).
      * False when the listener cannot read [json]: the core answers the request itself then.
      */

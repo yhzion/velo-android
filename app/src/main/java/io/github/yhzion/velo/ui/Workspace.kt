@@ -127,6 +127,38 @@ internal fun Workspace(
     val wheelOrder = remember(app) {
         derivedStateOf { app.globalTabs.order(globalInput(app.rows, { app.connectionOf(it)?.steady }, app.activeRemote?.id, newTabs = false)) }
     }
+    // The places the person visited (#634): the app's, whichever remote's workspace is drawn. A navigation of the
+    // person's is told to the history where it is sent; what is shown is told here, and the navigation ends when its
+    // place shows. What merely appears (the server's own step, a tab another client picked) writes nothing.
+    val places = app.places
+    LaunchedEffect(app, places) { snapshotFlow { shownPlace(app) }.collect { places.visits.shown(it) } }
+    // A place gone to that is not shown within [PlaceWaitMillis] is given up: steps are offered again and the history
+    // stays as it was. Given up, it still lands when its place shows, however late; one that asked nothing of a
+    // remote is forgotten after [PlaceOwedMillis].
+    val placeWait = places.waits.intValue
+    LaunchedEffect(placeWait) {
+        if (places.visits.waiting) {
+            delay(PlaceWaitMillis)
+            places.visits.giveUp()
+        }
+        if (places.visits.owed) {
+            delay(PlaceOwedMillis - PlaceWaitMillis)
+            places.visits.forget()
+        }
+    }
+    // Whether Previous place and Next place can go now: no navigation is on its way, and an entry on that side is
+    // still there. Derived: read again when the visits or a remote's state change, and composing the workspace again
+    // only when an answer changes.
+    val placeWays by remember(app, places) {
+        derivedStateOf {
+            places.changes.intValue
+            val being = placeBeing(app)
+            PlaceWays(places.visits.canStep(forward = false, being), places.visits.canStep(forward = true, being))
+        }
+    }
+    // Read here, so that the chords set in the effect below are offered again when an answer changes.
+    val canGoBack = placeWays.back
+    val canGoForward = placeWays.forward
     // Set below, once the dialogs it reads are declared.
     val elsewhereNow = remember { object { var run: (GlobalSlot, Arrival?) -> Boolean = { _, _ -> false } } }
     val global = remember(app) {
@@ -303,6 +335,19 @@ internal fun Workspace(
      * dialog are not such actions; a dialog's confirming action may be.
      */
     fun showing(action: () -> Unit): () -> Unit = { action(); if (covers) sidebar = false }
+    /**
+     * Previous place ([forward] false) and Next place (#634), for the palette and the two chords: the history names
+     * the nearest entry on that side whose place the remotes still have, and moves to it once it is shown;
+     * [goToPlace] shows it as the sidebar shows a remote's session and tab. At an end of the history, or while an
+     * earlier navigation is on its way, nothing happens.
+     */
+    fun stepPlace(forward: Boolean) = showing {
+        // Read before the step's own intent is: a navigation given up, or a cancelled request's echo, may still move
+        // the screen, so the place is asked for although it looks shown.
+        val inFlight = places.visits.inFlight
+        val target = places.visits.step(forward, placeBeing(app)) ?: return@showing
+        places.visits.own { goToPlace(app, notification, target, inFlight) }
+    }()
 
     val activeRemote = app.activeRemote
     // The active remote the user removed: its row and this empty workspace stay until they leave it.
@@ -767,6 +812,10 @@ internal fun Workspace(
         input.onPaneMenuShortcut = if (input.workspaceAcceptsInput) ({ pickingPane = true }) else null
         // The palette also has commands for a workspace without panes or a connection, so it needs neither.
         input.onPaletteShortcut = if (!overlayOpen) ({ openPalette() }) else null
+        // Ctrl+Shift+comma and Ctrl+Shift+period go to the previous and the next place visited (#634), as the palette's
+        // commands do. Offered only while that way is open now, as the move chord is only while the move is possible.
+        input.onPreviousPlaceShortcut = if (!overlayOpen && canGoBack) ({ stepPlace(forward = false) }) else null
+        input.onNextPlaceShortcut = if (!overlayOpen && canGoForward) ({ stepPlace(forward = true) }) else null
         // Ctrl+Alt+Shift+arrow swaps the focused pane with its neighbour. Without one, or with the connection down,
         // no action is offered, and the key follows its usual route. While the previous move is not on screen yet the
         // chord is taken and does nothing ([moveBusy]).
@@ -1360,6 +1409,7 @@ internal fun Workspace(
                 PaneDirection.entries.filter { paneToward(window, pane, it, rtl) != null }.toSet()
             } else emptySet(),
             tiledPanes = window?.layout?.blocks()?.size ?: 0, tabZoomed = window?.zoomed != null,
+            previousPlace = canGoBack, nextPlace = canGoForward,
         )
         fun textSize(scale: (Float) -> Float) { pane?.let { conn.textSize(it, scale) } }
         fun run(action: PaletteAction) {
@@ -1418,6 +1468,8 @@ internal fun Workspace(
                     input.clearFocus()
                     onSettings()
                 }
+                PaletteAction.PreviousPlace -> stepPlace(forward = false)
+                PaletteAction.NextPlace -> stepPlace(forward = true)
             }
         }
         val commands = paletteItems(units).map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } } + listOf(

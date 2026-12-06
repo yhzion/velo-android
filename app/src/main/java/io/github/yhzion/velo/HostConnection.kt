@@ -18,6 +18,8 @@ import io.github.yhzion.velo.core.StateAccumulator
 import io.github.yhzion.velo.core.StateDelivery
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.steady
+import io.github.yhzion.velo.core.PlaceVisits
+import io.github.yhzion.velo.core.hostKey
 import io.github.yhzion.velo.ui.ForwardAnswer
 import io.github.yhzion.velo.ui.PortsAnswer
 import io.github.yhzion.velo.ui.LoopbackLink
@@ -178,6 +180,13 @@ class HostConnection(
     var parked = initiallyParked
         private set
 
+    /**
+     * The places the person visited (#634), told of each navigation sent from here ([selectSession], and [op] for a
+     * tab, a new tab or a new session) and of the tab, or the session, the core made for one ([onCreated]). The
+     * controller sets it as it makes the connection.
+     */
+    internal var placeVisits: PlaceVisits? = null
+
     @Volatile private var destroyed = false
     // Owned on main. destroy() invalidates immediately but never frees a worker's handle.
     internal var composerRunning = false
@@ -298,10 +307,12 @@ class HostConnection(
     fun selectSession(id: String) {
         if (destroyed) return
         if (parked) {
-            // An active but offline row may still be waiting for a stream slot.
+            // An active but offline row may still be waiting for a stream slot. Nothing is asked of the remote, so
+            // no place is gone to (#634).
             env.store.saveLastSession(url, id)
             return
         }
+        placeVisits?.navigated(hostKey(url), steady, "selectSession", id, null)
         restoring = null
         waitingForSessions = false
         VeloCore.selectSession(core, id)
@@ -342,8 +353,14 @@ class HostConnection(
     /** Returns the request ID only when this command queued an undoable close, otherwise zero. */
     fun op(op: String, vararg args: Pair<String, Any?>): Long {
         if (destroyed) return 0
+        // A tab, a new tab or a new session the person went to: the history of the places visited is told (#634). A new
+        // tab, or a new session, is sent with a number of its own, which the core's answer names again.
+        val visits = placeVisits?.takeIf { op == "selectWindow" || op == "newWindow" || op == "newSession" }
+        val tag = if (visits != null && op != "selectWindow") visits.tag() else null
+        visits?.navigated(hostKey(url), steady, op, args.string("session"), args.string("window"), tag)
         val json = buildJsonObject {
             put("op", op)
+            if (tag != null) put("tag", tag)
             for ((k, v) in args) when (v) {
                 null -> {}
                 is String -> put(k, v)
@@ -356,6 +373,8 @@ class HostConnection(
         if (env.logSelections && (op == "focus" || op == "selectWindow")) Log.d(SELECTION_LOG, "op=$op connected=$connected")
         return VeloCore.command(core, json.toString())
     }
+
+    private fun Array<out Pair<String, Any?>>.string(key: String): String? = firstOrNull { it.first == key }?.second as? String
 
     fun setting(key: String, value: Any) = op("setting", "key" to key, "value" to value)
 
@@ -901,6 +920,11 @@ class HostConnection(
 
     override fun onPaneScreen(tag: String, text: String) {
         main.post { paneScreens.remove(tag)?.invoke(text.ifEmpty { null }) }
+    }
+
+    override fun onCreated(session: String, window: String, tag: Long) {
+        // As the core tells it, before the state of the same moment is applied: the id is known when the tab shows.
+        main.post { if (!destroyed) placeVisits?.created(tag, hostKey(url), session, window.ifEmpty { null }) }
     }
 
     override fun onReconnectToken(address: String, token: String) {

@@ -71,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var input: TerminalInputView
     private var fold by mutableStateOf(FoldInfo())
     private val paneMenuShortcut = PaneMenuShortcut()
+    private val previousPlaceShortcut = PaneMenuShortcut()
+    private val nextPlaceShortcut = PaneMenuShortcut()
     private val undoCloseShortcut = PaneMenuShortcut()
     /** Ctrl+Shift+P, which opens the palette, is followed like the pane picker's F10, by a tracker of its own. */
     private val paletteShortcut = PaneMenuShortcut()
@@ -277,6 +279,8 @@ class MainActivity : ComponentActivity() {
             if (fromHardware && !event.isSystem) {
                 val undo = if (activeWorkspace && event.keyCode == KeyEvent.KEYCODE_Z) input.onUndoCloseShortcut?.invoke() else null
                 if (dispatchShortcut(paneMenuShortcut, event, KeyEvent.KEYCODE_F10, if (activeWorkspace) input.onPaneMenuShortcut else null, PaneShortcutModifiers) ||
+                    dispatchShortcut(previousPlaceShortcut, event, KeyEvent.KEYCODE_COMMA, if (activeWorkspace) input.onPreviousPlaceShortcut else null, PaneShortcutModifiers) ||
+                    dispatchShortcut(nextPlaceShortcut, event, KeyEvent.KEYCODE_PERIOD, if (activeWorkspace) input.onNextPlaceShortcut else null, PaneShortcutModifiers) ||
                     dispatchShortcut(undoCloseShortcut, event, KeyEvent.KEYCODE_Z, undo?.second, PaneShortcutModifiers, owner = undo?.first) ||
                     dispatchShortcut(paletteShortcut, event, KeyEvent.KEYCODE_P, if (activeWorkspace) input.onPaletteShortcut else null, PaneShortcutModifiers) ||
                     dispatchMovePane(event, activeWorkspace)

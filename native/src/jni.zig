@@ -62,6 +62,7 @@ const Handle = struct {
     on_pane_report: c.jmethodID,
     on_pane_write: c.jmethodID,
     on_pane_screen: c.jmethodID,
+    on_created: c.jmethodID,
     on_url_open: c.jmethodID,
     on_reconnect_token: c.jmethodID,
     on_error: c.jmethodID,
@@ -91,6 +92,7 @@ const Handle = struct {
             .on_pane_report = try jni.methodId(env, global, "onPaneReport", "(Ljava/lang/String;)V"),
             .on_pane_write = try jni.methodId(env, global, "onPaneWrite", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
             .on_pane_screen = try jni.methodId(env, global, "onPaneScreen", "(Ljava/lang/String;Ljava/lang/String;)V"),
+            .on_created = try jni.methodId(env, global, "onCreated", "(Ljava/lang/String;Ljava/lang/String;J)V"),
             .on_url_open = try jni.methodId(env, global, "onUrlOpen", "(Ljava/lang/String;)Z"),
             .on_state = try jni.methodId(env, global, "onState", "(JZLjava/lang/String;)V"),
             .on_reconnect_token = try jni.methodId(env, global, "onReconnectToken", "(Ljava/lang/String;Ljava/lang/String;)V"),
@@ -103,6 +105,7 @@ const Handle = struct {
             .onPaneReport = onPaneReport,
             .onPaneWrite = onPaneWrite,
             .onPaneScreen = onPaneScreen,
+            .onCreated = onCreated,
             .onUrlOpen = onUrlOpen,
             .onState = onState,
             .onReconnectToken = onReconnectToken,
@@ -150,6 +153,20 @@ fn onPaneWrite(ctx: *anyopaque, tag: []const u8, result: Core.PaneWriteResult, m
 fn onPaneScreen(ctx: *anyopaque, tag: []const u8, text: []const u8) void {
     const self: *Handle = @ptrCast(@alignCast(ctx));
     self.notify(self.on_pane_screen, &.{ tag, text });
+}
+
+/// `onCreated(session, window, tag)`: a session, or a tab of one, made for a `newSession` or `newWindow` intent (#634),
+/// and the number that intent was sent with (-1 when it had none).
+fn onCreated(ctx: *anyopaque, session: []const u8, window: []const u8, tag: ?i64) void {
+    const self: *Handle = @ptrCast(@alignCast(ctx));
+    const env = jni.attach() orelse return;
+    if (!jni.pushFrame(env, 4)) return;
+    defer jni.popFrame(env);
+    const session_text = jni.newString(gpa, env, session) orelse return;
+    const window_text = jni.newString(gpa, env, window) orelse return;
+    _ = jni.callVoid(env, self.listener, self.on_created, &.{
+        .{ .l = session_text }, .{ .l = window_text }, .{ .j = tag orelse -1 },
+    });
 }
 
 /// False when the app did not take the link: the handoff could not be passed on, or the app
