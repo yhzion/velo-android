@@ -16,6 +16,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Type in the command palette to find sessions and tabs across every connected remote and jump straight to them, or run New Session on › to pick a remote.
 - Copy mode opens from the palette, selects all of a pane's history with Ctrl+A or Select All, takes whole lines with Shift+Up and Shift+Down, and finds text with /.
 - Turn on Settings › Remotes › Programs may copy to this phone to let tmux, Neovim or another program in the pane you are viewing copy to the phone's clipboard.
+- With a mouse or trackpad, drag to select terminal text (double-click a word, triple-click a line, Shift-click to extend) and right-click for Copy, Paste and Select All.
 
 ### Changed
 
