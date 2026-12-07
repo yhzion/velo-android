@@ -1635,7 +1635,7 @@ internal class OverviewState(
      * pitch or more from where they are drawn, a card near the edge of the range falls out of the answer, or one out
      * of sight is in it, and the card is composed again or disposed in the next composition. The answer here is of
      * the arrangement before, its cards named where the row draws them now, until [arranged] has rebuilt the row
-     * around what this composition draws.
+     * around what this composition draws — it asks again as it writes the three, so the answer follows without a move.
      */
     fun nearOthers(stage: Stage, places: OrderPlaces): List<Int> {
         val stood = arrangedStage ?: stage
@@ -1683,6 +1683,9 @@ internal class OverviewState(
         arrangedStage = stage
         arrangedShown = progress > 0f
         arrangedClosing = closing.keys.toSet()
+        // The stage's question of the other sessions' cards is answered from these three plain fields: ask again, or a
+        // row that stands still would not learn of a card the new arrangement brought until it moved (#531).
+        values.moved()
         fronted(felt = false)
     }
 

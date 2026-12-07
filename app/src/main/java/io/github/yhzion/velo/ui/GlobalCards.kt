@@ -153,6 +153,12 @@ internal class CardHold(val conn: HostConnection, val session: String, val tab: 
     /** The card wants its panes' streams ([GlobalTabRules.cardWants]). */
     var wanted by mutableStateOf(false)
     internal var cards = 0
+    /** How many cards have been composed over the hold, and how many of those have left ([CardHolds.take], [CardHolds.leave]):
+     * a card composed for one frame and disposed shows in the two, which [cards], the number now, does not say (#531). */
+    internal var taken = 0
+        internal set
+    internal var left = 0
+        internal set
     internal var leaving: Runnable? = null
 }
 
@@ -175,10 +181,12 @@ internal class CardHolds {
         hold.leaving = null
         held[Key(hold.conn, hold.session, hold.tab)] = hold
         hold.cards++
+        hold.taken++
     }
 
     /** A card over [hold] left the composition: with no card over it [CARD_GRACE_MS] later, its streams go. */
     fun leave(hold: CardHold) {
+        hold.left++
         if (--hold.cards > 0) return
         val drop = Runnable {
             hold.leaving = null
