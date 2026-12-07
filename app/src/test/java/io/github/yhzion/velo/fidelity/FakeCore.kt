@@ -17,6 +17,7 @@ import io.github.yhzion.velo.core.VeloCore
 import kotlinx.serialization.json.Json
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The native core, absent from a unit test: no library is loaded, and each call does nothing (the
@@ -44,6 +45,16 @@ class ShadowVeloCore {
         @JvmStatic @Implementation fun connect(core: Long, url: String, reconnectTokens: String?) {
             lastTokens = reconnectTokens
             onConnect?.invoke(url)
+        }
+
+        /**
+         * Each `clientLabel` with the node, device and model names it was given, since a test last cleared it (#640).
+         * A dial may tell them from another thread, so the list takes that.
+         */
+        val labels = CopyOnWriteArrayList<Triple<String?, String?, String?>>()
+
+        @JvmStatic @Implementation fun clientLabel(core: Long, nodeName: String?, deviceName: String?, model: String?) {
+            labels += Triple(nodeName, deviceName, model)
         }
 
         /**

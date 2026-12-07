@@ -9,7 +9,11 @@ object VeloCore {
     }
 
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
-    @JvmStatic external fun clientLabel(core: Long, label: String)
+    /**
+     * What the next hello of [core]'s connection names this phone by: of the running node's [nodeName], the Android
+     * [deviceName] and the [model], the first a hello can carry (`native/src/rex/protocol.zig`, `clientLabel`, #640).
+     */
+    @JvmStatic external fun clientLabel(core: Long, nodeName: String?, deviceName: String?, model: String?)
     /**
      * Whether the remote at [url] stands on the phone's own local network, which Android 17 gates behind a permission
      * (`native/src/net/LocalNet.zig`, #716). A pure rule that needs no core: use it through

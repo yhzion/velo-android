@@ -148,6 +148,37 @@ fn validLabel(s: []const u8) bool {
     return true;
 }
 
+/// The label a hello names this client by (#640): the first DNS label of the running node's
+/// `node_name`, else the Android `device_name` as it is, else the `device_model`. A name that is
+/// missing, blank or not to be carried in a hello (`validLabel`) is passed over for the next one: a
+/// device name with a line break in it sends the model where it would send no label at all. Null
+/// when none can be carried.
+pub fn clientLabel(node_name: ?[]const u8, device_name: ?[]const u8, device_model: ?[]const u8) ?[]const u8 {
+    const node = if (node_name) |name| name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len] else null;
+    for ([_]?[]const u8{ node, device_name, device_model }) |name| {
+        const text = name orelse continue;
+        if (!blank(text) and validLabel(text)) return text;
+    }
+    return null;
+}
+
+/// Whether every character of `s` is a space, as the app reads a blank name: Unicode's White_Space.
+fn blank(s: []const u8) bool {
+    const utf8 = std.unicode.Utf8View.init(s) catch return false;
+    var chars = utf8.iterator();
+    while (chars.nextCodepoint()) |cp| {
+        if (!space(cp)) return false;
+    }
+    return true;
+}
+
+fn space(cp: u21) bool {
+    return switch (cp) {
+        ' ', 0x09...0x0d, 0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => true,
+        else => false,
+    };
+}
+
 /// A request. `payload_json` is a JSON object text; empty leaves `payload` out.
 pub fn request(gpa: Allocator, id: u64, method: []const u8, payload_json: []const u8) Allocator.Error![]u8 {
     var b: Builder = .init(gpa);

@@ -51,10 +51,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-internal fun clientLabel(state: TailnetState, deviceName: String?, model: String): String =
-    (state as? TailnetState.Running)?.name?.substringBefore('.')?.takeIf { it.isNotBlank() }
-        ?: deviceName?.takeIf { it.isNotBlank() } ?: model
-
 /**
  * What every core of the app shares: certificates, display scale and the glyph rasterizer. The
  * display scale is the current one: the activity handles a `density` change itself, so the app
@@ -78,7 +74,8 @@ class CoreEnv(
     val logSelections: Boolean = false,
     /**
      * Opens when [caDirs] hold what they should: the core reads them when it connects (#253).
-     * What waits for it may run on the export's thread.
+     * What waits for it may run on the export's thread. In the app it opens once the device
+     * name was read too ([deviceName]).
      */
     val cas: TrustedCas.Ready = TrustedCas.Ready.opened,
     /**
@@ -86,13 +83,18 @@ class CoreEnv(
      * link for a request that came while Velo was behind another app (#559, `UrlOpen.Gate`).
      */
     var onScreen: Boolean = false,
-    var deviceName: String? = null,
     /**
      * Whether a remote at an address waits for the person's leave to reach the phone's local network (#716). The
      * app sets it; a dial that waits for the leave only times out, so none goes out until it is given.
      */
     val localNetwork: LocalNetworkGate = LocalNetworkGate.Never,
-)
+) {
+    /**
+     * The Android device name, by which a hello names the phone while its node is not running (#640). The app reads
+     * it off the main thread and sets it here before a core connects; a core takes it as it dials, on any thread.
+     */
+    @Volatile var deviceName: String? = null
+}
 
 /**
  * One native core connected to one remote ([url]), mirroring its published state into Compose.
@@ -271,13 +273,16 @@ open class HostConnection(
     private val nativeState = StateAccumulator(::postStateRequest)
 
     private val core: Long = VeloCore.start(this, env.caDirs, env.pxPerSp)
-    private var lastClientLabel: String? = null
 
+    /**
+     * Tells the core what its next hello may name this phone by. Which of the three it takes is the core's rule
+     * (`native/src/rex/protocol.zig`, `clientLabel`): the node's name, else the device name, else the model.
+     */
     internal fun refreshClientLabel(state: TailnetState) {
-        val label = clientLabel(state, env.deviceName, Build.MODEL)
-        if (destroyed || label == lastClientLabel) return
-        VeloCore.clientLabel(core, label)
-        lastClientLabel = label
+        if (destroyed) return
+        val nodeName = (state as? TailnetState.Running)?.name
+        val model = Build.MODEL
+        VeloCore.clientLabel(core, nodeName, env.deviceName, model)
     }
 
     init {
@@ -342,6 +347,7 @@ open class HostConnection(
         if (dialQueued) return
         dialQueued = true
         val asked = SystemClock.elapsedRealtime()
+        val labeled = Tailnet.state
         // Runs at once when the export has ended; otherwise on the export's thread ([coreLock]).
         env.cas.whenReady {
             dialQueued = false
@@ -349,6 +355,9 @@ open class HostConnection(
             if (waited > 0) Log.i(CAS_LOG, "a dial waited $waited ms for the CA export")
             synchronized(coreLock) {
                 if (!destroyed) {
+                    // In the app the device name is read before this gate opens (#640): the hello this dial sends
+                    // already names the phone by it.
+                    refreshClientLabel(labeled)
                     dials++
                     VeloCore.connect(core, url, env.store.tokens(url))
                 }

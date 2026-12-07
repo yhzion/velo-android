@@ -17600,9 +17600,10 @@ test "Core: next hello on automatic retry uses the current label and reconnect t
     defer recorder.deinit();
     const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
     defer core.destroy();
-    core.setClientLabel("bench-reader");
+    core.setClientLabel(null, "bench-reader", "Fixture Model");
     core.connect(path, null);
 
+    // The device's name, then the model once the device's has a line break in it, then the running node's.
     const labels = [_][]const u8{ "bench-reader", "Fixture Model", "renamed-reader" };
     for (labels, 0..) |expected, i| {
         var listener = [_]std.posix.pollfd{.{ .fd = server.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
@@ -17627,7 +17628,7 @@ test "Core: next hello on automatic retry uses the current label and reconnect t
             _ = try wire.frame(&request); // bootstrap: the welcome's token is now stored
         } else try testing.expectEqualStrings("fixture-token", parsed.value.reconnect_token.?);
         if (i + 1 < labels.len) {
-            core.setClientLabel(labels[i + 1]);
+            core.setClientLabel(if (i == 1) "renamed-reader.tailnet.example." else null, "line\nbreak", "Fixture Model");
             var current = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
             try testing.expectEqual(@as(usize, 0), try std.posix.poll(&current, 50)); // neither a message nor EOF
         }

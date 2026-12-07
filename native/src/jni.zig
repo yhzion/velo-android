@@ -282,11 +282,29 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_start(
     return @bitCast(@as(u64, @intFromPtr(handle)));
 }
 
-export fn Java_io_github_yhzion_velo_core_VeloCore_clientLabel(env: Env, _: c.jclass, handle: c.jlong, label: c.jstring) callconv(.c) void {
+/// clientLabel(core: Long, nodeName: String?, deviceName: String?, model: String?): Unit
+/// What the next hello names this client by is the core's rule (`rex/protocol.zig`, `clientLabel`):
+/// the first DNS label of the node's `nodeName`, else the Android `deviceName`, else the `model`.
+export fn Java_io_github_yhzion_velo_core_VeloCore_clientLabel(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    node_name: c.jstring,
+    device_name: c.jstring,
+    model: c.jstring,
+) callconv(.c) void {
     const self = handleFrom(handle) orelse return;
-    const text = Text.init(env, label);
-    defer if (text) |t| t.deinit();
-    self.core.setClientLabel(if (text) |t| t.bytes else "");
+    const node_text: ?Text = if (node_name == null) null else Text.init(env, node_name);
+    defer if (node_text) |text| text.deinit();
+    const device_text: ?Text = if (device_name == null) null else Text.init(env, device_name);
+    defer if (device_text) |text| text.deinit();
+    const model_text: ?Text = if (model == null) null else Text.init(env, model);
+    defer if (model_text) |text| text.deinit();
+    self.core.setClientLabel(
+        if (node_text) |text| text.bytes else null,
+        if (device_text) |text| text.bytes else null,
+        if (model_text) |text| text.bytes else null,
+    );
 }
 
 /// localNetworkHost(url: String): Boolean

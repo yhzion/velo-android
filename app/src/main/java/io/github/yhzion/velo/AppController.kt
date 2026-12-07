@@ -445,6 +445,11 @@ class AppController(
     val globalTabs: io.github.yhzion.velo.ui.GlobalTabRules = io.github.yhzion.velo.ui.NativeGlobalTabRules,
     /** Whether a remote's Rex server is older than the latest Stable (#620): the core's (`native/src/rex/ServerVersion.zig`); a JVM test passes its own. */
     serverVersionRules: ServerVersionRules = NativeServerVersionRules,
+    /**
+     * The Android device name as it is now, read wherever it is asked, which is never the main thread: the
+     * system's settings, which a JVM test stands in for (#640).
+     */
+    private val deviceName: () -> String? = { runCatching { Global.getString(context.contentResolver, Global.DEVICE_NAME) }.getOrNull() },
 ) {
     internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
     private val main = Handler(Looper.getMainLooper())
@@ -453,9 +458,15 @@ class AppController(
     // that thread: the main thread is busy with the first frame by then (HostConnection.dial).
     private val caDir = File(context.noBackupFilesDir, "user-cas")
     private val caLink = File(context.noBackupFilesDir, "system-cas")
-    private val cas = TrustedCas.start(caDir, caLink, { it.run() }, last = TrustedCas.LastExport(File(context.noBackupFilesDir, "user-cas.source")) {
+    private val exported = TrustedCas.start(caDir, caLink, { it.run() }, last = TrustedCas.LastExport(File(context.noBackupFilesDir, "user-cas.source")) {
         TrustedCas.storeSources(context.applicationInfo.sourceDir)
     })
+    /**
+     * What the cores wait for before they connect: the export above, and then the device name read on
+     * the thread it ended on (see the `init` below). So no hello names the phone before its name is
+     * known, and no binder call of the start waits on the main thread (#336, #640).
+     */
+    private val cas = TrustedCas.Ready { it.run() }
     // The terminal's glyph rasterizer, made as early, with its font files read ahead on a thread of their own: the
     // first connection, made below, asks for the line height at once, and reading the fonts here took a third of the
     // main thread's time before the first frame (#336). Its font is set once the settings are read.
@@ -604,15 +615,37 @@ class AppController(
         localNetwork = localNetwork,
     )
     private val resolver = context.contentResolver
-    private val deviceNameObserver = object : ContentObserver(main) {
-        override fun onChange(selfChange: Boolean) {
-            env.deviceName = Global.getString(resolver, Global.DEVICE_NAME)
+    /**
+     * The device name changed ([deviceNameObserver]): it is read on [SystemCalls], and each core is told before
+     * its next hello once the read differs from what it has (#640).
+     */
+    private fun rereadDeviceName() = SystemCalls.submit {
+        val name = deviceName()
+        main.post {
+            if (destroyed || env.deviceName == name) return@post
+            env.deviceName = name
             remotes.all.forEach { it.refreshClientLabel(Tailnet.state) }
         }
     }
+    private val deviceNameObserver = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) = rereadDeviceName()
+    }
+    /** Set by [destroy], read on [SystemCalls] and the export's thread too. */
+    @Volatile private var destroyed = false
     init {
-        resolver.registerContentObserver(Global.getUriFor(Global.DEVICE_NAME), false, deviceNameObserver)
-        env.deviceName = Global.getString(resolver, Global.DEVICE_NAME)
+        // Both on [SystemCalls], in this order, as its calls run one at a time: the registration goes before the
+        // unregistration [destroy] queues, and the export's waiter is registered from that thread. So the read
+        // never runs on the main thread: on the export's thread, or there and then on that one had the export
+        // already ended. Before any core connects, which waits on [cas]; a connection made meanwhile is told the
+        // name again as it dials.
+        SystemCalls.submit { resolver.registerContentObserver(Global.getUriFor(Global.DEVICE_NAME), false, deviceNameObserver) }
+        SystemCalls.submit {
+            exported.whenReady {
+                if (destroyed) return@whenReady
+                env.deviceName = deviceName()
+                cas.open()
+            }
+        }
     }
     private val tailnetDir = File(context.filesDir, "tailscale")
     private val sshDir = File(context.filesDir, "ssh")
@@ -1266,10 +1299,12 @@ class AppController(
     private fun pxPerSp(resources: Resources) = resources.displayMetrics.density * resources.configuration.fontScale
 
     fun destroy() {
+        destroyed = true
         background.update(enabled = false, foreground = false, remotes = 0)
         rexServers.close()
         Tailnet.removeStateListener(onTailnetState)
-        resolver.unregisterContentObserver(deviceNameObserver)
+        // Queued after its registration, so it takes back what was registered even when that still waited.
+        SystemCalls.submit { resolver.unregisterContentObserver(deviceNameObserver) }
         defaultNetwork.close()
         main.removeCallbacks(sshPoll)
         // No key try of this controller runs later: the next one's pool gets its own keys.

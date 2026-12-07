@@ -1102,6 +1102,33 @@ test "hello: escaped label and reconnect token fit at 511 bytes, not 512" {
     try testing.expectEqualStrings(plain, try protocol.hello(a, "v", token, buf[0 .. end + 1]));
 }
 
+test "client label: the node's first DNS label, else the device name as it is, else the model (#640)" {
+    try testing.expectEqualStrings("velo-1", protocol.clientLabel("velo-1.tailnet.example.", "My phone", "Fixture Model").?);
+    try testing.expectEqualStrings("velo", protocol.clientLabel("velo", "My phone", "Fixture Model").?);
+    try testing.expectEqualStrings("bench-reader", protocol.clientLabel("bench-reader.", null, null).?);
+
+    // No node, or one whose name has no label to send: the device name is sent as it is, spaces included.
+    for ([_]?[]const u8{ null, "", ".tailnet.example.", "   .velo" }) |node| {
+        try testing.expectEqualStrings("  My phone  ", protocol.clientLabel(node, "  My phone  ", "Fixture Model").?);
+    }
+
+    // A device name that is missing or blank: the model.
+    for ([_]?[]const u8{ null, "", "   ", "\u{00a0}" }) |device| {
+        try testing.expectEqualStrings("Fixture Model", protocol.clientLabel(null, device, "Fixture Model").?);
+    }
+
+    // A name a hello cannot carry is passed over like a blank one, where the hello would carry no label at all.
+    const huge: [512]u8 = @splat('x');
+    for ([_][]const u8{ "line\nbreak", "tab\there", "nul\x00here", "del\x7f", "c1\u{85}", "broken\xff", &huge }) |bad| {
+        try testing.expectEqualStrings("Fixture Model", protocol.clientLabel(null, bad, "Fixture Model").?);
+        try testing.expectEqualStrings("My phone", protocol.clientLabel(bad, "My phone", "Fixture Model").?);
+    }
+
+    // Nothing that can be carried: no label.
+    try testing.expect(protocol.clientLabel(null, null, null) == null);
+    try testing.expect(protocol.clientLabel("line\nbreak", "", " \u{00a0}") == null);
+}
+
 test "request: string id, method, raw payload" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

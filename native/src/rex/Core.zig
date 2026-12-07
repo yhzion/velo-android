@@ -1849,8 +1849,11 @@ pub const Core = struct {
         gpa.destroy(self);
     }
 
-    /// Local metadata for the next hello, including an automatic retry. Never redials.
-    pub fn setClientLabel(self: *Core, label: []const u8) void {
+    /// What the next hello names this client by (#640): of the running node's name, the Android
+    /// device's and the model, the first a hello can carry (`protocol.clientLabel`). Local
+    /// metadata, including for an automatic retry. Never redials.
+    pub fn setClientLabel(self: *Core, node_name: ?[]const u8, device_name: ?[]const u8, device_model: ?[]const u8) void {
+        const label = protocol.clientLabel(node_name, device_name, device_model) orelse "";
         self.lock.lock();
         defer self.lock.unlock();
         self.client_label_len = if (label.len <= self.client_label.len) label.len else 0;

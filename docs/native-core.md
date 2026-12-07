@@ -404,6 +404,7 @@ pub const transfer_revision = 22; // session.transfer_window
 pub const format_area_revision = 37; // terminal.format honours area (#624)
 pub const api_revision = format_area_revision; // what the hello announces
 pub fn hello(gpa, version: []const u8, reconnect_token: ?[]const u8, label: ?[]const u8) ![]u8; // < 512 bytes
+pub fn clientLabel(node_name: ?[]const u8, device_name: ?[]const u8, device_model: ?[]const u8) ?[]const u8; // the label the hello names the client by (#640)
 pub fn request(gpa, id: u64, method: []const u8, payload_json: []const u8) ![]u8; // payload_json is a JSON object text
 pub const Incoming = union(enum) {
     welcome: struct { client_id: []const u8, reconnect_token: []const u8, api_revision: i64 },
@@ -506,7 +507,7 @@ pub fn ownBlock(gpa, session: Id, block: Id) ![]u8;
 pub fn terminalResize(gpa, session: Id, block: Id, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) ![]u8;
 ```
 
-The hello names the client Velo. Its optional `client.label` is the first DNS label of the running built-in Tailscale node's reported name (for example, `velo-1`). Without a node name, Velo uses the Android device name if non-blank, otherwise the model. A change applies on the next hello, including automatic retries. Empty labels, labels with control characters and labels that would take the escaped hello to 512 bytes or more are omitted, without shortening the label or displacing a reconnect token.
+The hello names the client Velo. Its optional `client.label` is chosen by the core (`protocol.clientLabel`, #640): the first DNS label of the running built-in Tailscale node's reported name (for example, `velo-1`), else the Android device name if non-blank, else the model. The app hands the core the three names and keeps no rule of its own. A change applies on the next hello, including automatic retries. A name that is blank, is not UTF-8, holds a control character or is over 511 bytes is passed over for the next one, so a device name with a line break in it sends the model. A label that would take the escaped hello to 512 bytes or more is omitted, without shortening the label or displacing a reconnect token.
 
 ### The announced control API revision (#626)
 
