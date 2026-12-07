@@ -26,6 +26,18 @@ sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`, `TabSwi
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
+`src/jni.zig` is reached by none of the test roots. `zig build check-jni` analyses it, and
+all its exports reach, for the library's target (`aarch64-linux-android.30`) and makes nothing;
+`zig build test` runs it whenever the NDK is there, so a pull request that changes `native/` compiles
+the library's root (#305). What no export reaches is analysed by no build, as before. What the
+exports and the Kotlin declarations agree on is held as text by `NativeSignaturesTest` and the
+`*NativeSignatureTest` of each object: for `VeloCore` and every `*Native` object, the names of the
+functions, the parameter types in order, the return types and the parameter names (the Kotlin
+camelCase read as snake_case, which the exports spell). The check catches none of what only linking
+shows (a missing or doubled symbol, the version script), nor code generation and the LLVM backend
+behind it, nor the `ReleaseFast` mode (the check runs in `Debug`), nor the x86_64 library, nor the
+Android build of libghostty-vt.
+
 ## Zig 0.17.1 implementation notes
 
 - No `@cImport`. No `std.Thread.Mutex`/`Condition`: use `pane.Lock` (pthread mutex+cond

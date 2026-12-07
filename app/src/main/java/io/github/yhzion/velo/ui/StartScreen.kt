@@ -921,8 +921,8 @@ fun tailnetServerHint(controlUrl: String): String =
 
 /**
  * A search ended and found nothing: say so, announced without a tap, say what to do about it, and offer to get Rex
- * ([StartCardModel.getRex]) or to search again (not while one is under way). When no browser opens the guide, its
- * address shows as selectable text instead.
+ * ([StartCardModel.getRex]) or to search again (not while one is under way, which the button says). When no browser
+ * opens the guide, its address shows as selectable text instead.
  */
 @Composable
 private fun NoComputerCard(model: StartCardModel) {
@@ -940,7 +940,10 @@ private fun NoComputerCard(model: StartCardModel) {
             Text("Open in a browser: $RexInstallationUrl", style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
         }
         Text(NothingFoundSteps[1], Modifier.fillMaxWidth().testTag("share-hint"), style = paragraph(14f), color = c.secondary)
-        VeloButton("Search again", model.searchAgain, Modifier.fillMaxWidth().testTag("search-again-button"), enabled = !model.searching)
+        // The young node's automatic sweeps disable this button about four times in the first half minute (#743):
+        // it says so in its own place, where the card's height does not change with the search's state.
+        VeloButton(if (model.searching) "Searching…" else "Search again", model.searchAgain,
+            Modifier.fillMaxWidth().testTag("search-again-button"), enabled = !model.searching)
     }
 }
 
