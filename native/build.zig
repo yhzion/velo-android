@@ -118,6 +118,7 @@ pub fn build(b: *std.Build) !void {
             \\    Java_io_github_yhzion_velo_PaneOpenNative_*;
             \\    Java_io_github_yhzion_velo_FloatMoveNative_*;
             \\    Java_io_github_yhzion_velo_FloatResizeNative_*;
+            \\    Java_io_github_yhzion_velo_EndPullNative_*;
             \\  local:
             \\    *;
             \\};

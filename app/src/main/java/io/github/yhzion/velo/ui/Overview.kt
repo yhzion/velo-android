@@ -113,6 +113,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import io.github.yhzion.velo.EndPullAnswer
+import io.github.yhzion.velo.EndPullNative
 import io.github.yhzion.velo.HostConnection
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
@@ -2079,7 +2081,8 @@ internal class OverviewState(
 
     /**
      * How far the finger has pulled the row past an end since it came there, in px (past the last card above 0, past
-     * the first below), and whether that end was felt.
+     * the first below), and whether that end was felt: the end-pull rule's state ([EndPullNative.row]), kept here and
+     * handed back each step.
      */
     private var pulled = 0f
     private var endFelt = false
@@ -2089,32 +2092,25 @@ internal class OverviewState(
     /**
      * A finger asks the row to [want], within [bounds] or past them. Past the first or the last card the row does not
      * follow, and once the pull is [rowEndPull] long the end is felt ([RowFeel.End]), once: again only after the finger
-     * has moved the row back from that end as far as it pulled, so a finger that trembles at the end feels it once, as
-     * on the wheel ([WindowWheel.drag]). A new throw begins anew ([throwRow]).
+     * has moved the row back from that end as far as it pulled, so a finger that trembles at the end feels it once.
+     * The feel is the core's end-pull rule's ([EndPullNative.row]); the row comes back as far as it pulled, where the
+     * wheel need only come back within its margin ([WindowWheel.drag]). A new throw begins anew ([throwRow]).
      */
     private fun endPull(want: Float, bounds: ClosedFloatingPointRange<Float>) {
-        // Past the last card above 0, past the first below.
+        // Past the last card above 0, past the first below; how far the row is back from the end that was pulled,
+        // once it is back inside.
         val over = want - want.coerceIn(bounds)
-        if (over == 0f) {
-            // How far the row is back from the end that was pulled.
-            val back = if (pulled > 0f) bounds.endInclusive - want else want - bounds.start
-            if (pulled == 0f || back >= abs(pulled)) {
-                pulled = 0f
-                endFelt = false
-            }
-            return
+        val back = when {
+            over != 0f -> 0f
+            pulled > 0f -> bounds.endInclusive - want
+            else -> want - bounds.start
         }
-        // The other end is another pull.
-        if (pulled != 0f && sign(pulled) != sign(over)) {
-            pulled = 0f
-            endFelt = false
-        }
-        // No pull counts for more than twice the way to the end's feel: that far back, the end is felt again.
-        pulled = (pulled + over).coerceIn(-rowEndPull * 2, rowEndPull * 2)
-        if (!endFelt && abs(pulled) >= rowEndPull) {
-            endFelt = true
-            felt(RowFeel.End)
-        }
+        val answer = EndPullAnswer.unpack(
+            EndPullNative.row(pulled = pulled, felt = endFelt, over = over, back = back, threshold = rowEndPull),
+        )
+        pulled = answer.pulled
+        endFelt = answer.felt
+        if (answer.feltNow) felt(RowFeel.End)
     }
 
     /**
