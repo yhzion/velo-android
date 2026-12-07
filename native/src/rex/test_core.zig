@@ -3958,6 +3958,31 @@ test "Core: the app reads how many frames a pane's surfaces have taken" {
     try testing.expectEqual(@as(u64, 0), core.paneSwaps("block:none"));
 }
 
+test "Core: the app reads which pane of a block this is" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const first = core.paneGeneration(term_block);
+    try testing.expect(first > 0);
+    // The same pane, read again: the number stands.
+    try testing.expectEqual(first, core.paneGeneration(term_block));
+    try testing.expectEqual(@as(u64, 0), core.paneGeneration("block:none"));
+    // The pane of the block made anew: the block left the view and the view has it again, so
+    // the core made its pane anew — another pane of the same block, with a generation of its
+    // own (#532).
+    core.receive("{\"type\":\"event\",\"seq\":41,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"session:a\",\"event\":{\"type\":\"session_view_changed\",\"payload\":{\"revision\":2}}}}}");
+    const gone_id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"session_id\":\"session:a\",\"label\":\"a\",\"revision\":2,\"windows\":[]}}}}", .{gone_id});
+    try testing.expectEqual(@as(u64, 0), core.paneGeneration(term_block));
+    core.receive("{\"type\":\"event\",\"seq\":42,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"session:a\",\"event\":{\"type\":\"session_view_changed\",\"payload\":{\"revision\":3}}}}}");
+    const back_id = (try pendingId(core, .view)) orelse return error.NoViewRequest;
+    var buf: [1024]u8 = undefined;
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{s}}}", .{ back_id, try sizeView(&buf, 3, me) });
+    const made = core.paneGeneration(term_block);
+    try testing.expect(made > first);
+}
+
 test "range edits and selection-only copy stay on the requested block" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

@@ -102,7 +102,7 @@ internal class GlobalSource(
                 // No card of another session is drawn.
                 override fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean) = false
                 override fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean) = CardFace.Tile
-                override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean) = CardLook.None
+                override fun cardLook(was: CardLook, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean) = CardLook.None
             },
             order = { GlobalOrder.Empty }, active = { null }, card = { null }, elsewhere = { _, _ -> false },
         )
@@ -244,40 +244,49 @@ internal fun cardTab(state: UiState, session: String, tab: String): CardTab? {
 }
 
 /**
- * Whether the panes of one card hold their latest screen and have drawn it, from what the core says of each of
- * [blocks] when [read]: [isReady] (its pane holds the snapshot of its stream) and [swaps] (the frames its pane has put
- * on a surface). What a look finds is the core's rule ([step], [GlobalTabRules.cardLook]); this holds the counts
- * between two looks. Plain, on the main thread.
- * [ready]: every pane holds its screen. [drawn]: every pane has drawn a frame since they all did, so with the surface
- * this card gave it. [screen] counts the times the panes became the ones to draw: the card makes their views anew for
- * each, since a pane takes a surface only once it is there. A pane whose frames went back is another pane of the same
- * block, made since (its stream started over in the core): it has no surface, and the views are made anew for it.
+ * Whether the panes of one card hold their latest screen and have drawn it, from what the core says of each of the
+ * tab's terminal blocks when [read] is called with them: [isReady] (its pane holds the snapshot of its stream),
+ * [swaps] (the frames its pane has put on a surface) and [generation] (which pane of the block this is). What a look
+ * finds is the core's rule ([step], [GlobalTabRules.cardLook]); this holds what the looks found, by block, so the
+ * panes that stay keep it when the tab's panes change (#532). Plain, on the main thread.
+ * [ready]: every pane the card counts holds its screen. [drawn]: every pane has drawn a frame since it joined the ones
+ * to draw, so with the surface this card gave it. [screen] counts the times the card made its pane views anew: for the
+ * panes' first screen, and whenever a pane that stayed was made anew, for its surface went with the old pane (#532) —
+ * known by its generation now, which the pane moves before its first frame too, where a count of frames that went back
+ * saw nothing. A pane that came joins at the look that saw it, and the card waits for it alone.
  */
 internal class CardFrames(
-    private val blocks: List<String>, private val isReady: (String) -> Boolean, private val swaps: (String) -> Long,
-    private val step: (was: CardLook, allReady: Boolean, remade: Boolean, advanced: Boolean) -> CardLook,
+    private val isReady: (String) -> Boolean, private val swaps: (String) -> Long, private val generation: (String) -> Long,
+    private val step: (was: CardLook, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean) -> CardLook,
 ) {
     private var look = CardLook.None
     val ready: Boolean get() = look.ready
     val drawn: Boolean get() = look.drawn
     var screen = 0
         private set
-    /** Each pane's frames when the panes became the ones to draw, and at the last look that found them ready. */
-    private var from = LongArray(0)
-    private var last = LongArray(0)
+    /** What each pane the card counts held when it joined them: which pane it is, its frames then — frames from before are not its drawing for this card — and whether it held its screen at the last look. */
+    private class Counted(val generation: Long, val from: Long, var hadScreen: Boolean)
+    private val counted = HashMap<String, Counted>()
 
-    fun read() {
-        val now = LongArray(blocks.size) { swaps(blocks[it]) }
+    fun read(blocks: List<String>) {
         val was = look
-        look = step(
-            was, blocks.isNotEmpty() && blocks.all(isReady), was.ready && now.indices.any { now[it] < last[it] },
-            was.ready && now.indices.all { now[it] > from[it] },
-        )
+        // A pane that left the tab's layout counts no more.
+        counted.keys.retainAll(blocks)
+        // What the tab's panes did since the last look is seen only when this look had panes to compare with.
+        val came = was.ready && blocks.any { it !in counted }
+        val remade = was.ready && counted.any { (block, pane) -> generation(block) != pane.generation }
+        val lost = was.ready && counted.any { (block, pane) -> pane.hadScreen && !isReady(block) }
+        if (came) for (block in blocks) if (block !in counted) counted[block] = Counted(generation(block), swaps(block), isReady(block))
+        val advanced = was.ready && blocks.all { block -> counted[block]?.let { swaps(block) > it.from } == true }
+        look = step(was, blocks.isNotEmpty() && blocks.all(isReady), remade, came, lost, advanced)
+        // What each pane holds now is what the next look compares with.
+        for ((block, pane) in counted) pane.hadScreen = isReady(block)
         if (look.fresh) {
-            from = now
+            // The panes to draw start their count now: frames from before are not their drawing for this card.
+            counted.clear()
+            for (block in blocks) counted[block] = Counted(generation(block), swaps(block), isReady(block))
             screen++
         }
-        if (look.ready) last = now
     }
 }
 
@@ -299,6 +308,9 @@ private fun cardLive(conn: HostConnection, session: String, tab: String, sight: 
     val drawn = remember(steady, session, tab) { cardTab(steady, session, tab) } ?: return null
     val blocks = drawn.blocks
     val now by rememberUpdatedState(sight)
+    // The tab as its remote places it now: a split, a pane closed or a zoom between two looks is seen at the next
+    // one, and the looks keep what they found of the panes that stay (#532).
+    val placed by rememberUpdatedState(drawn)
     // What the card asked for is its hold's, which a card composed anew in its place finds again.
     val holds = sight.global.holds
     val hold = remember(holds, conn, session, tab) { holds.of(conn, session, tab) }
@@ -326,13 +338,18 @@ private fun cardLive(conn: HostConnection, session: String, tab: String, sight: 
         conn.wantStreams(hold.owner, if (wanted) blocks.mapTo(LinkedHashSet()) { SessionBlock(session, it) } else emptySet())
         onDispose {}
     }
-    LaunchedEffect(conn, hold, blocks, wanted) {
-        val frames = CardFrames(blocks, conn::paneReady, conn::swaps, now.rules::cardLook)
+    // Not keyed on the blocks: the looks outlive a change of the tab's panes, and wait for the pane that came alone
+    // (#532). A card composed anew makes a new look, and draws its tile until its panes have drawn on its surfaces.
+    LaunchedEffect(conn, hold, wanted) {
+        val frames = CardFrames(conn::paneReady, conn::swaps, conn::generation) { was, allReady, remade, came, lost, advanced ->
+            now.rules.cardLook(was, allReady, remade, came, lost, advanced)
+        }
         // The screens that came after the first look: the views of the first are made when the panes are first drawn.
         var seen = -1
         var looks = 0
         while (true) {
-            if (wanted) frames.read()
+            val panes = placed.blocks
+            if (wanted) frames.read(panes)
             if (seen < 0) seen = frames.screen else if (frames.screen != seen) {
                 seen = frames.screen
                 screen++
@@ -341,8 +358,9 @@ private fun cardLive(conn: HostConnection, session: String, tab: String, sight: 
             // Each step towards the panes is waited for anew.
             if (drew != face) looks = 0
             face = drew
-            // A tab with no terminal pane has no screen to wait for.
-            if (!wanted || blocks.isEmpty()) break
+            // Nothing is waited for while the card is not asked for its panes. A tab with no terminal pane has no
+            // screen to wait for, and one may come (a pane shown again, #532).
+            if (!wanted) break
             // A screen that has not come within a second is looked for as seldom as one that is drawn is watched.
             delay(if (face == CardFace.Panes || ++looks > CARD_EAGER_LOOKS) CARD_WATCH_MS else CARD_WAIT_MS)
         }

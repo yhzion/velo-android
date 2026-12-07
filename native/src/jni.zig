@@ -975,6 +975,22 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSwaps(
     return @bitCast(self.core.paneSwaps(block_text.bytes));
 }
 
+/// paneGeneration(core: Long, block: String): Long
+/// Which pane of `block` this is: the number changes when the pane of the block is made anew
+/// (`Core.paneGeneration`, #532), which the card of a tab of another session compares between
+/// its looks (#511). 0 for no such pane.
+export fn Java_io_github_yhzion_velo_core_VeloCore_paneGeneration(
+    env: Env,
+    _: c.jclass,
+    handle: c.jlong,
+    block: c.jstring,
+) callconv(.c) c.jlong {
+    const self = handleFrom(handle) orelse return 0;
+    const block_text = Text.init(env, block) orelse return 0;
+    defer block_text.deinit();
+    return @bitCast(self.core.paneGeneration(block_text.bytes));
+}
+
 /// paneHasSelection(core: Long, block: String): Boolean
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneHasSelection(
     env: Env,
@@ -2219,18 +2235,21 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneReady(
     return @intFromBool(self.core.paneReady(block_text.bytes));
 }
 
-/// GlobalTabsNative.cardLook(was: Int, allReady: Boolean, remade: Boolean, advanced: Boolean): Int
+/// GlobalTabsNative.cardLook(was: Int, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean): Int
 /// One look at the panes of that card, as the bits of global_tabs.CardLook: ready 1, drawn 2, fresh 4 (#511).
+/// What the card saw between two looks, a pane that came and one that was made anew, is what the look reads (#532).
 export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     _: Env,
     _: c.jclass,
     was: c.jint,
     all_ready: c.jboolean,
     remade: c.jboolean,
+    came: c.jboolean,
+    lost: c.jboolean,
     advanced: c.jboolean,
 ) callconv(.c) c.jint {
     const before: global_tabs.CardLook = @bitCast(@as(u8, @truncate(@as(u32, @bitCast(was)) & 7)));
-    const look = global_tabs.cardLook(before, all_ready != 0, remade != 0, advanced != 0);
+    const look = global_tabs.cardLook(before, all_ready != 0, remade != 0, came != 0, lost != 0, advanced != 0);
     return @as(u8, @bitCast(look));
 }
 

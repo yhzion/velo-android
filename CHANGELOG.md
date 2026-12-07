@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Overview: a card of another session keeps the panes it drew when its tab is split or zoomed on the desktop, and a pane that starts over is drawn again instead of holding the card on its tile.
+
 ## 2.32.0 - 2026-12-07
 
 ### Fixed
