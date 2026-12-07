@@ -181,20 +181,25 @@ test "the row's pull counts no more than twice the way to the feel" {
     try testing.expect(row.step(12, 0, row_threshold, row_rearm));
 }
 
-test "a pull at the other end is another pull" {
-    // The row: felt past the last card, then pulled past the first: felt by that step.
+test "a pull at the row's other end is another pull" {
+    // Felt past the last card, then pulled past the first: the pull starts anew, felt by that step.
     var row: EndPull = .{};
     try testing.expect(row.step(12, 0, row_threshold, row_rearm));
     try testing.expect(row.step(-12, 0, row_threshold, row_rearm));
     try testing.expect(!row.step(-12, 0, row_threshold, row_rearm));
+}
 
-    // The wheel: one drag carries the finger across the middle of a small wheel, so the pull has
-    // come back on the way: the far end is felt by the next pull past it, not by that drag.
+test "the wheel's other end is not another pull: only coming back within the margin re-arms" {
+    // The wheel has no other-end reset: the rule reads where the finger now stands, and cannot
+    // know whether it crossed the middle. A drag to the far end feels nothing while `felt`
+    // stands, at the far end as anywhere; the far end is felt again only once a step has come
+    // back within the margin and armed the pull anew.
     var wheel: EndPull = .{};
     try testing.expect(wheel.step(0.4, 0, wheel_threshold, wheel_rearm));
     try testing.expect(!wheel.step(-0.4, 0, wheel_threshold, wheel_rearm));
     try testing.expect(!wheel.step(-0.5, 0, wheel_threshold, wheel_rearm));
     try testing.expect(wheel.felt);
+    // A step within the margin (here all the way inside): the pull is armed anew.
     try testing.expect(!wheel.step(0, 0, wheel_threshold, wheel_rearm));
     try testing.expect(!wheel.felt);
     try testing.expect(wheel.step(-0.4, 0, wheel_threshold, wheel_rearm));
