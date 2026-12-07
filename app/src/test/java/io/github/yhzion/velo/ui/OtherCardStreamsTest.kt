@@ -30,6 +30,7 @@ import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.fidelity.CorePackage
 import io.github.yhzion.velo.fidelity.HostActivityRule
+import io.github.yhzion.velo.ShadowEndPullNative
 import io.github.yhzion.velo.fidelity.ShadowVeloCore
 import io.github.yhzion.velo.fidelity.fakeConnection
 import io.github.yhzion.velo.fidelity.publish
@@ -62,7 +63,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], application = Application::class, qualifiers = "w393dp-h894dp-420dpi",
-    shadows = [ShadowVeloCore::class], instrumentedPackages = [CorePackage])
+    shadows = [ShadowVeloCore::class, ShadowEndPullNative::class], instrumentedPackages = [CorePackage])
 class OtherCardStreamsTest {
     private val compose = createComposeRule()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
