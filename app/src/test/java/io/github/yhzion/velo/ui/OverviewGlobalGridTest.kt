@@ -543,7 +543,8 @@ class OverviewGlobalGridTest {
         assertEquals("a1 did not move", stood, box(0).top, 0.5f)
     }
 
-    /** A grid open on one session alone, when the first other session comes: its card stays where it stands. */
+    /** A grid open on one session alone, when the first other session comes: its card stays where it stands, and the
+     * cards that come with the other sessions are composed, standing still as the grid is (#531). */
     @Test fun aGridOfOneSessionKeepsItsCardWhenOthersCome() {
         stage(orderOf(a, shown = 1))
         assertEquals("no header", false, measures().grid!!.headed)
@@ -551,9 +552,15 @@ class OverviewGlobalGridTest {
         live = orderOf(a, b, c, shown = 1)
         settle()
         assertEquals("after it: a2 did not move", stood, box(1).top, 0.5f)
+        // b's cards and their names are composed: the question is asked again once the arrangement the grid stands in
+        // is written, though nothing moved (#531). The edges under them are the answer's too. The cards' own tags sit
+        // under the card's clearAndSetSemantics: read the unmerged tree.
+        compose.onNodeWithTag("other-card-b1", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("other-card-b2", useUnmergedTree = true).assertExists()
         live = orderOf(a, shown = 1)
         settle()
         val alone = box(1).top
+        compose.onNodeWithTag("other-card-b1", useUnmergedTree = true).assertDoesNotExist()
         live = orderOf(c, a, shown = 3)
         settle()
         assertEquals("before it: a2 did not move", alone, box(1).top, 0.5f)

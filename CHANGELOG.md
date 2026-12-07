@@ -4,9 +4,13 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
-### Changed
+### Added
 
-- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
+- When the tab overview shows its row of cards (not the grid), a mouse wheel or sideways scroll moves through them a notch a card, a trackpad's too while its scroll comes as a wheel's.
+
+### Fixed
+
+- A card of another session in the tab overview no longer blanks for a moment when the row is rebuilt around another tab.
 
 ### Fixed
 
@@ -17,6 +21,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Added
 
 - A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
+
+### Changed
+
+- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ### Fixed
 

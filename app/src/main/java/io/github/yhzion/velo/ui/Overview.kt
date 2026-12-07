@@ -494,6 +494,9 @@ internal class OverviewState(
             val row = order.filter { it !in closing }
             // Counted for the row as it is after the drop: `tabs` and rowAnchor() still describe the one before it.
             val rest = restAfterDrop(scroll, drag.frameAnchor, frame, rowPlaces(row.size), progress, now)
+            // The scroll belongs to the place the row is built around after the drop: what the stage asks of the row
+            // reads the two together (#531).
+            arrangedAnchor = frame
             scroll = rebasedScroll(scroll, drag.frameAnchor, frame, progress, now)
             val place = row.indexOf(drag.id)
             if (place >= 0) {
@@ -794,10 +797,12 @@ internal class OverviewState(
         return true
     }
 
-    /** Fingers took over: nothing moves by itself any more. */
+    /** Fingers took over: nothing moves by itself any more, and the wheel's turned part was this gesture's (#551). */
     fun hold() {
         motion?.cancel()
         rowMotion?.cancel()
+        wheelPending = 0f
+        wheelAim = null
     }
 
     /** A finger took the row: a row still going after a throw stops where it is, and the overview opens or closes on. */
@@ -805,6 +810,8 @@ internal class OverviewState(
         rowMotion?.cancel()
         pulled = 0f
         endFelt = false
+        wheelPending = 0f
+        wheelAim = null
     }
 
     /** The row, or the grid, is still on its way after a throw or a step ([throwRow]). */
@@ -937,6 +944,9 @@ internal class OverviewState(
             arrivalWait?.cancel()
             choose(null)
             scroll = 0f
+            // And the wheel's parts with the row (#551).
+            wheelPending = 0f
+            wheelAim = null
             // No card is in front of a closed overview, and nothing is awaited of one it landed on.
             rowHeld = false
             unfront()
@@ -1586,7 +1596,8 @@ internal class OverviewState(
         centre(index)
     }
 
-    /** The places, the anchor's and the stage [arranged] saw last: where the cards stood before the row is drawn anew. */
+    /** The places and the stage [arranged] saw last, and the place of the card the [scroll] stands built around: the
+     * arrangement the row stands in, which [rebase] and [putDown] keep when they move the scroll (#531). */
     private var arrangedPlaces: OrderPlaces = OrderPlaces.alone(1)
     private var arrangedAnchor = 0
     private var arrangedStage: Stage? = null
@@ -1638,6 +1649,24 @@ internal class OverviewState(
     fun rowAnchor(): Int = tabDrag?.frameAnchor ?: index(anchor).takeIf { it >= 0 } ?: drawnAnchor
 
     /**
+     * The places of the other sessions that are near the pane area on [stage], as the row stands, named as [places]
+     * draws them (#531). The question is asked of the arrangement the [scroll] belongs to ([arranged] drew it last,
+     * [rebase] and [putDown] keep its anchor with the scroll), since a composition that builds the row around another
+     * tab reads its own places and anchor while the scroll still belongs to the arrangement before it: [arranged]
+     * moves the scroll after the composition, and asked with the new anchor and the old scroll, the cards stand a
+     * pitch or more from where they are drawn, a card near the edge of the range falls out of the answer, or one out
+     * of sight is in it, and the card is composed again or disposed in the next composition. The answer here is of
+     * the arrangement before, its cards named where the row draws them now, until [arranged] has rebuilt the row
+     * around what this composition draws — it asks again as it writes the three, so the answer follows without a move.
+     */
+    fun nearOthers(stage: Stage, places: OrderPlaces): List<Int> {
+        val stood = arrangedStage ?: stage
+        return nearOthers(arrangedPlaces, arrangedAnchor, scroll, stood)
+            .mapNotNull { arrangedPlaces.other(it) }
+            .mapNotNull { places.indexOf(it) }
+    }
+
+    /**
      * TabStage draws [row] in a row around the card at [anchor]; [tabs] are all the session's tabs.
      * When the row changed, the cards that stay slide from where they were drawn before ([before],
      * [drawnPlaces]) to their new places ([rowShifts]), and a tab that is gone leaves nothing behind.
@@ -1676,6 +1705,9 @@ internal class OverviewState(
         arrangedStage = stage
         arrangedShown = progress > 0f
         arrangedClosing = closing.keys.toSet()
+        // The stage's question of the other sessions' cards is answered from these three plain fields: ask again, or a
+        // row that stands still would not learn of a card the new arrangement brought until it moved (#531).
+        values.moved()
         fronted(felt = false)
     }
 
@@ -1996,7 +2028,12 @@ internal class OverviewState(
         // From where the row was drawn around: a closing anchor has handed its place on ([rowAnchor]).
         val from = rowAnchor()
         // A drag keeps the row on the place it began with; its end builds the row around the anchor again ([putDown]).
-        if (now != null && from >= 0 && index(to) >= 0 && tabDrag == null) scroll = rebasedScroll(scroll, from, index(to), progress, now)
+        if (now != null && from >= 0 && index(to) >= 0 && tabDrag == null) {
+            // The scroll belongs to the place it is rebased to from here: what the stage asks of the row reads the
+            // two together (#531).
+            arrangedAnchor = index(to)
+            scroll = rebasedScroll(scroll, from, index(to), progress, now)
+        }
         anchor = to
     }
 
@@ -2075,6 +2112,8 @@ internal class OverviewState(
      */
     fun scrollBy(dx: Float, pull: Boolean = false) {
         val now = stage ?: return
+        // A hand on the row forgets where the wheel was turning: its next notch lands from the card the row stands on (#551).
+        wheelAim = null
         // A card that is dragged is put down among its session's own places ([dropPlace]): the edge it is held at scrolls
         // through those alone, and no further from them than the row already stands. In the grid of every tab (#509),
         // from the scroll that brings the session's first card to the middle to the one that brings its last.
@@ -2092,6 +2131,64 @@ internal class OverviewState(
             endPull(scroll + dx, bounds)
         }
         moveRow((scroll + dx).coerceIn(bounds), felt = pull)
+    }
+
+    /**
+     * The pointer wheel's travel not yet landed on a card, in notches (#551), and the place the row's last throw from
+     * the wheel is still on its way to: a notch turned while that throw still moves the row lands the card after that
+     * one, so turning quickly goes card by card and never lands the same one twice. Once the row has come to rest the
+     * throw is over and the aim with it: the row is read where it stands, whatever renumbered its cards while it
+     * stood — a landing on another session's card most of all, whose places are counted anew when the server shows it.
+     */
+    private var wheelPending = 0f
+    private var wheelAim: Int? = null
+
+    /**
+     * A pointer wheel over the open row turned by [notches] notches (#551): towards the user or to the right is the
+     * later cards, away or to the left the earlier ones, as the row takes the finger's way. A notch is a card, on
+     * whatever px the device puts a notch of each axis: the turn is counted, not measured. A notch lands the row on
+     * the card it reaches, exactly, through the row's own rest ([throwRow]), as the screen reader's step lands
+     * ([scrollCards]), and the parts of notches a trackpad sends stay here until they add up to one. Several notches
+     * of one report (an accelerated wheel, a fast trackpad's sweep) reach past an end: they land the row on the end
+     * card. A notch past the first or the last card, once the row stands on that end card, has no card to land on: it
+     * pulls past the end as a finger's drag does ([scrollBy]), the end felt once and rearmed once the row has come
+     * back as far as the pull. False when the wheel is not the row's: no stage, the grid or the drum, or the overview
+     * not open.
+     */
+    fun wheelBy(notches: Float): Boolean {
+        val now = stage ?: return false
+        if (now.grid != null || now.drum != null || !isOpen) return false
+        if (!notches.isFinite()) return true
+        // One report turns at most the panes' bound of notches ([POINTER_SCROLL_NOTCHES]): a made-up device's huge
+        // value must not throw the row past its ends.
+        wheelPending += notches.coerceIn(-POINTER_SCROLL_NOTCHES, POINTER_SCROLL_NOTCHES)
+        var turned = 0
+        while (abs(wheelPending) >= 1f) {
+            turned += sign(wheelPending).toInt()
+            wheelPending -= sign(wheelPending)
+        }
+        if (turned == 0) return true
+        val anchor = rowAnchor()
+        val places = rowPlaces(tabs.size)
+        val range = rowRange(places, now)
+        val at = wheelAim?.takeIf { rowMoving } ?: frontPlace(places, anchor, progress, scroll, now)
+        val to = at + turned
+        wheelAim = null
+        // Several notches of one report may reach past an end: the row lands on the end card, and a notch pulls only
+        // once the row stands on that end card already.
+        val land = to.coerceIn(range.first, range.last)
+        if (land != at) {
+            throwRow(0f, to = cardScroll(land, anchor, now), lands = true)
+            wheelAim = land
+        } else {
+            // No card that way: the notch pulls past the end as the finger's drag does ([scrollBy]), from where the
+            // row stands, so a row still travelling from an earlier notch pulls on from there. The pull was the
+            // wheel's whole gesture, so it lets the row again at once, as a finger's end does ([letGoRow]): a row
+            // still held draws the order it began with however the cards change under it (#551).
+            scrollBy(rowOffset(to, at, now) - (scroll - cardScroll(at, anchor, now)), pull = true)
+            letGoRow()
+        }
+        return true
     }
 
     /**
@@ -2193,6 +2290,8 @@ internal class OverviewState(
         // The pull at an end was this gesture's: the next one feels the end anew.
         pulled = 0f
         endFelt = false
+        // And the wheel's aim with it: its next notch lands from the row of now (#551).
+        wheelAim = null
         rowMotion = scope.launch {
             try {
                 // The grid is at rest within half a px: a finger that lands after a fling is a tap again at once ([throwSpring]).
@@ -2642,8 +2741,9 @@ internal fun TabStage(
             }
         }
         // The cards of the other sessions that are near the pane area (#508), read as their places: a card that comes
-        // near or goes composes the stage again, a move among them does not (#347).
-        val near = overview.decided(NearOthers) { nearOthers(places, anchor, overview.scroll, stage) }
+        // near or goes composes the stage again, a move among them does not (#347). Asked as the row stands, its cards
+        // named as this composition draws the row (OverviewState.nearOthers, #531).
+        val near = overview.decided(NearOthers) { overview.nearOthers(stage, places) }
         DisposableEffect(overview) { onDispose { overview.forgetDecided(NearOthers) } }
         for (index in near) {
             val slot = places.other(index) ?: continue
@@ -3191,7 +3291,9 @@ private class GestureEnds(
  * the finger, and letting go moves its tab to the place it is over (#218).
  * While a pane is moved ([OverviewState.paneMove]) the gesture is the move's, and [moves] takes it.
  */
-private suspend fun PointerInputScope.stageGestures(overview: OverviewState, conn: HostConnection, finger: Array<String?>, ends: GestureEnds, moves: PaneMoves) {
+private suspend fun PointerInputScope.stageGestures(
+    overview: OverviewState, conn: HostConnection, finger: Array<String?>, ends: GestureEnds, moves: PaneMoves,
+) {
     val slop = viewConfiguration.touchSlop
     val longPress = viewConfiguration.longPressTimeoutMillis
     awaitEachGesture {
@@ -3312,6 +3414,27 @@ private suspend fun PointerInputScope.stageGestures(overview: OverviewState, con
                     overview.pickUpTab(card, at)) {
                     mode = Touch.TabDrag
                     ends.pickedUp()
+                }
+                continue
+            }
+            // A wheel over the showing overview is the row's (#551): it turns through the cards, and nothing under the
+            // overview — the panes behind it, a list under the stage — scrolls with it. Where the overview is closed
+            // the wheel is the pane's (#542): this stage takes none of it.
+            if (event.type == PointerEventType.Scroll) {
+                if (overview.showing) {
+                    val stage = overview.stage
+                    val change = event.changes.firstOrNull()
+                    if (stage != null && change != null && overview.paneMove == null && overview.tabDrag == null) {
+                        // Compose reports a scroll's axes as notch counts: scrollDelta.x the sideways ones as they
+                        // come, and the wheel's turn towards the user negated in scrollDelta.y, so turned towards the
+                        // user (a negative AXIS_VSCROLL) it is positive here, and to the later cards, as a tilt or a
+                        // sideways scroll to the right (scrollDelta.x) is (#551): the row takes the finger's way, as
+                        // the pane's sideways wheel does (#550). The notches are counted as the axes give them, not
+                        // measured in the platform's px, so a device that sets the two axes' notch px differently
+                        // still turns a card a notch on both.
+                        overview.wheelBy(change.scrollDelta.x + change.scrollDelta.y)
+                    }
+                    event.changes.forEach(PointerInputChange::consume)
                 }
                 continue
             }
