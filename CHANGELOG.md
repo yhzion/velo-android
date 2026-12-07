@@ -7,6 +7,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 ### Fixed
 
 - In the tab overview, a session with no tabs now shows its New Tab card in the swipeable row with the other sessions' tabs beside it, instead of only the session strip.
+- In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (large text).
 
 ## 2.32.0 - 2026-12-07
 

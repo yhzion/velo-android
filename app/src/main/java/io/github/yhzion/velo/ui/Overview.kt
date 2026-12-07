@@ -1146,9 +1146,13 @@ internal class OverviewState(
         if (send()) flownAway(id, closed = true, name = name) else flownAway(id, closed = false)
     }
 
-    /** New Tab was tapped (#230): the session's tabs then and the session, until the new one is selected or the wait ends. */
+    /**
+     * New Tab was tapped (#230): the session's tabs then and the session, until the new one is selected or the row is
+     * left. They stay past the wait's end (#529): a tab the server answers late is still this overview's own.
+     */
     private var newTabFrom: Set<String>? = null
     private var newTabSession: String? = null
+    /** New Tab's wait, from the tap to its end: while it runs, no other New Tab is begun. */
     private var newTabMotion: Job? = null
     /** New Tab waits for the server's new tab, and has waited long enough to show it. */
     var addingTab by mutableStateOf(false)
@@ -1162,8 +1166,9 @@ internal class OverviewState(
      * opens on it, the card growing from where the new-tab card was ([arranged]).
      */
     fun newTab() {
-        // Only while the overview is open or opening: a hold now would stop it closing halfway. Not on a row out of sight.
-        if (!isOpen || awaitingRow || !conn.connected || newTabFrom != null) return
+        // Only while the overview is open or opening: a hold now would stop it closing halfway. Not on a row out of
+        // sight, and not while a New Tab's wait is still running: one New Tab at a time (#529).
+        if (!isOpen || awaitingRow || !conn.connected || newTabMotion?.isActive == true) return
         val session = conn.state.session ?: return
         stayOpen()
         newTabFrom = allTabs.toSet()
@@ -1180,8 +1185,12 @@ internal class OverviewState(
             addingTab = true
             addingIn = session
             delay(NEW_TAB_WAIT_MS - NEW_TAB_BUSY_MS)
-            // No new tab came: the row stays as it is and nothing is picked.
-            endNewTab()
+            // No new tab came in time: the card stops saying it waits, and nothing is picked (#230). The tabs New Tab
+            // was asked among stay (#529): the tab is still this overview's own when the server answers late, and it
+            // is closed into as the timely one is, instead of being thrown a line down as a change from elsewhere.
+            // The wait itself is over: New Tab can be tapped anew.
+            addingTab = false
+            addingIn = null
         }
     }
 
@@ -1557,7 +1566,7 @@ internal class OverviewState(
             global.elsewhere(slot, null)
             return
         }
-        if (!conn.connected || newTabFrom != null) return
+        if (!conn.connected || newTabMotion?.isActive == true) return
         stayOpen()
         landFlights()
         newTabFrom = order.slots.filter { it.remote == slot.remote && it.session == slot.session }.mapNotNull { it.tab }.toSet()
@@ -1638,7 +1647,7 @@ internal class OverviewState(
         // Not when this overview changed the shown session's tabs itself: they slide as the user moved them ([arrange]),
         // and a new tab stands where the New Tab card was tapped.
         val gridHeld = if (was?.grid != null && arrangedShown && stage.grid != null && arrangedSession == session &&
-            places != arrangedPlaces && isOpen && progress > 0f && !rowMoving && !changedHere(row)) heldInGrid(was) else emptyList()
+            places != arrangedPlaces && isOpen && progress > 0f && !rowMoving && !changedHere(session, row)) heldInGrid(was) else emptyList()
         // Before the shown session's own cards slide to their new places ([arrange]), from where the held card leaves them.
         val gridKept = if (gridHeld.isEmpty()) null else holdInGrid(gridHeld, row, anchor, stage)
         arrange(tabs, row, anchor, stage, before, session)
@@ -1666,14 +1675,16 @@ internal class OverviewState(
 
     /**
      * Whether the shown session's tabs, [arrangedRow] then and [row] now, changed by this overview's own hand (#509): a
-     * card it closed or brought back ([closing]), or the new tab its New Tab waited for ([newTabFrom]).
+     * card it closed or brought back ([closing]), or the new tab its New Tab waited for ([newTabFrom]) — taken as made
+     * here only when the server shows it to this client ([conn.state.window], which the core makes with
+     * `"focus":true`); a tab another device made in the session meanwhile is not this overview's doing (#529).
      */
-    private fun changedHere(row: List<String>): Boolean {
+    private fun changedHere(session: String?, row: List<String>): Boolean {
         if (row == arrangedRow) return false
         val came = row.filter { it !in arrangedRow }
         val went = arrangedRow.filter { it !in row }
         val from = newTabFrom
-        if (from != null && came.any { it !in from }) return true
+        if (from != null && newTabSession == session && came.any { it !in from && it == conn.state.window }) return true
         val closingNow = closing.keys
         return (came + went).any { it in closingNow || it in arrangedClosing }
     }
@@ -1701,21 +1712,21 @@ internal class OverviewState(
     }
 
     /**
-     * The grid is drawn anew around the same session with other cards beside it (#509): the first card of [held] that is
-     * there still stands where it stood. It is found again by its slot, or among the shown session's tabs ([arrangedRow]
-     * then, [row] now), or as its New Tab card. Nothing is felt: the user did not move it. False when all are gone.
+     * The grid is drawn anew around the same session with other cards beside it (#509): the first card of [held], the
+     * one the user looks at, still stands where it stood. It is found again by its slot, or among the shown session's
+     * tabs ([arrangedRow] then, [row] now), or as its New Tab card. Nothing is felt: the user did not move it. False
+     * when it is gone (#529): its place is left to the cards, which slide up into it as after the user's own close —
+     * a grid of one column would otherwise come down a line and drag a card out from under the strip into sight.
      */
     private fun holdInGrid(held: List<GridHeld>, row: List<String>, anchor: Int, stage: Stage): Boolean {
-        for (card in held) {
-            val now = arrangedPlaces.other(card.index)?.let(places::indexOf) ?: when (card.index) {
-                arrangedRow.size -> row.size
-                in arrangedRow.indices -> row.indexOf(arrangedRow[card.index]).takeIf { it >= 0 }
-                else -> null
-            } ?: continue
-            scroll += cardBox(now, anchor, 1f, scroll, stage).top - card.top
-            return true
-        }
-        return false
+        val card = held.first()
+        val now = arrangedPlaces.other(card.index)?.let(places::indexOf) ?: when (card.index) {
+            arrangedRow.size -> row.size
+            in arrangedRow.indices -> row.indexOf(arrangedRow[card.index]).takeIf { it >= 0 }
+            else -> null
+        } ?: return false
+        scroll += cardBox(now, anchor, 1f, scroll, stage).top - card.top
+        return true
     }
 
     private fun arrange(tabs: List<String>, row: List<String>, anchor: Int, stage: Stage, before: Map<String, Offset>, session: String?) {
