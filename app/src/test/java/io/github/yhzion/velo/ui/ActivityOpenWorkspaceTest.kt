@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
@@ -442,6 +443,50 @@ class ActivityOpenWorkspaceTest {
         assertEquals(steps, ops())
         shows(initial.copy(window = "w3", focused = "p3"), controller)
         assertEquals(steps, ops())
+    }
+
+    @Test fun aTabChosenWhileAnActivityRowOpensEndsThatOpening() {
+        val split = LayoutNode(dir = "row", first = LayoutNode(block = "p1"), second = LayoutNode(block = "p2"))
+        val review = LayoutNode(dir = "row", first = LayoutNode(block = "p3"), second = LayoutNode(block = "p4"))
+        val w2 = TabInfo("w2", "agents", block = "p1", terminalBlocks = listOf("p1", "p2"), program = "zsh")
+        val w3 = TabInfo("w3", "review", block = "p3", terminalBlocks = listOf("p3", "p4"), program = "zsh")
+        val initial = UiState(status = "connected", server = "velo", session = "s1", window = "w1", focused = "p0",
+            sessions = listOf(SessionInfo("s1", "Work", listOf(shell, w2, w3))),
+            windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "p0")), WindowInfo("w2", layout = split),
+                WindowInfo("w3", layout = review)))
+        val (controller, remoteId) = launch(initial)
+        val conn = checkNotNull(controller.active)
+        compose.runOnUiThread {
+            conn.activityReadState.update(PaneAddress("s1", "w2", "p2"), mapOf("q" to SeenReport("blocked", t1, kind = "question")))
+            conn.noteActivity()
+        }
+        settle()
+
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        compose.onNodeWithTag("activity-toggle").performClick()
+        settle()
+
+        // The row asks for its tab, which the remote has not shown.
+        compose.onNodeWithTag("activity-row-$remoteId/s1/w2").performClick()
+        settle()
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+
+        // The person chooses another tab meanwhile: that ends the row's opening.
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        compose.onNodeWithTag("tab-row-w3").performScrollTo().performClick()
+        settle()
+        val both = listOf(selectWindow("s1", "w2"), selectWindow("s1", "w3"))
+        assertEquals(both, ops())
+
+        // The row's tab shows late: its pane is not focused.
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(both, ops())
+
+        // So does the tab chosen: the row's tab is not asked for again over it.
+        shows(initial.copy(window = "w3", focused = "p4"), controller)
+        assertEquals(both, ops())
     }
 
     @Test fun aRowOfARemoteThatIsNotTheActiveOneOpensItsPaneThere() {

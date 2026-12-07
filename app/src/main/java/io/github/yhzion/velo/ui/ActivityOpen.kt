@@ -12,10 +12,20 @@ import kotlinx.coroutines.launch
 
 /**
  * Opens what choosing a row in Activity asks (#642), one opening at a time: a row chosen while another's is under way
- * ends that one, so two never pull the remote two ways. The openings run in [scope], which outlives the taps.
+ * ends that one, so two never pull the remote two ways, and the person going anywhere else ends it too ([leave]), as it
+ * does a notification's. The openings run in [scope], which outlives the taps.
  */
 internal class ActivityOpener(private val scope: CoroutineScope, private val rules: PaneOpenRules) {
     private var opening: Job? = null
+
+    /**
+     * Ends the opening under way, if any: the person went elsewhere, so nothing more is sent for the row. What the
+     * remote already did for it stays, as it does for a notification's opening that is left.
+     */
+    fun leave() {
+        opening?.cancel()
+        opening = null
+    }
 
     /**
      * Opens the row of tab [tab] in [session] on [conn]: the pane that reports now, else [drawnBlock], the pane the
@@ -28,7 +38,7 @@ internal class ActivityOpener(private val scope: CoroutineScope, private val rul
         val state = conn.state
         val pane = activityOpenPane(state, conn.activityReadState, session, tab, drawnBlock)
         val selectTab = { conn.op("selectWindow", "session" to session, "window" to tab) }
-        opening?.cancel()
+        leave()
         if (pane == null) selectTab()
         else opening = scope.launch { if (openPane(pane, conn, rules) == OpenPaneStep.Gone) selectTab() }
         return state.session != session || state.window != tab || (pane != null && state.focused != pane.block)
