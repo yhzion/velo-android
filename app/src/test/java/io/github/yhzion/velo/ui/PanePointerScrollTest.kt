@@ -121,7 +121,7 @@ class PanePointerScrollTest {
             assertTrue(input.rootView.dispatchGenericMotionEvent(scroll(1f, x = at[0] + 30f, y = at[1] + 40f)))
             assertTrue(b.dispatchGenericMotionEvent(scroll(-1f, x = 12f, y = 7f)))
             assertTrue(b.dispatchGenericMotionEvent(scroll(0.25f)))
-            assertEquals(listOf("b $notch 30.0 40.0", "b ${-notch} 12.0 7.0", "b ${notch * 0.25f} 30.0 40.0"), ShadowVeloCore.pointerScrolls)
+            assertEquals(listOf("b 0.0 $notch 30.0 40.0", "b 0.0 ${-notch} 12.0 7.0", "b 0.0 ${notch * 0.25f} 30.0 40.0"), ShadowVeloCore.pointerScrolls)
             // None of it as a finger's pan: the core lets a finger's part of a row go when the pane rests.
             assertEquals(emptyList<String>(), ShadowVeloCore.pans)
         }
@@ -132,14 +132,44 @@ class PanePointerScrollTest {
         }
     }
 
-    @Test fun whatIsNoVerticalPointerScrollPansNothing() {
+    @Test fun whatIsNoPointerScrollPansNothing() {
         val (a, _) = panes()
         compose.runOnIdle {
-            // Sideways alone, no turn at all, and a scroll that is no pointer's (a rotary's).
-            assertFalse(a.dispatchGenericMotionEvent(scroll(0f, h = 1f)))
+            // No turn at all, and a scroll that is no pointer's (a rotary's).
+            assertFalse(a.dispatchGenericMotionEvent(scroll(0f, h = 1f, source = InputDevice.SOURCE_ROTARY_ENCODER)))
             assertFalse(a.dispatchGenericMotionEvent(scroll(0f)))
-            assertFalse(a.dispatchGenericMotionEvent(scroll(1f, source = InputDevice.SOURCE_ROTARY_ENCODER)))
             assertEquals(emptyList<String>(), ShadowVeloCore.pointerScrolls + ShadowVeloCore.pans)
+        }
+    }
+
+    @Test fun aTiltWheelOrATrackpadsSwipeReportedAsAMousePansThePaneSideways() {
+        val (_, b) = panes()
+        val notch = ViewConfiguration.get(b.context).scaledHorizontalScrollFactor
+        compose.runOnIdle {
+            // Turned right: the later columns, as a finger dragged left (so the core is told a drag to the left).
+            // Turned left: the earlier columns. Parts of a notch count, and no rows move.
+            assertTrue(b.dispatchGenericMotionEvent(scroll(0f, h = 1f)))
+            assertTrue(b.dispatchGenericMotionEvent(scroll(0f, h = -1f, x = 12f, y = 7f)))
+            assertTrue(b.dispatchGenericMotionEvent(scroll(0f, h = 0.25f)))
+            assertEquals(listOf("b ${-notch} 0.0 30.0 40.0", "b $notch 0.0 12.0 7.0", "b ${-(notch * 0.25f)} 0.0 30.0 40.0"), ShadowVeloCore.pointerScrolls)
+            assertEquals(emptyList<String>(), ShadowVeloCore.pans)
+            // Both ways at once: one scroll, with each part.
+            ShadowVeloCore.pointerScrolls.clear()
+            val vertical = ViewConfiguration.get(b.context).scaledVerticalScrollFactor
+            assertTrue(b.dispatchGenericMotionEvent(scroll(0.5f, h = -2f)))
+            assertEquals(listOf("b ${notch * 2} ${vertical * 0.5f} 30.0 40.0"), ShadowVeloCore.pointerScrolls)
+        }
+    }
+
+    @Test fun aHorizontalWheelReachesThePanesViewThroughTheWindow() {
+        val (_, b) = panes()
+        val notch = ViewConfiguration.get(b.context).scaledHorizontalScrollFactor
+        compose.runOnIdle {
+            // Through the window, as the app gets a real wheel: Compose's pointer input hands it to the pane's view,
+            // the same way it hands the vertical wheel (#542).
+            val at = IntArray(2).also(b::getLocationInWindow)
+            assertTrue(input.rootView.dispatchGenericMotionEvent(scroll(0f, x = at[0] + 30f, y = at[1] + 40f, h = 1f)))
+            assertEquals(listOf("b ${-notch} 0.0 30.0 40.0"), ShadowVeloCore.pointerScrolls)
         }
     }
 

@@ -997,6 +997,36 @@ test "pan: sideways only when the grid is wider than the surface, clamped at bot
     try std.testing.expectEqual(@as(f32, 0), p.pan_x);
 }
 
+test "pointer scroll: sideways moves a grid wider than the surface, both ways at once, and keeps the history's part" {
+    const p = try historyPane();
+    defer p.destroy();
+    p.setPaddingPx(10); // cell 6x12, 80 columns = 480 px, content 500
+    p.surface_w = 300; // 200 px hidden
+
+    // As a finger's drag: the finger moving left (a tilt wheel turned right) shows later columns, clamped at both ends.
+    try std.testing.expect(p.pointerScrollBy(-50, 0, 0, 0) == null);
+    try std.testing.expectEqual(@as(f32, 50), p.pan_x);
+    _ = p.pointerScrollBy(-1000, 0, 0, 0);
+    try std.testing.expectEqual(@as(f32, 200), p.pan_x);
+    _ = p.pointerScrollBy(1000, 0, 0, 0);
+    try std.testing.expectEqual(@as(f32, 0), p.pan_x);
+
+    // Sideways alone leaves the history's place and what a slow wheel kept off the row.
+    const bottom = scrollOffset(p);
+    _ = p.pointerScroll(5, 0, 0); // at the newest line, 5 px towards older rows: kept
+    try settle(p);
+    try std.testing.expectEqual(@as(?f32, 5), p.pointer_off);
+    _ = p.pointerScrollBy(-30, 0, 0, 0);
+    try std.testing.expectEqual(@as(f32, 30), p.pan_x);
+    try std.testing.expectEqual(bottom, scrollOffset(p));
+    try std.testing.expectEqual(@as(?f32, 5), p.pointer_off);
+
+    // Both ways at once: the sideways part is the grid's, the other the history's.
+    _ = p.pointerScrollBy(-20, 48, 0, 0); // 20 px to the later columns; 5 kept and 43 px, four rows towards the older ones
+    try std.testing.expectEqual(@as(f32, 50), p.pan_x);
+    try std.testing.expectEqual(bottom - 4, scrollOffset(p));
+}
+
 test "pan: a drag of 2.5 rows is 2 rows and half a row's offset, and a drag back returns to the row" {
     const p = try newPane();
     defer p.destroy();
