@@ -37,7 +37,8 @@ jobs:
           persist-credentials: false
 
       # zig and the NDK as release.yml pins them; keep the two in step. The host tests need the
-      # NDK only for jni.h, and without it `zig build test` leaves out test-jni silently.
+      # NDK for jni.h (test-jni) and for check-jni's bionic libc; without it `zig build test` leaves
+      # test-jni out silently, and a check-jni asked for on its own fails saying it needs the NDK.
       # zig-install.sh unpacks zig once into ~/.local/opt, one folder for every run and runner, and
       # ZIG_LIB_DIR names its lib: a lib folder unpacked anew each run hung zig-test (#740).
       - name: Install zig and the NDK
