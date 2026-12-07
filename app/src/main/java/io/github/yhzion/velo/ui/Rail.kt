@@ -74,6 +74,23 @@ internal fun railTopPadding(statusBar: Float, railTop: Float, clearance: Float, 
     maxOf(least, statusBar + clearance - railTop)
 
 /**
+ * The rail's column below its top padding as it is with room, with every control it can show, at Medium: the
+ * clock (20), the battery gauge (46), the connection mark (22), the board's 6 under it, five controls (48 each),
+ * the tab counter (15), the 6 under the last, and nine gaps of 10 make 445; each part's rounding to pixels can
+ * only make the column taller, by up to about 6. A rail that has less room squeezes ([RailColumn]).
+ * `RailSqueezeTest` measures the column against this.
+ */
+internal val RailFullBody: Dp @Composable @ReadOnlyComposable get() = 451.rd
+
+/**
+ * Whether the rail is too short for its column as it is with room (#548). The LG Velvet on its side is 393 dp
+ * high and its status bar takes about 24, so the rail has about 369 where the column takes 16 and
+ * [RailFullBody] more. A squeezed rail keeps its clock, gauge, mark and every control, 2 between them and 12
+ * and 2 above and under, with no tab counter: about 357. Shorter still (the keyboard up), it scrolls as before.
+ */
+internal fun railSqueezed(available: Dp, top: Dp, body: Dp): Boolean = available < top + body
+
+/**
  * The rail beside the panes (Rail board), at the edge the Rail position setting puts it ([Workspace] places it; its
  * look and its buttons' order are the same on either side): the clock, the device's battery and network
  * ([BatteryGauge]), the active remote's connection mark ([mark], drawn as the remote's [icon], a status that opens a
@@ -173,21 +190,24 @@ internal fun RailColumn(
     val clockDensity = Density(density.density, clockFontScale(density.fontScale, clockLimit))
     val statusBar = WindowInsets.statusBarsIgnoringVisibility.getTop(density).toFloat()
     var railTop by remember { mutableStateOf(0f) }
-    val top = with(density) {
-        railTopPadding(statusBar, railTop, StatusBarClearance.toPx(), 16.rd.toPx()).toDp()
-    }
+    val roomyTop = with(density) { railTopPadding(statusBar, railTop, StatusBarClearance.toPx(), 16.rd.toPx()).toDp() }
     BoxWithConstraints(Modifier.testTag("rail").semantics { isTraversalGroup = true }.width(sizes.rail).fillMaxHeight().onGloballyPositioned { railTop = it.positionInWindow().y }
         .clip(rounded(30.rd)).background(VeloTheme.surface.surface)) {
+        // A squeezed rail starts its clock 12 down, a roomy one 16; each keeps below the status bar's clearance.
+        val squeezed = railSqueezed(maxHeight, roomyTop, RailFullBody)
+        val top = with(density) {
+            railTopPadding(statusBar, railTop, StatusBarClearance.toPx(), (if (squeezed) 12 else 16).rd.toPx()).toDp()
+        }
         // With the IME up the rail can be shorter than its controls. Keep the bottom actions reachable.
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(top = top, bottom = 6.rd),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.rd)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(top = top, bottom = (if (squeezed) 2 else 6).rd),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (squeezed) 2.rd else 10.rd)) {
             CompositionLocalProvider(LocalDensity provides clockDensity) {
                 Text(clock, Modifier.testTag("rail-clock"), color = VeloTheme.surface.text, style = clockStyle, maxLines = 1)
             }
             if (battery != null) BatteryGauge(battery, network, Modifier.testTag("rail-battery"), faceModifier = Modifier.testTag("rail-battery-level"))
             ConnectionStatus(mark, icon, remote, failure, onReconnect, fix, onCopyCommand)
-            // The board's 6 between the status above and the controls under it.
-            Spacer(Modifier.height(6.rd))
+            // The board's 6 between the status above and the controls under it, where the rail has room for it.
+            if (!squeezed) Spacer(Modifier.height(6.rd))
             Box {
                 GlassIconButton(Icons.Default.MoreHoriz, "Pane menu", onMenu, Modifier.testTag("rail-pane-menu"), enabled = menuEnabled)
                 menu()
@@ -196,7 +216,8 @@ internal fun RailColumn(
                 Modifier.testTag("rail-keyboard"), selected = keyboard)
             // What is left between the top and the bottom buttons: it takes the room, however little.
             strip()
-            if (page != null) Text(page.text, Modifier.testTag("rail-page-counter").clearAndSetSemantics { contentDescription = page.description },
+            // The tab's place among the window's tabs, where the rail has room: a short rail gives it up for its buttons (#548).
+            if (page != null && !squeezed) Text(page.text, Modifier.testTag("rail-page-counter").clearAndSetSemantics { contentDescription = page.description },
                 color = VeloTheme.surface.secondary, style = VeloTheme.type.caption.naturalLines(), maxLines = 1)
             GlassIconButton(if (keepScreenOn) CupFull else CupEmpty, "Keep screen on", onKeepScreenOn, Modifier.testTag("rail-keep-screen-on"),
                 selected = keepScreenOn)
