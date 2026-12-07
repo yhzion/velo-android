@@ -1,6 +1,7 @@
 package io.github.yhzion.velo.ui
 
 import io.github.yhzion.velo.TabStart
+import io.github.yhzion.velo.LOCAL_NETWORK_STATUS
 import io.github.yhzion.velo.core.PaneJump
 import io.github.yhzion.velo.core.Remote
 import io.github.yhzion.velo.core.UiState
@@ -627,6 +628,8 @@ enum class ConnectionPhase(val words: String, val level: ConnectionLevel, val ca
     Failed("Connection failed", ConnectionLevel.Down, canReconnect = true),
     Offline("Offline", ConnectionLevel.Down, canReconnect = true),
     NoNetwork("No network", ConnectionLevel.Down, canReconnect = false),
+    /** The remote is on the phone's local network and Android's leave for it is not given (#716): the empty pane area offers to ask. */
+    LocalNetwork("Local network access is off", ConnectionLevel.Down, canReconnect = false),
     /** The active remote the user removed: its connection is gone. */
     Removed("Removed", ConnectionLevel.Down, canReconnect = false),
 }
@@ -640,6 +643,7 @@ fun connectionPhase(status: String, removed: Boolean, noNetwork: Boolean = false
     removed -> ConnectionPhase.Removed
     status == "connected" -> ConnectionPhase.Connected
     noNetwork -> ConnectionPhase.NoNetwork
+    status == LOCAL_NETWORK_STATUS -> ConnectionPhase.LocalNetwork
     status == "connecting" || status == "idle" -> ConnectionPhase.Connecting
     status == "reconnecting" -> ConnectionPhase.Reconnecting
     status == "error" -> ConnectionPhase.Failed

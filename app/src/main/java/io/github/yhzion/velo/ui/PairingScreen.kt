@@ -185,6 +185,8 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
         }
     }
     val waiting = login.wanted || login.waitingFor != null
+    // The leave for the phone's local network (#716), asked for from a remote that was just added and waits for it.
+    val localNetworkAsk = rememberLocalNetworkAsk(app)
     val phase = connectionPhase(conn.state.status, removed = false, noNetwork = app.defaultNetwork.noNetwork)
     val offerLogin = pairingOffersLogin(failure, state)
     Column(Modifier.fillMaxSize().background(VeloTheme.surface.surface).windowInsetsPadding(WindowInsets.safeDrawing)
@@ -202,6 +204,11 @@ internal fun PairingConnection(app: AppController, conn: HostConnection, onDone:
                 app.logInToTailnet(uri, it)
             })
             login.unopened?.let { SelectionContainer { Text("Open in a browser: $it") } }
+        }
+        if (phase == ConnectionPhase.LocalNetwork) {
+            Text(LOCAL_NETWORK_MESSAGE, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = VeloTheme.surface.secondary)
+            VeloButton("Allow Local Access", localNetworkAsk.allow, kind = ButtonKind.Primary)
+            if (localNetworkAsk.asked()) VeloButton("Open Settings", localNetworkAsk.settings)
         }
         if (phase.canReconnect && !waiting) {
             VeloButton("Reconnect", { app.reconnect(conn) })

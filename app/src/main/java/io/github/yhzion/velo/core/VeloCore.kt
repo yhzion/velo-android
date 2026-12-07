@@ -11,6 +11,12 @@ object VeloCore {
     @JvmStatic external fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long
     @JvmStatic external fun clientLabel(core: Long, label: String)
     /**
+     * Whether the remote at [url] stands on the phone's own local network, which Android 17 gates behind a permission
+     * (`native/src/net/LocalNet.zig`, #716). A pure rule that needs no core: use it through
+     * io.github.yhzion.velo's NativeLocalNetworkRules.
+     */
+    @JvmStatic external fun localNetworkHost(url: String): Boolean
+    /**
      * [reconnectTokens]: what the app kept for the remote, a JSON object of the address that issued each token
      * (`native/src/rex/Tokens.zig`). An address that names no port is tried on more than one, and each gets the
      * token its server issued.

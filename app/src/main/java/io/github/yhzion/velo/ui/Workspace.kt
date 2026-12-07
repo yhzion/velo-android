@@ -1157,6 +1157,8 @@ internal fun Workspace(
                 if (activeSearch != null) key(conn, activeSearch) {
                     PaneSearchBar(conn, activeSearch, paneLabel(tabPanes, activeSearch) ?: "Pane", ::closeSearch)
                 }
+                // The leave for the phone's local network (#716), asked for from the empty pane area of a remote that waits for it.
+                val localNetworkAsk = rememberLocalNetworkAsk(app)
                 val paneMod = if (fold.tabletop && fold.hingeTopPx > 0)
                     Modifier.fillMaxWidth().height(with(density) { fold.hingeTopPx.toDp() } - outerY * 2)
                 else Modifier.weight(1f).fillMaxWidth()
@@ -1178,8 +1180,14 @@ internal fun Workspace(
                                 Text(it.text, Modifier.padding(horizontal = sizes.overlayPadding), color = backdrop.secondary,
                                     style = VeloTheme.type.caption, textAlign = TextAlign.Center)
                             }
+                            // The remote is on the local network and waits for Android's leave (#716): the reason, then the way to ask.
+                            if (connectionPhase(state.status, removedActive, noNetwork) == ConnectionPhase.LocalNetwork) {
+                                Text(LOCAL_NETWORK_MESSAGE, Modifier.padding(horizontal = sizes.overlayPadding), color = backdrop.secondary,
+                                    style = VeloTheme.type.caption, textAlign = TextAlign.Center)
+                            }
                             // Nothing to show: the way out is on the screen, not in a menu.
-                            val actions = emptyActions(state, removedActive, sidebar = sidebar, copyCommand = notice?.fix != null, noNetwork = noNetwork)
+                            val actions = emptyActions(state, removedActive, sidebar = sidebar, copyCommand = notice?.fix != null, noNetwork = noNetwork,
+                                localNetworkAsked = localNetworkAsk.asked())
                             if (actions.isNotEmpty()) {
                                 Spacer(Modifier.height(sizes.rowGap))
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(sizes.gap, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(sizes.gap)) {
@@ -1190,6 +1198,8 @@ internal fun Workspace(
                                             EmptyAction.Reconnect -> app.reconnect(conn)
                                             EmptyAction.CopyCommand -> copyFix()
                                             EmptyAction.ShowRemotes -> sidebar = true
+                                            EmptyAction.AllowLocalNetwork -> localNetworkAsk.allow()
+                                            EmptyAction.OpenSettings -> localNetworkAsk.settings()
                                         }
                                     }, kind = if (i == 0) ButtonKind.Primary else ButtonKind.Secondary)
                                 }

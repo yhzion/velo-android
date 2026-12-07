@@ -87,6 +87,8 @@ internal fun emptyText(state: UiState, remote: String, noNetwork: Boolean = fals
 /** A button of the empty pane area, with its [label]. */
 internal enum class EmptyAction(val label: String) {
     NewSession("New Session"), NewTab("New Tab"), Reconnect("Reconnect"), CopyCommand("Copy command"), ShowRemotes("Show Remotes"),
+    /** Asks Android for the leave to reach the phone's local network (#716). */
+    AllowLocalNetwork("Allow Local Access"), OpenSettings("Open Settings"),
 }
 
 /**
@@ -99,11 +101,17 @@ internal enum class EmptyAction(val label: String) {
  * to another one. The [removed] remote can only be left. Show Remotes is not offered while the
  * [sidebar] is open: it already shows the remotes. A remote that is down for a failure with a
  * one-line fix ([copyCommand], [failureNotice]) offers Copy command beside Reconnect
- * (convenience C).
+ * (convenience C). A remote that waits for the leave to the local network (#716) offers to ask
+ * for it, and, once the system was asked from this screen ([localNetworkAsked]), the settings.
  */
-internal fun emptyActions(state: UiState, removed: Boolean, sidebar: Boolean, copyCommand: Boolean = false, noNetwork: Boolean = false): List<EmptyAction> {
+internal fun emptyActions(
+    state: UiState, removed: Boolean, sidebar: Boolean, copyCommand: Boolean = false, noNetwork: Boolean = false, localNetworkAsked: Boolean = false,
+): List<EmptyAction> {
     val phase = connectionPhase(state.status, removed, noNetwork)
     val showRemotes = EmptyAction.ShowRemotes.takeIf { !sidebar }
+    if (phase == ConnectionPhase.LocalNetwork) {
+        return listOfNotNull(EmptyAction.AllowLocalNetwork, EmptyAction.OpenSettings.takeIf { localNetworkAsked }, showRemotes)
+    }
     if (phase == ConnectionPhase.Connected) return when (emptyPanes(state)) {
         EmptyPanes.Loading -> emptyList()
         EmptyPanes.NoTabs -> listOf(EmptyAction.NewTab)

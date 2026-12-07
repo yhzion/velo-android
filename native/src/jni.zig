@@ -11,6 +11,7 @@ const png = @import("sys/png.zig");
 const tailnet = @import("sys/tailnet.zig");
 const ssh = @import("sys/ssh.zig");
 const net_ports = @import("net/Ports.zig");
+const local_net = @import("net/LocalNet.zig");
 
 const Core = core_mod.Core;
 const c = jni.c;
@@ -286,6 +287,19 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_clientLabel(env: Env, _: c.jc
     const text = Text.init(env, label);
     defer if (text) |t| t.deinit();
     self.core.setClientLabel(if (text) |t| t.bytes else "");
+}
+
+/// localNetworkHost(url: String): Boolean
+/// Whether the remote at `url` stands on the phone's own local network, which Android 17 gates
+/// behind a permission (`net/LocalNet.zig`).
+export fn Java_io_github_yhzion_velo_core_VeloCore_localNetworkHost(
+    env: Env,
+    _: c.jclass,
+    url: c.jstring,
+) callconv(.c) c.jboolean {
+    const text = Text.init(env, url) orelse return c.JNI_FALSE;
+    defer text.deinit();
+    return @intFromBool(local_net.local(text.bytes));
 }
 
 /// connect(core: Long, url: String, reconnectTokens: String?)

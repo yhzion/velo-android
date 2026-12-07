@@ -516,6 +516,8 @@ class AppController(
                 setting("onScreen", env.onScreen)
             }
             updateBackground()
+            // Back on the phone, the leave for the local network may have been given in the settings (#716).
+            if (value > 0) for (conn in remotes.all) conn.localNetworkAllowed()
             keySounds.foreground(value > 0)
             // A question asked on screen still waits: off screen the notification says so.
             if (left) for (q in sshQuestions.waiting()) postSshNotice(q.target)
@@ -583,6 +585,8 @@ class AppController(
         rasterizer.font = settings.font
         rasterizer.setStyleFaces(settings.styleFaces)
     }
+    /** The leave Android 17 asks before the app reaches the phone's local network (#716), read when a remote is dialed. */
+    internal val localNetwork = LocalNetworkAccess(context, NativeLocalNetworkRules)
     private val env = CoreEnv(
         // System and user CAs come through AndroidCAStore ([TrustedCas]): it leaves out the system CAs
         // the user turned off, and the app may not read cacerts-added itself. The directory keeps the
@@ -597,6 +601,7 @@ class AppController(
         fencePrefix = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
             prefs.getString("debugFencePrefix", null).orEmpty() else null,
         logSelections = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
+        localNetwork = localNetwork,
     )
     private val resolver = context.contentResolver
     private val deviceNameObserver = object : ContentObserver(main) {
@@ -806,6 +811,9 @@ class AppController(
     }
 
     internal val defaultNetwork = DefaultNetwork(context.applicationContext, ::retryAfterNetworkReturn)
+
+    /** The leave for the phone's local network was asked for (#716): a remote that waited for it dials when it is given. */
+    fun localNetworkAnswered() = remotes.all.forEach { it.localNetworkAllowed() }
 
     init {
         Tailnet.addStateListener(onTailnetState)
