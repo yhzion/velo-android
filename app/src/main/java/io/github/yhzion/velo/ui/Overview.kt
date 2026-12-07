@@ -1728,29 +1728,29 @@ internal class OverviewState(
 
     /**
      * The grid is drawn anew around the same session with other cards beside it (#509): the first card of [held], the
-     * one the user looks at, still stands where it stood. It is found again by its slot, or among the shown session's
-     * tabs ([arrangedRow] then, [row] now), or as its New Tab card. Nothing is felt: the user did not move it. Gone
-     * (#529), the place is held, not a card: the card of the session standing in it now — the gone one's successor
-     * among the session's cards, the New Tab card when the gone one was the last — is stood at the gone card's old
-     * top. Behind the tab shown that corrects nothing (the cards slide up into the place as after the user's own
-     * close), before it the line the session lost is made up (a grid of one column would otherwise bring the hidden
-     * card above down into sight), and in a wide grid this is the neighbour hold the walk of #509 gave. False when no
-     * card of the session is left to stand in the place.
+     * one the user looks at, still stands where it stood. It is found again first by its identity — by its slot, or
+     * among the shown session's tabs ([arrangedRow] then, [row] now), or as its New Tab card — so a change before it
+     * in its own session moves nothing of its hold. Gone (#529), the place is held, not a card: the first card of the
+     * session that remains after it in the old order — the next one, or the New Tab card, which is last and stays
+     * while the session does — is stood at the gone card's old top. Behind the tab shown that corrects nothing (the
+     * cards slide up into the place as after the user's own close), before it the line the session lost is made up
+     * (a grid of one column would otherwise bring the hidden card above down into sight), and in a wide grid this is
+     * the neighbour hold the walk of #509 gave. False when no card of the session is left to stand in the place.
      */
     private fun holdInGrid(held: List<GridHeld>, row: List<String>, anchor: Int, stage: Stage): Boolean {
         val card = held.first()
-        val now = when (val gone = arrangedPlaces.other(card.index)) {
-            // A card of another session: found again by its slot; gone, its session's card at the same place.
+        val now = when (val heldSlot = arrangedPlaces.other(card.index)) {
             null -> when (card.index) {
                 arrangedRow.size -> row.size
                 in arrangedRow.indices -> row.indexOf(arrangedRow[card.index]).takeIf { it >= 0 }
-                    // Gone (#529): the next tab took the place, or the New Tab card when it was the last.
-                    ?: minOf(card.index, row.size)
+                    // Gone (#529): the first tab after it in the old row that is still there, or the New Tab card.
+                    ?: arrangedRow.drop(card.index + 1).firstNotNullOfOrNull { row.indexOf(it).takeIf { i -> i >= 0 } }
+                    ?: row.size
                 else -> null
             }
-            else -> {
-                val at = sessionCards(arrangedPlaces, gone).indexOfFirst { it.isAt(gone) }
-                if (at < 0) null else sessionCards(places, gone).getOrNull(at)?.let(places::indexOf)
+            // A card of another session: found again by its slot; gone, its session's first card after it.
+            else -> places.indexOf(heldSlot) ?: sessionCards(arrangedPlaces, heldSlot).let { cards ->
+                cards.drop(cards.indexOfFirst { it.isAt(heldSlot) } + 1).firstNotNullOfOrNull(places::indexOf)
             }
         } ?: return false
         scroll += cardBox(now, anchor, 1f, scroll, stage).top - card.top
