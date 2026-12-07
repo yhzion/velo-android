@@ -1238,13 +1238,16 @@ internal class OverviewState(
         stayOpen()
     }
 
-    /** No session's row is awaited any more (#236): the row the remote shows drops in, if it has one. */
+    /**
+     * No session's row is awaited any more (#236): the row the remote shows drops in, if it has one
+     * — a session whose tabs are known and empty has its New Tab card for a row (#520).
+     */
     private fun stopAwaiting() {
         awaited = null
         arrivalWait?.cancel()
         endArrived()
         choose(null)
-        if (awaitingRow && arrangedRow.isNotEmpty()) {
+        if (awaitingRow && (arrangedRow.isNotEmpty() || sessionWithoutTabs(conn.state, conn.state.session))) {
             awaitingRow = false
             dropIn()
         }
@@ -1759,8 +1762,8 @@ internal class OverviewState(
             shiftMotion.clear()
             shifts.clear()
             // A session whose tabs are known and empty has its row already (#520): it is its New Tab card, and no tab
-            // is awaited for it to drop in with.
-            if (rowArrived(awaited, session, row) || row.isEmpty() && sessionWithoutTabs(conn.state, session)) {
+            // is awaited for it to drop in with — still only the session that was landed on (#236).
+            if (rowArrived(awaited, session, row, sessionWithoutTabs(conn.state, session))) {
                 // The row came to rest on one of these tabs, on another remote (#523): its card is in the middle as the
                 // row drops in, though the server shows that tab only after its session. A tab that went has none.
                 val landedOn = arrivedTab?.takeIf { session == awaited }?.let(row::indexOf)?.takeIf { it >= 0 }

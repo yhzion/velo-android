@@ -564,6 +564,54 @@ class OverviewGlobalRowTest {
         assertEquals("the row follows the tab shown", 0f, away(0), 0.5f)
     }
 
+    /**
+     * The remote a row landed on shows a session without tabs while the landed session is on its way
+     * (#520, #523): that session's New Tab card does not drop in — a tab must not become makeable in
+     * a session that was not landed on. When the landed session's row comes, its landed card is in
+     * the middle from the first frame, as in #523.
+     */
+    @Test fun aRemoteShowingATablessSessionWaitsForTheSessionItsRowLandedOn() {
+        // r1 shows a session without tabs; the row came to rest on b's second tab.
+        val c = stage(orderOf(a, b, this.c, shown = 0), state = onEmptyA, arrival = Arrival("b", 0, "b2"))
+        compose.waitForIdle()
+        // The tab-less session's row is drawn but not seen: no drop in while b is awaited.
+        assertEquals("the tab-less session's row does not drop in while it awaits b", 1f, overview.drop, 0f)
+        // The server shows b, with the tab b showed last: the row drops in around b1, and b2's card is in the middle.
+        compose.mainClock.autoAdvance = false
+        live = orderOf(a, b, this.c, shown = 3)
+        compose.runOnUiThread { c.publish(onB("b1")) }
+        var frames = 0
+        while (overview.tabs != listOf("b1", "b2") && frames++ < 10) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertEquals(listOf("b1", "b2"), overview.tabs)
+        assertTrue("the row has only begun to drop in: ${overview.drop}", overview.drop > 0.8f)
+        assertEquals("b2's card is in the middle on the row's first frame", 0f, away(1), 0.5f)
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(0f, overview.drop, 0f)
+        assertEquals("on b2's card", 0f, away(1), 0.5f)
+        assertEquals("the row asked for nothing", emptyList<String>(), sent("selectWindow"))
+    }
+
+    /**
+     * The session a row landed on never comes; the session shown has no tab, and its chip asks for it
+     * (#520): the waiting ends, its New Tab card drops in, and the card makes a tab in that session.
+     */
+    @Test fun aTablessSessionShownWhileAnotherIsAwaitedDropsInWhenItsChipAsks() {
+        val c = stage(orderOf(a, b, this.c, shown = 0), state = onEmptyA, arrival = Arrival("b", 0, "b2"))
+        // The strip's chip of the session shown asks for it: the waiting ends, and its row drops in.
+        compose.runOnIdle { overview.showSession("a") }
+        settle(1_200)
+        assertEquals("the New Tab card dropped in", 0f, overview.drop, 0f)
+        ShadowVeloCore.commands.clear()
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","session":"a"}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
     /** A touch the system took let nothing go (review of #508): the row lands on no card of another session. */
     @Test fun aCancelledTouchLandsNowhere() {
         stage(all)
