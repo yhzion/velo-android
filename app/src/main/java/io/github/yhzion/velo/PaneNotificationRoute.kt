@@ -90,25 +90,34 @@ private const val OPEN_PANE_TIMEOUT_MS = 20_000L
  * core's rule ([rules]) what to send next at each state of the remote, sends that one thing, and asks again only
  * when the state changes, until the pane is shown and focused, is gone or [OPEN_PANE_TIMEOUT_MS] passed. So a restore
  * is sent once its session is shown and a focus once its tab is: nothing outruns the state. Returns how it ended:
- * [OpenPaneStep.Ready], [OpenPaneStep.Gone] (its session, tab or pane is not there any more), or null at the time's end.
+ * [OpenPaneStep.Ready], [OpenPaneStep.Gone] (its session, tab or pane is not there any more), or null at the time's
+ * end, and null as well once [stayed] says false: the opening is not wanted any more, and nothing more is sent for
+ * the pane. [stayed] is read with each step, before anything would be sent for it. What is sent here is the opening's
+ * own step ([HostConnection.openingStep]), no request of the person's.
  */
-internal suspend fun openPane(target: PaneAddress, conn: HostConnection, rules: PaneOpenRules): OpenPaneStep? =
+internal suspend fun openPane(
+    target: PaneAddress, conn: HostConnection, rules: PaneOpenRules, stayed: () -> Boolean = { true },
+): OpenPaneStep? =
     withTimeoutOrNull(OPEN_PANE_TIMEOUT_MS) {
-        snapshotFlow { target.openStep(conn.state, rules) }.first { step ->
+        snapshotFlow { stayed() to target.openStep(conn.state, rules) }.first { (staying, step) ->
+            if (!staying) return@first true
             when (step) {
                 OpenPaneStep.Ready, OpenPaneStep.Gone -> return@first true
-                OpenPaneStep.SelectSession -> conn.selectSession(target.session)
-                OpenPaneStep.Restore -> conn.op("restorePane", "session" to target.session,
-                    "window" to target.window, "block" to target.block)
-                OpenPaneStep.SelectWindow -> conn.op("selectWindow", "session" to target.session, "window" to target.window)
-                OpenPaneStep.Unzoom -> conn.state.windows.firstOrNull { it.id == target.window }?.zoomed?.let {
-                    conn.op("unzoom", "block" to it)
+                OpenPaneStep.SelectSession -> conn.openingStep { conn.selectSession(target.session) }
+                OpenPaneStep.Restore -> conn.openingStep {
+                    conn.op("restorePane", "session" to target.session, "window" to target.window, "block" to target.block)
                 }
-                OpenPaneStep.Focus -> conn.op("focus", "block" to target.block)
+                OpenPaneStep.SelectWindow -> conn.openingStep {
+                    conn.op("selectWindow", "session" to target.session, "window" to target.window)
+                }
+                OpenPaneStep.Unzoom -> conn.openingStep {
+                    conn.state.windows.firstOrNull { it.id == target.window }?.zoomed?.let { conn.op("unzoom", "block" to it) }
+                }
+                OpenPaneStep.Focus -> conn.openingStep { conn.op("focus", "block" to target.block) }
                 OpenPaneStep.Wait -> Unit
             }
             false
-        }
+        }?.let { (staying, step) -> step.takeIf { staying } }
     }
 
 /**

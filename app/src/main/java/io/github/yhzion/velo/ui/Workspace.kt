@@ -140,16 +140,14 @@ internal fun Workspace(
     val view = LocalView.current
     var sidebar by remember { mutableStateOf(false) }
     // An Activity row's pane opens in steps, each once the remote's state shows the last (#642): that outlives the tap
-    // and the sidebar closing over it. A row chosen meanwhile ends it, and so does the person going anywhere else.
+    // and the sidebar closing over it. A row chosen meanwhile ends it, so does the person asking the remote to show
+    // anything else ([HostConnection.navigations]), and so does leaving the remote for another, by a row, a chip or an
+    // SSH question's notification. A row of another remote opens there once that remote is the active one, so the
+    // switch before it ends nothing of its own.
     val scope = rememberCoroutineScope()
     val openRules = LocalPaneOpenRules.current
     val activityOpener = remember(scope, openRules) { ActivityOpener(scope, openRules) }
-    // The person goes elsewhere: a pane a notification opened is left, and an Activity row's opening ends with it, so
-    // that nothing pulls the remote back to the row's tab over the tab or pane chosen since (#642).
-    fun leaveOpening() {
-        activityOpener.leave()
-        notification?.leave?.invoke()
-    }
+    DisposableEffect(activityOpener, conn) { onDispose { activityOpener.leave(conn) } }
     // State that names a tab or pane belongs to one host: a host switch starts it afresh. Only a switch
     // made on the overview's strip hands the next host's overview what it opens with (#236).
     val overviewCarry = remember { OverviewCarry() }
@@ -214,7 +212,7 @@ internal fun Workspace(
             pageOrder = { wheelOrder.value },
         )
     }
-    val overview = rememberOverviewState(conn, overviewCarry, global) { id -> if (id != conn.state.window) leaveOpening() }
+    val overview = rememberOverviewState(conn, overviewCarry, global) { id -> if (id != conn.state.window) notification?.leave?.invoke() }
     val density = LocalDensity.current
     // An input method's inset that covers the whole window takes no room (#325); whether one is shown is read as it is.
     val imeInsets = WindowInsets.screenIme
@@ -566,7 +564,7 @@ internal fun Workspace(
             // this remote's, so the remote stays, and the chip can be tapped again once it is answered.
             if (confirm?.conn === conn) return@showElsewhere
             overviewCarry.next = arrival
-            leaveOpening()
+            notification?.leave?.invoke()
             app.activate(r.url)
             // A remote that did not become the active one gets nothing handed on.
             if (app.active !== c) overviewCarry.next = null
@@ -583,7 +581,7 @@ internal fun Workspace(
         // As for a chip: a question about a tab of this remote keeps the remote.
         if (confirm?.conn === conn) return@elsewhere false
         overviewCarry.next = arrival
-        leaveOpening()
+        notification?.leave?.invoke()
         app.activate(r.url)
         if (app.active !== c) {
             overviewCarry.next = null
@@ -719,7 +717,7 @@ internal fun Workspace(
         restoreSearchKeyboard = keyboard && input.hasFocus()
         if (block == focused) searchFor = block
         else {
-            leaveOpening()
+            notification?.leave?.invoke()
             conn.op("focus", "block" to block)
             pendingSearch = block
         }
@@ -1038,7 +1036,7 @@ internal fun Workspace(
         if (sidebar) {
             // Selecting a row, or making a session on it, makes it the active row first.
             fun on(remote: Remote, f: (HostConnection) -> Unit) {
-                if (remote != activeRemote) leaveOpening()
+                if (remote != activeRemote) notification?.leave?.invoke()
                 app.activate(remote.url)
                 app.connectionOf(remote)?.let(f)
             }
@@ -1063,7 +1061,7 @@ internal fun Workspace(
                 found = notYetRows(Tailnet.discovered, app.saved),
                 // One tap saves it on the phone and connects; its row appears above.
                 addFound = { addRemote(it.name, it.url) },
-                selectSession = { remote, session -> showing { on(remote) { if (it.state.session != session) leaveOpening(); it.selectSession(session) } }() },
+                selectSession = { remote, session -> showing { on(remote) { if (it.state.session != session) notification?.leave?.invoke(); it.selectSession(session) } }() },
                 // The core shows the new tab (it selects the tab's session when another was shown), so this is a row action like New Session.
                 newTab = { remote, session -> showing { on(remote) { it.op("newWindow", "session" to session) } }() },
                 // The same session's New Tab, running a shell or command saved for the remote (#672).
@@ -1076,7 +1074,7 @@ internal fun Workspace(
                 selectTab = { remote, row ->
                     on(remote) {
                         if (it.connected) showing {
-                            if (it.state.session != row.session || it.state.window != row.tab) leaveOpening()
+                            if (it.state.session != row.session || it.state.window != row.tab) notification?.leave?.invoke()
                             it.op("selectWindow", "session" to row.session, "window" to row.tab)
                         }()
                     }
@@ -1084,7 +1082,6 @@ internal fun Workspace(
                 selectActivity = { remote, row, drawn ->
                     on(remote) {
                         if (it.connected) showing {
-                            // The row's opening takes the notification's place: only that pane is left then.
                             if (activityOpener.open(it, row.session, row.tab, drawn)) notification?.leave?.invoke()
                         }()
                     }
@@ -1267,7 +1264,7 @@ internal fun Workspace(
                                     onFocus = { block ->
                                         // Without the connection the focus stays: the pane takes no keys then ([paneInputPaused]).
                                         if (block != state.focused && conn.connected) {
-                                            leaveOpening()
+                                            notification?.leave?.invoke()
                                             conn.op("focus", "block" to block)
                                         }
                                     })
@@ -1325,7 +1322,7 @@ internal fun Workspace(
                 CaptionPlace({ squeezed && captionGaveWay || hingeSqueezed && captionGaveWayUnderHinge }) {
                     ShownCaption(conn, connected, host = hostLabel,
                         modifier = Modifier.onSizeChanged { captionRoom.intValue = it.height }.then(captionSlot(gap)),
-                        compact = compactStyle, leaveOpening = { leaveOpening() },
+                        compact = compactStyle, notification = notification,
                         // On a narrow screen (a folded phone, a split-screen half) the minimap lists the minimized panes too, opened on this device alone (#667).
                         minimized = if (compact) minimizedTerminals else emptyList(), local = openLocalView,
                         viewLocal = { localView = it })
@@ -1493,7 +1490,7 @@ internal fun Workspace(
                     onSelect = { w ->
                         val session = state.session
                         if (w.remote == app.activeRemote?.id.orEmpty() && w.session == session) {
-                            leaveOpening()
+                            notification?.leave?.invoke()
                             conn.op("selectWindow", "session" to session, "window" to w.id)
                         } else overview.land(w.slot, close = true)
                     },
@@ -1554,20 +1551,20 @@ internal fun Workspace(
             activate = { remote ->
                 val target = app.connectionOf(remote)?.takeIf { it.connected }
                 if (target == null) false else {
-                    if (remote != activeRemote) leaveOpening()
+                    if (remote != activeRemote) notification?.leave?.invoke()
                     app.activate(remote.url)
                     app.active === target && target.connected
                 }
             },
             selectSession = { remote, targetSession ->
                 app.connectionOf(remote)?.let { c ->
-                    if (c.state.session != targetSession) leaveOpening()
+                    if (c.state.session != targetSession) notification?.leave?.invoke()
                     c.selectSession(targetSession)
                 }
             },
             selectTab = { remote, targetSession, targetTab ->
                 app.connectionOf(remote)?.let { c ->
-                    if (c.state.session != targetSession || c.state.window != targetTab) leaveOpening()
+                    if (c.state.session != targetSession || c.state.window != targetTab) notification?.leave?.invoke()
                     c.op("selectWindow", "session" to targetSession, "window" to targetTab)
                 }
             },
@@ -1576,7 +1573,7 @@ internal fun Workspace(
         fun run(action: PaletteAction) {
             when (action) {
                 is PaletteAction.GoToRemote -> {
-                    if (action.remote != activeRemote) leaveOpening()
+                    if (action.remote != activeRemote) notification?.leave?.invoke()
                     app.activate(action.remote.url)
                 }
                 PaletteAction.AddRemote -> adding = true
@@ -1661,16 +1658,16 @@ internal fun Workspace(
             }
         } else null) + window?.let { focusPaneCommands(it, live, focused) }.orEmpty().map { c ->
             // What a tap on that pane does: it leaves the pane a notification opened, then moves the focus.
-            PaletteCommand(c.label, connected) { leaveOpening(); conn.op("focus", "block" to c.block) }
+            PaletteCommand(c.label, connected) { notification?.leave?.invoke(); conn.op("focus", "block" to c.block) }
         } + minimizedTerminals.map { block ->
             PaletteCommand("View on This Device: ${paneName(live.blocks[block])}", connected) { localView = block }
         } + window?.let { fullScreenPaneCommands(it, live) }.orEmpty().map { c ->
             // What the minimap's picker does with that pane (#157): it leaves the pane a notification opened, too.
-            PaletteCommand(c.label, connected) { leaveOpening(); conn.op("zoom", "block" to c.block) }
+            PaletteCommand(c.label, connected) { notification?.leave?.invoke(); conn.op("zoom", "block" to c.block) }
         } + state.sessions.filter { it.id != state.session }.map { s ->
-            PaletteCommand("Switch to Session: ${s.label.ifEmpty { "Session" }}") { leaveOpening(); conn.selectSession(s.id) }
+            PaletteCommand("Switch to Session: ${s.label.ifEmpty { "Session" }}") { notification?.leave?.invoke(); conn.selectSession(s.id) }
         } + state.windows.filter { it.id != state.window }.map { w ->
-            PaletteCommand("Go to Tab: ${tabTitle(live, w)}", connected) { leaveOpening(); conn.op("selectWindow", "window" to w.id) }
+            PaletteCommand("Go to Tab: ${tabTitle(live, w)}", connected) { notification?.leave?.invoke(); conn.op("selectWindow", "window" to w.id) }
         } + acrossItems.map { item -> PaletteCommand(item.label, item.enabled, item.note) { run(item.action) } }
         CommandPalette(
             query = paletteQuery,
@@ -1774,7 +1771,7 @@ internal fun Workspace(
         TransferTabDialog(move.row.name, destinations, onDismiss = { transferring = null }) { to ->
             // Keep any refusal visible on the host that issued the request. Never retarget a newer connection.
             if (app.connectionOf(move.remote) === move.conn && app.removed != move.remote) {
-                if (move.remote != activeRemote) leaveOpening()
+                if (move.remote != activeRemote) notification?.leave?.invoke()
                 app.activate(move.remote.url)
                 move.conn.op("transferWindow", "session" to move.row.session, "window" to move.row.tab, "to" to to)
             }
@@ -1856,7 +1853,7 @@ private data class UploadToastKey(val said: String)
  */
 @Composable
 private fun ShownCaption(
-    conn: HostConnection, connected: Boolean, host: String, modifier: Modifier, compact: Boolean, leaveOpening: () -> Unit,
+    conn: HostConnection, connected: Boolean, host: String, modifier: Modifier, compact: Boolean, notification: PaneNotificationGate?,
     minimized: List<String>, local: String?, viewLocal: (String?) -> Unit,
 ) {
     // Derived: a title that leaves the tab's row as it was (a tab named by its label) composes nothing again.
@@ -1879,9 +1876,9 @@ private fun ShownCaption(
     }
     PaneCaption(row, connected, conn.activityReadState, host = host, modifier = modifier, compact = compact,
         zoom = zoom, paneName = { block -> conn.state.let { s -> shownWindow(s)?.let { zoomPaneName(s, it, block) }.orEmpty() } },
-        // A zoom moves the focus, so it ends what the workspace opened, as a tap on another pane does.
+        // A zoom moves the focus, so it leaves the pane a notification opened, as a tap on another pane does.
         onZoom = { block ->
-            zoom?.let { map -> chooseZoomed(map, block, viewLocal) { leaveOpening(); conn.op("zoom", "block" to it) } }
+            zoom?.let { map -> chooseZoomed(map, block, viewLocal) { notification?.leave?.invoke(); conn.op("zoom", "block" to it) } }
         })
 }
 

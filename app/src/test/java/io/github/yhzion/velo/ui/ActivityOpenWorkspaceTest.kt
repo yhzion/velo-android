@@ -18,6 +18,7 @@ import io.github.yhzion.velo.PaneAddress
 import io.github.yhzion.velo.PaneNotificationLaunches
 import io.github.yhzion.velo.SeenReport
 import io.github.yhzion.velo.StandInPaneOpenRules
+import io.github.yhzion.velo.core.BlockInfo
 import io.github.yhzion.velo.core.LayoutNode
 import io.github.yhzion.velo.core.SessionInfo
 import io.github.yhzion.velo.core.TabInfo
@@ -94,7 +95,7 @@ class ActivityOpenWorkspaceTest {
     private fun selectWindow(session: String, window: String) =
         mapOf("op" to "selectWindow", "session" to session, "window" to window)
 
-    private fun launch(initial: UiState): Pair<AppController, String> {
+    private fun launch(initial: UiState, active: Boolean = false): Pair<AppController, String> {
         compose.mainClock.autoAdvance = false
         val context = ApplicationProvider.getApplicationContext<Application>()
         val controller = AppController(context, FakeRailRules(onLeft = false), FakeRailTapJudges()::make,
@@ -113,7 +114,10 @@ class ActivityOpenWorkspaceTest {
                 LocalPaneOpenRules provides StandInPaneOpenRules(),
             ) {
                 VeloTheme(UiSize.Medium) {
-                    Workspace(controller, conn, remember { TerminalInputView(view.context) }.also { input = it },
+                    // As the activity draws it, the workspace is given the active remote's connection again when another
+                    // remote becomes the active one ([active]); without that, the connection it was given stays.
+                    Workspace(controller, if (active) checkNotNull(controller.active) else conn,
+                        remember { TerminalInputView(view.context) }.also { input = it },
                         FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})
                 }
@@ -126,6 +130,46 @@ class ActivityOpenWorkspaceTest {
     /** The remote shows [state], as it does after it took a step. */
     private fun shows(state: UiState, controller: AppController) {
         compose.runOnUiThread { checkNotNull(controller.active).publish(state) }
+        settle()
+    }
+
+    /**
+     * Each request that says what the remote shows ([Shown]), sent since the list was last cleared, by its name and in
+     * order; a `selectSession` is in [ShadowVeloCore.selected].
+     */
+    private fun sent(): List<String> = ShadowVeloCore.commands.mapNotNull { raw ->
+        Json.parseToJsonElement(raw).jsonObject["op"]?.jsonPrimitive?.content?.takeIf { it in Shown }
+    }
+
+    private val agents = TabInfo("w2", "agents", block = "p1", terminalBlocks = listOf("p1", "p2"), program = "zsh")
+    private val notes = TabInfo("w3", "review", block = "p3", terminalBlocks = listOf("p3", "p4"), program = "zsh")
+    private val Shown = setOf("selectWindow", "newWindow", "newSession", "restorePane", "unzoom", "focus")
+
+    /** Three tabs of one session, the first shown, then the sessions [more]. */
+    private fun threeTabs(more: List<SessionInfo> = emptyList()) = UiState(
+        status = "connected", server = "velo", session = "s1", window = "w1", focused = "p0",
+        sessions = listOf(SessionInfo("s1", "Work", listOf(shell, agents, notes))) + more,
+        windows = listOf(WindowInfo("w1", layout = LayoutNode(block = "p0")),
+            WindowInfo("w2", layout = LayoutNode(dir = "row", first = LayoutNode(block = "p1"), second = LayoutNode(block = "p2"))),
+            WindowInfo("w3", layout = LayoutNode(dir = "row", first = LayoutNode(block = "p3"), second = LayoutNode(block = "p4")))))
+
+    /** The second tab's second pane waits for the person's answer, so Activity lists a row for it. */
+    private fun waitingAnswer(controller: AppController) {
+        val conn = checkNotNull(controller.active)
+        compose.runOnUiThread {
+            conn.activityReadState.update(PaneAddress("s1", "w2", "p2"), mapOf("q" to SeenReport("blocked", t1, kind = "question")))
+            conn.noteActivity()
+        }
+        settle()
+    }
+
+    /** Opens Activity and chooses the row of the second tab: its pane is asked for, which the remote has not shown. */
+    private fun chooseSecondTab(remoteId: String) {
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        compose.onNodeWithTag("activity-toggle").performClick()
+        settle()
+        compose.onNodeWithTag("activity-row-$remoteId/s1/w2").performClick()
         settle()
     }
 
@@ -487,6 +531,215 @@ class ActivityOpenWorkspaceTest {
         // So does the tab chosen: the row's tab is not asked for again over it.
         shows(initial.copy(window = "w3", focused = "p4"), controller)
         assertEquals(both, ops())
+    }
+
+    // From here the person's request is made where none of the workspace's actions end an opening by hand: the
+    // connection counts each request of the person's that says what the remote shows, and the row's opening ends
+    // at the count's move ([HostConnection.navigations]), wherever the request was made from.
+
+    @Test fun theShownTabChosenAgainWhileAnActivityRowOpensEndsThatOpening() {
+        val initial = threeTabs()
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+
+        // The remote has not shown the row's tab when the person taps the tab that is shown, to stay in it.
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        compose.onNodeWithTag("tab-row-w1").performScrollTo().performClick()
+        settle()
+        val asked = listOf(selectWindow("s1", "w2"), selectWindow("s1", "w1"))
+        assertEquals(asked, ops())
+
+        // The row's tab shows late: its pane is not focused, and the tab is not asked for again once the person's shows.
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(asked, ops())
+        shows(initial, controller)
+        assertEquals(asked, ops())
+    }
+
+    @Test fun aSessionChosenOnTheOverviewStripWhileAnActivityRowOpensEndsThatOpening() {
+        val build = TabInfo("b1", "build", block = "b1", terminalBlocks = listOf("b1"), program = "zsh")
+        val initial = threeTabs(listOf(SessionInfo("s2", "Agents", listOf(build))))
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+
+        // The Tab Overview is open, and a chip of another session of this remote is tapped.
+        compose.onNodeWithTag("rail-overview").performClick()
+        settle()
+        compose.onNodeWithTag("strip-chip-s2").performClick()
+        settle()
+        assertEquals(listOf("s2"), ShadowVeloCore.selected)
+
+        // The remote shows that session, then the row's tab, late: neither its session nor its tab is asked for again.
+        shows(initial.copy(session = "s2", window = "b1", focused = "b1", windows = listOf(WindowInfo("b1", layout = LayoutNode(block = "b1")))),
+            controller)
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(listOf("s2"), ShadowVeloCore.selected)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+    }
+
+    @Test fun aNewSessionMadeWhileAnActivityRowOpensEndsThatOpening() {
+        val initial = threeTabs()
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+
+        // The palette's New Session.
+        compose.runOnIdle { input.onPaletteShortcut!!.invoke() }
+        settle()
+        compose.onNodeWithTag("palette-row-new-session").performClick()
+        settle()
+        assertEquals(listOf("selectWindow", "newSession"), sent())
+
+        // The remote made a session and shows it, then the row's tab, late: neither is asked for again.
+        val fresh = TabInfo("w9", "zsh", block = "n1", terminalBlocks = listOf("n1"), program = "zsh")
+        shows(initial.copy(session = "s9", window = "w9", focused = "n1", sessions = initial.sessions + SessionInfo("s9", "New", listOf(fresh)),
+            windows = listOf(WindowInfo("w9", layout = LayoutNode(block = "n1")))), controller)
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertTrue(ShadowVeloCore.selected.isEmpty())
+        assertEquals(listOf("selectWindow", "newSession"), sent())
+    }
+
+    @Test fun aNewTabMadeWhileAnActivityRowOpensEndsThatOpening() {
+        val initial = threeTabs()
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+
+        // The sidebar's New Tab, in the session shown.
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        compose.onNodeWithTag("session-new-tab-Work").performClick()
+        settle()
+        assertEquals(listOf("selectWindow", "newWindow"), sent())
+
+        // The remote made the tab and shows it, then the row's tab, late: the row's tab is not asked for again.
+        val fresh = TabInfo("w8", "zsh", block = "n1", terminalBlocks = listOf("n1"), program = "zsh")
+        shows(initial.copy(window = "w8", focused = "n1", sessions = listOf(SessionInfo("s1", "Work", listOf(shell, agents, notes, fresh))),
+            windows = initial.windows + WindowInfo("w8", layout = LayoutNode(block = "n1"))), controller)
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(listOf("selectWindow", "newWindow"), sent())
+    }
+
+    @Test fun aPlaceStepWhileAnActivityRowOpensEndsThatOpening() {
+        val initial = threeTabs()
+        val (controller, remoteId) = launch(initial)
+        val conn = checkNotNull(controller.active)
+        waitingAnswer(controller)
+        // The person went to the third tab before, so the way back is to the first.
+        compose.runOnIdle { conn.op("selectWindow", "session" to "s1", "window" to "w3") }
+        shows(initial.copy(window = "w3", focused = "p4"), controller)
+
+        // The row asks for its tab, which the remote does not show in the time a navigation is waited for.
+        ShadowVeloCore.commands.clear()
+        chooseSecondTab(remoteId)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+        compose.mainClock.advanceTimeBy(PlaceWaitMillis + 500)
+        settle()
+
+        // That wait is given up, so Previous place goes again: to the first tab, which ends the opening.
+        compose.runOnIdle { input.onPreviousPlaceShortcut!!.invoke() }
+        settle()
+        val asked = listOf(selectWindow("s1", "w2"), selectWindow("s1", "w1"))
+        assertEquals(asked, ops())
+
+        // The first tab shows, then the row's tab, late: the row's tab is not asked for again, nor its pane focused.
+        shows(initial, controller)
+        assertEquals(asked, ops())
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(asked, ops())
+    }
+
+    @Test fun aMinimizedPaneShownAgainWhileAnActivityRowOpensEndsThatOpening() {
+        val minimized = WindowInfo("w1", layout = LayoutNode(block = "p0"), minimized = true, minimizedBlocks = listOf("m1"),
+            minimizedLayers = listOf(listOf("m1")))
+        val initial = threeTabs().copy(windows = listOf(minimized) + threeTabs().windows.drop(1),
+            blocks = mapOf("m1" to BlockInfo(title = "notes", program = "vim")))
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+
+        // The capsule of the tab's minimized pane is tapped: the pane is shown again, which ends the opening.
+        compose.onNodeWithTag("minimized-capsule-m1").performClick()
+        settle()
+        val again = mapOf("op" to "restorePane", "session" to "s1", "window" to "w1", "block" to "m1", "focus" to "true")
+        val asked = listOf(selectWindow("s1", "w2"), again)
+        assertEquals(asked, ops())
+
+        // The row's tab shows late: its pane is not focused over the one shown again.
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(asked, ops())
+    }
+
+    @Test fun anotherRemoteShownWhileAnActivityRowOpensEndsThatOpening() {
+        val initial = threeTabs()
+        val (controller, remoteId) = launch(initial, active = true)
+        val conn = checkNotNull(controller.active)
+        controller.addRemote("studio", "https://studio.example.ts.net")
+        val studio = controller.saved.single { it.url == "https://studio.example.ts.net" }
+        val studioConn = checkNotNull(controller.connectionOf(studio))
+        compose.runOnUiThread { studioConn.publish(initial.copy(server = "studio")) }
+        settle()
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+
+        // The notification of an SSH question is tapped: its remote is shown, and the workspace stays.
+        compose.runOnUiThread { controller.openSshQuestion(studio.url) }
+        settle()
+        assertSame(studioConn, controller.active)
+        ShadowVeloCore.commands.clear()
+
+        // The first remote shows the row's tab late: nothing more is asked of it.
+        compose.runOnUiThread { conn.publish(initial.copy(window = "w2", focused = "p1")) }
+        settle()
+        assertTrue(sent().isEmpty())
+    }
+
+    @Test fun aRowOfAnotherRemoteOpensThereOnceThatRemoteIsActive() {
+        val initial = threeTabs()
+        val (controller, _) = launch(initial, active = true)
+        controller.addRemote("studio", "https://studio.example.ts.net")
+        val studio = controller.saved.single { it.url == "https://studio.example.ts.net" }
+        val studioConn = checkNotNull(controller.connectionOf(studio))
+        compose.runOnUiThread {
+            studioConn.publish(initial.copy(server = "studio"))
+            studioConn.activityReadState.update(PaneAddress("s1", "w2", "p2"), mapOf("q" to SeenReport("blocked", t1, kind = "question")))
+            studioConn.noteActivity()
+        }
+        settle()
+
+        // Its row is chosen: its remote becomes the active one, which draws the workspace with its connection.
+        compose.onNodeWithTag("rail-sidebar").performClick()
+        settle()
+        compose.onNodeWithTag("activity-toggle").performClick()
+        settle()
+        compose.onNodeWithTag("activity-row-${studio.id}/s1/w2").performClick()
+        settle()
+        assertSame(studioConn, controller.active)
+        assertEquals(listOf(selectWindow("s1", "w2")), ops())
+
+        // The switch before the opening ends nothing of it: shown with its first pane focused, the pane that reports is.
+        shows(initial.copy(server = "studio", window = "w2", focused = "p1"), controller)
+        assertEquals(listOf(selectWindow("s1", "w2"), mapOf("op" to "focus", "block" to "p2")), ops())
+    }
+
+    @Test fun aRequestThatSaysNothingOfWhatIsShownDoesNotEndTheOpening() {
+        val initial = threeTabs()
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+
+        // A pane is fitted meanwhile: no place of the remote's, so the opening goes on.
+        compose.runOnUiThread { checkNotNull(controller.active).fit("p0") }
+        settle()
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(listOf(selectWindow("s1", "w2"), mapOf("op" to "focus", "block" to "p2")), ops())
     }
 
     @Test fun aRowOfARemoteThatIsNotTheActiveOneOpensItsPaneThere() {

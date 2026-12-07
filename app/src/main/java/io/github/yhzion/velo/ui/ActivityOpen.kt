@@ -12,11 +12,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Opens what choosing a row in Activity asks (#642), one opening at a time: a row chosen while another's is under way
- * ends that one, so two never pull the remote two ways, and the person going anywhere else ends it too ([leave]), as it
- * does a notification's. The openings run in [scope], which outlives the taps.
+ * ends that one, so two never pull the remote two ways. The person going anywhere else ends it too: the opening ends
+ * as soon as the person asks its remote to show something else ([HostConnection.navigations]), wherever that is
+ * asked from, and when the remote is left for another ([leave]). The openings run in [scope], which outlives the taps.
  */
 internal class ActivityOpener(private val scope: CoroutineScope, private val rules: PaneOpenRules) {
     private var opening: Job? = null
+    /** The connection the opening under way is on. */
+    private var openingOn: HostConnection? = null
 
     /**
      * Ends the opening under way, if any: the person went elsewhere, so nothing more is sent for the row. What the
@@ -25,22 +28,35 @@ internal class ActivityOpener(private val scope: CoroutineScope, private val rul
     fun leave() {
         opening?.cancel()
         opening = null
+        openingOn = null
+    }
+
+    /** Ends the opening under way on [conn], if any: the workspace left that remote for another, or went. */
+    fun leave(conn: HostConnection) {
+        if (openingOn === conn) leave()
     }
 
     /**
      * Opens the row of tab [tab] in [session] on [conn]: the pane that reports now, else [drawnBlock], the pane the
      * row was drawn with, while it is still in that tab. The pane opens by the core's rule ([openPane]), one step at
-     * a time as a notification's opening does. A pane that is gone, by now or while it opened, leaves the tab to be
-     * selected alone, as choosing a tab's row does. Returns whether this leaves what [conn] shows, for the pane a
-     * notification opened is left then.
+     * a time as a notification's opening does, until the person asks the remote for anything else. A pane that is
+     * gone, by now or while it opened, leaves the tab to be selected alone, as choosing a tab's row does. Returns
+     * whether this leaves what [conn] shows, for the pane a notification opened is left then.
      */
     fun open(conn: HostConnection, session: String, tab: String, drawnBlock: String?): Boolean {
         val state = conn.state
         val pane = activityOpenPane(state, conn.activityReadState, session, tab, drawnBlock)
         val selectTab = { conn.op("selectWindow", "session" to session, "window" to tab) }
+        // Read before anything is sent: a request of the person's from here on ends the opening.
+        val from = conn.navigations
         leave()
         if (pane == null) selectTab()
-        else opening = scope.launch { if (openPane(pane, conn, rules) == OpenPaneStep.Gone) selectTab() }
+        else {
+            openingOn = conn
+            opening = scope.launch {
+                if (openPane(pane, conn, rules) { conn.navigations == from } == OpenPaneStep.Gone) selectTab()
+            }
+        }
         return state.session != session || state.window != tab || (pane != null && state.focused != pane.block)
     }
 }
