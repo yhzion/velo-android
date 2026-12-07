@@ -719,12 +719,15 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePan(
 }
 
 /// A pointer's scroll (a wheel, a trackpad reported as one) and the pointer's position, in
-/// surface pixels: positive shows earlier rows, as a finger dragging down.
+/// surface pixels, each as a finger's drag: positive `dy` shows earlier rows, as a finger
+/// dragging down; a negative `dx` shows later columns of a grid wider than the surface, as a
+/// finger dragging left (the app turns a wheel's right into it, #550).
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerScroll(
     env: Env,
     _: c.jclass,
     core: c.jlong,
     block: c.jstring,
+    dx_px: c.jfloat,
     dy_px: c.jfloat,
     x_px: c.jfloat,
     y_px: c.jfloat,
@@ -732,7 +735,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerScroll(
     const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
-    self.core.panePointerScroll(block_text.bytes, dy_px, x_px, y_px);
+    self.core.panePointerScroll(block_text.bytes, dx_px, dy_px, x_px, y_px);
 }
 
 /// Negative values mean unavailable. Otherwise bits 32..61 hold the count,

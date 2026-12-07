@@ -325,7 +325,7 @@ class ShadowPointerCore {
         @JvmStatic @Implementation fun panePan(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
             pans += "$block $xPx $yPx"
         }
-        @JvmStatic @Implementation fun panePointerScroll(core: Long, block: String, dyPx: Float, xPx: Float, yPx: Float) {
+        @JvmStatic @Implementation fun panePointerScroll(core: Long, block: String, dxPx: Float, dyPx: Float, xPx: Float, yPx: Float) {
             pointerScrolls += "$block $xPx $yPx"
         }
     }
