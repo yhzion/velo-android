@@ -2583,7 +2583,8 @@ state; the app builds the input from each remote's state. Its tests are in the f
   slots, from 0, across remotes. `shown` is the shown tab's slot; a shown session without a tab
   is its New Tab slot with `newTabs`, else -1.
 - `Feel` (`enum(u8)`): `tick` 0, `boundary` 1. `feel(from_group, to_group) Feel`: `tick` inside a
-  group, `boundary` across groups. The ends are the app's (`wheelEndFeedback`).
+  group, `boundary` across groups. A pull past an end of the walk is the core's too
+  (`rex/EndPull.zig`, below); the app keeps only the end's haptic (`wheelEndFeedback`).
 - `cardWants(on_screen, rested, wanted) bool` (#511): whether the card of a tab of another session
   wants the streams of its panes. On screen, it asks once the row, the grid or the drum has rested
   with it there, and keeps them while it stays on screen; off screen it wants none. A throw opens
@@ -2613,6 +2614,32 @@ panes as previews: nothing is taken and no size is asked for. What it asked for 
 `CardHold`, which outlives the card's composition by the card's rest (120 ms): a card the stage
 composes anew keeps its streams, and shows its tile until its panes have drawn on its new views. A JVM test passes
 `FakeGlobalTabRules`.
+
+## `rex/EndPull.zig` (a pull past an end)
+
+One rule for a pull past an end (#524, epic #504): the rail's window wheel (#304) and the
+overview's row (#508) feel an end once per pull, and again only once the pull has come back. Pure
+decisions, no I/O and no state: the caller keeps the state (`EndPull`) and hands it back each
+step. The callers grew up apart and differ in what coming back means, and `Rearm` holds both,
+each handing its own: the wheel's finger need only come back within a fixed margin of the end,
+even a little past it (`within`); the row must come back inside the end as far as it had pulled,
+its pull counted for no more than twice the way to the feel (`as_far_as_pulled`). They differ in
+the other end too: the row's pull starts anew there and is felt by that step, while the wheel's
+`felt` stands until a step has come back within the margin. The wheel decides from where the
+finger now stands past the end, the row from the pull it has accumulated past that end; the
+wheel's end is felt strictly past its threshold, the row's on reaching it. Nothing is owed on a
+release: the callers reset in Kotlin (the row's fields are written anew by `throwRow`/`holdRow`,
+the wheel is a new object each long press). Its tests are in the file
+(`zig build test -Dtest-filter=EndPull`).
+
+JNI (`EndPullNative`, `io.github.yhzion.velo`, in `jni.zig`): `wheel(felt: Boolean, over: Float,
+threshold: Float, rearm: Float): Long` and `row(pulled: Float, felt: Boolean, over: Float,
+back: Float, threshold: Float): Long`, one step of the rule each. The answer packs what the
+caller keeps and whether the step felt the end: the pull's over-past as a float's bits in bits
+0-31, felt for the pull in bit 32, felt by this step in bit 33 (`EndPullAnswer.unpack`). The app
+keeps the px and the haptics: `WindowWheel.drag` (`ui/WindowWheel.kt`) and `OverviewState.endPull`
+(`ui/Overview.kt`) call it, `wheelEndFeedback` and `RowFeel.End` make the feel. JVM tests run the
+shadow (`ShadowEndPullNative`).
 
 ## Terminal notifications and bells (#658)
 
@@ -2883,6 +2910,8 @@ Kotlin `object VeloCore`, and they need no core),
 `object FloatMoveNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_FloatResizeNative_{least,drag,stop,step}` (`rex/FloatResize.zig`; Kotlin
 `object FloatResizeNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_EndPullNative_{wheel,row}` (`rex/EndPull.zig`; Kotlin
+`object EndPullNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,scrollArmed,autoScroll,liftable,keepInView}`
