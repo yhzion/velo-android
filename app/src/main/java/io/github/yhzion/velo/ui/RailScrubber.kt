@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.core.UiState
@@ -170,7 +171,7 @@ private val NotchHeight = 14.dp
 /** The ring that fills while a press becomes a long press. */
 private val ChargeRadius = 22.dp
 private val ChargeStroke = 3.dp
-/** Room under the drum for the count of windows. */
+/** Room kept under the drum, empty since the count of windows moved to the tab counter under the strip. */
 private val CountRoom = 26.dp
 /** The divider between the titles of two sessions (#510): a hairline, short of the strip's sides. */
 private val DividerHeight = 1.5.dp
@@ -273,13 +274,6 @@ internal fun RailScrubber(
     // A title's drum: one title's height between two titles WheelTitleAngle apart.
     val radius = titleHeight / (2f * kotlin.math.tan(Math.toRadians(WheelTitleAngle / 2.0)).toFloat())
     val eye = with(density) { TitleEye.toPx() }
-    // The room the drum's drawing takes: the front title whole at the drum's middle, above the count's room.
-    // A strip with less (the Velvet on its side keeps 3.3 dp under its squeezed buttons, the Fold8 with the
-    // keyboard up about 71) clipped the titles and the lens away while the overview's drum, which the wheel
-    // opens anyway, carried the wheel: on such a strip the strip draws none of the drum and leans on the
-    // overview's, so that no strip shows half a title (#536). The gestures and the slider stay.
-    val drumRoom = with(density) { (TitleHeight + CountRoom).toPx() }
-    val drumFits = stripHeight >= drumRoom
 
     // Ticks are felt one after another, no closer than WheelTickGapMs: a frame that turned the wheel past two windows
     // gives two ticks, not one buzz.
@@ -509,7 +503,10 @@ internal fun RailScrubber(
             val shown = open.value
             drawRidges(ridges, middle, radius * 1.05f, eye, bottom, glow = 0.22f + 0.32f * shown.coerceIn(0f, 1f) + if (scrolling) 0.22f else 0f,
                 ink = colors.text)
-            if (shown > 0.001f && drumFits) {
+            // The drum draws only while it stands whole where it was pressed, judged against the strip's height
+            // as it is now: the strip grows when the wheel opens (the keyboard button gives way) and the middle
+            // stays where the press put it (#536).
+            if (shown > 0.001f && drumStands(middle, size.height)) {
                 // The lens behind the front title springs out of the press.
                 val k = shown
                 val w = (size.width - 2 * LensInset.toPx()) * (0.5f + 0.5f * k)
@@ -536,8 +533,10 @@ internal fun RailScrubber(
                     style = Stroke(ChargeStroke.toPx(), cap = StrokeCap.Round))
             }
         }
-        // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them.
-        if (wheel != null && drumFits) for (i in drumTitleRange(front, count)) {
+        // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them. Whether
+        // any of it shows is the draw's call too, where the drum's middle is judged against the strip's height as
+        // it stands while drawing (#536): a composed guard would hold a height a frame behind the draw's.
+        if (wheel != null) for (i in drumTitleRange(front, count)) {
             val window = turned[i]
             // Between the titles of two sessions, a divider, on the drum halfway between them (#510).
             if (dividerAfter(turned, i)) key(window.key, "divider") {
@@ -554,7 +553,7 @@ internal fun RailScrubber(
                             translationY = middle - size.height / 2 + drumDividerOffset(radius * sin(rad).toFloat() * depth, edge)
                             rotationX = -angle
                             scaleX = depth
-                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
+                            alpha = if (drumStands(middle, stripHeight.toFloat()) && drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
                         }.testTag("wheel-divider-$i").clearAndSetSemantics {}.background(colors.secondary.copy(alpha = 0.55f), rounded(DividerHeight / 2)),
                 )
             }
@@ -574,7 +573,7 @@ internal fun RailScrubber(
                         scaleX = depth
                         scaleY = depth
                         val near = (1f - abs(i - position)).coerceAtLeast(0f)
-                        alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * (0.5f + 0.5f * near) * o else 0f
+                        alpha = if (drumStands(middle, stripHeight.toFloat()) && drumTitleVisible(angle, o)) c.pow(1.3f) * (0.5f + 0.5f * near) * o else 0f
                     },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
@@ -626,6 +625,21 @@ internal suspend fun PointerInputScope.watchDoubleTaps(judge: RailTapJudge, doub
             }
         }
     }
+}
+
+/**
+ * Whether the drum's front stands whole in a strip [height] px tall, centred at [middle] px: the front title and,
+ * about it, the lens — the taller of the two, so the title comes with it. The lens block and the titles' layers
+ * judge this where they draw, against the strip's height as it stands there, because the drum's middle is fixed at
+ * the long press and stays until the wheel rests, while the strip itself grows when the wheel opens (the keyboard
+ * button gives way): a judgement made of the height at the press, or of a composition a frame behind the draw,
+ * drew half a title in a strip that had grown past its room (#536). The lens is judged at its height at rest; the
+ * spring that opens it peaks a few percent taller and can clip its edge for a frame or two on a strip with just
+ * room.
+ */
+private fun Density.drumStands(middle: Float, height: Float): Boolean {
+    val front = maxOf(TitleHeight, LensHeight).toPx()
+    return middle - front / 2 >= 0f && middle + front / 2 <= height
 }
 
 /**

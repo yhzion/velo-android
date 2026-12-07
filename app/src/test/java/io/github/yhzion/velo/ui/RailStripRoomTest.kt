@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -45,11 +48,14 @@ import kotlin.math.abs
  * The room of the rail's free strip (#536) and what its wheel shows there. Measured in this suite on main, at the
  * shapes the issue is about: the Velvet on its side (the rail 8 from the screen's edges, its status bar 28 and
  * hidden) keeps the strip 3.3 dp with the keyboard down and none with it up, since #548; the Fold8 open in
- * landscape keeps it about 321, or about 71 with a 250 keyboard. A strip that cannot hold the drum's front title
- * whole ([TitleHeight] above the count's room, 76) draws none of it — no titles and no lens — and the overview's
- * drum, which the wheel opens anyway, carries the wheel; the strip's gestures, its pick and its slider stay. The
- * Fold8's scenes here are its rail column's dp at the Velvet's density: the rail's lengths are the board's dp, so
- * only its pixels round differently.
+ * landscape keeps it about 321, or about 71 with a 250 keyboard. While the wheel is held the rail's keyboard
+ * button gives way, as it does in the app (the wheel opens the overview, and there is nothing to type in), and the
+ * strip grows by the button and a gap. The drum stands where it was pressed: the strip draws it only while it
+ * stands whole there — the front title and, about it, the lens — judged where it draws, against the strip's height
+ * as it stands; a strip that grows past its room under a held wheel draws no half title. With no drum the
+ * overview's carries the wheel, and the strip's gestures, its pick and its slider stay. The Fold8's scenes here
+ * are its rail column's dp at the Velvet's density: the rail's lengths are the board's dp, so only its pixels
+ * round differently.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -60,12 +66,16 @@ class RailStripRoomTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
     private lateinit var view: View
 
+    /** Two sessions' windows, so the drum has a divider to hide with it: the second and third of another session. */
     private val windows = listOf(
         WheelWindow("c", "Assistant", "claude"),
-        WheelWindow("x", "Review the patch", "codex"),
-        WheelWindow("v", "notes.md", "vim"),
+        WheelWindow("x", "Review the patch", "codex", group = 1),
+        WheelWindow("v", "notes.md", "vim", group = 1),
     )
     private val picked = mutableListOf<WheelWindow>()
+
+    /** The wheel is open, as the workspace knows it from the overview: the keyboard button gives way while it is. */
+    private var wheelOpen by mutableStateOf(false)
     private var ground = Color.Transparent
 
     private fun settle() {
@@ -92,11 +102,12 @@ class RailStripRoomTest {
                             mark = ConnectionMark(ConnectionLevel.Up, "Connected", canReconnect = false), remote = "velo", failure = null,
                             keyboard = false, onReconnect = {}, menuEnabled = true, fix = null, onCopyCommand = {},
                             overviewOpen = false, sidebarOpen = false, keepScreenOn = false, onKeepScreenOn = {},
-                            keyboardAvailable = true, onMenu = {}, onKeyboard = {}, onSidebar = {}, onOverview = {}, menu = {},
+                            keyboardAvailable = !wheelOpen || ime > 0, onMenu = {}, onKeyboard = {}, onSidebar = {}, onOverview = {}, menu = {},
                             page = RailPage(2, 4), icon = "",
                             strip = { RailScrubber(windows, shown = 0, scrolls = false, turns = true, haptics = false,
                                 pane = { null }, touchEpoch = { 0 }, pressed = { false }, onScroll = { _, _ -> false },
-                                onOpen = { windows }, onTurn = { _, _ -> }, onPick = { picked.add(it); false }, onSelect = {},
+                                onOpen = { wheelOpen = true; windows }, onTurn = { _, _ -> },
+                                onPick = { picked.add(it); wheelOpen = false; false }, onSelect = {},
                                 modifier = Modifier.weight(1f).testTag("rail-strip")) })
                     } }
                 }
@@ -107,8 +118,9 @@ class RailStripRoomTest {
             val d = view.resources.displayMetrics.density
             val top = Insets.of(0, (bar * d).toInt(), 0, 0)
             ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), if (bar > 0) top else Insets.NONE)
-                .setInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars(), top)
+                // The bar is hidden, as Velo keeps it: its place is told, none of it is shown.
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.NONE)
+                .setInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars(), if (bar > 0) top else Insets.NONE)
                 .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (ime * d).toInt())).setVisible(WindowInsetsCompat.Type.ime(), ime > 0)
                 .build())
         }
@@ -133,10 +145,19 @@ class RailStripRoomTest {
     private fun bounds(tag: String): DpRect = compose.onNodeWithTag(tag, useUnmergedTree = true).getBoundsInRoot()
     private fun height(b: DpRect) = (b.bottom - b.top).value
     private fun titles(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
-    private val buttons = listOf("rail-clock", "rail-keyboard", "rail-keep-screen-on", "rail-overview", "rail-sidebar")
+    private val buttons = listOf("rail-clock", "rail-keep-screen-on", "rail-overview", "rail-sidebar")
 
     /** How far apart two colours are: the largest difference of a channel, of 255. */
     private fun apart(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) * 255f
+
+    /** The strip draws none of the drum at these rows: at its centre, each shows the rail's ground. */
+    private fun assertGroundAt(strip: DpRect, rows: List<Float>) {
+        val map = compose.onNodeWithTag("rail-strip", useUnmergedTree = true).captureToImage().toPixelMap()
+        for (row in rows) {
+            val at = map[map.width / 2, (row * compose.density.density).toInt().coerceIn(0, map.height - 1)]
+            assertTrue("the strip's row $row should be the ground $ground, drawn $at", apart(at, ground) <= 12f)
+        }
+    }
 
     /** The drum's front title stands inside the strip's bounds: nothing of it is cut by the strip's clip. */
     private fun assertFrontTitleInsideTheStrip() {
@@ -149,12 +170,15 @@ class RailStripRoomTest {
         assertTrue("the front title is cut by $cut: $tile, $name in $strip", cut <= 0.5f)
     }
 
-    /** Nothing of the rail's buttons moved while the wheel opened. */
+    /** Nothing of the rail's buttons below the strip moved while the wheel opened. */
     private fun assertButtonsUnmoved(before: List<DpRect>) {
         buttons.zip(before).forEach { (tag, was) -> assertEquals("$tag moved", was, bounds(tag)) }
     }
 
-    /** The Velvet on its side as #548 measured it: the strip keeps 3.3 dp, less than a title, and shows none of the wheel. */
+    /**
+     * The Velvet on its side as #548 measured it: the strip keeps 3.3 dp, and while the wheel is held the keyboard
+     * button gives way and it grows to about 53 — still short of the drum's room, so none of it is drawn.
+     */
     @Test fun aStripWithNoRoomForATitleDrawsNoneOfItsDrum() {
         rail(393, rim = 8, bar = 28)
         val strip = bounds("rail-strip")
@@ -162,13 +186,16 @@ class RailStripRoomTest {
         assertFalse("the squeezed rail hides the counter", titles("rail-page-counter").isNotEmpty())
         val before = buttons.map { bounds(it) }
         holdWheel()
-        assertTrue("the strip should still keep about 3.3 with the wheel held, ${height(bounds("rail-strip"))}",
-            height(bounds("rail-strip")) in 2f..5f)
-        assertTrue("a strip too short for a title lays out none of the drum",
-            titles("wheel-title-c-tile").isEmpty() && titles("wheel-divider-0").isEmpty())
+        assertFalse("the keyboard button gives way while the wheel is held", titles("rail-keyboard").isNotEmpty())
+        val grown = height(bounds("rail-strip"))
+        assertTrue("the strip should grow to about 53 with the button gone, $grown", grown in 50f..56f)
+        // The drum stands where it was pressed, above the strip's top: the rows its lens and its next title would
+        // cover show the rail's ground.
+        assertGroundAt(bounds("rail-strip"), listOf(5f, 15f, 30f, 45f))
         assertButtonsUnmoved(before)
         letGo()
-        assertEquals("the wheel turned blind on the strip and picked the front window", listOf("c"), picked.map { it.id })
+        assertTrue("the keyboard button comes back with the wheel closed", titles("rail-keyboard").isNotEmpty())
+        assertEquals("the strip with no drum still opens the wheel and picks its front window", listOf("c"), picked.map { it.id })
     }
 
     /** The Fold8 open in landscape: the strip has room, and the wheel's front title stands whole inside it. */
@@ -179,32 +206,36 @@ class RailStripRoomTest {
         assertTrue("the roomy rail keeps its counter", titles("rail-page-counter").isNotEmpty())
         val before = buttons.map { bounds(it) }
         holdWheel()
+        assertFalse("the keyboard button gives way while the wheel is held", titles("rail-keyboard").isNotEmpty())
+        val grown = height(bounds("rail-strip"))
+        assertTrue("the strip should grow to about 379 with the button gone, $grown", grown in 374f..384f)
         assertFrontTitleInsideTheStrip()
         assertButtonsUnmoved(before)
         letGo()
         assertEquals(listOf("c"), picked.map { it.id })
     }
 
-    /** The same with the keyboard up: the strip is short of a title's room by a few, and shows neither a title nor the lens. */
+    /**
+     * The Fold8 with a 242 keyboard: the strip keeps about 80, in the band where the front title would fit whole
+     * and the lens about it would not — neither is drawn.
+     */
     @Test fun aStripShortOfARoomByAFewShowsNeitherATitleNorTheLens() {
-        rail(821, rim = 8, bar = 28, ime = 250)
+        rail(821, rim = 8, bar = 28, ime = 242)
         val strip = bounds("rail-strip")
-        assertTrue("the strip should keep about 71, ${height(strip)}", height(strip) in 68f..74f)
+        assertTrue("the strip should keep about 80, ${height(strip)}", height(strip) in 77f..83f)
         val before = buttons.map { bounds(it) }
         holdWheel()
-        assertTrue("a strip short of a title's room lays out none of the drum", titles("wheel-title-c-tile").isEmpty())
+        assertTrue("with the keyboard up the rail keeps its keyboard button", titles("rail-keyboard").isNotEmpty())
+        assertEquals("the strip keeps its room while the wheel is held", height(strip), height(bounds("rail-strip")), 0.6f)
+        assertGroundAt(bounds("rail-strip"), listOf(3f, 10f, 22f, 40f, 50f))
         assertButtonsUnmoved(before)
-        // The lens is drawn behind the front title, across the drum's middle ((the strip less the count's room) / 2):
-        // with none of the drum, the strip's middle shows the rail's ground, not the lens's glass.
-        val middle = (((height(strip) - 26f) / 2) * view.resources.displayMetrics.density).toInt()
-        val map = compose.onNodeWithTag("rail-strip", useUnmergedTree = true).captureToImage().toPixelMap()
-        val at = map[map.width / 2, middle.coerceIn(0, map.height - 1)]
-        assertTrue("the strip's middle should be the ground $ground, drawn $at", apart(at, ground) <= 12f)
+        letGo()
+        assertEquals(listOf("c"), picked.map { it.id })
     }
 
     /** With the keyboard up on the Velvet the strip is gone outright, and the rail still scrolls to its last control. */
     @Test fun withTheKeyboardUpOnTheVelvetTheStripHasNoRoomAtAll() {
-        rail(393, rim = 8, ime = 250)
+        rail(393, rim = 8, ime = 250, bar = 28)
         val r = bounds("rail")
         assertTrue("the keyboard should leave the rail about 127, ${height(r)}", height(r) in 120f..135f)
         assertEquals("the strip has nothing left", 0f, height(bounds("rail-strip")), 0.6f)
@@ -212,5 +243,28 @@ class RailStripRoomTest {
         compose.onNodeWithTag("rail-sidebar").performScrollTo()
         compose.waitForIdle()
         assertTrue(bounds("rail-sidebar").bottom.value <= r.bottom.value + 0.5f)
+    }
+
+    /**
+     * A dense rail whose strip grows past the drum's room while the wheel is held (a 432 dp landscape window:
+     * about 42 before the press, about 92 once the keyboard button gives way): the drum stands where it was
+     * pressed, too high in the strip, and no half title, lens or divider is drawn.
+     */
+    @Test fun aStripThatGrowsPastItsRoomWhileTheWheelIsHeldShowsNoHalfTitle() {
+        rail(432, rim = 8, bar = 28)
+        val strip = bounds("rail-strip")
+        assertTrue("the strip should keep about 42, ${height(strip)}", height(strip) in 39f..45f)
+        val before = buttons.map { bounds(it) }
+        holdWheel()
+        assertFalse("the keyboard button gives way while the wheel is held", titles("rail-keyboard").isNotEmpty())
+        val grown = height(bounds("rail-strip"))
+        assertTrue("the strip should grow to about 92, $grown", grown in 88f..96f)
+        // The drum's middle was pressed at about 8 dp of a 42 strip: the front title would stand -17..33, the lens
+        // -21..37, and the divider under the front title kept to the lens's edge, at about 38-40 - those rows show
+        // the rail's ground.
+        assertGroundAt(bounds("rail-strip"), listOf(3f, 10f, 22f, 32f, 33f, 39f))
+        assertButtonsUnmoved(before)
+        letGo()
+        assertEquals(listOf("c"), picked.map { it.id })
     }
 }
