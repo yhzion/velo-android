@@ -94,9 +94,6 @@ internal data class WheelWindow(
     /** The place of the order it stands for. */
     val slot: GlobalSlot get() = GlobalSlot(remote, session, id, group)
 
-    /** Whether it stands for the place [slot] names, whatever the groups' numbers. */
-    fun isAt(slot: GlobalSlot): Boolean = remote == slot.remote && session == slot.session && id == slot.tab
-
     /** What tells it from the windows of other sessions and remotes, whose tabs may have the same id: the rail counts by it. */
     val key: String get() = "$remote\u0000$session\u0000$id"
 }
@@ -134,11 +131,34 @@ internal fun globalWheelWindows(
 }
 
 /**
- * The wheel's drum in the order of the overview's [slots] ([OverviewState.openWheel]), each one the window of [windows]
- * that stands for it, or a window with no name for one that has none.
+ * The wheel's places for every tab of [order] without any name (#525): the same places [globalWheelWindows] makes,
+ * as [GlobalSlot]s. The rail's counter and its shown place are derived from these and from the state without the
+ * titles: they count places, so a title an agent changes builds none of them again.
  */
-internal fun drumWindows(slots: List<GlobalSlot>, windows: List<WheelWindow>): List<WheelWindow> = slots.map { slot ->
-    windows.firstOrNull { it.isAt(slot) } ?: WheelWindow(slot.tab.orEmpty(), "", null, slot.remote, slot.session, slot.group)
+internal fun globalWheelSlots(order: GlobalOrder, active: String?, steady: UiState): List<GlobalSlot> {
+    val places = orderPlaces(GlobalOrder(order.slots.filter { it.tab != null }, -1), active, steady.session, steady.windows.size)
+    val remote = active.orEmpty()
+    val session = steady.session.orEmpty()
+    val own = steady.windows.map { GlobalSlot(remote, session, it.id, places.group) }
+    if (places.before.isEmpty() && places.after.isEmpty()) return own
+    return places.before + own + places.after
+}
+
+/**
+ * The wheel's window that stands for the place [slot] names while the wheel is closed (#525): the place alone, with
+ * no name and no tile. A closed wheel shows no title of another session's tab: its name and tile are built when the
+ * wheel opens ([globalWheelWindows]), so nothing while it is closed reads a state of its remote.
+ */
+internal fun otherWheelPlace(slot: GlobalSlot): WheelWindow? =
+    slot.tab?.let { WheelWindow(it, "", null, slot.remote, slot.session, slot.group) }
+
+/**
+ * The wheel's drum in the order of the overview's [slots] ([OverviewState.openWheel]), each one the window of [windows]
+ * that stands for it, found by its key (#525), or a window with no name for one that has none.
+ */
+internal fun drumWindows(slots: List<GlobalSlot>, windows: List<WheelWindow>): List<WheelWindow> {
+    val byKey = windows.associateBy(WheelWindow::key)
+    return slots.map { slot -> byKey[slot.key] ?: WheelWindow(slot.tab.orEmpty(), "", null, slot.remote, slot.session, slot.group) }
 }
 
 /** Whether a divider stands between the window at [index] of [windows] and the one after it: they are of two sessions (#510). */
