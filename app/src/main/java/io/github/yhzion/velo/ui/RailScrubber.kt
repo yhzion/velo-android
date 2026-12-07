@@ -273,6 +273,13 @@ internal fun RailScrubber(
     // A title's drum: one title's height between two titles WheelTitleAngle apart.
     val radius = titleHeight / (2f * kotlin.math.tan(Math.toRadians(WheelTitleAngle / 2.0)).toFloat())
     val eye = with(density) { TitleEye.toPx() }
+    // The room the drum's drawing takes: the front title whole at the drum's middle, above the count's room.
+    // A strip with less (the Velvet on its side keeps 3.3 dp under its squeezed buttons, the Fold8 with the
+    // keyboard up about 71) clipped the titles and the lens away while the overview's drum, which the wheel
+    // opens anyway, carried the wheel: on such a strip the strip draws none of the drum and leans on the
+    // overview's, so that no strip shows half a title (#536). The gestures and the slider stay.
+    val drumRoom = with(density) { (TitleHeight + CountRoom).toPx() }
+    val drumFits = stripHeight >= drumRoom
 
     // Ticks are felt one after another, no closer than WheelTickGapMs: a frame that turned the wheel past two windows
     // gives two ticks, not one buzz.
@@ -502,7 +509,7 @@ internal fun RailScrubber(
             val shown = open.value
             drawRidges(ridges, middle, radius * 1.05f, eye, bottom, glow = 0.22f + 0.32f * shown.coerceIn(0f, 1f) + if (scrolling) 0.22f else 0f,
                 ink = colors.text)
-            if (shown > 0.001f) {
+            if (shown > 0.001f && drumFits) {
                 // The lens behind the front title springs out of the press.
                 val k = shown
                 val w = (size.width - 2 * LensInset.toPx()) * (0.5f + 0.5f * k)
@@ -530,7 +537,7 @@ internal fun RailScrubber(
             }
         }
         // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them.
-        if (wheel != null) for (i in drumTitleRange(front, count)) {
+        if (wheel != null && drumFits) for (i in drumTitleRange(front, count)) {
             val window = turned[i]
             // Between the titles of two sessions, a divider, on the drum halfway between them (#510).
             if (dividerAfter(turned, i)) key(window.key, "divider") {
