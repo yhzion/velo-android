@@ -328,6 +328,14 @@ class PaneSurfaceView(
     }
     private val frameRate = PaneFrameRate({ displayRate() }, { frameRateSink(it) })
 
+    /** The frames the pane had drawn when this view's surface arrived (#532): the surface holds none of them, and a pane
+     *  that had drawn before is covered until the core presents past this count on this surface. -1 while it holds none. */
+    internal var arrivalSwaps = -1L
+        private set
+
+    /** Told when [arrivalSwaps] is set, so the pane's cover can wait for a frame that went to this surface. */
+    internal var onArrivalSwaps: (Long) -> Unit = {}
+
     override fun surfaceCreated(h: SurfaceHolder) {
         // A new surface has no rate until it is asked: 60 while the history is still (#440), the display's while it moves.
         frameRate.surface()
@@ -343,6 +351,12 @@ class PaneSurfaceView(
         attached = true
         surfaceW = w
         surfaceH = hgt
+        // Before the core is told of the surface: what the pane presents from here on went to
+        // this one, and this one holds no frame of the pane yet (#532).
+        if (arrived && block.isNotEmpty()) {
+            arrivalSwaps = conn.swaps(block)
+            onArrivalSwaps(arrivalSwaps)
+        }
         // The view is new when the pane is back from under a cover: the cover knows of the pane.
         val covered = arrived && block.isNotEmpty() && conn.cover.returns(block)
         // So is a view made for a tab the overview comes back to (the sidebar covered the panes

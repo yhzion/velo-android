@@ -573,6 +573,14 @@ private fun PaneCard(
     // A preview of the overview is a still while the row moves ([PaneStill]); a pane of the workspace never is.
     val card = LocalPaneStill.current
     var paneView by remember { mutableStateOf<PaneSurfaceView?>(null) }
+    // The frames the pane had drawn as this pane card was composed (#532): a view made anew while the pane had drawn
+    // holds a surface with none of those frames, so the pane's own cover stands until the core presents there again —
+    // from the frame the view was made — and lifts with no view made anew. A pane that had drawn nothing when this
+    // card was made is waited for under the tile or the card's cover instead. [arrivedAt] is the frames the view's
+    // own surface arrived with, told by the view when its surface comes.
+    val bornSwaps = remember { conn.swaps(block) }
+    var presented by remember { mutableStateOf(conn.swaps(block) > bornSwaps) }
+    var arrivedAt by remember { mutableStateOf(-1L) }
     // Each pane card is a traversal group so its terminal surface and Move button stay paired, surface first (#337).
     // A tiled pane a finger pulls by its handle gives a little before it comes off its layout (#573). First, so that
     // what the card says of where it is (to a screen reader, to a test) is where it is drawn.
@@ -582,6 +590,7 @@ private fun PaneCard(
             factory = { ctx -> PaneSurfaceView(ctx, conn, floating).also { paneView = it } },
             update = { v ->
                 // Before the block: a view never tells the core "shown" for a pane that is a preview.
+                v.onArrivalSwaps = { arrivedAt = it }
                 v.returns = block in returning
                 v.inputTarget = focused
                 v.preview = preview
@@ -615,15 +624,16 @@ private fun PaneCard(
             onRelease = { v -> v.block = "" },
             modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f },
         )
-        // The frames the pane had drawn as this pane card was composed (#532): a view made anew while the pane had
-        // drawn holds a surface with none of those frames, so the pane's own cover stands until the core presents
-        // there again — from the frame the view was made — and lifts with no view made anew. A pane that had drawn
-        // nothing when this card was made is waited for under the tile or the card's cover instead.
-        val bornSwaps = remember { conn.swaps(block) }
-        var presented by remember { mutableStateOf(conn.swaps(block) > bornSwaps) }
-        LaunchedEffect(conn, block, preview, bornSwaps) {
+        // The cover lifts when the core presents past what the view's own surface arrived with
+        // (#532): the frames the pane's last surface took while it died count in the arrival, so
+        // the wait is for a frame that went to this view's surface — and one frame more, so that
+        // frame is on the screen before the cover goes: the lift may be late, never bare.
+        LaunchedEffect(paneView, conn, block, preview, bornSwaps) {
+            val v = paneView ?: return@LaunchedEffect
             if (!preview || bornSwaps <= 0L) return@LaunchedEffect
-            while (conn.swaps(block) <= bornSwaps) delay(RENEWING_POLL_MS)
+            while (arrivedAt < 0L) delay(RENEWING_POLL_MS)
+            while (conn.swaps(block) <= arrivedAt) delay(RENEWING_POLL_MS)
+            withFrameNanos { }
             presented = true
         }
         // The pane's own cover while its surface holds no frame of a pane that had drawn (#532), under the still of

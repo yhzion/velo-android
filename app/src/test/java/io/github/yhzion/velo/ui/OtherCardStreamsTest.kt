@@ -549,6 +549,8 @@ class OtherCardStreamsTest {
         assertTrue(shows("other-card-panes-c1"))
         assertTrue("it has drawn nothing on this card's surface", shows("other-card-tile-c1"))
         assertTrue("its view is covered till its surface presents", shows("pane-renewing-block:c1"))
+        // The view's surface arrives: the cover lifts at the pane's first frame on it.
+        giveSurfaces()
         compose.runOnIdle { ShadowVeloCore.swaps["block:c1"] = 42 }
         settle(400)
         assertFalse(shows("other-card-tile-c1"))
@@ -652,7 +654,8 @@ class OtherCardStreamsTest {
         assertFalse("the tile does not come back over the pane that stays", shows("other-card-tile-b2"))
         assertTrue("the view made anew is covered till the surface presents", shows("pane-renewing-block:b2"))
         assertEquals(setOf(b2), wanted(r1))
-        // The pane presents on its new surface: the cover lifts with no view made anew.
+        // The view's surface arrives, and the pane presents on it: the cover lifts with no view made anew.
+        giveSurfaces()
         compose.runOnIdle { ShadowVeloCore.swaps["block:b2"] = 2 }
         settle(400)
         assertFalse("the pane's cover lifted", shows("pane-renewing-block:b2"))
