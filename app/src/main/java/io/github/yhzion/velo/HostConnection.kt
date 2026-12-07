@@ -87,6 +87,11 @@ class CoreEnv(
      */
     var onScreen: Boolean = false,
     var deviceName: String? = null,
+    /**
+     * Whether a remote at an address waits for the person's leave to reach the phone's local network (#716). The
+     * app sets it; a dial that waits for the leave only times out, so none goes out until it is given.
+     */
+    val localNetwork: LocalNetworkGate = LocalNetworkGate.Never,
 )
 
 /**
@@ -303,8 +308,29 @@ open class HostConnection(
     var failureDial by mutableLongStateOf(0L)
         private set
 
+    /** The dial waits for the person's leave to reach the local network (#716): the row says so, and no dial goes out. */
+    private var localBlocked = false
+
+    /**
+     * Local network access is allowed (#716): the dial that waited for the leave goes out. A remote that did not
+     * wait is left as it is.
+     */
+    fun localNetworkAllowed() {
+        if (localBlocked) dial()
+    }
+
     private fun dial() {
         if (destroyed) return
+        // Android 17 lets no local traffic out without the leave (#716): a dial would only time out.
+        if (env.localNetwork.blocks(url)) {
+            localBlocked = true
+            waiting = false
+            state = state.copy(status = LOCAL_NETWORK_STATUS)
+            steady = state.steady()
+            onStatusChanged(this)
+            return
+        }
+        localBlocked = false
         if (waiting) {
             waiting = false
             // The row read "connecting" while it waited, and the core reads it once it dials: no new

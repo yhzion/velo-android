@@ -2979,6 +2979,29 @@ returns the address's index, or -1 (no address), -2 (App Store code), -3 (pairin
 tests' `ShadowVeloCore` answers only the frames of its `stand_in` rows, which those tests check
 against the rule.
 
+## `net/LocalNet.zig` (a remote on the phone's local network)
+
+Android 17 stops an app's traffic to the phone's own local network until the
+person allows it (`ACCESS_LOCAL_NETWORK`, in the nearby-devices group), and a
+TCP connection that waits for the leave only times out (#716). `LocalNet.local`
+decides from a remote's saved address alone whether it stands on that network:
+`Endpoint.parse` gives the host, and the rule judges four decimal numbers (the
+private networks and the link-local one), IPv6 addresses (link-local and unique
+local), and names ending in `.local`. The loopback, a Unix socket, a tailnet
+remote saved under its name, and every public address are not local. A name
+that resolves to a local address cannot be told from the address, so it is
+dialed as before. Tests in the file (`zig build test -Dtest-filter=LocalNet`).
+
+`VeloCore.localNetworkHost` answers it through JNI, `NativeLocalNetworkRules`
+wraps that, and `LocalNetworkAccess` reads the permission beside it, on Android
+17 and later only. `HostConnection.dial` asks `CoreEnv.localNetwork` first: a
+remote that waits takes the status `local_network`, which every surface reads as
+"Local network access is off" (`ConnectionPhase.LocalNetwork`) with no
+Reconnect. The empty pane area and the pairing screen say why and offer "Allow
+Local Access" (the system's question) and, once it was asked, "Open Settings".
+`AppController.localNetworkAnswered` dials what waited when the leave is given,
+as it does when the app is back on the phone.
+
 ## `sys/tailnet.zig` (the app's Tailscale node)
 
 One node per process, shared by every core: libtailscale (tsnet as a C library) at the

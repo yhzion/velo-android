@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Remotes on the phone's local network connect on Android 17. Velo asks for local network access when you add or open such a remote, and says so on the remote while it is off.
+
 ## 2.31.0 - 2026-12-07
 
 ### Added

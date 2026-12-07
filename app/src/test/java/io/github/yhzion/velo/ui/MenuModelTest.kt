@@ -1043,11 +1043,12 @@ class MenuModelTest {
             assertEquals(status, ConnectionPhase.Removed, connectionPhase(status, removed = true))
         }
         assertEquals(
-            listOf("Connected", "Connecting…", "Reconnecting…", "Connection failed", "Offline", "No network", "Removed"),
+            listOf("Connected", "Connecting…", "Reconnecting…", "Connection failed", "Offline", "No network", "Local network access is off", "Removed"),
             ConnectionPhase.entries.map { it.words },
         )
         assertEquals(
-            listOf(ConnectionLevel.Up, ConnectionLevel.Busy, ConnectionLevel.Busy, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down),
+            listOf(ConnectionLevel.Up, ConnectionLevel.Busy, ConnectionLevel.Busy, ConnectionLevel.Down, ConnectionLevel.Down, ConnectionLevel.Down,
+                ConnectionLevel.Down, ConnectionLevel.Down),
             ConnectionPhase.entries.map { it.level },
         )
         assertEquals(
@@ -1058,7 +1059,7 @@ class MenuModelTest {
 
     @Test
     fun theSurfacesNameTheConnectionAlikeForEveryStatus() {
-        for (status in listOf("connected", "connecting", "idle", "reconnecting", "error", "handshaking")) {
+        for (status in listOf("connected", "connecting", "idle", "reconnecting", "error", "handshaking", "local_network")) {
             val phase = connectionPhase(status, removed = false)
             // The rail's mark. The capsule over paused panes and the sidebar's dot draw this mark too.
             assertEquals(status, ConnectionMark(phase.level, phase.words, phase.canReconnect), connectionMark(status, removed = false))
@@ -1087,6 +1088,19 @@ class MenuModelTest {
         assertEquals(ConnectionPhase.Removed, connectionPhase("error", true, noNetwork = true))
     }
 
+    @Test fun aRemoteThatWaitsForTheLocalNetworkLeaveSaysSoAndOffersToAsk() {
+        val state = UiState(status = "local_network")
+        assertEquals(ConnectionPhase.LocalNetwork, connectionPhase("local_network", removed = false))
+        // Nothing to retry: the remote is dialed once the leave is given.
+        assertEquals(listOf(EmptyAction.AllowLocalNetwork, EmptyAction.ShowRemotes), emptyActions(state, removed = false, sidebar = false))
+        assertEquals(listOf(EmptyAction.AllowLocalNetwork), emptyActions(state, removed = false, sidebar = true))
+        // Once the system was asked from this screen, the settings are the other way to the leave.
+        assertEquals(listOf(EmptyAction.AllowLocalNetwork, EmptyAction.OpenSettings, EmptyAction.ShowRemotes),
+            emptyActions(state, removed = false, sidebar = false, localNetworkAsked = true))
+        // The removed remote can only be left, as for every other status.
+        assertEquals(listOf(EmptyAction.ShowRemotes), emptyActions(state, removed = true, sidebar = false))
+    }
+
     @Test
     fun theEmptyPaneAreaOffersTheWayOutForThePhase() {
         // Connected: something to show is made here.
@@ -1106,7 +1120,8 @@ class MenuModelTest {
         assertEquals(listOf(EmptyAction.Reconnect), emptyActions(UiState(status = "error"), removed = false, sidebar = true))
         assertEquals(emptyList<EmptyAction>(), emptyActions(UiState(status = "idle"), removed = true, sidebar = true))
         // Copy command is offered only for a failure with a one-line fix (SshDialogsTest).
-        assertEquals(listOf("New Session", "New Tab", "Reconnect", "Copy command", "Show Remotes"), EmptyAction.entries.map { it.label })
+        assertEquals(listOf("New Session", "New Tab", "Reconnect", "Copy command", "Show Remotes", "Allow Local Access", "Open Settings"),
+            EmptyAction.entries.map { it.label })
     }
 
     private val sessionA = SessionInfo("session:a", tabs = listOf(TabInfo("window:a1")))
