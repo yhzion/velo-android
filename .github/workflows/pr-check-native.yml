@@ -10,6 +10,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'native/**'
+      - '.github/scripts/zig-install.sh'
       - '.github/workflows/pr-check-native.yml'
 
 permissions:
@@ -37,18 +38,21 @@ jobs:
 
       # zig and the NDK as release.yml pins them; keep the two in step. The host tests need the
       # NDK only for jni.h, and without it `zig build test` leaves out test-jni silently.
+      # zig-install.sh unpacks zig once into ~/.local/opt, one folder for every run and runner, and
+      # ZIG_LIB_DIR names its lib: a lib folder unpacked anew each run hung zig-test (#740).
       - name: Install zig and the NDK
         working-directory: ${{ runner.temp }}
         run: |
           set -eu
           curl -fsSLo zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz' | sha256sum -c -
-          tar xf zig.tar.xz
+          zig=$(bash "$GITHUB_WORKSPACE/.github/scripts/zig-install.sh" zig.tar.xz "$HOME/.local/opt")
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;30.0.16248370'
           ndk=$ANDROID_HOME/ndk/30.0.16248370
           test -f "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/jni.h"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+          echo "ZIG_LIB_DIR=$zig/lib" >> "$GITHUB_ENV"
+          echo "$zig" >> "$GITHUB_PATH"
 
       - name: Fetch native dependencies
         working-directory: native

@@ -75,16 +75,20 @@ If a debug build uses the same package name as the release, Android will not ins
 
 ## Release runner
 
-Both release jobs run on `velo-ws-release`, a self-hosted runner on the yhzion workstation that runs nothing else. The pull request checks run on `velo-ws`. With one runner, a tag pushed while checks were running waited behind them (v2.29.0-edge.1 and v2.29.0 on 2026-12-06).
+Both release jobs run on `velo-ws-release`, a self-hosted runner on the yhzion workstation that runs nothing else. The pull request checks run on the eight `velo-ws` runners. With one runner, a tag pushed while checks were running waited behind them (v2.29.0-edge.1 and v2.29.0 on 2026-12-06).
 
 | Runner | Labels | Folder | User service | Jobs |
 | --- | --- | --- | --- | --- |
 | `velo-ws` | `self-hosted`, `Linux`, `X64` | `~/actions-runner-velo` | `actions-runner-velo.service` | `runs-on: [self-hosted, linux]`: the pull request checks |
+| `velo-ws-2` … `velo-ws-8` | `self-hosted`, `Linux`, `X64` | `~/actions-runner-velo-2` … `-8` | `actions-runner-velo-2.service` … `-8` | the same |
 | `velo-ws-release` | `self-hosted`, `release` | `~/actions-runner-velo-release` | `actions-runner-velo-release.service` | `runs-on: [self-hosted, release]`: `release.yml` |
+| `velo-mac-1`, `velo-mac-2` | `self-hosted`, `macOS`, `ARM64`, `velo-android` | on the Mac | | none since #740: one went off during a job |
 
-`velo-ws-release` has no `linux` label, so no check lands on it, and `velo-ws` has no `release` label, so no release lands there. Both units set the same variable names, and the runner's `.env` and `.path` are copies of `velo-ws`'s. `ANDROID_HOME` differs: `velo-ws-release` uses `~/Android/Sdk-release`, an SDK holding only what `release.yml` installs, because two `sdkmanager --install` runs must not write to one SDK at the same time.
+`velo-ws-release` has no `linux` label, so no check lands on it, and the `velo-ws` runners have no `release` label, so no release lands there. Both units set the same variable names, and the runner's `.env` and `.path` are copies of `velo-ws`'s. `ANDROID_HOME` differs: `velo-ws-release` uses `~/Android/Sdk-release`, an SDK holding only what `release.yml` installs, because two `sdkmanager --install` runs must not write to one SDK at the same time.
 
-Both runners share the user's home and its Gradle, Zig and Go caches. Do not give the release runner its own `HOME`. `actions/cache` stores the dependency cache relative to the work folder, as `../../../../.gradle/caches/modules-2`, and restores it the same way. It lands in `/home/<user>/.gradle` whatever `HOME` is, and a Gradle reading another home would miss it. For the same reason, keep the work folder at `~/<runner folder>/_work`.
+The workstation's runners share the user's home and its Gradle, Zig and Go caches. Do not give the release runner its own `HOME`.
+
+Zig is shared the same way. `.github/scripts/zig-install.sh` unpacks the checked download once into `~/.local/opt/zig-x86_64-linux-<version>`, and each job puts that folder on `PATH` and sets `ZIG_LIB_DIR` to its `lib`. On 2026-12-07 two test builds of one `zig-test` job deadlocked on the shared cache's libc++ manifests (#740). Zig was unpacked anew into each run's `runner.temp`, new files on every run, which seems to be why the manifests were rewritten each time; one lib folder for every runner ended the hangs. If that folder differs from the download, the job fails instead of overwriting it: remove the folder when no job runs. The `velo-ws` units also keep each runner's local Zig cache between runs with a systemd drop-in, `zig-cache.conf` (`ZIG_LOCAL_CACHE_DIR=%h/.cache/zig-local/<runner>`). `actions/cache` stores the dependency cache relative to the work folder, as `../../../../.gradle/caches/modules-2`, and restores it the same way. It lands in `/home/<user>/.gradle` whatever `HOME` is, and a Gradle reading another home would miss it. For the same reason, keep the work folder at `~/<runner folder>/_work`.
 
 To register or replace it, stop the unit, then run in its folder:
 

@@ -46,6 +46,9 @@ jobs:
       - name: Test zig-retry.sh
         run: bash .github/scripts/test-zig-retry.sh
 
+      - name: Test zig-install.sh
+        run: bash .github/scripts/test-zig-install.sh
+
       - name: Test that no workflow uses a sparse checkout
         run: bash .github/scripts/test-no-sparse-checkout.sh
 

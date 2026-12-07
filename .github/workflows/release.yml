@@ -58,20 +58,23 @@ jobs:
           go-version-file: native/tailscale/go.mod
           cache: false
 
+      # zig as pr-check-native.yml installs it: into the one folder every runner shares, with
+      # ZIG_LIB_DIR naming its lib (zig-install.sh, #740).
       - name: Install native and Android toolchains
         working-directory: ${{ runner.temp }}
         run: |
           set -eu
           curl -fsSLo zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz' | sha256sum -c -
-          tar xf zig.tar.xz
+          zig=$(bash "$GITHUB_WORKSPACE/.github/scripts/zig-install.sh" zig.tar.xz "$HOME/.local/opt")
           curl -fsSLo gradle.zip https://services.gradle.org/distributions/gradle-9.6.0-bin.zip
           echo 'bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01  gradle.zip' | sha256sum -c -
           unzip -q gradle.zip
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.1' 'build-tools;36.0.0' 'ndk;30.0.16248370'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
-          printf '%s\n' "$PWD/zig-x86_64-linux-0.17.1" "$PWD/gradle-9.6.0/bin" "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          echo "ZIG_LIB_DIR=$zig/lib" >> "$GITHUB_ENV"
+          printf '%s\n' "$zig" "$PWD/gradle-9.6.0/bin" "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
 
       - name: Fetch native dependencies
         working-directory: native

@@ -65,11 +65,12 @@ defaults:
 jobs:
   unit-test:
     if: ${{ !github.event.pull_request.draft }}
-    # Any self-hosted runner of this repository: the workstation's velo-ws units and the Mac's
-    # velo-mac-1/2. Each must provide ANDROID_HOME and JAVA_HOME_25_X64 in its service environment
-    # (a systemd unit on Linux, the runner's .env on the Mac), the names the ubuntu-24.04 image
-    # used to export. velo-ws-release qualifies too; between tags a test job only shares its host.
-    runs-on: [self-hosted]
+    # The workstation's velo-ws units, which have the linux label. Each provides ANDROID_HOME and
+    # JAVA_HOME_25_X64 in its systemd unit, the names the ubuntu-24.04 image used to export. Not
+    # the Mac's velo-mac-1/2: on 2026-12-07 a Mac runner went off in the cache step and failed
+    # unit-test of #695, #696 and #706, which passed when run again on Linux (#740). Not
+    # velo-ws-release either, which has no linux label and keeps to release.yml.
+    runs-on: [self-hosted, linux]
     # A run takes 3 to 4 minutes. gradle-retry.sh may run the tests five times and wait 12
     # minutes between them, up to 15 when a server asks for longer with Retry-After (#221).
     timeout-minutes: 45
