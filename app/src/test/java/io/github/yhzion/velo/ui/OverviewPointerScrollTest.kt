@@ -118,7 +118,7 @@ class OverviewPointerScrollTest {
                             ), overview.chosen)
                         }, showElsewhere = { _, _ -> }, rename = { _, _ -> }, close = { _, _ -> })
                     }
-                    if (selected != null) TabStage(c, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
+                    TabStage(c, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
                         controls = true, haptics = true, handles = null, strip = strip, onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> },
                         grid = false, fontSize = 13f)
                 }
@@ -249,6 +249,50 @@ class OverviewPointerScrollTest {
         turn(v = -1f)
         settle()
         assertEquals("felt anew after the row came back", end, lastHaptic())
+    }
+
+    @Test fun aWheelOnTheRowOfASessionWithoutTabsTurnsPastItsNewTabCardAndFeelsTheEnd() {
+        // A session whose tab list is empty has its New Tab card alone in the row (#520): the wheel
+        // turns through it as through any row, and a turn past its only card pulls as at an end.
+        val c = fakeConnection(ApplicationProvider.getApplicationContext(), UiState(status = "connected", server = "one",
+            sessions = listOf(SessionInfo("a", "alpha", emptyList())), session = "a")).also { conn = it }
+        compose.setContent {
+            view = LocalView.current
+            val context = LocalContext.current
+            input = remember(context) { TerminalInputView(context) }
+            overview = rememberOverviewState(c, remember { OverviewCarry() }) {}
+            VeloTheme(UiSize.Medium) {
+                Box(Modifier.fillMaxSize()) {
+                    val now = c.state
+                    val strip = remember {
+                        StripSource(remotes = {
+                            stripRemotes(listOf(
+                                StripRemote("r1", "one", active = true, connected = true,
+                                    chips = sessionChips(now) { false }, icon = ""),
+                            ), overview.chosen)
+                        }, showElsewhere = { _, _ -> }, rename = { _, _ -> }, close = { _, _ -> })
+                    }
+                    TabStage(c, now, shownWindow(now), overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
+                        controls = true, haptics = true, handles = null, strip = strip, onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> },
+                        grid = false, fontSize = 13f)
+                }
+            }
+        }
+        settle()
+        compose.runOnIdle { overview.open() }
+        settle()
+        assertEquals("the overview is open", 1f, overview.progress, 0f)
+        assertEquals("the New Tab card is the row's only card", 0f, away(0), 0.5f)
+        val end = checkNotNull(wheelEndFeedback(34))
+        forgetHaptic()
+        turn(v = -1f)
+        settle()
+        assertEquals("the turn past the only card is the end", end, lastHaptic())
+        assertEquals("the row stays on the New Tab card", 0f, away(0), 0.5f)
+        forgetHaptic()
+        turn(v = -1f)
+        settle()
+        assertEquals("felt once", NoHaptic, lastHaptic())
     }
 
     @Test fun aWheelOverTheOpenOverviewReachesNoPane() {
