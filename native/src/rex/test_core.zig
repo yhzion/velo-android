@@ -15377,6 +15377,79 @@ test "Core: a session that appears is followed from its attach answer, with no s
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "Core: a follow that held a view is asked for again when the reconnection's answer names none (#516)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // The link drops: the follow keeps the view it held (revision 7) and is asked no more.
+    {
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+    }
+    // The bootstrap of the next connection attaches a with its view and names b with none.
+    const own = try tabsView(a, "session:a", 2, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"attached_sessions":[{{"session":{{"session_id":"session:a","label":"a"}},"view":{s}}},
+        \\{{"session":{{"session_id":"session:b","label":"b"}}}}],"data_tickets":[]}}}}
+    , .{ registerBootstrap(core), own });
+    // The answer held no view of b: the follow is not marked asked, and its view is asked
+    // for on this connection.
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    // Its answer brings the tabs as they are now: a tab closed during the break goes.
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 8, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .label = "editor", .blocks = &.{ "block:b2", "block:b3" }, .focused = "block:b3" },
+    }, true));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a follow that held a view is asked for again when its attach answer names no view (#516)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try following(&recorder, a);
+    defer core.destroy();
+
+    // The link drops, and the next connection attaches the sessions one by one.
+    {
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+    }
+    const id = registerBootstrap(core);
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"selected_session":null,"data_tickets":[]}}}}
+    , .{id});
+    try answerAttach(core, try tabsView(a, "session:a", 2, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    // The attach answer of b names no view: the view it held from the connection before
+    // is not this connection's word, and the follow is not marked asked by it.
+    try answerAttachWithoutView(core, a, "session:b");
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
+    // The next list answer asks for the follow's view once.
+    try sessionEvent(core, "session:a", "session_moved", "{}");
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 8, "window:b2", &.{
+        .{ .window = "window:b1", .blocks = &.{"block:b1"} },
+        .{ .window = "window:b2", .label = "editor", .blocks = &.{ "block:b2", "block:b3" }, .focused = "block:b3" },
+    }, true));
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "Core: bootstrap attaches every listed session" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

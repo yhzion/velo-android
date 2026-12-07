@@ -7959,12 +7959,13 @@ pub const Core = struct {
 
     /// Start the follow of `session` from `view`, the view its bootstrap or attach answer
     /// carried (#516): no `session.view` is asked for it until an event names a newer
-    /// revision. The answer brought no readable view: the next list answer asks for one
-    /// as it did before.
+    /// revision. The answer held no view of the session — none that reads, or none at all
+    /// — so the follow is not marked asked, and the next list answer asks for one as it
+    /// did before. A view the follow held from the connection before stays held: it is
+    /// not this connection's word, and `syncFollows` asks for a newer one.
     fn seedFollowView(self: *Core, session: []const u8, view: ?json.Value) void {
         const follow = self.follows.get(session) orelse self.createFollow(session) orelse return;
-        _ = self.applyFollowView(follow, view orelse .null);
-        follow.asked = follow.view != null;
+        if (self.applyFollowView(follow, view orelse .null)) follow.asked = true;
     }
 
     /// No attach answer will bring the view of `session` (its attach was refused, or its
@@ -8060,12 +8061,24 @@ pub const Core = struct {
     }
 
     /// Take a `session.view` result of a followed session; an older revision is dropped.
-    fn applyFollowView(self: *Core, follow: *Follow, value: json.Value) void {
+    /// Whether the answer held a view of the session at all — one of another session, or
+    /// one that does not read, did not, and only a held view marks the follow asked
+    /// (#516).
+    fn applyFollowView(self: *Core, follow: *Follow, value: json.Value) bool {
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
-        const parsed = model.parseView(arena.allocator(), value) catch return arena.deinit();
-        if (!std.mem.eql(u8, parsed.session, follow.session)) return arena.deinit();
+        const parsed = model.parseView(arena.allocator(), value) catch {
+            arena.deinit();
+            return false;
+        };
+        if (!std.mem.eql(u8, parsed.session, follow.session)) {
+            arena.deinit();
+            return false;
+        }
         if (follow.view) |held| {
-            if (parsed.revision < held.revision) return arena.deinit();
+            if (parsed.revision < held.revision) {
+                arena.deinit();
+                return true;
+            }
         }
         if (follow.arena) |old| old.deinit();
         follow.arena = arena;
@@ -8074,6 +8087,7 @@ pub const Core = struct {
         self.syncLeads(follow);
         // A demanded block the view draws now starts; one it no longer draws stops.
         self.syncWatched();
+        return true;
     }
 
     /// Make `leads` match the tabs of `follow`'s view: one per tab whose lead block is a
