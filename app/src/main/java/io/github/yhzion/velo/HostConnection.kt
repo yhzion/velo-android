@@ -238,9 +238,9 @@ open class HostConnection(
 
     /**
      * Moves with each request of the person's that says what the remote shows ([selectSession], and [op] for one of
-     * [SHOWN_OPS]): a session or a tab chosen, a new one of either, a minimized pane shown again, a pane focused,
-     * zoomed or unzoomed. [placeVisits] is told of fewer, for it keeps places: a focus takes the person to another
-     * pane. What an opening sends for its own step ([openingStep]) is not the person's, and does not move it. An
+     * [SHOWN_OPS]): a session or a tab chosen, a new one of either, a pane shown again, focused, zoomed, unzoomed, or
+     * moved, split off or brought back where the remote shows it. [placeVisits] is told of fewer, for it keeps places:
+     * a focus takes the person to another pane. What an opening sends for its own step ([openingStep]) is not the person's, and does not move it. An
      * Activity row's opening ends at a move (#642), wherever the person's request was made from.
      */
     internal var navigations by mutableLongStateOf(0L)
@@ -400,13 +400,15 @@ open class HostConnection(
 
     fun selectSession(id: String) {
         if (destroyed) return
+        // Told before the parked branch: nothing is asked of the remote there, yet the person chose another session,
+        // which the row shows once it is parked no more.
+        navigated()
         if (parked) {
             // An active but offline row may still be waiting for a stream slot. Nothing is asked of the remote, so
             // no place is gone to (#634).
             env.store.saveLastSession(url, id)
             return
         }
-        navigated()
         placeVisits?.navigated(hostKey(url), steady, "selectSession", id, null)
         restoring = null
         waitingForSessions = false
@@ -1147,9 +1149,15 @@ open class HostConnection(
         const val CAS_LOG = "velo.cas"
         /**
          * The ops by which the person says what the remote shows, as [selectSession] does: [navigations] moves at
-         * each. Of the companion, made before any connection is: a connection's own making sends ops.
+         * each. A tab or a session chosen or made; a pane shown again, focused, zoomed or unzoomed; and a pane
+         * moved, split off, floated or brought back, which the remote shows and focuses, taking the person to it.
+         * Each is sent by something the person did, by no way of the app's own. Of the companion, made before any
+         * connection is: a connection's own making sends ops.
          */
-        private val SHOWN_OPS = setOf("selectWindow", "newWindow", "newSession", "restorePane", "focus", "zoom", "unzoom")
+        private val SHOWN_OPS = setOf(
+            "selectWindow", "newWindow", "newSession", "restorePane", "focus", "zoom", "unzoom",
+            "movePane", "swapPanes", "moveToNewTab", "restoreInNewTab", "undoMove", "split", "newFloating", "undoClose",
+        )
 
         /**
          * The failure that an answer of [VeloCore.sendComposer] stands for; null for "OK". A failure

@@ -14,12 +14,15 @@ import kotlinx.coroutines.launch
  * Opens what choosing a row in Activity asks (#642), one opening at a time: a row chosen while another's is under way
  * ends that one, so two never pull the remote two ways. The person going anywhere else ends it too: the opening ends
  * as soon as the person asks its remote to show something else ([HostConnection.navigations]), wherever that is
- * asked from, and when the remote is left for another ([leave]). The openings run in [scope], which outlives the taps.
+ * asked from, and as soon as its remote is not the one drawn any more ([drawn]): a row, a chip or an SSH question's
+ * notification took the person to another. The openings run in [scope], which outlives the taps.
  */
-internal class ActivityOpener(private val scope: CoroutineScope, private val rules: PaneOpenRules) {
+internal class ActivityOpener(
+    private val scope: CoroutineScope, private val rules: PaneOpenRules,
+    /** The connection of the remote the workspace draws now. */
+    private val drawn: () -> HostConnection?,
+) {
     private var opening: Job? = null
-    /** The connection the opening under way is on. */
-    private var openingOn: HostConnection? = null
 
     /**
      * Ends the opening under way, if any: the person went elsewhere, so nothing more is sent for the row. What the
@@ -28,12 +31,6 @@ internal class ActivityOpener(private val scope: CoroutineScope, private val rul
     fun leave() {
         opening?.cancel()
         opening = null
-        openingOn = null
-    }
-
-    /** Ends the opening under way on [conn], if any: the workspace left that remote for another, or went. */
-    fun leave(conn: HostConnection) {
-        if (openingOn === conn) leave()
     }
 
     /**
@@ -51,11 +48,9 @@ internal class ActivityOpener(private val scope: CoroutineScope, private val rul
         val from = conn.navigations
         leave()
         if (pane == null) selectTab()
-        else {
-            openingOn = conn
-            opening = scope.launch {
-                if (openPane(pane, conn, rules) { conn.navigations == from } == OpenPaneStep.Gone) selectTab()
-            }
+        else opening = scope.launch {
+            // Read as each step is: a request of the person's from here on, or another remote drawn, ends the opening.
+            if (openPane(pane, conn, rules) { conn.navigations == from && drawn() === conn } == OpenPaneStep.Gone) selectTab()
         }
         return state.session != session || state.window != tab || (pane != null && state.focused != pane.block)
     }

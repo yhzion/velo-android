@@ -117,7 +117,7 @@ internal suspend fun openPane(
                 OpenPaneStep.Wait -> Unit
             }
             false
-        }?.let { (staying, step) -> step.takeIf { staying } }
+        }.let { (staying, step) -> step.takeIf { staying } }
     }
 
 /**

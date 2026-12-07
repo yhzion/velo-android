@@ -6,10 +6,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import io.github.yhzion.velo.AppController
 import io.github.yhzion.velo.FakeKeySoundCore
@@ -143,7 +146,9 @@ class ActivityOpenWorkspaceTest {
 
     private val agents = TabInfo("w2", "agents", block = "p1", terminalBlocks = listOf("p1", "p2"), program = "zsh")
     private val notes = TabInfo("w3", "review", block = "p3", terminalBlocks = listOf("p3", "p4"), program = "zsh")
-    private val Shown = setOf("selectWindow", "newWindow", "newSession", "restorePane", "unzoom", "focus")
+    /** What the connection counts as the person's: the ops of `SHOWN_OPS` in `HostConnection`, which is private there. */
+    private val Shown = setOf("selectWindow", "newWindow", "newSession", "restorePane", "unzoom", "focus",
+        "movePane", "swapPanes", "moveToNewTab", "restoreInNewTab", "undoMove", "split", "newFloating", "undoClose")
 
     /** Three tabs of one session, the first shown, then the sessions [more]. */
     private fun threeTabs(more: List<SessionInfo> = emptyList()) = UiState(
@@ -674,6 +679,27 @@ class ActivityOpenWorkspaceTest {
         // The row's tab shows late: its pane is not focused over the one shown again.
         shows(initial.copy(window = "w2", focused = "p1"), controller)
         assertEquals(asked, ops())
+    }
+
+    @Test fun aFloatingPaneMadeWhileAnActivityRowOpensEndsThatOpening() {
+        // The server can make a floating layer, so the palette has the command.
+        val initial = threeTabs().copy(canNewFloating = true)
+        val (controller, remoteId) = launch(initial)
+        waitingAnswer(controller)
+        chooseSecondTab(remoteId)
+
+        // The palette's New Floating Pane, found by its name: the remote makes a pane and focuses it.
+        compose.runOnIdle { input.onPaletteShortcut!!.invoke() }
+        settle()
+        compose.onNode(hasSetTextAction() and hasContentDescription("Command Palette")).performTextInput("floating")
+        settle()
+        compose.onNodeWithTag("palette-row-new-floating-pane").performClick()
+        settle()
+        assertEquals(listOf("selectWindow", "newFloating"), sent())
+
+        // The row's tab shows late: its pane is not focused over the one made.
+        shows(initial.copy(window = "w2", focused = "p1"), controller)
+        assertEquals(listOf("selectWindow", "newFloating"), sent())
     }
 
     @Test fun anotherRemoteShownWhileAnActivityRowOpensEndsThatOpening() {
