@@ -403,6 +403,15 @@ fun sessionTabs(state: UiState, session: String): Int? {
 fun sessionTabOrder(state: UiState, session: String): List<String> =
     state.sessions.firstOrNull { it.id == session }?.tabs?.map { it.id }.orEmpty()
 
+/**
+ * Whether the session [session] shown in [state] is one whose tabs are known and empty: it has no
+ * tab, and its view is not still on its way. A session whose tabs are not known yet also shows
+ * nothing, but its row may still come; one whose tabs are known and empty is shown as itself
+ * ([shownPlace]), and the overview's row is its New Tab card there (#520, D5).
+ */
+fun sessionWithoutTabs(state: UiState, session: String?): Boolean =
+    session != null && state.windows.isEmpty() && state.sessions.firstOrNull { it.id == session }?.tabs?.isEmpty() == true
+
 /** Only this remote's scoped session list can supply either end of a transfer. */
 internal fun canTransferTab(state: UiState, session: String, tab: String): Boolean =
     state.canTransferWindow && state.status == "connected" && state.sessions.size > 1 &&

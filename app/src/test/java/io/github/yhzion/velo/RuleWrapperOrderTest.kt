@@ -427,9 +427,9 @@ class RuleWrapperOrderTest {
          * What there is now, exactly: a number that differs means the files are no longer read as they were, or a call,
          * a wrapper or an object was added or removed, and then the one who did changes the number with it.
          */
-        const val CALLS = 91
-        const val SWAPS = 329
-        const val OBJECTS = 18
+        const val CALLS = 93
+        const val SWAPS = 341
+        const val OBJECTS = 19
         const val OVERRIDES = 56
 
         /**
@@ -438,6 +438,11 @@ class RuleWrapperOrderTest {
          * An argument not here is the value its parameter is named for (`travel`, `from.row` for `fromRow`).
          */
         val RENAMED = mapOf(
+            "EndPullNative.wheel:felt" to listOf("pastEnd"),
+            "EndPullNative.wheel:threshold" to listOf("WheelEndPull"),
+            "EndPullNative.wheel:rearm" to listOf("WheelEndRearm"),
+            "EndPullNative.row:felt" to listOf("endFelt"),
+            "EndPullNative.row:threshold" to listOf("rowEndPull"),
             "VeloCore.firstDialWaits:sshLogin" to listOf("isSshLocator(url)"),
             "VeloCore.dialsWhenSshReady:sshLogin" to listOf("isSshLocator(url)"),
             "KeySoundNative.tick:nowMs" to listOf("nowMillis"),
