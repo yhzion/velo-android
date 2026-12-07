@@ -1437,12 +1437,13 @@ fun cardCentre(corner: Offset, progress: Float, stage: Stage): Offset {
 }
 
 /**
- * The notches one pointer scroll may pan at most, also on a pane shorter than that ([pointerScrollPx]). A wheel's report
- * holds a few notches and the platform's acceleration at most quadruples them, so 32 is past any real turn; at the
- * Velvet's 176 px a notch it is 5,632 px, far below the core's 10,000 rows a pan, where a mouse report's remainder
+ * The notches one pointer scroll may pan at most, also on a pane shorter than that ([pointerScrollPx]); the overview's
+ * row turns a report of the wheel by at most as many cards, for the same reason ([OverviewState.wheelBy]). A wheel's
+ * report holds a few notches and the platform's acceleration at most quadruples them, so 32 is past any real turn; at
+ * the Velvet's 176 px a notch it is 5,632 px, far below the core's 10,000 rows a pan, where a mouse report's remainder
  * would be left behind.
  */
-private const val POINTER_SCROLL_NOTCHES = 32f
+internal const val POINTER_SCROLL_NOTCHES = 32f
 
 /**
  * How far a pane pans for a pointer's scroll of [axis] ([android.view.MotionEvent.AXIS_VSCROLL] for the rows, or

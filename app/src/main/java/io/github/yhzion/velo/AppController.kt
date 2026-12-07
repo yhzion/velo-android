@@ -155,13 +155,6 @@ class Settings internal constructor(
         private set
     fun saveStayConnected(on: Boolean) { stayConnected = on; prefs.edit().putBoolean("stayConnected", on).apply() }
     /**
-     * Rex users on a saved remote may open web links on this phone, as `rex open` does (Settings → Remotes →
-     * Remote Control, #546). Off until the person turns it on; each core hears it (`setting{remoteControl}`).
-     */
-    var remoteControl by mutableStateOf(prefs.getBoolean("remoteControl", false))
-        private set
-    fun saveRemoteControl(on: Boolean) { remoteControl = on; prefs.edit().putBoolean("remoteControl", on).apply() }
-    /**
      * A program on a remote may copy to this phone's clipboard, as tmux or Neovim does with OSC 52 (Settings →
      * Remotes → Remote Control, #650). Off until the person turns it on; each core hears it (`setting{programCopy}`).
      */
@@ -556,13 +549,14 @@ class AppController(
     /**
      * A link for the phone to open, from [conn]'s core. Off screen nothing opens: Android lets no app behind
      * another start a browser, and nobody would see the forward question. Nor does anything open with the
-     * switch off ([io.github.yhzion.velo.ui.urlOpenStop]): the core answers such a request itself, and the
-     * app looks once more. The same for the screen: the core hears whether Velo is on it ([resumedActivities])
-     * and hands on no request that came while it was not (#559), and the app looks at this moment's state.
+     * remote's own switch off ([io.github.yhzion.velo.ui.urlOpenStop], #557): the core answers such a request
+     * itself, and the app looks once more. The same for the screen: the core hears whether Velo is on it
+     * ([resumedActivities]) and hands on no request that came while it was not (#559), and the app looks at
+     * this moment's state.
      */
     private fun receiveUrlOpen(conn: HostConnection, request: io.github.yhzion.velo.ui.UrlOpenRequest) {
         val taker = urlOpenTaker
-        val stop = io.github.yhzion.velo.ui.urlOpenStop(enabled = settings.remoteControl, onScreen = resumedActivities > 0 && taker != null)
+        val stop = io.github.yhzion.velo.ui.urlOpenStop(enabled = conn.openLinks, onScreen = resumedActivities > 0 && taker != null)
         if (stop != null || taker == null) conn.urlOpenLink.urlOpened(request.call, stop ?: io.github.yhzion.velo.ui.UrlOpenOutcome.Away)
         else taker(conn, request)
     }
@@ -576,13 +570,13 @@ class AppController(
 
     /**
      * A question from [conn]'s core, or the end of one ([io.github.yhzion.velo.ui.promptStep]). As for a link: with
-     * the switch off, off screen, or with no workspace to show it in, the app declines it, and the server keeps it on
-     * the other devices. The phone shows one question: another remote's is refused as busy. [remote] is the name of
-     * [conn]'s remote.
+     * the remote's own switch off (#557), off screen, or with no workspace to show it in, the app declines it, and
+     * the server keeps it on the other devices. The phone shows one question: another remote's is refused as busy.
+     * [remote] is the name of [conn]'s remote.
      */
     private fun receivePrompt(conn: HostConnection, prompt: io.github.yhzion.velo.ui.ScriptPrompt, remote: String) {
         val held = scriptPrompt
-        when (io.github.yhzion.velo.ui.promptStep(prompt, conn.promptLink, held, settings.remoteControl, resumedActivities > 0, promptHosts)) {
+        when (io.github.yhzion.velo.ui.promptStep(prompt, conn.promptLink, held, conn.openLinks, resumedActivities > 0, promptHosts)) {
             io.github.yhzion.velo.ui.PromptStep.Show -> scriptPrompt = io.github.yhzion.velo.ui.HeldPrompt(conn.promptLink, prompt, remote)
             io.github.yhzion.velo.ui.PromptStep.Decline -> conn.promptLink.declined(prompt.call)
             io.github.yhzion.velo.ui.PromptStep.Busy -> conn.promptLink.declined(prompt.call, busy = true)

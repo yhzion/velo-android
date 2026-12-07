@@ -111,11 +111,6 @@ internal fun remotesDotStatus(state: TailnetState, paused: Boolean): Status? =
     if (state == TailnetState.Off) null else tailnetChip(state, paused).status
 
 internal const val REMOTE_CONTROL_GROUP = "Remote Control"
-internal const val REMOTE_OPEN_LINKS = "Links and questions from Rex"
-/** What the switch lets a remote do (#546, #657), and what still asks: the forward question of a localhost link. */
-internal const val REMOTE_OPEN_LINKS_LINE =
-    "The rex open command on a remote opens web links on this phone, and Rex actions may ask questions on it. " +
-        "Velo asks before it forwards a port for a localhost link."
 internal const val REMOTE_PROGRAM_COPY = "Programs may copy to this phone"
 /** What the switch lets a program on a remote do: copy to the phone's clipboard, from the pane on screen only (#650). */
 internal const val REMOTE_PROGRAM_COPY_LINE =
@@ -124,9 +119,10 @@ internal const val REMOTE_PROGRAM_COPY_LINE =
 /**
  * Remotes (canvas SetRemotes block): This Device's Tailscale node and the phone's SSH key, each a
  * row that opens its page, then the saved remotes with their menus and forwarded ports, and Add
- * Remote… as the group's last row (owner decision: a row, not a button). Remote Control follows:
- * the switch that lets Rex users open links (#546) and Rex actions ask questions (#657) on this phone and the
- * switch that lets programs copy to its clipboard (#650), each off until the person turns it on.
+ * Remote… as the group's last row (owner decision: a row, not a button). Remote Control follows
+ * with the switch that lets programs copy to the phone's clipboard (#650), off until the person
+ * turns it on. Opening links from Rex moved to each saved remote's details (#557), where #546's
+ * one switch for every remote had been.
  */
 @Composable
 internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshKey: () -> Unit) {
@@ -208,15 +204,10 @@ internal fun RemoteSettings(host: SettingsHost, openDevice: () -> Unit, openSshK
         Text(if (host.checksUpdates) SAVED_NOTE_CHECKING else SAVED_NOTE_NOT_CHECKING,
             Modifier.fillMaxWidth().testTag("remotes-saved-note").padding(start = VeloTheme.medium(4.dp), end = VeloTheme.medium(4.dp), top = VeloTheme.space.s8),
             style = VeloTheme.type.caption, color = c.secondary)
-        // What Rex on a remote may do on this phone (#546): nothing until the person turns it on.
+        // What programs on a remote may do on this phone (#650): nothing until the person turns it on.
+        // Opening links from Rex is each saved remote's own switch, in its details (#557).
         GroupHeader(REMOTE_CONTROL_GROUP, Modifier.testTag("remotes-control-header"))
         GroupCard(Modifier.testTag("remotes-control-group")) {
-            SwitchRow(REMOTE_OPEN_LINKS, host.settings.remoteControl, { on ->
-                host.settings.saveRemoteControl(on)
-                // Every remote's core hears it: on, it declares the action; off, it answers each request itself.
-                host.pushSetting("remoteControl", on)
-            }, subtitle = REMOTE_OPEN_LINKS_LINE, tag = "remotes-open-links", paragraph = true)
-            GroupDivider()
             SwitchRow(REMOTE_PROGRAM_COPY, host.settings.programCopy, { on ->
                 host.settings.saveProgramCopy(on)
                 host.pushSetting("programCopy", on)
