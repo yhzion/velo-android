@@ -27,7 +27,6 @@ import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.WheelName
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -73,16 +72,6 @@ class DoubleSpeechTest(private val width: ScanWidth) {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
     @Before fun drawAtTheWidth() = width.apply()
-
-    /**
-     * The scan acts on the scenes as a screen reader does, and the overview's row that walks other
-     * sessions' cards shows the tab it comes to rest on (#508, #520): what the scenes sent is cleared
-     * here, and left for no class that reads the list.
-     */
-    @After fun forgetSent() {
-        ShadowVeloCore.commands.clear()
-        ShadowVeloCore.selected.clear()
-    }
 
     /**
      * What one focusable node says: its own words first, then its descendants'. The node is named by its tag, or by where
