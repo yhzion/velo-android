@@ -11,10 +11,9 @@ import java.io.File
  * `Java_io_github_yhzion_velo_core_VeloCore_*` export (#305), as [ShortcutNativeSignatureTest] does for one object
  * (#623). JNI passes the values by position alone: two parameter types swapped, or a name that no longer matches, shows
  * only at run time as a wrong value or an `UnsatisfiedLinkError`. For every object the funs' names, the parameter types
- * in order and the return types are held; the parameter names for the `*Native` objects alone, whose exports spell the
- * Kotlin camelCase as snake_case, while `VeloCore`'s name their parameters after the core's own (`core: Long` is
- * `handle: c.jlong`). The objects are found in the sources, so a new one is held the day it is written instead of the
- * day someone remembers a test. Everything is read as text: reading it loads no library.
+ * in order, the return types and the parameter names — the Kotlin camelCase read as snake_case, `core: Long` crossing
+ * as `core: c.jlong` — are held. The objects are found in the sources, so a new one is held the day it is written
+ * instead of the day someone remembers a test. Everything is read as text: reading it loads no library.
  */
 class NativeSignaturesTest {
     private data class Signature(val params: List<Pair<String, String>>, val returns: String)
@@ -96,17 +95,25 @@ class NativeSignaturesTest {
         val stray = zigExports(
             """
             export fn Java_io_github_yhzion_velo_BarNative_x(_: Env, _: c.jclass) callconv(.c) void {
-            export fn Java_io_github_yhzion_velo_core_VeloCore_start(env: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
+            export fn Java_io_github_yhzion_velo_core_VeloCore_start(env: Env, _: c.jclass, core: c.jlong) callconv(.c) void {
             """.trimIndent(),
         )
         assertEquals(setOf("BarNative", "VeloCore"), stray.keys)
         assertEquals(2, problems(kotlin("one" to one, "two" to two), exports + stray).size)
-        // `VeloCore.start` matches by name, types in order and return, though its export spells the parameter
-        // otherwise than the Kotlin name in snake_case: the names are outside its check.
+        // `VeloCore.start` matches by name, the parameter types and names in order, and the return:
+        // the Kotlin `core: Long` is the export's `core: c.jlong`, and a parameter its export spells
+        // otherwise is a problem, as for a `*Native`.
         val core = mapOf("VeloCore" to mapOf("start" to Signature(listOf("core" to "jlong"), "void")))
         assertEquals(
             listOf("BarNative: export fns ([x]) and no object with external funs"),
             problems(kotlin("one" to one, "two" to two) + core, exports + stray),
+        )
+        assertEquals(
+            2,
+            problems(
+                kotlin("one" to one, "two" to two) + mapOf("VeloCore" to mapOf("start" to Signature(listOf("handle" to "jlong"), "void"))),
+                exports + stray,
+            ).size,
         )
 
         // A shape of `external fun` the pattern cannot read fails the file it is in, in any spacing.
@@ -133,13 +140,9 @@ class NativeSignaturesTest {
                     problems += "$where: the parameter types in order, zig ${z.params.map { it.second }} kotlin ${k.params.map { it.second }}"
                 }
                 if (z.returns != k.returns) problems += "$where: the return type, zig ${z.returns} kotlin ${k.returns}"
-                // `VeloCore`'s exports name their parameters after the core's own, not the Kotlin snake_case
-                // (`core: Long` is `handle: c.jlong`): its names are outside this check.
-                if (obj != VELO_CORE) {
-                    val zigNames = z.params.map { it.first }
-                    val kotlinNames = k.params.map { RENAMED["$where.${it.first}"] ?: snakeCase(it.first) }
-                    if (zigNames != kotlinNames) problems += "$where: the parameter names in order, zig $zigNames kotlin $kotlinNames"
-                }
+                val zigNames = z.params.map { it.first }
+                val kotlinNames = k.params.map { RENAMED["$where.${it.first}"] ?: snakeCase(it.first) }
+                if (zigNames != kotlinNames) problems += "$where: the parameter names in order, zig $zigNames kotlin $kotlinNames"
             }
         }
         return problems
