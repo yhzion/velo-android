@@ -1,5 +1,6 @@
 package io.github.yhzion.velo.ui.theme
 
+import android.os.Process
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.LaunchedEffect
@@ -14,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import io.github.yhzion.velo.KeyBoostNative
 import io.github.yhzion.velo.ui.KeyCapGroup
 import io.github.yhzion.velo.ui.rememberKeyCapGroup
 import kotlin.math.ceil
@@ -54,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -280,12 +284,48 @@ enum class KeyTouch {
 }
 
 /**
+ * The boost a key's lift is drawn with (#419): the phone's ([NativeKeyLiftBoost], a hint session
+ * over the UI thread and the RenderThread asked for as the face starts to rise), where the app
+ * provides it ([io.github.yhzion.velo.MainActivity], the key bar preview); nothing where none is,
+ * as a JVM test has no phone to ask.
+ */
+interface KeyLiftBoost {
+    /** A finger landed on a key: the session can be made now, while the touch's boost covers the making. Whether it stands. */
+    fun pressed(framePeriodNanos: Long): Boolean
+
+    /** The finger left: the face rises in the next frame, and that frame is to run as a press's. Whether the phone took the ask. */
+    fun lifting(): Boolean
+
+    companion object {
+        /** No boost. */
+        val None = object : KeyLiftBoost {
+            override fun pressed(framePeriodNanos: Long) = false
+            override fun lifting() = false
+        }
+    }
+}
+
+/** The phone's boost ([KeyBoostNative]): the session is made once, on the first press. */
+object NativeKeyLiftBoost : KeyLiftBoost {
+    override fun pressed(framePeriodNanos: Long): Boolean = KeyBoostNative.session(uiTid = Process.myTid(), framePeriodNanos = framePeriodNanos)
+    override fun lifting(): Boolean = KeyBoostNative.increase()
+}
+
+/** The boost the key caps lift with: the phone's where the app provides it, none where nothing does. */
+val LocalKeyLiftBoost = staticCompositionLocalOf<KeyLiftBoost> { KeyLiftBoost.None }
+
+/**
  * A cap's press: whether a finger holds it, and how far down its face is drawn once nothing holds it ([keyFaceTop]).
  * The pointer input writes both as the finger comes down, so what is drawn never waits for a composition, and starts
  * the way back up as the finger leaves. [scope] lives as long as the cap, so a way back up outlasts the pointer
- * input that began it.
+ * input that began it. [boost] is asked as the finger lands and as it leaves (#419); [framePeriodNanos], the
+ * display's frame period, is the session's target when it is made.
  */
-internal class KeyCapPress(private val scope: CoroutineScope) {
+internal class KeyCapPress(
+    private val scope: CoroutineScope,
+    private val boost: KeyLiftBoost = KeyLiftBoost.None,
+    private val framePeriodNanos: Long = 16_666_666L,
+) {
     var held by mutableStateOf(false)
     var depth by mutableFloatStateOf(0f)
     /** Counts the fingers that came down: a press that began and ended between two compositions is still seen to have ended. */
@@ -294,6 +334,7 @@ internal class KeyCapPress(private val scope: CoroutineScope) {
 
     /** A finger came down: the face is down at once. */
     fun down() {
+        boost.pressed(framePeriodNanos)
         stay()
         held = true
         count++
@@ -318,6 +359,7 @@ internal class KeyCapPress(private val scope: CoroutineScope) {
      */
     fun rise(sinceMillis: Long? = null) {
         if (rising?.isActive == true || depth == 0f) return
+        boost.lifting()
         rising = scope.launch {
             val from = depth
             var start = Long.MIN_VALUE
@@ -425,7 +467,11 @@ fun KeyCap(
     val keyHeld by keyHeldState
     val focused by presses.collectIsFocusedAsState()
     val scope = rememberCoroutineScope()
-    val press = remember(scope) { KeyCapPress(scope) }
+    // The lift's boost (#419), on the display's frames: the session's target is the frame period.
+    val boost = LocalKeyLiftBoost.current
+    val view = LocalView.current
+    val framePeriodNanos = remember(view) { (view.display?.refreshRate?.takeIf { it > 1f } ?: 60f).let { (1e9 / it).toLong() } }
+    val press = remember(scope, boost, framePeriodNanos) { KeyCapPress(scope, boost, framePeriodNanos) }
     val latchedNow by rememberUpdatedState(latched)
     if (shown != null) DisposableEffect(shown, press) {
         shown.shownOn(press) { press.held || keyHeldState.value || latchedNow }

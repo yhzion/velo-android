@@ -1939,6 +1939,24 @@ export fn Java_io_github_yhzion_velo_KeyStrokeNative_step(_: Env, _: c.jclass, s
     return key_stroke.stepCodes(state, event, repeats != 0);
 }
 
+// ---- io.github.yhzion.velo.KeyBoostNative: the boost a key's lift is drawn with (sys/KeyBoost.zig, #419) ----
+
+const key_boost = @import("sys/KeyBoost.zig");
+
+/// session(uiTid: Int, framePeriodNanos: Long): Boolean  The performance-hint session over the UI
+/// thread `uiTid` and the RenderThread(s), whose work is to fit `framePeriodNanos` (the display's
+/// frame period), made the first time it is asked. False on a phone without hint sessions, which
+/// refuses it once; asked as a finger lands on a key, while the touch's boost covers the making.
+export fn Java_io_github_yhzion_velo_KeyBoostNative_session(_: Env, _: c.jclass, ui_tid: c.jint, frame_period_nanos: c.jlong) callconv(.c) c.jboolean {
+    return @intFromBool(key_boost.start(ui_tid, frame_period_nanos));
+}
+
+/// increase(): Boolean  The finger left: the lift's frames are to run as a press's. False with no
+/// session, or when the phone rate-limited the hint.
+export fn Java_io_github_yhzion_velo_KeyBoostNative_increase(_: Env, _: c.jclass) callconv(.c) c.jboolean {
+    return @intFromBool(key_boost.increase());
+}
+
 // ---- io.github.yhzion.velo.KeySoundNative: the key sounds (audio/KeyStream.zig, audio/KeyGate.zig) ----
 //
 // The stream is opened and closed on a thread of the core's own: `open` and `close` only ask.
