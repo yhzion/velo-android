@@ -19,12 +19,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
@@ -102,6 +104,9 @@ class OverviewGlobalRowTest {
     private fun onB(shown: String) = onA.copy(session = "b", windows = listOf(window("b1"), window("b2")), window = shown, focused = "block:$shown")
     private val other = UiState(status = "connected", server = "two", sessions = listOf(SessionInfo("c", "gamma", listOf(tab("c1", shown = true)))),
         session = "c", windows = listOf(window("c1")), window = "c1", focused = "block:c1")
+    /** r1 shows the session a, whose tabs are known and empty: its New Tab card is the shown place (D5). */
+    private val onEmptyA = UiState(status = "connected", server = "one", sessions = listOf(SessionInfo("a", "alpha", emptyList()), sessionB),
+        session = "a", windows = emptyList(), window = null, focused = null)
 
     /** An order of [sessions], each a remote, a session and its tabs, with every session's New Tab card. */
     private fun orderOf(vararg sessions: Triple<String, String, List<String>>, shown: Int = 0) = GlobalOrder(
@@ -166,7 +171,7 @@ class OverviewGlobalRowTest {
                                 ), overview.chosen)
                             }, showElsewhere = { _, _ -> }, rename = { _, _ -> }, close = { _, _ -> })
                         }
-                        if (selected != null) TabStage(c, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
+                        if (selected != null || sessionWithoutTabs(now, now.session)) TabStage(c, now, selected, overview, now.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input,
                             controls = true, haptics = haptics, handles = null, strip = strip, onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> },
                             grid = false, fontSize = 13f)
                     }
@@ -437,6 +442,87 @@ class OverviewGlobalRowTest {
     }
 
     /**
+     * The session shown has no tab: the row still draws (#520), its front card that session's New Tab card (D5) and the
+     * other sessions' cards beside it, with the row's gaps (#508).
+     */
+    @Test fun theRowOfASessionWithoutATabOpensOnItsNewTabCard() {
+        stage(orderOf(Triple("r1", "a", listOf()), b, c), onEmptyA)
+        val m = measures()
+        val density = view.context.resources.displayMetrics.density
+        val cardGap = 24 * density
+        val sessionGap = 64 * density
+        assertEquals(RowGroups(before = emptyList(), own = 1, after = listOf(3, 2), gap = sessionGap), m.row)
+        // The row's places: the empty session's New Tab card first, then the sessions with tabs, each ended by its own.
+        assertEquals(listOf("a", "b", "b", "b", "c", "c"), (0..5).map { overview.slotAt(it)?.session })
+        assertEquals(listOf(null, "b1", "b2", null, "c1", null), (0..5).map { overview.slotAt(it)?.tab })
+        assertEquals(GlobalSlot("r1", "a", null, 0), overview.front)
+        assertEquals("the row is built around the New Tab card", 0, overview.rowAnchor())
+        // The same gaps as on a row of tabs: the session's card gap within a session, the session gap between sessions.
+        fun gap(index: Int) = box(index + 1).left - box(index).right
+        assertEquals("between the empty session's card and b's first", sessionGap, gap(0), 0.01f)
+        assertEquals("within b", cardGap, gap(1), 0.01f)
+        assertEquals("within b", cardGap, gap(2), 0.01f)
+        assertEquals("between b's New Tab card and c's first", sessionGap, gap(3), 0.01f)
+        assertEquals(cardScroll(0, 0, m)..cardScroll(5, 0, m), scrollBounds(1, 0, m))
+        // A screen reader hears the shown session's New Tab card, and the cards of the sessions beside it with theirs.
+        compose.onNodeWithContentDescription("New Tab").assertExists()
+        compose.onNodeWithContentDescription("tab b1, session beta on one").assertExists()
+        // The strip still works: the empty session's chip is the current one, and it counts no tab.
+        assertEquals("the shown session's chip", listOf("r1" to "a"), currentChips())
+        val selected = compose.onAllNodesWithContentDescription("Session", substring = true).fetchSemanticsNodes()
+            .filter { it.config.getOrNull(SemanticsProperties.Selected) == true }
+            .map { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().joinToString() }
+        assertEquals(listOf("Session alpha, no tabs"), selected)
+    }
+
+    /** A swipe of the row of a session without a tab moves and lands as it does from a row of tabs (#508, #520). */
+    @Test fun aSwipeFromASessionWithoutATabLandsAsFromAnyRow() {
+        stage(orderOf(Triple("r1", "a", listOf()), b, c), onEmptyA)
+        // While the finger moves the row, the chip is that of the card in front: the empty session's, then b's.
+        val seen = mutableListOf<Pair<String, String>>()
+        drag(-away(1)) { seen += currentChips() }
+        assertTrue("the chip was a's, then b's, under the finger: $seen", seen.first() == ("r1" to "a") && seen.last() == ("r1" to "b"))
+        // The row came to rest on b's first tab: one selectWindow names the session and the tab (D4), and it stays open.
+        assertEquals(GlobalSlot("r1", "b", "b1", 1), overview.front)
+        assertEquals(listOf("""{"op":"selectWindow","session":"b","window":"b1"}"""), ShadowVeloCore.commands.toList())
+        val c = checkNotNull(conn)
+        live = orderOf(a, b, this.c, shown = 3)
+        compose.runOnIdle { c.publish(onB("b1")) }
+        settle()
+        assertEquals("b", overview.places.session)
+        assertEquals(listOf("b1", "b2"), overview.tabs)
+        // The row rests on b's New Tab card, the place after its tabs now, as it may on any (#508), and nothing is
+        // sent: a New Tab card is no tab.
+        ShadowVeloCore.commands.clear()
+        dragTo(2)
+        assertEquals(GlobalSlot("r1", "b", null, 1), overview.front)
+        assertEquals(emptyList<String>(), ShadowVeloCore.commands.toList())
+    }
+
+    /** Shown again, the session without a tab has its New Tab card back at once, and the card still makes a tab (#520). */
+    @Test fun shownAgainASessionWithoutATabHasItsNewTabCardBack() {
+        val c = stage(orderOf(Triple("r1", "a", listOf()), b, c), onEmptyA)
+        dragTo(1)
+        live = orderOf(a, b, this.c, shown = 3)
+        compose.runOnIdle { c.publish(onB("b1")) }
+        settle()
+        // The empty session's chip asks for it: its row is its New Tab card, which drops in with no tab to wait for.
+        compose.runOnIdle { overview.showSession("a") }
+        live = orderOf(Triple("r1", "a", listOf()), b, this.c)
+        compose.runOnIdle { c.publish(onEmptyA) }
+        settle(1_500)
+        assertEquals("a", overview.places.session)
+        assertEquals(GlobalSlot("r1", "a", null, 0), overview.front)
+        assertEquals("on the New Tab card", 0f, away(0), 0.5f)
+        // The card takes the tap: a tab is made in the session it stands for.
+        ShadowVeloCore.commands.clear()
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","session":"a"}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
+    /**
      * The remote a row on another one came to rest on (#523): the card landed on is in the middle from the first frame
      * of its session's row, though the server shows that session with its own tab first and the tab landed on after it.
      */
@@ -477,6 +563,54 @@ class OverviewGlobalRowTest {
         compose.runOnIdle { c.publish(onB("b1")) }
         settle()
         assertEquals("the row follows the tab shown", 0f, away(0), 0.5f)
+    }
+
+    /**
+     * The remote a row landed on shows a session without tabs while the landed session is on its way
+     * (#520, #523): that session's New Tab card does not drop in — a tab must not become makeable in
+     * a session that was not landed on. When the landed session's row comes, its landed card is in
+     * the middle from the first frame, as in #523.
+     */
+    @Test fun aRemoteShowingATablessSessionWaitsForTheSessionItsRowLandedOn() {
+        // r1 shows a session without tabs; the row came to rest on b's second tab.
+        val c = stage(orderOf(a, b, this.c, shown = 0), state = onEmptyA, arrival = Arrival("b", 0, "b2"))
+        compose.waitForIdle()
+        // The tab-less session's row is drawn but not seen: no drop in while b is awaited.
+        assertEquals("the tab-less session's row does not drop in while it awaits b", 1f, overview.drop, 0f)
+        // The server shows b, with the tab b showed last: the row drops in around b1, and b2's card is in the middle.
+        compose.mainClock.autoAdvance = false
+        live = orderOf(a, b, this.c, shown = 3)
+        compose.runOnUiThread { c.publish(onB("b1")) }
+        var frames = 0
+        while (overview.tabs != listOf("b1", "b2") && frames++ < 10) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertEquals(listOf("b1", "b2"), overview.tabs)
+        assertTrue("the row has only begun to drop in: ${overview.drop}", overview.drop > 0.8f)
+        assertEquals("b2's card is in the middle on the row's first frame", 0f, away(1), 0.5f)
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(0f, overview.drop, 0f)
+        assertEquals("on b2's card", 0f, away(1), 0.5f)
+        assertEquals("the row asked for nothing", emptyList<String>(), sent("selectWindow"))
+    }
+
+    /**
+     * The session a row landed on never comes; the session shown has no tab, and its chip asks for it
+     * (#520): the waiting ends, its New Tab card drops in, and the card makes a tab in that session.
+     */
+    @Test fun aTablessSessionShownWhileAnotherIsAwaitedDropsInWhenItsChipAsks() {
+        val c = stage(orderOf(a, b, this.c, shown = 0), state = onEmptyA, arrival = Arrival("b", 0, "b2"))
+        // The strip's chip of the session shown asks for it: the waiting ends, and its row drops in.
+        compose.runOnIdle { overview.showSession("a") }
+        settle(1_200)
+        assertEquals("the New Tab card dropped in", 0f, overview.drop, 0f)
+        ShadowVeloCore.commands.clear()
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","session":"a"}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
     }
 
     /** A touch the system took let nothing go (review of #508): the row lands on no card of another session. */
@@ -675,7 +809,7 @@ class OverviewGlobalRowTest {
             view = LocalView.current
             val active = checkNotNull(app.active)
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
-                LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules(), LocalRemoteTapRules provides FakeRemoteTapRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, active, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})
@@ -713,6 +847,100 @@ class OverviewGlobalRowTest {
         compose.onNodeWithContentDescription("Session gamma, 1 tab").assert(isSelected())
         compose.onNodeWithContentDescription("New Tab in session alpha on one").assertExists()
         assertEquals("nothing more was sent", 1, sent("selectWindow").size)
+    }
+
+    /**
+     * The workspace itself, on a session whose tabs are known and empty (#520): the row of every tab draws once, over
+     * the pane area's own words, with the strip above it once, and the row's New Tab card makes a tab.
+     */
+    @Test fun theWorkspaceDrawsTheRowOfASessionWithoutATabOnce() {
+        val rules = FakeGlobalTabRules()
+        val app = workspaceWithTwoRemotes(rules, pages = false)
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        // The shown session a is one whose tabs are known and empty; the other remote keeps its tab.
+        rules.order = orderOf(Triple(first.id, "a", listOf()), Triple(second.id, "c", listOf("c1")))
+        compose.runOnIdle {
+            one.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = emptyList()), sessionB), windows = emptyList(), window = null, focused = null))
+        }
+        settle()
+        compose.onNodeWithTag("rail-overview").performClick()
+        settle()
+        // The row's front card is the session's New Tab card, with the other remote's cards beside it.
+        compose.onNodeWithContentDescription("New Tab").assertExists()
+        compose.onNodeWithContentDescription("tab c1, session gamma on two").assertExists()
+        // The strip is the row's own, drawn once; the pane area's words gave way to the row.
+        assertEquals(1, compose.onAllNodesWithContentDescription("Session alpha, no tabs").fetchSemanticsNodes().size)
+        compose.onNodeWithText("No tabs in this session").assertDoesNotExist()
+        // The card makes a tab in the session it stands for; the workspace numbers the tab it waits for (#634).
+        ShadowVeloCore.commands.clear()
+        compose.onNodeWithContentDescription("New Tab").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"a"}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
+    /** The workspace over two remotes, the first showing a session whose tabs are known and empty. */
+    private fun tablessWorkspace(): AppController {
+        val rules = FakeGlobalTabRules()
+        val app = workspaceWithTwoRemotes(rules, pages = false)
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        rules.order = orderOf(Triple(first.id, "a", listOf()), Triple(second.id, "c", listOf("c1")))
+        compose.runOnIdle {
+            one.publish(onEmptyA.copy(server = "one"))
+        }
+        settle()
+        return app
+    }
+
+    /**
+     * In a session without a tab the pane area's own words are the way out while the overview is shut:
+     * a finger on New Tab makes a tab, though the row's stage is composed over the words (#520).
+     */
+    @Test fun theTablessPaneAreasWordsTakeAFingerWhileTheOverviewIsShut() {
+        tablessWorkspace()
+        compose.onNodeWithText("No tabs in this session").assertExists()
+        compose.onNodeWithText("New Tab").performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","tag":1}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
+    /** With the overview out, the row takes the touch: its New Tab card is what makes the tab, not the words' (#520). */
+    @Test fun withTheOverviewOpenTheRowTakesTheTouch() {
+        tablessWorkspace()
+        compose.onNodeWithTag("rail-overview").performClick()
+        settle()
+        compose.onNodeWithText("No tabs in this session").assertDoesNotExist()
+        ShadowVeloCore.commands.clear()
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"a"}"""), sent("newWindow"))
+    }
+
+    /**
+     * A remote that is down while it shows a session without a tab (#520): its pane area's words —
+     * Reconnect, Show Remotes — take the finger, though the row's stage is composed over them while
+     * the overview is shut. (The words' Copy command cannot be offered here: a failure is the core's
+     * word, and [HostConnection.failure] is not the test's to set.)
+     */
+    @Test fun aDownRemoteTablessPaneAreasWordsTakeTheFinger() {
+        val app = tablessWorkspace()
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        compose.runOnIdle {
+            one.publish(onEmptyA.copy(server = "one", status = "error"))
+        }
+        settle()
+        val dialsBefore = one.dials
+        compose.onNodeWithText("Reconnect").performTouchInput { click() }
+        compose.waitForIdle()
+        // The tap reached the words' button: Reconnect dials again.
+        assertEquals(dialsBefore + 1L, one.dials)
+        compose.onNodeWithText("Show Remotes").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("sidebar").assertExists()
     }
 
     /** Three separate contacts on the closed terminal stage, moving together, then lifting or being cancelled by Android. */
