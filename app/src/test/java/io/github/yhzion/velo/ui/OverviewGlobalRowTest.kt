@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -759,7 +760,7 @@ class OverviewGlobalRowTest {
             view = LocalView.current
             val active = checkNotNull(app.active)
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain, LocalReorderRules provides FakeReorderRules(),
-                LocalKeyLayoutRules provides UneditedKeyLayoutRules()) {
+                LocalKeyLayoutRules provides UneditedKeyLayoutRules(), LocalRemoteTapRules provides FakeRemoteTapRules()) {
                 VeloTheme(UiSize.Medium) {
                     Workspace(app, active, remember { TerminalInputView(view.context) }, FoldInfo(), null, remember { PaneNotificationLaunches() },
                         settingsOpen = false, onSettings = {}, onTailscale = {})
@@ -828,6 +829,66 @@ class OverviewGlobalRowTest {
         compose.waitForIdle()
         assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"a"}"""), sent("newWindow"))
         assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
+    /** The workspace over two remotes, the first showing a session whose tabs are known and empty. */
+    private fun tablessWorkspace(): AppController {
+        val rules = FakeGlobalTabRules()
+        val app = workspaceWithTwoRemotes(rules, pages = false)
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        rules.order = orderOf(Triple(first.id, "a", listOf()), Triple(second.id, "c", listOf("c1")))
+        compose.runOnIdle {
+            one.publish(onEmptyA.copy(server = "one"))
+        }
+        settle()
+        return app
+    }
+
+    /**
+     * In a session without a tab the pane area's own words are the way out while the overview is shut:
+     * a finger on New Tab makes a tab, though the row's stage is composed over the words (#520).
+     */
+    @Test fun theTablessPaneAreasWordsTakeAFingerWhileTheOverviewIsShut() {
+        tablessWorkspace()
+        compose.onNodeWithText("No tabs in this session").assertExists()
+        compose.onNodeWithText("New Tab").performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","tag":1}"""), sent("newWindow"))
+        assertEquals(emptyList<String>(), sent("selectWindow"))
+    }
+
+    /** With the overview out, the row takes the touch: its New Tab card is what makes the tab, not the words' (#520). */
+    @Test fun withTheOverviewOpenTheRowTakesTheTouch() {
+        tablessWorkspace()
+        compose.onNodeWithTag("rail-overview").performClick()
+        settle()
+        compose.onNodeWithText("No tabs in this session").assertDoesNotExist()
+        ShadowVeloCore.commands.clear()
+        compose.onNodeWithTag("overview-stage").performTouchInput { down(Offset(width / 2f, height / 2f)); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("""{"op":"newWindow","tag":1,"session":"a"}"""), sent("newWindow"))
+    }
+
+    /**
+     * A remote that is down while it shows a session without a tab (#520): its pane area's words —
+     * Reconnect, Show Remotes — take the finger, though the row's stage is composed over them while
+     * the overview is shut. (The words' Copy command cannot be offered here: a failure is the core's
+     * word, and [HostConnection.failure] is not the test's to set.)
+     */
+    @Test fun aDownRemoteTablessPaneAreasWordsTakeTheFinger() {
+        val app = tablessWorkspace()
+        val (first, second) = app.rows
+        val one = checkNotNull(app.connectionOf(first))
+        compose.runOnIdle {
+            one.publish(onEmptyA.copy(server = "one", status = "error"))
+        }
+        settle()
+        compose.onNodeWithText("Reconnect").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Show Remotes").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("sidebar").assertExists()
     }
 
     /** Three separate contacts on the closed terminal stage, moving together, then lifting or being cancelled by Android. */

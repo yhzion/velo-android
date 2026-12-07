@@ -2349,8 +2349,14 @@ internal fun TabStage(
     BoxWithConstraints(
         // `overview-stage`: the stage as the design boards name it, for their measurements.
         Modifier.testTag("overview-stage").fillMaxSize().clipToBounds().then(rowSemantics)
-            // The rail's wheel holds the finger: its drum takes no touch of its own.
-            .then(if (overview.wheel) Modifier else Modifier.pointerInput(overview, conn) {
+            // The rail's wheel holds the finger: its drum takes no touch of its own. Where the stage has
+            // no panes of its own (a session without a tab, #520), it takes no touch while the overview
+            // is shut either: the pane area's own words under it are the way out then, and a finger on
+            // them reached nothing while the stage carried its input over them. It is attached again
+            // while the overview shows or is on its way ([showing]), the row's own condition. The
+            // windowed stage keeps its touch while shut: the panes' pinch that opens the overview is
+            // its gesture (#140).
+            .then(if (overview.wheel || (selected == null && !showing)) Modifier else Modifier.pointerInput(overview, conn) {
                 // The gestures end only when they are cut off (the wheel takes the stage, or it leaves the screen):
                 // a pinch then has no end of its own, and its pane draws its text at the size it has (#334).
                 // A fast pinch's preview goes with nothing sent ([OverviewState.dropPreview]).
