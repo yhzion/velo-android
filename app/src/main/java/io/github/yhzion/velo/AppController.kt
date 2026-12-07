@@ -462,8 +462,8 @@ class AppController(
         TrustedCas.storeSources(context.applicationInfo.sourceDir)
     })
     /**
-     * What the cores wait for before they connect: the export above, and then the device name read on
-     * the thread it ended on (see the `init` below). So no hello names the phone before its name is
+     * What the cores wait for before they connect: the export above, and then the device name, read on
+     * [SystemCalls] once the export ended ([readDeviceName]). So no hello names the phone before its name is
      * known, and no binder call of the start waits on the main thread (#336, #640).
      */
     private val cas = TrustedCas.Ready { it.run() }
@@ -615,36 +615,38 @@ class AppController(
         localNetwork = localNetwork,
     )
     private val resolver = context.contentResolver
+    /** Set by [destroy], read on [SystemCalls] and the main thread. */
+    @Volatile private var destroyed = false
     /**
-     * The device name changed ([deviceNameObserver]): it is read on [SystemCalls], and each core is told before
-     * its next hello once the read differs from what it has (#640).
+     * Reads the device name ([deviceName]) on [SystemCalls] and keeps it where a core takes it as it dials
+     * ([CoreEnv.deviceName]). Every read runs there, one at a time and in the order asked, and keeps its name there
+     * and then: a name read earlier never lands after one read later, whichever of the two is a change's read and
+     * whichever the first one. Each core is told once the read differs from what it has (#640), on the main thread,
+     * which owns the remotes. [then] runs once the name is kept.
      */
-    private fun rereadDeviceName() = SystemCalls.submit {
+    private fun readDeviceName(then: () -> Unit = {}) = SystemCalls.submit {
+        if (destroyed) return@submit
         val name = deviceName()
-        main.post {
-            if (destroyed || env.deviceName == name) return@post
-            env.deviceName = name
-            remotes.all.forEach { it.refreshClientLabel(Tailnet.state) }
-        }
+        val changed = env.deviceName != name
+        env.deviceName = name
+        if (changed) main.post { if (!destroyed) remotes.all.forEach { it.refreshClientLabel() } }
+        then()
     }
+    /** The device name changed ([deviceNameObserver]): it is read again. */
+    private fun rereadDeviceName() = readDeviceName()
     private val deviceNameObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = rereadDeviceName()
     }
-    /** Set by [destroy], read on [SystemCalls] and the export's thread too. */
-    @Volatile private var destroyed = false
     init {
         // Both on [SystemCalls], in this order, as its calls run one at a time: the registration goes before the
-        // unregistration [destroy] queues, and the export's waiter is registered from that thread. So the read
-        // never runs on the main thread: on the export's thread, or there and then on that one had the export
-        // already ended. Before any core connects, which waits on [cas]; a connection made meanwhile is told the
-        // name again as it dials.
+        // unregistration [destroy] queues, and the export's waiter is registered from that thread. The waiter's
+        // action only queues the read there, whether the export ended already or ends on a thread of its own: so no
+        // read runs on the main thread or on the export's thread, and no read waits on the main thread. The first
+        // read goes before any core connects, which waits on [cas]; a connection made meanwhile is told the name
+        // again as it dials.
         SystemCalls.submit { resolver.registerContentObserver(Global.getUriFor(Global.DEVICE_NAME), false, deviceNameObserver) }
         SystemCalls.submit {
-            exported.whenReady {
-                if (destroyed) return@whenReady
-                env.deviceName = deviceName()
-                cas.open()
-            }
+            exported.whenReady { readDeviceName { cas.open() } }
         }
     }
     private val tailnetDir = File(context.filesDir, "tailscale")
@@ -833,7 +835,7 @@ class AppController(
     private val onTailnetState: (TailnetState, TailnetState) -> Unit = { was, now ->
         if (now is TailnetState.Running) settings.saveTailnetRan(true)
         if (now is TailnetState.NeedsLogin || now == TailnetState.LoggedOut) settings.saveTailnetRan(false)
-        remotes.all.forEach { it.refreshClientLabel(now) }
+        remotes.all.forEach { it.refreshClientLabel() }
         val redial = redialOn(was, now)
         if (redial != Redial.None) Log.i("velo.tailnet", "redial $redial")
         when (redial) {

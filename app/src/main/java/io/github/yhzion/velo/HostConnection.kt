@@ -73,9 +73,9 @@ class CoreEnv(
      */
     val logSelections: Boolean = false,
     /**
-     * Opens when [caDirs] hold what they should: the core reads them when it connects (#253).
-     * What waits for it may run on the export's thread. In the app it opens once the device
-     * name was read too ([deviceName]).
+     * Opens when [caDirs] hold what they should: the core reads them when it connects (#253). What waits for it
+     * runs at once once it opened, on the thread that asks; until then it waits, and runs on the thread that opens
+     * it. In the app that is [SystemCalls], once the device name was read too ([deviceName]).
      */
     val cas: TrustedCas.Ready = TrustedCas.Ready.opened,
     /**
@@ -137,9 +137,10 @@ open class HostConnection(
      */
     @Volatile private var dialQueued = false
     /**
-     * The one call into the core off the main thread: a dial that waited for the CA export
-     * connects on the export's thread, so it need not wait for the main thread, which is busy
-     * drawing the first frame then. This lock keeps that call apart from [destroyCore].
+     * The calls into the core off the main thread: a dial that waited for [CoreEnv.cas] connects on the thread
+     * that opened it, so it need not wait for the main thread, which is busy drawing the first frame then. And
+     * [refreshClientLabel] is told from that thread and from the main thread both, each under this lock, so that
+     * the two never tell over each other. The lock keeps all of them apart from [destroyCore].
      */
     private val coreLock = Any()
     /** True while the first dial waits (for the node, or the SSH pool, to start): nothing dials yet. */
@@ -275,18 +276,24 @@ open class HostConnection(
     private val core: Long = VeloCore.start(this, env.caDirs, env.pxPerSp)
 
     /**
-     * Tells the core what its next hello may name this phone by. Which of the three it takes is the core's rule
-     * (`native/src/rex/protocol.zig`, `clientLabel`): the node's name, else the device name, else the model.
+     * Tells the core the three names its next hello may name this phone by, as each is now: the node's
+     * ([Tailnet.state]), the device's ([CoreEnv.deviceName]) and the model's. Which it takes is the core's rule
+     * (`native/src/rex/protocol.zig`, `clientLabel`): the node's name, else the device name, else the model. Told
+     * from the main thread and from a dial's thread: the names are read under [coreLock], as they are told, so of
+     * two tellings the later one always tells what was read later: a node that came up while a dial waited for its
+     * gate is not undone by the dial.
      */
-    internal fun refreshClientLabel(state: TailnetState) {
-        if (destroyed) return
-        val nodeName = (state as? TailnetState.Running)?.name
-        val model = Build.MODEL
-        VeloCore.clientLabel(core, nodeName, env.deviceName, model)
+    internal fun refreshClientLabel() {
+        synchronized(coreLock) {
+            if (destroyed) return
+            val nodeName = (Tailnet.state as? TailnetState.Running)?.name
+            val model = Build.MODEL
+            VeloCore.clientLabel(core, nodeName, env.deviceName, model)
+        }
     }
 
     init {
-        refreshClientLabel(Tailnet.state)
+        refreshClientLabel()
         env.fencePrefix?.let { op("fence", "prefix" to it) }
         pushSettings()
         // Bootstrap can start streams before main learns that the control link is up.
@@ -303,7 +310,7 @@ open class HostConnection(
      * callback read ([failureDial]), so a Try Again can tell its own dial's failure from one of an
      * earlier dial that main learns of late (#545). Counted before `VeloCore.connect`: the core
      * reports a failure of the new dial only after that call starts it (`Core.connect` moves its
-     * epoch). Written under [coreLock] by [dial]'s runner (main or the CA export's thread), read by
+     * epoch). Written under [coreLock] by [dial]'s runner (the main thread, or the one that opens the gate), read by
      * the core's thread in [onError] and by main: volatile.
      */
     @Volatile var dials = 0L
@@ -347,8 +354,7 @@ open class HostConnection(
         if (dialQueued) return
         dialQueued = true
         val asked = SystemClock.elapsedRealtime()
-        val labeled = Tailnet.state
-        // Runs at once when the export has ended; otherwise on the export's thread ([coreLock]).
+        // Runs at once when the gate opened already, else on the thread that opens it ([coreLock]).
         env.cas.whenReady {
             dialQueued = false
             val waited = SystemClock.elapsedRealtime() - asked
@@ -357,7 +363,7 @@ open class HostConnection(
                 if (!destroyed) {
                     // In the app the device name is read before this gate opens (#640): the hello this dial sends
                     // already names the phone by it.
-                    refreshClientLabel(labeled)
+                    refreshClientLabel()
                     dials++
                     VeloCore.connect(core, url, env.store.tokens(url))
                 }
