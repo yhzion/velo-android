@@ -799,7 +799,9 @@ class OverviewGlobalGridTest {
         assertEquals("the overview stays open on b", 1f, overview.progress, 0f)
         assertEquals("b1 is the row's own first place", "b", overview.places.session)
         assertEquals("b's New Tab card stands where it stood", tapped, box(2).top, 0.5f)
-        // Then the tab comes, shown to this client, and the overview closes into it.
+        // Then the tab comes, shown to this client, and the overview closes into it. The wait must still run
+        // for that close: say so here, so a longer spring later fails with a message that says why.
+        assertEquals("the wait for b's tab still runs", "b", overview.addingIn)
         live = GlobalOrder(orderOf(a, b, this.c, shown = 3).slots.flatMap { s ->
             if (s.session == "b" && s.tab == null) listOf(GlobalSlot("r1", "b", "b3", s.group), s) else listOf(s)
         }, 5)
