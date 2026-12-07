@@ -34,9 +34,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * A saved remote's "Open links from Rex" (#557, where #546 had one switch for every remote): off until the person
- * turns it on in the remote's details, kept on this phone by the remote's id, and this remote's core alone hears
- * each change (`setting{remoteControl}`). A remote added after the person turned another's on stays off.
+ * A saved remote's "Links and questions from Rex" (#557, where #546 had one switch for every remote): off until the
+ * person turns it on in the remote's details, kept on this phone by the remote's id, and this remote's core hears
+ * each change (`setting{remoteControl}`). The Programs may copy switch of the same Settings card (#650) is tested
+ * beside it: [programsMayCopyIsOffUntilThePersonTurnsItOnAndEveryCoreHearsIt].
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -113,5 +114,47 @@ class RemoteControlSettingTest {
         assertFalse(app.store.openLinks(remote.id))
         assertFalse(conn.openLinks)
         assertTrue(ShadowVeloCore.commands.any { "\"key\":\"remoteControl\",\"value\":false" in it })
+    }
+
+    @Test fun programsMayCopyIsOffUntilThePersonTurnsItOnAndEveryCoreHearsIt() {
+        val pushed = mutableListOf<Pair<String, Any>>()
+        lateinit var fake: FakeSettingsHost
+        compose.setContent {
+            val context = LocalContext.current
+            val host = remember {
+                fake = FakeSettingsHost(context)
+                object : SettingsHost by fake {
+                    override fun pushSetting(key: String, value: Any) { pushed += key to value }
+                }
+            }
+            val layer = remember { OverlayLayer() }
+            CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
+                VeloTheme(UiSize.Medium) {
+                    OverlayLayerBox(layer, Modifier.fillMaxSize().background(Color.Black)) {
+                        SettingsPanel(host, onClose = {}, start = SettingsRoute(SettingsCategory.Remotes))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertFalse(fake.settings.programCopy)
+        val copy = compose.onNodeWithTag("remotes-program-copy-row").performScrollTo()
+        compose.onNodeWithTag("remotes-program-copy-label", useUnmergedTree = true).assertTextEquals(REMOTE_PROGRAM_COPY)
+        compose.onNodeWithTag("remotes-program-copy-caption", useUnmergedTree = true).assertTextEquals(REMOTE_PROGRAM_COPY_LINE)
+        copy.assertIsOff().performClick()
+        compose.waitForIdle()
+        copy.assertIsOn()
+        assertTrue(fake.settings.programCopy)
+        // Every core hears it: the same one setting goes out of the app's own hand.
+        assertEquals(listOf<Pair<String, Any>>("programCopy" to true), pushed)
+        // Kept: the next start reads it back.
+        assertTrue(Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).programCopy)
+
+        copy.performClick()
+        compose.waitForIdle()
+        copy.assertIsOff()
+        assertFalse(fake.settings.programCopy)
+        assertFalse(Settings(fake.context.getSharedPreferences("fidelity-settings", android.content.Context.MODE_PRIVATE)).programCopy)
+        assertEquals(listOf<Pair<String, Any>>("programCopy" to true, "programCopy" to false), pushed)
     }
 }
