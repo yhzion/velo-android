@@ -564,7 +564,7 @@ const Follow = struct {
     want_revision: i64 = -1,
     inflight: bool = false,
     again: bool = false,
-    /// The view was asked for on this control connection.
+    /// The view was asked for or brought on this control connection.
     asked: bool = false,
 };
 
@@ -5707,9 +5707,12 @@ pub const Core = struct {
                 if (request_id < self.last_list_answer) return;
                 self.last_list_answer = request_id;
                 self.setSessions(model.get(payload orelse .null, "sessions"));
-                self.pickSession();
+                // The attaches are asked before the pick, so that `syncFollows` waits for
+                // their answers instead of asking `session.view` for the views the answers
+                // bring (#516).
                 self.syncAttachments();
-                // A view asked for on this connection is not asked for again.
+                self.pickSession();
+                // A view asked for or brought on this connection is not asked for again.
                 self.syncFollows();
                 // The list names the session an undo brought back, if that is the one to show again (#631).
                 self.showUndone();
@@ -5805,9 +5808,15 @@ pub const Core = struct {
                     return;
                 }
                 self.noteAttachment(session, .attached);
-                // The view of a session that is not shown is its follow's to read
-                // (`syncFollows`): the one in this answer is not used.
-                if (shown) self.applyView(model.get(payload orelse .null, "view"), null, .attach);
+                // The view of the session shown installs as its own; the view of one that
+                // is not shown starts its follow (#516), so that no `session.view` is
+                // asked for it — none was asked while the attach was on its way either
+                // (`syncFollows`).
+                if (shown) {
+                    self.applyView(model.get(payload orelse .null, "view"), null, .attach);
+                } else {
+                    self.seedFollowView(session, model.get(payload orelse .null, "view"));
+                }
             },
             .create_session => |asked| {
                 if (err) |e| return self.noteResponseError(e);
@@ -6146,6 +6155,16 @@ pub const Core = struct {
         // the first it attached; none for a parked core, which stays attached to them all.
         const chosen = if (self.selected != null) named else if (self.auto_pick) picked orelse first else null;
         const view = if (chosen) |c| model.get(c, "view") else null;
+        // The sessions the answer lists and did not attach: a first connection, a fence.
+        // Before the one to show is picked, so that `syncFollows` waits for these answers
+        // instead of asking `session.view` for the views they bring (#516).
+        self.syncAttachments();
+        // Every attached session this answer does not show starts its follow from the view
+        // the answer carried for it (#516): no `session.view` is asked for it until an
+        // event names a newer revision.
+        const chosen_id = if (chosen) |c| attachedId(c) else null;
+        if (picked) |s| self.seedFollow(s, chosen_id);
+        for (model.items(model.get(payload, "attached_sessions"))) |s| self.seedFollow(s, chosen_id);
         if (model.str(model.get(view orelse .null, "session_id"))) |session| {
             if (!self.isSelected(session)) self.setSelected(session);
             self.applyView(view, model.get(payload, "data_tickets"), .bootstrap);
@@ -6161,9 +6180,8 @@ pub const Core = struct {
             }
         }
         self.pickSession();
-        // The sessions the answer lists and did not attach: a first connection, a fence.
-        self.syncAttachments();
-        // Every other session's view is read once per connection; events keep it current.
+        // Every other session's view comes from its attach answer (#516); events keep it
+        // current, and one is asked for only when an answer brought none.
         self.syncFollows();
         self.restartWatched();
 
@@ -7897,8 +7915,10 @@ pub const Core = struct {
     }
 
     /// Make `follows` match the session list: one per session other than the selected
-    /// one, also for a parked core, which shows none and follows them all (#518). Asks for
-    /// each view not asked for on this connection.
+    /// one, also for a parked core, which shows none and follows them all (#518). A follow
+    /// starts from the view its bootstrap or attach answer carried (#516); while that
+    /// answer is on its way no view is asked for, and one is asked only when the answer
+    /// brought none, or a view request of this connection was lost.
     fn syncFollows(self: *Core) void {
         // Removing invalidates the iterator: start over after each removal.
         sweep: while (true) {
@@ -7913,8 +7933,31 @@ pub const Core = struct {
         for (self.sessions.items) |s| {
             if (self.isSelected(s.id)) continue;
             const follow = self.follows.get(s.id) orelse self.createFollow(s.id) orelse continue;
-            if (!follow.asked) self.requestFollowView(follow);
+            if (follow.asked) continue;
+            if (self.attached.get(s.id)) |state| if (state == .asked) continue;
+            self.requestFollowView(follow);
         }
+    }
+
+    /// Start the follow of the session an attach answer's entry names from the view the
+    /// answer carried for it, unless it is the session this answer shows (`chosen`): that
+    /// one's view installs as its own. One the answer attached but this core let go (a
+    /// fence) has no attachment here and gets no follow.
+    fn seedFollow(self: *Core, entry: json.Value, chosen: ?[]const u8) void {
+        const id = attachedId(entry) orelse return;
+        if (chosen) |c| if (std.mem.eql(u8, c, id)) return;
+        if (!self.attached.contains(id)) return;
+        self.seedFollowView(id, model.get(entry, "view"));
+    }
+
+    /// Start the follow of `session` from `view`, the view its bootstrap or attach answer
+    /// carried (#516): no `session.view` is asked for it until an event names a newer
+    /// revision. The answer brought no readable view: the next list answer asks for one
+    /// as it did before.
+    fn seedFollowView(self: *Core, session: []const u8, view: ?json.Value) void {
+        const follow = self.follows.get(session) orelse self.createFollow(session) orelse return;
+        self.applyFollowView(follow, view orelse .null);
+        follow.asked = follow.view != null;
     }
 
     fn createFollow(self: *Core, session: []const u8) ?*Follow {

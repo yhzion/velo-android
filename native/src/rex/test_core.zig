@@ -2669,9 +2669,9 @@ test "Core: the text contrast setting reaches every pane, and a pane made later 
     core.command("{\"op\":\"setting\",\"key\":\"textContrast\",\"value\":false}");
     for ([_][]const u8{ term_block, "block:u" }) |block| try testing.expect(!core.entries.get(block).?.pane.text_contrast);
 
-    // Session b is attached and followed; shown, each of its blocks is a pane made now.
+    // Session b is attached and followed (its attach answer started the follow); shown,
+    // each of its blocks is a pane made now.
     try answerAttach(core, try viewOfB(a, 3));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try viewOfB(a, 3));
     core.selectSession("session:b");
     for ([_][]const u8{ "block:b1", "block:b2", "block:b3", "block:b4" }) |block| {
         try testing.expect(hasPane(core, block));
@@ -5247,7 +5247,6 @@ fn following(recorder: *Recorder, a: std.mem.Allocator) !*Core {
         .{ .window = "window:b3", .blocks = &.{"block:b4"} },
     }, true);
     try answerAttach(core, followed);
-    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
     return core;
 }
 
@@ -5334,7 +5333,7 @@ test "Core: selected and followed tab metadata from the Rex terminal methods" {
     const a = arena.allocator();
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 3, "window:b1", &.{
+    try answerAttach(core, try tabsView(a, "session:b", 3, "window:b1", &.{
         .{ .window = "window:b1", .blocks = &.{"block:b1"}, .focused = "block:b1" },
     }, true));
 
@@ -5567,7 +5566,8 @@ test "Core: an explicit empty terminal title supersedes a stale selected or foll
             const id = try shownAttachId(core);
             try answer(core, id, try std.fmt.allocPrint(a, "{{\"client_id\":\"client:me\",\"view\":{s}}}", .{view}));
         } else {
-            try answer(core, try requestId(core, view_method, session), view);
+            // The attach answer of the followed session starts its follow (#516).
+            try answerAttach(core, view);
         }
         const before = (try tabsOf(&recorder, a, session))[0];
         try testing.expectEqualStrings("⠋ Old thread", field(before, "title"));
@@ -5595,7 +5595,7 @@ test "Core: an updated report time is published even when the activity stays the
     // A followed session: the lead of its tab.
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 3, "window:b1", &.{
+    try answerAttach(core, try tabsView(a, "session:b", 3, "window:b1", &.{
         .{ .window = "window:b1", .blocks = &.{"block:b1"}, .focused = "block:b1" },
     }, true));
     try answer(core, try requestId(core, status_method, "\"block:b1\""),
@@ -5670,9 +5670,10 @@ test "Core: the state lists every session's tabs, one session selected and the o
     {
         const fresh = try bootstrapped(&recorder);
         defer fresh.destroy();
-        // One attach for each session; one view request, for the one that is not shown.
+        // One attach for each session, and no view request: the attach answers start the
+        // follows from the views they carry (#516).
         try testing.expectEqual(@as(usize, 2), queued(fresh, "session.attach"));
-        try testing.expectEqual(@as(usize, 1), queuedFor(fresh, view_method, "session:b"));
+        try testing.expectEqual(@as(usize, 0), queuedFor(fresh, view_method, "session:b"));
         try testing.expectEqual(@as(usize, 0), queuedFor(fresh, view_method, "session:a"));
         // Until the answers arrive the tabs are not known: the state has none to show.
         try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
@@ -5739,7 +5740,7 @@ test "Core: the state lists every session's tabs, one session selected and the o
     // Another client closes a tab, renames one, moves one and adds one: one event, one
     // view request, and the state follows.
     try sessionEvent(followed, "session:b", "session_view_changed", "{\"revision\":9}");
-    try testing.expectEqual(@as(usize, 2), queuedFor(followed, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(followed, view_method, "session:b"));
     try answer(followed, try requestId(followed, view_method, "\"session:b\""), try tabsView(a, "session:b", 9, "window:b9", &.{
         .{ .window = "window:b3", .label = "logs", .blocks = &.{"block:b4"} },
         .{ .window = "window:b1", .blocks = &.{"block:b1"} },
@@ -6174,10 +6175,11 @@ test "Core: park stops everything for the core but its attachments, and selectSe
     try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest,
         \\{"sessions":[{"session_id":"session:a","label":"a"},{"session_id":"session:b","label":"b"},{"session_id":"session:c","label":"c"}]}
     );
-    // A new session is attached and followed, parked or not: that, the list and its view.
-    try testing.expectEqual(quiet + 5, sent(core));
+    // A new session is attached, parked or not: that and the list; its view comes with
+    // the attach answer (#516).
+    try testing.expectEqual(quiet + 4, sent(core));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:c"));
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:c"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:c"));
     try testing.expect(try recorder.lastValue(a, "session") == .null);
     try testing.expectEqual(@as(usize, 3), counts(core).follows);
     try testing.expectEqual(@as(usize, 0), queued(core, "data.connect"));
@@ -6191,7 +6193,7 @@ test "Core: park stops everything for the core but its attachments, and selectSe
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
     try testing.expectEqual(views_b + 2, queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(views_a + 1, queuedFor(core, view_method, "session:a"));
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:c"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:c"));
     try testing.expectEqual(@as(usize, 2), counts(core).follows);
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
@@ -6237,7 +6239,7 @@ test "Core: another session's owner change and process change touch its tab only
     // `session:a` is selected and its terminal `block:t` is shown and owned by this client.
     const core = try withTerminal(&recorder, me);
     defer core.destroy();
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 3, "window:b1", &.{
+    try answerAttach(core, try tabsView(a, "session:b", 3, "window:b1", &.{
         .{ .window = "window:b1", .blocks = &.{ "block:b1", "block:b2" }, .focused = "block:b1" },
     }, true));
     core.paneSurface(term_block, &fake_window, 1000, 600);
@@ -6313,7 +6315,7 @@ test "Core: another session's owner change and process change touch its tab only
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
-test "Core: thirty sessions cost one view request each at the start and one per change after it" {
+test "Core: thirty sessions cost no view request at the start and one per change after it (#516)" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -6324,11 +6326,10 @@ test "Core: thirty sessions cost one view request each at the start and one per 
     const core = try bootstrappedList(&recorder, a, &names);
     defer core.destroy();
 
-    // One attach for each session, and one view request for each that is not shown.
+    // One attach for each session, and no view request: their answers start the follows
+    // from the views they carry (#516).
     try testing.expectEqual(@as(usize, 30), queued(core, "session.attach"));
-    try testing.expectEqual(@as(usize, 29), queued(core, view_method));
-    for (names[1..]) |name| try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, try std.fmt.allocPrint(a, "session:{s}", .{name})));
-    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:s00"));
+    try testing.expectEqual(@as(usize, 0), queued(core, view_method));
 
     // A list answer with the same sessions (the silence probe, an event) repeats nothing.
     var list: std.ArrayList(u8) = .empty;
@@ -6338,13 +6339,13 @@ test "Core: thirty sessions cost one view request each at the start and one per 
     }
     core.receive("{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"session_moved\",\"payload\":{\"session_id\":\"session:s04\"}}}");
     try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest, try std.fmt.allocPrint(a, "{{\"sessions\":[{s}]}}", .{list.items}));
-    try testing.expectEqual(@as(usize, 29), queued(core, view_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, view_method));
     try testing.expectEqual(@as(usize, 30), queued(core, "session.attach"));
-    // A new session is attached once and read once.
+    // A new session is attached once; its view comes with the attach answer (#516).
     core.receive("{\"type\":\"event\",\"seq\":4,\"payload\":{\"type\":\"session_created\",\"payload\":{\"session_id\":\"session:new\"}}}");
     try answer(core, (try pendingId(core, .list)) orelse return error.NoListRequest, try std.fmt.allocPrint(a, "{{\"sessions\":[{s},{{\"session_id\":\"session:new\",\"label\":\"new\"}}]}}", .{list.items}));
-    try testing.expectEqual(@as(usize, 30), queued(core, view_method));
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:new"));
+    try testing.expectEqual(@as(usize, 0), queued(core, view_method));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:new"));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:new"));
 
     // The events scope `all` adds, and kinds this client does not know: no request.
@@ -6360,11 +6361,12 @@ test "Core: thirty sessions cost one view request each at the start and one per 
     try sessionEvent(core, "session:s17", "some_future_event", "{}");
     try testing.expectEqual(before, sent(core));
 
-    // One change in one session: one view request, for that session.
-    try answer(core, try requestId(core, view_method, "\"session:s17\""), try tabsView(a, "session:s17", 4, "window:1", &.{.{ .window = "window:1", .blocks = &.{"block:1"} }}, false));
+    // One change in one session: one view request, for that session. Its follow starts
+    // from the view its attach answer brought (#516).
+    try answerAttach(core, try tabsView(a, "session:s17", 4, "window:1", &.{.{ .window = "window:1", .blocks = &.{"block:1"} }}, false));
     try sessionEvent(core, "session:s17", "session_view_changed", "{\"revision\":5}");
     try testing.expectEqual(before + 1, sent(core));
-    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:s17"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:s17"));
     // Events that come while it is out are compared with its answer.
     try sessionEvent(core, "session:s17", "session_view_changed", "{\"revision\":6}");
     try sessionEvent(core, "session:s17", "session_view_changed", "{\"revision\":7}");
@@ -6420,9 +6422,10 @@ test "Core: after a reconnect the sessions and their tabs come back without the 
     // moment): the other is asked for.
     try testing.expectEqual(@as(usize, 0), queuedFor(core, "session.attach", "session:a"));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:b"));
-    // The other session is read again: a tab closed while the link was down goes.
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(a, "session:b", 12, "window:b2", &.{
+    // The other session is read again — its attach answer starts the follow again (#516):
+    // a tab closed while the link was down goes.
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
+    try answerAttach(core, try tabsView(a, "session:b", 12, "window:b2", &.{
         .{ .window = "window:b1", .blocks = &.{"block:b1"} },
         .{ .window = "window:b2", .label = "editor", .blocks = &.{ "block:b2", "block:b3" }, .focused = "block:b3" },
     }, true));
@@ -6449,7 +6452,10 @@ test "Core: tabs are left out until a session's windows are known; a session wit
     try testing.expect(!try knowsTabs(&recorder, a, "session:a"));
     try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
 
-    // (2) The view request of the followed session fails: still unknown, and no error.
+    // (2) The attach answer of the followed session brings no view, and its view request
+    // fails: still unknown, and no error.
+    try answerAttachWithoutView(core, a, "session:b");
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":2}");
     try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
     try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
@@ -6565,13 +6571,15 @@ fn screenOfB(a: std.mem.Allocator, revision: i64) ![]u8 {
 }
 
 /// `bootstrapped`, with `session:a` shown with its one tab and then `session:b` selected.
-/// The view `session:b` was followed with failed to come, so the view its selection asked
+/// The view `session:b` was followed with failed to come — its attach answer named no
+/// view, and the request the change asked for failed — so the view its selection asked
 /// for is the one that can bring its tabs: that request is left unanswered.
 fn showingWithoutScreen(recorder: *Recorder, a: std.mem.Allocator) !*Core {
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    try answerAttach(core, try screenOfB(a, 7));
+    try answerAttachWithoutView(core, a, "session:b");
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":2}");
     try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
     core.selectSession("session:b");
     try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
@@ -6823,11 +6831,13 @@ fn holdsView(core: *Core) bool {
 }
 
 /// `bootstrapped`, `session:a` shown, then `session:b` selected while the view its follow
-/// asked for is still on its way. Returns the follow's request; the selection's own is the
-/// newest `session.view` of `session:b`.
+/// asked for is still on its way. The attach answer of `session:b` named no view, and the
+/// change that asked for one is on its way. Returns the follow's request; the selection's
+/// own is the newest `session.view` of `session:b`.
 fn selectedBeforeItsFollow(recorder: *Recorder, a: std.mem.Allocator, core: *Core) !u64 {
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    try answerAttach(core, try screenOfB(a, 7));
+    try answerAttachWithoutView(core, a, "session:b");
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
     const follow = try requestId(core, view_method, "\"session:b\"");
     core.selectSession("session:b");
     try testing.expectEqualStrings("session:b", try recorder.lastString(a, "session"));
@@ -6856,7 +6866,7 @@ test "Core: a follow's view that comes after the shown session's own request fai
     try testing.expectEqualStrings("window:b1", try recorder.lastString(a, "window"));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
     try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 8));
     try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
     try expectAwaitedHeld(core);
@@ -6911,6 +6921,8 @@ test "Core: a follow's view that comes while the shown session's attach is on it
     const core = try bootstrapped(&recorder);
     defer core.destroy();
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
+    // A change of `session:b` asks for its view while its attach is still on its way.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":2}");
     const follow = try requestId(core, view_method, "\"session:b\"");
     const views = queuedFor(core, view_method, "session:b");
     core.selectSession("session:b");
@@ -7346,9 +7358,8 @@ fn attachUnanswered(recorder: *Recorder, a: std.mem.Allocator, read: bool) !*Cor
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    // The view `session:b` is followed with is answered, with a failure that keeps nothing
-    // (#613): only the attach is left without its answer, and `session:b`'s tabs unknown.
-    try answerError(core, try requestId(core, view_method, "\"session:b\""), "internal");
+    // The view of `session:b` comes with its attach answer (#516) and nothing else is
+    // asked for it: only the attach is left without its answer, its tabs unknown.
     const attach = try requestId(core, attach_method, "\"session:b\"");
     const later = try requestId(core, protocol.methods.serverVersion, "");
     try testing.expect(later > attach);
@@ -7945,13 +7956,12 @@ test "Core: a tab of the shown session picked while nothing was lost asks for th
 // it), a take as a refused one, a tab's refresh and a followed session's view by reading
 // again when something changed meanwhile. None is told, and none is sent again by itself.
 
-/// `withTerminal` owned by `owner`, with `session:b`'s attach and followed view answered:
-/// nothing is timed but what a test sends.
+/// `withTerminal` owned by `owner`, with `session:b`'s attach answered — its view starts
+/// the follow (#516): nothing is timed but what a test sends.
 fn quietTerminal(recorder: *Recorder, a: std.mem.Allocator, owner: []const u8) !*Core {
     const core = try withTerminal(recorder, owner);
     errdefer core.destroy();
     try answerAttach(core, try screenOfB(a, 7));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
     try testing.expectEqual(@as(usize, 0), timedCount(core));
     return core;
 }
@@ -8318,9 +8328,16 @@ test "Core: the refreshes on their way of a tab that closes are timed no more (#
 /// followed with is on its way, and left unanswered. Returns its request id.
 fn followUnanswered(recorder: *Recorder, a: std.mem.Allocator, core: *Core) !u64 {
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    try answerAttach(core, try screenOfB(a, 7));
+    // The attach answer of `session:b` names no view, so the follow's own is asked for by
+    // the next list answer, and stays unanswered (#516). A list sent after the request
+    // tells the server read it (#613).
+    try answerAttachWithoutView(core, a, "session:b");
+    try sessionEvent(core, "session:b", "session_moved", "{}");
+    try answerList(core, a, &.{ "a", "b" });
     try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
     try testing.expect(!try knowsTabs(recorder, a, "session:b"));
+    try sessionEvent(core, "session:a", "session_moved", "{}");
+    try answerList(core, a, &.{ "a", "b" });
     return requestId(core, view_method, "\"session:b\"");
 }
 
@@ -8477,12 +8494,13 @@ test "Core: the late answer to the view a shown session was followed with become
     try testing.expectEqual(@as(usize, 1), lateKept(core));
     try testing.expect(!holdsView(core));
 
-    // It comes after all: as its answer would have, it is the session's view at once, and
-    // the session asks for its own (#600).
+    // It comes after all: as its answer would have, it is the session's view at once. The
+    // request the give-up asked again (#613) waits for its own answer, and the session
+    // asks for its own once more (#600).
     try answer(core, follow, try screenOfB(a, 8));
     try testing.expect(holdsView(core));
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:b")).len);
-    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 4), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 0), lateKept(core));
     try testing.expectEqual(@as(usize, 1), recorder.errors.items.len);
     try expectAwaitedHeld(core);
@@ -8627,14 +8645,14 @@ test "Core: the late answer to a followed session's view request given up is tak
     defer core.destroy();
     // `session:b` changes: its view is asked again, and that answer is lost.
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
-    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
     const old = try requestId(core, view_method, "\"session:b\"");
     const now = ds.nowMs(core.io) + lost_ms;
     try testing.expectEqual(core_mod.Watch.sent, watchAt(core, now));
     try answerList(core, a, &.{ "a", "b" });
     try testing.expectEqual(core_mod.Watch.deliver, watchAt(core, now + after_ms));
     // Given up: read again for the revision it knows of.
-    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
     const next = try requestId(core, view_method, "\"session:b\"");
 
     // The old answer comes after all: the tabs take it; the new request is still on its way.
@@ -8830,11 +8848,15 @@ fn attachAndFollowUnanswered(recorder: *Recorder, a: std.mem.Allocator) !*Core {
     const core = try bootstrapped(recorder);
     errdefer core.destroy();
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    const follow = try requestId(core, view_method, "\"session:b\"");
+    // The attach of `session:b` is on its way, and a change asks for its view while it is
+    // (#516): both are left without their answers.
+    try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
     const attach = try requestId(core, attach_method, "\"session:b\"");
-    const later = try requestId(core, protocol.methods.serverVersion, "");
-    try testing.expect(follow < attach and attach < later);
-    try answer(core, later, "{\"rex_version\":\"1.0.1\",\"api_revision\":31}");
+    const follow = try requestId(core, view_method, "\"session:b\"");
+    // A request sent after both tells the server read them (#613).
+    try sessionEvent(core, "session:a", "session_moved", "{}");
+    try answerList(core, a, &.{ "a", "b" });
+    try testing.expect(attach < follow);
     try testing.expectEqual(@as(usize, 1), timedOf(core, .follow_view));
     try testing.expectEqual(@as(usize, 1), timedOf(core, .attach));
     return core;
@@ -8862,9 +8884,11 @@ test "Core: a shown session whose attach and followed view are both lost is told
     try testing.expect(!attachedTo(core, "session:b"));
     try testing.expect(!try knowsTabs(&recorder, a, "session:b"));
     // Only the follow's late answer is kept: nothing was said of it. The attach's was told.
+    // The follow is read again for the revision it knows of (#613); the attach is asked
+    // again when the session is selected.
     try testing.expectEqual(@as(usize, 1), lateKept(core));
+    try testing.expectEqual(@as(usize, 1), timedOf(core, .follow_view));
     talkedAt(core, now);
-    try testing.expect(waitsForLinkOnly(core, now));
 
     // Selected again: asked again. The lost attach answer, should it come now, is dropped; the new one is taken.
     core.selectSession("session:b");
@@ -8887,11 +8911,23 @@ test "Core: the late answer to a followed view of a shown session whose attach w
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // `session:b` is followed with a view (revision 7), its attach on its way; a change asks for its view again.
+    // `session:b` was followed with a view (revision 7) on the connection before; on this
+    // one its attach is on its way, and a change asks for its view again.
     const core = try bootstrapped(&recorder);
     defer core.destroy();
     try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try screenOfB(a, 7));
+    try answerAttach(core, try screenOfB(a, 7));
+    {
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+    }
+    try receiveFmt(core,
+        \\{{"type":"response","id":"{d}","payload":{{"attach_all":{{"sessions":[
+        \\{{"session_id":"session:a","label":"a"}},{{"session_id":"session:b","label":"b"}}]}},
+        \\"selected_session":null,"data_tickets":[]}}}}
+    , .{registerBootstrap(core)});
+    try answerAttach(core, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":9}");
     const followed = try requestId(core, view_method, "\"session:b\"");
     core.selectSession("session:b");
@@ -8971,11 +9007,11 @@ test "Core: a dropped event of a followed session reads its view again, and its 
     const a = arena.allocator();
     const core = try following(&recorder, a);
     defer core.destroy();
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
 
     // The event that was too large to send would have changed the view.
     try droppedEvent(core, "session_view_changed", "");
-    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:a"));
     try answer(core, try requestId(core, view_method, "\"session:b\""), try viewOfB(a, 7));
 
@@ -8987,7 +9023,7 @@ test "Core: a dropped event of a followed session reads its view again, and its 
     }
     try testing.expectEqual(@as(usize, 1), queuedFor(core, process_method, "block:b3"));
     try droppedEvent(core, "block_event", ",\"block_id\":\"block:b3\",\"creator_name\":\"com.superlogical.terminal\",\"block_event_name\":\"process_changed\"");
-    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(@as(usize, 2), queuedFor(core, process_method, "block:b3"));
     try testing.expectEqual(@as(usize, 2), queuedFor(core, protocol.methods.terminalProgramStatus, "block:b3"));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, process_method, "block:b1"));
@@ -9024,7 +9060,7 @@ test "Core: a burst of events of a followed session costs at most two requests o
     }
     // One request of each kind is out, whatever the number of events; no state yet.
     try testing.expectEqual(start + 4, sent(core));
-    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
     for (methods) |method| try testing.expectEqual(@as(usize, 2), queuedFor(core, method, "block:b3"));
     try testing.expectEqual(published, recorder.states.items.len);
 
@@ -9032,7 +9068,7 @@ test "Core: a burst of events of a followed session costs at most two requests o
     try answer(core, try requestId(core, view_method, "\"session:b\""), try viewOfB(a, 100));
     for (methods) |method| try answer(core, try requestId(core, method, b3), "{}");
     try testing.expectEqual(start + 8, sent(core));
-    try testing.expectEqual(@as(usize, 3), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
     for (methods) |method| try testing.expectEqual(@as(usize, 3), queuedFor(core, method, "block:b3"));
 
     // And those answers by none.
@@ -9059,10 +9095,10 @@ test "Core: a view change of a followed session that the view held already has a
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":7}");
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":5}");
     try testing.expectEqual(before, sent(core));
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
     // A newer one is read.
     try sessionEvent(core, "session:b", "session_view_changed", "{\"revision\":8}");
-    try testing.expectEqual(@as(usize, 2), queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(before + 1, sent(core));
 }
 
@@ -9135,9 +9171,10 @@ test "Core: a saved session that is gone at the bootstrap gives way to the first
         try testing.expectEqual(@as(usize, 2), queued(core, "session.attach"));
         try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:a"));
         try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
-        // The other listed session is attached too, and followed.
+        // The other listed session is attached too, and followed: its view comes with its
+        // attach answer (#516).
         try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:b"));
-        try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:b"));
+        try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:b"));
 
         // The next list answer attaches nothing more.
         core.receive("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_moved\",\"payload\":{\"session_id\":\"session:b\"}}}");
@@ -9240,6 +9277,14 @@ fn answerAttach(core: *Core, view: []const u8) !void {
     try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\",\"view\":{s}}}}}", .{ id, view });
 }
 
+/// Answer the newest `session.attach` of `session` with no view: the answer names the
+/// client only.
+fn answerAttachWithoutView(core: *Core, a: std.mem.Allocator, session: []const u8) !void {
+    const target = try std.fmt.allocPrint(a, "\"{s}\"", .{session});
+    const id = try requestId(core, "session.attach", target);
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"client_id\":\"client:me\"}}}}", .{id});
+}
+
 /// Whether the core holds an answered attachment of `session` on this connection.
 fn attachedTo(core: *Core, session: []const u8) bool {
     core.lock.lock();
@@ -9284,7 +9329,7 @@ test "fence: the first listed session lacks the prefix, so the pick takes the se
     // Neither of the others is in the state, or followed, or named in any request.
     try testing.expectEqualStrings("session:m1 session:m2", try sessionIds(&recorder, a));
     try testing.expectEqual(@as(usize, 1), counts(core).follows);
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:m2"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:m2"));
     try testing.expectEqual(@as(usize, 0), naming(core, "\"session:x1\""));
     try testing.expectEqual(@as(usize, 0), naming(core, "\"session:x2\""));
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
@@ -9641,7 +9686,7 @@ test "fence: the selected session is renamed out of the prefix: it is detached a
         \\{"session_id":"session:x1","label":"mine-x1"},{"session_id":"session:m3","label":"mine-m3"}]}
     );
     try testing.expectEqualStrings("session:x1 session:m3", try sessionIds(&recorder, a));
-    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:x1"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:x1"));
     try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:x1"));
     try testing.expectEqualStrings("session:m3", try recorder.lastString(a, "session"));
 
@@ -9784,7 +9829,7 @@ test "fence: no prefix changes nothing" {
         \\"selected_session":null,"data_tickets":[]}}}}
     , .{id});
     try answerAttach(two, try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false));
-    try answer(two, try requestId(two, view_method, "\"session:b\""), try viewOfB(a, 7));
+    try answerAttach(two, try viewOfB(a, 7));
     // Sent again while connected, in both spellings: still nothing.
     two.command("{\"op\":\"fence\"}");
     two.command("{\"op\":\"fence\",\"prefix\":\"\"}");
@@ -10523,10 +10568,11 @@ test "pane subscription resyncs non-lead records on reconnect before delivering 
 
     try reconnect(core, me);
     const baseline_id = (try pendingId(core, .pane_baseline)).?;
-    try testing.expectEqual(baseline_id, try requestId(core, protocol.methods.terminalProgramStatus, "\"block:b2\""));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try tabsView(arena.allocator(), "session:b", 8, "window:b2", &.{
+    // The attach answer starts the follow again (#516), and its leads are asked about again.
+    try answerAttach(core, try tabsView(arena.allocator(), "session:b", 8, "window:b2", &.{
         .{ .window = "window:b2", .blocks = &.{ "block:b2", "block:b3" }, .focused = "block:b3" },
     }, true));
+    try testing.expectEqual(baseline_id, try requestId(core, protocol.methods.terminalProgramStatus, "\"block:b2\""));
     try blockEvent(core, "session:b", "block:b2", "program_status_changed",
         \\{"id":"worker","record":{"state":"working","updated_at":"2026-11-20T10:02:00Z"}}
     );
@@ -13195,7 +13241,7 @@ test "moving a tab of a followed session asks for its view" {
     const core = try following(&recorder, a);
     defer core.destroy();
 
-    try testing.expectEqual(1, queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(0, queuedFor(core, view_method, "session:b"));
     core.command(
         \\{"op":"moveWindow","session":"session:b","window":"window:b3","before":"window:b1"}
     );
@@ -13203,7 +13249,7 @@ test "moving a tab of a followed session asks for its view" {
         \\{"session_id":"session:b","window_id":"window:b3","before_window_id":"window:b1"}
     );
     try answer(core, (try pendingId(core, .window_moved)).?, "{\"revision\":8}");
-    try testing.expectEqual(2, queuedFor(core, view_method, "session:b"));
+    try testing.expectEqual(1, queuedFor(core, view_method, "session:b"));
     try testing.expectEqual(0, queuedFor(core, view_method, "session:a"));
     try testing.expectEqual(0, recorder.errors.items.len);
 }
@@ -15196,15 +15242,14 @@ fn answerBootstrapOf(core: *Core, a: std.mem.Allocator, picked: ?[]const u8, att
 }
 
 /// A core on its first connection to a server with s1 (one terminal tab), s2 (two) and s3
-/// (one): the server picked s1, the core attached s2 and s3 and read the view of s2. The
-/// view of s3 is still on its way.
+/// (one): the server picked s1, and the core read the views of s2 and s3 from their attach
+/// answers (#516).
 fn attachedToAll(recorder: *Recorder, a: std.mem.Allocator) !*Core {
     const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
     errdefer core.destroy();
     try answerBootstrapOf(core, a, try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true), &.{});
     try answerAttach(core, try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
     try answerAttach(core, try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
-    try answer(core, try requestId(core, view_method, "\"session:s2\""), try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
     return core;
 }
 
@@ -15212,6 +15257,71 @@ fn hasPane(core: *Core, block: []const u8) bool {
     core.lock.lock();
     defer core.lock.unlock();
     return core.entries.contains(block);
+}
+
+test "Core: a bootstrap that attached three sessions starts every follow from the views it carried (#516)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    // The answer attached all three and named s1 the one to show: the views of s2 and s3
+    // come with it, and no `session.view` is asked for them.
+    try answerBootstrapOf(core, a, try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true), &.{
+        try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true),
+        try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true),
+        try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true),
+    });
+    try testing.expectEqual(@as(usize, 0), queued(core, view_method));
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.attach"));
+    for ([_][]const u8{ "session:s1", "session:s2", "session:s3" }) |s| try testing.expect(attachedTo(core, s));
+    try testing.expectEqual(@as(usize, 2), counts(core).follows);
+    try testing.expectEqualStrings("session:s1", try recorder.lastString(a, "session"));
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
+    try testing.expect(hasPane(core, "block:p1"));
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s1")).len);
+    try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:s2")).len);
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s3")).len);
+
+    // A `session_view_changed` that names a newer revision asks once, and its answer
+    // brings the newer tabs.
+    try sessionEvent(core, "session:s2", "session_view_changed", "{\"revision\":5}");
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, "session:s2"));
+    try answer(core, try requestId(core, view_method, "\"session:s2\""), try tabsView(a, "session:s2", 5, "window:q2", &.{
+        s2_view_tabs[0],
+        s2_view_tabs[1],
+        .{ .window = "window:q3", .blocks = &.{"block:q3"}, .focused = "block:q3" },
+    }, true));
+    try testing.expectEqual(@as(usize, 3), (try tabsOf(&recorder, a, "session:s2")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
+test "Core: a session that appears is followed from its attach answer, with no session.view (#516)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
+    defer core.destroy();
+
+    try answerBootstrapOf(core, a, try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true), &.{});
+    try answerAttach(core, try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
+    try answerAttach(core, try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
+
+    // The new session is attached at once, and its attach answer starts the follow while
+    // it is on the list's way: no `session.view` is asked for it.
+    try sessionEvent(core, "session:new", "session_created", "{\"session\":{\"session_id\":\"session:new\",\"label\":\"new\"}}");
+    try answerList(core, a, &.{ "s1", "s2", "s3", "new" });
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:new"));
+    try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, "session:new"));
+    try answerAttach(core, try tabsView(a, "session:new", 1, "window:n1", &.{.{ .window = "window:n1", .blocks = &.{"block:n1"}, .focused = "block:n1" }}, true));
+    try testing.expectEqual(@as(usize, 0), queued(core, view_method));
+    try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:new")).len);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
 test "Core: bootstrap attaches every listed session" {
@@ -15316,14 +15426,15 @@ test "Core: selecting an attached session sends no detach or attach" {
     try testing.expectEqual(@as(usize, 2), counts(core).follows);
     try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s1")).len);
 
-    // A session whose view was not read yet: its panes come with the view, and still
-    // nothing is attached or detached.
+    // A session comes back on the view the core followed it with (#516): its panes are
+    // there at once, and the server's view confirms them. Still nothing is attached or
+    // detached.
     core.selectSession("session:s3");
     try testing.expectEqualStrings("session:s3", try recorder.lastString(a, "session"));
-    try testing.expectEqual(@as(usize, 0), counts(core).panes);
-    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
     try testing.expectEqual(@as(usize, 1), counts(core).panes);
     try testing.expect(hasPane(core, "block:r1"));
+    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
+    try testing.expectEqual(@as(usize, 1), counts(core).panes);
     try testing.expectEqual(@as(usize, 0), queued(core, "session.detach"));
     try testing.expectEqual(attaches, queued(core, "session.attach"));
     try testing.expectEqual(@as(usize, 3), attachments(core));
@@ -15476,9 +15587,9 @@ test "Core: a pane made from a followed view takes its terminal, whatever owner 
     const core = try withTerminal(&recorder, other);
     defer core.destroy();
 
-    // b is attached and followed; when its view was read, this client owned block:u.
+    // b is attached and followed (its attach answer started the follow); when its view
+    // was read, this client owned block:u.
     try answerAttach(core, try ownedViewOfB(a, 3, me));
-    try answer(core, try requestId(core, view_method, "\"session:b\""), try ownedViewOfB(a, 3, me));
     // Another client takes block:u while b is not shown: not kept for a followed session.
     try sessionEvent(core, "session:b", "block_owner_changed", "{\"block_id\":\"block:u\",\"owner\":\"" ++ other ++ "\",\"reason\":\"take\"}");
 
@@ -15980,13 +16091,13 @@ test "Core: a demanded block that leaves its view stops" {
     try testing.expect(!hasPane(core, "block:q1"));
     try waitStreams(core, 1);
 
-    // A demand for a block its session's view does not draw opens nothing.
+    // A demand for a block its session's view does not draw opens nothing; one it draws
+    // does (s3's view came with its attach answer, #516).
     demand(core, demand_q1 ++ ",{\"session\":\"session:s2\",\"block\":\"block:nowhere\"},{\"session\":\"session:s3\",\"block\":\"block:r1\"}");
-    try testing.expectEqual(@as(usize, 1), counts(core).panes);
-
-    // The view of s3 arrives: its demanded block starts. The tab of s2 is back: so does that one.
-    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
     try testing.expect(hasPane(core, "block:r1"));
+    try testing.expectEqual(@as(usize, 2), counts(core).panes);
+
+    // The tab of s2 is back: its demanded block starts again.
     try s2ViewChanged(core, a, 6, &s2_view_tabs);
     try testing.expect(hasPane(core, "block:q1"));
     try testing.expectEqual(@as(usize, 3), counts(core).panes);
@@ -16049,16 +16160,16 @@ test "Core: a parked core's state lists the tabs of each session, and no stream 
     try waitConnect(core, "session:s1", "block:p1");
 
     core.command("{\"op\":\"park\"}");
-    // Every session is followed, the one shown until now from what its panes knew.
+    // Every session is followed, the one shown until now from what its panes knew, the
+    // others from their attach answers (#516).
     try testing.expectEqual(@as(usize, 3), counts(core).follows);
     try testing.expectEqual(@as(usize, 0), counts(core).panes);
     try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s1")).len);
     try testing.expectEqual(@as(usize, 2), (try tabsOf(&recorder, a, "session:s2")).len);
-    try testing.expect(!try knowsTabs(&recorder, a, "session:s3"));
-    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
     try testing.expectEqual(@as(usize, 1), (try tabsOf(&recorder, a, "session:s3")).len);
 
-    // A parked core that connects reads every view again, and opens no stream.
+    // A parked core that connects starts every follow from the answer's views again, and
+    // opens no stream.
     core.lock.lock();
     core.linkEnded();
     core.lock.unlock();
@@ -16067,7 +16178,7 @@ test "Core: a parked core's state lists the tabs of each session, and no stream 
         try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true),
         try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true),
     });
-    for ([_][]const u8{ "session:s1", "session:s2", "session:s3" }) |s| try testing.expectEqual(@as(usize, 1), queuedFor(core, view_method, s));
+    for ([_][]const u8{ "session:s1", "session:s2", "session:s3" }) |s| try testing.expectEqual(@as(usize, 0), queuedFor(core, view_method, s));
     try testing.expect(try recorder.lastValue(a, "session") == .null);
     try testing.expectEqual(@as(usize, 0), counts(core).panes);
     try testing.expectEqual(@as(usize, 0), queued(core, "data.connect"));
@@ -16149,9 +16260,20 @@ test "Core: a demanded block asks for no ticket before its session is attached" 
     const a = arena.allocator();
     const core = try Core.create(testing.allocator, recorder.host(), .{}, 1);
     defer core.destroy();
-    // The server picked s1; the attach of s2 is on its way, and its view is read already.
+    // On the connection before, every session was attached and s2's view was read. The
+    // link dropped: the follow keeps the view, and the new connection's attach of s2 is
+    // on its way while it is held.
     try answerBootstrapOf(core, a, try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true), &.{});
-    try answer(core, try requestId(core, view_method, "\"session:s2\""), try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
+    try answerAttach(core, try tabsView(a, "session:s2", 4, "window:q1", &s2_view_tabs, true));
+    try answerAttach(core, try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
+    {
+        core.lock.lock();
+        core.linkEnded();
+        core.lock.unlock();
+    }
+    const id = registerBootstrap(core);
+    try receiveFmt(core, "{{\"type\":\"response\",\"id\":\"{d}\",\"payload\":{{\"attach_all\":{{\"sessions\":[{s}]}},\"selected_session\":null,\"data_tickets\":[]}}}}", .{ id, try labelled(a, &.{ "s1", "s2", "s3" }) });
+    try answerAttach(core, try tabsView(a, "session:s1", 1, "window:p1", &s1_view_tabs, true));
     try testing.expect(!attachedTo(core, "session:s2"));
 
     demand(core, demand_q1);
@@ -16178,7 +16300,6 @@ test "Core: giving up a session's panes names no block of another session, and n
     const a = arena.allocator();
     const core = try attachedToAll(&recorder, a);
     defer core.destroy();
-    try answer(core, try requestId(core, view_method, "\"session:s3\""), try tabsView(a, "session:s3", 2, "window:r1", &s3_view_tabs, true));
 
     demand(core, demand_q1);
     try waitConnect(core, "session:s2", "block:q1");
@@ -17995,14 +18116,13 @@ fn threeShown(recorder: *Recorder, a: std.mem.Allocator) !*Core {
     undoWelcome(core, 37);
     const own = try tabsView(a, "session:a", 1, "window:a1", &.{.{ .window = "window:a1", .blocks = &.{"block:a1"}, .focused = "block:a1" }}, false);
     try answerAttach(core, own);
-    // A session that is not shown is followed: its view is read once its attach is answered.
+    // A session that is not shown is followed from its attach answer's view (#516).
     inline for (.{ "b", "c" }) |name| {
         const session = "session:" ++ name;
         const tab = "window:" ++ name ++ "1";
         const block = "block:" ++ name ++ "1";
         const view = try tabsView(a, session, 1, tab, &.{.{ .window = tab, .blocks = &.{block}, .focused = block }}, false);
         try answerAttach(core, view);
-        try answer(core, try requestId(core, view_method, "\"session_id\":\"" ++ session ++ "\""), view);
     }
     return core;
 }
@@ -20030,7 +20150,6 @@ fn followingThreePanes(recorder: *Recorder, a: std.mem.Allocator) !*Core {
         .{ .window = "window:b2", .blocks = &.{ "block:b2", "block:b3", "block:b5" }, .focused = "block:b3" },
     }, true);
     try answerAttach(core, followed);
-    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
     return core;
 }
 
@@ -20086,8 +20205,8 @@ test "close others (#663): closeOtherPanes closes the tab's minimized panes too,
         \\{"layer_id":"layer:l","kind":"tiled","bounds":[0,0,1,1],"layout":null,"blocks":[{"block_id":"block:b2","label":"shell"},{"block_id":"block:b3","label":"shell"}]},
         \\{"layer_id":"layer:m","kind":"floating","state":"minimized","bounds":[0,0,0.5,0.5],"layout":null,"blocks":[{"block_id":"block:m1","label":"shell"},{"block_id":"block:m2","label":"shell"}]}]}]}
     ;
+    // The attach answer starts the follow (#516).
     try answerAttach(core, followed);
-    try answer(core, try requestId(core, view_method, "\"session:b\""), followed);
     undoWelcome(core, 31);
 
     // Keeping a pane on screen closes the other one on screen and both minimized ones.
