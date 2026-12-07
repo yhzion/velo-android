@@ -454,8 +454,10 @@ class AppController(
     internal val closeOffers = io.github.yhzion.velo.ui.CloseOffers<HostConnection>()
     private val main = Handler(Looper.getMainLooper())
     // The CA export comes first, on a thread of its own, so it runs beside the rest of start-up;
-    // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it runs on
-    // that thread: the main thread is busy with the first frame by then (HostConnection.dial).
+    // the cores connect once it ends (#253). See [TrustedCas.coreDirs]. What waits for it only
+    // queues the read of the device name there (`readDeviceName` in the `init` below), and the
+    // gate the cores wait on opens on SystemCalls: off the main thread, which is busy with the
+    // first frame by then (HostConnection.dial).
     private val caDir = File(context.noBackupFilesDir, "user-cas")
     private val caLink = File(context.noBackupFilesDir, "system-cas")
     private val exported = TrustedCas.start(caDir, caLink, { it.run() }, last = TrustedCas.LastExport(File(context.noBackupFilesDir, "user-cas.source")) {

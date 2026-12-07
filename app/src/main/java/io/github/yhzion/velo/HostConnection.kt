@@ -277,7 +277,7 @@ open class HostConnection(
 
     /**
      * Tells the core the three names its next hello may name this phone by, as each is now: the node's
-     * ([Tailnet.state]), the device's ([CoreEnv.deviceName]) and the model's. Which it takes is the core's rule
+     * ([Tailnet.nodeState]), the device's ([CoreEnv.deviceName]) and the model's. Which it takes is the core's rule
      * (`native/src/rex/protocol.zig`, `clientLabel`): the node's name, else the device name, else the model. Told
      * from the main thread and from a dial's thread: the names are read under [coreLock], as they are told, so of
      * two tellings the later one always tells what was read later: a node that came up while a dial waited for its
@@ -286,7 +286,7 @@ open class HostConnection(
     internal fun refreshClientLabel() {
         synchronized(coreLock) {
             if (destroyed) return
-            val nodeName = (Tailnet.state as? TailnetState.Running)?.name
+            val nodeName = (Tailnet.nodeState as? TailnetState.Running)?.name
             val model = Build.MODEL
             VeloCore.clientLabel(core, nodeName, env.deviceName, model)
         }

@@ -47,6 +47,8 @@ class ClientLabelTest {
     }
 
     @After fun destroy() {
+        // What the test queued on [SystemCalls] ends before anything is taken apart, so that nothing of it lands later.
+        finishSystemCalls()
         app?.destroy()
         Tailnet.stop()
         idle()
@@ -61,7 +63,7 @@ class ClientLabelTest {
         val reading = CountDownLatch(1)
         val toldWhenFirstDialed = CopyOnWriteArrayList<Triple<String?, String?, String?>>()
         ShadowVeloCore.onConnect = { toldWhenFirstDialed += ShadowVeloCore.labels.last() }
-        app = controller(onMain) { onMain += (Looper.myLooper() == Looper.getMainLooper()); reading.await(10, TimeUnit.SECONDS); "Fixture phone" }
+        app = controller(onMain) { reading.await(10, TimeUnit.SECONDS); "Fixture phone" }
         try {
             // The connection was made while the name was still being read: told without one, it does not dial yet.
             await("the read to begin") { onMain.isNotEmpty() }
@@ -87,7 +89,7 @@ class ClientLabelTest {
         val onMain = CopyOnWriteArrayList<Boolean>()
         val dialed = CopyOnWriteArrayList<String>()
         ShadowVeloCore.onConnect = { dialed += it }
-        app = controller(onMain) { onMain += (Looper.myLooper() == Looper.getMainLooper()); name }
+        app = controller(onMain) { name }
         await("the saved remote's first dial") { dialed.isNotEmpty() }
         assertEquals("First name", ShadowVeloCore.labels.last().second)
 
@@ -110,7 +112,6 @@ class ClientLabelTest {
         ShadowVeloCore.onConnect = { toldWhenFirstDialed += ShadowVeloCore.labels.last() }
         // The app's node is on and never ran: a connection does not wait for it, and its dial waits for the gate.
         app = controller(onMain, tailnet = true) {
-            onMain += (Looper.myLooper() == Looper.getMainLooper())
             began.countDown()
             reading.await(10, TimeUnit.SECONDS)
             "Fixture phone"
@@ -122,6 +123,7 @@ class ClientLabelTest {
             // dial already waiting.
             ShadowTailnetNative.status = ShadowTailnetNative.RUNNING
             await("the node to run") { Tailnet.state is TailnetState.Running }
+            assertEquals(Tailnet.state, Tailnet.nodeState)
             assertEquals("phone.example.ts.net", ShadowVeloCore.labels.last().first)
 
             // The gate opens and the dial goes out: it tells the core the names as they are then, not as they were
@@ -142,7 +144,6 @@ class ClientLabelTest {
         val held = CountDownLatch(1)
         val reading = CountDownLatch(1)
         app = controller(onMain) {
-            onMain += (Looper.myLooper() == Looper.getMainLooper())
             val read = name
             if (held.count > 0) {
                 held.countDown()
@@ -182,6 +183,12 @@ class ClientLabelTest {
     private fun context() = ApplicationProvider.getApplicationContext<Application>()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun finishSystemCalls() {
+        val ran = CountDownLatch(1)
+        SystemCalls.submit { ran.countDown() }
+        assertTrue(ran.await(5, TimeUnit.SECONDS))
+    }
 
     /** Until [done]: what the node's status posts to the main thread runs meanwhile. */
     private fun await(what: String, done: () -> Boolean) {

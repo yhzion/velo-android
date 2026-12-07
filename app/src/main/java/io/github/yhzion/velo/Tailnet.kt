@@ -99,6 +99,12 @@ object TailnetNative {
 object Tailnet {
     var state by mutableStateOf<TailnetState>(TailnetState.Off)
         private set
+    /**
+     * [state] as it is, for a thread that is not the main one, which the Compose state is for: written with it
+     * in [publish]. A dial tells the core the node's name from where it runs ([HostConnection.refreshClientLabel]).
+     */
+    @Volatile internal var nodeState: TailnetState = TailnetState.Off
+        private set
     var discovered by mutableStateOf<List<DiscoveredServer>>(emptyList())
         private set
     /**
@@ -182,6 +188,7 @@ object Tailnet {
         if (next == was) return
         if (next is TailnetState.Running) control?.signedIn()
         state = next
+        nodeState = next
         Log.i(TAG, "state: ${tailnetLogText(next)}")
         stateListeners.toList().forEach { it(was, next) }
     }
