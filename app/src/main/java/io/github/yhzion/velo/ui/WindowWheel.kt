@@ -1,6 +1,8 @@
 package io.github.yhzion.velo.ui
 
 import android.view.HapticFeedbackConstants
+import io.github.yhzion.velo.EndPullAnswer
+import io.github.yhzion.velo.EndPullNative
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sign
@@ -210,18 +212,18 @@ internal class WindowWheel(val count: Int, start: Int) {
 
     /**
      * The finger turned the wheel by [windows], toward later windows when positive. [WheelTick.End] the first time
-     * its pull passes an end; it may be felt again once the pull has come back.
+     * its pull passes an end; it may be felt again once the pull has come back ([EndPullNative.wheel]).
      */
     fun drag(windows: Float): WheelTick? {
         if (!held) return null
         pull = (pull + windows).coerceIn(-WheelMaxPull, last + WheelMaxPull)
-        if (pull > -WheelEndRearm && pull < last + WheelEndRearm) pastEnd = false
-        val past = pull < -WheelEndPull || pull > last + WheelEndPull
-        if (past && !pastEnd) {
-            pastEnd = true
-            return WheelTick.End
-        }
-        return null
+        // How far past an end the finger now is, signed toward that end: the core's rule decides the feel (#524).
+        val over = pull - pull.coerceIn(0f, last)
+        val answer = EndPullAnswer.unpack(
+            EndPullNative.wheel(felt = pastEnd, over = over, threshold = WheelEndPull, rearm = WheelEndRearm),
+        )
+        pastEnd = answer.felt
+        return if (answer.feltNow) WheelTick.End else null
     }
 
     /** The finger let go: the wheel comes to rest on [index]. */

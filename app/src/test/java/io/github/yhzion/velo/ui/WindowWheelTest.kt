@@ -1,13 +1,24 @@
 package io.github.yhzion.velo.ui
 
+import android.app.Application
 import android.view.HapticFeedbackConstants
+import io.github.yhzion.velo.ShadowEndPullNative
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
-/** The rail's window wheel (#304): ticks, ends, its speed limit, and the strip's finger. */
+/**
+ * The rail's window wheel (#304): ticks, its speed limit, and the strip's finger. The end's feel is the core's
+ * end-pull rule's ([io.github.yhzion.velo.EndPullNative.wheel], `native/src/rex/EndPull.zig`); its tests live
+ * there, and the wheel's pull stands on [ShadowEndPullNative] here.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowEndPullNative::class])
 class WindowWheelTest {
 
     /** Turns a held wheel by [windows] in steps of [step] windows, one frame of [frame] s each; the ticks it felt. */
@@ -68,25 +79,22 @@ class WindowWheelTest {
     }
 
     @Test
-    fun anEndHoldsAndIsFeltOnceUntilTheFingerComesBack() {
+    fun anEndHoldsTheWheelBackAtItsRubber() {
         val wheel = WindowWheel(3, start = 2)
-        assertNull(wheel.drag(0.3f))
-        assertEquals(WheelTick.End, wheel.drag(0.1f))
-        assertNull(wheel.drag(0.5f))
+        wheel.drag(0.3f)
+        wheel.drag(0.1f)
+        wheel.drag(0.5f)
         // Held back: never three quarters of a window past the end.
         repeat(30) { wheel.advance(1f / 60) }
         assertTrue(wheel.position < 2.75f)
         assertTrue(wheel.position > 2f)
         assertEquals(2, wheel.index)
-        // Back within the end, then past it again: felt again.
-        assertNull(wheel.drag(-1.5f))
-        assertEquals(WheelTick.End, wheel.drag(1.2f))
     }
 
     @Test
-    fun theStartingEndIsFeltToo() {
+    fun theStartingEndHoldsTheWheelBackToo() {
         val wheel = WindowWheel(4, start = 0)
-        assertEquals(WheelTick.End, wheel.drag(-0.4f))
+        wheel.drag(-0.4f)
         repeat(20) { wheel.advance(1f / 60) }
         assertEquals(0, wheel.index)
         assertTrue(wheel.position < 0f)
