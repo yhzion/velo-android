@@ -61,6 +61,7 @@ class RemoteDisconnectSweepTest {
         idle()
         // As at a start of the app: no sweep ran for long enough that the next one is due as the node runs.
         Tailnet::class.java.getDeclaredField("lastSweepMs").apply { isAccessible = true }.setLong(Tailnet, 0L)
+        Tailnet::class.java.getDeclaredField("runningSinceMs").apply { isAccessible = true }.setLong(Tailnet, 0L)
     }
 
     @After fun end() {
@@ -86,6 +87,63 @@ class RemoteDisconnectSweepTest {
         // The remote's peer was not probed; the one after it, which the plan also held, still was, and is found.
         assertEquals(listOf("https://alpha.ts.net/llms.txt", "https://alpha.ts.net:7297/llms.txt", "https://lab.ts.net/llms.txt"), ProbingTailnet.gets.toList())
         assertEquals(listOf(DiscoveredServer("lab", "https://lab.ts.net")), Tailnet.discovered)
+    }
+
+    /** Sets when the last sweep began: [ageMs] before now. */
+    private fun lastSweepBegan(ageMs: Long) {
+        Tailnet::class.java.getDeclaredField("lastSweepMs").apply { isAccessible = true }.setLong(Tailnet, System.currentTimeMillis() - ageMs)
+    }
+
+    /** Sets when the node arrived at Running: [ageMs] before now. */
+    private fun nodeBegan(ageMs: Long) {
+        Tailnet::class.java.getDeclaredField("runningSinceMs").apply { isAccessible = true }.setLong(Tailnet, System.currentTimeMillis() - ageMs)
+    }
+
+    /** Passes [ms] of real time with the main thread's work run as it comes (the status is read every three seconds). */
+    private fun pass(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < until) {
+            idle()
+            Thread.sleep(10)
+        }
+    }
+
+    @Test fun aYoungNodeThatFoundNoServerSweepsAgainFiveSecondsLater() {
+        // The only peer with Rex is a disconnected remote's: every sweep finds nothing (#743).
+        Tailnet.quiet(listOf(nas.copy(label = "lab", url = "https://lab.ts.net", disconnected = true)))
+        Tailnet.start(context.cacheDir.resolve("tailnet"), "velo", "")
+        await("the first sweep's end") { Tailnet.sweepsFinished == 1 }
+        assertEquals(emptyList<DiscoveredServer>(), Tailnet.discovered)
+        val probes = ProbingTailnet.gets.size
+
+        // Five seconds after the first sweep began the node is still young: the next sweep is due at the next read.
+        lastSweepBegan(5_100)
+        await("the second sweep") { Tailnet.sweepsFinished == 2 }
+        assertEquals(probes * 2, ProbingTailnet.gets.size)
+    }
+
+    @Test fun aNodeThatFoundAServerKeepsTheMinute() {
+        Tailnet.start(context.cacheDir.resolve("tailnet"), "velo", "")
+        await("the first sweep's end") { Tailnet.sweepsFinished == 1 }
+        assertEquals(listOf(DiscoveredServer("lab", "https://lab.ts.net")), Tailnet.discovered)
+        val probes = ProbingTailnet.gets.size
+
+        // Two reads of the status pass, one every three seconds: no second sweep five seconds after the first.
+        lastSweepBegan(5_100)
+        pass(6_500)
+        assertEquals(1, Tailnet.sweepsFinished)
+        assertEquals(probes, ProbingTailnet.gets.size)
+    }
+
+    @Test fun thirtySecondsAfterTheNodeBeganToRunTheGapIsTheMinuteAgain() {
+        Tailnet.quiet(listOf(nas.copy(label = "lab", url = "https://lab.ts.net", disconnected = true)))
+        Tailnet.start(context.cacheDir.resolve("tailnet"), "velo", "")
+        await("the first sweep's end") { Tailnet.sweepsFinished == 1 }
+        nodeBegan(31_000)
+
+        lastSweepBegan(5_100)
+        pass(6_500)
+        assertEquals(1, Tailnet.sweepsFinished)
     }
 
     @Test fun aStartAndEveryChangeKeepTheMachinesOfTheDisconnectedRemotesOutOfTheSweeps() {

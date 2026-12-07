@@ -175,6 +175,13 @@ object Tailnet {
     private var nodeControlUrl = ""
     private val stateListeners = mutableListOf<(was: TailnetState, now: TailnetState) -> Unit>()
     @Volatile private var lastSweepMs = 0L
+    /**
+     * When the node last arrived at Running, 0 while it is not. The main thread writes it in [publish]; the worker
+     * reads it to know whether the node is young ([sweepGapMs]).
+     */
+    @Volatile private var runningSinceMs = 0L
+    /** Whether a sweep found a Rex server since the node last came to run; written with [discovered], read by the worker. */
+    @Volatile private var serverFound = false
     /** A sweep is probing; set by the thread that starts one (compareAndSet), cleared when it ends. */
     private val sweeping = AtomicBoolean(false)
 
@@ -187,6 +194,10 @@ object Tailnet {
         val was = state
         if (next == was) return
         if (next is TailnetState.Running) control?.signedIn()
+        // A node that just came to run sweeps often until a server is found (#743).
+        if (next is TailnetState.Running) {
+            if (was !is TailnetState.Running) runningSinceMs = System.currentTimeMillis()
+        } else runningSinceMs = 0L
         state = next
         nodeState = next
         Log.i(TAG, "state: ${tailnetLogText(next)}")
@@ -196,6 +207,7 @@ object Tailnet {
     /** Main thread: no sweep of a node that started, stopped or left Running says anything about the tailnet now. */
     private fun forgetDiscovery() {
         discovered = emptyList()
+        serverFound = false
         sweepsFinished = 0
         searching = false
     }
@@ -384,7 +396,9 @@ object Tailnet {
             if (next !is TailnetState.Running) forgetDiscovery()
         }
         // `paused` is main-thread state; a stale read only delays or adds one sweep.
-        if (sweepDue(next is TailnetState.Running, paused, lastSweepMs, System.currentTimeMillis(), SWEEP_MS)) sweep(gen, text)
+        val now = System.currentTimeMillis()
+        val gap = sweepGapMs(now, runningSinceMs, serverFound)
+        if (sweepDue(next is TailnetState.Running, paused, lastSweepMs, now, gap)) sweep(gen, text)
         // While Running, often enough that the native dialer's Running evidence (5 s) stays fresh.
         val delay = if (next is TailnetState.Running) RUNNING_POLL_MS else STARTING_POLL_MS
         worker.schedule({ readStatus(gen, controlUrl, loggedIn) }, delay, TimeUnit.MILLISECONDS)
@@ -411,7 +425,12 @@ object Tailnet {
                 }
                 Log.i(TAG, "sweep: ${peers.size} online peers, Rex on ${found.map { it.name }}")
                 // One sweep at a time, and a sweep of an older node (generation) never publishes.
-                main.post { if (generation.get() == gen) discovered = found }
+                main.post {
+                    if (generation.get() == gen) {
+                        discovered = found
+                        serverFound = found.isNotEmpty()
+                    }
+                }
             } finally {
                 sweeping.set(false)
                 // Also after a failed sweep: it ended, and "looking" must not last for ever. A sweep
@@ -429,7 +448,6 @@ object Tailnet {
     private const val TAG = "velo.tailnet"
     private const val STARTING_POLL_MS = 2_000L
     private const val RUNNING_POLL_MS = 3_000L
-    private const val SWEEP_MS = 60_000L
     private const val MIN_SWEEP_GAP_MS = 5_000L
     private const val PROBE_TIMEOUT_MS = 4_000
 }
@@ -607,6 +625,19 @@ internal fun rexOn(
  */
 fun sweepDue(running: Boolean, paused: Boolean, lastSweepMs: Long, nowMs: Long, gapMs: Long): Boolean =
     running && !paused && nowMs - lastSweepMs >= gapMs
+
+private const val SWEEP_GAP_MS = 60_000L
+private const val YOUNG_NODE_MS = 30_000L
+private const val YOUNG_GAP_MS = 5_000L
+
+/**
+ * The gap [sweepDue] is given: [SWEEP_GAP_MS] as a rule. For [YOUNG_NODE_MS] after the node arrived at Running
+ * ([runningSinceMs], 0 when it is not Running), while no sweep has found a Rex server yet, it is [YOUNG_GAP_MS].
+ * The node's first handshake with a peer takes seconds after it starts (#743), so the first sweep probes peers it
+ * cannot reach yet; without this, the servers showed a minute late.
+ */
+fun sweepGapMs(nowMs: Long, runningSinceMs: Long, serverFound: Boolean): Long =
+    if (!serverFound && runningSinceMs > 0 && nowMs - runningSinceMs < YOUNG_NODE_MS) YOUNG_GAP_MS else SWEEP_GAP_MS
 
 /** What the connections do when the node's state changes ([redialOn]). */
 enum class Redial { None, Waiting, All }
