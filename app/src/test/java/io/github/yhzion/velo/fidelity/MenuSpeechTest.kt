@@ -42,6 +42,7 @@ import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.theme.OverlayLayer
 import io.github.yhzion.velo.ui.theme.OverlayLayerBox
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -83,6 +84,16 @@ class MenuSpeechTest(private val width: ScanWidth) {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
     @Before fun drawAtTheWidth() = width.apply()
+
+    /**
+     * The scan opens the scenes' menus, and a scroll that brings a button into view moves the
+     * overview's row of other sessions' cards, which shows the tab it comes to rest on (#508, #520):
+     * what the scenes sent is cleared here, and left for no class that reads the list.
+     */
+    @After fun forgetSent() {
+        ShadowVeloCore.commands.clear()
+        ShadowVeloCore.selected.clear()
+    }
 
     /**
      * A kind of button that opens a menu: the nodes it finds, the name a menu it opens goes by ([label]

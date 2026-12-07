@@ -27,6 +27,7 @@ import io.github.yhzion.velo.ui.LocalKeyLayoutRules
 import io.github.yhzion.velo.ui.FakeRemoteIconRules
 import io.github.yhzion.velo.ui.LocalRemoteIconRules
 import io.github.yhzion.velo.ui.WheelName
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -72,6 +73,16 @@ class DoubleSpeechTest(private val width: ScanWidth) {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(HostActivityRule()).around(compose)
 
     @Before fun drawAtTheWidth() = width.apply()
+
+    /**
+     * The scan acts on the scenes as a screen reader does, and the overview's row that walks other
+     * sessions' cards shows the tab it comes to rest on (#508, #520): what the scenes sent is cleared
+     * here, and left for no class that reads the list.
+     */
+    @After fun forgetSent() {
+        ShadowVeloCore.commands.clear()
+        ShadowVeloCore.selected.clear()
+    }
 
     /**
      * What one focusable node says: its own words first, then its descendants'. The node is named by its tag, or by where
@@ -167,10 +178,10 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         // The other states (#188).
         MustHear("workspace-overview-grid", "a tab's card, not selected") { it.parts.size == 2 && it.parts[1] == "Not selected" && !it.parts[0].startsWith("Session ") },
         // The overview of a session without a tab (#520): its New Tab card is the row's front card, the cards of the
-        // session beside it named with their session and remote, and its chip counts no tab.
-        MustHear("workspace-overview-empty", "the empty session's New Tab card in front") { it.parts == listOf("New Tab") },
+        // session beside it named with their session and remote, and the agents chip counts no tabs.
+        MustHear("workspace-overview-empty", "the empty session's New Tab card") { it.parts == listOf("New Tab") },
         MustHear("workspace-overview-empty", "a card of the session beside") { it.parts.size == 1 && it.parts[0].endsWith("session dev on studio-mac") },
-        MustHear("workspace-overview-empty", "the chip of the session with no tab") { it.parts.firstOrNull()?.startsWith("Session ") == true && it.parts[0].endsWith("no tabs") },
+        MustHear("workspace-overview-empty", "the agents chip, which counts no tabs") { it.parts.firstOrNull() == "Session agents, no tabs" },
         // The moved pane's tab closes with it, and the New Tab card cannot take a pane that is alone already.
         MustHear("workspace-pane-move-alone", "the card of the tab the move closes") { it.parts.size == 2 && it.parts[1] == "Tab closes" },
         MustHear("workspace-pane-move-alone", "the New Tab card, with why it takes no pane") { it.parts == listOf("New Tab", "Already alone in its tab") },

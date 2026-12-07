@@ -70,12 +70,13 @@ fun switchedSession(arranged: String?, askedFrom: String?, session: String?): Bo
 fun closesAfterFlight(allAway: Boolean, strip: Boolean): Boolean = allAway && !strip
 
 /**
- * Whether the row the open overview waits for has come, so that it drops in: it has tabs, and it
- * is the [awaited] session's. That is any session after a switch on one remote (null), and only
+ * Whether the row the open overview waits for has come, so that it drops in: it has tabs — or the
+ * session shown is known to have none and its row is its New Tab card ([withoutTabs], #520) — and
+ * it is the [awaited] session's. That is any session after a switch on one remote (null), and only
  * the chosen one after a switch of remote, whose old session may show first (#236).
  */
-fun rowArrived(awaited: String?, session: String?, row: List<String>): Boolean =
-    row.isNotEmpty() && (awaited == null || session == awaited)
+fun rowArrived(awaited: String?, session: String?, row: List<String>, withoutTabs: Boolean = false): Boolean =
+    (row.isNotEmpty() || withoutTabs) && (awaited == null || session == awaited)
 
 /** How far up a row is drawn that has [drop] of its way in still to go (1 just shown, 0 in place), in px. */
 fun dropOffset(drop: Float, stage: Stage): Float = -drop * stage.height * DROP_SHARE

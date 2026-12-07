@@ -1289,9 +1289,10 @@ internal fun Workspace(
                             handles = null, strip = strip, onDismiss = {}, onMoved = { _, _, _ -> }, onFocus = {})
                     }
                     // Another session chosen in the overview (#229): the server drops the shown session's view
-                    // before the new one's comes, and the stage goes for that while. The strip stays in sight,
-                    // and stays for a session without tabs, to go on to another one. Not in a pane move's overview, which
-                    // a switch of session ends ([OverviewState.forMove]).
+                    // before the new one's comes, and the stage goes for that while. The strip stays in sight
+                    // for that while, and for a shown tab that draws no pane; a session without tabs has the
+                    // row's own strip (#520). Not in a pane move's overview, which a switch of session ends
+                    // ([OverviewState.forMove]).
                     // Read as [overviewVisible], which changes when the overview comes or goes, not with each frame of its motion (#335).
                     if ((window == null || !drawsPanes(window)) && overviewVisible && !overview.forMove) {
                         // The row of every tab draws its own strip where the session shown has none (#520): what is left
