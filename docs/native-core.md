@@ -2708,10 +2708,12 @@ that declared no action too. So `Core.performRequested` answers every request:
     nothing. Velo leaving with a request unfinished, which the core keeps or the person is
     asked about, drains the line the same way (`Gate.left`, from `Core` when
     `setting{onScreen}` turns false with `url_kept` or `url_call` set): the request behind it
-    is made once it ends, and was asked while Velo was away. Measured on 1.0.1 (2026-12-08;
-    on 1.0.0-snapshot.2913 before, in the work of #559): a mark sent together with the
-    refusal is answered before the server makes the next request, one sent at
-    `client_performed` after it. The line is empty, and the gate opens, when such a mark is
+    is made once it ends, and was asked while Velo was away. Measured, per path and version:
+    after a refusal, on 1.0.0-snapshot.2913 (2026-12-05, the work of #559) and on 1.0.1
+    (2026-12-08), and after a timeout, on 1.0.1, the next request's count was at or below
+    the answer of a mark sent at that end, every run; a mark sent together with the refusal
+    itself was answered before the server made the next request (both servers). The line is
+    empty, and the gate opens, when such a mark is
     answered with no request since. A server that sends the next request without a
     `client_performed` does not tell (`Gate.told`): with it the mark follows each such
     request at once, and after a request refused while Velo was away on such a link one
@@ -2757,20 +2759,31 @@ that declared no action too. So `Core.performRequested` answers every request:
       request could open. An answer without a count reads as 0, and an event without one too
       (#563): the order of arrival would decide as it does for a count written too low, and
       the gate stays shut until an event with a count does.
-    - The next request in the server's line is made when the one before ends, and the server
-      reads a mark sent at that end before it makes the next request. The page (the same
-      three versions) writes that requests to one client wait in line and are answered one
-      at a time in the order they arrived, and does not write when the next one is made.
-      Measured on 1.0.1 (2026-12-08): a mark sent back to back with the refusal of the first
-      request was answered before the server made the second, 10 of 10; with the first
-      request timing out instead, the server made the second request and the first's
-      `client_performed` in the same step — nine times the end first, once the request — and
-      a mark sent at the end was answered with the second request's count or higher,
-      10 of 10. If a server made the next request before it read such a mark, it would carry
-      a count above the mark's answer though it was asked while Velo was away: the gate then
-      refuses one request more whatever its count (`Gate.once`, #563), so nothing opens that
-      should not, at the cost of one refusal. A server that sends the next request without a
-      `client_performed` does not tell (`Gate.told`), and the gate keeps that way of it.
+    - The gate needs the next request in the server's line to be made with the end of the
+      one before: the mark the core sends when it reads that end (`Core.performEnded`) must
+      reach a server that has already made the request that waited behind it, so that
+      request's count comes at or below the mark's answer, and `there` refuses it as one
+      asked while Velo was away. The page (the same three versions) writes that requests to
+      one client wait in line and are answered one at a time in the order they arrived, and
+      that a queued request is sent when it reaches the front of the line; what it leaves
+      open is whether the server has already sent that request by the time it reads a mark
+      sent at the end of the one before. Measured, with the mark sent when the core read the
+      first request's `client_performed`: after a refusal, on 1.0.0-snapshot.2913
+      (2026-12-05, the work of #559) and on 1.0.1 (2026-12-08), and after a timeout, on
+      1.0.1, the next request's count was the mark answer's or below every run — 20 of 20 on
+      the snapshot, 12 of 12 on 1.0.1 after the refusal (the answer's count the next
+      request's own in each run), 10 of 10 after the timeout, nine times with the end's
+      event at the client first and once with the request first. A mark sent earlier, back
+      to back with the refusal itself — a moment the gate's own path does not send one — was
+      answered before the server made the next request, 10 of 10 on 1.0.1 and 20 of 20 on
+      the snapshot: the server reads a client message that was already on its way before it
+      makes the request behind. Were the server to read the end's mark first and make the
+      next request only after it, that request's count would come above the mark's answer:
+      asked while Velo was away, it would pass `there` as a fresh one, and its link would
+      open — here the gate fails open, for `ended` has already cleared the drain and set
+      `told` true again, so `Gate.once` (#563) does not apply; the one-refusal-more road is
+      the gate's answer to a server that never sends `client_performed` (`Gate.told`), which
+      refuses one request more instead.
     - A request's `client_performed` reaches the client that was asked when the request times
       out. The page (the same three versions) writes the event for a call that ends "whether
       or not the client performed the action", with an outcome of `timeout`, to connections
