@@ -3,7 +3,7 @@
 //!   zig build -Doptimize=ReleaseFast -Dtarget=aarch64-linux-android.30 \
 //!       --prefix OUT --prefix-lib-dir .          -> OUT/libvelocore.so (run by Gradle task zigCore)
 //!   zig build test                                -> host unit tests, and check-jni when the NDK is there
-//!   zig build check-jni                           -> src/jni.zig analysed for Android, nothing made (#305)
+//!   zig build check-jni                           -> src/jni.zig analysed for Android, nothing made (#305; needs the NDK)
 //!   zig build probe -- LOCATOR [session]          -> host probe against a live Rex server
 //!       (LOCATOR: https://HOST[:PORT], http://HOST[:PORT], a bare host name, or a Unix socket path)
 //!
@@ -136,7 +136,7 @@ pub fn build(b: *std.Build) !void {
     const mods: Modules = .init(b, c_source);
     const vt_host = ghostty_host.artifact("ghostty-vt-static");
 
-    const test_step = b.step("test", "Run the host unit tests");
+    const test_step = b.step("test", "Run the host unit tests, and check-jni when the NDK is there");
     // `zig build test -Dtest-filter=tunnel` runs only the tests whose names contain it.
     const test_filters: []const []const u8 = if (b.option([]const u8, "test-filter", "Run only the tests whose names contain this")) |f| b.dupeStrings(&.{f}) else &.{};
     {
@@ -190,12 +190,15 @@ pub fn build(b: *std.Build) !void {
     // asks this step for its output. `test` runs it whenever the NDK is there.
     const check_step = b.step("check-jni", "Analyse src/jni.zig for Android; makes nothing (#305)");
     if (ndk) |n| {
-        // The library's target as Gradle names it: aarch64-linux-android.30.
+        // The library's target as Gradle names it: aarch64-linux-android.30. The 30 is the API
+        // level, so it goes to `.android_api_level`, as the triple parses: `.os_version_min` is the
+        // Linux kernel's minimum, and setting it leaves the API level at Zig's default 29, so the
+        // NDK libc would point at the API 29 folders (#305).
         const library_target = b.resolveTargetQuery(.{
             .cpu_arch = .aarch64,
             .os_tag = .linux,
             .abi = .android,
-            .os_version_min = .{ .semver = .{ .major = 30, .minor = 0, .patch = 0 } },
+            .android_api_level = 30,
         });
         if (n.libcFile(b, library_target.result)) |libc| {
             const mod = b.createModule(.{
@@ -213,6 +216,12 @@ pub fn build(b: *std.Build) !void {
             check_step.dependOn(&check.step);
             test_step.dependOn(check_step);
         }
+    } else {
+        // `test` runs without the NDK; asked for on its own, the check would pass without looking
+        // at anything, so it fails where a message can say what is missing.
+        check_step.dependOn(&b.addFail(
+            "check-jni needs the Android NDK: set ANDROID_HOME (an SDK with an ndk/ directory) or ANDROID_NDK_HOME",
+        ).step);
     }
 
     const probe_step = b.step("probe", "Run the host probe: zig build probe -- LOCATOR [session]");
@@ -247,8 +256,8 @@ fn ghosttyDep(
 }
 
 /// The modules `c` and `pane` (which imports `c`). Target and optimize mode are
-/// inherited from the importing root module, so the host steps share one set and the
-/// Android library gets its own.
+/// inherited from the importing root module, so the host steps and the Android
+/// check share one set and the Android library gets its own.
 const Modules = struct {
     c: *std.Build.Module,
     pane: *std.Build.Module,

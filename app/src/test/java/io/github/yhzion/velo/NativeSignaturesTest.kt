@@ -7,11 +7,14 @@ import java.io.File
 
 /**
  * Each `external fun` of every `*Native` object against its `Java_io_github_yhzion_velo_<Object>_*` `export fn` in the
- * core (`native/src/jni.zig`, `native/src/jni_rail.zig`), as [ShortcutNativeSignatureTest] does for one object (#623).
- * JNI passes the values by position alone: two `Int`s swapped, or a name that no longer matches, shows only at run time
- * as a wrong value or an `UnsatisfiedLinkError`, and PR checks never compile `jni.zig` (#305). The objects are found in
- * the sources, so a new `*Native` object is held the day it is written instead of the day someone remembers a test.
- * Everything is read as text: reading it loads no library.
+ * core (`native/src/jni.zig`, `native/src/jni_rail.zig`), and each of `VeloCore`'s against its
+ * `Java_io_github_yhzion_velo_core_VeloCore_*` export (#305), as [ShortcutNativeSignatureTest] does for one object
+ * (#623). JNI passes the values by position alone: two parameter types swapped, or a name that no longer matches, shows
+ * only at run time as a wrong value or an `UnsatisfiedLinkError`. For every object the funs' names, the parameter types
+ * in order and the return types are held; the parameter names for the `*Native` objects alone, whose exports spell the
+ * Kotlin camelCase as snake_case, while `VeloCore`'s name their parameters after the core's own (`core: Long` is
+ * `handle: c.jlong`). The objects are found in the sources, so a new one is held the day it is written instead of the
+ * day someone remembers a test. Everything is read as text: reading it loads no library.
  */
 class NativeSignaturesTest {
     private data class Signature(val params: List<Pair<String, String>>, val returns: String)
@@ -42,10 +45,13 @@ class NativeSignaturesTest {
         assertEquals("void", objects.getValue("TailnetNative").getValue("stop").returns)
     }
 
-    @Test fun noExternalFunIsOutsideTheNativeObjects() {
-        // The objects are found by their `*Native` name: an `external fun` in an object named otherwise would go unread.
-        // `VeloCore` is the one, with its own prefix (`..._core_VeloCore_`) and outside #623.
-        assertEquals(setOf("VeloCore"), otherExternalFuns().keys)
+    @Test fun noExternalFunIsOutsideTheHeldObjects() {
+        // The objects are found by their `*Native` name, and `VeloCore` by its own: an `external fun` in an object
+        // named otherwise would go unread, and the failure names it.
+        assertTrue(
+            "an object with external funs that is neither a `*Native` nor `VeloCore`: ${otherExternalFuns().keys}",
+            otherExternalFuns().isEmpty(),
+        )
     }
 
     @Test fun theReaderHoldsWhatItReads() {
@@ -86,15 +92,22 @@ class NativeSignaturesTest {
         assertEquals(setOf("three"), commented.getValue("FooNative").keys)
         val unread = runCatching { zigExports("export fn Java_io_github_yhzion_velo_FooNative_odd(_: Env, _: c.jclass) callconv(.c) !void {") }
         assertTrue("an export in a shape the pattern does not read fails", unread.isFailure)
-        // An export of an object with no external funs is a problem; `VeloCore`'s own prefix is not read.
+        // An export of an object with no external funs is a problem; `VeloCore`'s are read under its own name.
         val stray = zigExports(
             """
             export fn Java_io_github_yhzion_velo_BarNative_x(_: Env, _: c.jclass) callconv(.c) void {
-            export fn Java_io_github_yhzion_velo_core_VeloCore_start(_: Env, _: c.jclass) callconv(.c) void {
+            export fn Java_io_github_yhzion_velo_core_VeloCore_start(env: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
             """.trimIndent(),
         )
-        assertEquals(setOf("BarNative"), stray.keys)
-        assertEquals(1, problems(kotlin("one" to one, "two" to two), exports + stray).size)
+        assertEquals(setOf("BarNative", "VeloCore"), stray.keys)
+        assertEquals(2, problems(kotlin("one" to one, "two" to two), exports + stray).size)
+        // `VeloCore.start` matches by name, types in order and return, though its export spells the parameter
+        // otherwise than the Kotlin name in snake_case: the names are outside its check.
+        val core = mapOf("VeloCore" to mapOf("start" to Signature(listOf("core" to "jlong"), "void")))
+        assertEquals(
+            listOf("BarNative: export fns ([x]) and no object with external funs"),
+            problems(kotlin("one" to one, "two" to two) + core, exports + stray),
+        )
 
         // A shape of `external fun` the pattern cannot read fails the file it is in, in any spacing.
         fun read(source: String) = runCatching { readKotlin("Fixture.kt", source, mutableMapOf(), mutableMapOf()) }
@@ -120,23 +133,27 @@ class NativeSignaturesTest {
                     problems += "$where: the parameter types in order, zig ${z.params.map { it.second }} kotlin ${k.params.map { it.second }}"
                 }
                 if (z.returns != k.returns) problems += "$where: the return type, zig ${z.returns} kotlin ${k.returns}"
-                val zigNames = z.params.map { it.first }
-                val kotlinNames = k.params.map { RENAMED["$where.${it.first}"] ?: snakeCase(it.first) }
-                if (zigNames != kotlinNames) problems += "$where: the parameter names in order, zig $zigNames kotlin $kotlinNames"
+                // `VeloCore`'s exports name their parameters after the core's own, not the Kotlin snake_case
+                // (`core: Long` is `handle: c.jlong`): its names are outside this check.
+                if (obj != VELO_CORE) {
+                    val zigNames = z.params.map { it.first }
+                    val kotlinNames = k.params.map { RENAMED["$where.${it.first}"] ?: snakeCase(it.first) }
+                    if (zigNames != kotlinNames) problems += "$where: the parameter names in order, zig $zigNames kotlin $kotlinNames"
+                }
             }
         }
         return problems
     }
 
-    /** Each `*Native` object found in the app's sources, with its `external fun`s by name. */
+    /** Each held object (a `*Native`, or `VeloCore`) found in the app's sources, with its `external fun`s by name. */
     private fun kotlinObjects() = scan().first.filterValues { it.isNotEmpty() }
 
-    /** The `external fun`s of every object, class or interface not named `*Native`, counted by its name. */
+    /** The `external fun`s of every object, class or interface not named `*Native` or `VeloCore`, counted by its name. */
     private fun otherExternalFuns() = scan().second
 
     /**
-     * Every `external fun` in the app's sources goes to the declaration that holds it: a `*Native` object gets its
-     * signatures read, any other is counted, so that none is passed by unseen.
+     * Every `external fun` in the app's sources goes to the declaration that holds it: a `*Native` object or
+     * `VeloCore` gets its signatures read, any other is counted, so that none is passed by unseen.
      */
     private fun scan(): Pair<Map<String, Map<String, Signature>>, Map<String, Int>> {
         val dir = listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
@@ -161,11 +178,13 @@ class NativeSignaturesTest {
             val found = Regex("""\bexternal\s+fun\s+(\w+)\(([^)]*)\)(?:\s*:\s*([\w<>?]+))?""").findAll(body).toList()
             read += found.size
             if (found.isEmpty()) continue
-            if (!name.endsWith("Native")) {
+            if (!name.endsWith("Native") && name != VELO_CORE) {
                 others[name] = (others[name] ?: 0) + found.size
                 continue
             }
-            assertEquals("$fileName: $name is in the package its exports name", PACKAGE, pkg)
+            // The exports spell the package in the JNI name: `io.github.yhzion.velo` for a `*Native`,
+            // `io.github.yhzion.velo.core` for `VeloCore`.
+            assertEquals("$fileName: $name is in the package its exports name", if (name == VELO_CORE) VELO_CORE_PACKAGE else PACKAGE, pkg)
             val funs = objects.getOrPut(name) { mutableMapOf() }
             for (m in found) {
                 val params = m.groupValues[2].split(',').map(String::trim).filter(String::isNotEmpty).map {
@@ -188,17 +207,19 @@ class NativeSignaturesTest {
         // An export in a shape the pattern does not read would drop out unseen: each one is counted apart from it.
         assertEquals("every export fn is read", Regex("""export\s+fn\s+$EXPORT_PREFIX""").findAll(text).count(), matches.size)
         for (m in matches) {
-            // `VeloCore`'s exports (`..._core_VeloCore_*`) are outside #623.
-            if (m.groupValues[1] == "core" && m.groupValues[2].startsWith("VeloCore_")) continue
+            // `VeloCore`'s exports carry its package in the JNI name (`..._core_VeloCore_<fun>`); a `*Native`
+            // object lives in `io.github.yhzion.velo` and the first part is the object's own name.
+            val obj = if (m.groupValues[1] == "core" && m.groupValues[2].startsWith("VeloCore_")) VELO_CORE else m.groupValues[1]
+            val name = if (obj == VELO_CORE) m.groupValues[2].removePrefix("VeloCore_") else m.groupValues[2]
             val params = m.groupValues[3].split(',').map(String::trim).filter(String::isNotEmpty).map {
                 it.substringBefore(':').trim() to it.substringAfter(':').trim().removePrefix("c.")
             }
-            assertTrue("${m.groupValues[1]}.${m.groupValues[2]} takes the JNIEnv and the class first", params.size >= 2)
+            assertTrue("$obj.$name takes the JNIEnv and the class first", params.size >= 2)
             // The rail's file leaves the two it never reads as `Unused`; an `object` is static, so the second is the class.
-            assertTrue("${m.groupValues[1]}.${m.groupValues[2]}: the JNIEnv, not ${params[0].second}", params[0].second in listOf("Env", "Unused"))
-            assertTrue("${m.groupValues[1]}.${m.groupValues[2]}: the class, not ${params[1].second}", params[1].second in listOf("jclass", "Unused"))
-            val funs = objects.getOrPut(m.groupValues[1]) { mutableMapOf() }
-            assertTrue("${m.groupValues[1]}.${m.groupValues[2]} is exported once", funs.put(m.groupValues[2], Signature(params.drop(2), m.groupValues[4].removePrefix("c."))) == null)
+            assertTrue("$obj.$name: the JNIEnv, not ${params[0].second}", params[0].second in listOf("Env", "Unused"))
+            assertTrue("$obj.$name: the class, not ${params[1].second}", params[1].second in listOf("jclass", "Unused"))
+            val funs = objects.getOrPut(obj) { mutableMapOf() }
+            assertTrue("$obj.$name is exported once", funs.put(name, Signature(params.drop(2), m.groupValues[4].removePrefix("c."))) == null)
         }
         return objects
     }
@@ -230,9 +251,11 @@ class NativeSignaturesTest {
     ).joinToString("\n") { (fromApp, fromRoot) -> listOf(File(fromApp), File(fromRoot)).first { it.isFile }.readText() }
 
     private companion object {
-        /** The ten that had a test of their own (#545 to #620) and the seven that had none (#623). */
-        const val MIN_OBJECTS = 17
+        /** The ten that had a test of their own (#545 to #620), the seven that had none (#623) and `VeloCore` (#305). */
+        const val MIN_OBJECTS = 18
         const val PACKAGE = "io.github.yhzion.velo"
+        const val VELO_CORE = "VeloCore"
+        const val VELO_CORE_PACKAGE = "io.github.yhzion.velo.core"
         const val EXPORT_PREFIX = "Java_io_github_yhzion_velo_"
         val PRIMITIVES = mapOf("Int" to "jint", "Long" to "jlong", "Float" to "jfloat", "Double" to "jdouble", "Boolean" to "jboolean")
 
