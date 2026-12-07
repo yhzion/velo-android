@@ -16549,7 +16549,7 @@ const UrlTaker = struct {
 };
 
 /// A core that shows `session:a` with the terminal `block:t`, whose host takes links. With
-/// `on` the person turned remote control on.
+/// `on` the person turned Links and questions from Rex on for this remote.
 fn withUrlTaker(recorder: *Recorder, on: bool) !*Core {
     UrlTaker.reset();
     const core = try withTerminal(recorder, me);

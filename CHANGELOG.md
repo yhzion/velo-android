@@ -10,7 +10,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Changed
 
-- The switch in Settings › Remotes is gone: each remote's details has Links and questions from Rex, off by default, links and questions alike. A remote saved while it was on is turned on at the update.
+- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ## 2.32.0 - 2026-12-07
 
