@@ -70,12 +70,13 @@ fun switchedSession(arranged: String?, askedFrom: String?, session: String?): Bo
 fun closesAfterFlight(allAway: Boolean, strip: Boolean): Boolean = allAway && !strip
 
 /**
- * Whether the row the open overview waits for has come, so that it drops in: it has tabs, and it
- * is the [awaited] session's. That is any session after a switch on one remote (null), and only
+ * Whether the row the open overview waits for has come, so that it drops in: it has tabs — or the
+ * session shown is known to have none and its row is its New Tab card ([withoutTabs], #520) — and
+ * it is the [awaited] session's. That is any session after a switch on one remote (null), and only
  * the chosen one after a switch of remote, whose old session may show first (#236).
  */
-fun rowArrived(awaited: String?, session: String?, row: List<String>): Boolean =
-    row.isNotEmpty() && (awaited == null || session == awaited)
+fun rowArrived(awaited: String?, session: String?, row: List<String>, withoutTabs: Boolean = false): Boolean =
+    (row.isNotEmpty() || withoutTabs) && (awaited == null || session == awaited)
 
 /** How far up a row is drawn that has [drop] of its way in still to go (1 just shown, 0 in place), in px. */
 fun dropOffset(drop: Float, stage: Stage): Float = -drop * stage.height * DROP_SHARE
@@ -944,11 +945,14 @@ fun rowSlots(tabs: List<String>, closing: Set<String>): Map<String, Int> {
 
 /**
  * The place of the card the row is built around ([anchor]), in the row without the tabs [closing]:
- * a closing tab hands it to the card after it, or to the one before when it was the last.
+ * a closing tab hands it to the card after it, or to the one before when it was the last. Null
+ * [anchor]: no tab of the row is the one shown (a session without a tab), and the row is built
+ * around its first place, the New Tab card's (#520).
  */
-fun rowAnchor(tabs: List<String>, closing: Set<String>, anchor: String): Int {
+fun rowAnchor(tabs: List<String>, closing: Set<String>, anchor: String?): Int {
     val count = tabs.count { it !in closing }
-    return (rowSlots(tabs, closing)[anchor] ?: 0).coerceAtMost(count - 1).coerceAtLeast(0)
+    val at = anchor?.let { rowSlots(tabs, closing)[it] }
+    return (at ?: 0).coerceAtMost(count - 1).coerceAtLeast(0)
 }
 
 /**

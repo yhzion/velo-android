@@ -69,7 +69,7 @@ private enum class EmptyPanes { Loading, NoTabs, NoneChosen, NoSessions }
 private fun emptyPanes(state: UiState): EmptyPanes {
     // Sessions listed and none selected: the attach was refused, or the remote is parked.
     val session = state.session ?: return if (state.sessions.isEmpty()) EmptyPanes.NoSessions else EmptyPanes.NoneChosen
-    val known = state.windows.isNotEmpty() || state.sessions.firstOrNull { it.id == session }?.tabs?.isEmpty() == true
+    val known = state.windows.isNotEmpty() || sessionWithoutTabs(state, session)
     return if (known) EmptyPanes.NoTabs else EmptyPanes.Loading
 }
 

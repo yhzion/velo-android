@@ -369,18 +369,20 @@ internal fun WorkspaceFrame(
             }
         }
     }) {
-        val window = panes.windows.single { it.id == basis.shown }
-        val focused = window.layout!!.blocks().first()
+        // The overview of a session without a tab (#520) draws over a pane area with no window: the rail's Pane menu,
+        // which needs a focused pane, is off then, as the workspace's is.
+        val window = panes.windows.firstOrNull { it.id == basis.shown }
+        val focused = window?.let { it.layout!!.blocks().first() }
         RailColumn("9:41", BatteryState(80, charging = true, powerSave = false), DeviceNetwork.Wifi,
             connectionMark(if (down) "error" else "connected", removed = false), Host,
-            failure = if (down) DownFailure else null, keyboard = false, onReconnect = {}, menuEnabled = true,
+            failure = if (down) DownFailure else null, keyboard = false, onReconnect = {}, menuEnabled = focused != null,
             fix = if (down) DownFix else null, onCopyCommand = {},
             overviewOpen = overviewOpen,
             sidebarOpen = sidebar != null, keepScreenOn = false, onKeepScreenOn = {},
             keyboardAvailable = true, onMenu = { menuOpen = true }, onKeyboard = {}, onSidebar = {}, onOverview = {},
             // The focused pane's menu, as the workspace hands the rail: its Compose opens the dialog below.
             menu = {
-                PaneMenu(window, focused, onDismiss = { menuOpen = false }, conn = conn, onAutoSplit = {}, onFind = {}, onNotifications = {},
+                if (window != null && focused != null) PaneMenu(window, focused, onDismiss = { menuOpen = false }, conn = conn, onAutoSplit = {}, onFind = {}, onNotifications = {},
                     onCopyMode = {},
                     onClose = {}, onCloseOthers = { _, _ -> }, onCompose = { session, block -> composer = ComposerTarget(conn, session, block, 1L, composerTargetLabel(Host, panes)) },
                     showing = { it }, expanded = menuOpen, onMoveToTab = {}, onMoveToNewTab = {}, onForwardPort = {})

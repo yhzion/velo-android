@@ -32,10 +32,15 @@ import io.github.yhzion.velo.core.TabInfo
 import io.github.yhzion.velo.core.UiState
 import io.github.yhzion.velo.core.WindowInfo
 import io.github.yhzion.velo.ui.ActivityReadState
+import io.github.yhzion.velo.ui.FakeGlobalTabRules
+import io.github.yhzion.velo.ui.GlobalOrder
+import io.github.yhzion.velo.ui.GlobalSlot
+import io.github.yhzion.velo.ui.GlobalSource
 import io.github.yhzion.velo.ui.KeyboardPanePicker
 import io.github.yhzion.velo.ui.MoveNotice
 import io.github.yhzion.velo.ui.MovePlace
 import io.github.yhzion.velo.ui.moveNoticeAfter
+import io.github.yhzion.velo.ui.OtherCard
 import io.github.yhzion.velo.ui.OverviewCarry
 import io.github.yhzion.velo.ui.OverviewState
 import io.github.yhzion.velo.ui.PaneCaption
@@ -45,6 +50,7 @@ import io.github.yhzion.velo.ui.paneRow
 import io.github.yhzion.velo.ui.railPage
 import io.github.yhzion.velo.ui.RailScrubber
 import io.github.yhzion.velo.ui.row
+import io.github.yhzion.velo.ui.sessionWithoutTabs
 import io.github.yhzion.velo.ui.shownWindow
 import io.github.yhzion.velo.ui.startPaneMove
 import io.github.yhzion.velo.ui.StripRemote
@@ -89,6 +95,9 @@ val WorkspaceScreenScenes: Map<String, @Composable () -> Unit> = linkedMapOf(
     "workspace-move-undo" to { ScreenScene(SceneView.Moved) },
     "workspace-zoom-covered" to { ScreenScene(SceneView.Covered) },
     "workspace-pane-picker" to { ScreenScene(SceneView.Picker) },
+    // The overview of a session without a tab (#520): its New Tab card is the row's front card, the other sessions'
+    // cards beside it.
+    "workspace-overview-empty" to { EmptyOverviewScene() },
     // The rail's window wheel boards (#297, #299): the drum of the Drum board's tabs, with the rail on the right, and
     // mirrored with the rail on the left, the side the rail rules give ([SceneRail]).
     "workspace-wheel-right" to { ScreenScene(SceneView.Drum, rail = RightRail, drumTabs = true) },
@@ -317,16 +326,80 @@ private fun withTabs(state: UiState, count: Int, now: Long): UiState {
 /**
  * The overview's stage ([TabStage]) as the workspace draws it in the pane area, on the core's state of [conn], as a row or
  * as a [grid]: its strip has [state]'s sessions and build-server's ([rememberSceneStrip]). A tap or a move sends nothing.
+ * A session whose tabs are known and empty has its stage too (#520): it draws without a shown tab, its New Tab card the
+ * row's front one.
  */
 @Composable
 private fun SceneStage(conn: HostConnection, overview: OverviewState, state: UiState, grid: Boolean, railOnLeft: Boolean = false) {
     val live = conn.state
-    val selected = live.windows.firstOrNull { it.id == live.window } ?: return
+    val selected = live.windows.firstOrNull { it.id == live.window }
+    if (selected == null && !sessionWithoutTabs(live, live.session)) return
     val context = LocalContext.current
     val input = remember(context) { TerminalInputView(context) }
     TabStage(conn, live, selected, overview, live.focused, VeloTheme.sizes.gap, VeloTheme.radii.pane, input, controls = true, haptics = false,
         handles = null, strip = rememberSceneStrip(state), onFocus = {}, onDismiss = {}, onMoved = { _, _, _ -> }, grid = grid, fontSize = 13f,
         railOnLeft = railOnLeft)
+}
+
+/**
+ * The overview open on a session whose tabs are known and empty (#520): the row's front card is that session's New Tab
+ * card (D5), and the cards of the session beside it, which has tabs, stand after it. The pane area's own words for the
+ * empty session gave way to the row, as they do in the workspace.
+ */
+@Composable
+private fun EmptyOverviewScene() = SceneLayer {
+    VeloTheme(UiSize.Medium) {
+        val basis = rememberSceneBasis(sidebar = null)
+        // The agents session shown with no tab, its tabs known and empty; the dev session keeps its tabs.
+        val empty = remember(basis) {
+            basis.state.copy(sessions = basis.state.sessions.map { s -> if (s.id == Agents) s.copy(tabs = emptyList()) else s },
+                windows = emptyList(), window = null, focused = null)
+        }
+        val conn = rememberFakeConnection(empty)
+        // The row of every tab, as the workspace's is: the sessions of this remote in order, the shown place the empty
+        // session's New Tab card (D5). No card asks for streams here: the tiles are what the screen shows.
+        val rules = remember { FakeGlobalTabRules(wants = { _, _, _ -> false }) }
+        val global = remember(empty, rules) {
+            val slots = empty.sessions.mapIndexed { group, s ->
+                (s.tabs.orEmpty().map { it.id } + null).map { GlobalSlot("remote:studio", s.id, it, group) }
+            }
+            rules.order = GlobalOrder(slots.flatten(), shown = 0)
+            GlobalSource(
+                rules = rules, order = { rules.order }, active = { "remote:studio" },
+                card = card@{ slot ->
+                    val session = empty.sessions.firstOrNull { it.id == slot.session } ?: return@card null
+                    val row = slot.tab?.let { tabOf(empty, slot.session, it) ?: return@card null }
+                    OtherCard(row, connected = true, ActivityReadState(), remote = Host, session = session.label, conn = conn)
+                },
+                elsewhere = { _, _ -> false },
+            )
+        }
+        val overview = rememberOverviewState(conn, remember { OverviewCarry() }, global) {}
+        // Opened once the empty session's stage is drawn, as a person or a screen reader opens it (#520): the row has
+        // no tab of its own, so the stage, not the tabs, is what the scene waits for.
+        LaunchedEffect(conn) {
+            snapshotFlow { conn.connected }.first { it }
+            repeat(240) { if (overview.stage == null) withFrameNanos {} }
+            check(overview.stage != null) { "The stage of the session without a tab did not come" }
+            overview.open()
+        }
+        WorkspaceFrame(basis, sidebar = null, empty, conn, down = false, paneMenu = false, overviewOpen = overview.showing && !overview.wheel,
+            page = null, railOnLeft = false,
+            paneArea = {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (conn.connected) SceneStage(conn, overview, empty, grid = false)
+                }
+            },
+            caption = { modifier -> PaneCaption(null, connected = true, basis.readState, host = Host, modifier = modifier) },
+            strip = {
+                val windows = wheelWindows(conn.state, conn.activityReadState, conn.connected)
+                RailScrubber(windows, shown = windows.indexOfFirst { it.id == empty.window }, scrolls = !overview.showing,
+                    turns = conn.connected && !overview.showing && overview.paneMove == null && !overview.pinching, haptics = false,
+                    pane = { null }, touchEpoch = { 0 }, pressed = { false },
+                    onScroll = { _, _ -> false }, onOpen = { overview.openWheel()?.let { drumWindows(it, windows) } }, onTurn = overview::turnWheel,
+                    onPick = { overview.pickWheel(it.slot, select = false) }, onSelect = {}, modifier = Modifier.weight(1f))
+            })
+    }
 }
 
 /** The zoomed pane, alone in the pane area: a card with the Pane board's agent text. */

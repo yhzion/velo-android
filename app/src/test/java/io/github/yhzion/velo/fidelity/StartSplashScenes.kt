@@ -30,6 +30,7 @@ internal val StartSceneModels: Map<String, StartCardModel> = linkedMapOf(
     "start-1-wait" to model(StartStep.LogIn(LoginPage), waitingFor = LoginPage),
     "start-2" to model(StartStep.Found, found = BoardComputers, searching = true),
     "start-2-empty" to model(StartStep.Found, note = FoundNote.NothingFound),
+    "start-2-empty-searching" to model(StartStep.Found, note = FoundNote.NothingFound, searching = true),
     "start-3" to model(StartStep.Found, opening = "studio-mac"),
 )
 
