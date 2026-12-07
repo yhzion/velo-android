@@ -223,12 +223,14 @@ internal fun dimsDocked(floats: List<FloatingLayer>, focused: String?): Boolean 
  * [returning]: the blocks of panes that are shown again
  * where they were before the overview ([ReturnMark]). [focusMark]: how strong the focused pane's edge is,
  * read while drawing (it fades as the tab becomes a card). [onFinger] names the pane a finger
- * went down on.
+ * went down on. [covered]: the blocks whose panes a card of another session waits for under their own cover,
+ * the panes that stay keeping what they drew (#532); a pane of the workspace is never covered.
  */
 @Composable
 internal fun WindowPanes(
     conn: HostConnection, window: WindowInfo, focused: String?, gap: Dp, radius: Dp, input: TerminalInputView,
     preview: Boolean, controls: Boolean, haptics: Boolean, handles: PaneHandles?, returning: Set<String>, focusMark: () -> Float, onFinger: (String) -> Unit, onFocus: (String) -> Unit,
+    covered: Set<String> = emptySet(),
 ) {
     // A second finger may land on an AndroidView or a different split. Observe all
     // descendants before dispatch, without consuming their pinch or tab gestures.
@@ -265,14 +267,14 @@ internal fun WindowPanes(
         // read as this scope's state: a tear that begins or ends composes the pane area no more than it did.
         val tiled = if (zoomed == null) window.layout?.blocks().orEmpty() else emptyList()
         Snapshot.withoutReadObservation { tears.seen(tiled) }
-        if (zoomed != null) key(zoomed) { PaneCard(conn, window, zoomed, zoomed == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = false, Modifier.fillMaxSize()) }
+        if (zoomed != null) key(zoomed) { PaneCard(conn, window, zoomed, zoomed == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = false, Modifier.fillMaxSize(), covered = zoomed in covered) }
         else window.layout?.let {
-            // A tiled pane's handle tears it off where its menu offers Float (#573); never in a zoomed tab, which draws no tree.
+            // A tiled pane's handle tears it off its layout where its menu offers Float (#573); never in a zoomed tab, which draws no tree.
             // The tree has the tears whether its handles tear or not: a pane let go off its layout is still waited for
             // when the handles went with the overview, and the divider beside it stays away until then (#597).
             val tearing = handles != null && offersTearOff(floating = false, zoomed = false, preview, controls)
             LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.fillMaxSize(),
-                tears = tears, tearing = tearing)
+                tears = tears, tearing = tearing, covered = covered)
         }
         val floats = drawnFloating(window)
         // A place that was sent is over once the state has its layer elsewhere, or draws it no more (#567).
@@ -296,7 +298,7 @@ internal fun WindowPanes(
                             // The corner grip resizes the layer (#571): on the layer that has the pane that takes the keys, where a move is.
                             val resize = if (move != null && carriesGrip(floats, f, focused)) rememberFloatResize(conn, moves, sizes, f.layer, box, area, multiTouch, haptics) else null
                             PaneCard(conn, window, f.block, f.block == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating = true,
-                                Modifier.floatBox(moves, sizes, f.layer, box, area, f.paneBox), move, resize)
+                                Modifier.floatBox(moves, sizes, f.layer, box, area, f.paneBox), move, resize, covered = f.block in covered)
                         }
                         is FloatTree -> {
                             // The layer's own box (#572): its panes are laid out in it by its tree, with a tiled split's dividers between them,
@@ -310,7 +312,7 @@ internal fun WindowPanes(
                             // the layer's, also while the dividers are gone with the controls, and not the tiled pane's under it.
                             Box(Modifier.floatBox(moves, sizes, d.layer, box, area).pointerInput(Unit) {}) {
                                 LayoutTree(conn, window, d.layout, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus,
-                                    Modifier.fillMaxSize(), floating = true, move = move)
+                                    Modifier.fillMaxSize(), floating = true, move = move, covered = covered)
                                 if (resize != null) PaneGrip(paneLabel(tabBlocks(window), last.block) ?: "Pane", radius, resize)
                             }
                         }
@@ -332,20 +334,20 @@ internal fun WindowPanes(
 private fun LayoutTree(
     conn: HostConnection, window: WindowInfo, node: LayoutNode, multiTouch: IntState, local: MutableMap<Split, Float>, focused: String?, gap: Dp, radius: Dp, input: TerminalInputView,
     preview: Boolean, controls: Boolean, haptics: Boolean, handles: PaneHandles?, returning: Set<String>, focusMark: () -> Float, onFinger: (String) -> Unit, onFocus: (String) -> Unit,
-    modifier: Modifier, floating: Boolean = false, move: PaneHandleMove? = null, tears: FloatTears? = null, tearing: Boolean = false,
+    modifier: Modifier, floating: Boolean = false, move: PaneHandleMove? = null, tears: FloatTears? = null, tearing: Boolean = false, covered: Set<String> = emptySet(),
 ) {
     val leaf = node.block
     if (leaf != null) {
         key(leaf) {
             val tear = if (tears != null && tearing) rememberFloatTear(conn, tears, leaf, gap, multiTouch, haptics) else null
-            PaneCard(conn, window, leaf, leaf == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating, modifier, move, tear = tear)
+            PaneCard(conn, window, leaf, leaf == focused, radius, input, preview, haptics, handles, returning, focusMark, onFinger, onFocus, floating, modifier, move, tear = tear, covered = leaf in covered)
         }
         return
     }
     val a = node.first
     val b = node.second
     if (a == null || b == null) {
-        (a ?: b)?.let { LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, modifier, floating, move, tears, tearing) }
+        (a ?: b)?.let { LayoutTree(conn, window, it, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, modifier, floating, move, tears, tearing, covered) }
         return
     }
     val before = a.lastBlock()
@@ -375,13 +377,13 @@ private fun LayoutTree(
     // so nested splits and narrow or squeezed panes cannot interleave panes or pull a divider out of place (#337).
     BoxWithConstraints(modifier.semantics { isTraversalGroup = true }) {
         if (node.dir == "column") Column(Modifier.fillMaxSize()) {
-            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxWidth().semantics { traversalIndex = 0f }, floating, move, tears, tearing)
+            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxWidth().semantics { traversalIndex = 0f }, floating, move, tears, tearing, covered)
             Spacer(Modifier.height(gap))
-            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxWidth().semantics { traversalIndex = 2f }, floating, move, tears, tearing)
+            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxWidth().semantics { traversalIndex = 2f }, floating, move, tears, tearing, covered)
         } else Row(Modifier.fillMaxSize()) {
-            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxHeight().semantics { traversalIndex = 0f }, floating, move, tears, tearing)
+            LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxHeight().semantics { traversalIndex = 0f }, floating, move, tears, tearing, covered)
             Spacer(Modifier.width(gap))
-            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxHeight().semantics { traversalIndex = 2f }, floating, move, tears, tearing)
+            LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxHeight().semantics { traversalIndex = 2f }, floating, move, tears, tearing, covered)
         }
         // No handle while the panes draw no controls: a drag is a command to a core that is down. Nor beside a pane that
         // is off its layout (#573): once it is let go the server may have floated it, and refuses a resize of two panes
@@ -552,7 +554,7 @@ internal fun inputTargetSaid(label: String, caption: String?): String = if (capt
 private fun PaneCard(
     conn: HostConnection, window: WindowInfo, block: String, focused: Boolean, radius: Dp, input: TerminalInputView,
     preview: Boolean, haptics: Boolean, handles: PaneHandles?, returning: Set<String>, focusMark: () -> Float, onFinger: (String) -> Unit, onFocus: (String) -> Unit,
-    floating: Boolean, modifier: Modifier, move: PaneHandleMove? = null, resize: PaneGripResize? = null, tear: PaneTear? = null,
+    floating: Boolean, modifier: Modifier, move: PaneHandleMove? = null, resize: PaneGripResize? = null, tear: PaneTear? = null, covered: Boolean = false,
 ) {
     val context = LocalContext.current
     val linkTaps = LocalLinkTaps.current
@@ -611,6 +613,10 @@ private fun PaneCard(
             modifier = Modifier.fillMaxSize().semantics { traversalIndex = -1f },
         )
         if (card != null) PaneStillOver(paneView, preview, card)
+        // The pane a card of another session waits for alone stands under this cover (#532): the panes that stay keep
+        // what they drew, and this one shows its screen when its first frame has come. The cover lies over the pane's
+        // view, so its stream draws underneath all the while, and lifts without a view made anew.
+        if (covered) Box(Modifier.matchParentSize().clip(rounded(radius)).background(VeloTheme.surface.glass).testTag("pane-cover-$block"))
         // After the terminal view, so that it lies above it and takes its touches. A preview draws none.
         if (handles != null && !preview) {
             PaneHandle(paneLabel(tabBlocks(window), block) ?: "Pane", haptics, onTap = { handles.onTap(block) }, onLongPress = { handles.onLongPress(block, it) },

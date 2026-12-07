@@ -19,6 +19,6 @@ object GlobalTabsNative {
     @JvmStatic external fun cardWants(onScreen: Boolean, rested: Boolean, wanted: Boolean): Boolean
     /** The code of what that card draws: its tile 0, its tile over its panes 1, its panes 2. */
     @JvmStatic external fun cardFace(wanted: Boolean, ready: Boolean, drawn: Boolean): Int
-    /** One look at that card's panes, as the bits of the core's CardLook: ready 1, drawn 2, fresh 4 (#511). What the card saw between two looks — a pane that came, one made anew, one that lost its screen — is what the look reads (#532). */
+    /** One look at that card's panes, as the bits of the core's CardLook: ready 1, drawn 2, fresh 4 (#511), keeping 8 (#532). What the card saw between two looks — a pane that came, one made anew, one that lost its screen — is what the look reads. */
     @JvmStatic external fun cardLook(was: Int, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean): Int
 }

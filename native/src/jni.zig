@@ -2239,8 +2239,9 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneReady(
 }
 
 /// GlobalTabsNative.cardLook(was: Int, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean): Int
-/// One look at the panes of that card, as the bits of global_tabs.CardLook: ready 1, drawn 2, fresh 4 (#511).
-/// What the card saw between two looks, a pane that came and one that was made anew, is what the look reads (#532).
+/// One look at the panes of that card, as the bits of global_tabs.CardLook: ready 1, drawn 2,
+/// fresh 4 (#511), keeping 8 (#532). What the card saw between two looks — a pane that came, one
+/// made anew, one that lost its screen — is what the look reads.
 export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     _: Env,
     _: c.jclass,
@@ -2251,7 +2252,7 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     lost: c.jboolean,
     advanced: c.jboolean,
 ) callconv(.c) c.jint {
-    const before: global_tabs.CardLook = @bitCast(@as(u8, @truncate(@as(u32, @bitCast(was)) & 7)));
+    const before: global_tabs.CardLook = @bitCast(@as(u8, @truncate(@as(u32, @bitCast(was)) & 15)));
     const look = global_tabs.cardLook(before, all_ready != 0, remade != 0, came != 0, lost != 0, advanced != 0);
     return @as(u8, @bitCast(look));
 }

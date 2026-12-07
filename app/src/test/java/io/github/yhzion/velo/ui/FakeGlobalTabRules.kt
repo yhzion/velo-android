@@ -16,14 +16,16 @@ class FakeGlobalTabRules(
     var faces: (wanted: Boolean, ready: Boolean, drawn: Boolean) -> CardFace = { wanted, ready, drawn ->
         if (!wanted || !ready) CardFace.Tile else if (drawn) CardFace.Panes else CardFace.Covered
     },
-    /** What [cardLook] gives; by default the core's own answer: ready 1, drawn 2, fresh 4. */
+    /** What [cardLook] gives; by default the core's own answer: ready 1, drawn 2, fresh 4, keeping 8. */
     var looks: (was: CardLook, allReady: Boolean, remade: Boolean, came: Boolean, lost: Boolean, advanced: Boolean) -> CardLook =
         { was, allReady, remade, came, lost, advanced ->
             when {
                 !was.ready -> if (allReady) CardLook(1 or 4) else CardLook.None
                 remade -> CardLook(1 or 4)
                 lost -> CardLook.None
-                !allReady || came -> CardLook(1)
+                came -> if (was.drawn) CardLook(1 or 8) else CardLook(1)
+                was.keeping && !advanced -> CardLook(1 or 8)
+                !allReady -> if (advanced) CardLook.None else CardLook(1)
                 else -> CardLook(1 or if (was.drawn || advanced) 2 else 0)
             }
         },
