@@ -77,6 +77,7 @@ class RailStripRoomTest {
     /** The wheel is open, as the workspace knows it from the overview: the keyboard button gives way while it is. */
     private var wheelOpen by mutableStateOf(false)
     private var ground = Color.Transparent
+    private var lens = Color.Transparent
 
     private fun settle() {
         compose.mainClock.advanceTimeBy(500)
@@ -92,6 +93,7 @@ class RailStripRoomTest {
         compose.setContent {
             view = LocalView.current
             ground = VeloTheme.surface.surface
+            lens = VeloTheme.surface.glassSelected
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     // As the workspace keeps clear of the keyboard: its inset is the only one over the hidden bar.
@@ -150,13 +152,37 @@ class RailStripRoomTest {
     /** How far apart two colours are: the largest difference of a channel, of 255. */
     private fun apart(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) * 255f
 
-    /** The strip draws none of the drum at these rows: at its centre, each shows the rail's ground. */
-    private fun assertGroundAt(strip: DpRect, rows: List<Float>) {
+    /** The sampled [rows] in dp, each with its pixel at the strip's centre column; a row outside the strip fails. */
+    private fun stripPixels(rows: List<Float>): List<Pair<Float, Color>> {
         val map = compose.onNodeWithTag("rail-strip", useUnmergedTree = true).captureToImage().toPixelMap()
-        for (row in rows) {
-            val at = map[map.width / 2, (row * compose.density.density).toInt().coerceIn(0, map.height - 1)]
+        return rows.map { row ->
+            val y = (row * compose.density.density).toInt()
+            assertTrue("the row $row is outside the strip's ${map.height}px", y in 0 until map.height)
+            row to map[map.width / 2, y]
+        }
+    }
+
+    /** The strip draws none of the drum at these rows: at its centre, each shows the rail's ground. */
+    private fun assertGroundAt(rows: List<Float>) {
+        for ((row, at) in stripPixels(rows)) {
             assertTrue("the strip's row $row should be the ground $ground, drawn $at", apart(at, ground) <= 12f)
         }
+    }
+
+    /** The strip draws its drum at [row]: at its centre, the pixel differs from the ground by more than a tolerance of the ground. */
+    private fun assertDrumAt(row: Float) {
+        val (_, at) = stripPixels(listOf(row)).first()
+        assertTrue("the strip's row $row should be drum, not the ground $ground, drawn $at", apart(at, ground) > 12f)
+    }
+
+    /**
+     * The strip draws the front title's tile at [row], over the lens that is drawn behind it: the pixel differs
+     * from the ground and from the bare lens glass by more than a tolerance of either.
+     */
+    private fun assertTileAt(row: Float) {
+        val (_, at) = stripPixels(listOf(row)).first()
+        assertTrue("the strip's row $row should be the tile, not the ground $ground or the lens $lens, drawn $at",
+            apart(at, ground) > 12f && apart(at, lens) > 12f)
     }
 
     /** The drum's front title stands inside the strip's bounds: nothing of it is cut by the strip's clip. */
@@ -191,7 +217,7 @@ class RailStripRoomTest {
         assertTrue("the strip should grow to about 53 with the button gone, $grown", grown in 50f..56f)
         // The drum stands where it was pressed, above the strip's top: the rows its lens and its next title would
         // cover show the rail's ground.
-        assertGroundAt(bounds("rail-strip"), listOf(5f, 15f, 30f, 45f))
+        assertGroundAt(listOf(5f, 15f, 30f, 45f))
         assertButtonsUnmoved(before)
         letGo()
         assertTrue("the keyboard button comes back with the wheel closed", titles("rail-keyboard").isNotEmpty())
@@ -210,6 +236,12 @@ class RailStripRoomTest {
         val grown = height(bounds("rail-strip"))
         assertTrue("the strip should grow to about 379 with the button gone, $grown", grown in 374f..384f)
         assertFrontTitleInsideTheStrip()
+        // The drum is drawn, not only composed: a row through the tile's face and a row through the lens above it
+        // differ from the ground — the counterpart of the ground asserts on the short strips. Both rows are taken
+        // from the tile's bounds as the wheel holds, for the strip and the drum have grown by then.
+        val tileCentre = ((bounds("wheel-title-c-tile").top + bounds("wheel-title-c-tile").bottom) / 2 - bounds("rail-strip").top).value
+        assertDrumAt(tileCentre - 14f)
+        assertTileAt(tileCentre)
         assertButtonsUnmoved(before)
         letGo()
         assertEquals(listOf("c"), picked.map { it.id })
@@ -227,7 +259,7 @@ class RailStripRoomTest {
         holdWheel()
         assertTrue("with the keyboard up the rail keeps its keyboard button", titles("rail-keyboard").isNotEmpty())
         assertEquals("the strip keeps its room while the wheel is held", height(strip), height(bounds("rail-strip")), 0.6f)
-        assertGroundAt(bounds("rail-strip"), listOf(3f, 10f, 22f, 40f, 50f))
+        assertGroundAt(listOf(3f, 10f, 22f, 40f, 50f))
         assertButtonsUnmoved(before)
         letGo()
         assertEquals(listOf("c"), picked.map { it.id })
@@ -262,7 +294,7 @@ class RailStripRoomTest {
         // The drum's middle was pressed at about 8 dp of a 42 strip: the front title would stand -17..33, the lens
         // -21..37, and the divider under the front title kept to the lens's edge, at about 38-40 - those rows show
         // the rail's ground.
-        assertGroundAt(bounds("rail-strip"), listOf(3f, 10f, 22f, 32f, 33f, 39f))
+        assertGroundAt(listOf(3f, 10f, 22f, 32f, 33f, 39f))
         assertButtonsUnmoved(before)
         letGo()
         assertEquals(listOf("c"), picked.map { it.id })
