@@ -679,9 +679,10 @@ class OverviewGlobalGridTest {
 
     /**
      * New Tab answered after its wait ended, in a grid of one column (#529): the late tab is still this overview's
-     * own, and the overview closes into it from where the New Tab card was tapped, as into a timely one.
+     * own — it stands in where the New Tab card was tapped, as a timely one does — and the overview stays open, the
+     * tab come to the middle as the end screen always was. Nothing is closed into the answer, and nothing is sent.
      */
-    @Test fun aNewTabAnsweredAfterTheWaitClosesIntoItFromWhereItWasTapped() {
+    @Test fun aNewTabAnsweredAfterTheWaitStandsWhereItWasTappedAndKeepsTheOverviewOpen() {
         val order = orderOf(a, b, this.c, shown = 1)
         val c = stage(order, fontSize = 9f)
         assertEquals("one column", 1, measures().grid!!.columns)
@@ -699,7 +700,7 @@ class OverviewGlobalGridTest {
             c.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = more.map { tab(it, shown = it == "a3") }), sessionB), windows = more.map(::window),
                 window = "a3", focused = "block:a3"))
         }
-        // The frame the new tab comes in, and the next, as the overview closes on it.
+        // The frame the new tab comes in: it grows from where the New Tab card was tapped.
         repeat(3) {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
@@ -708,7 +709,74 @@ class OverviewGlobalGridTest {
         assertEquals("a3 came", 3, overview.tabs.size)
         compose.mainClock.autoAdvance = true
         settle(1_500)
-        assertEquals("the overview closed on a3", 0f, overview.progress, 0f)
+        assertEquals("the overview stays open", 1f, overview.progress, 0f)
+        assertEquals("a3 stands in the middle", 0f, away(overview.rowAnchor()), 0.5f)
+        assertEquals("nothing was sent", emptyList<String>(), sent("selectWindow"))
+    }
+
+    /**
+     * A card drag begun after the wait's end (#529): a late answer neither closes the overview nor cancels the
+     * drag — the card goes back only by the user's own hand, and the tab still stands where it was tapped.
+     */
+    @Test fun aLateNewTabAnswerNeitherClosesTheOverviewNorCancelsACardDrag() {
+        val order = orderOf(a, b, this.c, shown = 1)
+        val c = stage(order, fontSize = 9f)
+        assertEquals("one column", 1, measures().grid!!.columns)
+        tapCard(2)
+        // The wait ends with no tab.
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.waitForIdle()
+        // The tap centred the New Tab card, whose line is a card's height down; a2's card is centred for the finger.
+        compose.runOnIdle { overview.scrollBy(away(1)) }
+        settle()
+        // A finger picks a2's card up.
+        val at = box(1)
+        val node = compose.onNodeWithTag("overview-stage")
+        node.performTouchInput { down(Offset((at.left + at.right) / 2, (at.top + at.bottom) / 2)) }
+        compose.mainClock.advanceTimeBy(900)
+        compose.waitForIdle()
+        assertEquals("the card is picked up", "a2", overview.tabDrag?.id)
+        // Then the server answers late, with the tab shown to this client.
+        val more = listOf("a1", "a2", "a3")
+        live = GlobalOrder(order.slots.flatMap { s -> if (s.session == "a" && s.tab == null) listOf(GlobalSlot("r1", "a", "a3", s.group), s) else listOf(s) }, order.shown)
+        compose.runOnIdle {
+            c.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = more.map { tab(it, shown = it == "a3") }), sessionB), windows = more.map(::window),
+                window = "a3", focused = "block:a3"))
+        }
+        settle(1_500)
+        assertEquals("a3 came", 3, overview.tabs.size)
+        assertEquals("the drag is not cancelled", "a2", overview.tabDrag?.id)
+        assertEquals("the overview stays open", 1f, overview.progress, 0f)
+        assertEquals("nothing was sent", emptyList<String>(), sent("selectWindow"))
+        node.performTouchInput { up() }
+        settle()
+    }
+
+    /**
+     * A tab another device made in the session New Tab waits in (#529), shown to this client later while the wait
+     * still runs — the tab shown closing, say — is not taken for the answer: the overview stays open, and the row
+     * goes to the tab shown as for any change from elsewhere.
+     */
+    @Test fun aTabMadeElsewhereShownLaterIsNotTakenAsTheNewTabsAnswer() {
+        val c = stage(all, fontSize = 9f)
+        assertEquals("one column", 1, measures().grid!!.columns)
+        compose.runOnIdle { overview.newTab() }
+        assertEquals(1, sent("newWindow").size)
+        // While the wait runs, another device makes a tab in the shown session; the server does not show it here.
+        val x = tab("x")
+        live = orderOf(Triple("r1", "a", listOf("a1", "a2", "x")), b, this.c, shown = 1)
+        compose.runOnIdle { c.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = listOf(tab("a1"), tab("a2", shown = true), x)), sessionB),
+            windows = listOf(window("a1"), window("a2"), window("x")), window = "a2", focused = "block:a2")) }
+        settle()
+        assertEquals("x is in the grid", "x", overview.slotAt(2)?.tab)
+        // Still within the wait, the tab shown closes elsewhere and the server shows x instead.
+        live = orderOf(Triple("r1", "a", listOf("a1", "x")), b, this.c, shown = 1)
+        compose.runOnIdle { c.publish(onA.copy(sessions = listOf(sessionA.copy(tabs = listOf(tab("a1"), x.copy(active = true))), sessionB),
+            windows = listOf(window("a1"), window("x")), window = "x", focused = "block:x")) }
+        settle(2_500)
+        assertEquals("the overview stays open", 1f, overview.progress, 0f)
+        assertEquals("the row was thrown to x, the tab shown now", 0f, away(overview.rowAnchor()), 0.5f)
+        assertEquals("nothing was sent", emptyList<String>(), sent("selectWindow"))
     }
 
     /**
@@ -722,10 +790,12 @@ class OverviewGlobalGridTest {
         tapCard(5)
         assertEquals(listOf("""{"op":"newWindow","session":"b"}"""), sent("newWindow"))
         val tapped = box(5).top
+        // The switch's row drops in, and the tab comes, within the wait for the tab: the publishes are idled, not
+        // settled, so the clock spends no more than the motions themselves.
         // The session switch comes first: b's cards are the row's own, where they stood.
         live = orderOf(a, b, this.c, shown = 3)
         compose.runOnIdle { c.publish(onB("b1")) }
-        settle()
+        compose.waitForIdle()
         assertEquals("the overview stays open on b", 1f, overview.progress, 0f)
         assertEquals("b1 is the row's own first place", "b", overview.places.session)
         assertEquals("b's New Tab card stands where it stood", tapped, box(2).top, 0.5f)
@@ -735,6 +805,7 @@ class OverviewGlobalGridTest {
         }, 5)
         compose.runOnIdle { c.publish(onB("b3").copy(sessions = listOf(sessionA, sessionB.copy(tabs = listOf(tab("b1"), tab("b2"), tab("b3", shown = true)))),
             windows = listOf(window("b1"), window("b2"), window("b3")))) }
+        compose.waitForIdle()
         settle(1_500)
         assertEquals("closed into the new tab", 0f, overview.progress, 0f)
         assertEquals("nothing more was sent", 1, ShadowVeloCore.commands.size)

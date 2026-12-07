@@ -1149,8 +1149,11 @@ internal class OverviewState(
     }
 
     /**
-     * New Tab was tapped (#230): the session's tabs then and the session, until the new one is selected or the row is
-     * left. They stay past the wait's end (#529): a tab the server answers late is still this overview's own.
+     * New Tab was tapped (#230): the session's tabs then and the session. The pair goes when the new tab is selected
+     * (the overview closes into it while it is waited for, #529; after the wait, the tracking only ends), when the
+     * overview closes, when the row is left (another session shown, or a new session made), when a card of another
+     * session is landed on, when the overview leaves for another remote, and when New Tab is tapped anew, which arms
+     * a fresh pair. They stay past the wait's end (#529): a tab the server answers late is still this overview's own.
      */
     private var newTabFrom: Set<String>? = null
     private var newTabSession: String? = null
@@ -1189,8 +1192,9 @@ internal class OverviewState(
             delay(NEW_TAB_WAIT_MS - NEW_TAB_BUSY_MS)
             // No new tab came in time: the card stops saying it waits, and nothing is picked (#230). The tabs New Tab
             // was asked among stay (#529): the tab is still this overview's own when the server answers late, and it
-            // is closed into as the timely one is, instead of being thrown a line down as a change from elsewhere.
-            // The wait itself is over: New Tab can be tapped anew.
+            // stands where the New Tab card was tapped instead of coming in as a change from elsewhere. The overview
+            // stays open either way: nothing is waited for any more, so a late answer closes nothing and cancels no
+            // drag ([selected]). The wait itself is over: New Tab can be tapped anew.
             addingTab = false
             addingIn = null
         }
@@ -1682,14 +1686,20 @@ internal class OverviewState(
      * Whether the shown session's tabs, [arrangedRow] then and [row] now, changed by this overview's own hand (#509): a
      * card it closed or brought back ([closing]), or the new tab its New Tab waited for ([newTabFrom]) — taken as made
      * here only when the server shows it to this client ([conn.state.window], which the core makes with
-     * `"focus":true`); a tab another device made in the session meanwhile is not this overview's doing (#529).
+     * `"focus":true`); a tab another device made in the session meanwhile is not this overview's doing (#529). Such a
+     * tab is recorded among [newTabFrom] as it is seen (#529): the server showing it later — the tab shown closing,
+     * say — is then no more taken for the answer to this New Tab.
      */
     private fun changedHere(session: String?, row: List<String>): Boolean {
         if (row == arrangedRow) return false
         val came = row.filter { it !in arrangedRow }
         val went = arrangedRow.filter { it !in row }
         val from = newTabFrom
-        if (from != null && newTabSession == session && came.any { it !in from && it == conn.state.window }) return true
+        if (from != null && newTabSession == session) {
+            val strangers = came.filter { it !in from && it != conn.state.window }
+            if (strangers.isNotEmpty()) newTabFrom = from + strangers
+            if (came.any { it !in from && it == conn.state.window }) return true
+        }
         val closingNow = closing.keys
         return (came + went).any { it in closingNow || it in arrangedClosing }
     }
@@ -2028,15 +2038,22 @@ internal class OverviewState(
             close()
             return
         }
-        // The server selected the tab New Tab asked for, now in the new-tab card's place: the overview
-        // closes into it from there. The server selected it already, so nothing is sent.
+        // The server selected the tab New Tab asked for, now in the new-tab card's place: while the answer is waited
+        // for, the overview closes into it from there. The server selected it already, so nothing is sent.
         if (id != null && opensNewTab(newTabFrom, newTabSession, conn.state.session, id) && id in tabs) {
+            val waited = newTabMotion?.isActive == true
             endNewTab()
-            hold()
-            rebase(id)
-            onPick(id)
-            close()
-            return
+            if (waited) {
+                hold()
+                rebase(id)
+                onPick(id)
+                close()
+                return
+            }
+            // Answered after the wait's end (#529): the tab is this overview's own still — it stood in where the
+            // New Tab card was tapped ([changedHere] slid the cards for it) — but nothing is waited for any more,
+            // so the overview stays open and no card drag is cancelled; the row goes to the tab shown as for any
+            // change from elsewhere, below.
         }
         // The tab the row came to rest on, on another remote (#523): its card is in the middle already.
         val landedOn = arrivedTab
