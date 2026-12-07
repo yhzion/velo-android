@@ -944,11 +944,14 @@ fun rowSlots(tabs: List<String>, closing: Set<String>): Map<String, Int> {
 
 /**
  * The place of the card the row is built around ([anchor]), in the row without the tabs [closing]:
- * a closing tab hands it to the card after it, or to the one before when it was the last.
+ * a closing tab hands it to the card after it, or to the one before when it was the last. Null
+ * [anchor]: no tab of the row is the one shown (a session without a tab), and the row is built
+ * around its first place, the New Tab card's (#520).
  */
-fun rowAnchor(tabs: List<String>, closing: Set<String>, anchor: String): Int {
+fun rowAnchor(tabs: List<String>, closing: Set<String>, anchor: String?): Int {
     val count = tabs.count { it !in closing }
-    return (rowSlots(tabs, closing)[anchor] ?: 0).coerceAtMost(count - 1).coerceAtLeast(0)
+    val at = anchor?.let { rowSlots(tabs, closing)[it] }
+    return (at ?: 0).coerceAtMost(count - 1).coerceAtLeast(0)
 }
 
 /**
