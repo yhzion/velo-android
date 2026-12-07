@@ -260,7 +260,14 @@ pub const Pace = struct {
 ///   one before ends. So after a request read while Velo was not there, nothing opens
 ///   (`refused`) until the server said that request ended (`client_performed`, `ended`) and
 ///   answered a mark sent then: the request that waited behind it was asked while Velo was
-///   away too. The line is empty when a mark is answered with no request since.
+///   away too. That end is known by its count, above the request's own (`drained`): an end
+///   with a lower count is another request's, one the server refused by itself (#563). The
+///   line is empty when a mark is answered with no request since. Velo leaving with a request
+///   unfinished, which the core keeps or the person is asked about, drains the line the same
+///   way (`left`): the request behind it is made once it ends.
+/// - A server that does not tell (`told` false) sends no such end. After a request refused
+///   while Velo was away on such a link, one request more is refused whatever its count
+///   (`once`): the one that waited behind it is made after any mark (#563).
 /// - A request that would open a link stays with the core, which sends a mark after it
 ///   (`check`). When the events up to the count of the mark's answer are read (`answered`,
 ///   `caught`) and none said the request ended, its caller still waited when the server read
@@ -272,6 +279,7 @@ pub const Gate = struct {
     /// there, or the mark could not be sent (`again`).
     owed: bool = false,
     /// A request was read while Velo was not there, and the server has not said that it ended.
+    /// That request is the one whose event count is [drained] (#563).
     draining: bool = false,
     /// The server says when a request of this client ends. Not one that sent the next request
     /// without saying so (`read`): with it, the mark is sent right after the request.
@@ -287,6 +295,15 @@ pub const Gate = struct {
     passed: ?i64 = null,
     /// The last mark given out. Marks only count up, also across links.
     last: u64 = 0,
+    /// The event count of the request the gate drains, or of the unfinished request Velo left
+    /// with (`left`). An end with a lower count is another request's (#563).
+    drained: i64 = 0,
+    /// A request was refused while Velo was not there, on a link whose server does not tell
+    /// when a request ends (#563): the next request is refused whatever its count, for the one
+    /// that waited behind it in the server's line is made after any mark.
+    once: bool = false,
+    /// The request being read is that one.
+    once_now: bool = false,
 
     pub const Answer = enum {
         /// No mark the gate waits for, as one from before the link dropped.
@@ -315,36 +332,60 @@ pub const Gate = struct {
         return self.shown and !self.owed and !self.draining and self.settling == null;
     }
 
-    /// The request the server made as its event `seq` was asked of a phone with Velo on its screen.
+    /// The request the server made as its event `seq` was asked of a phone with Velo on its
+    /// screen, and is not the one request refused after a refusal while Velo was away (`once`).
     pub fn there(self: Gate, seq: i64) bool {
-        return self.open() and seq > self.floor;
+        return self.open() and seq > self.floor and !self.once_now;
     }
 
     /// The core reads a request: the one before it ended. A server that did not say so does
     /// not tell (`told`), and this request was next in its line: it is refused as well, and a
-    /// mark follows it. A request kept before is over: the server sends one at a time.
+    /// mark follows it. A request kept before is over: the server sends one at a time. The one
+    /// request refused after a refusal while Velo was away is this one (`once_now`).
     pub fn read(self: *Gate) void {
         if (self.draining) {
             self.told = false;
             self.owed = self.shown;
         }
         self.draining = false;
+        self.once_now = self.once;
+        self.once = false;
         self.over();
     }
 
-    /// The request read last was read while Velo was not there. The next one in the server's
-    /// line is made when this one ends, so the gate stays shut until the server says so
-    /// (`ended`). With a server that does not tell, a mark is owed now (`again`): what is read
-    /// before its answer is refused.
-    pub fn refused(self: *Gate) void {
-        if (self.told) self.draining = true else self.owed = self.shown;
+    /// The request the server made as its event `seq` was read while Velo could not see it. The
+    /// next one in the server's line is made when this one ends, so the gate stays shut until
+    /// the server says so (`ended`). With a server that does not tell, a mark is owed now
+    /// (`again`): what is read before its answer is refused. Read while Velo was away, with no
+    /// word of its end coming, one request more is refused whatever its count (`once`): the one
+    /// that waited behind it in the line may be made after any mark.
+    pub fn refused(self: *Gate, seq: i64) void {
+        self.drained = seq;
+        self.once_now = false;
+        if (self.told) {
+            self.draining = true;
+        } else {
+            self.owed = self.shown;
+            if (!self.shown) self.once = true;
+        }
     }
 
-    /// The server said that a request of this client ended. Returns the mark to send when the
-    /// gate waited for that: the next request in the line was made before the server reads it.
-    pub fn ended(self: *Gate) ?u64 {
+    /// Velo left the screen with the request of event `seq` unfinished (#563): the core keeps
+    /// it, or the person is asked about it. The request behind it in the server's line is made
+    /// once it ends, and was asked while Velo was away: the gate drains from it, as from one
+    /// read while Velo was not there ([refused]).
+    pub fn left(self: *Gate, seq: i64) void {
+        self.drained = seq;
+        if (self.told) self.draining = true else self.once = true;
+    }
+
+    /// The server said that a request of this client ended, as its event `seq`. Returns the mark
+    /// to send when the gate waited for that: the next request in the line was made before the
+    /// server reads it. An end with a count up to [drained] is another request's, one the server
+    /// refused by itself or the one the gate drains was behind: it ends nothing (#563).
+    pub fn ended(self: *Gate, seq: i64) ?u64 {
         self.told = true;
-        if (!self.draining) return null;
+        if (!self.draining or seq <= self.drained) return null;
         self.draining = false;
         self.owed = self.shown;
         return self.again();
@@ -991,42 +1032,42 @@ test "UrlOpen: after a request read while Velo was not there, nothing opens unti
     // A request the server sent while Velo was away, read now. Another waits behind it in the server's line.
     gate.read();
     try testing.expect(!gate.there(4));
-    gate.refused();
+    gate.refused(4);
     try testing.expectEqual(@as(?u64, null), gate.again());
     try testing.expectEqual(Gate.Answer.settled, gate.answered(came, 4, 4));
     // The mark is answered, and the gate is shut still: the server has not said that the request ended.
     try testing.expect(!gate.there(6));
     // It says so, and makes the next request. The core sends a mark only now.
-    const first = gate.ended().?;
-    try testing.expectEqual(@as(?u64, null), gate.ended());
+    const first = gate.ended(5).?;
+    try testing.expectEqual(@as(?u64, null), gate.ended(6));
     gate.read();
     try testing.expect(!gate.there(6));
-    gate.refused();
+    gate.refused(6);
     try testing.expectEqual(Gate.Answer.settled, gate.answered(first, 6, 6));
     try testing.expect(!gate.there(8));
     // That one ends, and no request follows: the mark's answer opens the gate.
-    const second = gate.ended().?;
+    const second = gate.ended(7).?;
     try testing.expectEqual(Gate.Answer.settled, gate.answered(second, 7, 7));
     try testing.expect(!gate.there(7));
     try testing.expect(gate.there(8));
     // A request that ends while the gate is open asks for no mark.
-    try testing.expectEqual(@as(?u64, null), gate.ended());
+    try testing.expectEqual(@as(?u64, null), gate.ended(9));
 
     // Read while Velo is behind another app: the gate waits for its end when Velo is back, too.
     _ = gate.screen(false, true);
     gate.read();
-    gate.refused();
+    gate.refused(10);
     const back = gate.screen(true, true).?;
     try testing.expectEqual(Gate.Answer.settled, gate.answered(back, 9, 9));
     try testing.expect(!gate.there(11));
-    const last = gate.ended().?;
+    const last = gate.ended(11).?;
     try testing.expectEqual(Gate.Answer.settled, gate.answered(last, 10, 10));
     try testing.expect(gate.there(11));
     // Ended while Velo is away: nothing to send, and the mark of its coming back is enough.
     _ = gate.screen(false, true);
     gate.read();
-    gate.refused();
-    try testing.expectEqual(@as(?u64, null), gate.ended());
+    gate.refused(12);
+    try testing.expectEqual(@as(?u64, null), gate.ended(13));
     const again = gate.screen(true, true).?;
     try testing.expectEqual(Gate.Answer.settled, gate.answered(again, 12, 12));
     try testing.expect(gate.there(13));
@@ -1036,7 +1077,7 @@ test "UrlOpen: with a server that does not say when a request ends, the mark fol
     var gate: Gate = .{};
     const came = gate.screen(true, true).?;
     gate.read();
-    gate.refused();
+    gate.refused(1);
     try testing.expectEqual(Gate.Answer.settled, gate.answered(came, 0, 0));
     try testing.expect(!gate.there(1));
     // The next request, and no word of the one before: this server does not tell. The request
@@ -1044,7 +1085,7 @@ test "UrlOpen: with a server that does not say when a request ends, the mark fol
     gate.read();
     try testing.expect(!gate.told);
     try testing.expect(!gate.there(1));
-    gate.refused();
+    gate.refused(2);
     const follow = gate.again().?;
     try testing.expectEqual(Gate.Answer.settled, gate.answered(follow, 0, 0));
     try testing.expect(gate.there(1));
@@ -1053,7 +1094,7 @@ test "UrlOpen: with a server that does not say when a request ends, the mark fol
     const back = gate.screen(true, true).?;
     gate.read();
     try testing.expect(!gate.there(1));
-    gate.refused();
+    gate.refused(3);
     const mark = gate.again().?;
     try testing.expect(mark > back);
     try testing.expectEqual(Gate.Answer.none, gate.answered(back, 0, 0));
@@ -1064,11 +1105,110 @@ test "UrlOpen: with a server that does not say when a request ends, the mark fol
     // Read while Velo is away: no mark, for none can be answered in time to matter.
     _ = gate.screen(false, true);
     gate.read();
-    gate.refused();
+    gate.refused(4);
     try testing.expectEqual(@as(?u64, null), gate.again());
     // The server tells after all.
-    try testing.expectEqual(@as(?u64, null), gate.ended());
+    try testing.expectEqual(@as(?u64, null), gate.ended(5));
     try testing.expect(gate.told);
+}
+
+test "UrlOpen: an end with a count up to the drained request's is another request's, and ends nothing (#563)" {
+    var gate: Gate = .{};
+    const came = gate.screen(true, true).?;
+    // A request read while Velo was away (count 9). Behind it in the server's line another waits.
+    gate.read();
+    gate.refused(9);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(came, 9, 9));
+    // The server refused a request by itself before that one, and says now that it ended: not
+    // the request the gate drains. Neither is an event without a count.
+    try testing.expectEqual(@as(?u64, null), gate.ended(8));
+    try testing.expectEqual(@as(?u64, null), gate.ended(9));
+    try testing.expectEqual(@as(?u64, null), gate.ended(0));
+    try testing.expect(!gate.there(12));
+    // The one the gate waits for ends (count 11), and the request behind it is refused still.
+    const mark = gate.ended(11).?;
+    gate.read();
+    try testing.expect(!gate.there(12));
+    gate.refused(12);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(mark, 12, 12));
+    try testing.expect(!gate.there(14));
+    try testing.expect(gate.ended(13) != null);
+}
+
+test "UrlOpen: Velo leaving with a request unfinished drains the server's line from it (#563)" {
+    var gate: Gate = .{};
+    _ = gate.screen(true, true);
+    _ = gate.answered(gate.last, 0, 0);
+    // The core keeps a request (count 5), or the person is asked about it, and Velo leaves.
+    _ = gate.check();
+    _ = gate.screen(false, true);
+    gate.left(5);
+    // Back before the word that it ended: the mark of coming back is answered with a count
+    // that leaves the gate shut, for the server has not said that the request ended.
+    const back = gate.screen(true, true).?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(back, 5, 5));
+    try testing.expect(!gate.there(6));
+    // The request ends (count 6), and the server makes the one that waited behind it (count 7):
+    // it was asked while Velo was away. The mark sent at the end is answered with its count.
+    const at_end = gate.ended(6).?;
+    gate.read();
+    try testing.expect(!gate.there(7));
+    gate.refused(7);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(at_end, 7, 7));
+    try testing.expect(!gate.there(9));
+    // It ends, and the line is empty behind.
+    const last = gate.ended(8).?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(last, 8, 8));
+    try testing.expect(gate.there(9));
+
+    // The request behind it is read before the word that the kept one ended.
+    var other: Gate = .{};
+    _ = other.screen(true, true);
+    _ = other.answered(other.last, 0, 0);
+    _ = other.check();
+    _ = other.screen(false, true);
+    other.left(5);
+    const again = other.screen(true, true).?;
+    try testing.expectEqual(Gate.Answer.settled, other.answered(again, 6, 6));
+    other.read();
+    try testing.expect(!other.there(7));
+    other.refused(7);
+    // The word comes late: it is not the end of the request the gate drains now.
+    try testing.expectEqual(@as(?u64, null), other.ended(6));
+    const mark = other.again().?;
+    try testing.expectEqual(Gate.Answer.settled, other.answered(mark, 7, 7));
+    other.read();
+    try testing.expect(other.there(8));
+}
+
+test "UrlOpen: with a server that does not tell, one request more is refused after a refusal while Velo was away (#563)" {
+    var gate: Gate = .{};
+    const came = gate.screen(true, true).?;
+    // The first request read with the gate shut: the server does not tell, as the next one shows.
+    gate.read();
+    gate.refused(1);
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(came, 0, 0));
+    gate.read();
+    try testing.expect(!gate.told);
+    gate.refused(2);
+    const follow = gate.again().?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(follow, 2, 2));
+    // Velo goes away, and a request is read there. No word of its end comes, and the request
+    // made after it may have waited behind it: it is refused whatever its count.
+    _ = gate.screen(false, true);
+    gate.read();
+    gate.refused(3);
+    try testing.expectEqual(@as(?u64, null), gate.again());
+    const back = gate.screen(true, true).?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(back, 10, 10));
+    gate.read();
+    try testing.expect(!gate.there(11));
+    gate.refused(11);
+    // One is enough: the request after it is asked for as any other.
+    const mark = gate.again().?;
+    try testing.expectEqual(Gate.Answer.settled, gate.answered(mark, 11, 11));
+    gate.read();
+    try testing.expect(gate.there(12));
 }
 
 test "UrlOpen: a dropped link ends what the gate waits for" {
@@ -1078,13 +1218,13 @@ test "UrlOpen: a dropped link ends what the gate waits for" {
     const mark = gate.screen(true, true).?;
     const kept = gate.check();
     gate.read();
-    gate.refused();
+    gate.refused(1);
     gate.linkLost();
     // The new link carries nothing from before: Velo is there, and the old marks mean nothing.
     try testing.expect(gate.there(1));
     try testing.expectEqual(Gate.Answer.none, gate.answered(mark, 0, 0));
     try testing.expectEqual(Gate.Answer.none, gate.answered(kept, 0, 0));
-    try testing.expectEqual(@as(?u64, null), gate.ended());
+    try testing.expectEqual(@as(?u64, null), gate.ended(2));
     // Away when the link dropped: still away.
     _ = gate.screen(false, true);
     gate.linkLost();

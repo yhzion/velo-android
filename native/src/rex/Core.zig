@@ -1703,6 +1703,12 @@ pub const Core = struct {
     event_seq: i64 = 0,
     /// The request the core read and keeps until the server answers the mark sent after it.
     url_kept: ?UrlKept = null,
+    /// The event count of the last request read (`performRequested`): of the one the core keeps
+    /// or the person is asked about, should Velo leave the screen meanwhile (#563).
+    url_seq: i64 = 0,
+    /// The answer to a request read before this link was ready (`replyPerformed`), sent once it
+    /// is. Owned.
+    url_reply_held: ?[]const u8 = null,
     /// The question the host shows and the person has not answered (#657). The server asks a
     /// client one question at a time.
     prompt_open: ?script_prompt.Open = null,
@@ -4560,6 +4566,10 @@ pub const Core = struct {
             // the mark's answer, and a request among it is refused (`UrlOpen.Gate`).
             const shown = model.boolean(value) orelse return;
             if (self.url_gate.screen(shown, self.ready)) |mark| self.sendScreenMark(mark);
+            // Velo left with a request unfinished, which the core keeps or the person is asked
+            // about: the one behind it in the server's line is made once it ends, and was asked
+            // while Velo was away (#563).
+            if (!shown and (self.url_kept != null or self.url_call != null)) self.url_gate.left(self.url_seq);
         } else if (std.mem.eql(u8, name, "autoBalanceSplits")) {
             // Balance a tab after a split or a close made on this phone (#666). Off, the
             // splits and closes on their way are balanced no more.
@@ -5059,6 +5069,8 @@ pub const Core = struct {
         self.actions_declared = false;
         self.dropUrlCall();
         self.dropUrlKept();
+        if (self.url_reply_held) |held| self.gpa.free(held);
+        self.url_reply_held = null;
         self.dropClipboardRead();
         // The server takes this client out of the question it shows, and sends no end for it.
         self.closePrompt();
@@ -6088,6 +6100,12 @@ pub const Core = struct {
         // Velo came to the screen while this link was not ready: the server may have sent a
         // request before that, and the mark the core could not send then goes out now (#559).
         if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
+        // A request read before this answer could not be answered over the link: its caller
+        // hears now, and does not wait out its limit (#563).
+        if (self.url_reply_held) |held| {
+            self.url_reply_held = null;
+            _ = self.sendRequest(protocol.methods.clientReply, held, .silent);
+        }
         self.ever_connected = true;
         self.status = .connected;
         self.dirty = true;
@@ -6530,12 +6548,13 @@ pub const Core = struct {
         // answered all the same, as one the server said ended.
         self.lateUrlKept();
         self.url_gate.read();
+        self.url_seq = self.event_seq;
         const there = self.url_gate.there(self.event_seq);
         // Read while Velo was not there: the request behind it in the server's line was asked
         // while Velo was away too, so the gate stays shut until that line is empty
         // (`UrlOpen.Gate.refused`). A mark that is owed goes out after this request's answer.
         defer {
-            if (!there) self.url_gate.refused();
+            if (!there) self.url_gate.refused(self.url_seq);
             if (self.url_gate.again()) |mark| self.sendScreenMark(mark);
         }
         const name = model.str(model.get(payload, "action")) orelse "";
@@ -6622,7 +6641,7 @@ pub const Core = struct {
     /// that waits after all hears why nothing opened.
     fn performEnded(self: *Core, payload: json.Value) void {
         if (!self.isMe(model.str(model.get(payload, "client_id")))) return;
-        if (self.url_gate.ended()) |mark| self.sendScreenMark(mark);
+        if (self.url_gate.ended(self.event_seq)) |mark| self.sendScreenMark(mark);
         const kept = self.url_kept orelse return;
         if (!std.mem.eql(u8, model.str(model.get(payload, "action")) orelse "", url_open.action)) return;
         const requester = model.str(model.get(model.get(payload, "requester") orelse .null, "client_id")) orelse "";
@@ -6739,6 +6758,13 @@ pub const Core = struct {
         const failure: ?protocol.ReplyError = if (refusal) |r| .{ .code = @tagName(r.code), .message = r.message } else null;
         action_log.info("call {s}: {s}", .{ call, if (refusal) |r| @tagName(r.code) else "performed" });
         const payload = protocol.clientReply(self.gpa, call, failure) catch return;
+        // Before the link is ready nothing can be sent: the answer waits for it (`applyBootstrap`),
+        // and the caller does not wait out its limit (#563).
+        if (!self.ready) {
+            if (self.url_reply_held) |old| self.gpa.free(old);
+            self.url_reply_held = payload;
+            return;
+        }
         _ = self.sendRequest(protocol.methods.clientReply, payload, .silent);
     }
 

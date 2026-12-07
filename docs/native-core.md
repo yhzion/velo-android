@@ -2701,11 +2701,25 @@ that declared no action too. So `Core.performRequested` answers every request:
     one before ends. So after a request read while Velo was not there the gate stays shut
     (`Gate.refused`) until the server said that request ended (`client_performed`,
     `Gate.ended`) and answered a mark the core sends then: the request behind it was asked
-    while Velo was away too. Measured: a mark sent together with the refusal is answered
-    before the server makes the next request, one sent at `client_performed` after it. The
-    line is empty, and the gate opens, when such a mark is answered with no request since.
-    A server that sends the next request without a `client_performed` does not tell
-    (`Gate.told`): with it the mark follows each such request at once.
+    while Velo was away too. The end is the request's by its count, above the request's own
+    (`Gate.drained`, #563): an end with a lower count is another request's, as the end of one
+    the server refused by itself is (an unknown action, args that do not fit), and it ends
+    nothing. Velo leaving with a request unfinished, which the core keeps or the person is
+    asked about, drains the line the same way (`Gate.left`, from `Core` when
+    `setting{onScreen}` turns false with `url_kept` or `url_call` set): the request behind it
+    is made once it ends, and was asked while Velo was away. Measured: a mark sent together
+    with the refusal is answered before the server makes the next request, one sent at
+    `client_performed` after it. The line is empty, and the gate opens, when such a mark is
+    answered with no request since. A server that sends the next request without a
+    `client_performed` does not tell (`Gate.told`): with it the mark follows each such
+    request at once, and after a request refused while Velo was away on such a link one
+    request more is refused whatever its count (`Gate.once`, #563), for the one that waited
+    behind it is made after any mark.
+  - A request read before the link is ready, before the bootstrap's answer, can be neither
+    answered nor handed on. Its answer is kept (`Core.url_reply_held`) and sent once the link
+    is (`Core.applyBootstrap`), so its caller does not wait out its limit (#563). The mark
+    owed after such a request cannot be sent either: `Core.sendScreenMark` tells the gate
+    (`Gate.unsent`), which asks for it again with the link.
   - A request that would open a link stays with the core (`Core.keepUrlOpen`), which sends a
     mark after it. The server says when a request ends with a `client_performed` event (the
     event scope `all` brings it; it names the client, the action and the requester, and no
@@ -2723,7 +2737,10 @@ that declared no action too. So `Core.performRequested` answers every request:
     That an answer's count covers every event made before the server read the request is
     measured, not documented; an answer without a count reads as 0, and then the order of
     arrival decides, as it would for a server that wrote a count too low: a late request
-    could open. A server without `client_performed` (none known: 1.0.0-preview.2, 1.0.1 and
+    could open. An event without a count reads as 0 too (#563): that is below every request's
+    count, so it ends no draining of the line, and the gate stays shut until an event with a
+    count does.
+    A server without `client_performed` (none known: 1.0.0-preview.2, 1.0.1 and
     the snapshot document it) would leave the caller's timeout unseen: a request read late
     with Velo on screen the whole time could open.
 
