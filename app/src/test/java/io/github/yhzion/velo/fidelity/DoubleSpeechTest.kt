@@ -201,9 +201,9 @@ class DoubleSpeechTest(private val width: ScanWidth) {
      * key is one exact pair, word for word, and the value is why it stands. The start screen's steps say which step the
      * user is on and name it; the card's heading beside them names it again. The steps' words are pinned
      * (LeftOutOfOrderTest.theStartStepsAreStillAnnounced asserts "Step 2 of 3: Pick a computer"), so whether the steps
-     * line says only "Step 1 of 3" or the title is not a stop of its own is the owner's decision, not the scan's: the
-     * line goes from here when that is made. Anything not named here still fails, and the scan fails if a line here is
-     * no longer heard.
+     * line says only "Step 1 of 3" or the title is not a stop of its own is the owner's decision, not the scan's, and it
+     * is held by issue #761: the line goes from here when that is made. Anything not named here still fails, and the
+     * scan fails if a line here is no longer heard.
      */
     private val HeldForDecision: Map<String, String> = mapOf(
         "start-1, start-steps: \"Step 1 of 3: Log in to Tailscale\", then login-title: \"Log in to Tailscale\"" to

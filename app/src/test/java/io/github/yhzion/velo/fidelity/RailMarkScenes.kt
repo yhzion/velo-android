@@ -3,6 +3,7 @@ package io.github.yhzion.velo.fidelity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -81,16 +82,26 @@ private fun RailMarkScene() = VeloTheme(UiSize.Medium) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                Column(Modifier.testTag("capsule-states").weight(1f).clip(rounded(12.dp)).background(Color.Black).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    InputPausedCapsule(boardStates[1].second, "laptop", Modifier.testTag("capsule-busy"))
-                    InputPausedCapsule(boardStates[2].second, "laptop", Modifier.testTag("capsule-down"))
+            // The two panels sit side by side only where the window is wide enough for both whole:
+            // side by side needs about 632 dp (the capsule's line is 284 dp at the board's type and
+            // the three 72 dp name cells with their 20 dp paddings and the row's 28 dp gap make the
+            // other 348), and the phone's 393 dp gave each panel 134 dp, which clipped home-nas to a
+            // 9.9 dp sliver, lost studio-vm and cut the capsule's words (maxLines = 1). Under it they
+            // stack one over the other, whole (#349).
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val panels: @Composable (Modifier) -> Unit = { panelModifier ->
+                    Column(panelModifier.testTag("capsule-states").clip(rounded(12.dp)).background(Color.Black).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        InputPausedCapsule(boardStates[1].second, "laptop", Modifier.testTag("capsule-busy"))
+                        InputPausedCapsule(boardStates[2].second, "laptop", Modifier.testTag("capsule-down"))
+                    }
+                    Row(panelModifier.testTag("overview-names").clip(rounded(12.dp)).background(Color.Black).padding(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                        for (remote in boardNames) StripRemoteName(remote)
+                    }
                 }
-                Row(Modifier.testTag("overview-names").weight(1f).clip(rounded(12.dp)).background(Color.Black).padding(20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                    for (remote in boardNames) StripRemoteName(remote)
-                }
+                if (maxWidth < 640.dp) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(28.dp)) { panels(Modifier) }
+                else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) { panels(Modifier.weight(1f)) }
             }
         }
     }
