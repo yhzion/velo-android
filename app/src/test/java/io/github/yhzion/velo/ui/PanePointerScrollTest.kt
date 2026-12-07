@@ -161,6 +161,18 @@ class PanePointerScrollTest {
         }
     }
 
+    @Test fun aHorizontalWheelReachesThePanesViewThroughTheWindow() {
+        val (_, b) = panes()
+        val notch = ViewConfiguration.get(b.context).scaledHorizontalScrollFactor
+        compose.runOnIdle {
+            // Through the window, as the app gets a real wheel: Compose's pointer input hands it to the pane's view,
+            // the same way it hands the vertical wheel (#542).
+            val at = IntArray(2).also(b::getLocationInWindow)
+            assertTrue(input.rootView.dispatchGenericMotionEvent(scroll(0f, x = at[0] + 30f, y = at[1] + 40f, h = 1f)))
+            assertEquals(listOf("b ${-notch} 0.0 30.0 40.0"), ShadowVeloCore.pointerScrolls)
+        }
+    }
+
     @Test fun aPreviewOfTheOverviewPansNothing() {
         val (a, _) = panes()
         preview = true
