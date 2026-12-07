@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- Open links from Rex is now allowed for each remote on its own, off by default, in the remote's Details. A remote saved while the one switch for every remote was on keeps it on.
+
 ## 2.32.0 - 2026-12-07
 
 ### Fixed

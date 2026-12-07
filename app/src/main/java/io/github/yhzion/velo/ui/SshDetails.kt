@@ -46,6 +46,7 @@ import io.github.yhzion.velo.core.usableUrl
 import io.github.yhzion.velo.ui.theme.GroupDivider
 import io.github.yhzion.velo.ui.theme.OverlayHost
 import io.github.yhzion.velo.ui.theme.PopoverSurface
+import io.github.yhzion.velo.ui.theme.SwitchRow
 import io.github.yhzion.velo.ui.theme.VeloButton
 import io.github.yhzion.velo.ui.theme.VeloTheme
 import kotlinx.coroutines.CancellationException
@@ -341,6 +342,22 @@ private fun dateAndTime(context: Context, seconds: Long): String =
     DateUtils.formatDateTime(context, seconds * 1000, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
 
 /**
+ * The remote's "Open links from Rex" (#557, where #546 had one switch for every saved remote): off until the
+ * person turns it on, kept on this phone by the remote's id. This remote's core hears each change alone: on,
+ * it declares the action; off, it answers each request itself (`setting{remoteControl}`).
+ */
+@Composable
+private fun OpenLinksRow(app: AppController, remote: Remote) {
+    var on by remember(remote.id) { mutableStateOf(app.store.openLinks(remote.id)) }
+    GroupDivider()
+    SwitchRow(REMOTE_OPEN_LINKS, on, { value ->
+        on = value
+        app.store.saveOpenLinks(remote.id, value)
+        app.connectionOf(remote)?.setting("remoteControl", value)
+    }, subtitle = REMOTE_OPEN_LINKS_LINE, tag = "remote-details-open-links", paragraph = true)
+}
+
+/**
  * How long each step after a Forget waits before the next one ([RemoteDetailsPanel]). Compose
  * reports what changed in the semantics in batches about 100 ms apart: two changes this far
  * apart are two events, so a screen reader hears each one.
@@ -372,6 +389,7 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
                 }
                 ServerDetail("Last connection ended", lastEnd)
                 end?.node?.let { ServerDetail("Built-in node at that time", listOf(it)) }
+                OpenLinksRow(app, remote)
                 TabStartsEditor(app.store, remote)
                 if (ssh) SshDetails(app, remote)
                 VeloButton("Done", onDismiss)
@@ -382,6 +400,13 @@ internal fun RemoteDetailsPanel(app: AppController, remote: Remote, onDismiss: (
 
 /** The name of the Details line that shows the latest Stable (#620). */
 internal const val LATEST_STABLE = "Latest Stable"
+
+/** The saved remote's switch that lets Rex users open links on this phone (#557, where #546 had one for every remote). */
+internal const val REMOTE_OPEN_LINKS = "Open links from Rex"
+/** What the switch lets this remote do (#546, #657), and what still asks: the forward question of a localhost link. */
+internal const val REMOTE_OPEN_LINKS_LINE =
+    "The rex open command on this remote opens web links on this phone, and Rex actions may ask questions on it. " +
+        "Velo asks before it forwards a port for a localhost link."
 
 /** When [epochMs] was, as the phone says a past time ("2 days ago"); "just now" within the last minute. */
 internal fun agoText(epochMs: Long, now: Long = System.currentTimeMillis()): String =

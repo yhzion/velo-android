@@ -16651,7 +16651,7 @@ test "Core: with remote control off a perform request is answered not_supported 
     try testing.expectEqual(@as(usize, 0), queued(core, keymap_method));
     try openRequested(core, "1", "https://example.com/", from_pane);
     try expectReply(core, "1", "not_supported");
-    try expectQueued(core, reply_method, "turned off on this phone");
+    try expectQueued(core, reply_method, "turned off for this remote");
     try openRequested(core, "2", "http://localhost:5173/", from_pane);
     try expectReply(core, "2", "not_supported");
     try performRequested(core, "3", "pane.split", "{\"direction\":\"right\"}", from_pane);
@@ -16689,6 +16689,46 @@ test "Core: turning remote control on declares client.url.open, once per connect
     try testing.expectEqual(@as(usize, 1), queued(core, keymap_method));
     try reconnect(core, me);
     try testing.expectEqual(@as(usize, 1), queued(core, keymap_method));
+}
+
+test "Core: remote control is one for each connection: the remote that allows it declares, one that does not answers not_supported (#557)" {
+    // Two remotes saved on one phone: the person turned the switch on for one of them, in its
+    // details. Each connection hears its own remote alone.
+    var allowed_recorder: Recorder = .{};
+    defer allowed_recorder.deinit();
+    var kept_recorder: Recorder = .{};
+    defer kept_recorder.deinit();
+    const allowed = try withUrlTaker(&allowed_recorder, true);
+    defer allowed.destroy();
+    defer UrlTaker.reset();
+    const kept = try withUrlTaker(&kept_recorder, false);
+    defer kept.destroy();
+
+    // The action is declared on the allowed connection alone.
+    try testing.expectEqual(@as(usize, 1), queued(allowed, keymap_method));
+    try testing.expectEqual(@as(usize, 0), queued(kept, keymap_method));
+
+    // A request on the remote that does not allow it is answered not_supported at once.
+    try openRequested(kept, "1", "https://example.com/", from_pane);
+    try expectReply(kept, "1", "not_supported");
+    try expectQueued(kept, reply_method, "turned off for this remote");
+    try testing.expectEqual(@as(usize, 0), UrlTaker.handed.items.len);
+
+    // The allowed one goes as before: its link is handed to the app, and its answer follows.
+    try openRequested(allowed, "1", "https://example.com/", from_pane);
+    try testing.expect(UrlTaker.last() != null);
+    try testing.expectEqual(@as(usize, 0), queued(allowed, reply_method));
+    allowed.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"opened\"}");
+    try expectReply(allowed, "1", null);
+
+    // The switch went on for the second remote too: it declares as well.
+    kept.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":true}");
+    try testing.expectEqual(@as(usize, 1), queued(kept, keymap_method));
+
+    // Off again after it was on: a request that comes later is answered not_supported.
+    kept.command("{\"op\":\"setting\",\"key\":\"remoteControl\",\"value\":false}");
+    try openRequested(kept, "2", "https://example.com/", from_pane);
+    try expectReply(kept, "2", "not_supported");
 }
 
 test "Core: a core told before it connects declares with its bootstrap" {
@@ -17045,7 +17085,7 @@ test "Core: the app's own look at the switch answers not_supported" {
     try openRequested(core, "1", "https://example.com/", from_pane);
     core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"off\"}");
     try expectReply(core, "1", "not_supported");
-    try expectQueued(core, reply_method, "turned off on this phone");
+    try expectQueued(core, reply_method, "turned off for this remote");
     try testing.expect(paceMark(core) == null);
 }
 

@@ -1677,8 +1677,9 @@ pub const Core = struct {
     /// The fence (intent `fence`): with a prefix, a session exists for this core only
     /// when its label starts with it or this core created it. "" is no fence.
     fence_prefix: []u8 = &.{},
-    /// The person lets Rex users open links on this phone (setting `remoteControl`, #546).
-    /// Off, every `client_perform_requested` is answered `not_supported`.
+    /// The person lets Rex users of this remote open links on this phone, in this remote's
+    /// details (setting `remoteControl`, #546, one for each connection since #557). Off, every
+    /// `client_perform_requested` is answered `not_supported`.
     remote_control: bool = false,
     /// Programs on this remote may copy to the phone's clipboard (setting `programCopy`, #650).
     program_copy: bool = false,

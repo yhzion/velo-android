@@ -508,6 +508,14 @@ open class HostConnection(
 
     fun setting(key: String, value: Any) = op("setting", "key" to key, "value" to value)
 
+    /**
+     * Whether this remote may open links from Rex: its own switch, off until the person turns it on in its
+     * details (#557, where #546 had one switch for every remote). A remote the store has no saved row for,
+     * as one being paired, has it off.
+     */
+    internal val openLinks: Boolean
+        get() = env.store.openLinks(env.store.findRemote(url)?.id.orEmpty())
+
     /** Apply the global terminal metrics to this core. */
     fun pushSettings() {
         pushDisplay()
@@ -515,8 +523,8 @@ open class HostConnection(
         pushLineHeight()
         setting("textContrast", env.settings.textContrast)
         setting(CURSOR_SETTING, cursorSetting(env.settings))
-        // Off until the person turns it on: the core answers every `rex open` itself until then (#546).
-        setting("remoteControl", env.settings.remoteControl)
+        // Off until the person turns it on for this remote: the core answers every `rex open` itself until then (#546, #557).
+        setting("remoteControl", openLinks)
         // Off until the person turns it on: no program's copy reaches the phone's clipboard (#650).
         setting("programCopy", env.settings.programCopy)
         setting("autoBalanceSplits", env.settings.autoBalanceSplits)
