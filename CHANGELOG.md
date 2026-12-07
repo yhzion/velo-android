@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- Tailscale: right after Velo's node starts, "Found on tailnet" looks again for Rex servers every few seconds until it finds one, instead of a minute later.
+- Tailscale: right after Velo's node starts, "Found on tailnet" looks again for Rex servers every few seconds for half a minute, instead of a minute later.
 
 ## 2.32.0 - 2026-12-07
 

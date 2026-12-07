@@ -5,10 +5,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import io.github.yhzion.velo.fidelity.HostActivityRule
 import io.github.yhzion.velo.ui.theme.UiSize
@@ -39,6 +41,8 @@ class NoComputerCardTest {
         for (each in UiSize.entries) {
             size = each
             compose.waitForIdle()
+            // Nothing is looking while the card says nothing was found.
+            compose.onNodeWithTag("computer-searching").assertDoesNotExist()
             val hint = compose.onNodeWithTag("tailnet-https-hint").performScrollTo().assertIsDisplayed()
             hint.assertTextEquals(
                 "On the computer, run `rex server tailscale on`. The tailnet also needs MagicDNS and HTTPS certificates.")
@@ -101,5 +105,21 @@ class NoComputerCardTest {
             assertTrue("$each: after Get Rex for Mac", bounds.top >= getRex.bottom)
             assertTrue("$each: before Search again", bounds.bottom <= again.top)
         }
+    }
+
+    /**
+     * While a sweep probes (the young node's automatic ones run through this card too, #743), the card says it is
+     * looking again, in the same row the picker shows, above the Search again it keeps disabled.
+     */
+    @Test fun whileASearchIsUnderWayTheCardSaysItIsLookingAgain() {
+        val model = StartCardModel(
+            step = StartStep.Found, waitingFor = null, unopened = null, connectedAs = "Connected as velo-phone",
+            found = emptyList(), note = FoundNote.NothingFound, searching = true,
+            logIn = {}, reopenLoginPage = {}, tryAgain = {}, searchAgain = {}, connect = {}, getRex = { true },
+        )
+        compose.setContent { VeloTheme(size = UiSize.Medium) { StartScreenBody(model, onAddByQr = {}, onSettings = {}) } }
+        compose.onNodeWithTag("computer-searching").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Looking for computers that run Rex…").assertIsDisplayed()
+        compose.onNodeWithTag("search-again-button").assertIsNotEnabled()
     }
 }

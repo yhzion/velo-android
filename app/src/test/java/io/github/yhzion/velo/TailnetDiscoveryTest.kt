@@ -205,8 +205,8 @@ class SweepGapTest {
     @Test fun fiveSecondsWhileAYoungNodeHasFoundNoServer() {
         assertEquals(5_000L, sweepGapMs(nowMs = 1, runningSinceMs = 1, serverFound = false))
         assertEquals(5_000L, sweepGapMs(nowMs = 30_999, runningSinceMs = 1_000, serverFound = false))
-        // The first sweep begins four seconds after the node runs and finds nothing on a slow handshake: the next
-        // one is due five seconds after it began, where the minute would have kept the servers away for a minute.
+        // The first sweep begins as soon as the node reports Running and finds nothing on a slow handshake: the
+        // next one is due five seconds after it began, where the minute would have kept the servers away for a minute.
         val firstBegan = 4_000L
         assertFalse(sweepDue(running = true, paused = false, lastSweepMs = firstBegan, nowMs = 8_999, gapMs = sweepGapMs(8_999, 1, false)))
         assertTrue(sweepDue(running = true, paused = false, lastSweepMs = firstBegan, nowMs = 9_000, gapMs = sweepGapMs(9_000, 1, false)))

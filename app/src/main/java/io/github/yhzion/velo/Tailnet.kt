@@ -177,10 +177,11 @@ object Tailnet {
     @Volatile private var lastSweepMs = 0L
     /**
      * When the node last arrived at Running, 0 while it is not. The main thread writes it in [publish]; the worker
-     * reads it to know whether the node is young ([sweepGapMs]).
+     * reads it to know whether the node is young ([sweepGapMs]), where a 0 under a status that says Running is
+     * read as an arrival on that read (#743): the publish that records it may not have run yet.
      */
     @Volatile private var runningSinceMs = 0L
-    /** Whether a sweep found a Rex server since the node last came to run; written with [discovered], read by the worker. */
+    /** Whether the last sweep found a Rex server; written with [discovered], reset by [forgetDiscovery], read by the worker. */
     @Volatile private var serverFound = false
     /** A sweep is probing; set by the thread that starts one (compareAndSet), cleared when it ends. */
     private val sweeping = AtomicBoolean(false)
@@ -194,7 +195,7 @@ object Tailnet {
         val was = state
         if (next == was) return
         if (next is TailnetState.Running) control?.signedIn()
-        // A node that just came to run sweeps often until a server is found (#743).
+        // A node that just came to run sweeps often for half a minute, until a server is found (#743).
         if (next is TailnetState.Running) {
             if (was !is TailnetState.Running) runningSinceMs = System.currentTimeMillis()
         } else runningSinceMs = 0L
@@ -390,14 +391,19 @@ object Tailnet {
         val text = TailnetNative.statusJson()
         val next = parseTailnetStatus(text, loggedInBefore, controlUrl)
         val loggedIn = loggedInSince(loggedInBefore, next)
+        // The gap is decided before the publish below can run, so it does not depend on whether the main thread
+        // has got there yet: a node that reports Running on the first read of a restart is young on that read,
+        // where reading `runningSinceMs` after the post could find 0 and hold the first sweep a poll (#743).
+        val now = System.currentTimeMillis()
+        val youngSince = if (runningSinceMs > 0L) runningSinceMs else if (next is TailnetState.Running) now else 0L
         main.post {
             if (generation.get() != gen) return@post
             publish(next)
             if (next !is TailnetState.Running) forgetDiscovery()
         }
-        // `paused` is main-thread state; a stale read only delays or adds one sweep.
-        val now = System.currentTimeMillis()
-        val gap = sweepGapMs(now, runningSinceMs, serverFound)
+        // `paused` and `serverFound` are main-thread state; a stale read costs a sweep held a poll longer or
+        // begun a poll early, and nothing else.
+        val gap = sweepGapMs(now, youngSince, serverFound)
         if (sweepDue(next is TailnetState.Running, paused, lastSweepMs, now, gap)) sweep(gen, text)
         // While Running, often enough that the native dialer's Running evidence (5 s) stays fresh.
         val delay = if (next is TailnetState.Running) RUNNING_POLL_MS else STARTING_POLL_MS
@@ -424,9 +430,11 @@ object Tailnet {
                     rexOn(peer, ports, PROBE_TIMEOUT_MS, controlUrl) { url, timeout -> TailnetNative.get200(url, timeout) }
                 }
                 Log.i(TAG, "sweep: ${peers.size} online peers, Rex on ${found.map { it.name }}")
-                // One sweep at a time, and a sweep of an older node (generation) never publishes.
+                // One sweep at a time, and a sweep of an older node (generation) never publishes. Nor does one
+                // whose node has left Running while it probed: its answer says nothing about the tailnet now,
+                // where a stale `serverFound` would hold the young node's frequent sweeps back (#743).
                 main.post {
-                    if (generation.get() == gen) {
+                    if (generation.get() == gen && state is TailnetState.Running) {
                         discovered = found
                         serverFound = found.isNotEmpty()
                     }
