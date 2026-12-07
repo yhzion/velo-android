@@ -3,9 +3,12 @@
 //! the end once per pull, again only once the pull has come back. The two grew up apart in
 //! Kotlin and differ in what coming back means: the wheel's finger need only come back within
 //! a fixed margin of the end, even a little past it; the row must come back inside the end as
-//! far as it had pulled, so a finger that trembles at the end feels it once. `Rearm` holds
-//! both, and each caller hands the rule its own; the rest is one: felt once at each end, the
-//! pull counted past the end it pulled alone, and a release leaving nothing owed.
+//! far as it had pulled, so a finger that trembles at the end feels it once. They differ in the
+//! other end too: the row's pull starts anew there and is felt by that step, while the wheel's
+//! `felt` stands until a step has come back within the margin. `Rearm` holds the coming back,
+//! and each caller hands the rule its own. Nothing is owed on a release: the state is the
+//! caller's, and the callers reset it in Kotlin (the row's fields are written anew by
+//! `throwRow`/`holdRow`, the wheel is a new object each long press).
 //!
 //! Pure: the caller keeps the rule's state (`EndPull`) and hands it back each step.
 
@@ -27,11 +30,6 @@ pub const EndPull = struct {
     pulled: f32 = 0,
     /// The end was felt for this pull, and the pull has not come back yet.
     felt: bool = false,
-
-    /// A release in the pulled position, or a new gesture on the same state: nothing is owed.
-    pub fn released(self: *EndPull) void {
-        self.* = .{};
-    }
 
     /// One step of the pull. `over` is how far past the end the pull now is, signed toward that
     /// end (0 between the ends); `back` is how far inside the end it has come, from the end it
@@ -203,20 +201,6 @@ test "the wheel's other end is not another pull: only coming back within the mar
     try testing.expect(!wheel.step(0, 0, wheel_threshold, wheel_rearm));
     try testing.expect(!wheel.felt);
     try testing.expect(wheel.step(-0.4, 0, wheel_threshold, wheel_rearm));
-}
-
-test "a release in the pulled position leaves the next pull felt anew" {
-    var row: EndPull = .{};
-    try testing.expect(row.step(12, 0, row_threshold, row_rearm));
-    row.released();
-    try testing.expect(!row.felt);
-    try testing.expectEqual(@as(f32, 0), row.pulled);
-    try testing.expect(row.step(12, 0, row_threshold, row_rearm));
-
-    var wheel: EndPull = .{};
-    try testing.expect(wheel.step(0.4, 0, wheel_threshold, wheel_rearm));
-    wheel.released();
-    try testing.expect(wheel.step(0.4, 0, wheel_threshold, wheel_rearm));
 }
 
 test "the row feels the end the step the pull reaches the threshold, counted pull by pull" {
