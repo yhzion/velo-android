@@ -19210,7 +19210,7 @@ const PromptTaker = struct {
 };
 
 /// A core whose host shows questions, with Velo on the phone's screen. With `on` the person
-/// turned Remote Control on.
+/// turned Links and questions from Rex on for this remote.
 fn withPromptTaker(recorder: *Recorder, on: bool) !*Core {
     PromptTaker.reset();
     const core = try withTerminal(recorder, me);
@@ -19357,7 +19357,7 @@ test "Core: a question another device answered first closes on the phone, and a 
     try testing.expectEqual(@as(usize, 0), queued(core, reply_method));
 }
 
-test "Core: with Remote Control off, off screen, or for a question Velo cannot show, the server hears not_supported" {
+test "Core: with the remote's switch off, off screen, or for a question Velo cannot show, the server hears not_supported" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
     const core = try withPromptTaker(&recorder, false);
