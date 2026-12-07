@@ -4,18 +4,23 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Fixed
+
+- Overview: when a card's tab is split, zoomed or a pane closed on the desktop, its pane places never go bare - each pane is covered till it draws again, and the card waits at the panes that came alone.
+
+## 2.32.0 - 2026-12-07
+
 ### Added
 
 - A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
 
-### Fixed
+### Changed
 
-- Overview: a card of another session keeps the panes it drew when its tab is split or zoomed on the desktop, waits under a cover at the pane that came alone, and draws a pane that starts over anew.
-
-## 2.32.0 - 2026-12-07
+- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ### Fixed
 
+- On a rail whose free strip has no room for a title — a short phone in landscape, or the keyboard up — the window wheel no longer draws a clipped-off title or lens there.
 - Tailscale: right after Velo's node starts, "Found on tailnet" looks again for Rex servers every few seconds for half a minute, instead of a minute later.
 - In the tab overview, a session with no tabs now shows its New Tab card in the swipeable row with the other sessions' tabs beside it, instead of only the session strip.
 - Remotes on the phone's local network connect on Android 17. Velo asks for local network access when you add or open such a remote, and says so on the remote while it is off.

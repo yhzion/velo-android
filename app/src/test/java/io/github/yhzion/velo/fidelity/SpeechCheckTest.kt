@@ -110,6 +110,24 @@ class SpeechCheckTest {
         assertTrue(!Speech.repeatsNeighbour(emptyList(), listOf("Channel: Stable")))
     }
 
+    // #349: a stop that says "<label>: <value>" beside one that says that value first, alone or before " · ".
+
+    @Test fun theCheckFindsAStopThatSaysTheValueOfTheOneBesideIt() {
+        // The capsule over a paused pane: its mark, then the text beside it.
+        assertTrue(Speech.repeatsNeighbour(listOf("Connection: Reconnecting…"), listOf("Reconnecting… · Input is paused")))
+        assertTrue(Speech.repeatsNeighbour(listOf("Connection: Connection failed"), listOf("Connection failed · Input is paused")))
+        // The other way round, and the value alone.
+        assertTrue(Speech.repeatsNeighbour(listOf("Stable · 44100 Hz"), listOf("Channel: Stable")))
+        assertTrue(Speech.repeatsNeighbour(listOf("Reconnecting…"), listOf("Connection: Reconnecting…")))
+        // The value inside other words, or after others; a value or a label too short; nothing beside it.
+        assertTrue(!Speech.repeatsNeighbour(listOf("Sound: Attention"), listOf("Attention sound")))
+        assertTrue(!Speech.repeatsNeighbour(listOf("Sound: Attention"), listOf("Input paused · Attention")))
+        assertTrue(!Speech.repeatsNeighbour(listOf("Version: 2"), listOf("2")))
+        assertTrue(!Speech.repeatsNeighbour(listOf("A: About"), listOf("About")))
+        assertTrue(!Speech.repeatsNeighbour(listOf("Channel: Stable"), listOf("Unstable")))
+        assertTrue(!Speech.repeatsNeighbour(listOf("Channel: Stable"), emptyList()))
+    }
+
     /** A node whose state says its own words again is said twice: the scan reads states (#167). */
     @Test fun theScanHearsAState() {
         lateinit var view: View

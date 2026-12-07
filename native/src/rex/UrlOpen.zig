@@ -6,9 +6,9 @@
 //! The server passes a request on from any of its clients (`client.perform`), and it checks
 //! neither the session nor the block the request names. So the rules are narrow:
 //!
-//! - The person turns the action on first (Settings → Remotes). Until then every request is
-//!   answered `not_supported` at once: the server asks a client that declared nothing, and a
-//!   request without an answer keeps `rex open` waiting for ten seconds.
+//! - The person turns the action on for a remote first (its Details in Velo, #557). Until then
+//!   every request is answered `not_supported` at once: the server asks a client that declared
+//!   nothing, and a request without an answer keeps `rex open` waiting for ten seconds.
 //! - Only `http` and `https` links open. A link the browser could read in another way than
 //!   these rules do is refused, not guessed at: a user name before the host, a backslash, a
 //!   host with characters beyond ASCII letters, digits, `-`, `.` and `_`, an address that is
@@ -482,7 +482,7 @@ pub const Context = enum {
 
 /// What the core reports with a request.
 pub const Facts = struct {
-    /// The person turned the action on (Settings → Remotes).
+    /// The person turned the action on for this remote (its Details in Velo).
     enabled: bool,
     /// The app takes requests: a host without one, such as the probe, opens nothing.
     listening: bool = true,
@@ -503,7 +503,7 @@ pub const Verdict = union(enum) {
     hold: Refusal,
 };
 
-const turned_off = "Opening links from Rex is turned off on this phone. Turn it on in Velo's Settings → Remotes.";
+const turned_off = "Links and questions from Rex is turned off for this remote. Turn it on in this remote's details in Velo.";
 const held_back = std.fmt.comptimePrint("Velo opens one link in {d} seconds. Wait that long, then ask again.", .{quiet_ms / 1000});
 
 /// The answer for a request the app did not take: the handoff did not reach it, or it could

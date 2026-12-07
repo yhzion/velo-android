@@ -20,8 +20,8 @@ import org.robolectric.annotation.Implements
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The native core, absent from a unit test: no library is loaded, and each call does nothing (the
- * core starts as handle 1, a pane takes no bracketed paste, and a key or a text sent to a pane is only kept in [keys] or [texts]). A test that draws a [HostConnection]
+ * The native core, absent from a unit test: no library is loaded, and each call does nothing (each
+ * core starts under its own handle, [starts], and a pane takes no bracketed paste, and a key or a text sent to a pane is only kept in [keys] or [texts]). A test that draws a [HostConnection]
  * names this shadow and instruments the core's package (Robolectric's `instrumentedPackages`), so
  * the real connection runs over it and its state is the one [fakeConnection] hands it.
  */
@@ -30,7 +30,12 @@ class ShadowVeloCore {
     companion object {
         @JvmStatic @Implementation fun __staticInitializer__() {}
 
-        @JvmStatic @Implementation fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long = 1L
+        /** The handle each core started under, in the order the cores started: a test maps a connection to its core with the last handle started for it. */
+        val starts = mutableListOf<Long>()
+        private var nextCore = 1L
+
+        @JvmStatic @Implementation fun start(listener: CoreListener, caDirs: Array<String>, fontScaleDp: Float): Long =
+            nextCore.also { handle -> starts += handle; nextCore += 1 }
 
         /**
          * Runs inside each `connect`, on the dialing thread, as the core runs what it reports while it dials (#545):
@@ -89,12 +94,13 @@ class ShadowVeloCore {
 
         /**
          * What `panePorts` answers, as the core's JSON does (`Core.panePorts`); null, the default, is a remote that did
-         * not answer. A test that sets it puts it back.
+         * not answer. A test that sets it puts it back. Every core answers, for the one block a test names: the
+         * handle tells cores apart no more, since a test drives the core it started last.
          */
         @JvmStatic var ports: String? = null
 
         @JvmStatic @Implementation fun panePorts(core: Long, block: String): String? =
-            ports.takeIf { core == 1L && block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
+            ports.takeIf { block == "block:one" && android.os.Looper.myLooper() != android.os.Looper.getMainLooper() }
 
         /** Each pane's text, by block, as a test sets it; a test that sets it clears it. */
         val paneText = mutableMapOf<String, String>()
@@ -145,11 +151,15 @@ class ShadowVeloCore {
         /** Each command sent, since a test last cleared it. */
         val commands = mutableListOf<String>()
 
+        /** The same commands by the handle of the core they reached ([starts]): a test that tells cores apart clears it where it clears [commands]. */
+        val commandsByCore = mutableMapOf<Long, MutableList<String>>()
+
         /** What [command] answers for each command, as the core's receipt of it: 0 (none) unless a test sets it and puts it back. */
         var receipt: (json: String) -> Long = { 0 }
 
         @JvmStatic @Implementation fun command(core: Long, json: String): Long {
             commands += json
+            commandsByCore.getOrPut(core) { mutableListOf() }.add(json)
             if (json.contains("\"op\":\"fit\"")) json.substringAfter("\"block\":\"").substringBefore('"')
                 .let { if (it.isNotEmpty()) events += "fit $it" }
             return receipt(json)

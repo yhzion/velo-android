@@ -2257,6 +2257,57 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardLook(
     return @as(u8, @bitCast(look));
 }
 
+// ---- io.github.yhzion.velo.EndPullNative: a pull past an end (rex/EndPull.zig, #524) ----
+//
+// The rule of a pull past an end, the rail's window wheel's and the overview's row's. The rule's
+// state is the caller's: the wheel hands whether the end was felt, the row that and how far it
+// had pulled; each hands its own coming back (`Rearm` in EndPull.zig). The answer packs what the
+// caller keeps and whether the step felt the end: the pull's over-past as a float's bits in bits
+// 0-31, felt for the pull in bit 32, felt by this step in bit 33.
+
+const end_pull = @import("rex/EndPull.zig");
+
+fn endPullAnswer(state: end_pull.EndPull, felt_now: bool) c.jlong {
+    const bits: u64 = @as(u32, @bitCast(state.pulled)) |
+        (@as(u64, @intFromBool(state.felt)) << 32) |
+        (@as(u64, @intFromBool(felt_now)) << 33);
+    return @bitCast(bits);
+}
+
+/// EndPullNative.wheel(felt: Boolean, over: Float, threshold: Float, rearm: Float): Long
+/// One step of the wheel's pull past an end: the finger is `over` windows past the end it
+/// pulled, and the end may be felt again once the finger has come back within `rearm` of the
+/// end, even a little past it.
+export fn Java_io_github_yhzion_velo_EndPullNative_wheel(
+    _: Env,
+    _: c.jclass,
+    felt: c.jboolean,
+    over: c.jfloat,
+    threshold: c.jfloat,
+    rearm: c.jfloat,
+) callconv(.c) c.jlong {
+    var state = end_pull.EndPull{ .felt = felt != 0 };
+    const felt_now = state.step(over, 0, threshold, .{ .within = rearm });
+    return endPullAnswer(state, felt_now);
+}
+
+/// EndPullNative.row(pulled: Float, felt: Boolean, over: Float, back: Float, threshold: Float): Long
+/// One step of the row's pull past an end: the end may be felt again once the row has come back
+/// inside the end as far as it had pulled.
+export fn Java_io_github_yhzion_velo_EndPullNative_row(
+    _: Env,
+    _: c.jclass,
+    pulled: c.jfloat,
+    felt: c.jboolean,
+    over: c.jfloat,
+    back: c.jfloat,
+    threshold: c.jfloat,
+) callconv(.c) c.jlong {
+    var state = end_pull.EndPull{ .pulled = pulled, .felt = felt != 0 };
+    const felt_now = state.step(over, back, threshold, .as_far_as_pulled);
+    return endPullAnswer(state, felt_now);
+}
+
 // ---- io.github.yhzion.velo.ShortcutNative: a home-screen shortcut (rex/Shortcut.zig, #545) ----
 //
 // The address crosses as its text, the target it names and the opening's input and answer as JSON
