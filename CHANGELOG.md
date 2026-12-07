@@ -6,7 +6,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ### Fixed
 
-- In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (large text).
+- In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (small text).
 
 ## 2.32.0 - 2026-12-07
 
