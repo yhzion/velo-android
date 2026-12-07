@@ -1246,13 +1246,16 @@ internal class OverviewState(
         stayOpen()
     }
 
-    /** No session's row is awaited any more (#236): the row the remote shows drops in, if it has one. */
+    /**
+     * No session's row is awaited any more (#236): the row the remote shows drops in, if it has one
+     * — a session whose tabs are known and empty has its New Tab card for a row (#520).
+     */
     private fun stopAwaiting() {
         awaited = null
         arrivalWait?.cancel()
         endArrived()
         choose(null)
-        if (awaitingRow && arrangedRow.isNotEmpty()) {
+        if (awaitingRow && (arrangedRow.isNotEmpty() || sessionWithoutTabs(conn.state, conn.state.session))) {
             awaitingRow = false
             dropIn()
         }
@@ -1767,8 +1770,8 @@ internal class OverviewState(
             shiftMotion.clear()
             shifts.clear()
             // A session whose tabs are known and empty has its row already (#520): it is its New Tab card, and no tab
-            // is awaited for it to drop in with.
-            if (rowArrived(awaited, session, row) || row.isEmpty() && sessionWithoutTabs(conn.state, session)) {
+            // is awaited for it to drop in with — still only the session that was landed on (#236).
+            if (rowArrived(awaited, session, row, sessionWithoutTabs(conn.state, session))) {
                 // The row came to rest on one of these tabs, on another remote (#523): its card is in the middle as the
                 // row drops in, though the server shows that tab only after its session. A tab that went has none.
                 val landedOn = arrivedTab?.takeIf { session == awaited }?.let(row::indexOf)?.takeIf { it >= 0 }
@@ -2408,8 +2411,14 @@ internal fun TabStage(
     BoxWithConstraints(
         // `overview-stage`: the stage as the design boards name it, for their measurements.
         Modifier.testTag("overview-stage").fillMaxSize().clipToBounds().then(rowSemantics)
-            // The rail's wheel holds the finger: its drum takes no touch of its own.
-            .then(if (overview.wheel) Modifier else Modifier.pointerInput(overview, conn) {
+            // The rail's wheel holds the finger: its drum takes no touch of its own. Where the stage has
+            // no panes of its own (a session without a tab, #520), it takes no touch while the overview
+            // is shut either: the pane area's own words under it are the way out then, and a finger on
+            // them reached nothing while the stage carried its input over them. It is attached again
+            // while the overview shows or is on its way ([showing]), the row's own condition. The
+            // windowed stage keeps its touch while shut: the panes' pinch that opens the overview is
+            // its gesture (#140).
+            .then(if (overview.wheel || (selected == null && !showing)) Modifier else Modifier.pointerInput(overview, conn) {
                 // The gestures end only when they are cut off (the wheel takes the stage, or it leaves the screen):
                 // a pinch then has no end of its own, and its pane draws its text at the size it has (#334).
                 // A fast pinch's preview goes with nothing sent ([OverviewState.dropPreview]).
