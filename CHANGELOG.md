@@ -9,6 +9,7 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 - Remotes on the phone's local network connect on Android 17. Velo asks for local network access when you add or open such a remote, and says so on the remote while it is off.
 - Remote Control: a link request that waited behind one Velo could not answer yet opens nothing, and one that came before Velo was connected is answered, not left to time out.
 - On a short screen such as the LG Velvet in landscape, the rail shows every button, Sidebar included: it hides the tab counter and tightens its gaps, and still scrolls with the keyboard up.
+- An Activity row whose pane is still opening no longer pulls you back to its tab once you choose another tab, session or pane.
 - A server's client list no longer shows this phone without a name when the device name holds a line break or another control character: the model is sent in its place.
 
 ## 2.31.0 - 2026-12-07

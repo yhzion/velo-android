@@ -140,10 +140,12 @@ internal fun Workspace(
     val view = LocalView.current
     var sidebar by remember { mutableStateOf(false) }
     // An Activity row's pane opens in steps, each once the remote's state shows the last (#642): that outlives the tap
-    // and the sidebar closing over it, and a row chosen meanwhile ends it.
+    // and the sidebar closing over it. A row chosen meanwhile ends it, so does the person asking the remote to show
+    // anything else ([HostConnection.navigations]), and so does another remote becoming the one drawn, by a row, a
+    // chip or an SSH question's notification: the opener reads which remote is drawn as it sends each step.
     val scope = rememberCoroutineScope()
     val openRules = LocalPaneOpenRules.current
-    val activityOpener = remember(scope, openRules) { ActivityOpener(scope, openRules) }
+    val activityOpener = remember(scope, openRules, app) { ActivityOpener(scope, openRules) { app.active } }
     // State that names a tab or pane belongs to one host: a host switch starts it afresh. Only a switch
     // made on the overview's strip hands the next host's overview what it opens with (#236).
     val overviewCarry = remember { OverviewCarry() }

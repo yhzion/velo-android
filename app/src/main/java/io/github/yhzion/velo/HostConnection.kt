@@ -239,6 +239,19 @@ open class HostConnection(
      */
     internal var placeVisits: PlaceVisits? = null
 
+    /**
+     * Moves with each request of the person's that says what the remote shows ([selectSession], and [op] for one of
+     * [SHOWN_OPS]): a session or a tab chosen, a new one of either, a pane shown again, focused, zoomed, unzoomed, or
+     * moved, split off or brought back where the remote shows it. [placeVisits] is told of fewer, for it keeps places:
+     * a focus takes the person to another pane. What an opening sends for its own step ([openingStep]) is not the person's, and does not move it. An
+     * Activity row's opening ends at a move (#642), wherever the person's request was made from.
+     */
+    internal var navigations by mutableLongStateOf(0L)
+        private set
+
+    // True while an opening sends the step of its own, in [openingStep]: no request of the person's.
+    private var inOpeningStep = false
+
     @Volatile private var destroyed = false
     // Owned on main. destroy() invalidates immediately but never frees a worker's handle.
     internal var composerRunning = false
@@ -402,6 +415,9 @@ open class HostConnection(
 
     fun selectSession(id: String) {
         if (destroyed) return
+        // Told before the parked branch: nothing is asked of the remote there, yet the person chose another session,
+        // which the row shows once it is parked no more.
+        navigated()
         if (parked) {
             // An active but offline row may still be waiting for a stream slot. Nothing is asked of the remote, so
             // no place is gone to (#634).
@@ -446,9 +462,27 @@ open class HostConnection(
         VeloCore.selectSession(core, id)
     }
 
+    /**
+     * Sends what an opening shows next, a notification's or an Activity row's ([openPane]), as the opening's own
+     * step: it asks for the pane the person chose, so it is no request of theirs, and [navigations] does not move.
+     */
+    internal fun openingStep(send: () -> Unit) {
+        inOpeningStep = true
+        try {
+            send()
+        } finally {
+            inOpeningStep = false
+        }
+    }
+
+    private fun navigated() {
+        if (!inOpeningStep) navigations++
+    }
+
     /** Returns the request ID only when this command queued an undoable close, otherwise zero. */
     fun op(op: String, vararg args: Pair<String, Any?>): Long {
         if (destroyed) return 0
+        if (op in SHOWN_OPS) navigated()
         // A tab, a new tab or a new session the person went to: the history of the places visited is told (#634). A new
         // tab, or a new session, is sent with a number of its own, which the core's answer names again.
         val visits = placeVisits?.takeIf { op == "selectWindow" || op == "newWindow" || op == "newSession" }
@@ -1128,6 +1162,17 @@ open class HostConnection(
         const val FORWARD_LOG = "velo.forward"
         /** A dial that waited for the CA export (#253): how long. */
         const val CAS_LOG = "velo.cas"
+        /**
+         * The ops by which the person says what the remote shows, as [selectSession] does: [navigations] moves at
+         * each. A tab or a session chosen or made; a pane shown again, focused, zoomed or unzoomed; and a pane
+         * moved, split off, floated or brought back, which the remote shows and focuses, taking the person to it.
+         * Each is sent by something the person did, by no way of the app's own. Of the companion, made before any
+         * connection is: a connection's own making sends ops.
+         */
+        private val SHOWN_OPS = setOf(
+            "selectWindow", "newWindow", "newSession", "restorePane", "focus", "zoom", "unzoom",
+            "movePane", "swapPanes", "moveToNewTab", "restoreInNewTab", "undoMove", "split", "newFloating", "undoClose",
+        )
 
         /**
          * The failure that an answer of [VeloCore.sendComposer] stands for; null for "OK". A failure
