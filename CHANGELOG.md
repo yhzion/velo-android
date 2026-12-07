@@ -4,15 +4,15 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
+
 ## 2.32.0 - 2026-12-07
 
 ### Added
 
 - A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
-
-### Changed
-
-- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
 
 ### Fixed
 
