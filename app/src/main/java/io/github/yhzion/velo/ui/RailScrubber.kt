@@ -35,6 +35,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.yhzion.velo.core.UiState
@@ -190,7 +192,7 @@ private val NotchHeight = 14.dp
 /** The ring that fills while a press becomes a long press. */
 private val ChargeRadius = 22.dp
 private val ChargeStroke = 3.dp
-/** Room under the drum for the count of windows. */
+/** Room kept under the drum, empty since the count of windows moved to the tab counter under the strip. */
 private val CountRoom = 26.dp
 /** The divider between the titles of two sessions (#510): a hairline, short of the strip's sides. */
 private val DividerHeight = 1.5.dp
@@ -522,7 +524,10 @@ internal fun RailScrubber(
             val shown = open.value
             drawRidges(ridges, middle, radius * 1.05f, eye, bottom, glow = 0.22f + 0.32f * shown.coerceIn(0f, 1f) + if (scrolling) 0.22f else 0f,
                 ink = colors.text)
-            if (shown > 0.001f) {
+            // The drum draws only while it stands whole where it was pressed, judged against the strip's height
+            // as it is now: the strip grows when the wheel opens (the keyboard button gives way) and the middle
+            // stays where the press put it (#536).
+            if (shown > 0.001f && drumStands(middle, size.height)) {
                 // The lens behind the front title springs out of the press.
                 val k = shown
                 val w = (size.width - 2 * LensInset.toPx()) * (0.5f + 0.5f * k)
@@ -549,54 +554,65 @@ internal fun RailScrubber(
                     style = Stroke(ChargeStroke.toPx(), cap = StrokeCap.Round))
             }
         }
-        // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them.
-        if (wheel != null) for (i in drumTitleRange(front, count)) {
-            val window = turned[i]
-            // Between the titles of two sessions, a divider, on the drum halfway between them (#510).
-            if (dividerAfter(turned, i)) key(window.key, "divider") {
-                Box(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(DividerHeight).padding(horizontal = DividerInset).graphicsLayer {
+        // The drum's titles and dividers, in one box over the strip, drawn only while the drum stands whole where
+        // it was pressed: judged once here for all of them, by this box's own height in the same frame the Canvas
+        // judges the lens by its own (#536). A guard on a title's own layer would read a height of its own — the
+        // stripHeight a frame behind the draw, or the layer's 50 dp — and could leave a frame where the lens goes
+        // and the titles stay.
+        Box(Modifier.matchParentSize().drawWithContent {
+            // The drum's middle, as the Canvas takes it: fixed at the long press, unset while the wheel is closed.
+            val middle = if (centre.isNaN()) (size.height - CountRoom.toPx()) / 2 else centre
+            if (drumStands(middle, size.height)) drawContent()
+        }) {
+            // The titles on the strip's own drum, turned in the draw phase: only a new front recomposes them.
+            if (wheel != null) for (i in drumTitleRange(front, count)) {
+                val window = turned[i]
+                // Between the titles of two sessions, a divider, on the drum halfway between them (#510).
+                if (dividerAfter(turned, i)) key(window.key, "divider") {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth().height(DividerHeight).padding(horizontal = DividerInset).graphicsLayer {
+                                val o = open.value.coerceIn(0f, 1f)
+                                val angle = drumDividerAngle(i, position, o)
+                                val rad = Math.toRadians(angle.toDouble())
+                                val c = cos(rad).toFloat()
+                                val depth = eye / (eye - radius * (c - 1f))
+                                val middle = if (centre.isNaN()) (stripHeight - CountRoom.toPx()) / 2 else centre
+                                // Never across the lens: under it, on the lens's edge on its side.
+                                val edge = LensHeight.toPx() * (0.35f + 0.65f * o) / 2 + DividerGap.toPx()
+                                translationY = middle - size.height / 2 + drumDividerOffset(radius * sin(rad).toFloat() * depth, edge)
+                                rotationX = -angle
+                                scaleX = depth
+                                alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
+                            }.testTag("wheel-divider-$i").clearAndSetSemantics {}.background(colors.secondary.copy(alpha = 0.55f), rounded(DividerHeight / 2)),
+                    )
+                }
+                key(window.key) {
+                    Column(
+                        // The slider says the window in front; the titles are only seen.
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth().height(TitleHeight).padding(horizontal = 4.dp).clearAndSetSemantics {}.graphicsLayer {
                             val o = open.value.coerceIn(0f, 1f)
-                            val angle = drumDividerAngle(i, position, o)
+                            val angle = drumTitleAngle(i, position, o)
                             val rad = Math.toRadians(angle.toDouble())
                             val c = cos(rad).toFloat()
                             val depth = eye / (eye - radius * (c - 1f))
                             val middle = if (centre.isNaN()) (stripHeight - CountRoom.toPx()) / 2 else centre
-                            // Never across the lens: under it, on the lens's edge on its side.
-                            val edge = LensHeight.toPx() * (0.35f + 0.65f * o) / 2 + DividerGap.toPx()
-                            translationY = middle - size.height / 2 + drumDividerOffset(radius * sin(rad).toFloat() * depth, edge)
+                            // The title is laid out at the strip's top: its middle goes to the drum's.
+                            translationY = middle - size.height / 2 + radius * sin(rad).toFloat() * depth
                             rotationX = -angle
                             scaleX = depth
-                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * o else 0f
-                        }.testTag("wheel-divider-$i").clearAndSetSemantics {}.background(colors.secondary.copy(alpha = 0.55f), rounded(DividerHeight / 2)),
-                )
-            }
-            key(window.key) {
-                Column(
-                    // The slider says the window in front; the titles are only seen.
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(TitleHeight).padding(horizontal = 4.dp).clearAndSetSemantics {}.graphicsLayer {
-                        val o = open.value.coerceIn(0f, 1f)
-                        val angle = drumTitleAngle(i, position, o)
-                        val rad = Math.toRadians(angle.toDouble())
-                        val c = cos(rad).toFloat()
-                        val depth = eye / (eye - radius * (c - 1f))
-                        val middle = if (centre.isNaN()) (stripHeight - CountRoom.toPx()) / 2 else centre
-                        // The title is laid out at the strip's top: its middle goes to the drum's.
-                        translationY = middle - size.height / 2 + radius * sin(rad).toFloat() * depth
-                        rotationX = -angle
-                        scaleX = depth
-                        scaleY = depth
-                        val near = (1f - abs(i - position)).coerceAtLeast(0f)
-                        alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * (0.5f + 0.5f * near) * o else 0f
-                    },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                ) {
-                    val inFront = i == front
-                    // The tab's tile, as the sidebar draws it, laid out by its face so the face is centred over the name.
-                    TabTile(tileBrand(window.icon), size = TitleTile, tag = "wheel-title-${window.id}-tile", byFace = true)
-                    Text(window.name, Modifier.testTag("wheel-title-${window.id}-name"), color = if (inFront) colors.text else colors.secondary,
-                        fontSize = 10.5.sp, lineHeight = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                            scaleY = depth
+                            val near = (1f - abs(i - position)).coerceAtLeast(0f)
+                            alpha = if (drumTitleVisible(angle, o)) c.pow(1.3f) * (0.5f + 0.5f * near) * o else 0f
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    ) {
+                        val inFront = i == front
+                        // The tab's tile, as the sidebar draws it, laid out by its face so the face is centred over the name.
+                        TabTile(tileBrand(window.icon), size = TitleTile, tag = "wheel-title-${window.id}-tile", byFace = true)
+                        Text(window.name, Modifier.testTag("wheel-title-${window.id}-name"), color = if (inFront) colors.text else colors.secondary,
+                            fontSize = 10.5.sp, lineHeight = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }
@@ -639,6 +655,21 @@ internal suspend fun PointerInputScope.watchDoubleTaps(judge: RailTapJudge, doub
             }
         }
     }
+}
+
+/**
+ * Whether the drum's front stands whole in a strip [height] px tall, centred at [middle] px: the front title and,
+ * about it, the lens — the taller of the two, so the title comes with it. The Canvas and the drum's box judge this
+ * where they draw, each by its own size.height in the same frame, because the drum's middle is fixed at the long
+ * press and stays until the wheel rests, while the strip itself grows when the wheel opens (the keyboard button
+ * gives way): a judgement made of the height at the press, or of a layer a frame behind the draw, drew half a title
+ * in a strip that had grown past its room (#536). The lens is judged at its height at rest; the spring that opens
+ * it stands taller for about 176 ms — some ten frames at 60 Hz — and can clip its edge by about 1.6 dp for that
+ * long on a strip of 84–87 dp.
+ */
+private fun Density.drumStands(middle: Float, height: Float): Boolean {
+    val front = maxOf(TitleHeight, LensHeight).toPx()
+    return middle - front / 2 >= 0f && middle + front / 2 <= height
 }
 
 /**

@@ -66,3 +66,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.PaneOpenNative {
     native <methods>;
 }
+# A pull past an end (#524): EndPullNative entry points are looked up by name.
+-keepclasseswithmembernames,includedescriptorclasses class io.github.yhzion.velo.EndPullNative {
+    native <methods>;
+}

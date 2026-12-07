@@ -4,10 +4,20 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Added
+
+- A tilt wheel or a trackpad’s two-finger swipe scrolls a pane sideways when what it shows is wider than the pane, as a finger’s drag does.
+
+### Fixed
+
+- On a rail whose free strip has no room for a title — a short phone in landscape, or the keyboard up — the window wheel no longer draws a clipped-off title or lens there.
+
 ## 2.32.0 - 2026-12-07
 
 ### Fixed
 
+- Tailscale: right after Velo's node starts, "Found on tailnet" looks again for Rex servers every few seconds for half a minute, instead of a minute later.
+- In the tab overview, a session with no tabs now shows its New Tab card in the swipeable row with the other sessions' tabs beside it, instead of only the session strip.
 - Remotes on the phone's local network connect on Android 17. Velo asks for local network access when you add or open such a remote, and says so on the remote while it is off.
 - Remote Control: a link request that waited behind one Velo could not answer yet opens nothing, and one that came before Velo was connected is answered, not left to time out.
 - On a short screen such as the LG Velvet in landscape, the rail shows every button, Sidebar included: it hides the tab counter and tightens its gaps, and still scrolls with the keyboard up.

@@ -2589,7 +2589,8 @@ state; the app builds the input from each remote's state. Its tests are in the f
   slots, from 0, across remotes. `shown` is the shown tab's slot; a shown session without a tab
   is its New Tab slot with `newTabs`, else -1.
 - `Feel` (`enum(u8)`): `tick` 0, `boundary` 1. `feel(from_group, to_group) Feel`: `tick` inside a
-  group, `boundary` across groups. The ends are the app's (`wheelEndFeedback`).
+  group, `boundary` across groups. A pull past an end of the walk is the core's too
+  (`rex/EndPull.zig`, below); the app keeps only the end's haptic (`wheelEndFeedback`).
 - `cardWants(on_screen, rested, wanted) bool` (#511): whether the card of a tab of another session
   wants the streams of its panes. On screen, it asks once the row, the grid or the drum has rested
   with it there, and keeps them while it stays on screen; off screen it wants none. A throw opens
@@ -2619,6 +2620,32 @@ panes as previews: nothing is taken and no size is asked for. What it asked for 
 `CardHold`, which outlives the card's composition by the card's rest (120 ms): a card the stage
 composes anew keeps its streams, and shows its tile until its panes have drawn on its new views. A JVM test passes
 `FakeGlobalTabRules`.
+
+## `rex/EndPull.zig` (a pull past an end)
+
+One rule for a pull past an end (#524, epic #504): the rail's window wheel (#304) and the
+overview's row (#508) feel an end once per pull, and again only once the pull has come back. Pure
+decisions, no I/O and no state: the caller keeps the state (`EndPull`) and hands it back each
+step. The callers grew up apart and differ in what coming back means, and `Rearm` holds both,
+each handing its own: the wheel's finger need only come back within a fixed margin of the end,
+even a little past it (`within`); the row must come back inside the end as far as it had pulled,
+its pull counted for no more than twice the way to the feel (`as_far_as_pulled`). They differ in
+the other end too: the row's pull starts anew there and is felt by that step, while the wheel's
+`felt` stands until a step has come back within the margin. The wheel decides from where the
+finger now stands past the end, the row from the pull it has accumulated past that end; the
+wheel's end is felt strictly past its threshold, the row's on reaching it. Nothing is owed on a
+release: the callers reset in Kotlin (the row's fields are written anew by `throwRow`/`holdRow`,
+the wheel is a new object each long press). Its tests are in the file
+(`zig build test -Dtest-filter=EndPull`).
+
+JNI (`EndPullNative`, `io.github.yhzion.velo`, in `jni.zig`): `wheel(felt: Boolean, over: Float,
+threshold: Float, rearm: Float): Long` and `row(pulled: Float, felt: Boolean, over: Float,
+back: Float, threshold: Float): Long`, one step of the rule each. The answer packs what the
+caller keeps and whether the step felt the end: the pull's over-past as a float's bits in bits
+0-31, felt for the pull in bit 32, felt by this step in bit 33 (`EndPullAnswer.unpack`). The app
+keeps the px and the haptics: `WindowWheel.drag` (`ui/WindowWheel.kt`) and `OverviewState.endPull`
+(`ui/Overview.kt`) call it, `wheelEndFeedback` and `RowFeel.End` make the feel. JVM tests run the
+shadow (`ShadowEndPullNative`).
 
 ## Terminal notifications and bells (#658)
 
@@ -2726,9 +2753,13 @@ that declared no action too. So `Core.performRequested` answers every request:
     nothing. Velo leaving with a request unfinished, which the core keeps or the person is
     asked about, drains the line the same way (`Gate.left`, from `Core` when
     `setting{onScreen}` turns false with `url_kept` or `url_call` set): the request behind it
-    is made once it ends, and was asked while Velo was away. Measured: a mark sent together
-    with the refusal is answered before the server makes the next request, one sent at
-    `client_performed` after it. The line is empty, and the gate opens, when such a mark is
+    is made once it ends, and was asked while Velo was away. Measured, per path and version:
+    after a refusal, on 1.0.0-snapshot.2913 (2026-12-05, the work of #559) and on 1.0.1
+    (2026-12-08), and after a timeout, on 1.0.1, the next request's count was at or below
+    the answer of a mark sent at that end, every run; a mark sent together with the refusal
+    itself was usually answered before the server made the next request (on 1.0.1, 32 of 34
+    over three measurements; on the snapshot, 20 of 20). The line is
+    empty, and the gate opens, when such a mark is
     answered with no request since. A server that sends the next request without a
     `client_performed` does not tell (`Gate.told`): with it the mark follows each such
     request at once, and after a request refused while Velo was away on such a link one
@@ -2751,17 +2782,91 @@ that declared no action too. So `Core.performRequested` answers every request:
     made earlier waits for it. Every link costs one round trip to the server more.
   - A dropped link ends the kept request and the marks: the server answers for a client
     that went away, and a new link counts its events anew.
-  - What this leans on, and which way it fails. The server documents the events' order and
-    count, and that an event with a higher count than an answer may come before the answer.
-    That an answer's count covers every event made before the server read the request is
-    measured, not documented; an answer without a count reads as 0, and then the order of
-    arrival decides, as it would for a server that wrote a count too low: a late request
-    could open. An event without a count reads as 0 too (#563): that is below every request's
-    count, so it ends no draining of the line, and the gate stays shut until an event with a
-    count does.
-    A server without `client_performed` (none known: 1.0.0-preview.2, 1.0.1 and
-    the snapshot document it) would leave the caller's timeout unseen: a request read late
-    with Velo on screen the whole time could open.
+  - What this leans on, and which way it fails. Three facts about the server; for each, what
+    its own API page writes (`/llms.txt`, the page the server builds from its API), what was
+    measured against a running one, and which way the gate fails without it. The page was
+    read on 2026-12-08 from the servers named; it is the same text, byte for byte, from
+    1.0.1 and 1.0.0-snapshot.2913, and says the same in 1.0.2-preview.1. 1.0.0-preview.2 was
+    not reachable from here: that `client_performed` is documented there is what #560 read
+    in its `rex api describe client.perform`, not a reading made again.
+    - The count of an answer covers the events made before the server read the request. The
+      page writes a response's `seq` as the count of the last event queued for the connection
+      when the server started the request, or 0, and an event made while the request runs
+      takes a higher count, as the page says itself. A mark is a `server.whoami`, which the
+      server starts and answers in one step, so the events made before it was read are the
+      ones queued before it started, and the answer's count covers them. Measured on 1.0.1
+      (2026-12-08): after an event arrived at the client, a mark sent at once was answered
+      with that event's count or higher, 30 of 30; and the answer of a `client.perform` held
+      open for seconds kept the count of the request's start while events made meanwhile were
+      handed to the client first, 10 of 10 — the page's rule, and no more than it, which is
+      why the marks are `server.whoami` and nothing slower. If a server answered a mark with
+      a count below an event it had made before it read the mark, a request made before the
+      mark could pass for one made after it (`Gate.there` reads the floor too low): a late
+      request could open. An answer without a count reads as 0, and an event without one too
+      (#563): the order of arrival would decide as it does for a count written too low, and
+      the gate stays shut until an event with a count does.
+    - The gate needs the next request in the server's line to be made with the end of the
+      one before: the mark the core sends when it reads that end (`Core.performEnded`) must
+      reach a server that has already made the request that waited behind it, so that
+      request's count comes at or below the mark's answer, and `there` refuses it as one
+      asked while Velo was away. The page (the same three versions) writes that requests to
+      one client wait in line and are answered one at a time in the order they arrived, and
+      that a queued request is sent when it reaches the front of the line; what it leaves
+      open is whether the server has already sent that request by the time it reads a mark
+      sent at the end of the one before. Measured, with the mark sent when the core read the
+      first request's `client_performed`: after a refusal, on 1.0.0-snapshot.2913
+      (2026-12-05, the work of #559) and on 1.0.1 (2026-12-08), and after a timeout, on
+      1.0.1, the next request's count was the mark answer's or below every run — 20 of 20 on
+      the snapshot, 12 of 12 on 1.0.1 after the refusal (the answer's count the next
+      request's own in each run), 10 of 10 after the timeout, nine times with the end's
+      event at the client first and once with the request first; on the refusal path the
+      order never came by itself in twelve runs. A mark also goes out back to back with a
+      refusal itself: when the next request arrives before the one before's end, the core
+      reads it while it still waits for that end, `read` marks the server as one that does
+      not tell it (`told` false), and — while Velo is on the screen — the core refuses that
+      request and sends the mark right after its answer (`owed`, `again`); away from the
+      screen the gate arms `once` instead and sends no mark. The server usually answers
+      such a mark before it makes the request behind it: with the branch not taken, 10 of
+      10 on 1.0.1 (2026-12-08) and 20 of 20 on 1.0.0-snapshot.2913 (2026-12-05, the work of
+      #559); on the branch taken, 12 of 12 in the run below and 10 of 12 in the run before
+      it. The two exceptions of that earlier run are the safe way: the request behind was
+      made before the mark was read, its count came at or below the answer, and `there`
+      refuses it. And the branch itself is real on 1.0.1 — the timeout runs saw the next
+      request arrive before the end once in ten (its count 12, the end's 13). Measured on
+      the branch, with the end held back so it was taken in every run (a hold on the
+      measurement's own relay; 12 rounds, a rule step for each of the three answers a
+      round): the mark sent back to back with the second request's refusal was answered
+      before the server made the third, 12 of 12 on 1.0.1, and the third request's count
+      came above the mark's answer every run. Through the gate as coded, whether that third
+      request opens depends on the order at the client: the mark sits unsettled
+      (`settling`) until its answer is read, and the core handles what arrives in order —
+      if the third request arrives after the mark's answer, it passes `there` and its link
+      opens; if it arrives first, the gate refuses it while it waits for the answer. The
+      run saw the answer first once, in its round 0: that once, with Velo on the screen,
+      the third request opens; in the other 11 it arrived first and was refused. The
+      gate-side verdict is traced through `Gate` and `Core`, not run on a phone; whether
+      the code changes is the owner's decision (the branch is #563's). Were the server to
+      read the end's mark first and make the next request only after it, that request's
+      count would come above the mark's answer the same way: asked while Velo was away, it
+      would pass `there` as a fresh one, and its link would open — here too the gate fails
+      open, for `ended` has already cleared the drain and set `told` true again. The
+      one-refusal-more road — `once`, armed by the gate only after a refusal while Velo is
+      away, and when Velo leaves with a request unfinished (`Gate.told`, #563) — is its
+      answer to a server that never sends `client_performed`, which refuses one request
+      more instead.
+    - A request's `client_performed` reaches the client that was asked when the request times
+      out. The page (the same three versions) writes the event for a call that ends "whether
+      or not the client performed the action", with an outcome of `timeout`, to connections
+      with the event scope `all`, which the bootstrap of this core asks for. Measured on
+      1.0.1 (2026-12-08): a `client.url.open` the client never answered — asked by a script
+      client thirteen times, three alone and ten with a second request waiting in line, and
+      once by the CLI as `rex open` asks it — reached the client that was asked as a
+      `client_performed` of outcome `timeout` 10.0 s after the request, every time (10.001
+      to 10.012 s over the fourteen runs; the caller's default limit); where the probe
+      answered after that, the late `client.reply` failed `not_found`, as the page writes.
+      If the event did not reach the client, the caller's
+      timeout would go unseen: a request read late, with Velo on screen the whole time,
+      could open.
 
 A request that passes goes to the app (`Host.onUrlOpen`, JSON from `handoff`: `call`, `url`,
 and for a loopback link `loopback{scheme,host,port,rest}` and `block`). The app opens a web
@@ -2889,6 +2994,8 @@ Kotlin `object VeloCore`, and they need no core),
 `object FloatMoveNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_FloatResizeNative_{least,drag,stop,step}` (`rex/FloatResize.zig`; Kotlin
 `object FloatResizeNative` in `io.github.yhzion.velo`),
+`Java_io_github_yhzion_velo_EndPullNative_{wheel,row}` (`rex/EndPull.zig`; Kotlin
+`object EndPullNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_RemoteIconNative_{count,id,label,parse,gridRows,gridColumns,gridRow,gridColumn}` (`sidebar/RemoteIcon.zig`;
 Kotlin `object RemoteIconNative` in `io.github.yhzion.velo`),
 `Java_io_github_yhzion_velo_ReorderNative_{step,before,moved,slot,within,scrollArmed,autoScroll,liftable,keepInView}`
