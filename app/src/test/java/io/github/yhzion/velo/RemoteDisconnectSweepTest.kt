@@ -175,6 +175,10 @@ class RemoteDisconnectSweepTest {
         await("the node left Running", 10_000) { Tailnet.state is TailnetState.LoggedOut }
         held.countDown()
         await("the held sweep's probes are done") { ProbingTailnet.gets.size == 5 }
+        // The answer is handled (or dropped) only when the sweep's posts have run, and `sweeping` clears in the
+        // `finally` that queues the last of them: wait for the end while the node is still logged out, run the
+        // main thread, and only then assert what was published.
+        await("the held sweep's end") { !sweeping().get() }
         idle()
 
         // The sweep found the lab server, but it ended after the node left Running: it publishes nothing.

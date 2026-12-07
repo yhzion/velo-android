@@ -882,7 +882,7 @@ private fun ComputerRow(name: String, url: String, icon: Painter, tag: String, c
     }
 }
 
-/** A card's last row of its computers: Velo is still looking for them ([spinning]), or paused while in the background. Announced without a tap. */
+/** The last row of the list: Velo is still looking for computers ([spinning]), or paused while in the background. Announced without a tap. */
 @Composable
 private fun SearchingRow(text: String, spinning: Boolean) {
     val c = VeloTheme.surface
@@ -921,7 +921,7 @@ fun tailnetServerHint(controlUrl: String): String =
 
 /**
  * A search ended and found nothing: say so, announced without a tap, say what to do about it, and offer to get Rex
- * ([StartCardModel.getRex]) or to search again (not while one is under way, which the card says). When no browser
+ * ([StartCardModel.getRex]) or to search again (not while one is under way, which the button says). When no browser
  * opens the guide, its address shows as selectable text instead.
  */
 @Composable
@@ -940,10 +940,10 @@ private fun NoComputerCard(model: StartCardModel) {
             Text("Open in a browser: $RexInstallationUrl", style = paragraph(15f), color = VeloTheme.colors.textOnRaised)
         }
         Text(NothingFoundSteps[1], Modifier.fillMaxWidth().testTag("share-hint"), style = paragraph(14f), color = c.secondary)
-        // The young node's automatic sweeps run while this card says nothing was found: say the looking again,
-        // above the Search again they keep disabled (#743).
-        if (model.searching) SearchingRow(FoundNote.Looking.text!!, spinning = true)
-        VeloButton("Search again", model.searchAgain, Modifier.fillMaxWidth().testTag("search-again-button"), enabled = !model.searching)
+        // The young node's automatic sweeps disable this button about four times in the first half minute (#743):
+        // it says so in its own place, where the card's height does not change with the search's state.
+        VeloButton(if (model.searching) "Searching…" else "Search again", model.searchAgain,
+            Modifier.fillMaxWidth().testTag("search-again-button"), enabled = !model.searching)
     }
 }
 
