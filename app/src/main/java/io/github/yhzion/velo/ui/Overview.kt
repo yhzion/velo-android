@@ -3,7 +3,6 @@ package io.github.yhzion.velo.ui
 import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
-import android.view.ViewConfiguration
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -2060,45 +2059,59 @@ internal class OverviewState(
     }
 
     /**
-     * The pointer wheel's travel not yet landed on a card, in px along the row (#551), and the place the row's last
-     * landing from the wheel is still on its way to: a notch turned while the row travels lands the card after that
-     * one, so turning quickly goes card by card and never lands the same one twice.
+     * The pointer wheel's travel not yet landed on a card, in notches (#551), and the place the row's last throw from
+     * the wheel is still on its way to: a notch turned while that throw still moves the row lands the card after that
+     * one, so turning quickly goes card by card and never lands the same one twice. Once the row has come to rest the
+     * throw is over and the aim with it: the row is read where it stands, whatever renumbered its cards while it
+     * stood — a landing on another session's card most of all, whose places are counted anew when the server shows it.
      */
     private var wheelPending = 0f
     private var wheelAim: Int? = null
 
     /**
-     * A pointer wheel over the open row turned by [px] along it (#551), [notch] px to a notch of the wheel: towards
-     * the user or to the right is the later cards, away or to the left the earlier ones, as the row takes the finger's
-     * way. A notch is a card: a notch's worth of travel lands the row on the card it reaches, exactly, through the
-     * row's own rest ([throwRow]), as the screen reader's step lands ([scrollCards]), and the parts of notches a
-     * trackpad sends stay here until they add up to one. A notch past the first or the last card has no card to land
-     * on: it pulls past the end as a finger's drag does ([scrollBy]), the end felt once and rearmed once the row has
-     * come back as far as the pull. False when the wheel is not the row's: no stage, the grid or the drum, or the
-     * overview not open.
+     * A pointer wheel over the open row turned by [notches] notches (#551): towards the user or to the right is the
+     * later cards, away or to the left the earlier ones, as the row takes the finger's way. A notch is a card, on
+     * whatever px the device puts a notch of each axis: the turn is counted, not measured. A notch lands the row on
+     * the card it reaches, exactly, through the row's own rest ([throwRow]), as the screen reader's step lands
+     * ([scrollCards]), and the parts of notches a trackpad sends stay here until they add up to one. Several notches
+     * of one report (an accelerated wheel, a fast trackpad's sweep) reach past an end: they land the row on the end
+     * card. A notch past the first or the last card, once the row stands on that end card, has no card to land on: it
+     * pulls past the end as a finger's drag does ([scrollBy]), the end felt once and rearmed once the row has come
+     * back as far as the pull. False when the wheel is not the row's: no stage, the grid or the drum, or the overview
+     * not open.
      */
-    fun wheelBy(px: Float, notch: Float): Boolean {
+    fun wheelBy(notches: Float): Boolean {
         val now = stage ?: return false
         if (now.grid != null || now.drum != null || !isOpen) return false
-        wheelPending += px
+        if (!notches.isFinite()) return true
+        // One report turns at most the panes' bound of notches ([POINTER_SCROLL_NOTCHES]): a made-up device's huge
+        // value must not throw the row past its ends.
+        wheelPending += notches.coerceIn(-POINTER_SCROLL_NOTCHES, POINTER_SCROLL_NOTCHES)
         var turned = 0
-        while (notch > 0f && abs(wheelPending) >= notch) {
+        while (abs(wheelPending) >= 1f) {
             turned += sign(wheelPending).toInt()
-            wheelPending -= sign(wheelPending) * notch
+            wheelPending -= sign(wheelPending)
         }
         if (turned == 0) return true
         val anchor = rowAnchor()
         val places = rowPlaces(tabs.size)
-        val at = wheelAim ?: frontPlace(places, anchor, progress, scroll, now)
+        val range = rowRange(places, now)
+        val at = wheelAim?.takeIf { rowMoving } ?: frontPlace(places, anchor, progress, scroll, now)
         val to = at + turned
         wheelAim = null
-        if (to in rowRange(places, now)) {
-            throwRow(0f, to = cardScroll(to, anchor, now), lands = true)
-            wheelAim = to
+        // Several notches of one report may reach past an end: the row lands on the end card, and a notch pulls only
+        // once the row stands on that end card already.
+        val land = to.coerceIn(range.first, range.last)
+        if (land != at) {
+            throwRow(0f, to = cardScroll(land, anchor, now), lands = true)
+            wheelAim = land
         } else {
             // No card that way: the notch pulls past the end as the finger's drag does ([scrollBy]), from where the
-            // row stands, so a row still travelling from an earlier notch pulls on from there.
+            // row stands, so a row still travelling from an earlier notch pulls on from there. The pull was the
+            // wheel's whole gesture, so it lets the row again at once, as a finger's end does ([letGoRow]): a row
+            // still held draws the order it began with however the cards change under it (#551).
             scrollBy(rowOffset(to, at, now) - (scroll - cardScroll(at, anchor, now)), pull = true)
+            letGoRow()
         }
         return true
     }
@@ -2319,9 +2332,6 @@ internal fun TabStage(
     val haptic by rememberUpdatedState(haptics)
     // The row's own feel (#508): each card that comes in front and a pull past an end, as the rail's wheel says them.
     overview.rowEndPull = with(density) { RowEndPull.toPx() }
-    // A wheel notch's px on each axis, the platform's own, for the pointer wheel over the open row (#551).
-    val notchVertical = remember(view) { ViewConfiguration.get(view.context).scaledVerticalScrollFactor }
-    val notchHorizontal = remember(view) { ViewConfiguration.get(view.context).scaledHorizontalScrollFactor }
     overview.felt = remember(view) { { feel -> if (haptic) rowFeedback(feel, Build.VERSION.SDK_INT)?.let(view::performHapticFeedback) } }
     // The gesture outlives a composition: it reads what is current when a card is let go.
     val gestureEnds = remember {
@@ -2418,7 +2428,7 @@ internal fun TabStage(
                 // The gestures end only when they are cut off (the wheel takes the stage, or it leaves the screen):
                 // a pinch then has no end of its own, and its pane draws its text at the size it has (#334).
                 // A fast pinch's preview goes with nothing sent ([OverviewState.dropPreview]).
-                try { stageGestures(overview, conn, finger, gestureEnds, paneMoves, notchVertical, notchHorizontal) } finally {
+                try { stageGestures(overview, conn, finger, gestureEnds, paneMoves) } finally {
                     overview.letGoRow()
                     overview.dropPreview()
                     conn.settleScales()
@@ -3207,7 +3217,6 @@ private class GestureEnds(
  */
 private suspend fun PointerInputScope.stageGestures(
     overview: OverviewState, conn: HostConnection, finger: Array<String?>, ends: GestureEnds, moves: PaneMoves,
-    notchVertical: Float, notchHorizontal: Float,
 ) {
     val slop = viewConfiguration.touchSlop
     val longPress = viewConfiguration.longPressTimeoutMillis
@@ -3340,16 +3349,14 @@ private suspend fun PointerInputScope.stageGestures(
                     val stage = overview.stage
                     val change = event.changes.firstOrNull()
                     if (stage != null && change != null && overview.paneMove == null && overview.tabDrag == null) {
-                        val extent = scrollExtent(stage)
-                        // Compose reports the wheel's turn negated in scrollDelta.y, so turned towards the user (a
-                        // negative AXIS_VSCROLL) it is positive here, and to the later cards, as a tilt or a sideways
-                        // scroll to the right (scrollDelta.x) is (#551): the row takes the finger's way, as the pane's
-                        // sideways wheel does (#550).
-                        overview.wheelBy(
-                            pointerScrollPx(change.scrollDelta.x, notchHorizontal, extent) +
-                                pointerScrollPx(change.scrollDelta.y, notchVertical, extent),
-                            maxOf(notchVertical, notchHorizontal),
-                        )
+                        // Compose reports a scroll's axes as notch counts: scrollDelta.x the sideways ones as they
+                        // come, and the wheel's turn towards the user negated in scrollDelta.y, so turned towards the
+                        // user (a negative AXIS_VSCROLL) it is positive here, and to the later cards, as a tilt or a
+                        // sideways scroll to the right (scrollDelta.x) is (#551): the row takes the finger's way, as
+                        // the pane's sideways wheel does (#550). The notches are counted as the axes give them, not
+                        // measured in the platform's px, so a device that sets the two axes' notch px differently
+                        // still turns a card a notch on both.
+                        overview.wheelBy(change.scrollDelta.x + change.scrollDelta.y)
                     }
                     event.changes.forEach(PointerInputChange::consume)
                 }
