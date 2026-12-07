@@ -4030,18 +4030,49 @@ test "Core: a pointer's selection sends the program nothing, also one that takes
 /// Stands in for an ANativeWindow: host builds never touch it.
 var fake_window: u8 = 0;
 
-/// The last queued request for `method`. Caller frees.
-fn lastQueued(core: *Core, method: []const u8) ![]u8 {
-    core.lock.lock();
-    defer core.lock.unlock();
+/// The `back`th last text of `texts` that is a request for `method`: 0 is the last one, and null
+/// when there are not that many. A test reads requests by method and never by their place in the
+/// outbox: a pane's data stream queues its own requests from another thread, between any two (#527).
+fn lastForMethod(texts: []const []const u8, method: []const u8, back: usize) ?[]const u8 {
     var buf: [64]u8 = undefined;
-    const needle = try std.fmt.bufPrint(&buf, "\"method\":\"{s}\"", .{method});
-    var i = core.outbox.items.len;
+    const needle = std.fmt.bufPrint(&buf, "\"method\":\"{s}\"", .{method}) catch return null;
+    var found: usize = 0;
+    var i = texts.len;
     while (i > 0) {
         i -= 1;
-        if (std.mem.find(u8, core.outbox.items[i], needle) != null) return testing.allocator.dupe(u8, core.outbox.items[i]);
+        if (std.mem.find(u8, texts[i], needle) == null) continue;
+        if (found == back) return texts[i];
+        found += 1;
     }
-    return error.NothingQueued;
+    return null;
+}
+
+test "a request is found by its method under whatever was queued after it" {
+    const texts = [_][]const u8{
+        "{\"id\":\"1\",\"method\":\"block_event\",\"payload\":{\"type\":\"mouse\",\"action\":\"press\"}}",
+        "{\"id\":\"2\",\"method\":\"data.connect\",\"payload\":{}}",
+        "{\"id\":\"3\",\"method\":\"block_event\",\"payload\":{\"type\":\"mouse\",\"action\":\"release\"}}",
+        "{\"id\":\"4\",\"method\":\"data.connect\",\"payload\":{}}",
+    };
+    try testing.expect(std.mem.endsWith(u8, lastForMethod(&texts, "block_event", 0).?, "\"action\":\"release\"}}"));
+    try testing.expect(std.mem.endsWith(u8, lastForMethod(&texts, "block_event", 1).?, "\"action\":\"press\"}}"));
+    try testing.expect(lastForMethod(&texts, "block_event", 2) == null);
+    try testing.expect(std.mem.startsWith(u8, lastForMethod(&texts, "data.connect", 0).?, "{\"id\":\"4\""));
+    try testing.expect(lastForMethod(&texts, "session.view", 0) == null);
+}
+
+/// The `back`th last queued request for `method` (0 is the last), a copy the caller frees, or
+/// null when the core queued fewer than `back` + 1 of them.
+fn queuedBack(core: *Core, method: []const u8, back: usize) !?[]u8 {
+    core.lock.lock();
+    defer core.lock.unlock();
+    const text = lastForMethod(core.outbox.items, method, back) orelse return null;
+    return try testing.allocator.dupe(u8, text);
+}
+
+/// The last queued request for `method`. Caller frees.
+fn lastQueued(core: *Core, method: []const u8) ![]u8 {
+    return (try queuedBack(core, method, 0)) orelse error.NothingQueued;
 }
 
 fn expectLastResize(core: *Core, comptime args: []const u8) !void {
@@ -4949,7 +4980,9 @@ fn expectAsk(core: *Core, needle: []const u8, made: usize) !void {
     _ = try requestId(core, pwd_method, needle);
 }
 
-/// The last requests queued are for these methods, in this order.
+/// The last requests queued are for these methods, in this order. Only for a core without a
+/// pane's data stream: a stream queues its own requests from another thread, and one of them
+/// would be among the last (#527).
 fn expectTail(core: *Core, methods: []const []const u8) !void {
     core.lock.lock();
     defer core.lock.unlock();
@@ -13842,11 +13875,14 @@ test "Core: a tap on a pane whose program takes the mouse is a left click at the
     entry.pane.write("\x1b[?1000h\x1b[?1006h");
     try testing.expect(core.paneClick(term_block, x, y));
     try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.blockEvent));
-    core.lock.lock();
-    const items = core.outbox.items;
-    const press = items[items.len - 2];
-    const release = items[items.len - 1];
-    core.lock.unlock();
+
+    // The click's two requests, newest last, each picked by its method: the pane's data stream
+    // queues its own requests from another thread, so the last two of the outbox are not
+    // always the click's (#527).
+    const release = (try queuedBack(core, protocol.methods.blockEvent, 0)) orelse return error.NothingQueued;
+    defer testing.allocator.free(release);
+    const press = (try queuedBack(core, protocol.methods.blockEvent, 1)) orelse return error.NothingQueued;
+    defer testing.allocator.free(press);
     for ([_][]const u8{ press, release }) |text| {
         try testing.expect(std.mem.find(u8, text, "\"type\":\"mouse\"") != null);
         try testing.expect(std.mem.find(u8, text, "\"button\":\"left\"") != null);
