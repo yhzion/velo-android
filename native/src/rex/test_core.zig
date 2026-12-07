@@ -781,7 +781,7 @@ test "Core: create and destroy without a connection" {
     core.key("block:none", 66, 0, 0, 0);
     core.paneScale("block:none", 2, false);
     core.panePan("block:none", 4, -3, 8, 9);
-    core.panePointerScroll("block:none", -3, 8, 9);
+    core.panePointerScroll("block:none", 4, -3, 8, 9);
     core.paneSurface("block:none", null, 0, 0);
     try testing.expectError(error.UnknownBlock, core.paneCopy(testing.allocator, "block:none"));
     try testing.expect(!core.paneReady("block:none"));
@@ -3677,16 +3677,46 @@ test "Core: a pointer's scroll is wheel reports to a program that takes the mous
     _ = vt.ghostty_terminal_get(entry.pane.term, vt.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
     const bottom = bar.offset;
     // Two parts under half a row, the second after the first has settled: a row of the history, and nothing sent.
-    core.panePointerScroll(term_block, 5, 30, 30);
+    core.panePointerScroll(term_block, 0, 5, 30, 30);
     _ = entry.pane.scrollStep(pane.monoNow() + 400 * std.time.ns_per_ms);
-    core.panePointerScroll(term_block, 5, 30, 30);
+    core.panePointerScroll(term_block, 0, 5, 30, 30);
     _ = vt.ghostty_terminal_get(entry.pane.term, vt.GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
     try testing.expectEqual(bottom - 1, bar.offset);
     try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.blockEvent));
     entry.pane.write("\x1b[?1000h");
     entry.stream.?.live_snapshot.store(true, .release);
-    core.panePointerScroll(term_block, 24, 30, 30);
+    core.panePointerScroll(term_block, 0, 24, 30, 30);
     try testing.expectEqual(@as(usize, 2), queued(core, protocol.methods.blockEvent));
+}
+
+test "Core: a pointer's sideways scroll moves a grid wider than its pane and sends nothing" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    const core = try withTerminal(&recorder, me);
+    defer core.destroy();
+    const entry = core.entries.get(term_block).?;
+    core.lock.lock();
+    entry.pane.resize(100, 4, 6, 12);
+    entry.pane.setPaddingPx(10); // 100 columns of 6 px and 10 px on each side: 620 px
+    entry.pane.surface_w = 300; // 320 px hidden
+    core.lock.unlock();
+
+    // As a finger dragging left (a tilt wheel turned right): later columns. A grid that fits moves nothing.
+    core.panePointerScroll(term_block, -50, 0, 30, 30);
+    core.lock.lock();
+    const moved = entry.pane.pan_x;
+    core.lock.unlock();
+    try testing.expectEqual(@as(f32, 50), moved);
+    try testing.expectEqual(@as(usize, 0), queued(core, protocol.methods.blockEvent));
+
+    core.lock.lock();
+    entry.pane.surface_w = 1000; // wider than the grid, whatever its cell is wide
+    core.lock.unlock();
+    core.panePointerScroll(term_block, -50, 0, 30, 30);
+    core.lock.lock();
+    const clamped = entry.pane.pan_x;
+    core.lock.unlock();
+    try testing.expectEqual(@as(f32, 0), clamped);
 }
 
 test "Core: copy mode selects history locally; normal Page Up and Shift+Right still write" {
@@ -4022,7 +4052,7 @@ test "Core: a pointer's selection sends the program nothing, also one that takes
     try testing.expectError(error.NothingQueued, lastQueued(core, protocol.methods.blockEvent));
     try testing.expectError(error.NothingQueued, lastQueued(core, protocol.methods.terminalWrite));
     // The same pane does send the program a mouse report: a wheel's.
-    core.panePointerScroll(term_block, 24, 30, 30);
+    core.panePointerScroll(term_block, 0, 24, 30, 30);
     const wheel = try lastQueued(core, protocol.methods.blockEvent);
     testing.allocator.free(wheel);
 }

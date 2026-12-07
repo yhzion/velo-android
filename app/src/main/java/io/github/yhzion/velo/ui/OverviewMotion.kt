@@ -1441,15 +1441,17 @@ fun cardCentre(corner: Offset, progress: Float, stage: Stage): Offset {
 private const val POINTER_SCROLL_NOTCHES = 32f
 
 /**
- * How far a pane pans for a pointer's scroll of [axis] ([android.view.MotionEvent.AXIS_VSCROLL]: a wheel's notches, or
- * the parts of one a trackpad gives), in px: [factor] px a notch, the platform's own
- * ([android.view.ViewConfiguration.getScaledVerticalScrollFactor]). Positive is the wheel turned away from the user,
- * which shows earlier rows as a finger dragging down does. Parts of a notch stay parts, and the core keeps what is
- * not a row yet until more comes, however late: unseen for a program that takes the mouse and on the alternate
+ * How far a pane pans for a pointer's scroll of [axis] ([android.view.MotionEvent.AXIS_VSCROLL] for the rows, or
+ * [android.view.MotionEvent.AXIS_HSCROLL] for the columns, #550: a wheel's notches, or the parts of one a trackpad
+ * gives), in px: [factor] px a notch, the platform's own ([android.view.ViewConfiguration.getScaledVerticalScrollFactor]
+ * or `getScaledHorizontalScrollFactor`). Positive is the axis as the platform delivers it: a wheel turned away from
+ * the user, which shows earlier rows as a finger dragging down does. Parts of a notch stay parts, and the core keeps
+ * what is not a row yet until more comes, however late: unseen for a program that takes the mouse and on the alternate
  * screen; in shell history a part under half a row shifts the picture, which springs back once the pane rests, and
- * still counts towards the next row (#554). One scroll pans at most the pane's [height] or [POINTER_SCROLL_NOTCHES]
- * notches, whichever is more: no finger drags further than the screen, and a made-up device's huge value must not
- * leave the core a remainder that outlasts it. A value that is no number moves nothing.
+ * still counts towards the next row (#554). One scroll pans at most the pane's extent along the axis ([height], the
+ * pane's height or its width) or [POINTER_SCROLL_NOTCHES] notches, whichever is more: no finger drags further than the
+ * screen, and a made-up device's huge value must not leave the core a remainder that outlasts it. A value that is no
+ * number moves nothing.
  */
 fun pointerScrollPx(axis: Float, factor: Float, height: Float): Float {
     if (!axis.isFinite() || !factor.isFinite()) return 0f
