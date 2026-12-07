@@ -141,11 +141,11 @@ internal class CardSight(
 
 /**
  * What the card of one tab of another session holds of its remote (#511): the streams it asked for, under [owner]. It
- * outlives the card's composition by [CARD_GRACE_MS]. The stage composes a card anew when the row is built around
- * another tab: for one composition the card is not in the row, and its streams are not closed and opened again for
- * that. The card that comes back draws its tile until its panes have drawn on its new surfaces, as any card does. A
- * card whose session becomes the shown one goes for good: by the time its hold lets go, the core streams that
- * session's panes for itself.
+ * outlives the card's composition by [CARD_GRACE_MS] while the card moves between the row and the drum: the rail's
+ * wheel composes the tab's card anew there, and its streams are not closed and opened again for that. A change of the
+ * row's anchor keeps the card composed since #531, so it is no longer a reason for the grace. The card that comes
+ * back draws its tile until its panes have drawn on its new surfaces, as any card does. A card whose session becomes
+ * the shown one goes for good: by the time its hold lets go, the core streams that session's panes for itself.
  */
 @Stable
 internal class CardHold(val conn: HostConnection, val session: String, val tab: String) {

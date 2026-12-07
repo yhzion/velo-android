@@ -492,6 +492,9 @@ internal class OverviewState(
             val row = order.filter { it !in closing }
             // Counted for the row as it is after the drop: `tabs` and rowAnchor() still describe the one before it.
             val rest = restAfterDrop(scroll, drag.frameAnchor, frame, rowPlaces(row.size), progress, now)
+            // The scroll belongs to the place the row is built around after the drop: what the stage asks of the row
+            // reads the two together (#531).
+            arrangedAnchor = frame
             scroll = rebasedScroll(scroll, drag.frameAnchor, frame, progress, now)
             val place = row.indexOf(drag.id)
             if (place >= 0) {
@@ -1568,7 +1571,8 @@ internal class OverviewState(
         centre(index)
     }
 
-    /** The places, the anchor's and the stage [arranged] saw last: where the cards stood before the row is drawn anew. */
+    /** The places and the stage [arranged] saw last, and the place of the card the [scroll] stands built around: the
+     * arrangement the row stands in, which [rebase] and [putDown] keep when they move the scroll (#531). */
     private var arrangedPlaces: OrderPlaces = OrderPlaces.alone(1)
     private var arrangedAnchor = 0
     private var arrangedStage: Stage? = null
@@ -1618,6 +1622,24 @@ internal class OverviewState(
      * A drag keeps the place it began with ([TabDrag.frameAnchor]) while the cards move between the places.
      */
     fun rowAnchor(): Int = tabDrag?.frameAnchor ?: index(anchor).takeIf { it >= 0 } ?: drawnAnchor
+
+    /**
+     * The places of the other sessions that are near the pane area on [stage], as the row stands, named as [places]
+     * draws them (#531). The question is asked of the arrangement the [scroll] belongs to ([arranged] drew it last,
+     * [rebase] and [putDown] keep its anchor with the scroll), since a composition that builds the row around another
+     * tab reads its own places and anchor while the scroll still belongs to the arrangement before it: [arranged]
+     * moves the scroll after the composition, and asked with the new anchor and the old scroll, the cards stand a
+     * pitch or more from where they are drawn, a card near the edge of the range falls out of the answer, or one out
+     * of sight is in it, and the card is composed again or disposed in the next composition. The answer here is of
+     * the arrangement before, its cards named where the row draws them now, until [arranged] has rebuilt the row
+     * around what this composition draws.
+     */
+    fun nearOthers(stage: Stage, places: OrderPlaces): List<Int> {
+        val stood = arrangedStage ?: stage
+        return nearOthers(arrangedPlaces, arrangedAnchor, scroll, stood)
+            .mapNotNull { arrangedPlaces.other(it) }
+            .mapNotNull { places.indexOf(it) }
+    }
 
     /**
      * TabStage draws [row] in a row around the card at [anchor]; [tabs] are all the session's tabs.
@@ -1953,7 +1975,12 @@ internal class OverviewState(
         // From where the row was drawn around: a closing anchor has handed its place on ([rowAnchor]).
         val from = rowAnchor()
         // A drag keeps the row on the place it began with; its end builds the row around the anchor again ([putDown]).
-        if (now != null && from >= 0 && index(to) >= 0 && tabDrag == null) scroll = rebasedScroll(scroll, from, index(to), progress, now)
+        if (now != null && from >= 0 && index(to) >= 0 && tabDrag == null) {
+            // The scroll belongs to the place it is rebased to from here: what the stage asks of the row reads the
+            // two together (#531).
+            arrangedAnchor = index(to)
+            scroll = rebasedScroll(scroll, from, index(to), progress, now)
+        }
         anchor = to
     }
 
@@ -2592,8 +2619,9 @@ internal fun TabStage(
             }
         }
         // The cards of the other sessions that are near the pane area (#508), read as their places: a card that comes
-        // near or goes composes the stage again, a move among them does not (#347).
-        val near = overview.decided(NearOthers) { nearOthers(places, anchor, overview.scroll, stage) }
+        // near or goes composes the stage again, a move among them does not (#347). Asked as the row stands, its cards
+        // named as this composition draws the row (OverviewState.nearOthers, #531).
+        val near = overview.decided(NearOthers) { overview.nearOthers(stage, places) }
         DisposableEffect(overview) { onDispose { overview.forgetDecided(NearOthers) } }
         for (index in near) {
             val slot = places.other(index) ?: continue

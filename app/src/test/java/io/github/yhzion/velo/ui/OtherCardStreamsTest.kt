@@ -40,6 +40,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -70,6 +71,7 @@ class OtherCardStreamsTest {
     private var one: HostConnection? = null
     private var two: HostConnection? = null
     private lateinit var overview: OverviewState
+    private lateinit var holds: CardHolds
     private lateinit var view: View
     private var live by mutableStateOf(GlobalOrder.Empty)
     private var grid by mutableStateOf(false)
@@ -108,6 +110,15 @@ class OtherCardStreamsTest {
     private val b2 = SessionBlock("b", "block:b2")
     private val b2x = SessionBlock("b", "block:b2x")
     private val c1 = SessionBlock("c", "block:c1")
+
+    /** The session z stands before the shown one: a change of the shown tab names every place anew twice over (#531). */
+    private val sessionZ = SessionInfo("z", "zeta", listOf(tab("z1")))
+    /** r1 shows the session z and its tab z1, with the sessions a and b beside it. */
+    private val onZ = UiState(status = "connected", server = "one", sessions = listOf(sessionZ, sessionA, sessionB),
+        session = "z", windows = listOf(window("z1")), window = "z1", focused = "block:z1")
+    /** z1 z+ a1 a2 a+ | b1 b2 b+ | c1 c+ around the session a: the places -2 -1 | 0 1 2 | 3 4 5 | 6 7. */
+    private val onAZ = onA.copy(sessions = listOf(sessionZ, sessionA, sessionB))
+    private val orderZABC = orderOf(Triple("r1", "z", listOf("z1")), a, b, c, shown = 3)
 
     @Before fun forget() {
         ShadowVeloCore.commands.clear()
@@ -157,6 +168,7 @@ class OtherCardStreamsTest {
             },
             elsewhere = { _, _ -> true },
         )
+        holds = source.holds
         compose.setContent {
             view = LocalView.current
             val context = LocalContext.current
@@ -224,6 +236,16 @@ class OtherCardStreamsTest {
     }
 
     private fun shows(tag: String) = compose.onAllNodes(androidx.compose.ui.test.hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** One frame, as a device draws it: the compose clock and the device's clock step together. */
+    private fun frame() {
+        compose.mainClock.advanceTimeByFrame()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16))
+    }
+
+    /** How many cards are composed over the hold of [tab] of [session], read on the UI thread: one while the card is composed. */
+    private fun cards(conn: HostConnection?, session: String, tab: String): Int =
+        compose.runOnUiThread { holds.of(checkNotNull(conn), session, tab).cards }
 
     @Test fun aCardOnScreenWantsItsTerminalBlocks() {
         val r1 = stage()
@@ -446,6 +468,74 @@ class OtherCardStreamsTest {
         assertEquals(setOf(b1), wanted(r1))
     }
 
+    @Test fun aCardOfTheSessionBesideIsNotComposedAnewWhenTheShownTabChangesUnderARowAtRestOnAnotherSessionsNewTabCard() {
+        // The composition that sees the shown tab changed still reads the scroll of before: asked with the two, it
+        // composed the cards of the session beside for one frame the row's next stance does not show, and disposed
+        // them in the next (#531). The question is asked of the row as it stands.
+        val r1 = stage(orderZABC, onAZ)
+        dragTo(7)
+        assertEquals("b1 is out of sight", 0, cards(r1, "b", "b1"))
+        assertEquals("b2 is out of sight", 0, cards(r1, "b", "b2"))
+        assertEquals("c1's card is beside the New Tab card", 1, cards(two, "c", "c1"))
+        // The server shows z1: the row drops in around it, and every place is named around the session z now.
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { one?.publish(onZ); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        repeat(4) {
+            frame()
+            assertEquals("b1's card is not composed", 0, cards(r1, "b", "b1"))
+            assertEquals("b2's card is not composed", 0, cards(r1, "b", "b2"))
+        }
+        // c1's card goes when the row's drop in carries it out of sight, and is not composed again.
+        assertEquals(0, cards(two, "c", "c1"))
+        // a1's card, beside the card the row came to rest on, is composed once.
+        settle()
+        assertEquals(1, cards(r1, "a", "a1"))
+        assertEquals(0, cards(two, "c", "c1"))
+    }
+
+    @Test fun aCardOutOfSightIsNotComposedAnewWhenTheFingerLetsGoOnAnotherSessionsCard() {
+        // The finger lets go on b1's card: the row lands on it, and the server shows the session b. c1's card is out
+        // of sight from the stance the landing keeps, and the composition that sees the shown session change still
+        // reads the scroll of before: asked with the two, it composed c1's card for one frame (#531).
+        val r1 = stage()
+        dragTo(3)
+        assertEquals(0, cards(two, "c", "c1"))
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { one?.publish(onB); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        repeat(4) {
+            frame()
+            assertEquals("c1's card is not composed", 0, cards(two, "c", "c1"))
+        }
+        // a2's card, beside the card the row landed on, is composed once.
+        settle()
+        assertEquals(1, cards(r1, "a", "a2"))
+        assertEquals(0, cards(two, "c", "c1"))
+    }
+
+    @Test fun aDragThatBeginsAfterALandingComposesNoCardAnew() {
+        // The finger takes the row while the shown session is on its way: the card beside the card the row lands on
+        // is composed once, and no card out of sight is composed for a frame (#531).
+        val r1 = stage()
+        dragTo(3)
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { one?.publish(onB); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        val node = compose.onNodeWithTag("overview-stage")
+        val slop = android.view.ViewConfiguration.get(view.context).scaledTouchSlop + 2f
+        node.performTouchInput { down(Offset(width / 2f, height / 2f)); advanceEventTime(16); moveBy(Offset(slop, 0f)) }
+        repeat(6) {
+            node.performTouchInput { advanceEventTime(16); moveBy(Offset(30f, 0f)) }
+            frame()
+            assertEquals("c1's card is not composed", 0, cards(two, "c", "c1"))
+            assertTrue("b1's card is composed once at most", cards(r1, "b", "b1") <= 1)
+            assertTrue("b2's card is composed once at most", cards(r1, "b", "b2") <= 1)
+        }
+        node.performTouchInput { advanceEventTime(400); up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(1, cards(r1, "a", "a2"))
+        assertEquals(0, cards(two, "c", "c1"))
+    }
+
     @Test fun aCardThatMovesByLessThanAPixelIsAtRest() {
         // The end of the row's spring moves a card by a part of a pixel for most of a second: its streams do not wait
         // for that. A card that moves by pixels is passing.
@@ -599,6 +689,31 @@ class OtherCardStreamsTest {
         settle()
         assertEquals(emptySet<SessionBlock>(), wanted(r1))
         assertEquals(emptySet<SessionBlock>(), wanted(two))
+    }
+
+    @Test fun aCardKeepsItsStreamMovingFromTheRowToTheDrum() {
+        // The row rests on b1's card and its stream is asked for. The rail's wheel opens over it and composes the
+        // tab's card anew on the drum: the hold keeps the stream through the move (#511). A change of the row's
+        // anchor keeps the card composed since #531, so this move is what the hold's grace is for.
+        val r1 = stage()
+        dragTo(3)
+        assertEquals(setOf(b1, b2, b2x), wanted(r1))
+        val hold = holds.of(r1, "b", "b1")
+        ShadowVeloCore.demands.clear()
+        val slots = orderOf(a, b, c, shown = 1, newTabs = false).slots
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { overview.openWheel(slots) }
+        repeat(4) {
+            frame()
+            assertTrue("b1's stream stands through the move", b1 in compose.runOnUiThread<Set<SessionBlock>> { r1.wantedStreams })
+        }
+        compose.mainClock.autoAdvance = true
+        settle()
+        // The drum's card composes over the row's hold, and what the drum asks for is what the row asked for: nothing
+        // was let go, and nothing asked for again.
+        assertSame(hold, compose.runOnUiThread<CardHold> { holds.of(r1, "b", "b1") })
+        assertEquals(setOf(b1, b2, b2x), wanted(r1))
+        assertEquals(emptyList<String>(), ShadowVeloCore.demands.toList())
     }
 
     @Test fun aTabThatGoesTakesItsStreams() {
