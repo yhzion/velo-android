@@ -503,7 +503,7 @@ pub const Verdict = union(enum) {
     hold: Refusal,
 };
 
-const turned_off = "Opening links from Rex is turned off for this remote. Turn it on in its Details in Velo.";
+const turned_off = "Links and questions from Rex is turned off for this remote. Turn it on in this remote's details in Velo.";
 const held_back = std.fmt.comptimePrint("Velo opens one link in {d} seconds. Wait that long, then ask again.", .{quiet_ms / 1000});
 
 /// The answer for a request the app did not take: the handoff did not reach it, or it could

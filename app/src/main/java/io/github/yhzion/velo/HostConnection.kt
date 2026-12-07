@@ -509,9 +509,9 @@ open class HostConnection(
     fun setting(key: String, value: Any) = op("setting", "key" to key, "value" to value)
 
     /**
-     * Whether this remote may open links from Rex: its own switch, off until the person turns it on in its
-     * details (#557, where #546 had one switch for every remote). A remote the store has no saved row for,
-     * as one being paired, has it off.
+     * Whether this remote may open links from Rex: its own switch ("Links and questions from Rex"), off until
+     * the person turns it on in its details (#557, where #546 had one switch for every remote). A remote the
+     * store has no saved row for, as one being paired, has it off.
      */
     internal val openLinks: Boolean
         get() = env.store.openLinks(env.store.findRemote(url)?.id.orEmpty())

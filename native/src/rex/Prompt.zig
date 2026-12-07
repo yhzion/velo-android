@@ -70,7 +70,7 @@ pub const Verdict = union(enum) {
     show: struct { open: Open, handoff: []u8 },
 };
 
-pub const turned_off = "Questions from Rex are turned off for this remote. Turn on Open links from Rex in its Details in Velo.";
+pub const turned_off = "Questions from Rex are turned off for this remote. Turn on Links and questions from Rex in this remote's details in Velo.";
 pub const away = "Velo was not on the phone's screen when the question came.";
 pub const untaken = "Velo could not show the question.";
 pub const busy = "The phone is showing another question from Rex. Answer it, then ask again.";

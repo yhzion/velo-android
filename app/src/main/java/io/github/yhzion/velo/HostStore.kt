@@ -19,7 +19,7 @@ import java.util.UUID
 /**
  * What the app remembers about the computers it reaches: the remotes saved on the phone, and
  * each one's reconnect tokens and last session (stored by URL), the shells and commands its new
- * tabs can start and whether it may open links from Rex (#557) (stored by the remote's id,
+ * tabs can start and whether it may open links from Rex (the "Links and questions from Rex" switch, #557) (stored by the remote's id,
  * [tabStarts], [openLinks]), and the active row. Only [SharedPreferences], so the JVM tests run
  * it on a fake.
  */
@@ -47,7 +47,7 @@ class HostStore(private val prefs: SharedPreferences) {
     /** The tabs muted on the saved remotes (#644): one for this store, so every reader and writer sees the same state. */
     val mutedTabs = MutedTabs(this)
 
-    /** Whether the saved remote [id] may open links from Rex (#557): off until the person turns it on in its details. */
+    /** Whether the saved remote [id] may open links from Rex (its "Links and questions from Rex" switch, #557): off until the person turns it on in its details. */
     fun openLinks(id: String): Boolean = prefs.getBoolean(OPEN_LINKS + id, false)
 
     /**

@@ -16651,7 +16651,7 @@ test "Core: with remote control off a perform request is answered not_supported 
     try testing.expectEqual(@as(usize, 0), queued(core, keymap_method));
     try openRequested(core, "1", "https://example.com/", from_pane);
     try expectReply(core, "1", "not_supported");
-    try expectQueued(core, reply_method, "turned off for this remote");
+    try expectQueued(core, reply_method, "Links and questions from Rex is turned off for this remote");
     try openRequested(core, "2", "http://localhost:5173/", from_pane);
     try expectReply(core, "2", "not_supported");
     try performRequested(core, "3", "pane.split", "{\"direction\":\"right\"}", from_pane);
@@ -17085,7 +17085,7 @@ test "Core: the app's own look at the switch answers not_supported" {
     try openRequested(core, "1", "https://example.com/", from_pane);
     core.command("{\"op\":\"urlOpened\",\"call\":\"1\",\"outcome\":\"off\"}");
     try expectReply(core, "1", "not_supported");
-    try expectQueued(core, reply_method, "turned off for this remote");
+    try expectQueued(core, reply_method, "Links and questions from Rex is turned off for this remote");
     try testing.expect(paceMark(core) == null);
 }
 
