@@ -173,6 +173,56 @@ class SqueezedPaneTreeTest {
         for ((i, h) in paneHeights().withIndex()) assertEquals("pane ${i + 1}, $h px", h > 0, found[i] != null)
     }
 
+    /**
+     * The issue's table (#278), the rows that already work: the panes' sizes on screen are pinned to the pixel, so that a
+     * change for the table's last row shows here if it moves a case that works. The least pane and the input target's
+     * pixels are the table's.
+     */
+    @Test fun theSmallSqueezeDrawsTheSizesTheIssueMeasured() {
+        workspace(UiSize.Small, "comfortable", "d")
+        keyboard(249)
+        assertEquals(listOf(190, 28, 25, 20, 14, 4, 4), paneHeights())
+        assertEquals(listOf("Pane 1", "Pane 2", "Pane 3", "Pane 4, input target, $caption", "Pane 5", "Pane 6", "Pane 7"), panesFound())
+    }
+
+    @Test fun theMediumSqueezeDrawsTheSizesTheIssueMeasured() {
+        workspace(UiSize.Medium, "comfortable", "d")
+        keyboard(249)
+        assertEquals(listOf(176, 26, 21, 16, 8, 0, 0), paneHeights())
+        assertEquals(listOf(true, true, true, true, true, false, false), panesFound().map { it != null })
+    }
+
+    @Test fun theInputTargetKeepsItsPixelUnderATallerKeyboard() {
+        workspace(UiSize.Medium, "comfortable", "d")
+        keyboard(280)
+        assertEquals(listOf(90, 11, 7, 1, 0, 0, 0), paneHeights())
+        assertEquals("Pane 4, input target, $caption", panesFound()[3])
+    }
+
+    /** A layout with room for every pane: the keyboard down, the sizes the split lays out by its weights alone. */
+    @Test fun theRoomyLayoutWithoutTheKeyboardDrawsTheSameSizes() {
+        workspace(UiSize.Small, "comfortable", "d")
+        assertEquals(listOf(762, 124, 120, 115, 109, 99, 100), paneHeights())
+        assertTrue(panesFound().all { it != null })
+    }
+
+    /**
+     * The table's last row (#278): a keyboard of 300 dp squeezes the input target to no pixel of its own, and a node of
+     * no area is not in the accessibility tree. The gutter of its split gives way to it a pixel: the pane draws a line
+     * again and a screen reader finds it. The panes below it keep nothing, and no pane above gives up a pixel; the
+     * keyboard down lays the roomy layout out again.
+     */
+    @Test fun theInputTargetKeepsAPixelWhereTheKeyboardSqueezesItToNothing() {
+        workspace(UiSize.Small, "comfortable", "d")
+        keyboard(300)
+        assertEquals(listOf(49, 5, 1, 1, 0, 0, 0), paneHeights())
+        assertEquals("Pane 4, input target, $caption", panesFound()[3])
+        assertEquals(listOf(true, true, true, true, false, false, false), panesFound().map { it != null })
+        keyboard(0)
+        assertEquals(listOf(762, 124, 120, 115, 109, 99, 100), paneHeights())
+        assertTrue(panesFound().all { it != null })
+    }
+
     /** The handles a screen reader finds, in the tree's order (the split left and right last): what each says, its bounds and node. */
     private fun handles() = compose.runOnIdle {
         shadowOf(view.context.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
@@ -365,5 +415,13 @@ class SqueezedPaneTreeTest {
         assertEquals(50f, row.edgePaneExtent(column = true, end = true, 108.dp, gap, local).value, 0.01f)
         assertTrue(handleOnGapOnly(12.dp, before = 24.dp, after = 80.dp))
         assertFalse(handleOnGapOnly(12.dp, before = 25.dp, after = 80.dp))
+    }
+
+    /** The gutter a split keeps (#278): whole where the keys' pane keeps a pixel of the shares anyway, gone where the axis has no pixel for it. */
+    @Test fun theGutterGivesWayOnlyWhereTheKeysPaneWouldDrawUnderAPixel() {
+        assertEquals(22f, keptGap(gap = 22f, axis = 400f, keysShare = 0.25f), 0.001f)
+        assertEquals(21f, keptGap(gap = 22f, axis = 25f, keysShare = 0.25f), 0.001f)
+        assertEquals(0f, keptGap(gap = 22f, axis = 3f, keysShare = 0.25f), 0.001f)
+        assertEquals(22f, keptGap(gap = 22f, axis = 25f, keysShare = 0f), 0.001f)
     }
 }

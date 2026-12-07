@@ -376,13 +376,27 @@ private fun LayoutTree(
     // Each split is a traversal group whose children read in layout order (first side, divider, second side),
     // so nested splits and narrow or squeezed panes cannot interleave panes or pull a divider out of place (#337).
     BoxWithConstraints(modifier.semantics { isTraversalGroup = true }) {
+        // The split's gutter gives way to the pane that takes the keys (#278): a pane of no size is not in the
+        // accessibility tree, and since #272 a pane of a pixel or more is, so where that side's share of the axis
+        // draws under a pixel the gutter between the sides shrinks to fit the side a pixel. A split whose shares
+        // keep the pixel anyway, and one the pane that takes the keys is not in, keeps the gap whole (#278's table:
+        // every row but the last draws the sizes it drew).
+        val density = LocalDensity.current
+        val axisPx = (if (column) constraints.maxHeight else constraints.maxWidth).toFloat()
+        val keysShare = when {
+            focused == null -> 0f
+            focused in a.blocks() -> r
+            focused in b.blocks() -> 1f - r
+            else -> 0f
+        }
+        val kept = with(density) { keptGap(gap.toPx(), axisPx, keysShare).toDp() }
         if (node.dir == "column") Column(Modifier.fillMaxSize()) {
             LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxWidth().semantics { traversalIndex = 0f }, floating, move, tears, tearing, covered)
-            Spacer(Modifier.height(gap))
+            Spacer(Modifier.height(kept))
             LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxWidth().semantics { traversalIndex = 2f }, floating, move, tears, tearing, covered)
         } else Row(Modifier.fillMaxSize()) {
             LayoutTree(conn, window, a, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(r).fillMaxHeight().semantics { traversalIndex = 0f }, floating, move, tears, tearing, covered)
-            Spacer(Modifier.width(gap))
+            Spacer(Modifier.width(kept))
             LayoutTree(conn, window, b, multiTouch, local, focused, gap, radius, input, preview, controls, haptics, handles, returning, focusMark, onFinger, onFocus, Modifier.weight(1f - r).fillMaxHeight().semantics { traversalIndex = 2f }, floating, move, tears, tearing, covered)
         }
         // No handle while the panes draw no controls: a drag is a command to a core that is down. Nor beside a pane that
@@ -507,6 +521,16 @@ internal fun Modifier.paneFrame(focused: Boolean, radius: Dp, focusMark: () -> F
  * least of the panes that touch the gap on each side ([edgePaneExtent]), is no more than two reaches.
  */
 internal fun handleOnGapOnly(reach: Dp, before: Dp, after: Dp): Boolean = minOf(before, after) <= reach * 2
+
+/**
+ * The gap a split keeps between its sides, in px: the layout's [gap], unless the side that holds the pane that takes
+ * the keys lays out under a pixel of its [share] of the [axis] (#278). A pane of no size is not in the accessibility
+ * tree, and since #272 a pane of a pixel or more is, so the gutter shrinks to fit that side a pixel, taken off the
+ * gap. A split whose shares keep the pixel anyway, and one the pane that takes the keys is not in ([keysShare] 0),
+ * keeps the [gap] whole.
+ */
+internal fun keptGap(gap: Float, axis: Float, keysShare: Float): Float =
+    if (keysShare <= 0f || (axis - gap) * keysShare >= 1f) gap else (axis - 1f / keysShare).coerceIn(0f, gap)
 
 /** A split of a tab's tree, as [LayoutTree] keeps its state: the blocks on each side of its gap, and its axis. */
 internal data class Split(val before: String?, val after: String?, val column: Boolean)
