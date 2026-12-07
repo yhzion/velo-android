@@ -4,6 +4,7 @@ import android.app.Application
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,8 +42,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The rail on a screen too short for its column (#548): the LG Velvet on its side is 895×393 dp. With room the
  * column keeps 10 between its parts, the board's 6 between the status and the controls, and the tab counter; the
- * Velvet has about 369 under the status bar where that column takes 16 and [RailFullBody] more, so its Sidebar
- * button was drawn below the screen. A rail that short squeezes, and every control is in full view. A rail that is
+ * Velvet's status bar is 28 there (measured on the phone), so the column takes 16 and [RailFullBody] more where the
+ * rail has about 357 under the bar, and its Sidebar button was drawn below the screen. A rail that short squeezes, and every control is in full view. A rail that is
  * shorter still (the keyboard up) scrolls to its last control as before.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -73,18 +74,19 @@ class RailSqueezeTest {
     }
 
     /**
-     * The rail [height] dp tall, with every control it can show: the battery, the keyboard and a tab counter. With
-     * [slack] the strip between the keyboard and the counter takes what is left, as the window wheel does in the app
-     * ([RailScrubber]); without it the column ends where its last control does.
+     * The rail in a screen [height] dp tall, with every control it can show: the battery, the keyboard and a tab
+     * counter. With [slack] the strip between the keyboard and the counter takes what is left, as the window wheel does
+     * in the app ([RailScrubber]); without it the column ends where its last control does. [rim] dp of the screen are
+     * left above and under the rail, as the workspace leaves them.
      */
-    private fun rail(height: Int, underStatusBar: Boolean = false, slack: Boolean = false) {
+    private fun rail(height: Int, underStatusBar: Boolean = false, slack: Boolean = false, rim: Int = 0) {
         compose.setContent {
             view = LocalView.current
             fullBody = RailFullBody
             CompositionLocalProvider(LocalRemoteIconRules provides FakeRemoteIconRules.Plain) {
                 VeloTheme(UiSize.Medium) {
                     val box = Modifier.size(895.dp, height.dp)
-                    Box(if (underStatusBar) box.statusBarsPadding().imePadding() else box) {
+                    Box(if (underStatusBar) box.statusBarsPadding().imePadding() else box) { Box(Modifier.padding(vertical = rim.dp)) {
                         RailColumn(clock = "12:34", battery = BatteryState(50, charging = false, powerSave = false),
                             network = DeviceNetwork.Wifi,
                             mark = ConnectionMark(ConnectionLevel.Up, "Connected", canReconnect = false), remote = "velo", failure = null,
@@ -92,19 +94,24 @@ class RailSqueezeTest {
                             overviewOpen = false, sidebarOpen = false, keepScreenOn = false, onKeepScreenOn = {},
                             keyboardAvailable = true, onMenu = {}, onKeyboard = {}, onSidebar = {}, onOverview = {}, menu = {},
                             page = RailPage(2, 4), icon = "", strip = if (slack) ({ Spacer(Modifier.weight(1f)) }) else ({}))
-                    }
+                    } }
                 }
             }
         }
         settle()
     }
 
-    /** The system's status bar [bar] dp tall and a keyboard [ime] dp tall over the view, as the window tells it. */
-    private fun insets(bar: Int = 0, ime: Int = 0) {
+    /**
+     * The system's status bar [bar] dp tall and a keyboard [ime] dp tall over the view, as the window tells it. With
+     * [barShown] false the bar is hidden, as Velo hides it, and its place is still told.
+     */
+    private fun insets(bar: Int = 0, ime: Int = 0, barShown: Boolean = true) {
         compose.runOnIdle {
             val d = view.resources.displayMetrics.density
+            val top = Insets.of(0, (bar * d).toInt(), 0, 0)
             ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (bar * d).toInt(), 0, 0))
+                .setInsets(WindowInsetsCompat.Type.statusBars(), if (barShown) top else Insets.NONE)
+                .setInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars(), top)
                 .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (ime * d).toInt())).setVisible(WindowInsetsCompat.Type.ime(), ime > 0)
                 .build())
         }
@@ -159,13 +166,30 @@ class RailSqueezeTest {
     }
 
     @Test fun underTheStatusBarOnTheVelvetEveryControlIsStillInFullView() {
-        // 393, the status bar's 24: about 369 for the rail.
+        // 393, the status bar's 28: about 365 for the rail.
         rail(393, slack = true, underStatusBar = true)
-        insets(bar = 24)
-        assertTrue("the rail should start under the status bar, at ${bounds("rail").top}", bounds("rail").top.value >= 23f)
+        insets(bar = 28)
+        assertTrue("the rail should start under the status bar, at ${bounds("rail").top}", bounds("rail").top.value >= 27f)
         assertEveryControlInFullView()
         // The clock keeps the status bar's clearance: 12 down, or more where the bar reaches into the rail.
         assertTrue(inset("rail-clock") >= 11.5f)
+    }
+
+    /**
+     * The Velvet on its side as measured on the phone (2026-12-07): the rail 8 from the screen's top and bottom edges,
+     * the status bar 28 tall and hidden, and the rail's clock kept 6 under the bar's place (26 down the rail). The rail
+     * has about 2.9 to spare there; a squeezed column that grows by that much puts the Sidebar button below the screen
+     * again.
+     */
+    @Test fun theVelvetOnItsSideAsMeasuredShowsEveryControlInFullView() {
+        rail(393, slack = true, rim = 8)
+        insets(bar = 28, barShown = false)
+        assertEquals(377f, height(bounds("rail")), 1f)
+        assertEquals(26f, inset("rail-clock"), 0.6f)
+        assertEveryControlInFullView()
+        assertFalse(exists("rail-page-counter"))
+        val spare = gap("rail-keyboard", "rail-keep-screen-on") - 4f
+        assertTrue("the strip should keep about 2.9 to spare, $spare", spare in 2f..4f)
     }
 
     @Test fun aRoomyRailKeepsItsGapsItsSixAndItsTabCounter() {
@@ -205,11 +229,11 @@ class RailSqueezeTest {
     }
 
     @Test fun withTheKeyboardUpTheRailStillScrollsToItsLastControl() {
-        // 393, the status bar's 24 and a 250 keyboard: about 119 for the rail.
+        // 393, the status bar's 28 and a 250 keyboard: about 115 for the rail.
         rail(393, slack = true, underStatusBar = true)
-        insets(bar = 24, ime = 250)
+        insets(bar = 28, ime = 250)
         val r = bounds("rail")
-        assertTrue("the keyboard should leave the rail about 119, left ${height(r)}", height(r) in 100f..135f)
+        assertTrue("the keyboard should leave the rail about 115, left ${height(r)}", height(r) in 100f..130f)
         assertFalse(exists("rail-page-counter"))
         compose.onNodeWithTag("rail-sidebar").performScrollTo().assertIsDisplayed()
         assertTrue(bounds("rail-sidebar").bottom.value <= r.bottom.value + 0.5f)
