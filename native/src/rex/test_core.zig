@@ -9388,6 +9388,40 @@ test "fence: the first listed session lacks the prefix, so the pick takes the se
     try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
 }
 
+test "fence: the selected session's attach is the first one asked (#505)" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The session shown is the last one of the three the list holds.
+    const core = try fencedList(&recorder, a, "session:m2", &.{ "m1", "x1", "m2" });
+    defer core.destroy();
+
+    try testing.expectEqual(@as(usize, 2), queued(core, "session.attach"));
+    try testing.expectEqual(@as(usize, 1), queuedFor(core, "session.attach", "session:m2"));
+    // The selected one's attach went first, as the bootstrap names it (#505), though the
+    // list puts it last.
+    {
+        core.lock.lock();
+        defer core.lock.unlock();
+        var first: ?[]const u8 = null;
+        for (core.outbox.items) |text| {
+            if (std.mem.find(u8, text, "\"method\":\"session.attach\"") == null) continue;
+            const start = std.mem.find(u8, text, "\"session_id\":\"") orelse continue;
+            const rest = text[start + 14 ..];
+            const end = std.mem.indexOfScalar(u8, rest, '"') orelse continue;
+            first = rest[0..end];
+            break;
+        }
+        try testing.expectEqualStrings("session:m2", first orelse "");
+    }
+    try testing.expectEqualStrings("session:m2", try recorder.lastString(a, "session"));
+    // No view is asked while the attaches are on their way (#516).
+    try testing.expectEqual(@as(usize, 0), queued(core, "session.view"));
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "fence: the neighbour of a destroyed session skips sessions without the prefix in both directions, and is none when no other is left" {
     var recorder: Recorder = .{};
     defer recorder.deinit();

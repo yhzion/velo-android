@@ -6161,7 +6161,11 @@ pub const Core = struct {
         const view = if (chosen) |c| model.get(c, "view") else null;
         // The sessions the answer lists and did not attach: a first connection, a fence.
         // Before the one to show is picked, so that `syncFollows` waits for these answers
-        // instead of asking `session.view` for the views they bring (#516).
+        // instead of asking `session.view` for the views they bring (#516). The selected
+        // session's attach is asked first, as the bootstrap names it (#505): `showSelected`
+        // would have asked for it before the others did. One the list no longer holds is
+        // none of this core's; the pick below says so.
+        if (self.selected) |s| if (self.listed(s)) self.requestAttach(s);
         self.syncAttachments();
         // Every attached session this answer does not show starts its follow from the view
         // the answer carried for it (#516): no `session.view` is asked for it until an
