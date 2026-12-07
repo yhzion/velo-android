@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -67,12 +66,17 @@ private fun RailMarkScene() = VeloTheme(UiSize.Medium) {
         Column(Modifier.fillMaxSize().background(VeloTheme.colors.backdrop.surface).padding(48.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
             Column(Modifier.testTag("rail-states").clip(rounded(16.dp)).background(surface.surface).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                for (icon in boardIcons) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(icon, Modifier.width(170.dp), color = surface.text, style = VeloTheme.type.body)
-                    for ((state, mark) in boardStates) {
-                        Box(Modifier.testTag("rail-mark-$state-$icon").size(64.dp).clip(rounded(20.dp)).background(surface.surface),
-                            contentAlignment = Alignment.Center) {
-                            ConnectionMarkIcon(mark, icon, size = VeloTheme.medium(22.dp))
+                // The icon's name above its three states, not beside them: a name column as wide as the
+                // board's would leave the phone's 393 dp window 135 dp short of the three 64 dp tiles, and
+                // Compose clips the last states into slivers or away (#349).
+                for (icon in boardIcons) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(icon, color = surface.text, style = VeloTheme.type.body)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for ((state, mark) in boardStates) {
+                            Box(Modifier.testTag("rail-mark-$state-$icon").size(64.dp).clip(rounded(20.dp)).background(surface.surface),
+                                contentAlignment = Alignment.Center) {
+                                ConnectionMarkIcon(mark, icon, size = VeloTheme.medium(22.dp))
+                            }
                         }
                     }
                 }

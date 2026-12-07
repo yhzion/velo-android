@@ -49,7 +49,8 @@ import org.robolectric.annotation.GraphicsMode
  * focusable themselves. The node says a thing twice by [Speech.saysTwice]: a part comes again, as it
  * is or by a short or full name of one thing (#167), or one of its words is said inside another. Two nodes side by side
  * say a thing twice by [Speech.repeatsNeighbour]: a row's label alone, then its menu button's "<label>: <value>" (#197).
- * MenuSpeechTest opens the scenes' menus and scans their options the same way.
+ * A pair whose words stand for the owner's decision is named exactly in [HeldForDecision] and does not fail, while it
+ * is still heard; everything else fails. MenuSpeechTest opens the scenes' menus and scans their options the same way.
  *
  * The scenes of the screens no board draws (#174: the rail's window wheel, the overview, its drum, a pane move and a
  * zoomed tab's minimap) must say what [Heard] lists, so that a scene which did not draw its screen fails. The drum
@@ -108,6 +109,7 @@ class DoubleSpeechTest(private val width: ScanWidth) {
         assertEquals("The window is $width", (width.w * density).toInt() to (width.h * density).toInt(), window)
         // A finding is named once, by its nodes' ids and words, though the sweep sees them at several pages and places.
         val twiceSaid = linkedMapOf<Any, String>()
+        val heldHeard = mutableSetOf<String>()
         val heard = mutableMapOf<String, List<Said>>()
         val drumTags = mutableListOf<String>()
         for (name in names) {
@@ -125,13 +127,21 @@ class DoubleSpeechTest(private val width: ScanWidth) {
                 val step = utterances(view)
                 for (s in step) said.putIfAbsent(s.key, s)
                 for (s in step.filter { Speech.saysTwice(it.parts) }) twiceSaid.putIfAbsent(name to s.key, "$name, $s")
-                for ((a, b) in step.zipWithNext()) if (Speech.repeatsNeighbour(a.parts, b.parts)) twiceSaid.putIfAbsent(name to (a.key to b.key), "$name, $a, then $b")
+                for ((a, b) in step.zipWithNext()) if (Speech.repeatsNeighbour(a.parts, b.parts)) {
+                    val found = "$name, $a, then $b"
+                    if (found in HeldForDecision) heldHeard += found else twiceSaid.putIfAbsent(name to (a.key to b.key), found)
+                }
             }
             heard[name] = said.values.toList()
             // The drum's cards say nothing, so their names' tags, kept in the unmerged tree, show the drum was drawn.
             if (name == "workspace-drum") drumTags += compose.taggedNodes().map { it.tag }
         }
         assertTrue("Said twice to a screen reader at $width (scene, node, words):\n" + twiceSaid.values.joinToString("\n"), twiceSaid.isEmpty())
+        // A held pair that the scan no longer hears has changed or gone: revise its line here, do not leave it stale.
+        assertTrue(
+            "Held for the owner's decision but not heard at $width:\n" + (HeldForDecision.keys - heldHeard).joinToString("\n"),
+            HeldForDecision.keys.all { it in heldHeard },
+        )
         // The screens no board draws were drawn and heard (#174), so the scan is not empty by a screen that did not draw.
         // Each one missed is named, so a scan that misses several says them all at once.
         val missed = Heard.filter { must -> heard[must.scene].orEmpty().any(must.test) != must.heard }.map { must ->
@@ -185,6 +195,20 @@ class DoubleSpeechTest(private val width: ScanWidth) {
 
     /** The scenes whose state a tap opens ([Taps]), by the tag tapped: the minimap's picker over the covered pane's row (#188). */
     private val Taps = mapOf("workspace-zoom-covered" to "caption-minimap")
+
+    /**
+     * What [Speech.repeatsNeighbour] finds and this scan holds for the repository owner instead of failing (#349): each
+     * key is one exact pair, word for word, and the value is why it stands. The start screen's steps say which step the
+     * user is on and name it; the card's heading beside them names it again. The steps' words are pinned
+     * (LeftOutOfOrderTest.theStartStepsAreStillAnnounced asserts "Step 2 of 3: Pick a computer"), so whether the steps
+     * line says only "Step 1 of 3" or the title is not a stop of its own is the owner's decision, not the scan's: the
+     * line goes from here when that is made. Anything not named here still fails, and the scan fails if a line here is
+     * no longer heard.
+     */
+    private val HeldForDecision: Map<String, String> = mapOf(
+        "start-1, start-steps: \"Step 1 of 3: Log in to Tailscale\", then login-title: \"Log in to Tailscale\"" to
+            "the steps line names the step the card beside it is titled by; which of the two yields is the owner's decision",
+    )
 
     /** Each focusable node that says something, with the words it says. */
     private fun utterances(view: View): List<Said> =
