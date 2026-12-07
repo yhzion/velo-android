@@ -1719,20 +1719,37 @@ internal class OverviewState(
     /**
      * The grid is drawn anew around the same session with other cards beside it (#509): the first card of [held], the
      * one the user looks at, still stands where it stood. It is found again by its slot, or among the shown session's
-     * tabs ([arrangedRow] then, [row] now), or as its New Tab card. Nothing is felt: the user did not move it. False
-     * when it is gone (#529): its place is left to the cards, which slide up into it as after the user's own close —
-     * a grid of one column would otherwise come down a line and drag a card out from under the strip into sight.
+     * tabs ([arrangedRow] then, [row] now), or as its New Tab card. Nothing is felt: the user did not move it. Gone
+     * (#529), the place is held, not a card: the card of the session standing in it now — the gone one's successor
+     * among the session's cards, the New Tab card when the gone one was the last — is stood at the gone card's old
+     * top. Behind the tab shown that corrects nothing (the cards slide up into the place as after the user's own
+     * close), before it the line the session lost is made up (a grid of one column would otherwise bring the hidden
+     * card above down into sight), and in a wide grid this is the neighbour hold the walk of #509 gave. False when no
+     * card of the session is left to stand in the place.
      */
     private fun holdInGrid(held: List<GridHeld>, row: List<String>, anchor: Int, stage: Stage): Boolean {
         val card = held.first()
-        val now = arrangedPlaces.other(card.index)?.let(places::indexOf) ?: when (card.index) {
-            arrangedRow.size -> row.size
-            in arrangedRow.indices -> row.indexOf(arrangedRow[card.index]).takeIf { it >= 0 }
-            else -> null
+        val now = when (val gone = arrangedPlaces.other(card.index)) {
+            // A card of another session: found again by its slot; gone, its session's card at the same place.
+            null -> when (card.index) {
+                arrangedRow.size -> row.size
+                in arrangedRow.indices -> row.indexOf(arrangedRow[card.index]).takeIf { it >= 0 }
+                    // Gone (#529): the next tab took the place, or the New Tab card when it was the last.
+                    ?: minOf(card.index, row.size)
+                else -> null
+            }
+            else -> {
+                val at = sessionCards(arrangedPlaces, gone).indexOfFirst { it.isAt(gone) }
+                if (at < 0) null else sessionCards(places, gone).getOrNull(at)?.let(places::indexOf)
+            }
         } ?: return false
         scroll += cardBox(now, anchor, 1f, scroll, stage).top - card.top
         return true
     }
+
+    /** The cards of the session of [slot] among [of]'s other sessions' cards, in their order: its tabs, then its New Tab card. */
+    private fun sessionCards(of: OrderPlaces, slot: GlobalSlot): List<GlobalSlot> =
+        (of.before + of.after).filter { it.remote == slot.remote && it.session == slot.session }
 
     private fun arrange(tabs: List<String>, row: List<String>, anchor: Int, stage: Stage, before: Map<String, Offset>, session: String?) {
         for (id in arrangedTabs) if (id !in tabs) forget(id)
