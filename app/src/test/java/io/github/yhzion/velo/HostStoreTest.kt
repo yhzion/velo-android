@@ -96,6 +96,63 @@ class HostStoreTest {
     }
 
     @Test
+    fun theOneSwitchOfAnOlderVersionTurnsOnTheRemotesSavedThenAndIsGone() {
+        // #546 had one switch for every saved remote; #557 keeps what it allowed, per remote.
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        prefs.edit().putBoolean("remoteControl", true).apply()
+
+        store.migrate()
+
+        assertTrue(store.openLinks(w.id))
+        assertTrue(store.openLinks(m.id))
+        assertFalse(prefs.contains("remoteControl"))
+        // And it is what a restarted app reads.
+        val again = HostStore(prefs)
+        assertTrue(again.openLinks(w.id))
+        assertTrue(again.openLinks(m.id))
+        // A remote saved after the update is off, and the migration does not come back.
+        val p = again.saveRemote("pc", "https://pc.tailnet.example")!!
+        assertFalse(again.openLinks(p.id))
+        again.migrate()
+        assertFalse(prefs.contains("remoteControl"))
+    }
+
+    @Test
+    fun theOneSwitchOfAnOlderVersionOffLeavesEveryRemoteOff() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        prefs.edit().putBoolean("remoteControl", false).apply()
+
+        store.migrate()
+
+        assertFalse(store.openLinks(w.id))
+        assertFalse(prefs.contains("remoteControl"))
+    }
+
+    @Test
+    fun anAllowedRemoteThatIsRemovedStaysGoneAndANewRemoteIsOff() {
+        val prefs = FakePrefs()
+        val store = HostStore(prefs)
+        val w = store.saveRemote("workstation", workstation)!!
+        val m = store.saveRemote("mac", mac)!!
+        prefs.edit().putBoolean("remoteControl", true).apply()
+        store.migrate()
+        store.saveOpenLinks(m.id, false)
+
+        store.removeRemote(w.id)
+
+        assertFalse(prefs.contains("openLinks:" + w.id))
+        assertFalse(store.openLinks(m.id))
+        // An unknown remote changes nothing.
+        store.saveOpenLinks("remote:gone", true)
+        assertFalse(store.openLinks("remote:gone"))
+    }
+
+    @Test
     fun saveRefusesAUrlAlreadySavedHoweverItIsSpelled() {
         val store = HostStore(FakePrefs())
         val first = store.saveRemote("workstation", workstation)

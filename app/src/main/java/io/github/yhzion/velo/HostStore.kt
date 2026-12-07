@@ -19,8 +19,9 @@ import java.util.UUID
 /**
  * What the app remembers about the computers it reaches: the remotes saved on the phone, and
  * each one's reconnect tokens and last session (stored by URL), the shells and commands its new
- * tabs can start (stored by the remote's id, [tabStarts]), and the active row. Only
- * [SharedPreferences], so the JVM tests run it on a fake.
+ * tabs can start and whether it may open links from Rex (the "Links and questions from Rex" switch, #557) (stored by the remote's id,
+ * [tabStarts], [openLinks]), and the active row. Only [SharedPreferences], so the JVM tests run
+ * it on a fake.
  */
 class HostStore(private val prefs: SharedPreferences) {
     /** The saved remotes, in the order saved or as the user moved them ([moveRemote]). */
@@ -45,6 +46,18 @@ class HostStore(private val prefs: SharedPreferences) {
 
     /** The tabs muted on the saved remotes (#644): one for this store, so every reader and writer sees the same state. */
     val mutedTabs = MutedTabs(this)
+
+    /** Whether the saved remote [id] may open links from Rex (its "Links and questions from Rex" switch, #557): off until the person turns it on in its details. */
+    fun openLinks(id: String): Boolean = prefs.getBoolean(OPEN_LINKS + id, false)
+
+    /**
+     * Keep whether the saved remote [id] may open links from Rex ([openLinks], #557). An unknown [id] changes nothing;
+     * no server is told.
+     */
+    fun saveOpenLinks(id: String, on: Boolean) {
+        if (remotes().none { it.id == id }) return
+        prefs.edit().putBoolean(OPEN_LINKS + id, on).apply()
+    }
 
     /**
      * Save a remote at [url] (kept in its usable spelling, [hostKey]) under [label], or under the
@@ -117,6 +130,7 @@ class HostStore(private val prefs: SharedPreferences) {
             .remove(ACTIVITY_READ + key(gone.url))
             .remove(MANUAL_UNREAD + key(gone.url))
             .remove(MUTED_TABS + key(gone.url))
+            .remove(OPEN_LINKS + gone.id)
             .remove(TAB_STARTS + gone.id)
             .apply()
     }
@@ -226,7 +240,7 @@ class HostStore(private val prefs: SharedPreferences) {
      */
     fun migrate() {
         val old = OLD_KEYS.filter(prefs::contains)
-        if (prefs.contains(REMOTES) && old.isEmpty()) return
+        if (prefs.contains(REMOTES) && old.isEmpty() && !prefs.contains(REMOTE_CONTROL)) return
         val edit = prefs.edit()
         if (!prefs.contains(REMOTES)) {
             // An address an earlier version saved named the server's one port: it is saved as then, without a typed `:443`.
@@ -238,6 +252,15 @@ class HostStore(private val prefs: SharedPreferences) {
         }
         for (k in old) edit.remove(k)
         edit.apply()
+        // The one switch of #546 became one for each saved remote (#557): the remotes saved while
+        // it was on keep it on, the rest stay off, and the switch itself is gone for good. The
+        // saved list is written above, so this reads it as the update leaves it.
+        if (prefs.contains(REMOTE_CONTROL)) {
+            val on = prefs.getBoolean(REMOTE_CONTROL, false)
+            val edit2 = prefs.edit().remove(REMOTE_CONTROL)
+            if (on) for (remote in remotes()) edit2.putBoolean(OPEN_LINKS + remote.id, true)
+            edit2.apply()
+        }
     }
 
     private fun writeRemotes(remotes: List<Remote>) = prefs.edit().putString(REMOTES, json.encodeToString(remoteList, remotes)).apply()
@@ -250,6 +273,9 @@ class HostStore(private val prefs: SharedPreferences) {
         const val MUTED_TABS = "mutedTabs:"
         const val SESSION = "session:"
         const val TAB_STARTS = "tabStarts:"
+        /** The one switch of #546, read only until it became one for each remote (#557). */
+        const val REMOTE_CONTROL = "remoteControl"
+        const val OPEN_LINKS = "openLinks:"
         const val ACTIVE = "active"
         const val HOME = "home"
         const val OLD_URL = "url"

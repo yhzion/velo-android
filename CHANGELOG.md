@@ -4,6 +4,10 @@ What changes for Velo users in each release. The format follows [Keep a Changelo
 
 ## Unreleased
 
+### Changed
+
+- The one Links and questions from Rex switch in Settings › Remotes is gone: each remote's details has one now, off by default. Updating with it on turns on every remote saved then.
+
 ### Fixed
 
 - In the tab overview, cards you are looking at no longer jump a line when tabs change on another device while your cards stand one per line (small text).

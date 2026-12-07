@@ -27,8 +27,8 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * A question a Rex action asks the person on the phone (#657): an action in the server's configuration file that
  * calls `rex.ui.input` (a line of text) or `rex.ui.pick` (a choice from [items]). The core hands it on once its
- * rules let it through (`Prompt.read` in `rex/Prompt.zig`): Remote Control is on and Velo was on the phone's
- * screen. [ended] is the core saying that the question [call] ended without this phone's answer, as when another
+ * rules let it through (`Prompt.read` in `rex/Prompt.zig`): Links and questions from Rex is on for this remote and
+ * Velo was on the phone's screen. [ended] is the core saying that the question [call] ended without this phone's answer, as when another
  * device answered it first or the server stopped waiting for it: the app closes it.
  */
 @Serializable

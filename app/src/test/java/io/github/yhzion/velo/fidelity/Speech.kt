@@ -108,18 +108,36 @@ internal object Speech {
     }
 
     /**
-     * Whether two focus stops side by side say a thing twice (#197): one says a name alone, and the other starts with
+     * Whether two focus stops side by side say a thing twice (#197, #349): one says a name alone, and the other starts with
      * that name and ": ", as a control that says "<label>: <value>" (#151) does. So a row's label "Channel" beside its
-     * menu button's "Channel: Stable" is found. A heading before its rows ("SSH", "SSH key"), or an item before a longer
-     * one ("Split", "Split Left"), names other things and passes. The scans of one stop ([saysTwice]) do not see words
-     * said on two stops.
+     * menu button's "Channel: Stable" is found. Or one says "<label>: <value>" and the stop beside it says that value
+     * first, alone or before " · ": the capsule over a paused pane said "Connection: Reconnecting…" by its mark, and
+     * "Reconnecting… · Input is paused" by the text beside it. A heading before its rows ("SSH", "SSH key"), or an item
+     * before a longer one ("Split", "Split Left"), names other things and passes. The scans of one stop ([saysTwice]) do
+     * not see words said on two stops.
      */
-    fun repeatsNeighbour(first: List<String>, second: List<String>): Boolean = namesBefore(first, second) || namesBefore(second, first)
+    fun repeatsNeighbour(first: List<String>, second: List<String>): Boolean =
+        namesBefore(first, second) || namesBefore(second, first) || valueAgain(first, second) || valueAgain(second, first)
 
     /** Whether [control]'s first words are all of [label]'s words, then ": ". */
     private fun namesBefore(label: List<String>, control: List<String>): Boolean {
         val name = label.joinToString(", ").trim()
         return name.length >= 2 && control.firstOrNull()?.startsWith("$name: ", ignoreCase = true) == true
+    }
+
+    /**
+     * Whether [control]'s first words are a label of two or more characters, ": ", and a value of two or more, and
+     * [beside]'s first words are that value alone or that value before " · ". The value is the whole rest of the
+     * control's first words, so "Sound: Attention" is not said again by "Attention sound".
+     */
+    private fun valueAgain(control: List<String>, beside: List<String>): Boolean {
+        val first = control.firstOrNull() ?: return false
+        val colon = first.indexOf(": ")
+        if (colon < 2) return false
+        val value = first.substring(colon + 2).trim()
+        if (value.length < 2) return false
+        val other = beside.firstOrNull() ?: return false
+        return other.equals(value, ignoreCase = true) || other.startsWith("$value · ", ignoreCase = true)
     }
 
     /** A folder, said as a path ("~/.config/nvim"): a fact of its own, not a name of the program in it. */
