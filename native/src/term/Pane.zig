@@ -1253,8 +1253,19 @@ pub const Pane = struct {
     /// (`pointer_off`, #554). The picture settles as it did, but each part is drawn from the
     /// kept place, so it moves by what was kept and the part together, and a turn the other
     /// way first takes the kept part back.
+    /// A pointer's scroll of `dy` px at (x, y), sideways of nothing.
     pub fn pointerScroll(self: *Pane, dy: f32, x: f32, y: f32) ?ScrollInput {
-        return self.panFrom(.pointer, 0, dy, x, y);
+        return self.pointerScrollBy(0, dy, x, y);
+    }
+
+    /// A pointer's scroll at (x, y), sideways as well as up and down (#550): a tilt wheel, or
+    /// a trackpad's swipe the platform reports as a mouse's. Both are as a finger's drag: `dy`
+    /// as above, and `dx` the finger's way, so a drag to the left (a wheel turned right) shows
+    /// later columns. The sideways part moves a grid wider than the surface and nothing else: no
+    /// program is told, the history keeps its place, and what a vertical scroll kept off the row
+    /// (`pointer_off`) is kept.
+    pub fn pointerScrollBy(self: *Pane, dx: f32, dy: f32, x: f32, y: f32) ?ScrollInput {
+        return self.panFrom(.pointer, dx, dy, x, y);
     }
 
     fn panFrom(self: *Pane, source: PanSource, dx: f32, dy: f32, x: f32, y: f32) ?ScrollInput {
