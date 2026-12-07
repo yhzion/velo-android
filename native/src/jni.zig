@@ -273,9 +273,9 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_start(
     _: c.jclass,
     listener: c.jobject,
     ca_dirs: c.jobjectArray,
-    px_per_sp: c.jfloat,
+    font_scale_dp: c.jfloat,
 ) callconv(.c) c.jlong {
-    const handle = Handle.create(env, listener, ca_dirs, px_per_sp) catch |err| {
+    const handle = Handle.create(env, listener, ca_dirs, font_scale_dp) catch |err| {
         jni.log(.err, "start failed: {t}", .{err});
         return 0;
     };
@@ -288,12 +288,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_start(
 export fn Java_io_github_yhzion_velo_core_VeloCore_clientLabel(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     node_name: c.jstring,
     device_name: c.jstring,
     model: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const node_text: ?Text = if (node_name == null) null else Text.init(env, node_name);
     defer if (node_text) |text| text.deinit();
     const device_text: ?Text = if (device_name == null) null else Text.init(env, device_name);
@@ -326,11 +326,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_localNetworkHost(
 export fn Java_io_github_yhzion_velo_core_VeloCore_connect(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     url: c.jstring,
     reconnect_tokens: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const url_text = Text.init(env, url) orelse return;
     defer url_text.deinit();
     const tokens_text: ?Text = if (reconnect_tokens == null) null else Text.init(env, reconnect_tokens);
@@ -339,20 +339,20 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_connect(
 }
 
 /// requestState(core: Long)
-export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+export fn Java_io_github_yhzion_velo_core_VeloCore_requestState(_: Env, _: c.jclass, core: c.jlong) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
     self.core.requestState();
 }
 
 /// retireCloses(core: Long): Long
-export fn Java_io_github_yhzion_velo_core_VeloCore_retireCloses(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return 0;
+export fn Java_io_github_yhzion_velo_core_VeloCore_retireCloses(_: Env, _: c.jclass, core: c.jlong) callconv(.c) c.jlong {
+    const self = handleFrom(core) orelse return 0;
     return @intCast(self.core.retireCloses());
 }
 
 /// destroy(core: Long)
-export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass, core: c.jlong) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
     self.destroy(env);
 }
 
@@ -360,11 +360,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_destroy(env: Env, _: c.jclass
 export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
-    session: c.jstring,
+    core: c.jlong,
+    session_id: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
-    const session_text = Text.init(env, session) orelse return;
+    const self = handleFrom(core) orelse return;
+    const session_text = Text.init(env, session_id) orelse return;
     defer session_text.deinit();
     self.core.selectSession(session_text.bytes);
 }
@@ -373,10 +373,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_selectSession(
 export fn Java_io_github_yhzion_velo_core_VeloCore_command(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     json: c.jstring,
 ) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const json_text = Text.init(env, json) orelse return 0;
     defer json_text.deinit();
     return @intCast(self.core.commandWithReceipt(json_text.bytes));
@@ -387,11 +387,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_command(
 export fn Java_io_github_yhzion_velo_core_VeloCore_sendText(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     text: c.jstring,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return c.JNI_FALSE;
+    const self = handleFrom(core) orelse return c.JNI_FALSE;
     const block_text = Text.init(env, block) orelse return c.JNI_FALSE;
     defer block_text.deinit();
     const typed = Text.init(env, text) orelse return c.JNI_FALSE;
@@ -399,8 +399,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_sendText(
     return @intFromBool(self.core.sendText(block_text.bytes, typed.bytes));
 }
 
-export fn Java_io_github_yhzion_velo_core_VeloCore_paste(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring, text: c.jstring, confirmed: c.jboolean) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return c.JNI_FALSE;
+export fn Java_io_github_yhzion_velo_core_VeloCore_paste(env: Env, _: c.jclass, core: c.jlong, block: c.jstring, text: c.jstring, confirmed: c.jboolean) callconv(.c) c.jboolean {
+    const self = handleFrom(core) orelse return c.JNI_FALSE;
     const b = Text.init(env, block) orelse return c.JNI_FALSE;
     defer b.deinit();
     const value = Text.init(env, text) orelse return c.JNI_FALSE;
@@ -408,8 +408,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paste(env: Env, _: c.jclass, 
     return @intFromBool(self.core.paste(b.bytes, value.bytes, confirmed != 0));
 }
 
-export fn Java_io_github_yhzion_velo_core_VeloCore_composerTarget(env: Env, _: c.jclass, handle: c.jlong, session: c.jstring, block: c.jstring, require_paste: c.jboolean) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return 0;
+export fn Java_io_github_yhzion_velo_core_VeloCore_composerTarget(env: Env, _: c.jclass, core: c.jlong, session: c.jstring, block: c.jstring, require_paste: c.jboolean) callconv(.c) c.jlong {
+    const self = handleFrom(core) orelse return 0;
     const s = Text.init(env, session) orelse return 0;
     defer s.deinit();
     const b = Text.init(env, block) orelse return 0;
@@ -417,8 +417,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_composerTarget(env: Env, _: c
     return @bitCast(self.core.composerTarget(s.bytes, b.bytes, require_paste != 0));
 }
 
-export fn Java_io_github_yhzion_velo_core_VeloCore_invalidateComposer(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
-    if (handleFrom(handle)) |self| self.core.invalidateComposer();
+export fn Java_io_github_yhzion_velo_core_VeloCore_invalidateComposer(_: Env, _: c.jclass, core: c.jlong) callconv(.c) void {
+    if (handleFrom(core)) |self| self.core.invalidateComposer();
 }
 
 /// sendComposer(core, epoch, session, block, text, names: Array<String>, data: Array<ByteArray>): String?
@@ -426,8 +426,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_invalidateComposer(_: Env, _:
 /// token means success (including if allocating the JNI result fails); a failure is
 /// "<error> <sent> <failed>": the error's name, the files sent before it, and the file whose
 /// step failed, -1 when it is no one file's.
-export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.jclass, handle: c.jlong, epoch: c.jlong, session: c.jstring, block: c.jstring, text: c.jstring, names: c.jobjectArray, data: c.jobjectArray) callconv(.c) c.jstring {
-    const self = handleFrom(handle) orelse return null;
+export fn Java_io_github_yhzion_velo_core_VeloCore_sendComposer(env: Env, _: c.jclass, core: c.jlong, epoch: c.jlong, session: c.jstring, block: c.jstring, text: c.jstring, names: c.jobjectArray, data: c.jobjectArray) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
     const s = Text.init(env, session) orelse return null;
     defer s.deinit();
     const b = Text.init(env, block) orelse return null;
@@ -475,16 +475,16 @@ fn composerAnswer(env: Env, err: anyerror, progress: core_mod.Core.ComposerProgr
 
 /// downloadGeneration(core: Long): Long
 /// What a download started now passes on: a `downloadCancel` after this ends it.
-export fn Java_io_github_yhzion_velo_core_VeloCore_downloadGeneration(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return 0;
+export fn Java_io_github_yhzion_velo_core_VeloCore_downloadGeneration(_: Env, _: c.jclass, core: c.jlong) callconv(.c) c.jlong {
+    const self = handleFrom(core) orelse return 0;
     return @bitCast(self.core.downloadGeneration());
 }
 
 /// paneDownloadBegin(core: Long, block: String, path: String, ifNoneMatch: String?, generation: Long): String
 /// Blocking: asks the terminal to open `path` and returns `Core.downloadBegin`'s JSON. A failure
 /// before an answer is `{"status":"error","code":"<error>"}`.
-export fn Java_io_github_yhzion_velo_core_VeloCore_paneDownloadBegin(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring, path: c.jstring, if_none_match: c.jstring, generation: c.jlong) callconv(.c) c.jstring {
-    const self = handleFrom(handle) orelse return null;
+export fn Java_io_github_yhzion_velo_core_VeloCore_paneDownloadBegin(env: Env, _: c.jclass, core: c.jlong, block: c.jstring, path: c.jstring, if_none_match: c.jstring, generation: c.jlong) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
     defer b.deinit();
     const p = Text.init(env, path) orelse return null;
@@ -506,8 +506,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneDownloadBegin(env: Env, _
 /// the file's size, -1 when `downloadCancel` ended it, -2 when it failed or ended incomplete, or
 /// -3 when the file is larger than it was announced to be or than Velo opens (`fd` then holds
 /// part of it, up to the limit).
-export fn Java_io_github_yhzion_velo_core_VeloCore_downloadFetch(env: Env, _: c.jclass, handle: c.jlong, ticket: c.jstring, fd: c.jint, announced: c.jlong, generation: c.jlong) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return -2;
+export fn Java_io_github_yhzion_velo_core_VeloCore_downloadFetch(env: Env, _: c.jclass, core: c.jlong, ticket: c.jstring, fd: c.jint, announced: c.jlong, generation: c.jlong) callconv(.c) c.jlong {
+    const self = handleFrom(core) orelse return -2;
     const t = Text.init(env, ticket) orelse return -2;
     defer t.deinit();
     const size = self.core.downloadFetch(t.bytes, fd, if (announced < 0) null else @intCast(announced), @bitCast(generation)) catch |err| return switch (err) {
@@ -520,8 +520,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_downloadFetch(env: Env, _: c.
 
 /// downloadRelease(core: Long, ticket: String, generation: Long): Boolean
 /// Blocking: ends the stream of a ticket whose file is not wanted; false when that failed.
-export fn Java_io_github_yhzion_velo_core_VeloCore_downloadRelease(env: Env, _: c.jclass, handle: c.jlong, ticket: c.jstring, generation: c.jlong) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return c.JNI_FALSE;
+export fn Java_io_github_yhzion_velo_core_VeloCore_downloadRelease(env: Env, _: c.jclass, core: c.jlong, ticket: c.jstring, generation: c.jlong) callconv(.c) c.jboolean {
+    const self = handleFrom(core) orelse return c.JNI_FALSE;
     const t = Text.init(env, ticket) orelse return c.JNI_FALSE;
     defer t.deinit();
     self.core.downloadRelease(t.bytes, @bitCast(generation)) catch return c.JNI_FALSE;
@@ -529,8 +529,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_downloadRelease(env: Env, _: 
 }
 
 /// downloadCancel(core: Long)
-export fn Java_io_github_yhzion_velo_core_VeloCore_downloadCancel(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+export fn Java_io_github_yhzion_velo_core_VeloCore_downloadCancel(_: Env, _: c.jclass, core: c.jlong) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
     self.core.downloadCancel();
 }
 
@@ -538,8 +538,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_downloadCancel(_: Env, _: c.j
 /// Blocking: forwards `host`:`port` of the remote, which a link in the terminal `block` names,
 /// to the phone. `{"status":"ok","port":N}` for the phone's 127.0.0.1:N, or
 /// `{"status":"error","code":…,"message"?:…}`.
-export fn Java_io_github_yhzion_velo_core_VeloCore_forwardOpen(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring, host: c.jstring, port: c.jint) callconv(.c) c.jstring {
-    const self = handleFrom(handle) orelse return null;
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardOpen(env: Env, _: c.jclass, core: c.jlong, block: c.jstring, host: c.jstring, port: c.jint) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
     defer b.deinit();
     const h = Text.init(env, host) orelse return null;
@@ -559,8 +559,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardOpen(env: Env, _: c.jc
 
 /// forwardClose(core: Long, block: String)
 /// Blocking: ends the forward of the tunnel block `block`, its connections, and the block.
-export fn Java_io_github_yhzion_velo_core_VeloCore_forwardClose(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardClose(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) void {
+    const self = handleFrom(core) orelse return;
     const b = Text.init(env, block) orelse return;
     defer b.deinit();
     self.core.forwardClose(b.bytes) catch {};
@@ -568,8 +568,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardClose(env: Env, _: c.j
 
 /// forwardSweep(core: Long): Boolean
 /// Blocking: closes the tunnel blocks this client left behind; false when it could not look.
-export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jclass, handle: c.jlong) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return c.JNI_FALSE;
+export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jclass, core: c.jlong) callconv(.c) c.jboolean {
+    const self = handleFrom(core) orelse return c.JNI_FALSE;
     self.core.forwardSweep() catch return c.JNI_FALSE;
     return c.JNI_TRUE;
 }
@@ -579,8 +579,8 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_forwardSweep(_: Env, _: c.jcl
 /// `{"status":"ok"|"partial"|"unsupported","ports":[{port,address,target,process}],"total":N}`, or
 /// `{"status":"error","code","message"}` when the server refused (a pane it no longer knows: `not_found`), nothing answered
 /// or the pane is not shown.
-export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jclass, handle: c.jlong, block: c.jstring) callconv(.c) c.jstring {
-    const self = handleFrom(handle) orelse return null;
+export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jclass, core: c.jlong, block: c.jstring) callconv(.c) c.jstring {
+    const self = handleFrom(core) orelse return null;
     const b = Text.init(env, block) orelse return null;
     defer b.deinit();
     const answer = self.core.panePorts(gpa, b.bytes) catch |err| {
@@ -596,14 +596,14 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePorts(env: Env, _: c.jcla
 export fn Java_io_github_yhzion_velo_core_VeloCore_key(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     key_code: c.jint,
     meta_state: c.jint,
     unicode: c.jint,
     action: c.jint,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     self.core.key(
@@ -620,13 +620,13 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_key(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSurface(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     surface: c.jobject,
     width_px: c.jint,
     height_px: c.jint,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     const window: ?*anyopaque = if (surface == null) null else ANativeWindow_fromSurface(env, surface);
@@ -638,14 +638,14 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSurface(
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePreview(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     surface: c.jobject,
     width_px: c.jint,
     height_px: c.jint,
     minimized: c.jboolean,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     const window: ?*anyopaque = if (surface == null) null else ANativeWindow_fromSurface(env, surface);
@@ -659,13 +659,13 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePreview(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneResume(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     surface: c.jobject,
     width_px: c.jint,
     height_px: c.jint,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     const window: ?*anyopaque = if (surface == null) null else ANativeWindow_fromSurface(env, surface);
@@ -677,10 +677,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneResume(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSuspend(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     self.core.paneSuspend(block_text.bytes);
@@ -690,12 +690,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSuspend(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneScale(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     scale: c.jfloat,
     live: c.jboolean,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     self.core.paneScale(block_text.bytes, scale, live != 0);
@@ -705,17 +705,17 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneScale(
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePan(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
-    dx: c.jfloat,
-    dy: c.jfloat,
-    x: c.jfloat,
-    y: c.jfloat,
+    dx_px: c.jfloat,
+    dy_px: c.jfloat,
+    x_px: c.jfloat,
+    y_px: c.jfloat,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
-    self.core.panePan(block_text.bytes, dx, dy, x, y);
+    self.core.panePan(block_text.bytes, dx_px, dy_px, x_px, y_px);
 }
 
 /// A pointer's scroll (a wheel, a trackpad reported as one) and the pointer's position, in
@@ -723,16 +723,16 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePan(
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerScroll(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
-    dy: c.jfloat,
-    x: c.jfloat,
-    y: c.jfloat,
+    dy_px: c.jfloat,
+    x_px: c.jfloat,
+    y_px: c.jfloat,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
-    self.core.panePointerScroll(block_text.bytes, dy, x, y);
+    self.core.panePointerScroll(block_text.bytes, dy_px, x_px, y_px);
 }
 
 /// Negative values mean unavailable. Otherwise bits 32..61 hold the count,
@@ -740,12 +740,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerScroll(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     needle: c.jstring,
     direction: c.jint,
 ) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return -1;
+    const self = handleFrom(core) orelse return -1;
     const id = Text.init(env, block) orelse return -1;
     defer id.deinit();
     const query = Text.init(env, needle) orelse return -1;
@@ -759,12 +759,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneFind(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopy(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     viewport: c.jboolean,
 ) callconv(.c) c.jstring {
     const text: ?[]u8 = copy: {
-        const self = handleFrom(handle) orelse break :copy null;
+        const self = handleFrom(core) orelse break :copy null;
         const block_text = Text.init(env, block) orelse break :copy null;
         defer block_text.deinit();
         if (viewport != 0) break :copy self.core.paneViewportText(gpa, block_text.bytes) catch null;
@@ -779,10 +779,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopy(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneBracketedPaste(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const block_text = Text.init(env, block) orelse return 0;
     defer block_text.deinit();
     return @intFromBool(self.core.paneBracketedPaste(block_text.bytes));
@@ -793,12 +793,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneBracketedPaste(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneLink(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     x: c.jfloat,
     y: c.jfloat,
 ) callconv(.c) c.jstring {
-    const self = handleFrom(handle) orelse return null;
+    const self = handleFrom(core) orelse return null;
     const id = Text.init(env, block) orelse return null;
     defer id.deinit();
     const text = (self.core.paneLink(gpa, id.bytes, x, y) catch null) orelse return null;
@@ -811,12 +811,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneLink(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneMarkLink(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     x: c.jfloat,
     y: c.jfloat,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const id = Text.init(env, block) orelse return 0;
     defer id.deinit();
     return @intFromBool(self.core.paneMarkLink(id.bytes, x, y));
@@ -826,10 +826,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneMarkLink(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneUnmarkLink(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const id = Text.init(env, block) orelse return;
     defer id.deinit();
     self.core.paneUnmarkLink(id.bytes);
@@ -841,12 +841,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneUnmarkLink(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneClick(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     x: c.jfloat,
     y: c.jfloat,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const id = Text.init(env, block) orelse return 0;
     defer id.deinit();
     return @intFromBool(self.core.paneClick(id.bytes, x, y));
@@ -855,12 +855,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneClick(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectWord(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     x: c.jfloat,
     y: c.jfloat,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const id = Text.init(env, block) orelse return;
     defer id.deinit();
     self.core.paneSelectWord(id.bytes, x, y);
@@ -869,13 +869,13 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectWord(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneMoveSelectionHandle(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     start: c.jboolean,
     x: c.jfloat,
     y: c.jfloat,
 ) callconv(.c) c.jintArray {
-    const self = handleFrom(handle) orelse return null;
+    const self = handleFrom(core) orelse return null;
     const id = Text.init(env, block) orelse return null;
     defer id.deinit();
     const bounds = self.core.paneMoveSelectionHandle(id.bytes, start != 0, x, y) orelse return null;
@@ -889,7 +889,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneMoveSelectionHandle(
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerSelect(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     step: c.jint,
     x: c.jfloat,
@@ -897,7 +897,7 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerSelect(
     clicks: c.jint,
     extend: c.jboolean,
 ) callconv(.c) c.jint {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const id = Text.init(env, block) orelse return 0;
     defer id.deinit();
     return self.core.panePointerSelect(id.bytes, step, x, y, clicks, extend != 0);
@@ -906,10 +906,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_panePointerSelect(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectionBounds(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jintArray {
-    const self = handleFrom(handle) orelse return null;
+    const self = handleFrom(core) orelse return null;
     const id = Text.init(env, block) orelse return null;
     defer id.deinit();
     const bounds = self.core.paneSelectionBounds(id.bytes) orelse return null;
@@ -921,12 +921,12 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectionBounds(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopyModeKey(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     key: c.jint,
     extend: c.jboolean,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const id = Text.init(env, block) orelse return 0;
     defer id.deinit();
     return @intFromBool(self.core.paneCopyModeKey(id.bytes, key, extend != 0));
@@ -935,11 +935,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneCopyModeKey(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneJump(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     to: c.jint,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const id = Text.init(env, block) orelse return 0;
     defer id.deinit();
     return @intFromBool(self.core.paneJump(id.bytes, to));
@@ -948,11 +948,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneJump(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectedText(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jstring {
     const text: ?[]u8 = copy: {
-        const self = handleFrom(handle) orelse break :copy null;
+        const self = handleFrom(core) orelse break :copy null;
         const id = Text.init(env, block) orelse break :copy null;
         defer id.deinit();
         break :copy self.core.paneSelectedText(gpa, id.bytes) catch null;
@@ -966,10 +966,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSelectedText(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneSwaps(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const block_text = Text.init(env, block) orelse return 0;
     defer block_text.deinit();
     return @bitCast(self.core.paneSwaps(block_text.bytes));
@@ -995,10 +995,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneGeneration(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneHasSelection(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const block_text = Text.init(env, block) orelse return 0;
     defer block_text.deinit();
     return @intFromBool(self.core.paneHasSelection(block_text.bytes));
@@ -1008,10 +1008,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneHasSelection(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneClearSelection(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     self.core.paneClearSelection(block_text.bytes);
@@ -1022,11 +1022,11 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneClearSelection(
 export fn Java_io_github_yhzion_velo_core_VeloCore_panePreedit(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
     text: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const block_text = Text.init(env, block) orelse return;
     defer block_text.deinit();
     const preedit = Text.init(env, text) orelse return;
@@ -1432,8 +1432,8 @@ const arrow_stick = @import("input/ArrowStick.zig");
 /// The Arrows key after `event` (down 0, move 1, up 2, cancel 3, due 4) at `nowMillis`, the finger
 /// `dx`, `dy` px from where it landed, with a dead zone of `slop` px and a long-press timeout of
 /// `holdMillis`.
-export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_ms: c.jlong, hold_ms: c.jlong) callconv(.c) c.jlong {
-    return arrow_stick.stepCode(state, event, dx, dy, slop, now_ms, hold_ms);
+export fn Java_io_github_yhzion_velo_core_VeloCore_arrowStick(_: Env, _: c.jclass, state: c.jlong, event: c.jint, dx: c.jfloat, dy: c.jfloat, slop: c.jfloat, now_millis: c.jlong, hold_millis: c.jlong) callconv(.c) c.jlong {
+    return arrow_stick.stepCode(state, event, dx, dy, slop, now_millis, hold_millis);
 }
 
 // ---- io.github.yhzion.velo.core.VeloCore: the key bar's modifiers (input/ModifierLock.zig, #654) ----
@@ -1447,8 +1447,8 @@ const modifier_lock = @import("input/ModifierLock.zig");
 /// modifierTap(state: Long, key: Int, downMillis: Long, upMillis: Long, doubleTapMillis: Long): Long
 /// The modifiers after a tap on `key`, its finger down at `downMillis` and up at `upMillis`; a
 /// second tap that comes down within `doubleTapMillis` of the first's leaving locks it.
-export fn Java_io_github_yhzion_velo_core_VeloCore_modifierTap(_: Env, _: c.jclass, state: c.jlong, key: c.jint, down_ms: c.jlong, up_ms: c.jlong, double_tap_ms: c.jlong) callconv(.c) c.jlong {
-    return modifier_lock.tapCode(state, key, down_ms, up_ms, double_tap_ms);
+export fn Java_io_github_yhzion_velo_core_VeloCore_modifierTap(_: Env, _: c.jclass, state: c.jlong, key: c.jint, down_millis: c.jlong, up_millis: c.jlong, double_tap_millis: c.jlong) callconv(.c) c.jlong {
+    return modifier_lock.tapCode(state, key, down_millis, up_millis, double_tap_millis);
 }
 
 /// modifierUsed(state: Long): Long  The modifiers after a key used them: the locked ones stay.
@@ -2199,10 +2199,10 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_feel(_: Env, _: c.jclass, 
 export fn Java_io_github_yhzion_velo_core_VeloCore_demandBlocks(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     json: c.jstring,
 ) callconv(.c) void {
-    const self = handleFrom(handle) orelse return;
+    const self = handleFrom(core) orelse return;
     const json_text = Text.init(env, json) orelse return;
     defer json_text.deinit();
     self.core.demandBlocks(json_text.bytes);
@@ -2226,10 +2226,10 @@ export fn Java_io_github_yhzion_velo_GlobalTabsNative_cardFace(_: Env, _: c.jcla
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneReady(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jboolean {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const block_text = Text.init(env, block) orelse return 0;
     defer block_text.deinit();
     return @intFromBool(self.core.paneReady(block_text.bytes));
