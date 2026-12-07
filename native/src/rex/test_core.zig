@@ -4013,6 +4013,39 @@ test "Core: the app reads which pane of a block this is" {
     try testing.expect(made > first);
 }
 
+test "Core: a watched pane made anew through its session's view tells another generation" {
+    var recorder: Recorder = .{};
+    defer recorder.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const core = try attachedToAll(&recorder, a);
+    defer core.destroy();
+
+    // The pane of a card of another session is a watched entry, made through demandBlocks and
+    // keepDemanded, not one of the shown session's view remade through reconcile (#532). It
+    // holds a generation of its own.
+    demand(core, demand_q1);
+    try testing.expect(hasPane(core, "block:q1"));
+    try testing.expect(watched(core, "block:q1"));
+    try waitStreams(core, 2);
+    const first = core.paneGeneration("block:q1");
+    try testing.expect(first > 0);
+
+    // The pane leaves its session's view, and the view holds it again while the demand stands:
+    // syncWatched makes the pane anew for the demand, and the card reads another generation of
+    // the block.
+    try s2ViewChanged(core, a, 5, s2_view_tabs[1..]);
+    try testing.expect(!hasPane(core, "block:q1"));
+    try testing.expectEqual(@as(u64, 0), core.paneGeneration("block:q1"));
+    try waitStreams(core, 1);
+    try s2ViewChanged(core, a, 6, &s2_view_tabs);
+    try testing.expect(hasPane(core, "block:q1"));
+    try testing.expect(watched(core, "block:q1"));
+    try testing.expect(core.paneGeneration("block:q1") > first);
+    try testing.expectEqual(@as(usize, 0), recorder.errors.items.len);
+}
+
 test "range edits and selection-only copy stay on the requested block" {
     var recorder: Recorder = .{};
     defer recorder.deinit();
