@@ -86,6 +86,96 @@ reject bash "$script" section 2x9x20
 reject bash "$script" section
 CHANGELOG=$tmp/missing.md reject bash "$script" section 2.9.20
 
+# order: every released section's ### subsections in Keep a Changelog's order,
+# none twice. Prose, unknown headings and repeated ## sections are section's
+# rejects, not order's; ## Unreleased is not a released section.
+CHANGELOG=$tmp/CHANGELOG.md bash "$script" order
+reject bash "$script" order 2.9.20
+
+# ### Changed above ### Added, as a script once put it in 2.32.0: names the section
+# and the subsection.
+cat > "$tmp/disorder.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+## 2.9.20 - 2026-12-01
+
+### Changed
+- A change.
+
+### Added
+- A feature.
+EOF
+if out=$(CHANGELOG=$tmp/disorder.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted ### Added after ### Changed"
+fi
+[[ $out == *'## 2.9.20'* && $out == *'### Added'* ]] ||
+  fail "Expected section and subsection named, got:"$'\n'"$out"
+
+# A subsection standing twice: names the section and the subsection.
+cat > "$tmp/twice.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+## 2.9.20 - 2026-12-01
+
+### Fixed
+- A fix.
+
+### Fixed
+- Another fix.
+EOF
+if out=$(CHANGELOG=$tmp/twice.md bash "$script" order 2>&1); then
+  fail "Unexpectedly accepted ### Fixed twice"
+fi
+[[ $out == *'## 2.9.20'* && $out == *'### Fixed'* ]] ||
+  fail "Expected section and subsection named, got:"$'\n'"$out"
+
+# In order passes: Unreleased keeps its own order, 2.9.19 keeps Fixed before
+# Changed as published, and 2.9.18 pins the whole Keep a Changelog order.
+cat > "$tmp/ordered.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+### Changed
+- A change.
+
+### Added
+- A feature.
+
+## 2.9.19 - 2026-11-25
+
+### Fixed
+- A fix.
+
+### Changed
+- A change.
+
+## 2.9.18 - 2026-11-24
+
+### Added
+- A feature.
+
+### Changed
+- A change.
+
+### Deprecated
+- A deprecation.
+
+### Removed
+- A removal.
+
+### Fixed
+- A fix.
+
+### Security
+- A fix for it.
+EOF
+CHANGELOG=$tmp/ordered.md bash "$script" order
+
 # body: the version-code marker, then the change block, exactly as the shared format.
 expect '<!-- android-version-code: 3000038 -->
 <!-- velo-changes -->
@@ -238,6 +328,8 @@ reject pr_check "$base" not-a-commit
 # The repository's own changelog has the released sections the shared format needs.
 CHANGELOG=$repo/CHANGELOG.md bash "$script" section 2.9.19 >/dev/null
 CHANGELOG=$repo/CHANGELOG.md bash "$script" section 2.9.18 >/dev/null
+CHANGELOG=$repo/CHANGELOG.md bash "$script" order
 grep -qx '## Unreleased' "$repo/CHANGELOG.md"
 (unset CHANGELOG && bash "$script" section 2.9.19 >/dev/null)
+(unset CHANGELOG && bash "$script" order)
 echo 'changelog.sh: all checks passed'

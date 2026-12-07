@@ -9,6 +9,8 @@
 #                                  units, or (unless --skip-entry is given) when app/ or native/
 #                                  changed from the merge base of BASE and HEAD to HEAD without
 #                                  changing the items under "## Unreleased"
+#   changelog.sh order             fail when a released section's ### subsections are not in
+#                                  Keep a Changelog's order or one stands twice
 #
 # CHANGELOG overrides the file for section and body; pr-check reads CHANGELOG.md from git.
 set -euo pipefail
@@ -60,6 +62,57 @@ section() {
   done <<< "$raw"
   (( count > 0 )) || die "no '- ' item under '## $version'"
   printf '%s' "$out"
+}
+
+# Keep a Changelog's order of the "### " subsections, as a rank; empty for a name
+# that "section" rejects.
+order_rank() {
+  case $1 in
+    Added) echo 1 ;;
+    Changed) echo 2 ;;
+    Deprecated) echo 3 ;;
+    Removed) echo 4 ;;
+    Fixed) echo 5 ;;
+    Security) echo 6 ;;
+  esac
+}
+
+# Fail when a released section's "### " subsections are not in Keep a Changelog's
+# order or one stands twice, naming the section and the subsection. The subsection
+# names themselves are "section"'s job. "## 2.9.19" was published with "### Fixed"
+# before "### Changed" and stays as it is: only its order is exempt.
+check_section_order() {
+  local line name='' heading rank prev='' last=0
+  local -A seen=()
+  local version_re='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == '## '* ]]; then
+      name=${line#'## '}
+      name=${name%% - *}
+      prev=''
+      last=0
+      seen=()
+      continue
+    fi
+    [[ $line == '### '* ]] || continue
+    heading=${line#'### '}
+    rank=$(order_rank "$heading")
+    [[ -n $rank ]] || continue
+    [[ $name =~ $version_re ]] || continue
+    if [[ ${seen[$heading]:-} ]]; then
+      die "'$line' stands twice under '## $name'"
+    fi
+    seen[$heading]=1
+    if [[ $name == 2.9.19 ]]; then
+      prev=$heading
+      continue
+    fi
+    if (( last > rank )); then
+      die "'$line' under '## $name' comes after '### $prev': use Keep a Changelog's order (Added, Changed, Deprecated, Removed, Fixed, Security)"
+    fi
+    last=$rank
+    prev=$heading
+  done < "$changelog"
 }
 
 body() {
@@ -150,6 +203,7 @@ pr_check() {
 case ${1:-} in
   section) (( $# == 2 )) || die 'usage: changelog.sh section VERSION'; section "$2" ;;
   body) (( $# == 3 )) || die 'usage: changelog.sh body VERSION CODE'; body "$2" "$3" ;;
+  order) (( $# == 1 )) || die 'usage: changelog.sh order'; check_section_order ;;
   pr-check) shift; pr_check "$@" ;;
-  *) die 'usage: changelog.sh section VERSION | body VERSION CODE | pr-check [--skip-entry] BASE HEAD' ;;
+  *) die 'usage: changelog.sh section VERSION | body VERSION CODE | order | pr-check [--skip-entry] BASE HEAD' ;;
 esac
