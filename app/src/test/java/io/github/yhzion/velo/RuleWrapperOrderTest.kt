@@ -428,7 +428,7 @@ class RuleWrapperOrderTest {
          * a wrapper or an object was added or removed, and then the one who did changes the number with it.
          */
         const val CALLS = 91
-        const val SWAPS = 329
+        const val SWAPS = 332
         const val OBJECTS = 18
         const val OVERRIDES = 56
 

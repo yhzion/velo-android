@@ -1110,9 +1110,11 @@ internal class OverviewState(
     private fun stripShown(): Boolean = stage?.let { showsStrip(it.stripRoom, forMove) } == true
 
     /**
-     * The session shown has no tab left while the overview is open (#247). [TabStage] has gone, so
-     * this does what its [arranged] would do for an empty row: the tabs are forgotten now, and one
-     * this overview closed is said to be closed here, not later under another session's row.
+     * The session shown has no view while the overview is open (#247): another was asked for, and
+     * [TabStage] has gone for the while its row is on its way — a session without a tab keeps its
+     * stage, and its row, now (#520). This does what its [arranged] would do for an empty row: the
+     * tabs are forgotten now, and one this overview closed is said to be closed here, not later
+     * under another session's row.
      */
     fun tabsGone() {
         for (id in arrangedTabs) forget(id)
@@ -1236,13 +1238,16 @@ internal class OverviewState(
         stayOpen()
     }
 
-    /** No session's row is awaited any more (#236): the row the remote shows drops in, if it has one. */
+    /**
+     * No session's row is awaited any more (#236): the row the remote shows drops in, if it has one
+     * — a session whose tabs are known and empty has its New Tab card for a row (#520).
+     */
     private fun stopAwaiting() {
         awaited = null
         arrivalWait?.cancel()
         endArrived()
         choose(null)
-        if (awaitingRow && arrangedRow.isNotEmpty()) {
+        if (awaitingRow && (arrangedRow.isNotEmpty() || sessionWithoutTabs(conn.state, conn.state.session))) {
             awaitingRow = false
             dropIn()
         }
@@ -1756,7 +1761,9 @@ internal class OverviewState(
             shiftMotion.values.forEach(Job::cancel)
             shiftMotion.clear()
             shifts.clear()
-            if (rowArrived(awaited, session, row)) {
+            // A session whose tabs are known and empty has its row already (#520): it is its New Tab card, and no tab
+            // is awaited for it to drop in with — still only the session that was landed on (#236).
+            if (rowArrived(awaited, session, row, sessionWithoutTabs(conn.state, session))) {
                 // The row came to rest on one of these tabs, on another remote (#523): its card is in the middle as the
                 // row drops in, though the server shows that tab only after its session. A tab that went has none.
                 val landedOn = arrivedTab?.takeIf { session == awaited }?.let(row::indexOf)?.takeIf { it >= 0 }
@@ -1944,7 +1951,7 @@ internal class OverviewState(
 
     private fun index(id: String?) = tabs.indexOf(id)
 
-    private fun rebase(to: String) {
+    private fun rebase(to: String?) {
         val now = stage
         // From where the row was drawn around: a closing anchor has handed its place on ([rowAnchor]).
         val from = rowAnchor()
@@ -1970,13 +1977,16 @@ internal class OverviewState(
         close()
     }
 
-    /** The session's selected tab is [id] (the server's word, or a tapped card that was not selected in time). */
-    fun selected(id: String) {
+    /**
+     * The session's selected tab is [id] (the server's word, or a tapped card that was not selected in time);
+     * null when the session shown has no tab (#520), which no card of its own answers for.
+     */
+    fun selected(id: String?) {
         lastConfirmed = id
         // The server shows the tab of a tapped card of another session (#508), now a card of the row's own: the overview
         // closes into it from there. Nothing is sent: the server selected it already.
         val landed = landing
-        if (landed != null && landed.close && landed.slot.tab == id && landed.slot.session == conn.state.session && id in tabs) {
+        if (id != null && landed != null && landed.close && landed.slot.tab == id && landed.slot.session == conn.state.session && id in tabs) {
             endLanding()
             // The rail's wheel landed on it (#510): its drum closes around that card already ([wheelLanded]).
             if (wheel) {
@@ -1990,7 +2000,7 @@ internal class OverviewState(
         }
         // The server selected the tab New Tab asked for, now in the new-tab card's place: the overview
         // closes into it from there. The server selected it already, so nothing is sent.
-        if (opensNewTab(newTabFrom, newTabSession, conn.state.session, id) && id in tabs) {
+        if (id != null && opensNewTab(newTabFrom, newTabSession, conn.state.session, id) && id in tabs) {
             endNewTab()
             hold()
             rebase(id)
@@ -2233,6 +2243,8 @@ internal fun rememberOverviewState(
  * the tab that fills the pane area has shown panes ([tabRoles]). Without [controls] no split draws
  * its drag handle ([WindowPanes]). [handles]: the panes' handles, drawn only on the shown tab and not while the overview shows. [haptics]: the Haptic feedback setting, which a pane's long press follows.
  * [strip]: what the session strip above the row shows and does ([SessionStrip]).
+ * [selected]: the tab the server shows; null when the session shown has no tab (#520), whose row is
+ * its New Tab card, with the other sessions' cards beside it and no panes in it.
  * [grid]: the overview is a grid of cards scrolled up and down (the Overview setting, #281), not the row. [fontSize]: the
  * terminal's font size, by which the grid has as many columns as keep the text on a card readable ([gridColumns]).
  * [onDismiss]: a card was lifted away and is out of sight, so its tab is to close (#216).
@@ -2241,7 +2253,7 @@ internal fun rememberOverviewState(
  */
 @Composable
 internal fun TabStage(
-    conn: HostConnection, state: UiState, selected: WindowInfo, overview: OverviewState, focused: String?, gap: Dp, radius: Dp,
+    conn: HostConnection, state: UiState, selected: WindowInfo?, overview: OverviewState, focused: String?, gap: Dp, radius: Dp,
     input: TerminalInputView, controls: Boolean, haptics: Boolean, handles: PaneHandles?, strip: StripSource, onFocus: (String) -> Unit,
     onDismiss: (String) -> Unit, onMoved: (block: String, place: MovePlace, before: List<WindowInfo>) -> Unit,
     grid: Boolean, fontSize: Float, railOnLeft: Boolean = false,
@@ -2249,6 +2261,8 @@ internal fun TabStage(
     val density = LocalDensity.current
     val view = LocalView.current
     val dismiss by rememberUpdatedState(onDismiss)
+    // The tab the server shows, where there is one: an empty session's row answers to no tab of its own (#520).
+    val selectedId = selected?.id
     overview.pickupRaise = with(density) { PickupRaise.toPx() }
     val haptic by rememberUpdatedState(haptics)
     // The row's own feel (#508): each card that comes in front and a pull past an end, as the rail's wheel says them.
@@ -2301,12 +2315,12 @@ internal fun TabStage(
     val finger = remember { arrayOfNulls<String>(1) }
     DisposableEffect(overview) { onDispose { overview.interrupted(covered = conn.cover.covering) } }
     LaunchedEffect(overview, serverTabs) { overview.serverOrder(serverTabs) }
-    LaunchedEffect(overview, selected.id) { overview.selected(selected.id) }
+    LaunchedEffect(overview, selectedId) { overview.selected(selectedId) }
     val pending by remember(overview) { derivedStateOf { overview.anchor.takeUnless { it == overview.lastConfirmed } } }
-    LaunchedEffect(overview, pending, selected.id) {
-        if (pending != null && pending != selected.id) {
+    LaunchedEffect(overview, pending, selectedId) {
+        if (pending != null && pending != selectedId) {
             delay(SELECT_WAIT_MS)
-            overview.selected(selected.id)
+            overview.selected(selectedId)
         }
     }
     // Read as whether the overview shows, not as its progress, which changes on each frame of its motion (#347).
@@ -2314,8 +2328,8 @@ internal fun TabStage(
     // The cards' names are the tabs' titles. [state] is without them ([HostConnection.steady]): they are read with
     // the titles only while the cards are named, on the overview, the rail's wheel or a pane move.
     val named = if (showing || overview.wheel || overview.paneMove != null) conn.state else state
-    val displayId by remember(overview, selected.id) {
-        derivedStateOf { displayAnchor(selected.id, overview.lastConfirmed, overview.anchor, rowActive = overview.showing || overview.pinching) }
+    val displayId by remember(overview, selectedId) {
+        derivedStateOf { selectedId?.let { displayAnchor(it, overview.lastConfirmed, overview.anchor, rowActive = overview.showing || overview.pinching) } }
     }
     // The new-tab card is a place of the row too (#230): a single tab still has a row to scroll.
     val rowSemantics = if (showing && !overview.wheel) Modifier.semantics {
@@ -2338,8 +2352,14 @@ internal fun TabStage(
     BoxWithConstraints(
         // `overview-stage`: the stage as the design boards name it, for their measurements.
         Modifier.testTag("overview-stage").fillMaxSize().clipToBounds().then(rowSemantics)
-            // The rail's wheel holds the finger: its drum takes no touch of its own.
-            .then(if (overview.wheel) Modifier else Modifier.pointerInput(overview, conn) {
+            // The rail's wheel holds the finger: its drum takes no touch of its own. Where the stage has
+            // no panes of its own (a session without a tab, #520), it takes no touch while the overview
+            // is shut either: the pane area's own words under it are the way out then, and a finger on
+            // them reached nothing while the stage carried its input over them. It is attached again
+            // while the overview shows or is on its way ([showing]), the row's own condition. The
+            // windowed stage keeps its touch while shut: the panes' pinch that opens the overview is
+            // its gesture (#140).
+            .then(if (overview.wheel || (selected == null && !showing)) Modifier else Modifier.pointerInput(overview, conn) {
                 // The gestures end only when they are cut off (the wheel takes the stage, or it leaves the screen):
                 // a pinch then has no end of its own, and its pane draws its text at the size it has (#334).
                 // A fast pinch's preview goes with nothing sent ([OverviewState.dropPreview]).
@@ -2401,7 +2421,7 @@ internal fun TabStage(
         LaunchedEffect(overview, stage, edgeBand, edgeStep) {
             followEdges({ overview.tabDrag?.finger }, stage, edgeBand, edgeStep, roomScrolls = true, overview::scrollBy)
         }
-        val anchorId = if (displayId != selected.id && displayId in tabs) displayId else selected.id
+        val anchorId = if (displayId != null && displayId != selectedId && displayId in tabs) displayId else selectedId
         // A drag keeps the row built around the place it began with: the places stay put while the cards move between them.
         val anchor = drag?.frameAnchor ?: rowAnchor(tabs, closing, anchorId)
         // The drum turns around the anchor's card, and closes around the card of another session the rail's wheel was let
@@ -2419,13 +2439,13 @@ internal fun TabStage(
         // The places that keep surfaces, read as such: a motion that keeps them runs no recomposition here (#347).
         val kept = overview.keptAt(row.size, anchor, stage)
         // While a pane is moved no tab is shown, from its first frame: nothing is sized for the lifted layout.
-        val roles = tabRoles(row, selected.id, anchor, kept, closed = !showing, overview.pinching || overview.paneMove != null)
+        val roles = tabRoles(row, selectedId, anchor, kept, closed = !showing, overview.pinching || overview.paneMove != null)
         // Read once for each change of the shown tab, before its panes hear of it.
         val session = state.session
         val shownWindow = row.getOrNull(roles.indexOf(PaneRole.Shown))?.let { id -> state.windows.firstOrNull { it.id == id } }
         val shown = shownWindow?.let { w -> session?.let { shownTab(it, w) } }
         val returning = remember(overview, shown, session) { overview.returns.step(shown, session) }
-        DisposableEffect(overview, session, tabs, stage, selected.id, conn.connected) { onDispose { overview.resetPage() } }
+        DisposableEffect(overview, session, tabs, stage, selectedId, conn.connected) { onDispose { overview.resetPage() } }
         state.windows.forEach { w ->
             key(w.id) {
                 // Its place in the row; a closing tab's card is out of sight in the place of the card after it.
@@ -2445,7 +2465,7 @@ internal fun TabStage(
                     contentDescription = tabTitle(named, w)
                     // Compose suppresses Android ACTION_CLICK for a selected Role.Tab.
                     // This card can still be opened to close the overview on the same tab.
-                    stateDescription = if (w.id == selected.id) "Selected" else "Not selected"
+                    stateDescription = if (w.id == selectedId) "Selected" else "Not selected"
                     role = Role.Button
                     onClick {
                         if (!overview.isOpen) false else {
@@ -2606,7 +2626,7 @@ internal fun TabStage(
             val box = overview.placed(id, cardBox(index, anchor, p, overview.scroll, stage))
             if (!inView(box, stage) || overview.hidden(id)) return
             // On the tab's own edge, where the focused pane's mark was: one edge fades into the other.
-            val mine = id == selected.id
+            val mine = id == selectedId
             val width = (if (mine) sizes.paneFocus else sizes.edge).toPx()
             drawRoundRect(
                 (if (mine) selectedEdge else backdrop.glassEdge).copy(alpha = p * (1f - overview.drop)), Offset(box.left + width / 2, box.top + width / 2),
@@ -2650,7 +2670,7 @@ internal fun TabStage(
         Box(Modifier.fillMaxSize().drawBehind {
             val p = overview.progress
             // Only the tab in the workspace takes a step of the ladder.
-            if (p == 0f) overview.preview?.takeIf { it.tab == selected.id }?.let { layoutPreview(it) }
+            if (p == 0f) overview.preview?.takeIf { it.tab == selectedId }?.let { layoutPreview(it) }
             // The cards that ride over this layer have their edges drawn over them, below.
             // The drum's cards lean: a flat edge would not follow them.
             if (p > 0f && stage.drum == null) for ((index, id) in row.withIndex()) if (!rides(id)) cardEdge(index, id)
@@ -2713,7 +2733,7 @@ internal fun TabStage(
                             else -> AbsoluteAlignment.CenterRight
                         },
                     ) {
-                        val bright = if (drum != null) slot == front else w.id == selected.id
+                        val bright = if (drum != null) slot == front else w.id == selectedId
                         CardName(w.row(named, named.session.orEmpty(), w.id == named.window), named.status == "connected", conn.activityReadState,
                             bright = bright, room = if (drum != null) null else with(density) { stage.labelRoom.toDp() })
                     }

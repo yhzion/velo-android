@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onPlaced
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
@@ -608,6 +610,9 @@ internal fun Workspace(
     }
 
     val window = shownWindow(state)
+    // The session shown is one whose tabs are known and empty (#520): the overview's row of every tab draws without a
+    // window there, the session's New Tab card at the front and the other sessions' cards beside it (D5).
+    val emptyRow = window == null && sessionWithoutTabs(state, state.session)
     // The sidebar that covers the panes removes their views, and that closes no pane: back from
     // under it they are shown as they were and take no terminal ([PaneCover]). Told while
     // composing, because the views ask as this composition removes them or makes them.
@@ -1172,8 +1177,13 @@ internal fun Workspace(
                     when {
                         // Every pane minimized: nothing to say, the capsules bring one back.
                         blankStage(window) -> Unit
-                        window == null || !drawsPanes(window) -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally) {
+                        window == null || !drawsPanes(window) -> Column(
+                            // The row of every tab draws over these words where the session shown has no tab (#520): they
+                            // give way while the overview is out, and a screen reader reads the row's cards instead.
+                            Modifier.fillMaxSize()
+                                .then(if (emptyRow) Modifier.graphicsLayer { alpha = 1f - overview.progress } else Modifier)
+                                .then(if (emptyRow && overviewVisible) Modifier.clearAndSetSemantics {} else Modifier),
+                            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(if (removedActive) "${activeRemote?.label ?: "This remote"} was removed from this phone" else emptyText(state, activeRemote?.label.orEmpty(), noNetwork),
                                 color = backdrop.secondary, style = VeloTheme.type.body)
                             // Why the remote is down, after the notice that said it has gone. A connected
@@ -1269,17 +1279,33 @@ internal fun Workspace(
                             }
                         }
                     }
+                    // The row of every tab in a session whose tabs are known and empty (#520): the stage draws without a
+                    // window, the session's New Tab card the place shown (D5) and the other sessions' cards beside it.
+                    // The strip and the note are its own. No card of the row's own can be lifted away, and it has no
+                    // pane to focus or move: those it cannot ask for here.
+                    if (emptyRow && !overview.forMove) key(conn) {
+                        TabStage(conn, state, null, overview, focused, gap, radius, input, controls = !covered, haptics = s.haptics,
+                            grid = s.overviewLayout == OverviewLayout.Grid, fontSize = s.fontSize, railOnLeft = railOnLeft,
+                            handles = null, strip = strip, onDismiss = {}, onMoved = { _, _, _ -> }, onFocus = {})
+                    }
                     // Another session chosen in the overview (#229): the server drops the shown session's view
-                    // before the new one's comes, and the stage goes for that while. The strip stays in sight,
-                    // and stays for a session without tabs, to go on to another one. Not in a pane move's overview, which
-                    // a switch of session ends ([OverviewState.forMove]).
+                    // before the new one's comes, and the stage goes for that while. The strip stays in sight
+                    // for that while, and for a shown tab that draws no pane; a session without tabs has the
+                    // row's own strip (#520). Not in a pane move's overview, which a switch of session ends
+                    // ([OverviewState.forMove]).
                     // Read as [overviewVisible], which changes when the overview comes or goes, not with each frame of its motion (#335).
                     if ((window == null || !drawsPanes(window)) && overviewVisible && !overview.forMove) {
-                        SessionStrip(strip, overview, Modifier.align(Alignment.TopCenter))
-                        // The overview left open on a session without tabs (#247): the tab it closed is said to be closed here.
-                        if (state.windows.isEmpty()) {
-                            LaunchedEffect(overview, state.session) { overview.tabsGone() }
-                            RowNote(overview, Modifier.align(Alignment.BottomCenter))
+                        // The row of every tab draws its own strip where the session shown has none (#520): what is left
+                        // here is for the while the view of a session asked for is on its way, and for a shown tab that
+                        // draws no pane.
+                        if (window != null || !emptyRow) {
+                            SessionStrip(strip, overview, Modifier.align(Alignment.TopCenter))
+                            // The view asked for is still on its way (#247): the tab this overview closed is said to be
+                            // closed here, not later under another session's row.
+                            if (state.windows.isEmpty()) {
+                                LaunchedEffect(overview, state.session) { overview.tabsGone() }
+                                RowNote(overview, Modifier.align(Alignment.BottomCenter))
+                            }
                         }
                     }
                     // The panes stay to be read; the cover says that nothing typed reaches them.
