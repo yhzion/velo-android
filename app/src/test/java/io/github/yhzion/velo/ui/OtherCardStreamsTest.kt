@@ -245,8 +245,9 @@ class OtherCardStreamsTest {
     }
 
     /** How many cards have been composed over the hold of [tab] of [session], and how many of those have left, read on
-     * the UI thread: the two count every composition and disposal over the hold's life, so a card composed for one
-     * frame and disposed shows in them however long the test ran since ([CardHold.cards] says only how many there are now). */
+     * the UI thread: the two count every composition and disposal over the hold's life, and the hold is dropped with
+     * its counts [CARD_GRACE_MS] after its last card leaves ([CardHolds.of] then answers a fresh one at `0 to 0`) — so
+     * a test reads them frame by frame, while the hold is held ([CardHold.cards] says only how many there are now). */
     private fun lives(conn: HostConnection?, session: String, tab: String): Pair<Int, Int> =
         compose.runOnUiThread { holds.of(checkNotNull(conn), session, tab).let { it.taken to it.left } }
 
@@ -415,9 +416,9 @@ class OtherCardStreamsTest {
     }
 
     @Test fun aCardComposedAnewKeepsItsStreams() {
-        // A card out of the composition for a frame — as one that moves between the row and the drum is — finds its
-        // hold again: its streams are not closed and opened for that. A change of the row's anchor keeps the card
-        // composed since #531, so the absence is driven by hand here.
+        // A card out of the composition for a frame — as one that moves from the drum to the row the button reopens
+        // is — finds its hold again: its streams are not closed and opened for that. A change of the row's anchor
+        // keeps the card composed since #531, so the absence is driven by hand here.
         val r1 = fakeConnection(ApplicationProvider.getApplicationContext(), onA).also { one = it }
         val source = GlobalSource(tabRules, order = { all }, active = { "r1" }, card = { null }, elsewhere = { _, _ -> true })
         val card = OtherCard(checkNotNull(tabOf(onA, "b", "b1")), connected = true, ActivityReadState(), remote = "one", session = "beta", conn = r1)
@@ -476,7 +477,9 @@ class OtherCardStreamsTest {
         // The composition that sees the shown tab changed still reads the scroll of before: asked with the two, it
         // composed the cards of the session beside for one frame the row's next stance does not show, and disposed
         // them in the next (#531). The question is asked of the row as it stands. The counts are the compositions and
-        // disposals over each hold's life, so a card composed for one frame mid-settle shows in them all the same.
+        // disposals over each hold's life, and a hold is dropped with them [CARD_GRACE_MS] after its last card leaves:
+        // a window over the change is read frame by frame, with the clock standing, while the holds are held; past it
+        // the counts of a card composed and disposed mid-settle are gone, and only a held hold's do the ends say.
         val r1 = stage(orderZABC, onAZ)
         dragTo(7)
         val b1 = lives(r1, "b", "b1")
@@ -484,20 +487,23 @@ class OtherCardStreamsTest {
         val c1 = lives(two, "c", "c1")
         assertEquals("c1's card is beside the New Tab card", 1, c1.first - c1.second)
         // The server shows z1: the row drops in around it, and every place is named around the session z now. None of
-        // the cards is composed anew; c1's card goes once, when the drop in carries it out of sight, and its hold lets
-        // go after its grace. A card composed anew mid-settle would take the hold that is still held there, and show
-        // in its counts.
+        // the cards is composed anew in the window; c1's card goes once, when the drop in carries it out of sight,
+        // within it. A card composed anew for a frame would take the hold that is still held there, and show in its
+        // counts on the very frame.
         live = orderOf(Triple("r1", "z", listOf("z1")), a, b, c, shown = 0)
         r1.publish(onZ)
         compose.mainClock.autoAdvance = false
         repeat(4) {
             frame()
             assertEquals("c1's card is not composed anew", c1.first, lives(two, "c", "c1").first)
+            assertEquals("b1's card is not composed anew", b1, lives(r1, "b", "b1"))
+            assertEquals("b2's card is not composed anew", b2, lives(r1, "b", "b2"))
         }
+        // c1's card left once and none was composed in its place: one more leaving than at the rest, no composition.
+        assertEquals("c1's card goes once", c1.first to c1.second + 1, lives(two, "c", "c1"))
         compose.mainClock.autoAdvance = true
         settle()
-        assertEquals("b1's card is not composed anew", b1, lives(r1, "b", "b1"))
-        assertEquals("b2's card is not composed anew", b2, lives(r1, "b", "b2"))
+        // The holds of the cards out of sight were let go with the settle: their counts at the end are a fresh hold's.
         assertEquals("c1's hold let go: no card of it is composed after", 0 to 0, lives(two, "c", "c1"))
         assertEquals("a1's card, beside the card the row came to rest on, is composed once", 1 to 0, lives(r1, "a", "a1"))
     }
@@ -505,20 +511,28 @@ class OtherCardStreamsTest {
     @Test fun aCardOutOfSightIsNotComposedAnewWhenTheFingerLetsGoOnAnotherSessionsCard() {
         // The finger lets go on b1's card: the row lands on it, and the server shows the session b. c1's card is out
         // of sight from the stance the landing keeps, and the composition that sees the shown session change still
-        // reads the scroll of before: asked with the two, it composed c1's card for one frame (#531).
+        // reads the scroll of before: asked with the two, it composed c1's card for one frame (#531). The counts live
+        // only while the hold is held, so the window over the change runs frame by frame with the clock standing.
         val r1 = stage()
         dragTo(3)
         val c1 = lives(two, "c", "c1")
         r1.publish(onB)
+        compose.mainClock.autoAdvance = false
+        repeat(4) {
+            frame()
+            assertEquals("c1's card is not composed", c1, lives(two, "c", "c1"))
+        }
+        compose.mainClock.autoAdvance = true
         settle()
-        assertEquals("c1's card is not composed", c1, lives(two, "c", "c1"))
         assertEquals("a2's card, beside the card the row landed on, is composed once", 1 to 0, lives(r1, "a", "a2"))
     }
 
     @Test fun aDragThatBeginsAfterALandingComposesNoCardAnew() {
         // The finger takes the row while the shown session is on its way: the card beside the card the row lands on
         // is composed once, and no card out of sight is composed for a frame (#531). b1 and b2's cards went when their
-        // session became the shown one, and their holds let go after their grace; their counts are not the question here.
+        // session became the shown one, and their holds let go after their grace; their counts are not the question
+        // here. The counts live only while the hold is held, so the end of the settle would read c1's absence from a
+        // fresh hold all the same: the frame-by-frame window is what pins it, and no end comparison stands beside it.
         val r1 = stage()
         dragTo(3)
         val c1 = lives(two, "c", "c1")
@@ -536,7 +550,6 @@ class OtherCardStreamsTest {
         compose.mainClock.autoAdvance = true
         settle()
         assertEquals("a2's card, beside the card the row lands on, is composed once", 1 to 0, lives(r1, "a", "a2"))
-        assertEquals("c1's card is never composed", c1, lives(two, "c", "c1"))
     }
 
     @Test fun aCardThatComesToAnotherSessionWhileTheRowStandsIsComposed() {
@@ -706,34 +719,55 @@ class OtherCardStreamsTest {
         assertEquals(emptySet<SessionBlock>(), wanted(two))
     }
 
-    @Test fun aCardKeepsItsStreamMovingFromTheRowToTheDrum() {
-        // The row rests on b1's card and its stream is asked for. The overview closes, and within the hold's grace
-        // the rail's wheel opens over it and composes the tab's card anew on the drum (#511): the hold keeps the
-        // stream through the move, and nothing is let go or asked for again.
-        val r1 = stage()
-        dragTo(3)
+    @Test fun aRowTheButtonReopensWhileTheDrumClosesContinuesTheDrumCardsHoldWithinTheGrace() {
+        // The rail's wheel rests on b2 with b1 before it, and the three blocks of b are asked for. While the drum
+        // closes, its cards keep their streams; when the button reopens the row half way, the drum's cards leave the
+        // composition and the row's first composition asks with the drum's arrangement, which has no row, so the
+        // row's card comes one frame after the drum's card left — the gap the hold's grace bridges (#511). The
+        // frames run as a device draws them, and the device's clock runs the frame's real time between the two,
+        // where a drop with the grace at 0 would fire: the record then shows the stream let go, and the row's card
+        // starts a new hold. What the grace bridges ends there: the reopened row rests on the card it is built
+        // around, two places from b1, and the row's own card lets the stream go once it stands, as a card out of
+        // the pane area does.
+        val r1 = stage(open = false)
+        val slots = orderOf(a, b, c, shown = 1, newTabs = false).slots
+        compose.runOnIdle { assertEquals(slots.map { it.tab }, overview.openWheel(slots)?.map { it.tab }) }
+        settle()
+        assertEquals(setOf(b1), wanted(r1))
+        // Turned to b2, the drum rests with b1 before the front card: b2 and b2x are asked for too, c1 of r2.
+        compose.runOnUiThread { overview.turnWheel(3f, 3) }
+        settle()
         assertEquals(setOf(b1, b2, b2x), wanted(r1))
+        assertEquals(setOf(c1), wanted(two))
         val hold = holds.of(r1, "b", "b1")
         ShadowVeloCore.demands.clear()
-        val slots = orderOf(a, b, c, shown = 1, newTabs = false).slots
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { overview.close() }
-        // The row's cards leave when the overview closes, and their hold's grace runs from there: the wheel opens
-        // within it. The device's clock first, then the frame, as a device dispatches them.
-        while (compose.runOnUiThread<Boolean> { overview.progress > 0f }) {
+        while (compose.runOnUiThread<Float> { overview.progress } > 0.6f) {
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16))
             compose.mainClock.advanceTimeByFrame()
         }
-        val opened = compose.runOnUiThread<List<GlobalSlot>?> { overview.openWheel(slots) }
-        assertEquals("the drum opens", slots.map { it.tab }, opened?.map { it.tab })
+        assertEquals("the drum's cards keep their streams while it closes", setOf(b1, b2, b2x), wanted(r1))
+        compose.runOnUiThread { overview.open() }
+        // The drum's cards leave with this frame; the row's cards come with the next. While the row's card is still
+        // to come, nothing of the hold's may speak: only the grace's own drop could, and with the grace at 0 it
+        // fires within this frame's real time on the device's clock, ahead of the row's card.
+        val before = ShadowVeloCore.demands.size
+        frame()
+        assertEquals("nothing was let go before the row's card came", before, ShadowVeloCore.demands.size)
+        frame()
+        assertSame("the row's card continues the drum's hold", hold, compose.runOnUiThread<CardHold> { holds.of(r1, "b", "b1") })
+        assertEquals("the drum's card and the row's card, one leaving", 2 to 1, compose.runOnUiThread<Pair<Int, Int>> { hold.let { it.taken to it.left } })
+        // From here the record speaks, and what it says is the row's own: the reopened row rests on the card it is
+        // built around, two places from b1, so the row's card stands out of the pane area and lets the stream go
+        // once it stands — the grace bridged the gap, and the row's own rules end what it bridged.
+        val afterGap = ShadowVeloCore.demands.size
         compose.mainClock.autoAdvance = true
         settle()
-        // The drum's card composes over the row's hold: the same instance, its two cards the row's and the drum's, and
-        // b1's stream asked of it again. With the grace at 0 the hold is dropped before the drum composes, and the
-        // drum's card starts a new one.
-        assertSame(hold, compose.runOnUiThread<CardHold> { holds.of(r1, "b", "b1") })
-        assertEquals("the row's card and the drum's card", 2 to 1, compose.runOnUiThread<Pair<Int, Int>> { hold.let { it.taken to it.left } })
-        assertEquals(setOf(b1), wanted(r1))
+        assertEquals(emptySet<SessionBlock>(), wanted(r1))
+        assertEquals(emptySet<SessionBlock>(), wanted(two))
+        assertTrue("b1's stream was never asked for again after the drum: ${ShadowVeloCore.demands.drop(afterGap)}",
+            ShadowVeloCore.demands.drop(afterGap).none { "block:b1" in it })
     }
 
     @Test fun aTabThatGoesTakesItsStreams() {
