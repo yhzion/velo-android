@@ -26,6 +26,13 @@ sidebar/ (`RemoteTap.zig`, `RemoteIcon.zig`, `Reorder.zig`, `Folds.zig`, `TabSwi
 `KeyPlayer.zig`, `KeyGate.zig`, the pure part of `KeyStream.zig`)). The term
 tests keep their own root `src/term/test_pane.zig`.
 
+`src/jni.zig` is reached by none of the test roots. `zig build check-jni` analyses it, and
+all its exports reach, for the library's target (`aarch64-linux-android.30`) and makes nothing;
+`zig build test` runs it whenever the NDK is there, so a pull request that changes `native/` compiles
+the library's root (#305). What no export reaches is analysed by no build, as before. The names and
+types of the exports against the Kotlin declarations are held by `NativeSignaturesTest` and the
+`*NativeSignatureTest` of each object, which read both sides as text.
+
 ## Zig 0.17.1 implementation notes
 
 - No `@cImport`. No `std.Thread.Mutex`/`Condition`: use `pane.Lock` (pthread mutex+cond

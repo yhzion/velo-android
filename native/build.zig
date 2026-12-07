@@ -2,7 +2,8 @@
 //!
 //!   zig build -Doptimize=ReleaseFast -Dtarget=aarch64-linux-android.30 \
 //!       --prefix OUT --prefix-lib-dir .          -> OUT/libvelocore.so (run by Gradle task zigCore)
-//!   zig build test                                -> host unit tests
+//!   zig build test                                -> host unit tests, and check-jni when the NDK is there
+//!   zig build check-jni                           -> src/jni.zig analysed for Android, nothing made (#305)
 //!   zig build probe -- LOCATOR [session]          -> host probe against a live Rex server
 //!       (LOCATOR: https://HOST[:PORT], http://HOST[:PORT], a bare host name, or a Unix socket path)
 //!
@@ -180,6 +181,38 @@ pub fn build(b: *std.Build) !void {
         mod.addImport("pane", mods.pane);
         const exe = b.addTest(.{ .name = "test-jni", .root_module = mod, .filters = test_filters });
         test_step.dependOn(&b.addRunArtifact(exe).step);
+    }
+
+    // ---- Check: src/jni.zig, the library's root, as far as its types ----
+    // No test root reaches it and the Android unit tests run without the library, so a compile error
+    // in an export used to show first in a release run (#305). The root is analysed with everything
+    // it reaches, for the library's target; nothing is linked and no file is made, because nobody
+    // asks this step for its output. `test` runs it whenever the NDK is there.
+    const check_step = b.step("check-jni", "Analyse src/jni.zig for Android; makes nothing (#305)");
+    if (ndk) |n| {
+        // The library's target as Gradle names it: aarch64-linux-android.30.
+        const library_target = b.resolveTargetQuery(.{
+            .cpu_arch = .aarch64,
+            .os_tag = .linux,
+            .abi = .android,
+            .os_version_min = .{ .semver = .{ .major = 30, .minor = 0, .patch = 0 } },
+        });
+        if (n.libcFile(b, library_target.result)) |libc| {
+            const mod = b.createModule(.{
+                .root_source_file = b.path("src/jni.zig"),
+                .target = library_target,
+                .optimize = optimize,
+                .link_libc = true,
+                .pic = true,
+            });
+            mod.addImport("c", mods.c);
+            mod.addImport("pane", mods.pane);
+            mod.addImport("jni_c", b.createModule(.{ .root_source_file = jni_source.? }));
+            const check = b.addObject(.{ .name = "check-jni", .root_module = mod });
+            check.setLibCFile(libc);
+            check_step.dependOn(&check.step);
+            test_step.dependOn(check_step);
+        }
     }
 
     const probe_step = b.step("probe", "Run the host probe: zig build probe -- LOCATOR [session]");
