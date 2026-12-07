@@ -1,13 +1,24 @@
 package io.github.yhzion.velo.ui
 
+import android.app.Application
 import android.view.HapticFeedbackConstants
+import io.github.yhzion.velo.ShadowEndPullNative
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
-/** The rail's window wheel (#304): ticks, ends, its speed limit, and the strip's finger. */
+/**
+ * The rail's window wheel (#304): ticks, its speed limit, and the strip's finger. The end's feel is the core's
+ * end-pull rule's ([io.github.yhzion.velo.EndPullNative.wheel], `native/src/rex/EndPull.zig`), whose own unit
+ * tests live there; the wheel's End ticks and its rubber are asserted here on [ShadowEndPullNative].
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, shadows = [ShadowEndPullNative::class])
 class WindowWheelTest {
 
     /** Turns a held wheel by [windows] in steps of [step] windows, one frame of [frame] s each; the ticks it felt. */
