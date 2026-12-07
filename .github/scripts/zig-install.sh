@@ -37,10 +37,18 @@ fi
 top=${tops[0]}
 zig=$prefix/$(basename "$top")
 
+# Whether folder $2 holds what folder $1 holds: the same names, each of the same type and mode
+# (zig must stay executable), and the same bytes.
+same() {
+  diff <(cd "$1" && find . -printf '%M %p\n' | LC_ALL=C sort) <(cd "$2" && find . -printf '%M %p\n' | LC_ALL=C sort) >&2 &&
+    diff -rq --no-dereference "$1" "$2" >&2
+}
+
 # mv -T renames the folder, and fails when one is there already, put there by an earlier run or
-# by another job a moment ago. That one is compared with what the archive holds.
+# by another job a moment ago. That one is compared with what the archive holds. An empty folder
+# there is replaced, which leaves the archive's files in it: no job can be using an empty one.
 if ! mv -T "$top" "$zig" 2>/dev/null; then
-  if ! diff -rq --no-dereference "$top" "$zig" >&2; then
+  if ! same "$top" "$zig"; then
     echo "::error::$zig is not what $archive holds. Remove it when no job uses it, and run the job again." >&2
     exit 1
   fi

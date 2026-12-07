@@ -7,6 +7,7 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/src/zig-fake/lib/std"
 printf 'zig\n' >"$work/src/zig-fake/zig"
+chmod 755 "$work/src/zig-fake/zig"
 printf 'std\n' >"$work/src/zig-fake/lib/std/std.zig"
 tar -cJf "$work/zig.tar.xz" -C "$work/src" zig-fake
 prefix=$work/opt
@@ -58,10 +59,26 @@ install "$work/zig.tar.xz"
 [[ -f $prefix/zig-fake/lib/extra.zig ]] || fail "an extra file was removed"
 echo "ok a folder with an extra file is neither used nor overwritten"
 
-rm "$prefix/zig-fake/lib/extra.zig" "$std"
+rm "$prefix/zig-fake/lib/extra.zig"
+chmod a-x "$prefix/zig-fake/zig"
+install "$work/zig.tar.xz"
+[[ $status != 0 && ! -s $work/out ]] || fail "a zig that is no longer executable should fail the install: $status"
+[[ ! -x $prefix/zig-fake/zig ]] || fail "a zig that is no longer executable was changed"
+echo "ok a folder whose zig is not executable is neither used nor changed"
+
+chmod a+x "$prefix/zig-fake/zig"
+rm "$std"
 install "$work/zig.tar.xz"
 [[ $status != 0 && ! -s $work/out ]] || fail "a missing file should fail the install: $status"
 echo "ok a folder with a missing file is not used"
+
+# An empty folder in place is replaced by the archive's.
+rm -r "$prefix/zig-fake"
+mkdir "$prefix/zig-fake"
+install "$work/zig.tar.xz"
+[[ $status == 0 && $(cat "$work/out") == "$prefix/zig-fake" ]] || fail "an empty folder in place should take the archive: $status"
+[[ $(cat "$std") == std && -x $prefix/zig-fake/zig ]] || fail "an empty folder in place does not hold the archive's files"
+echo "ok an empty folder in place takes the archive's files"
 
 # An archive with two top entries is not a Zig release.
 mkdir -p "$work/two/a" "$work/two/b"
