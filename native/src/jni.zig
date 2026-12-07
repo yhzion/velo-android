@@ -982,10 +982,10 @@ export fn Java_io_github_yhzion_velo_core_VeloCore_paneSwaps(
 export fn Java_io_github_yhzion_velo_core_VeloCore_paneGeneration(
     env: Env,
     _: c.jclass,
-    handle: c.jlong,
+    core: c.jlong,
     block: c.jstring,
 ) callconv(.c) c.jlong {
-    const self = handleFrom(handle) orelse return 0;
+    const self = handleFrom(core) orelse return 0;
     const block_text = Text.init(env, block) orelse return 0;
     defer block_text.deinit();
     return @bitCast(self.core.paneGeneration(block_text.bytes));
